@@ -2,8 +2,8 @@ use aclp_hooks::{
     ALL_HARNESSES, Edit, HarnessId, HookEnv, MANAGED, REGISTRY_VERSION, Support, VERSION,
     adapter_for, has_legacy_command, owns_command, plan,
 };
-use bfm_engine::core::compat::Env;
 use serde_json::Value;
+use superaligned_engine::core::compat::Env;
 
 use crate::harness::aclp::plan_options;
 use crate::harness::install::{registered_keys_in_raw, strip_jsonc};
@@ -61,7 +61,7 @@ fn edit_present(edit: &Edit, harness: &str, raw: &str) -> bool {
                         })
                 }
             }),
-        Edit::Toml(e) => bfm_engine::core::toml_json::parse(raw)
+        Edit::Toml(e) => superaligned_engine::core::toml_json::parse(raw)
             .ok()
             .and_then(|v| {
                 let mut cur = v.as_object()?;

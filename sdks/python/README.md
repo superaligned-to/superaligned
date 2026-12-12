@@ -68,7 +68,7 @@ All core verbs live directly on `Client` and `AsyncClient` (matching Superaligne
 
 ## Errors
 
-Every error is a `SuperalignedError` (`BfmError` alias). The server's message is on `error.message`; `str(error)` contains only the kind, status, and route so it is safe to log.
+Every error is a `SuperalignedError`. The server's message is on `error.message`; `str(error)` contains only the kind, status, and route so it is safe to log.
 
 ```python
 from superaligned import Client, NotFoundError, RateLimitedError
@@ -124,7 +124,7 @@ When `superaligned-aclp` is installed, pass `make_aclp_callbacks(async_client, c
 
 ## Versions
 
-This release matches the HTTP API recorded in `contracts/bfm.json`.
+This release matches the HTTP API recorded in `contracts/superaligned.json`.
 
 ## License
 

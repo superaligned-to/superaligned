@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use bfm_engine::core::compat::{Env, env_value};
-use bfm_engine::service::config::Config;
+use superaligned_engine::core::compat::{Env, env_value};
+use superaligned_engine::service::config::Config;
 
 use super::init;
 use super::service::{Exec, find_worker_binary};
@@ -132,8 +132,15 @@ fn unit_uses_legacy_binary(path: &str) -> bool {
         .is_some_and(|p| super::service::is_legacy_binary_path(&p))
 }
 
+fn unit_uses_legacy_home_config(path: &str, home: &str) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|raw| {
+        super::service::unit_uses_legacy_home_config(&raw.replace("%%", "%"), home)
+    })
+}
+
 pub fn needs_server_migration<O: Ops>(c: &Linux<'_, O>) -> bool {
     Path::new(&c.legacy_unit_path()).exists()
+        || unit_uses_legacy_home_config(&c.unit_path(), &c.home)
         || c.active_unit()
             .is_some_and(|(u, p)| u == LEGACY_UNIT || unit_uses_legacy_binary(&p))
 }
@@ -766,7 +773,7 @@ fn install_cloud_worker<O: Ops>(server_url: &str, c: &Linux<'_, O>) -> CommandRe
         return res(
             1,
             Vec::new(),
-            vec!["could not find superaligned-worker or bfm-worker binary on PATH".to_owned()],
+            vec!["could not find superaligned-worker binary on PATH".to_owned()],
         );
     };
     if let Err(e) = init::ensure_cloud_worker_config_with(
@@ -980,15 +987,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn install_without_linger_says_bfm_starts_at_login() {
-        let home = std::env::temp_dir().join(format!("bfm-unit-{}", uuid::Uuid::new_v4()));
+    async fn install_without_linger_says_the_service_starts_at_login() {
+        let home = std::env::temp_dir().join(format!("superaligned-unit-{}", uuid::Uuid::new_v4()));
         let home = home.to_string_lossy().into_owned();
-        let raw =
-            bfm_engine::core::toml_json::parse("database_url = \"postgres://u@127.0.0.1:1/x\"\n")
-                .unwrap_or_else(|e| panic!("{e}"));
-        let cfg =
-            bfm_engine::service::config::parse_config(&raw, &bfm_engine::core::compat::Env::new())
-                .unwrap_or_else(|e| panic!("{}", e.text()));
+        let raw = superaligned_engine::core::toml_json::parse(
+            "database_url = \"postgres://u@127.0.0.1:1/x\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = superaligned_engine::service::config::parse_config(
+            &raw,
+            &superaligned_engine::core::compat::Env::new(),
+        )
+        .unwrap_or_else(|e| panic!("{}", e.text()));
         let seen = std::sync::Mutex::new(Vec::<String>::new());
         let fake = |p: &str, a: &[&str]| {
             seen.lock()
@@ -1053,7 +1063,8 @@ mod tests {
     async fn unified_systemd_manages_worker_install_status_restart_and_uninstall() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let root = std::env::temp_dir().join(format!("bfm-unit-w-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("superaligned-unit-w-{}", uuid::Uuid::new_v4()));
         let bin = root.join("bin");
         let _ = std::fs::create_dir_all(&bin);
         let sa_exe = bin.join("superaligned");
@@ -1066,12 +1077,15 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
 
         let home = root.to_string_lossy().into_owned();
-        let raw =
-            bfm_engine::core::toml_json::parse("database_url = \"postgres://u@127.0.0.1:1/x\"\n")
-                .unwrap_or_else(|e| panic!("{e}"));
-        let cfg =
-            bfm_engine::service::config::parse_config(&raw, &bfm_engine::core::compat::Env::new())
-                .unwrap_or_else(|e| panic!("{}", e.text()));
+        let raw = superaligned_engine::core::toml_json::parse(
+            "database_url = \"postgres://u@127.0.0.1:1/x\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = superaligned_engine::service::config::parse_config(
+            &raw,
+            &superaligned_engine::core::compat::Env::new(),
+        )
+        .unwrap_or_else(|e| panic!("{}", e.text()));
         let seen = std::sync::Mutex::new(Vec::<String>::new());
         let fake = |p: &str, a: &[&str]| {
             seen.lock()
@@ -1188,16 +1202,21 @@ mod tests {
     }
 
     fn test_cfg() -> Config {
-        let raw =
-            bfm_engine::core::toml_json::parse("database_url = \"postgres://u@127.0.0.1:1/x\"\n")
-                .unwrap_or_else(|e| panic!("{e}"));
-        bfm_engine::service::config::parse_config(&raw, &bfm_engine::core::compat::Env::new())
-            .unwrap_or_else(|e| panic!("{}", e.text()))
+        let raw = superaligned_engine::core::toml_json::parse(
+            "database_url = \"postgres://u@127.0.0.1:1/x\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        superaligned_engine::service::config::parse_config(
+            &raw,
+            &superaligned_engine::core::compat::Env::new(),
+        )
+        .unwrap_or_else(|e| panic!("{}", e.text()))
     }
 
     #[tokio::test]
     async fn doctor_is_silent_when_systemd_unit_is_not_installed() {
-        let home = std::env::temp_dir().join(format!("bfm-doc-none-{}", uuid::Uuid::new_v4()));
+        let home =
+            std::env::temp_dir().join(format!("superaligned-doc-none-{}", uuid::Uuid::new_v4()));
         let home_str = home.to_string_lossy().into_owned();
         let called = std::sync::atomic::AtomicBool::new(false);
         let fake = |_p: &str, _a: &[&str]| {
@@ -1226,7 +1245,8 @@ mod tests {
 
     #[tokio::test]
     async fn doctor_reports_inactive_not_listening_and_active_systemd_unit() {
-        let home = std::env::temp_dir().join(format!("bfm-doc-unit-{}", uuid::Uuid::new_v4()));
+        let home =
+            std::env::temp_dir().join(format!("superaligned-doc-unit-{}", uuid::Uuid::new_v4()));
         let home_str = home.to_string_lossy().into_owned();
         let unit = unit_path(&home_str);
         if let Some(parent) = Path::new(&unit).parent() {
@@ -1371,7 +1391,8 @@ mod tests {
 
     #[tokio::test]
     async fn install_probes_systemctl_before_writing_and_honors_xdg_and_missing_loginctl() {
-        let root = std::env::temp_dir().join(format!("bfm-unit-probe-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("superaligned-unit-probe-{}", uuid::Uuid::new_v4()));
         let home = root.join("home").to_string_lossy().into_owned();
         let xdg = root.join("xdg").to_string_lossy().into_owned();
         let mut env = Env::new();
@@ -1481,7 +1502,8 @@ mod tests {
 
     #[tokio::test]
     async fn uninstall_cleans_legacy_unit_without_failing_when_current_unit_is_absent() {
-        let root = std::env::temp_dir().join(format!("bfm-unit-legacy-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("superaligned-unit-legacy-{}", uuid::Uuid::new_v4()));
         let home = root.join("home").to_string_lossy().into_owned();
         let legacy = systemd_user_dir(&home, None)
             .join(LEGACY_UNIT)
@@ -1547,7 +1569,8 @@ mod tests {
     async fn systemd_restart_migrates_legacy_units_and_legacy_binary_execstart() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let root = std::env::temp_dir().join(format!("bfm-unit-mig-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("superaligned-unit-mig-{}", uuid::Uuid::new_v4()));
         let bin = root.join("bin");
         let _ = std::fs::create_dir_all(&bin);
         let sa_exe = bin.join("superaligned");
@@ -1657,7 +1680,8 @@ mod tests {
     async fn cloud_worker_systemd_install_restart_and_detect_loaded_migrate_legacy_worker() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let root = std::env::temp_dir().join(format!("bfm-unit-cw-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("superaligned-unit-cw-{}", uuid::Uuid::new_v4()));
         let bin = root.join("bin");
         let _ = std::fs::create_dir_all(&bin);
         let sa_exe = bin.join("superaligned");
@@ -1744,6 +1768,45 @@ mod tests {
                 .any(|l| l == "systemctl --user restart bfm-worker.service"),
             "{calls:?}"
         );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn server_unit_pointing_at_legacy_home_config_needs_migration() {
+        let root =
+            std::env::temp_dir().join(format!("superaligned-unit-cfg-{}", uuid::Uuid::new_v4()));
+        let home = root.to_string_lossy().into_owned();
+        let state = superaligned_engine::core::compat::state_dir(&home);
+        std::fs::create_dir_all(&state).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(systemd_user_dir(&home, None)).unwrap_or_else(|e| panic!("{e}"));
+        let legacy = superaligned_engine::core::compat::legacy_home_config(&home);
+        let unit = render_unit("/opt/bin/superaligned", &legacy, "/tmp/s.log", "/usr/bin");
+        std::fs::write(unit_path(&home), unit).unwrap_or_else(|e| panic!("{e}"));
+        let fake = |_: &str, _: &[&str]| Exec {
+            status: Some(0),
+            stdout: String::new(),
+            stderr: String::new(),
+        };
+        let c = Linux {
+            home: home.clone(),
+            xdg_config_home: None,
+            user: "rob".to_owned(),
+            exe: "/opt/bin/superaligned".to_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &fake,
+            ops: &Quiet,
+        };
+
+        assert!(needs_server_migration(&c));
+        assert!(!needs_worker_migration(&c));
+        assert!(restart_server_only(&c).is_err());
+
+        std::fs::write(&legacy, "").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(superaligned_engine::core::compat::home_config(&home), "")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!needs_server_migration(&c));
 
         let _ = std::fs::remove_dir_all(&root);
     }

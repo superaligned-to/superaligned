@@ -4,7 +4,7 @@ Superaligned self-hosts as a three-service Docker Compose stack: PostgreSQL (`db
 
 ## Quickstart
 
-The repository ships a `compose.yml` with `db` (`postgres:18-alpine`), `server` (`superaligned-server`), and `worker` (`superaligned-worker`). With the default `SUPERALIGNED_PROVIDER=passthrough`, it needs no LLM provider keys and serves all graph, lexical search, query, traversal, recall, and ACLP hook endpoints directly.
+The repository ships a `compose.yml` with `db` (`postgres:18-alpine`), a one-shot `db-rename` upgrade step, `server` (`superaligned-server`), and `worker` (`superaligned-worker`). With the default `SUPERALIGNED_PROVIDER=passthrough`, it needs no LLM provider keys and serves all graph, lexical search, query, traversal, recall, and ACLP hook endpoints directly.
 
 ```bash
 git clone https://github.com/superaligned-to/superaligned.git
@@ -185,9 +185,10 @@ To change the startup ontology, import a YAML or JSON ontology via `superaligned
 ## Postgres
 
 - Plain PostgreSQL 13 or later (no extra extensions required). `compose.yml` uses `postgres:18-alpine`.
-- The role in `SUPERALIGNED_DATABASE_URL` needs `CREATE` on the database so `superaligned-server` can create the catalog schema (`bfm`) and per-graph schemas.
+- The role in `SUPERALIGNED_DATABASE_URL` needs `CREATE` on the database so `superaligned-server` can create the catalog schema (`memory`) and per-graph schemas (`memory_g_<name>`).
 - Keep `SUPERALIGNED_PG_POOL_MAX` below your database's connection limit.
-- Catalog tables live in schema `bfm` by default; add `?schema=<name>` to `SUPERALIGNED_DATABASE_URL` to use another schema.
+- Catalog tables live in schema `memory` by default; add `?schema=<name>` to `SUPERALIGNED_DATABASE_URL` to use another schema.
+- Upgrading from 0.5.x renames schema `bfm` and its `bfm_g_<name>` graph schemas to `memory` and `memory_g_<name>` on first start; stop every pre-0.6 server and worker first, and see [Configuration](configuration.md) for the ownership it needs.
 - On a systemd host, a PostgreSQL that runs as a regular (non-system) OS user loses its shared memory when that user's last login session ends, because systemd-logind defaults to `RemoveIPC=yes`. New connections then fail with `could not open shared memory segment "/PostgreSQL.NNN"`. Create the service user with `useradd --system`, or set `dynamic_shared_memory_type = mmap` in `postgresql.conf`, or set `RemoveIPC=no` in `/etc/systemd/logind.conf`. The local cluster that `superaligned` manages on Linux already uses `mmap`.
 
 ### TLS
@@ -207,7 +208,7 @@ For a private CA, mount the CA file and pass its URL-encoded path as `sslrootcer
 services:
   server:
     environment:
-      SUPERALIGNED_DATABASE_URL: postgres://bfm:secret@db.example.com:5432/bfm?sslmode=verify-full&sslrootcert=%2Frun%2Fcerts%2Fca.pem
+      SUPERALIGNED_DATABASE_URL: postgres://memory:secret@db.example.com:5432/superaligned?sslmode=verify-full&sslrootcert=%2Frun%2Fcerts%2Fca.pem
     volumes:
       - ./ca.pem:/run/certs/ca.pem:ro
 ```
@@ -239,7 +240,8 @@ The worker Docker `HEALTHCHECK` runs `superaligned-worker probe` against `http:/
 
 1. Take a point-in-time-recovery marker or `pg_dump`. Migrations only go forward.
 2. Update `SUPERALIGNED_VERSION` (or image tags in `compose.yml`) and run `docker compose pull && docker compose up -d --wait` (or `--build` from source).
-3. On boot, `superaligned-server` creates any missing schema under a PostgreSQL advisory lock and refuses a database at another schema version, then `/readyz` turns `200` and `worker` replays any buffered spool turns from `workerdata`.
+3. Before `server` starts, the one-shot `db-rename` service renames the PostgreSQL role `bfm` left by an earlier release to `memory` and its database `bfm` to `superaligned`, and does nothing when they already exist. The database rename needs no other session on `bfm`, so it waits about 10 seconds for one to end and never ends sessions itself. If `bfm` is still in use, usually by the outgoing server, the service keeps the database and its name, logs the reason and succeeds; `server` then finds no `superaligned` database and uses `bfm` for that run. To finish the rename, run `docker compose stop server`, then `docker compose up -d --wait`. A role renamed this way keeps a SCRAM password; an MD5 password is cleared and must be set again.
+4. On boot, `superaligned-server` creates any missing schema under a PostgreSQL advisory lock and refuses a database at another schema version, then `/readyz` turns `200` and `worker` replays any buffered spool turns from `workerdata`.
 
 ## Backups
 

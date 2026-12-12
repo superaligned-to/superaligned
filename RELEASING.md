@@ -4,16 +4,16 @@ Only a maintainer cuts a tag.
 
 ## Product
 
-One SemVer product version lives in `[workspace.package]` in `Cargo.toml` and is mirrored in `workers/bfm-worker/Cargo.toml`.
+One SemVer product version lives in `[workspace.package]` in `Cargo.toml` and is mirrored in `workers/superaligned-worker/Cargo.toml`.
 
 1. Run `node scripts/release-prepare.mjs X.Y.Z`. It bumps `[workspace.package]` in
-   `Cargo.toml` and `workers/bfm-worker/Cargo.toml`, refreshes both `Cargo.lock`
+   `Cargo.toml` and `workers/superaligned-worker/Cargo.toml`, refreshes both `Cargo.lock`
    files, regenerates `docs/openapi.json` and the SDK contract copies
    (`sdks/*/contracts/*`), and commits `chore(release): prepare X.Y.Z`.
 2. Generate the changelog for the release tag with
    `git-cliff --tag vX.Y.Z -o CHANGELOG.md` and commit the updated `CHANGELOG.md`.
 3. Tag `vX.Y.Z`. `.github/workflows/release.yml` verifies both `Cargo.toml` and
-   `workers/bfm-worker/Cargo.toml` match the tag, builds and smokes `superaligned`,
+   `workers/superaligned-worker/Cargo.toml` match the tag, builds and smokes `superaligned`,
    `aclp-hook`, and `superaligned-worker` across `darwin-arm64`, `darwin-x86_64`,
    `linux-x86_64`, `linux-aarch64`, `windows-x86_64`, and `windows-aarch64`,
    packages native installers (`.pkg` on macOS, `.deb` and `.rpm` on Linux,
@@ -62,6 +62,6 @@ PyPI. `superaligned-aclp` is released from `superaligned-to/aclp-sdk` with a
 
 ## Internal crates
 
-`bfm-engine`, `aclp-hooks`, `superaligned-cli`, `bfm-worker`, and `bfm-tests` set `publish = false`
+`superaligned-engine`, `aclp-hooks`, `superaligned-cli`, `superaligned-worker`, and `superaligned-tests` set `publish = false`
 and keep the workspace version.
 They are never published.

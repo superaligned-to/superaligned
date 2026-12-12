@@ -156,7 +156,6 @@
 
 | Variable                              | Default                                           | Used By                          | Description                                                                                            |
 | ------------------------------------- | ------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `SUPERALIGNED_CONFIG`                 | `~/.superaligned/config.toml`                     | CLI, server                      | Path to `config.toml` (also reads legacy `bfm.toml`)                                                   |
 | `SUPERALIGNED_DATABASE_URL`           | local PG18 DSN                                    | server                           | PostgreSQL connection URL                                                                              |
 | `SUPERALIGNED_ADMIN_TOKEN`            | unset                                             | server                           | Admin bearer token when `auth_mode = "tokens"`                                                         |
 | `SUPERALIGNED_PUBLIC_URL`             | unset                                             | server                           | Public base URL for remote/proxied deployments                                                         |

@@ -1,0 +1,108 @@
+[package]
+name = "superaligned-tests"
+description = "Cross-crate integration, contract, lifecycle, wire, MCP, and CLI test suites for Superaligned."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+superaligned-engine = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+superaligned-cli = { workspace = true }
+tokio-postgres = { workspace = true }
+[[test]]
+name = "wire_graph_routes"
+path = "tests/wire/graph_routes.rs"
+
+[[test]]
+name = "wire_graph_algo_routes"
+path = "tests/wire/graph_algo_routes.rs"
+
+[[test]]
+name = "wire_search_routes"
+path = "tests/wire/search_routes.rs"
+
+[[test]]
+name = "service_erase"
+path = "tests/service/erase.rs"
+
+[[test]]
+name = "service_ontology"
+path = "tests/service/ontology.rs"
+
+[[test]]
+name = "service_source_turns"
+path = "tests/service/source_turns.rs"
+
+[[test]]
+name = "contract_pg_round_trip"
+path = "tests/contract/pg_round_trip.rs"
+
+[[test]]
+name = "contract_stored_graph"
+path = "tests/contract/stored_graph.rs"
+
+[[test]]
+name = "config_round_trip"
+path = "tests/config/round_trip.rs"
+
+[[test]]
+name = "wire_access_log"
+path = "tests/wire/access_log.rs"
+
+[[test]]
+name = "wire_http_transport"
+path = "tests/wire/http_transport.rs"
+
+[[test]]
+name = "wire_auth_seam"
+path = "tests/wire/auth_seam.rs"
+
+[[test]]
+name = "service_recall_cache"
+path = "tests/service/recall_cache.rs"
+
+[[test]]
+name = "wire_boot_admin"
+path = "tests/wire/boot_admin.rs"
+
+[[test]]
+name = "cli_smoke"
+path = "tests/cli/smoke.rs"
+
+[[test]]
+name = "wire_openapi_responses"
+path = "tests/wire/openapi_responses.rs"
+
+[[test]]
+name = "wire_token_auth"
+path = "tests/wire/token_auth.rs"
+
+[[test]]
+name = "wire_worker_writes"
+path = "tests/wire/worker_writes.rs"
+
+[[test]]
+name = "wire_mcp_graph"
+path = "tests/wire/mcp_graph.rs"
+
+[[test]]
+name = "wire_acceptance_isolation"
+path = "tests/wire/acceptance_isolation/mod.rs"
+
+[[test]]
+name = "wire_acceptance_s02"
+path = "tests/wire/acceptance_s02/mod.rs"
+
+[[test]]
+name = "service_embeddings_warn_log"
+path = "tests/service/embeddings_warn_log.rs"

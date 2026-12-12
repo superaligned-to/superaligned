@@ -8,7 +8,7 @@
 
 All three SDKs expose the same elemental memory and graph verbs as the Superaligned CLI and MCP server (`remember`, `recall`, `search`, `get`, `list`, `update`, `correct`, `retract`, `forget`, `link`, `neighbors`, `create_entity`/`createEntity`, `close_entity`/`closeEntity`, `batch`), plus `graphs.*` for graph catalog and ontology management. For the complete HTTP surface, see [api.md](api.md) and [openapi.json](openapi.json).
 
-For Rust applications that want to embed the graph engine in-process without running an HTTP server, depend on the workspace crate `bfm-engine` directly.
+For Rust applications that want to embed the graph engine in-process without running an HTTP server, depend on the workspace crate `superaligned-engine` directly.
 
 ## What the SDKs cover
 
@@ -138,9 +138,9 @@ async fn main() -> Result<(), superaligned::Error> {
 
 Graph reads, `search`, `list`, and `neighbors` accept an optional integer `revision` (pinning an exact graph commit) and/or RFC 3339 `as_of` timestamp (valid-time filter).
 
-## Delegation (`BFM-On-Behalf-Of`)
+## Delegation (`Superaligned-On-Behalf-Of`)
 
-Service tokens with `delegate = true` can pass `BFM-On-Behalf-Of` to act within the intersection of their own grants and the origin token's grants, attributing writes to the origin token:
+Service tokens with `delegate = true` can pass `Superaligned-On-Behalf-Of` to act within the intersection of their own grants and the origin token's grants, attributing writes to the origin token:
 
 - **Rust**: `Client::builder(url).bearer(service_token).on_behalf_of("tok-origin").build()?` or `client.with_on_behalf_of("tok-origin")?` (plus `client.without_on_behalf_of()`).
 - **TypeScript**: `createClient({ baseUrl, bearer: serviceToken, onBehalfOf: 'tok-origin' })` (or `makeSuperalignedClient`), or per-call `{ onBehalfOf: 'tok-origin' }`.

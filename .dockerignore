@@ -4,7 +4,7 @@
 !rust-toolchain.toml
 !crates/
 !sdks/rust/
-!workers/bfm-worker/
+!workers/superaligned-worker/
 !docs/openapi.json
 **/target
 **/.env*

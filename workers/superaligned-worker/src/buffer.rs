@@ -1,0 +1,682 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+
+pub const SPOOL: &str = "spool.jsonl";
+pub const FAILED: &str = "failed.jsonl";
+pub const MAX_TRIES: u32 = 3;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Turn {
+    pub id: String,
+    pub role: String,
+    pub content: String,
+    pub at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_group: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BufferStats {
+    pub spool_sessions: usize,
+    pub spool_turns: usize,
+    pub failed_turns: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Requeued {
+    pub turns: usize,
+    pub sessions: usize,
+    pub duplicates: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Line {
+    session: String,
+    #[serde(flatten)]
+    turn: Turn,
+}
+
+struct Pending {
+    turns: Vec<Turn>,
+    seen: Instant,
+    ended: bool,
+    flush: bool,
+    fails: u32,
+}
+
+struct State {
+    file: Option<File>,
+    sessions: BTreeMap<String, Pending>,
+}
+
+pub struct Buffer {
+    path: PathBuf,
+    state: Mutex<State>,
+}
+
+fn append(path: &Path) -> Result<File, String> {
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|e| format!("open spool {}: {e}", path.display()))
+}
+
+fn encode(session: &str, turn: &Turn) -> Result<String, String> {
+    serde_json::to_string(&Line {
+        session: session.to_owned(),
+        turn: turn.clone(),
+    })
+    .map_err(|e| format!("encode spool line: {e}"))
+}
+
+fn replay(path: &Path) -> Result<BTreeMap<String, Pending>, String> {
+    let mut out: BTreeMap<String, Pending> = BTreeMap::new();
+    let Ok(f) = File::open(path) else {
+        return Ok(out);
+    };
+    let now = Instant::now();
+    for raw in BufReader::new(f).lines() {
+        let raw = raw.map_err(|e| format!("read spool {}: {e}", path.display()))?;
+        let Ok(mut line) = serde_json::from_str::<Line>(&raw) else {
+            continue;
+        };
+        line.turn.content = crate::scrub::scrub_text(&line.turn.content);
+        out.entry(line.session)
+            .or_insert_with(|| Pending {
+                turns: Vec::new(),
+                seen: now,
+                ended: false,
+                flush: false,
+                fails: 0,
+            })
+            .turns
+            .push(line.turn);
+    }
+    Ok(out)
+}
+
+fn scrub_failed_file(path: &Path) -> Result<(), String> {
+    let Ok(f) = File::open(path) else {
+        return Ok(());
+    };
+    let mut lines = Vec::new();
+    let mut changed = false;
+    for raw in BufReader::new(f).lines() {
+        let raw = raw.map_err(|e| format!("read {}: {e}", path.display()))?;
+        if let Ok(mut line) = serde_json::from_str::<Line>(&raw) {
+            let scrubbed = crate::scrub::scrub_text(&line.turn.content);
+            if scrubbed != line.turn.content {
+                line.turn.content = scrubbed;
+                lines.push(encode(&line.session, &line.turn)?);
+                changed = true;
+            } else {
+                lines.push(raw);
+            }
+        } else {
+            let scrubbed = crate::scrub::scrub_text(&raw);
+            if scrubbed != raw {
+                changed = true;
+            }
+            lines.push(scrubbed);
+        }
+    }
+    if !changed {
+        return Ok(());
+    }
+    let tmp = path.with_extension("jsonl.tmp");
+    let mut body = lines.join("\n");
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    let mut out = File::create(&tmp).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    out.write_all(body.as_bytes())
+        .and_then(|()| out.sync_all())
+        .map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    drop(out);
+    if let Err(err) =
+        std::fs::rename(&tmp, path).map_err(|e| format!("replace {}: {e}", path.display()))
+    {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
+}
+
+impl Buffer {
+    pub fn open(dir: &Path) -> Result<Self, String> {
+        std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+        let path = dir.join(SPOOL);
+        let sessions = replay(&path)?;
+        scrub_failed_file(&dir.join(FAILED))?;
+        let buf = Self {
+            state: Mutex::new(State {
+                file: None,
+                sessions,
+            }),
+            path,
+        };
+        buf.rewrite(&mut buf.lock())?;
+        Ok(buf)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn ensure_file<'a>(&self, st: &'a mut State) -> Result<&'a mut File, String> {
+        if st.file.is_none() {
+            let file = append(&self.path)?;
+            return Ok(st.file.insert(file));
+        }
+        st.file
+            .as_mut()
+            .ok_or_else(|| format!("open spool {}", self.path.display()))
+    }
+
+    fn rewrite(&self, st: &mut State) -> Result<(), String> {
+        let tmp = self.path.with_extension("jsonl.tmp");
+        let mut body = String::new();
+        for (s, p) in &st.sessions {
+            for t in &p.turns {
+                body.push_str(&encode(s, t)?);
+                body.push('\n');
+            }
+        }
+        let mut f = File::create(&tmp).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        f.write_all(body.as_bytes())
+            .and_then(|()| f.sync_all())
+            .map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        drop(f);
+        st.file = None;
+        if let Err(err) = std::fs::rename(&tmp, &self.path)
+            .map_err(|e| format!("replace {}: {e}", self.path.display()))
+        {
+            let _ = std::fs::remove_file(&tmp);
+            st.file = append(&self.path).ok();
+            return Err(err);
+        }
+        st.file = Some(append(&self.path)?);
+        Ok(())
+    }
+
+    pub fn push(&self, session: &str, mut turn: Turn) -> Result<(), String> {
+        turn.content = crate::scrub::scrub_text(&turn.content);
+        let line = encode(session, &turn)?;
+        let mut st = self.lock();
+        let file = self.ensure_file(&mut st)?;
+        writeln!(file, "{line}")
+            .and_then(|()| file.flush())
+            .map_err(|e| format!("append spool: {e}"))?;
+        let p = st.sessions.entry(session.to_owned()).or_insert(Pending {
+            turns: Vec::new(),
+            seen: Instant::now(),
+            ended: false,
+            flush: false,
+            fails: 0,
+        });
+        p.turns.push(turn);
+        p.seen = Instant::now();
+        Ok(())
+    }
+
+    pub fn end(&self, session: &str) {
+        if let Some(p) = self.lock().sessions.get_mut(session) {
+            p.ended = true;
+        }
+    }
+
+    pub fn flush_now(&self, session: &str) {
+        if let Some(p) = self.lock().sessions.get_mut(session) {
+            p.flush = true;
+        }
+    }
+
+    #[must_use]
+    pub fn due(&self, idle: Duration) -> Vec<(String, Vec<Turn>)> {
+        self.lock()
+            .sessions
+            .iter()
+            .filter(|(_, p)| p.ended || p.flush || p.seen.elapsed() >= idle)
+            .map(|(s, p)| (s.clone(), p.turns.clone()))
+            .collect()
+    }
+
+    pub fn done(&self, session: &str, n: usize) -> Result<(), String> {
+        let mut st = self.lock();
+        let empty = match st.sessions.get_mut(session) {
+            Some(p) => {
+                p.turns.drain(..n.min(p.turns.len()));
+                p.flush = false;
+                p.turns.is_empty()
+            }
+            None => return Ok(()),
+        };
+        if empty {
+            st.sessions.remove(session);
+        }
+        self.rewrite(&mut st)
+    }
+
+    pub fn failed(&self, session: &str, n: usize) -> Result<bool, String> {
+        let mut st = self.lock();
+        let Some(p) = st.sessions.get_mut(session) else {
+            return Ok(false);
+        };
+        p.fails += 1;
+        p.ended = false;
+        p.flush = false;
+        p.seen = Instant::now();
+        if p.fails < MAX_TRIES {
+            return Ok(false);
+        }
+        let dead: Vec<Turn> = p.turns.drain(..n.min(p.turns.len())).collect();
+        if p.turns.is_empty() {
+            st.sessions.remove(session);
+        }
+        let path = self.path.with_file_name(FAILED);
+        let mut f = append(&path)?;
+        for t in &dead {
+            writeln!(f, "{}", encode(session, t)?)
+                .map_err(|e| format!("append {}: {e}", path.display()))?;
+        }
+        drop(f);
+        self.rewrite(&mut st)?;
+        Ok(true)
+    }
+
+    pub fn requeue_failed(&self) -> Result<Requeued, String> {
+        let path = self.path.with_file_name(FAILED);
+        let mut st = self.lock();
+        let Ok(f) = File::open(&path) else {
+            return Ok(Requeued::default());
+        };
+        let mut seen: BTreeSet<(String, String)> = st
+            .sessions
+            .iter()
+            .flat_map(|(s, p)| p.turns.iter().map(|t| (s.clone(), t.id.clone())))
+            .collect();
+        let mut out = Requeued::default();
+        let mut sessions = BTreeSet::new();
+        let now = Instant::now();
+        for raw in BufReader::new(f).lines() {
+            let raw = raw.map_err(|e| format!("read {}: {e}", path.display()))?;
+            let Ok(line) = serde_json::from_str::<Line>(&raw) else {
+                continue;
+            };
+            if !seen.insert((line.session.clone(), line.turn.id.clone())) {
+                out.duplicates += 1;
+                continue;
+            }
+            let p = st.sessions.entry(line.session.clone()).or_insert(Pending {
+                turns: Vec::new(),
+                seen: now,
+                ended: false,
+                flush: true,
+                fails: 0,
+            });
+            p.flush = true;
+            p.fails = 0;
+            p.turns.push(line.turn);
+            sessions.insert(line.session);
+            out.turns += 1;
+        }
+        out.sessions = sessions.len();
+        if out.turns > 0 {
+            self.rewrite(&mut st)?;
+        }
+        File::create(&path).map_err(|e| format!("clear {}: {e}", path.display()))?;
+        Ok(out)
+    }
+
+    #[must_use]
+    pub fn pending(&self) -> usize {
+        self.lock().sessions.values().map(|p| p.turns.len()).sum()
+    }
+
+    #[must_use]
+    pub fn stats(&self) -> BufferStats {
+        let (spool_sessions, spool_turns) = {
+            let st = self.lock();
+            (
+                st.sessions.len(),
+                st.sessions.values().map(|p| p.turns.len()).sum(),
+            )
+        };
+        let failed_path = self.path.with_file_name(FAILED);
+        let failed_turns = File::open(&failed_path).map_or(0, |f| {
+            BufReader::new(f)
+                .lines()
+                .map_while(Result::ok)
+                .filter(|line| !line.trim().is_empty())
+                .count()
+        });
+        BufferStats {
+            spool_sessions,
+            spool_turns,
+            failed_turns,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir() -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "superaligned-worker-buf-{}",
+            uuid::Uuid::new_v4().simple()
+        ))
+    }
+
+    fn turn(id: &str) -> Turn {
+        Turn {
+            id: id.to_owned(),
+            role: "user".to_owned(),
+            content: format!("turn {id}"),
+            at: "2026-11-30T10:00:00Z".to_owned(),
+            workspace: None,
+            workspace_path: None,
+            agent_id: None,
+            is_group: false,
+        }
+    }
+
+    #[test]
+    fn requeue_failed_moves_failed_turns_back_and_makes_them_due_now() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        b.push("a", turn("1")).unwrap_or_else(|e| panic!("{e}"));
+        b.push("a", turn("2")).unwrap_or_else(|e| panic!("{e}"));
+        for _ in 0..MAX_TRIES {
+            b.failed("a", 2).unwrap_or_else(|e| panic!("{e}"));
+        }
+        assert_eq!(b.pending(), 0);
+        assert_eq!(b.stats().failed_turns, 2);
+        b.push("a", turn("2")).unwrap_or_else(|e| panic!("{e}"));
+
+        let r = b.requeue_failed().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            r,
+            Requeued {
+                turns: 1,
+                sessions: 1,
+                duplicates: 1
+            }
+        );
+        assert_eq!(b.stats().failed_turns, 0);
+        let due = b.due(Duration::from_secs(3600));
+        assert_eq!(due.len(), 1);
+        assert_eq!(
+            due[0].1.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["2", "1"]
+        );
+        drop(b);
+
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(b.pending(), 2);
+        assert_eq!(
+            b.requeue_failed().unwrap_or_else(|e| panic!("{e}")),
+            Requeued::default()
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn turns_survive_a_restart_and_a_flushed_session_leaves_the_spool() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        for (s, id) in [("a", "1"), ("b", "2"), ("a", "3")] {
+            b.push(s, turn(id)).unwrap_or_else(|e| panic!("{e}"));
+        }
+        drop(b);
+
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(b.pending(), 3);
+        assert!(b.due(Duration::from_secs(60)).is_empty());
+        b.end("a");
+        let due = b.due(Duration::from_secs(60));
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].0, "a");
+        assert_eq!(
+            due[0].1.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["1", "3"]
+        );
+        b.done("a", 2).unwrap_or_else(|e| panic!("{e}"));
+        drop(b);
+
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        let left = b.due(Duration::ZERO);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].0, "b");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_turn_that_arrives_during_a_flush_stays_and_a_torn_line_is_skipped() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        b.push("s", turn("1")).unwrap_or_else(|e| panic!("{e}"));
+        let n = b.due(Duration::ZERO)[0].1.len();
+        b.push("s", turn("2")).unwrap_or_else(|e| panic!("{e}"));
+        b.done("s", n).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(b.due(Duration::ZERO)[0].1, [turn("2")]);
+        drop(b);
+
+        let mut f = append(&d.join(SPOOL)).unwrap_or_else(|e| panic!("{e}"));
+        f.write_all(b"{\"session\":\"s\",\"id\":")
+            .unwrap_or_else(|e| panic!("{e}"));
+        drop(f);
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(b.pending(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_session_that_keeps_failing_moves_to_the_failed_file() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        b.push("s", turn("1")).unwrap_or_else(|e| panic!("{e}"));
+        b.end("s");
+        for _ in 1..MAX_TRIES {
+            assert_eq!(b.failed("s", 1), Ok(false));
+            assert!(b.due(Duration::from_secs(60)).is_empty());
+        }
+        assert_eq!(b.failed("s", 1), Ok(true));
+        assert_eq!(b.pending(), 0);
+        let kept = std::fs::read_to_string(d.join(FAILED)).unwrap_or_default();
+        assert!(kept.contains("\"turn 1\""), "{kept}");
+        drop(b);
+        assert_eq!(Buffer::open(&d).map(|b| b.pending()), Ok(0));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn flush_now_makes_a_session_due_without_ending_later_turns() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        b.push("s", turn("1")).unwrap_or_else(|e| panic!("{e}"));
+        assert!(b.due(Duration::from_secs(60)).is_empty());
+        b.flush_now("s");
+        assert_eq!(b.due(Duration::from_secs(60)).len(), 1);
+        b.push("s", turn("2")).unwrap_or_else(|e| panic!("{e}"));
+        b.done("s", 1).unwrap_or_else(|e| panic!("{e}"));
+        assert!(b.due(Duration::from_secs(60)).is_empty());
+        assert_eq!(b.due(Duration::ZERO)[0].1, [turn("2")]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn stats_track_sessions_turns_failed_turns_and_scope_metadata() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            b.stats(),
+            BufferStats {
+                spool_sessions: 0,
+                spool_turns: 0,
+                failed_turns: 0,
+            }
+        );
+        let mut t = turn("1");
+        t.agent_id = Some("work".to_owned());
+        t.is_group = true;
+        b.push("s1", t.clone()).unwrap_or_else(|e| panic!("{e}"));
+        b.push("s2", turn("2")).unwrap_or_else(|e| panic!("{e}"));
+        b.push("s2", turn("3")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            b.stats(),
+            BufferStats {
+                spool_sessions: 2,
+                spool_turns: 3,
+                failed_turns: 0,
+            }
+        );
+        drop(b);
+
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        let replayed = b.due(Duration::ZERO);
+        let s1_turn = replayed
+            .iter()
+            .find(|(s, _)| s == "s1")
+            .and_then(|(_, ts)| ts.first())
+            .unwrap_or_else(|| panic!("missing s1"));
+        assert_eq!(s1_turn.agent_id.as_deref(), Some("work"));
+        assert!(s1_turn.is_group);
+
+        for _ in 0..MAX_TRIES {
+            let _ = b.failed("s2", 2);
+        }
+        assert_eq!(
+            b.stats(),
+            BufferStats {
+                spool_sessions: 1,
+                spool_turns: 1,
+                failed_turns: 2,
+            }
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn buffer_redacts_secrets_before_spooling_and_failing_and_on_replay() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        let api_key = format!("{}{}", "sk-", "abcdefghij0123456789xy");
+        let gh_tok = format!("{}{}", "ghp_", "0123456789abcdef0123");
+        let db_val = "s3cret_db_val";
+        let mut secret_turn = turn("sec-1");
+        secret_turn.content = format!(
+            "VARCO_MASTER_KEY=mk_live_9876543210 postgres://superaligned:{db_val}@db:5432/superaligned Authorization: Bearer tok-live-5555 {api_key}"
+        );
+        b.push("s-sec", secret_turn)
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let spooled = std::fs::read_to_string(d.join(SPOOL)).unwrap_or_default();
+        for leaked in [
+            "mk_live_9876543210",
+            db_val,
+            "tok-live-5555",
+            api_key.as_str(),
+        ] {
+            assert!(
+                !spooled.contains(leaked),
+                "secret leaked to spool: {spooled}"
+            );
+        }
+        assert!(spooled.contains("VARCO_MASTER_KEY=[REDACTED]"), "{spooled}");
+        assert!(
+            spooled.contains("postgres://superaligned:[REDACTED]@db:5432/superaligned"),
+            "{spooled}"
+        );
+        assert!(
+            spooled.contains("Authorization: Bearer [REDACTED]"),
+            "{spooled}"
+        );
+
+        let due = b.due(Duration::ZERO);
+        assert_eq!(due.len(), 1);
+        assert!(!due[0].1[0].content.contains("mk_live_9876543210"));
+
+        for _ in 0..MAX_TRIES {
+            let _ = b.failed("s-sec", 1);
+        }
+        let failed = std::fs::read_to_string(d.join(FAILED)).unwrap_or_default();
+        for leaked in [
+            "mk_live_9876543210",
+            db_val,
+            "tok-live-5555",
+            api_key.as_str(),
+        ] {
+            assert!(
+                !failed.contains(leaked),
+                "secret leaked to failed: {failed}"
+            );
+        }
+        drop(b);
+
+        let legacy_line = serde_json::json!({
+            "session": "s-legacy",
+            "id": "leg-1",
+            "role": "user",
+            "content": format!("legacy {gh_tok} token"),
+            "at": "2026-12-09T10:00:00Z"
+        })
+        .to_string();
+        std::fs::write(d.join(SPOOL), format!("{legacy_line}\n")).unwrap_or_else(|e| panic!("{e}"));
+        let legacy_failed = serde_json::json!({
+            "session": "s-legacy-failed",
+            "id": "leg-fail-1",
+            "role": "assistant",
+            "content": format!("failed with VARCO_MASTER_KEY=mk_old_secret_123 and {gh_tok}"),
+            "at": "2026-12-09T10:00:01Z"
+        })
+        .to_string();
+        let clean_failed = serde_json::json!({
+            "session": "s-legacy-clean",
+            "id": "leg-fail-2",
+            "role": "user",
+            "content": "clean failed turn stays intact",
+            "at": "2026-12-09T10:00:02Z"
+        })
+        .to_string();
+        std::fs::write(d.join(FAILED), format!("{legacy_failed}\n{clean_failed}\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let replayed = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        let rewritten = std::fs::read_to_string(d.join(SPOOL)).unwrap_or_default();
+        assert!(!rewritten.contains(&gh_tok), "{rewritten}");
+        assert!(rewritten.contains("[REDACTED]"), "{rewritten}");
+        assert_eq!(replayed.pending(), 1);
+
+        let rewritten_failed = std::fs::read_to_string(d.join(FAILED)).unwrap_or_default();
+        assert!(
+            !rewritten_failed.contains("mk_old_secret_123"),
+            "{rewritten_failed}"
+        );
+        assert!(!rewritten_failed.contains(&gh_tok), "{rewritten_failed}");
+        assert!(
+            rewritten_failed.contains("VARCO_MASTER_KEY=[REDACTED]"),
+            "{rewritten_failed}"
+        );
+        assert!(
+            rewritten_failed.contains("clean failed turn stays intact"),
+            "{rewritten_failed}"
+        );
+        assert_eq!(replayed.stats().failed_turns, 2);
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

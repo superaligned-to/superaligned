@@ -4,8 +4,8 @@ use std::process::Stdio;
 use sha2::{Digest as _, Sha256};
 use tokio::process::Command;
 
-pub const USER: &str = "bfm";
-pub const DB: &str = "bfm";
+pub const USER: &str = "memory";
+pub const DB: &str = "superaligned";
 pub const PORT: u16 = 5432;
 pub const SOCKET_MAX: usize = 103;
 pub const CONF: &str = "memory.conf";
@@ -49,6 +49,13 @@ pub struct Names {
 }
 
 pub const NEW: Names = Names { user: USER, db: DB };
+
+pub const LEGACY: Names = Names {
+    user: "bfm",
+    db: "bfm",
+};
+
+const RENAMER: &str = "superaligned_rename";
 
 #[must_use]
 pub fn socket_len(dir: &Path) -> usize {
@@ -282,26 +289,163 @@ pub async fn psql(
     .await
 }
 
-pub async fn ensure_db(dist: &Path, addr: &Addr) -> Result<Names, String> {
+pub const MIGRATING: Names = Names {
+    user: USER,
+    db: LEGACY.db,
+};
+
+async fn rename_legacy_role(dist: &Path, addr: &Addr) -> Result<(), String> {
+    if psql(dist, addr, USER, "postgres", "select 1").await.is_ok()
+        || psql(dist, addr, LEGACY.user, "postgres", "select 1")
+            .await
+            .is_err()
+    {
+        return Ok(());
+    }
+    let login = match addr.password() {
+        Some(pw) => format!("login password '{}'", pw.replace('\'', "''")),
+        None => "login".to_owned(),
+    };
+    psql(
+        dist,
+        addr,
+        LEGACY.user,
+        "postgres",
+        &format!("drop role if exists {RENAMER}; create role {RENAMER} superuser {login}"),
+    )
+    .await?;
+    let renamed = psql(
+        dist,
+        addr,
+        RENAMER,
+        "postgres",
+        &format!("alter role {} rename to {USER}", LEGACY.user),
+    )
+    .await;
+    let owner = if renamed.is_ok() { USER } else { LEGACY.user };
+    let dropped = psql(
+        dist,
+        addr,
+        owner,
+        "postgres",
+        &format!("drop role {RENAMER}"),
+    )
+    .await;
+    renamed.map_err(|e| {
+        format!(
+            "renaming the local PostgreSQL role {} to {USER}: {e}",
+            LEGACY.user
+        )
+    })?;
+    dropped.map(|_| ())
+}
+
+async fn databases(dist: &Path, addr: &Addr, user: &str) -> Result<Vec<String>, String> {
     let found = psql(
         dist,
         addr,
-        NEW.user,
+        user,
         "postgres",
-        &format!("select 1 from pg_database where datname = '{}'", NEW.db),
+        &format!(
+            "select datname from pg_database where datname in ('{DB}', '{}')",
+            LEGACY.db
+        ),
     )
     .await?;
-    if found.trim() != "1" {
+    Ok(found.lines().map(|l| l.trim().to_owned()).collect())
+}
+
+pub async fn current(dist: &Path, addr: &Addr) -> Result<Names, String> {
+    let user = if psql(dist, addr, USER, "postgres", "select 1").await.is_ok() {
+        USER
+    } else {
+        LEGACY.user
+    };
+    let dbs = databases(dist, addr, user).await?;
+    let db = if dbs.iter().any(|d| d == DB) || !dbs.iter().any(|d| d == LEGACY.db) {
+        DB
+    } else {
+        LEGACY.db
+    };
+    Ok(Names { user, db })
+}
+
+pub async fn ensure_db(dist: &Path, addr: &Addr) -> Result<(Names, Option<String>), String> {
+    rename_legacy_role(dist, addr).await?;
+    let dbs = databases(dist, addr, USER).await?;
+    if dbs.iter().any(|d| d == DB) {
+        return Ok((NEW, None));
+    }
+    if !dbs.iter().any(|d| d == LEGACY.db) {
         psql(
             dist,
             addr,
-            NEW.user,
+            USER,
             "postgres",
-            &format!("create database {}", NEW.db),
+            &format!("create database {DB}"),
         )
         .await?;
+        return Ok((NEW, None));
     }
-    Ok(NEW)
+    let sessions = psql(
+        dist,
+        addr,
+        USER,
+        "postgres",
+        &format!(
+            "select count(*) from pg_stat_activity where datname = '{}'",
+            LEGACY.db
+        ),
+    )
+    .await?;
+    let renamed = if sessions.trim() == "0" {
+        psql(
+            dist,
+            addr,
+            USER,
+            "postgres",
+            &format!("alter database {} rename to {DB}", LEGACY.db),
+        )
+        .await
+        .map(|_| ())
+    } else {
+        Err(format!("{} other sessions are connected", sessions.trim()))
+    };
+    Ok(match renamed {
+        Ok(()) => (NEW, None),
+        Err(e) => (
+            MIGRATING,
+            Some(format!(
+                "database {} keeps its name while it is in use; `superaligned serve` tries again on its next start ({})",
+                LEGACY.db,
+                e.trim()
+            )),
+        ),
+    })
+}
+
+#[must_use]
+pub fn with_names(dsn: &str, names: &Names) -> Option<String> {
+    let mut u = url::Url::parse(dsn).ok()?;
+    u.set_path(&format!("/{}", names.db));
+    if !u.username().is_empty() {
+        u.set_username(names.user).ok()?;
+    }
+    let pairs: Vec<(String, String)> = u
+        .query_pairs()
+        .map(|(k, v)| {
+            let v = if k == "user" {
+                names.user.to_owned()
+            } else {
+                v.into_owned()
+            };
+            (k.into_owned(), v)
+        })
+        .collect();
+    if !pairs.is_empty() {
+        u.query_pairs_mut().clear().extend_pairs(pairs);
+    }
+    Some(u.to_string())
 }
 
 pub const FINGERPRINT: &str = "select table_schema || '.' || table_name || '=' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text from information_schema.tables where table_type = 'BASE TABLE' and table_schema not in ('pg_catalog', 'information_schema') order by 1";
@@ -359,7 +503,7 @@ mod tests {
                 &Addr::Socket(PathBuf::from("/Users/me/.superaligned/postgres/run")),
                 &NEW
             ),
-            "postgresql:///bfm?user=bfm&host=%2FUsers%2Fme%2F.superaligned%2Fpostgres%2Frun&port=5432&sslmode=disable"
+            "postgresql:///superaligned?user=memory&host=%2FUsers%2Fme%2F.superaligned%2Fpostgres%2Frun&port=5432&sslmode=disable"
         );
         let body = conf_body(&Addr::Socket(PathBuf::from("/tmp/it's")));
         assert!(body.contains("listen_addresses = ''"));
@@ -383,7 +527,18 @@ mod tests {
         let d = dsn(&tcp(49152), &NEW);
         assert_eq!(
             d,
-            "postgresql://bfm:s3cret@127.0.0.1:49152/bfm?sslmode=disable"
+            "postgresql://memory:s3cret@127.0.0.1:49152/superaligned?sslmode=disable"
+        );
+        for names in [LEGACY, MIGRATING] {
+            assert_eq!(
+                with_names(&dsn(&tcp(49152), &names), &NEW).as_deref(),
+                Some(d.as_str())
+            );
+        }
+        let sock = Addr::Socket(PathBuf::from("/tmp/it's"));
+        assert_eq!(
+            with_names(&dsn(&sock, &LEGACY), &MIGRATING),
+            Some(dsn(&sock, &MIGRATING))
         );
         let body = conf_body(&tcp(49152));
         assert!(body.contains("listen_addresses = '127.0.0.1'\n"));

@@ -2,9 +2,9 @@ use std::path::Path;
 use std::process::Output;
 use std::time::Duration;
 
-use bfm_engine::core::access::GraphName;
-use bfm_engine::core::compat::{env_value, state_dir};
-use bfm_engine::service::config::read_config_path;
+use superaligned_engine::core::access::GraphName;
+use superaligned_engine::core::compat::{env_value, state_dir};
+use superaligned_engine::service::config::read_config_path;
 use tokio::process::Command;
 use toml_edit::DocumentMut;
 
@@ -153,10 +153,16 @@ pub fn init_usage() -> Vec<String> {
     crate::help::for_topic("init")
 }
 
-const CONTAINER: &str = "bfm-postgres";
+const CONTAINER: &str = "superaligned-postgres";
+const LEGACY_CONTAINER: &str = "bfm-postgres";
+const DB_USER: &str = "memory";
+const DB_NAME: &str = "superaligned";
+const LEGACY_NAME: &str = "bfm";
+const RENAMER: &str = "superaligned_rename";
 const IMAGE: &str =
     "postgres:18-alpine@sha256:1018733457011bf88d81db98cf43aac6d5150afc18787dbe204771fedf80ff95";
-const VOLUME: &str = "bfm-pg";
+const VOLUME: &str = "superaligned-pg";
+const LEGACY_VOLUME: &str = "bfm-pg";
 const PORT: u16 = 54329;
 const PASSWORD_FILE: &str = "postgres.password";
 
@@ -181,27 +187,27 @@ fn stderr_of(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).trim().to_owned()
 }
 
-fn docker_dsn(pw: &str) -> Result<String, String> {
+fn docker_dsn(pw: &str, db: &str) -> Result<String, String> {
     let mut u =
-        url::Url::parse(&format!("postgres://127.0.0.1:{PORT}/bfm")).map_err(|e| e.to_string())?;
-    let _ = u.set_username("bfm");
+        url::Url::parse(&format!("postgres://127.0.0.1:{PORT}/{db}")).map_err(|e| e.to_string())?;
+    let _ = u.set_username(DB_USER);
     let _ = u.set_password(Some(pw));
     Ok(u.to_string())
 }
 
-async fn ready() -> bool {
+async fn ready(container: &str) -> bool {
     for _ in 0..60 {
         let up = docker(
             &[
                 "exec",
-                CONTAINER,
+                container,
                 "pg_isready",
                 "-h",
                 "127.0.0.1",
                 "-U",
-                "bfm",
+                DB_USER,
                 "-d",
-                "bfm",
+                DB_NAME,
             ],
             None,
         )
@@ -215,29 +221,213 @@ async fn ready() -> bool {
     false
 }
 
+async fn container_psql(container: &str, user: &str, sql: &str) -> Result<String, String> {
+    let o = docker(
+        &[
+            "exec",
+            container,
+            "psql",
+            "-X",
+            "-A",
+            "-t",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-U",
+            user,
+            "-d",
+            "postgres",
+            "-c",
+            sql,
+        ],
+        None,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    if o.status.success() {
+        Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    } else {
+        Err(stderr_of(&o))
+    }
+}
+
+async fn rename_container_role(container: &str) -> Result<(), String> {
+    if container_psql(container, DB_USER, "select 1").await.is_ok() {
+        return Ok(());
+    }
+    container_psql(
+        container,
+        LEGACY_NAME,
+        &format!("drop role if exists {RENAMER}; create role {RENAMER} superuser login"),
+    )
+    .await?;
+    let renamed = container_psql(
+        container,
+        RENAMER,
+        &format!("alter role {LEGACY_NAME} rename to {DB_USER}"),
+    )
+    .await;
+    let owner = if renamed.is_ok() {
+        DB_USER
+    } else {
+        LEGACY_NAME
+    };
+    let dropped = container_psql(container, owner, &format!("drop role {RENAMER}")).await;
+    renamed.map_err(|e| {
+        format!("renaming role {LEGACY_NAME} to {DB_USER} in container {container}: {e}")
+    })?;
+    dropped.map(|_| ())
+}
+
+async fn migrate_container(container: &str, out: &mut Vec<String>) -> Result<&'static str, String> {
+    rename_container_role(container).await?;
+    let dbs = container_psql(
+        container,
+        DB_USER,
+        &format!("select datname from pg_database where datname in ('{DB_NAME}', '{LEGACY_NAME}')"),
+    )
+    .await?;
+    let has = |db: &str| dbs.lines().any(|l| l.trim() == db);
+    if has(DB_NAME) {
+        return Ok(DB_NAME);
+    }
+    if !has(LEGACY_NAME) {
+        container_psql(container, DB_USER, &format!("create database {DB_NAME}")).await?;
+        return Ok(DB_NAME);
+    }
+    let sessions = container_psql(
+        container,
+        DB_USER,
+        &format!("select count(*) from pg_stat_activity where datname = '{LEGACY_NAME}'"),
+    )
+    .await?;
+    let renamed = if sessions.trim() == "0" {
+        container_psql(
+            container,
+            DB_USER,
+            &format!("alter database {LEGACY_NAME} rename to {DB_NAME}"),
+        )
+        .await
+        .map(|_| ())
+    } else {
+        Err(format!("{} other sessions are connected", sessions.trim()))
+    };
+    match renamed {
+        Ok(()) => {
+            out.push(format!(
+                "renamed database {LEGACY_NAME} to {DB_NAME} in container {container}"
+            ));
+            Ok(DB_NAME)
+        }
+        Err(e) => {
+            out.push(format!(
+                "database {LEGACY_NAME} in container {container} keeps its name while it is in use; `superaligned serve` tries again on its next start ({})",
+                e.trim()
+            ));
+            Ok(LEGACY_NAME)
+        }
+    }
+}
+
+pub(crate) fn docker_names(dsn: &str, db: &str) -> Option<String> {
+    let mut u = url::Url::parse(dsn).ok()?;
+    let user_ok = [LEGACY_NAME, DB_USER].contains(&u.username());
+    let path = u.path().trim_start_matches('/').to_owned();
+    let db_ok = [LEGACY_NAME, DB_NAME].contains(&path.as_str());
+    if u.host_str() != Some("127.0.0.1") || u.port() != Some(PORT) || !user_ok || !db_ok {
+        return None;
+    }
+    if u.username() == LEGACY_NAME {
+        u.set_username(DB_USER).ok()?;
+    }
+    if path == LEGACY_NAME {
+        u.set_path(db);
+    }
+    let next = u.to_string();
+    (next != dsn).then_some(next)
+}
+
+pub(crate) async fn retry_docker_names(
+    dsn: &str,
+    out: &mut Vec<String>,
+) -> Result<Option<String>, String> {
+    if docker_names(dsn, DB_NAME).is_none() {
+        return Ok(None);
+    }
+    let mut found = None;
+    for name in [CONTAINER, LEGACY_CONTAINER] {
+        let o = docker(&["inspect", "--type", "container", name], None)
+            .await
+            .map_err(|e| format!("docker is not available ({e})"))?;
+        if o.status.success() {
+            found = Some(name);
+            break;
+        }
+    }
+    let Some(name) = found else {
+        return Ok(None);
+    };
+    let db = migrate_container(name, out).await?;
+    Ok(docker_names(dsn, db))
+}
+
 pub(crate) async fn docker_local_db(home: &str, out: &mut Vec<String>) -> Result<String, String> {
     let pw_path = Path::new(&state_dir(home)).join(PASSWORD_FILE);
     let inspect = docker(&["inspect", "--type", "container", CONTAINER], None)
         .await
         .map_err(|e| format!("docker is not available ({e})"))?;
-    if inspect.status.success() {
+    if !inspect.status.success() && !stderr_of(&inspect).contains("No such") {
+        return Err(format!("docker: {}", stderr_of(&inspect)));
+    }
+    let legacy = !inspect.status.success()
+        && docker(&["inspect", "--type", "container", LEGACY_CONTAINER], None)
+            .await
+            .map_err(|e| e.to_string())?
+            .status
+            .success();
+    if inspect.status.success() || legacy {
+        let name = if legacy { LEGACY_CONTAINER } else { CONTAINER };
         let pw = std::fs::read_to_string(&pw_path).map_err(|e| {
             format!(
-                "container {CONTAINER} exists but {} is unreadable ({e})",
+                "container {name} exists but {} is unreadable ({e})",
                 pw_path.display()
             )
         })?;
-        let start = docker(&["start", CONTAINER], None)
+        let start = docker(&["start", name], None)
             .await
             .map_err(|e| e.to_string())?;
         if !start.status.success() {
-            return Err(format!("docker start {CONTAINER}: {}", stderr_of(&start)));
+            return Err(format!("docker start {name}: {}", stderr_of(&start)));
+        }
+        if !ready(name).await {
+            return Err(format!(
+                "{name} did not become ready; check `docker logs {name}`"
+            ));
+        }
+        let db = migrate_container(name, out).await?;
+        if legacy {
+            let rename = docker(&["rename", LEGACY_CONTAINER, CONTAINER], None)
+                .await
+                .map_err(|e| e.to_string())?;
+            if !rename.status.success() {
+                return Err(format!(
+                    "docker rename {LEGACY_CONTAINER} {CONTAINER}: {}",
+                    stderr_of(&rename)
+                ));
+            }
+            out.push(format!(
+                "renamed container {LEGACY_CONTAINER} to {CONTAINER}"
+            ));
         }
         out.push(format!("reusing container {CONTAINER}"));
-        return docker_dsn(pw.trim());
+        return docker_dsn(pw.trim(), db);
     }
-    if !stderr_of(&inspect).contains("No such") {
-        return Err(format!("docker: {}", stderr_of(&inspect)));
+    let old_vol = docker(&["volume", "inspect", LEGACY_VOLUME], None)
+        .await
+        .is_ok_and(|o| o.status.success());
+    if old_vol {
+        out.push(format!(
+            "volume {LEGACY_VOLUME} from a release before 0.6 has no container and is not used; the new container starts with an empty volume {VOLUME}"
+        ));
     }
     let pw = uuid::Uuid::new_v4().simple().to_string();
     let p = pw_path.to_string_lossy();
@@ -247,6 +437,8 @@ pub(crate) async fn docker_local_db(home: &str, out: &mut Vec<String>) -> Result
     write_private(&p, &format!("{pw}\n")).map_err(|e| format!("{p}: {e}"))?;
     let port = format!("127.0.0.1:{PORT}:5432");
     let vol = format!("{VOLUME}:/var/lib/postgresql");
+    let user = format!("POSTGRES_USER={DB_USER}");
+    let db = format!("POSTGRES_DB={DB_NAME}");
     let run = docker(
         &[
             "run",
@@ -260,9 +452,9 @@ pub(crate) async fn docker_local_db(home: &str, out: &mut Vec<String>) -> Result
             "-v",
             &vol,
             "-e",
-            "POSTGRES_USER=bfm",
+            &user,
             "-e",
-            "POSTGRES_DB=bfm",
+            &db,
             "-e",
             "POSTGRES_PASSWORD",
             IMAGE,
@@ -277,12 +469,12 @@ pub(crate) async fn docker_local_db(home: &str, out: &mut Vec<String>) -> Result
     out.push(format!(
         "started container {CONTAINER} ({IMAGE}) on 127.0.0.1:{PORT}, volume {VOLUME}; password in {p}"
     ));
-    if !ready().await {
+    if !ready(CONTAINER).await {
         out.push(format!(
             "{CONTAINER} is still starting; check `docker logs {CONTAINER}`"
         ));
     }
-    docker_dsn(&pw)
+    docker_dsn(&pw, DB_NAME)
 }
 
 fn toml_str(s: &str) -> String {
@@ -340,7 +532,7 @@ pub fn listen_port_from_config(path: &Path) -> u16 {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return DEFAULT_LISTEN_PORT;
     };
-    let Ok(doc) = bfm_engine::core::toml_json::parse(&raw) else {
+    let Ok(doc) = superaligned_engine::core::toml_json::parse(&raw) else {
         return DEFAULT_LISTEN_PORT;
     };
     doc.get("listen_port")
@@ -356,7 +548,7 @@ pub fn worker_is_passthrough(home: &str) -> bool {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return true;
     };
-    let Ok(doc) = bfm_engine::core::toml_json::parse(&raw) else {
+    let Ok(doc) = superaligned_engine::core::toml_json::parse(&raw) else {
         return false;
     };
     let provider = doc
@@ -1085,7 +1277,6 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
     }
 
     let env_db_url = env_value(&sys.env, "SUPERALIGNED_DATABASE_URL")
-        .or_else(|| env_value(&sys.env, "BFM_DATABASE_URL"))
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
     let mut out = Vec::new();
@@ -1174,17 +1365,58 @@ mod tests {
     use super::*;
     use crate::args::strs;
 
+    #[test]
+    fn docker_names_move_only_a_legacy_container_dsn() {
+        let pw = "p4ss";
+        let legacy = format!("postgres://bfm:{pw}@127.0.0.1:{PORT}/bfm");
+        assert_eq!(
+            docker_names(&legacy, LEGACY_NAME),
+            Some(format!("postgres://memory:{pw}@127.0.0.1:{PORT}/bfm"))
+        );
+        assert_eq!(
+            docker_names(&legacy, DB_NAME),
+            Some(format!(
+                "postgres://memory:{pw}@127.0.0.1:{PORT}/superaligned"
+            ))
+        );
+        let mid = format!("postgres://memory:{pw}@127.0.0.1:{PORT}/bfm?sslmode=disable");
+        assert_eq!(
+            docker_names(&mid, DB_NAME),
+            Some(format!(
+                "postgres://memory:{pw}@127.0.0.1:{PORT}/superaligned?sslmode=disable"
+            ))
+        );
+        assert_eq!(
+            docker_names(
+                &format!("postgres://bfm:{pw}@127.0.0.1:{PORT}/superaligned"),
+                DB_NAME
+            ),
+            Some(format!(
+                "postgres://memory:{pw}@127.0.0.1:{PORT}/superaligned"
+            ))
+        );
+        for other in [
+            format!("postgres://memory:{pw}@127.0.0.1:{PORT}/superaligned"),
+            format!("postgres://bfm:{pw}@127.0.0.1:5432/bfm"),
+            format!("postgres://bfm:{pw}@db.example.com:{PORT}/bfm"),
+            format!("postgres://bfm:{pw}@127.0.0.1:{PORT}/custom"),
+            format!("postgres://alice:{pw}@127.0.0.1:{PORT}/bfm"),
+        ] {
+            assert_eq!(docker_names(&other, DB_NAME), None, "{other}");
+        }
+    }
+
     #[tokio::test]
     async fn init_refuses_mutually_exclusive_docker_and_database_url() {
         let sys = Sys {
             home: "/tmp".to_owned(),
             cwd: "/tmp".to_owned(),
-            env: bfm_engine::core::compat::Env::new(),
+            env: superaligned_engine::core::compat::Env::new(),
         };
         let argv = vec![
             "--docker".to_owned(),
             "--database-url".to_owned(),
-            "postgres://u@127.0.0.1:5432/bfm".to_owned(),
+            "postgres://u@127.0.0.1:5432/superaligned".to_owned(),
         ];
         let res = run_init(&argv, None, &sys).await;
         assert_eq!(res.exit_code, 1);
@@ -1205,11 +1437,12 @@ mod tests {
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        let cfg_path = dir.join("bfm.toml");
-        let original = "listen_port = 8787\ndatabase_url = \"postgres://u@127.0.0.1:5432/bfm\"\n";
+        let cfg_path = dir.join("superaligned.toml");
+        let original =
+            "listen_port = 8787\ndatabase_url = \"postgres://u@127.0.0.1:5432/superaligned\"\n";
         std::fs::write(&cfg_path, original).unwrap_or_else(|e| panic!("{e}"));
         let target = cfg_path.to_string_lossy().into_owned();
-        let mut env = bfm_engine::core::compat::Env::new();
+        let mut env = superaligned_engine::core::compat::Env::new();
         env.insert("SUPERALIGNED_NO_PROMPT".to_owned(), "1".to_owned());
         let sys = Sys {
             home: dir.to_string_lossy().into_owned(),
@@ -1251,7 +1484,7 @@ mod tests {
             &[
                 "--force".to_owned(),
                 "--database-url".to_owned(),
-                "postgres://u@127.0.0.1:5432/bfm".to_owned(),
+                "postgres://u@127.0.0.1:5432/superaligned".to_owned(),
             ],
             Some(&target),
             &sys,
@@ -1296,9 +1529,9 @@ mod tests {
             uuid::Uuid::new_v4()
         ));
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        let cfg_path = dir.join("bfm.toml");
+        let cfg_path = dir.join("superaligned.toml");
         let target = cfg_path.to_string_lossy().into_owned();
-        let mut env = bfm_engine::core::compat::Env::new();
+        let mut env = superaligned_engine::core::compat::Env::new();
         env.insert("SUPERALIGNED_NO_PROMPT".to_owned(), "1".to_owned());
         let sys = Sys {
             home: dir.to_string_lossy().into_owned(),
@@ -1309,7 +1542,7 @@ mod tests {
         let ok = run_init(
             &strs(&[
                 "--database-url",
-                "postgres://u@127.0.0.1:5432/bfm",
+                "postgres://u@127.0.0.1:5432/superaligned",
                 "--provider",
                 "openai",
                 "--llm-base-url",
@@ -1416,7 +1649,7 @@ mod tests {
         let sys = Sys {
             cwd: h.clone(),
             home: h,
-            env: bfm_engine::core::compat::Env::new(),
+            env: superaligned_engine::core::compat::Env::new(),
         };
         let stub = crate::commands::test_http::serve(|req| {
             if req.starts_with("GET /api/cloud/v1/me ") {
@@ -1455,7 +1688,7 @@ mod tests {
         )
         .await;
         assert_eq!(res.exit_code, 0, "{:?}", res.err);
-        assert!(!dir.join(".superaligned/bfm.toml").exists());
+        assert!(!dir.join(".superaligned/superaligned.toml").exists());
         let saved_cloud = crate::cloud::load(&sys.home).unwrap_or_else(|| panic!("missing cloud"));
         assert_eq!(saved_cloud.url, stub.url);
         assert_eq!(saved_cloud.token, "sa_pat_init_123");
@@ -1477,7 +1710,7 @@ mod tests {
         let sys = Sys {
             home: "/tmp".to_owned(),
             cwd: "/tmp".to_owned(),
-            env: bfm_engine::core::compat::Env::new(),
+            env: superaligned_engine::core::compat::Env::new(),
         };
         let res = run_init(&strs(&["--connect", "--no-connect"]), None, &sys).await;
         assert_eq!(res.exit_code, 1);

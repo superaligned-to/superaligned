@@ -2,7 +2,7 @@
 
 JSON over HTTP on port `8787` (default). [openapi.json](openapi.json) is the authoritative schema for every route, parameter, and response body. Errors return `{"error": {"code": "...", "message": "..."}}` with a stable `code`.
 
-When `auth_mode = "tokens"` is enabled, every `/v1` and `/mcp` request requires `Authorization: Bearer <token>`. Service tokens with `delegate = true` may also send `BFM-On-Behalf-Of: <origin_token_id>` to operate within the intersection of both tokens' grants while attributing writes to the origin token.
+When `auth_mode = "tokens"` is enabled, every `/v1` and `/mcp` request requires `Authorization: Bearer <token>`. Service tokens with `delegate = true` may also send `Superaligned-On-Behalf-Of: <origin_token_id>` to operate within the intersection of both tokens' grants while attributing writes to the origin token.
 
 Most read, search, query, and traversal endpoints accept two optional point-in-time filters:
 

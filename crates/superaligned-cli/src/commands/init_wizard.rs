@@ -2,15 +2,15 @@ use std::io::{self, IsTerminal};
 #[cfg(unix)]
 use std::path::Path;
 
-use bfm_engine::core::compat::{Env, env_value};
-#[cfg(unix)]
-use bfm_engine::service::config::load_config_file;
 #[cfg(unix)]
 use rprompts::{LiveTerminal, cancel, outro, spinner};
 use rprompts::{
     LogOptions, MessageOptions, OptionItem, PromptError, Style, TerminalIo, confirm, intro_to, log,
     multiselect, password, select, text,
 };
+use superaligned_engine::core::compat::{Env, env_value};
+#[cfg(unix)]
+use superaligned_engine::service::config::load_config_file;
 
 use crate::commands::embeddings::EmbeddingsChoice;
 use crate::commands::init::{self, WorkerProviderChoice};
@@ -63,7 +63,6 @@ pub fn is_interactive(env: &Env) -> bool {
     }
     if env
         .get("SUPERALIGNED_NO_PROMPT")
-        .or_else(|| env.get("BFM_NO_PROMPT"))
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
     {
         return false;
@@ -402,11 +401,11 @@ pub fn prompt_embeddings<IO: TerminalIo + ?Sized>(
         0 => Ok(EmbeddingsChoice::Off),
         1 => {
             let base_url = text("Ollama OpenAI-compatible base URL")
-                .default_value(bfm_engine::service::config::DEFAULT_OLLAMA_BASE_URL)
+                .default_value(superaligned_engine::service::config::DEFAULT_OLLAMA_BASE_URL)
                 .validate(validate_http_url)
                 .interact_with(io)?;
             let model = text("Ollama embedding model")
-                .default_value(bfm_engine::service::config::DEFAULT_OLLAMA_MODEL)
+                .default_value(superaligned_engine::service::config::DEFAULT_OLLAMA_MODEL)
                 .validate(validate_non_empty)
                 .interact_with(io)?;
             Ok(EmbeddingsChoice::Ollama {
@@ -424,8 +423,11 @@ pub fn prompt_embeddings<IO: TerminalIo + ?Sized>(
                 .default_value("text-embedding-3-small")
                 .validate(validate_non_empty)
                 .interact_with(io)?;
-            let env_key = env_value(env, bfm_engine::service::config::EMBEDDINGS_API_KEY_ENV)
-                .and_then(|v| non_empty_owned(&v));
+            let env_key = env_value(
+                env,
+                superaligned_engine::service::config::EMBEDDINGS_API_KEY_ENV,
+            )
+            .and_then(|v| non_empty_owned(&v));
             let api_key = if let Some(found) = env_key {
                 Some(found)
             } else {
@@ -777,9 +779,9 @@ mod tests {
     #[test]
     fn existing_postgres_url_prompt_validates_scheme_and_picks_local_cli() {
         let keys: &[u8] = if cfg!(target_os = "windows") {
-            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/bfm\r\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\r\ra\r"
+            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/superaligned\r\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\r\ra\r"
         } else {
-            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/bfm\ry\r\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\r\ra\r"
+            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/superaligned\ry\r\x1b[B\x1b[B\x1b[B\x1b[B\r\x1b[B\r\ra\r"
         };
         let mut io = TestIo::new(keys.to_vec());
         let plan = prompt_plan(
@@ -794,7 +796,9 @@ mod tests {
         assert_eq!(
             plan,
             Some(WizardPlan {
-                storage: StorageChoice::ExistingUrl("postgres://u@127.0.0.1:5432/bfm".to_owned()),
+                storage: StorageChoice::ExistingUrl(
+                    "postgres://u@127.0.0.1:5432/superaligned".to_owned()
+                ),
                 install_service: !cfg!(target_os = "windows"),
                 worker_provider: WorkerProviderChoice::Harness("codex".to_owned()),
                 embeddings: EmbeddingsChoice::Off,

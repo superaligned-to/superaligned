@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 
 const root = new URL('..', import.meta.url).pathname
-const work = mkdtempSync(join(tmpdir(), 'bfm-ts-pack-'))
+const work = mkdtempSync(join(tmpdir(), 'superaligned-ts-pack-'))
 
 afterAll(() => rmSync(work, { recursive: true, force: true }))
 
@@ -44,15 +44,14 @@ import * as schemas from '@superaligned/sdk/schemas'
 import * as errors from '@superaligned/sdk/errors'
 const need = (mod, names) => names.every((n) => n in mod)
 const ok =
-  need(root, ['createClient', 'makeSuperalignedClient', 'makeBfmClient', 'runPromise', 'RecallRequest', 'RecallResult']) &&
+  need(root, ['createClient', 'makeSuperalignedClient', 'runPromise', 'RecallRequest', 'RecallResult']) &&
   need(aclp, ['CONTEXT_RESULT_SCHEMA', 'contextResult', 'recallContext', 'recallContextEffect', 'applyFact', 'applyFactEffect', 'createAclpMemoryHandler', 'createMemoryCallbacks']) &&
   need(schemas, ['RecallRequest', 'ApplyBatchRequest', 'Health']) &&
   need(errors, ['NotFound', 'RateLimited', 'TimeoutError', 'ConfigError', 'DecodeError'])
 if (!ok) throw new Error('missing export')
 const client = root.createClient({ baseUrl: 'http://127.0.0.1:9' })
 const eff = await root.runPromise(root.makeSuperalignedClient({ baseUrl: 'http://127.0.0.1:9' }))
-const compat = await root.runPromise(root.makeBfmClient({ baseUrl: 'http://127.0.0.1:9' }))
-if (typeof client.recall !== 'function' || typeof client.remember !== 'function' || typeof eff.recall !== 'function' || typeof compat.recall !== 'function') throw new Error('missing elemental verbs')
+if (typeof client.recall !== 'function' || typeof client.remember !== 'function' || typeof eff.recall !== 'function') throw new Error('missing elemental verbs')
 console.log('exports ok')
 `,
     )

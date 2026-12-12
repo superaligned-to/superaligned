@@ -4,11 +4,11 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bfm_engine::core::access::GraphName;
-use bfm_engine::core::compat::{Env, state_dir};
-use bfm_engine::service::config::read_config_path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use superaligned_engine::core::access::GraphName;
+use superaligned_engine::core::compat::{Env, state_dir};
+use superaligned_engine::service::config::read_config_path;
 use tokio::process::Command;
 
 use crate::args::{has, last_of, parse_long};
@@ -254,21 +254,14 @@ pub fn load_worker_config_summary_for(sys: &Sys) -> Result<WorkerConfigSummary, 
     let default_state = Path::new(&state_dir(home)).join("worker");
     let settings = read_settings(env);
     let cloud_profile = crate::cloud::load(home);
-    let env_server_url = settings.url.or_else(|| env_trimmed(env, "BFM_SERVER_URL"));
-    let env_token = settings
-        .token
-        .or_else(|| env_trimmed(env, "BFM_WORKER_TOKEN"));
+    let env_server_url = settings.url;
+    let env_token = settings.token;
     let env_aclp_token = read_worker_token(env);
-    let env_default_graph =
-        env_trimmed(env, "SUPERALIGNED_GRAPH").or_else(|| env_trimmed(env, "BFM_DEFAULT_GRAPH"));
-    let env_provider =
-        env_trimmed(env, "SUPERALIGNED_PROVIDER").or_else(|| env_trimmed(env, "BFM_PROVIDER"));
-    let env_llm_base_url = env_trimmed(env, "SUPERALIGNED_LLM_BASE_URL")
-        .or_else(|| env_trimmed(env, "BFM_LLM_BASE_URL"));
-    let env_llm_model =
-        env_trimmed(env, "SUPERALIGNED_LLM_MODEL").or_else(|| env_trimmed(env, "BFM_LLM_MODEL"));
-    let env_llm_api_key = env_trimmed(env, "SUPERALIGNED_LLM_API_KEY")
-        .or_else(|| env_trimmed(env, "BFM_LLM_API_KEY"));
+    let env_default_graph = env_trimmed(env, "SUPERALIGNED_GRAPH");
+    let env_provider = env_trimmed(env, "SUPERALIGNED_PROVIDER");
+    let env_llm_base_url = env_trimmed(env, "SUPERALIGNED_LLM_BASE_URL");
+    let env_llm_model = env_trimmed(env, "SUPERALIGNED_LLM_MODEL");
+    let env_llm_api_key = env_trimmed(env, "SUPERALIGNED_LLM_API_KEY");
     if !path.exists() {
         let server_url = env_server_url
             .or_else(|| cloud_profile.as_ref().map(|p| p.url.clone()))
@@ -310,7 +303,7 @@ pub fn load_worker_config_summary_for(sys: &Sys) -> Result<WorkerConfigSummary, 
     }
     let raw = std::fs::read_to_string(&path)
         .map_err(|e| format!("could not read {}: {e}", path.display()))?;
-    let doc = bfm_engine::core::toml_json::parse(&raw)
+    let doc = superaligned_engine::core::toml_json::parse(&raw)
         .map_err(|e| format!("invalid TOML in {}: {e}", path.display()))?;
 
     let server_url = env_server_url
@@ -1430,7 +1423,6 @@ async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
     };
 
     let env_configured = env_trimmed(&sys.env, "SUPERALIGNED_PROVIDER").is_some()
-        || env_trimmed(&sys.env, "BFM_PROVIDER").is_some()
         || (cfg.llm_base_url.is_some() && cfg.llm_model.is_some());
 
     if !cfg.exists && !env_configured {

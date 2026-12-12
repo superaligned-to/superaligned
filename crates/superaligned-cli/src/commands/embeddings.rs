@@ -1,13 +1,13 @@
 use std::path::Path;
 use std::time::Duration;
 
-use bfm_engine::core::compat::Env;
-use bfm_engine::service::config::{
+use serde_json::{Value, json};
+use superaligned_engine::core::compat::Env;
+use superaligned_engine::service::config::{
     Config, DEFAULT_LOCAL_TIMEOUT_MS, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL,
     DEFAULT_REMOTE_TIMEOUT_MS, EmbeddingMode, default_min_cosine_for, load_config_file,
     read_config_path,
 };
-use serde_json::{Value, json};
 use toml_edit::{DocumentMut, Item, Table};
 
 use crate::args::{has, last_of, parse_long};
@@ -376,7 +376,7 @@ fn resolve_server_config_path(explicit_config: Option<&str>, sys: &Sys) -> Strin
     explicit_config
         .map(str::to_owned)
         .or_else(|| read_config_path(&[], &sys.cwd, &sys.home).ok())
-        .unwrap_or_else(|| bfm_engine::service::config::home_config_path(&sys.home))
+        .unwrap_or_else(|| superaligned_engine::service::config::home_config_path(&sys.home))
 }
 
 async fn api_get_status(
@@ -880,7 +880,7 @@ mod tests {
                 &cfg_str,
                 "init",
                 "--database-url",
-                "postgres://u@127.0.0.1:5432/bfm",
+                "postgres://u@127.0.0.1:5432/superaligned",
             ]),
             &sys,
         )

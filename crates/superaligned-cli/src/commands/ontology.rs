@@ -1,9 +1,9 @@
 use std::io::Read as _;
 
-use bfm_engine::core::access::GraphName;
-use bfm_engine::core::ontology::{CreateGraphOntology, OntologyDocument};
-use bfm_engine::service::ontology::{compile_document, parse_ontology_spec};
 use serde_json::{Map, Value, json};
+use superaligned_engine::core::access::GraphName;
+use superaligned_engine::core::ontology::{CreateGraphOntology, OntologyDocument};
+use superaligned_engine::service::ontology::{compile_document, parse_ontology_spec};
 
 use crate::args::{last_of, parse_mixed};
 use crate::graph_state::{active_graph, parse_graph_name, write_saved_graph};

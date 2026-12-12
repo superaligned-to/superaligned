@@ -15,17 +15,18 @@ from tests.conftest import ROOT
 
 import superaligned
 
-LIVE_BIN = os.environ.get("BFM_LIVE_BIN")
-LIVE_DB = os.environ.get("BFM_LIVE_DATABASE_URL")
+LIVE_BIN = os.environ.get("SUPERALIGNED_LIVE_BIN")
+LIVE_DB = os.environ.get("SUPERALIGNED_LIVE_DATABASE_URL")
 
 pytestmark = [
     pytest.mark.live,
     pytest.mark.skipif(
-        not LIVE_BIN, reason="set BFM_LIVE_BIN to a superaligned binary to run the live lane"
+        not LIVE_BIN,
+        reason="set SUPERALIGNED_LIVE_BIN to a superaligned binary to run the live lane",
     ),
     pytest.mark.skipif(
         not LIVE_DB,
-        reason="set BFM_LIVE_DATABASE_URL to a PostgreSQL database to run the live lane",
+        reason="set SUPERALIGNED_LIVE_DATABASE_URL to a PostgreSQL database to run the live lane",
     ),
 ]
 
@@ -38,10 +39,10 @@ def free_port() -> int:
 
 @pytest.fixture(scope="module")
 def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
-    root = tmp_path_factory.mktemp("bfm-live")
+    root = tmp_path_factory.mktemp("superaligned-live")
     port = free_port()
     sep = "&" if "?" in (LIVE_DB or "") else "?"
-    config = root / "bfm.toml"
+    config = root / "superaligned.toml"
     config.write_text(
         f'database_url = "{LIVE_DB}{sep}schema=live_py_{os.getpid()}_{port}"\n'
         'listen_address = "127.0.0.1"\n'

@@ -1,5 +1,5 @@
 {
-  "name": "bfm",
+  "name": "superaligned",
   "private": true,
   "type": "module",
   "description": "Superaligned: open-source knowledge graph memory engine and CLI.",

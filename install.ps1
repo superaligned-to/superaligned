@@ -6,10 +6,10 @@ try {
 }
 
 $repoUrl = 'https://github.com/superaligned-to/superaligned'
-$version = if ($env:SUPERALIGNED_VERSION) { $env:SUPERALIGNED_VERSION } elseif ($env:BFM_VERSION) { $env:BFM_VERSION } else { 'latest' }
-$installDir = if ($env:SUPERALIGNED_INSTALL_DIR) { $env:SUPERALIGNED_INSTALL_DIR } elseif ($env:BFM_INSTALL_DIR) { $env:BFM_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'superaligned\bin' }
-$releaseBaseUrl = if ($env:SUPERALIGNED_RELEASE_BASE_URL) { $env:SUPERALIGNED_RELEASE_BASE_URL } elseif ($env:BFM_RELEASE_BASE_URL) { $env:BFM_RELEASE_BASE_URL } else { '' }
-$noPrompt = if ($env:SUPERALIGNED_NO_PROMPT) { $env:SUPERALIGNED_NO_PROMPT } elseif ($env:BFM_NO_PROMPT) { $env:BFM_NO_PROMPT } else { '' }
+$version = if ($env:SUPERALIGNED_VERSION) { $env:SUPERALIGNED_VERSION } else { 'latest' }
+$installDir = if ($env:SUPERALIGNED_INSTALL_DIR) { $env:SUPERALIGNED_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'superaligned\bin' }
+$releaseBaseUrl = if ($env:SUPERALIGNED_RELEASE_BASE_URL) { $env:SUPERALIGNED_RELEASE_BASE_URL } else { '' }
+$noPrompt = if ($env:SUPERALIGNED_NO_PROMPT) { $env:SUPERALIGNED_NO_PROMPT } else { '' }
 
 if ($releaseBaseUrl) {
   $baseUrl = $releaseBaseUrl.TrimEnd('/')

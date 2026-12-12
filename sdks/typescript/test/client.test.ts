@@ -1,10 +1,10 @@
 import { Effect } from 'effect'
 import { describe, expect, it } from 'vitest'
-import { createClient, makeBfmClient } from '../src/index.ts'
+import { createClient, makeSuperalignedClient } from '../src/index.ts'
 import { json, mockFetch } from './mock-fetch.ts'
 
 const clientOf = (fetch: typeof globalThis.fetch, extra?: { bearer?: string; graph?: string }) =>
-  Effect.runPromise(makeBfmClient({ baseUrl: 'http://127.0.0.1:9/', fetch, ...extra }))
+  Effect.runPromise(makeSuperalignedClient({ baseUrl: 'http://127.0.0.1:9/', fetch, ...extra }))
 
 const recallPayload = {
   context: '- Use PostgreSQL.',

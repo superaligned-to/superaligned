@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Effect } from 'effect'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { type BfmClient, makeBfmClient } from '../src/index.ts'
+import { makeSuperalignedClient, type SuperalignedClient } from '../src/index.ts'
 
-const bin = process.env.BFM_LIVE_BIN
-const db = process.env.BFM_LIVE_DATABASE_URL
+const bin = process.env.SUPERALIGNED_LIVE_BIN
+const db = process.env.SUPERALIGNED_LIVE_DATABASE_URL
 
 const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -36,26 +36,26 @@ const up = async (url: string): Promise<void> => {
 }
 
 describe.skipIf(bin === undefined || db === undefined)('live server', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'bfm-ts-live-'))
+  const dir = mkdtempSync(join(tmpdir(), 'superaligned-ts-live-'))
   let server: ChildProcess | undefined
-  let client: BfmClient
+  let client: SuperalignedClient
   let baseUrl = ''
 
   beforeAll(async () => {
     const port = await freePort()
-    const cfg = join(dir, 'bfm.toml')
+    const cfg = join(dir, 'superaligned.toml')
     writeFileSync(
       cfg,
       `listen_port = ${port}\ndatabase_url = "${db}${db?.includes('?') ? '&' : '?'}schema=live_ts_${process.pid}_${port}"\n`,
     )
     chmodSync(cfg, 0o600)
     server = spawn(bin ?? '', ['serve', '--config', cfg], {
-      env: { PATH: process.env.PATH ?? '', HOME: join(dir, 'home'), BFM_NO_PROMPT: '1' },
+      env: { PATH: process.env.PATH ?? '', HOME: join(dir, 'home'), SUPERALIGNED_NO_PROMPT: '1' },
       stdio: 'ignore',
     })
     baseUrl = `http://127.0.0.1:${port}`
     await up(baseUrl)
-    client = await Effect.runPromise(makeBfmClient({ baseUrl }))
+    client = await Effect.runPromise(makeSuperalignedClient({ baseUrl }))
   })
 
   afterAll(() => {
@@ -107,7 +107,6 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
 
   it('runs the recall examples against the server', async () => {
     vi.stubEnv('SUPERALIGNED_URL', baseUrl)
-    vi.stubEnv('BFM_URL', baseUrl)
     for (const name of ['recall', 'recall-promise', 'failures']) {
       vi.resetModules()
       const out: string[] = []
@@ -124,7 +123,7 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
     vi.unstubAllEnvs()
   })
 
-  it('exercises the graph API, as-of queries, and BFM-On-Behalf-Of', async () => {
+  it('exercises the graph API, as-of queries, and Superaligned-On-Behalf-Of', async () => {
     const run = Effect.runPromise
     const onto = await run(client.graphs.create({ name: 'onto_ts', ontology: 'metamodel' }))
     expect(onto.ontology.mode).toBe('metamodel')

@@ -94,8 +94,8 @@ pub async fn run_hook(argv: &[String], sys: &Sys) -> CommandResult {
 #[cfg(test)]
 mod tests {
     use aclp_hooks::{HarnessId, HarnessScope, ServerAuth, ServerEntry, add_server};
-    use bfm_engine::core::compat::Env;
     use serde_json::{Value, json};
+    use superaligned_engine::core::compat::Env;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::TcpListener;
 
@@ -203,7 +203,7 @@ mod tests {
         add_server(
             &env,
             ServerEntry {
-                name: "bfm".to_owned(),
+                name: "superaligned".to_owned(),
                 endpoint: ctx_url,
                 harnesses: HarnessScope::Only(vec![HarnessId::ClaudeCode]),
                 events: vec!["input.submitted".to_owned()],

@@ -29,7 +29,7 @@ pre-push: branch name does not follow <type>/<description>.
 
   Invalid:$invalid
   Types:   feature, feat, bugfix, fix, hotfix, release, chore
-  Example: feat/bfm-versioning
+  Example: feat/sdk-versioning
   Rename:  git branch -m <new-name>
 MSG
     exit 1

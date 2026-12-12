@@ -461,7 +461,7 @@ mod tests {
         let sys = Sys {
             home: "/tmp".to_owned(),
             cwd: "/tmp".to_owned(),
-            env: bfm_engine::core::compat::Env::new(),
+            env: superaligned_engine::core::compat::Env::new(),
         };
         let help = run_mcp(&strs(&["--help"]), None, &sys).await;
         assert_eq!(help.exit_code, 0);

@@ -405,7 +405,7 @@ pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use bfm_engine::core::compat::Env;
+    use superaligned_engine::core::compat::Env;
 
     use super::*;
     use crate::args::strs;

@@ -1,0 +1,495 @@
+use super::*;
+
+#[test]
+fn uri_encoding_matches_the_node_vectors() {
+    for (id, encoded) in [
+        ("mem-1", "mem-1"),
+        ("a b", "a%20b"),
+        ("ü", "%C3%BC"),
+        ("日本語", "%E6%97%A5%E6%9C%AC%E8%AA%9E"),
+        ("a/b?c=d&e", "a%2Fb%3Fc%3Dd%26e"),
+        ("100%", "100%25"),
+        ("quote'and(paren)*!~.-_", "quote'and(paren)*!~.-_"),
+        ("tab\tnewline\n", "tab%09newline%0A"),
+        ("emoji 🚀", "emoji%20%F0%9F%9A%80"),
+        ("colon:colon", "colon%3Acolon"),
+    ] {
+        assert_eq!(encode_uri_component(id), encoded, "{id:?}");
+        assert_eq!(
+            decode_uri_component(encoded).unwrap_or_else(|error| panic!("{error}")),
+            id,
+            "{encoded}"
+        );
+    }
+}
+
+#[test]
+fn uri_decoding_refuses_the_urierror_cases() {
+    for broken in ["%", "%2", "%zz", "%FF", "%C3%28"] {
+        assert!(
+            decode_uri_component(broken).is_err(),
+            "{broken} must be refused"
+        );
+        let error = decode_uri_component(broken)
+            .err()
+            .unwrap_or_else(|| panic!("{broken} must be refused"));
+        assert_eq!(error.to_string(), "Invalid PostgreSQL memory locator");
+    }
+}
+
+#[test]
+fn sslmode_follows_the_node_default_and_rejects_unknown_values() {
+    assert_eq!(ssl_mode_for(None).ok(), Some((SslMode::Disable, false)));
+    assert_eq!(
+        ssl_mode_for(Some("disable")).ok(),
+        Some((SslMode::Disable, false))
+    );
+    assert_eq!(
+        ssl_mode_for(Some("allow")).ok(),
+        Some((SslMode::Prefer, false))
+    );
+    assert_eq!(
+        ssl_mode_for(Some("prefer")).ok(),
+        Some((SslMode::Prefer, false))
+    );
+    assert_eq!(
+        ssl_mode_for(Some("require")).ok(),
+        Some((SslMode::Require, false))
+    );
+    assert_eq!(
+        ssl_mode_for(Some("verify-full")).ok(),
+        Some((SslMode::Require, true))
+    );
+    assert!(ssl_mode_for(Some("wobbly")).is_err());
+}
+
+#[test]
+fn sslmode_is_split_out_of_both_dsn_forms() {
+    let (cleaned, mode) = take_param(
+        "postgres://u:p@h:5432/db?sslmode=require&application_name=x",
+        "sslmode",
+    );
+    assert_eq!(cleaned, "postgres://u:p@h:5432/db?application_name=x");
+    assert_eq!(mode.as_deref(), Some("require"));
+
+    let (cleaned, mode) = take_param(
+        "postgres://u:p@h:5432/db?application_name=x&sslmode=prefer",
+        "sslmode",
+    );
+    assert_eq!(cleaned, "postgres://u:p@h:5432/db?application_name=x");
+    assert_eq!(mode.as_deref(), Some("prefer"));
+
+    let (cleaned, mode) = take_param("postgres://u:p@h:5432/db", "sslmode");
+    assert_eq!(cleaned, "postgres://u:p@h:5432/db");
+    assert_eq!(mode, None);
+
+    let (cleaned, mode) = take_param("sslmode=require host=box user=otto", "sslmode");
+    assert_eq!(cleaned, "host=box user=otto");
+    assert_eq!(mode.as_deref(), Some("require"));
+}
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/store/postgres/fixtures/tls")
+        .join(name)
+}
+
+fn handshake(verified: bool, root: Option<&str>) -> Result<(), rustls::Error> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(fixture("server.pem"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .collect::<Result<_, _>>()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let key = rustls::pki_types::PrivateKeyDer::from_pem_file(fixture("server.key"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let scfg = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
+        .with_safe_default_protocol_versions()
+        .and_then(|b| b.with_no_client_auth().with_single_cert(certs, key))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let path = root.map(fixture);
+    let ccfg = tls_config(verified, path.as_deref()).unwrap_or_else(|e| panic!("{e}"));
+    let name =
+        rustls::pki_types::ServerName::try_from("localhost").unwrap_or_else(|e| panic!("{e}"));
+    let mut c =
+        rustls::ClientConnection::new(Arc::new(ccfg), name).unwrap_or_else(|e| panic!("{e}"));
+    let mut s = rustls::ServerConnection::new(Arc::new(scfg)).unwrap_or_else(|e| panic!("{e}"));
+    let mut buf = Vec::new();
+    for _ in 0..16 {
+        if !c.is_handshaking() && !s.is_handshaking() {
+            return Ok(());
+        }
+        buf.clear();
+        while c.wants_write() {
+            c.write_tls(&mut buf).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let mut rd = buf.as_slice();
+        while !rd.is_empty() {
+            s.read_tls(&mut rd).unwrap_or_else(|e| panic!("{e}"));
+            s.process_new_packets()?;
+        }
+        buf.clear();
+        while s.wants_write() {
+            s.write_tls(&mut buf).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let mut rd = buf.as_slice();
+        while !rd.is_empty() {
+            c.read_tls(&mut rd).unwrap_or_else(|e| panic!("{e}"));
+            c.process_new_packets()?;
+        }
+    }
+    Err(rustls::Error::General(
+        "handshake did not finish".to_owned(),
+    ))
+}
+
+#[test]
+fn verify_full_accepts_the_declared_root() {
+    assert!(handshake(true, Some("ca.pem")).is_ok());
+}
+
+#[test]
+fn verify_full_rejects_an_unknown_issuer() {
+    let err = handshake(true, Some("other-ca.pem")).err();
+    assert!(
+        matches!(
+            err,
+            Some(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer
+            ))
+        ),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn verify_full_without_a_root_rejects_the_test_ca() {
+    assert!(handshake(true, None).is_err());
+}
+
+#[test]
+fn require_ignores_sslrootcert() {
+    assert!(handshake(false, Some("other-ca.pem")).is_ok());
+}
+
+#[test]
+fn an_unusable_sslrootcert_is_refused() {
+    let missing = Path::new("/nonexistent/ca.pem");
+    let err = tls_config(true, Some(missing)).err().map(|e| e.to_string());
+    assert!(
+        err.as_deref()
+            .is_some_and(|m| m.starts_with("could not load sslrootcert /nonexistent/ca.pem: ")),
+        "{err:?}"
+    );
+    let empty = std::env::temp_dir().join(format!("superaligned-empty-{}.pem", std::process::id()));
+    std::fs::write(&empty, "not a pem\n").unwrap_or_else(|e| panic!("{e}"));
+    let err = tls_config(true, Some(&empty)).err().map(|e| e.to_string());
+    let _ = std::fs::remove_file(&empty);
+    assert!(
+        err.as_deref()
+            .is_some_and(|m| m.starts_with("could not load sslrootcert ")),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn sslrootcert_is_split_out_of_both_dsn_forms() {
+    let (cleaned, root) = take_param(
+        "postgres://u:p@h/db?sslrootcert=%2Fetc%2Fca.pem&sslmode=verify-full",
+        "sslrootcert",
+    );
+    assert_eq!(cleaned, "postgres://u:p@h/db?sslmode=verify-full");
+    assert_eq!(root.as_deref(), Some("%2Fetc%2Fca.pem"));
+    let (cleaned, _) = take_param(&cleaned, "sslmode");
+    assert_eq!(cleaned, "postgres://u:p@h/db");
+    assert!(cleaned.parse::<Config>().is_ok());
+
+    let (cleaned, root) = take_param("host=box sslrootcert=/etc/ca.pem user=otto", "sslrootcert");
+    assert_eq!(cleaned, "host=box user=otto");
+    assert_eq!(root.as_deref(), Some("/etc/ca.pem"));
+    assert!(cleaned.parse::<Config>().is_ok());
+}
+
+#[test]
+fn a_closed_store_reports_the_database_error_class() {
+    let error = closed_error();
+    assert_eq!(error.to_string(), "Database storage operation failed");
+    assert!(error.is_persistence());
+}
+
+#[tokio::test]
+async fn same_key_waiters_never_starve_the_lock_holder_of_connections() {
+    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL lock queue test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let schema = format!("test_turns_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(
+        open_postgres_storage(PostgresOptions {
+            url: url.clone(),
+            schema: Some(schema.clone()),
+            pool_max: None,
+        })
+        .await
+        .unwrap_or_else(|err| panic!("{err}")),
+    );
+    let (entered, held) = tokio::sync::oneshot::channel::<()>();
+    let holder = {
+        let store = Arc::clone(&store);
+        tokio::spawn(async move {
+            let st = store.storage();
+            let _ = st
+                .with_lock(
+                    "k",
+                    Box::pin(async {
+                        let _ = entered.send(());
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        detached(async {
+                            store
+                                .backend()
+                                .work_client()
+                                .await
+                                .unwrap_or_else(|err| panic!("{err}"))
+                                .client()
+                                .query_one("select 1", &[])
+                                .await
+                                .unwrap_or_else(|err| panic!("{err}"));
+                        })
+                        .await;
+                        Ok(())
+                    }),
+                )
+                .await;
+        })
+    };
+    held.await.unwrap_or_else(|err| panic!("{err}"));
+    let waiters: Vec<_> = (0..MAX_CONNECTIONS + 4)
+        .map(|_| {
+            let store = Arc::clone(&store);
+            tokio::spawn(async move {
+                let st = store.storage();
+                let _ = st.with_lock("k", Box::pin(async { Ok(()) })).await;
+            })
+        })
+        .collect();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        holder.await.unwrap_or_else(|err| panic!("{err}"));
+        for w in waiters {
+            w.await.unwrap_or_else(|err| panic!("{err}"));
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("same-key waiters starved the holder"));
+    store.close().await.unwrap_or_else(|err| panic!("{err}"));
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+}
+
+#[tokio::test]
+async fn an_exhausted_pool_fails_locked_work_without_running_it() {
+    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
+        eprintln!(
+            "PostgreSQL pool exhaustion test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset"
+        );
+        return;
+    };
+    let schema = format!("test_busy_{}", uuid::Uuid::new_v4().simple());
+    let store = open_postgres_storage(PostgresOptions {
+        url: url.clone(),
+        schema: Some(schema.clone()),
+        pool_max: None,
+    })
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    let mut held = Vec::new();
+    for _ in 0..MAX_CONNECTIONS {
+        held.push(
+            detached(store.backend().work_client())
+                .await
+                .unwrap_or_else(|err| panic!("{err}")),
+        );
+    }
+    let ran = std::sync::atomic::AtomicBool::new(false);
+    let st = store.storage();
+    let out: Result<(), StoreError> = st
+        .with_lock(
+            "settings/main",
+            Box::pin(async {
+                ran.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }),
+        )
+        .await;
+    let err = out
+        .err()
+        .unwrap_or_else(|| panic!("an exhausted pool must fail the work"));
+    assert!(err.is_busy(), "{err}");
+    assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+    drop(held);
+    let again: Result<u8, StoreError> = st
+        .with_lock("settings/main", Box::pin(async { Ok(1) }))
+        .await;
+    assert_eq!(again.ok(), Some(1));
+    store.close().await.unwrap_or_else(|err| panic!("{err}"));
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+}
+
+async fn pg_test_store(url: &str, schema: &str) -> PostgresStore {
+    open_postgres_storage(PostgresOptions {
+        url: url.to_owned(),
+        schema: Some(schema.to_owned()),
+        pool_max: None,
+    })
+    .await
+    .unwrap_or_else(|err| panic!("{err}"))
+}
+
+#[tokio::test]
+async fn an_idempotency_body_is_kept_per_fingerprint_and_replaced() {
+    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL idempotency test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let schema = format!("test_idem_{}", uuid::Uuid::new_v4().simple());
+    let store = pg_test_store(&url, &schema).await;
+    let st = store.storage();
+    let fp = "team\u{0}batch\u{0}k1";
+    assert_eq!(st.idem_get(fp).await.ok(), Some(None));
+    st.idem_put(fp, "{\"a\":1}")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    st.idem_put(fp, "{\"a\":2}")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        st.idem_get(fp).await.ok(),
+        Some(Some("{\"a\":2}".to_owned()))
+    );
+    assert_eq!(st.idem_get("team\u{0}batch\u{0}k2").await.ok(), Some(None));
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+}
+
+#[tokio::test]
+async fn idempotency_rows_past_retention_are_pruned() {
+    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
+        eprintln!("PostgreSQL idempotency test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let schema = format!("test_idem_{}", uuid::Uuid::new_v4().simple());
+    let store = pg_test_store(&url, &schema).await;
+    let st = store.storage();
+    let old = "team\u{0}batch\u{0}old";
+    let new = "team\u{0}batch\u{0}new";
+    st.idem_put(old, "{}")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    store
+        .backend()
+        .work_client()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .client()
+        .execute(
+            "update idempotency set created_at = now() - interval '31 days'",
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    st.idem_put(new, "{}")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let pruned = store
+        .backend()
+        .idem_prune(crate::store::idempotency::IDEMPOTENCY_RETENTION_DAYS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(pruned, 1);
+    assert_eq!(st.idem_get(old).await.ok(), Some(None));
+    assert_eq!(st.idem_get(new).await.ok(), Some(Some("{}".to_owned())));
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+}
+
+#[tokio::test]
+async fn schema_version_reports_current_stale_and_closed() {
+    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
+        eprintln!(
+            "PostgreSQL schema_version test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset"
+        );
+        return;
+    };
+    let schema = format!("test_schema_version_{}", uuid::Uuid::new_v4().simple());
+    let store = open_postgres_storage(PostgresOptions {
+        url: url.clone(),
+        schema: Some(schema.clone()),
+        pool_max: None,
+    })
+    .await
+    .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        store.storage().schema_version().await.ok(),
+        Some(Some((
+            i64::from(crate::store::schema::CURRENT_VERSION),
+            i64::from(crate::store::schema::CURRENT_VERSION)
+        )))
+    );
+    store
+        .backend()
+        .work_client()
+        .await
+        .unwrap_or_else(|err| panic!("{err}"))
+        .client()
+        .execute("update schema_version set version = 5 where singleton", &[])
+        .await
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(
+        store.storage().schema_version().await.ok(),
+        Some(Some((5, i64::from(crate::store::schema::CURRENT_VERSION))))
+    );
+    store.close().await.unwrap_or_else(|err| panic!("{err}"));
+    assert!(store.storage().schema_version().await.is_err());
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+}
+
+#[tokio::test]
+async fn a_refused_connection_names_the_io_cause() {
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|l| l.local_addr())
+        .map(|a| a.port())
+        .unwrap_or_else(|err| panic!("{err}"));
+    let err = tokio_postgres::connect(
+        &format!("postgres://u:s3cret@127.0.0.1:{port}/db"),
+        tokio_postgres::NoTls,
+    )
+    .await
+    .err()
+    .unwrap_or_else(|| panic!("nothing listens on {port}"));
+    let text = store_error(err).to_string();
+    assert!(text.starts_with("error connecting to server: "), "{text}");
+    assert!(text.to_lowercase().contains("refused"), "{text}");
+    assert!(!text.contains("s3cret"), "{text}");
+}
+
+#[tokio::test]
+async fn a_server_error_names_the_message_and_sqlstate() {
+    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
+        eprintln!(
+            "PostgreSQL error formatting test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset"
+        );
+        return;
+    };
+    let (client, driver) = crate::store::tests_support::connect(&url).await;
+    let err = client
+        .batch_execute(
+            "do $$ begin raise exception 'shm gone' using errcode = '58P01', detail = 'segment missing', hint = 'restart postgres'; end $$",
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("the block must raise"));
+    let text = store_error(err).to_string();
+    assert_eq!(
+        text,
+        "db error: ERROR: shm gone (SQLSTATE 58P01); DETAIL: segment missing; HINT: restart postgres"
+    );
+    drop(client);
+    let _ = driver.await;
+}

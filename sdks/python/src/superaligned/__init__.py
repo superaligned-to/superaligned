@@ -4,8 +4,6 @@ from . import aclp
 from ._client_async import AsyncClient
 from ._client_sync import Client
 from ._errors import (
-    BfmError,
-    BfmTimeoutError,
     ConfigError,
     ConflictError,
     CursorInvalidError,
@@ -73,8 +71,6 @@ __all__ = [
     "AclpMemoryConfig",
     "ApplyBatchResponse",
     "AsyncClient",
-    "BfmError",
-    "BfmTimeoutError",
     "CapturedTurn",
     "Client",
     "ConfigError",

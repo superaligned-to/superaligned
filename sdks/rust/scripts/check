@@ -8,9 +8,9 @@ cargo test --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
 cargo package --list --allow-dirty >/dev/null
 
-want=$(sed -n 's/.*"sha256": *"\([0-9a-f]*\)".*/\1/p' contracts/bfm.json)
+want=$(sed -n 's/.*"sha256": *"\([0-9a-f]*\)".*/\1/p' contracts/superaligned.json)
 have=$(shasum -a 256 contracts/openapi.json | cut -d' ' -f1)
-[ "$want" = "$have" ] || { echo "contracts/openapi.json does not match contracts/bfm.json" >&2; exit 1; }
+[ "$want" = "$have" ] || { echo "contracts/openapi.json does not match contracts/superaligned.json" >&2; exit 1; }
 
 if command -v cargo-deny >/dev/null; then
   cargo deny check
@@ -21,10 +21,10 @@ fi
 msrv=$(sed -n 's/^rust-version *= *"\(.*\)"/\1/p' Cargo.toml)
 RUSTUP_TOOLCHAIN="$msrv" CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/msrv" cargo check --all-features
 
-if [ -n "${BFM_LIVE_BIN:-}" ]; then
-  if [ -n "${BFM_LIVE_DATABASE_URL:-}" ]; then
+if [ -n "${SUPERALIGNED_LIVE_BIN:-}" ]; then
+  if [ -n "${SUPERALIGNED_LIVE_DATABASE_URL:-}" ]; then
     cargo test --test live -- --ignored
   else
-    echo "live lane skipped: set BFM_LIVE_DATABASE_URL to a PostgreSQL database"
+    echo "live lane skipped: set SUPERALIGNED_LIVE_DATABASE_URL to a PostgreSQL database"
   fi
 fi

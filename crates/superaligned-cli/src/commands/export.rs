@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use bfm_engine::core::content_hash::sha256_hex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use superaligned_engine::core::content_hash::sha256_hex;
 
 use crate::args::has;
 use crate::commands::tool::{base_of, token_of};
@@ -634,7 +634,7 @@ mod tests {
         Sys {
             home: h.clone(),
             cwd: h,
-            env: bfm_engine::core::compat::Env::new(),
+            env: superaligned_engine::core::compat::Env::new(),
         }
     }
 

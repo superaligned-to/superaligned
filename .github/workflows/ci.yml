@@ -23,14 +23,14 @@ jobs:
       postgres-native:
         image: postgres:18-alpine@sha256:1018733457011bf88d81db98cf43aac6d5150afc18787dbe204771fedf80ff95
         env:
-          POSTGRES_DB: bfm_test
-          POSTGRES_PASSWORD: bfm-test-only
+          POSTGRES_DB: superaligned_test
+          POSTGRES_PASSWORD: superaligned-test-only
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U postgres -d bfm_test"
+          --health-cmd "pg_isready -U postgres -d superaligned_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      BFM_TEST_DATABASE_URL: postgres://postgres:bfm-test-only@127.0.0.1:5432/bfm_test
+      SUPERALIGNED_TEST_DATABASE_URL: postgres://postgres:superaligned-test-only@127.0.0.1:5432/superaligned_test
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -119,9 +119,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-            workers/bfm-worker/target
+            workers/superaligned-worker/target
             sdks/rust/target
-          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'sdks/rust/rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'workers/bfm-worker/Cargo.lock', 'sdks/rust/Cargo.lock') }}
+          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'sdks/rust/rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'workers/superaligned-worker/Cargo.lock', 'sdks/rust/Cargo.lock') }}
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -130,10 +130,10 @@ jobs:
         run: cargo test -p aclp-hooks -p superaligned-cli --locked
 
       - name: Worker Clippy
-        run: cargo clippy --manifest-path workers/bfm-worker/Cargo.toml --all-targets --locked -- -D warnings
+        run: cargo clippy --manifest-path workers/superaligned-worker/Cargo.toml --all-targets --locked -- -D warnings
 
       - name: Worker Test
-        run: cargo test --manifest-path workers/bfm-worker/Cargo.toml --locked
+        run: cargo test --manifest-path workers/superaligned-worker/Cargo.toml --locked
 
       - name: Rust SDK Clippy
         working-directory: sdks/rust
@@ -165,17 +165,17 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            workers/bfm-worker/target
-          key: rust-worker-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('workers/bfm-worker/Cargo.lock') }}
+            workers/superaligned-worker/target
+          key: rust-worker-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('workers/superaligned-worker/Cargo.lock') }}
 
       - name: Format
-        run: cargo fmt --manifest-path workers/bfm-worker/Cargo.toml --check
+        run: cargo fmt --manifest-path workers/superaligned-worker/Cargo.toml --check
 
       - name: Clippy
-        run: cargo clippy --manifest-path workers/bfm-worker/Cargo.toml --all-targets --locked -- -D warnings
+        run: cargo clippy --manifest-path workers/superaligned-worker/Cargo.toml --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test --manifest-path workers/bfm-worker/Cargo.toml --locked
+        run: cargo test --manifest-path workers/superaligned-worker/Cargo.toml --locked
 
   plugins:
     runs-on: ubuntu-24.04

@@ -182,7 +182,7 @@ def make_request(cfg: Settings, call: Call[T]) -> Request:
         headers.append(("authorization", f"Bearer {cfg.bearer}"))
     effective_on_behalf = call.on_behalf_of if call.on_behalf_of is not None else cfg.on_behalf_of
     if effective_on_behalf:
-        headers.append(("bfm-on-behalf-of", effective_on_behalf))
+        headers.append(("superaligned-on-behalf-of", effective_on_behalf))
     return Request(
         call.method, cfg.base_url + call.path, call.path, call.query, tuple(headers), call.body
     )

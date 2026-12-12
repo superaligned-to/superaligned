@@ -7,8 +7,8 @@ use aclp_hooks::{
     load_registry, plan, remove_server, save_file_credential, status, uninstall, validate_endpoint,
     validate_name,
 };
-use bfm_engine::core::compat::{Env, state_dir};
 use serde_json::Value;
+use superaligned_engine::core::compat::{Env, state_dir};
 
 use super::plan::{HARNESS_IDS, is_harness_id};
 use crate::commands::hook::hook_env_from_sys;
@@ -79,7 +79,7 @@ pub fn read_worker_aclp_port(home: &str) -> u16 {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return DEFAULT_ACLP_PORT;
     };
-    let Ok(doc) = bfm_engine::core::toml_json::parse(&raw) else {
+    let Ok(doc) = superaligned_engine::core::toml_json::parse(&raw) else {
         return DEFAULT_ACLP_PORT;
     };
     doc.get("aclp_port")
@@ -95,7 +95,7 @@ pub fn read_worker_aclp_listen_address(home: &str) -> String {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return "127.0.0.1".to_owned();
     };
-    let Ok(doc) = bfm_engine::core::toml_json::parse(&raw) else {
+    let Ok(doc) = superaligned_engine::core::toml_json::parse(&raw) else {
         return "127.0.0.1".to_owned();
     };
     let addr = doc
@@ -117,7 +117,7 @@ pub fn read_worker_aclp_token(home: &str, env: &Env) -> Option<String> {
     }
     let path = worker_config_path(home);
     let raw = std::fs::read_to_string(path).ok()?;
-    let doc = bfm_engine::core::toml_json::parse(&raw).ok()?;
+    let doc = superaligned_engine::core::toml_json::parse(&raw).ok()?;
     doc.get("aclp_token")
         .and_then(Value::as_str)
         .map(str::trim)
@@ -129,7 +129,7 @@ pub fn read_worker_aclp_token(home: &str, env: &Env) -> Option<String> {
 pub fn read_worker_server_url(home: &str) -> Option<String> {
     let path = worker_config_path(home);
     let raw = std::fs::read_to_string(path).ok()?;
-    let doc = bfm_engine::core::toml_json::parse(&raw).ok()?;
+    let doc = superaligned_engine::core::toml_json::parse(&raw).ok()?;
     doc.get("server_url")
         .and_then(Value::as_str)
         .map(str::trim)

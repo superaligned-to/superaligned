@@ -23,14 +23,14 @@ export function checkContracts({ spec, sdks }) {
     if (!openapi) errors.push(`${dir}/contracts/openapi.json is missing`);
     else if (!openapi.equals(spec)) errors.push(`${dir}/contracts/openapi.json differs from ${SPEC}`);
     if (!pin) {
-      errors.push(`${dir}/contracts/bfm.json is missing or not valid JSON`);
+      errors.push(`${dir}/contracts/superaligned.json is missing or not valid JSON`);
       continue;
     }
-    if (pin.source !== SOURCE) errors.push(`${dir}/contracts/bfm.json source must be ${SOURCE}`);
-    if (pin.file !== SPEC) errors.push(`${dir}/contracts/bfm.json file must be ${SPEC}`);
-    if (pin.sha256 !== want) errors.push(`${dir}/contracts/bfm.json sha256 does not match ${SPEC}`);
+    if (pin.source !== SOURCE) errors.push(`${dir}/contracts/superaligned.json source must be ${SOURCE}`);
+    if (pin.file !== SPEC) errors.push(`${dir}/contracts/superaligned.json file must be ${SPEC}`);
+    if (pin.sha256 !== want) errors.push(`${dir}/contracts/superaligned.json sha256 does not match ${SPEC}`);
     if (typeof pin.commit !== "string" || !COMMIT.test(pin.commit)) {
-      errors.push(`${dir}/contracts/bfm.json commit must be a full commit hash or "uncommitted"`);
+      errors.push(`${dir}/contracts/superaligned.json commit must be a full commit hash or "uncommitted"`);
     }
   }
   return errors;
@@ -58,7 +58,7 @@ function readSdks(root) {
         dir,
         {
           openapi: existsSync(openapi) ? readFileSync(openapi) : null,
-          pin: readPin(join(root, dir, "contracts", "bfm.json")),
+          pin: readPin(join(root, dir, "contracts", "superaligned.json")),
         },
       ];
     }),
@@ -81,7 +81,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     for (const dir of SDKS) {
       mkdirSync(join(root, dir, "contracts"), { recursive: true });
       writeFileSync(join(root, dir, "contracts", "openapi.json"), spec);
-      writeFileSync(join(root, dir, "contracts", "bfm.json"), pin);
+      writeFileSync(join(root, dir, "contracts", "superaligned.json"), pin);
     }
     console.log(`sync-sdk-contracts  wrote ${SDKS.length} SDK contracts from ${SPEC}`);
   }

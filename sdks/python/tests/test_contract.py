@@ -121,7 +121,7 @@ def test_every_public_method_maps_to_an_operation_and_back(openapi):
     graph_ops = {op_id for op_id, (_, path, _) in ops.items() if path.startswith("/v1/graphs")}
     assert graph_ops <= set(OPERATIONS.values())
 
-    client = superaligned.Client("http://bfm.test")
+    client = superaligned.Client("http://superaligned.test")
     found = {"health", "recall"}
     for name in dir(client.graphs):
         if not name.startswith("_"):
@@ -304,7 +304,7 @@ def test_recalled_memory_decodes_minimal_and_enriched_fields():
 def test_recall_request_covers_all_openapi_properties(openapi):
     props = openapi["components"]["schemas"]["RecallRequest"]["properties"]
     expected_snake = {re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key).lower() for key in props}
-    client = superaligned.Client("http://bfm.test")
+    client = superaligned.Client("http://superaligned.test")
     try:
         recalls_params = set(inspect.signature(client.recall).parameters)
         graphs_params = set(inspect.signature(client.graphs.recall).parameters)

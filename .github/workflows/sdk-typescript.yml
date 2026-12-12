@@ -70,11 +70,11 @@ jobs:
       postgres:
         image: postgres:18-alpine@sha256:1018733457011bf88d81db98cf43aac6d5150afc18787dbe204771fedf80ff95
         env:
-          POSTGRES_DB: bfm_test
-          POSTGRES_PASSWORD: bfm-test-only
+          POSTGRES_DB: superaligned_test
+          POSTGRES_PASSWORD: superaligned-test-only
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U postgres -d bfm_test"
+          --health-cmd "pg_isready -U postgres -d superaligned_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
     defaults:
       run:
@@ -98,7 +98,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: sdk-bfm-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          key: sdk-superaligned-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
 
       - name: Build the server once
         working-directory: .
@@ -121,6 +121,6 @@ jobs:
 
       - name: Run the live lane
         env:
-          BFM_LIVE_BIN: ${{ github.workspace }}/target/debug/superaligned
-          BFM_LIVE_DATABASE_URL: postgres://postgres:bfm-test-only@127.0.0.1:5432/bfm_test
+          SUPERALIGNED_LIVE_BIN: ${{ github.workspace }}/target/debug/superaligned
+          SUPERALIGNED_LIVE_DATABASE_URL: postgres://postgres:superaligned-test-only@127.0.0.1:5432/superaligned_test
         run: pnpm run test:live

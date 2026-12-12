@@ -2,16 +2,52 @@ services:
   db:
     image: postgres:18-alpine@sha256:1018733457011bf88d81db98cf43aac6d5150afc18787dbe204771fedf80ff95
     environment:
-      POSTGRES_USER: bfm
-      POSTGRES_DB: bfm
+      POSTGRES_USER: memory
+      POSTGRES_DB: superaligned
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U bfm -d bfm"]
+      test: ["CMD-SHELL", "pg_isready -U memory -d superaligned"]
       interval: 5s
       timeout: 5s
       retries: 20
+
+  db-rename:
+    image: postgres:18-alpine@sha256:1018733457011bf88d81db98cf43aac6d5150afc18787dbe204771fedf80ff95
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    restart: "no"
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        q() { psql -X -A -t -v ON_ERROR_STOP=1 -d postgres "$$@"; }
+        if ! q -U memory -c 'select 1' >/dev/null 2>&1; then
+          q -v pw="$$PGPASSWORD" -U bfm <<'SQL'
+        drop role if exists superaligned_rename;
+        create role superaligned_rename superuser login password :'pw';
+        SQL
+          if ! q -U superaligned_rename -c 'alter role bfm rename to memory'; then
+            q -U bfm -c 'drop role superaligned_rename'
+            exit 1
+          fi
+          q -U memory -c 'drop role superaligned_rename'
+        fi
+        has() { [ "$$(q -U memory -c "select 1 from pg_database where datname = '$$1'")" = 1 ]; }
+        has superaligned && exit 0
+        has bfm || { q -U memory -c 'create database superaligned'; exit 0; }
+        for _ in $$(seq 10); do
+          if [ "$$(q -U memory -c "select count(*) from pg_stat_activity where datname = 'bfm'")" = 0 ]; then
+            q -U memory -c 'alter database bfm rename to superaligned' 2>/dev/null && exit 0
+          fi
+          sleep 1
+        done
+        echo "database bfm is in use, so it keeps its name and server uses it this time; run docker compose stop server, then docker compose up again to rename it" >&2
 
   server:
     build:
@@ -21,10 +57,10 @@ services:
         - SUPERALIGNED_VERSION
     image: ghcr.io/superaligned-to/superaligned:${SUPERALIGNED_VERSION:-local}
     depends_on:
-      db:
-        condition: service_healthy
+      db-rename:
+        condition: service_completed_successfully
     environment:
-      SUPERALIGNED_DATABASE_URL: postgres://bfm:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/bfm
+      SUPERALIGNED_DATABASE_URL: postgres://memory:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/superaligned
       SUPERALIGNED_ADMIN_TOKEN: ${SUPERALIGNED_ADMIN_TOKEN:?set SUPERALIGNED_ADMIN_TOKEN}
       SUPERALIGNED_PUBLIC_URL: ${SUPERALIGNED_PUBLIC_URL:-}
       SUPERALIGNED_ALLOWED_HOSTS: ${SUPERALIGNED_ALLOWED_HOSTS:-server}

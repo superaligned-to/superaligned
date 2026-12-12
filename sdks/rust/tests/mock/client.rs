@@ -93,17 +93,23 @@ async fn on_behalf_of_header_is_sent_only_when_configured() {
 
     let seen = mock.seen();
     assert_eq!(seen.len(), 4);
-    assert_eq!(seen[0].header("bfm-on-behalf-of"), None);
-    assert_eq!(seen[1].header("bfm-on-behalf-of"), Some("tok-alice"));
-    assert_eq!(seen[2].header("bfm-on-behalf-of"), None);
-    assert_eq!(seen[3].header("bfm-on-behalf-of"), None);
+    assert_eq!(seen[0].header("superaligned-on-behalf-of"), None);
+    assert_eq!(
+        seen[1].header("superaligned-on-behalf-of"),
+        Some("tok-alice")
+    );
+    assert_eq!(seen[2].header("superaligned-on-behalf-of"), None);
+    assert_eq!(seen[3].header("superaligned-on-behalf-of"), None);
 
     let builder_set = Client::builder(&mock.url)
         .on_behalf_of("tok-bob")
         .build()
         .unwrap();
     builder_set.health().await.unwrap();
-    assert_eq!(mock.seen()[4].header("bfm-on-behalf-of"), Some("tok-bob"));
+    assert_eq!(
+        mock.seen()[4].header("superaligned-on-behalf-of"),
+        Some("tok-bob")
+    );
 
     assert_eq!(
         base.with_on_behalf_of("has space").unwrap_err().kind(),
@@ -114,11 +120,11 @@ async fn on_behalf_of_header_is_sent_only_when_configured() {
 #[tokio::test]
 async fn a_base_url_path_prefix_is_kept() {
     let mock = Mock::start(vec![ok()]).await;
-    let c = Client::builder(format!("{}/bfm/", mock.url))
+    let c = Client::builder(format!("{}/superaligned/", mock.url))
         .build()
         .unwrap();
     c.health().await.unwrap();
-    assert_eq!(mock.only().path, "/bfm/v1/health");
+    assert_eq!(mock.only().path, "/superaligned/v1/health");
 }
 
 #[tokio::test]

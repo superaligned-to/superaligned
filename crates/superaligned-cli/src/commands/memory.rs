@@ -1,7 +1,7 @@
 use std::io::Read as _;
 
-use bfm_engine::core::entity_alias::normalize_entity;
 use serde_json::{Map, Value, json};
+use superaligned_engine::core::entity_alias::normalize_entity;
 
 use crate::args::{has, last_of, parse_mixed};
 use crate::graph_state::{active_graph, parse_graph_name};
@@ -1637,7 +1637,7 @@ pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
 
 #[cfg(test)]
 pub(crate) fn assert_valid_mcp_tool_args(name: &str, args: &Value) {
-    let tool = bfm_engine::server::mcp::tools::find_tool(name)
+    let tool = superaligned_engine::server::mcp::tools::find_tool(name)
         .unwrap_or_else(|| panic!("missing `{name}` schema in tools.json"));
     let root_schema = tool
         .get("inputSchema")
@@ -1698,7 +1698,7 @@ pub(crate) fn assert_valid_mcp_tool_args(name: &str, args: &Value) {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use bfm_engine::core::compat::Env;
+    use superaligned_engine::core::compat::Env;
 
     use super::*;
     use crate::args::strs;

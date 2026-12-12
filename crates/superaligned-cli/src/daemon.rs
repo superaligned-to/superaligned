@@ -1,9 +1,9 @@
-use bfm_engine::core::compat::state_dir;
 use std::future::Future;
 use std::time::Duration;
+use superaligned_engine::core::compat::state_dir;
 
-use bfm_engine::service::config::Config;
 use serde_json::Value;
+use superaligned_engine::service::config::Config;
 
 use crate::sys::now_ms;
 
@@ -69,13 +69,8 @@ impl Ops for RealOps {
             let product = serde_json::from_str::<Value>(&body)
                 .ok()
                 .and_then(|v| v.get("product").and_then(Value::as_str).map(str::to_owned));
-            let ours = matches!(
-                product.as_deref(),
-                Some(
-                    bfm_engine::server::routes::HEALTHZ_PRODUCT
-                        | bfm_engine::server::routes::LEGACY_HEALTHZ_PRODUCT
-                )
-            );
+            let ours =
+                product.as_deref() == Some(superaligned_engine::server::routes::HEALTHZ_PRODUCT);
             if status == 200 && ours {
                 Health::Answering
             } else {

@@ -4,8 +4,8 @@ Thank you for your interest in contributing to Superaligned. Superaligned is bui
 
 ## Repository Layout
 
-- `crates/`: Rust memory graph engine (`bfm-engine`), CLI (`superaligned`), ACLP hooks (`aclp-hooks`), and integration tests.
-- `workers/bfm-worker/`: Local BYOK extraction and context-injection worker (`superaligned-worker`).
+- `crates/`: Rust memory graph engine (`superaligned-engine`), CLI (`superaligned`), ACLP hooks (`aclp-hooks`), and integration tests.
+- `workers/superaligned-worker/`: Local BYOK extraction and context-injection worker (`superaligned-worker`).
 - `sdks/`: Independent TypeScript (`@superaligned/sdk`), Python (`superaligned`), and Rust (`superaligned`) graph SDKs synced to `docs/openapi.json`.
 - `plugins/`: Native memory plugins (`@superaligned/openclaw`, `superaligned-hermes`).
 - `fixtures/`: Recorded wire and contract fixtures.
@@ -31,9 +31,9 @@ pnpm install --frozen-lockfile
 disposable PostgreSQL 18; CI pins the image by digest.
 
 ```bash
-docker run -d --name bfm-test -e POSTGRES_DB=bfm_test -e POSTGRES_PASSWORD=bfm-test-only \
+docker run -d --name superaligned-test -e POSTGRES_DB=superaligned_test -e POSTGRES_PASSWORD=superaligned-test-only \
   -p 127.0.0.1:5432:5432 postgres:18-alpine
-export BFM_TEST_DATABASE_URL=postgres://postgres:bfm-test-only@127.0.0.1:5432/bfm_test
+export SUPERALIGNED_TEST_DATABASE_URL=postgres://postgres:superaligned-test-only@127.0.0.1:5432/superaligned_test
 pnpm check:all
 ```
 
@@ -47,15 +47,15 @@ and the Rust tests against that database. Run it as a normal user.
 part of `check:all` or the root Cargo workspace. Run each check script from its own
 directory: `pnpm install --frozen-lockfile && pnpm run check` for TypeScript,
 `scripts/check` for Rust and for Python. Add `--live` to the Python checks, or set
-`BFM_LIVE_BIN` for the other two, to run the live lane against a server built
+`SUPERALIGNED_LIVE_BIN` for the other two, to run the live lane against a server built
 with `cargo build -p superaligned-cli --bin superaligned`. `docs/openapi.json` is the one contract: after a route change regenerate it from
-`bfm_engine::server::openapi::render()`, then run `node scripts/sync-sdk-contracts.mjs`.
+`superaligned_engine::server::openapi::render()`, then run `node scripts/sync-sdk-contracts.mjs`.
 `pnpm check:guards` fails when the SDK copies differ. See `sdks/README.md`.
 
 ## Releases
 
 `node scripts/release-prepare.mjs X.Y.Z` bumps the workspace version in
-`Cargo.toml` and `workers/bfm-worker/Cargo.toml`, refreshes both `Cargo.lock`
+`Cargo.toml` and `workers/superaligned-worker/Cargo.toml`, refreshes both `Cargo.lock`
 files, regenerates `docs/openapi.json` and the SDK contract copies, and commits
 `chore(release): prepare X.Y.Z`. It does not tag or push. A `vX.Y.Z` tag that
 equals the workspace version runs `release.yml` and `image.yml`; both fail on a
@@ -72,7 +72,7 @@ Cargo workspace or `package.json`.
 
 ## Adding a setting
 
-`crates/bfm-engine/src/service/config/schema.rs` owns every key. Add one `Field`
+`crates/superaligned-engine/src/service/config/schema.rs` owns every key. Add one `Field`
 entry there with its default and validator. A typed key also needs its struct
 field, its `from_object` line and its `to_json_value` line in
 `config/parse.rs`. The invariant tests in `schema.rs` and `parse.rs` catch a

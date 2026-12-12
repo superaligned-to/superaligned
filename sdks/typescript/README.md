@@ -105,7 +105,7 @@ All elemental verbs live directly on the client (matching Superaligned's CLI and
 | Graph admin & ontologies | `graphs.list`, `create`, `get`, `delete`, `stats`, `gc`, `ontology.{export,bind,import}`, low-level `nodes`/`edges`/`apply`/`query`/`traverse`/`recall` |
 | Health                   | `health()`                                                                                                                                              |
 
-Every call accepts `{ timeoutMs, signal, onBehalfOf }` (`BFM-On-Behalf-Of` delegation is also configurable at client creation). Interrupting an Effect fiber aborts the underlying request. The client makes one request per call, with no retries, polling, or logging.
+Every call accepts `{ timeoutMs, signal, onBehalfOf }` (`Superaligned-On-Behalf-Of` delegation is also configurable at client creation). Interrupting an Effect fiber aborts the underlying request. The client makes one request per call, with no retries, polling, or logging.
 
 ## ACLP
 
@@ -157,4 +157,4 @@ try {
 
 Schemas follow `docs/openapi.json` (vendored in `contracts/` and verified by contract tests). The package is `0.x`: minor releases may adjust the API. Unknown response fields are ignored.
 
-Exports: `createClient`, `makeSuperalignedClient` (`makeBfmClient` compat alias), and `runPromise` from `@superaligned/sdk`; ACLP helpers from `@superaligned/sdk/aclp`; Effect schemas from `@superaligned/sdk/schemas`; error classes from `@superaligned/sdk/errors`.
+Exports: `createClient`, `makeSuperalignedClient`, and `runPromise` from `@superaligned/sdk`; ACLP helpers from `@superaligned/sdk/aclp`; Effect schemas from `@superaligned/sdk/schemas`; error classes from `@superaligned/sdk/errors`.

@@ -1,4 +1,4 @@
-use bfm_engine::core::compat::Env;
+use superaligned_engine::core::compat::Env;
 
 use super::*;
 use crate::args::strs;
@@ -964,7 +964,8 @@ async fn setup_accepts_feature_and_curator_flags_validates_and_preserves_tables(
     assert!(stdout.contains("curator.api_key: (set)"), "{stdout}");
 
     let raw = std::fs::read_to_string(&wpath).unwrap_or_default();
-    let doc = bfm_engine::core::toml_json::parse(&raw).unwrap_or_else(|e| panic!("{e}\n{raw}"));
+    let doc =
+        superaligned_engine::core::toml_json::parse(&raw).unwrap_or_else(|e| panic!("{e}\n{raw}"));
     assert_eq!(doc["aclp_token"], "tok-keep");
     assert_eq!(doc["workspaces"]["/tmp/proj"], "work");
     assert_eq!(doc["agent_graphs"]["ops"], "work");
@@ -992,7 +993,8 @@ async fn setup_accepts_feature_and_curator_flags_validates_and_preserves_tables(
     .await;
     assert_eq!(switch_provider.exit_code, 0, "{:?}", switch_provider.err);
     let raw2 = std::fs::read_to_string(&wpath).unwrap_or_default();
-    let doc2 = bfm_engine::core::toml_json::parse(&raw2).unwrap_or_else(|e| panic!("{e}\n{raw2}"));
+    let doc2 = superaligned_engine::core::toml_json::parse(&raw2)
+        .unwrap_or_else(|e| panic!("{e}\n{raw2}"));
     assert_eq!(doc2["provider"], "claude-code");
     assert_eq!(doc2["mid_turn_injection"], true);
     assert_eq!(doc2["inject_max_items"], 6);
@@ -1034,7 +1036,8 @@ async fn setup_blocks_unbootable_async_curator_on_provider_switch_and_rejects_ze
     .await;
     assert_eq!(disable_ok.exit_code, 0, "{:?}", disable_ok.err);
     let raw_off = std::fs::read_to_string(&wpath).unwrap_or_default();
-    let doc_off = bfm_engine::core::toml_json::parse(&raw_off).unwrap_or_else(|e| panic!("{e}"));
+    let doc_off =
+        superaligned_engine::core::toml_json::parse(&raw_off).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(doc_off["provider"], "claude-code");
     assert_eq!(doc_off["curator"]["mode"], "off");
 
@@ -1055,7 +1058,8 @@ async fn setup_blocks_unbootable_async_curator_on_provider_switch_and_rejects_ze
     .await;
     assert_eq!(explicit_ok.exit_code, 0, "{:?}", explicit_ok.err);
     let raw_exp = std::fs::read_to_string(&wpath).unwrap_or_default();
-    let doc_exp = bfm_engine::core::toml_json::parse(&raw_exp).unwrap_or_else(|e| panic!("{e}"));
+    let doc_exp =
+        superaligned_engine::core::toml_json::parse(&raw_exp).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(doc_exp["provider"], "claude-code");
     assert_eq!(doc_exp["curator"]["mode"], "async");
     assert_eq!(

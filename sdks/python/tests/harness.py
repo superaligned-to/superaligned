@@ -44,7 +44,7 @@ def run(
     mock = httpx.MockTransport(handler)
     if kind == "sync":
         with superaligned.Client(
-            "http://bfm.test",
+            "http://superaligned.test",
             bearer=bearer,
             on_behalf_of=on_behalf_of,
             timeout=timeout,
@@ -56,7 +56,7 @@ def run(
 
     async def main() -> Any:
         async with superaligned.AsyncClient(
-            "http://bfm.test",
+            "http://superaligned.test",
             bearer=bearer,
             on_behalf_of=on_behalf_of,
             timeout=timeout,

@@ -2,10 +2,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use bfm_engine::core::compat::env_of;
 use serde_json::Value;
 use superaligned_cli::harness::HARNESS_IDS;
 use superaligned_cli::harness::plan::mcp_config_path_in;
+use superaligned_engine::core::compat::env_of;
 
 struct TempHome {
     root: PathBuf,
@@ -65,12 +65,9 @@ impl TempHome {
             .env("XDG_CONFIG_HOME", self.xdg_config_home())
             .env("APPDATA", self.appdata())
             .env("SUPERALIGNED_NO_PROMPT", "1")
-            .env("BFM_NO_PROMPT", "1")
             .env_remove("SUPERALIGNED_URL")
             .env_remove("SUPERALIGNED_TOKEN")
-            .env_remove("SUPERALIGNED_GRAPH")
-            .env_remove("BFM_URL")
-            .env_remove("BFM_TOKEN");
+            .env_remove("SUPERALIGNED_GRAPH");
         for (k, v) in extra {
             cmd.env(k, v);
         }
@@ -82,7 +79,7 @@ impl TempHome {
         self.run_with_env(bin, args, &[])
     }
 
-    fn env_map(&self) -> bfm_engine::core::compat::Env {
+    fn env_map(&self) -> superaligned_engine::core::compat::Env {
         let codex = self.codex_home().to_string_lossy().into_owned();
         let xdg = self.xdg_config_home().to_string_lossy().into_owned();
         let app = self.appdata().to_string_lossy().into_owned();
@@ -168,7 +165,7 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
     }
 
     if matches!(harness, "codex" | "plasma" | "moltis" | "zeroclaw") {
-        let doc = bfm_engine::core::toml_json::parse(raw)
+        let doc = superaligned_engine::core::toml_json::parse(raw)
             .unwrap_or_else(|e| panic!("{harness} TOML parse: {e}\n{raw}"));
         let servers = match harness {
             "plasma" => doc["mcp"].as_object(),
@@ -443,7 +440,7 @@ fn removed_flags_are_rejected_and_unified_config_and_graph_current_work() {
             &cfg_s,
             "init",
             "--database-url",
-            "postgres://u@127.0.0.1:5432/bfm",
+            "postgres://u@127.0.0.1:5432/superaligned",
         ],
     );
     assert!(init.status.success(), "{}", stderr_str(&init));
@@ -535,8 +532,8 @@ fn legacy_bfm_and_memory_entries_are_recognized_migrated_and_foreign_collisions_
 
     let codex_raw_after = fs::read_to_string(&codex_path).unwrap_or_default();
     assert!(codex_raw_after.starts_with("# user comment\n"));
-    let codex_after =
-        bfm_engine::core::toml_json::parse(&codex_raw_after).unwrap_or_else(|e| panic!("{e}"));
+    let codex_after = superaligned_engine::core::toml_json::parse(&codex_raw_after)
+        .unwrap_or_else(|e| panic!("{e}"));
     let codex_servers = codex_after["mcp_servers"]
         .as_object()
         .unwrap_or_else(|| panic!("no codex servers: {codex_raw_after}"));
@@ -575,9 +572,10 @@ fn legacy_bfm_and_memory_entries_are_recognized_migrated_and_foreign_collisions_
         Some(vec!["other".to_owned()])
     );
 
-    let codex_uninst =
-        bfm_engine::core::toml_json::parse(&fs::read_to_string(&codex_path).unwrap_or_default())
-            .unwrap_or_else(|e| panic!("{e}"));
+    let codex_uninst = superaligned_engine::core::toml_json::parse(
+        &fs::read_to_string(&codex_path).unwrap_or_default(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         codex_uninst["mcp_servers"]
             .as_object()

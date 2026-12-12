@@ -281,7 +281,7 @@ Turns are appended to `<state_dir>/spool.jsonl`, one JSON object per line: `{"se
 The crate is a library as well as a binary (`run` binds `127.0.0.1:<aclp_port>`, `serve` uses a listener you bound, and `import` chunks and imports files):
 
 ```rust
-bfm_worker::run(cfg, shutdown).await?;
-bfm_worker::serve(cfg, listener, shutdown).await?;
-bfm_worker::import(&cfg, "ops", &paths).await?;
+superaligned_worker::run(cfg, shutdown).await?;
+superaligned_worker::serve(cfg, listener, shutdown).await?;
+superaligned_worker::import(&cfg, "ops", &paths).await?;
 ```

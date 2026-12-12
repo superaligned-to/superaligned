@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use bfm_engine::core::compat::state_dir;
 use serde::Deserialize;
+use superaligned_engine::core::compat::state_dir;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provenance {
@@ -89,16 +89,15 @@ pub fn detect_provenance(exe: &Path, home: &str) -> ProvenanceInfo {
     let raw_s = slash_path(exe);
     let can_s = slash_path(&canonical);
     let has_any = |needle: &str| raw_s.contains(needle) || can_s.contains(needle);
-    let provenance =
-        if has_any(".app/Contents/MacOS/superaligned") || has_any(".app/Contents/MacOS/bfm") {
-            Provenance::Desktop
-        } else if has_any("/Cellar/superaligned/") || has_any("/homebrew/") {
-            Provenance::Homebrew
-        } else if has_any("/.cargo/bin/") {
-            Provenance::Cargo
-        } else {
-            Provenance::Standalone
-        };
+    let provenance = if has_any(".app/Contents/MacOS/superaligned") {
+        Provenance::Desktop
+    } else if has_any("/Cellar/superaligned/") || has_any("/homebrew/") {
+        Provenance::Homebrew
+    } else if has_any("/.cargo/bin/") {
+        Provenance::Cargo
+    } else {
+        Provenance::Standalone
+    };
     ProvenanceInfo {
         provenance,
         install_target: exe.to_path_buf(),

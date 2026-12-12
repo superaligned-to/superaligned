@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::Path;
 
-use bfm_engine::core::compat::Env;
 use serde_json::{Map, Value};
+use superaligned_engine::core::compat::Env;
 
 use super::plan::{
     InstallError, InstallOpts, InstallPlan, InstallTarget, Merge, is_harness_id, is_toml_harness,
@@ -241,7 +241,7 @@ pub(crate) fn registered_keys_in_raw(harness: &str, raw: &str) -> Vec<String> {
         return registered_yaml_keys(raw, mcp_key(harness));
     }
     let doc: Value = if is_toml_harness(harness) {
-        match bfm_engine::core::toml_json::parse(raw) {
+        match superaligned_engine::core::toml_json::parse(raw) {
             Ok(v) => v,
             Err(_) => return Vec::new(),
         }
@@ -323,13 +323,13 @@ fn merge_toml_mcp(path: &str, incoming: &str, key: &[&str]) -> Result<String, In
     let mut doc: toml_edit::DocumentMut = raw
         .parse()
         .map_err(|e: toml_edit::TomlError| bad(e.to_string()))?;
-    let cur = bfm_engine::core::toml_json::parse(&raw).map_err(bad)?;
+    let cur = superaligned_engine::core::toml_json::parse(&raw).map_err(bad)?;
     let mut servers = cur
         .as_object()
         .and_then(|o| servers_at(o, key))
         .cloned()
         .unwrap_or_default();
-    let inc = bfm_engine::core::toml_json::parse(incoming).map_err(InstallError)?;
+    let inc = superaligned_engine::core::toml_json::parse(incoming).map_err(InstallError)?;
     let Some(add) = inc.as_object().and_then(|o| servers_at(o, key)) else {
         return fail("planned config has no MCP servers table to merge".to_owned());
     };
@@ -352,7 +352,7 @@ fn merge_toml_mcp(path: &str, incoming: &str, key: &[&str]) -> Result<String, In
     let mut kept = Vec::new();
     for (name, entry) in add {
         let target = slot(&servers, name);
-        let Some(item) = bfm_engine::core::toml_json::json_to_item(entry) else {
+        let Some(item) = superaligned_engine::core::toml_json::json_to_item(entry) else {
             continue;
         };
         let item = if in_inline {
@@ -531,7 +531,7 @@ fn remove_toml_at(path: &str, key: &[&str], remove_if_empty: bool) -> Result<boo
             "{path} exists but is not valid TOML ({e}). Fix or move it before uninstalling."
         ))
     };
-    let parsed = bfm_engine::core::toml_json::parse(&raw).map_err(bad)?;
+    let parsed = superaligned_engine::core::toml_json::parse(&raw).map_err(bad)?;
     let doomed: Vec<String> = parsed
         .as_object()
         .and_then(|o| servers_at(o, key))
@@ -734,7 +734,8 @@ mod tests {
         let inc = "[mcp_servers.bfm]\ncommand = \"/opt/bin/bfm\"\nargs = [\"mcp-bridge\"]\n";
         let out = merge_toml_mcp(&p, inc, &["mcp_servers"]).unwrap_or_else(|e| panic!("{e}"));
         assert!(out.starts_with("# mine\nmodel = \"o3\"\n"), "{out}");
-        let doc = bfm_engine::core::toml_json::parse(&out).unwrap_or_else(|e| panic!("{e}"));
+        let doc =
+            superaligned_engine::core::toml_json::parse(&out).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(doc["mcp_servers"]["bfm"]["command"], "/usr/bin/other");
         assert_eq!(doc["mcp_servers"]["bfm-local"]["command"], "/opt/bin/bfm");
         let _ = fs::write(&p, &out);
@@ -791,7 +792,8 @@ mod tests {
             "{connected}"
         );
         assert!(is_registered_in_raw("plasma", &connected), "{connected}");
-        let doc = bfm_engine::core::toml_json::parse(&connected).unwrap_or_else(|e| panic!("{e}"));
+        let doc = superaligned_engine::core::toml_json::parse(&connected)
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(doc["mcp"]["browser"]["url"], "http://127.0.0.1:47390/mcp");
         assert!(doc["mcp"].get("bfm").is_none(), "{connected}");
         assert_eq!(
@@ -804,7 +806,7 @@ mod tests {
         let after = fs::read_to_string(&path).unwrap_or_default();
         assert!(!is_registered_in_raw("plasma", &after), "{after}");
         let doc_after =
-            bfm_engine::core::toml_json::parse(&after).unwrap_or_else(|e| panic!("{e}"));
+            superaligned_engine::core::toml_json::parse(&after).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             doc_after["mcp"]["browser"]["url"],
             "http://127.0.0.1:47390/mcp"
@@ -886,7 +888,8 @@ mod tests {
         let removed = disconnect("codex", &h.s(), &env, true).unwrap_or_else(|e| panic!("{e}"));
         assert!(removed.is_some());
         let after = fs::read_to_string(&codex_path).unwrap_or_default();
-        let doc = bfm_engine::core::toml_json::parse(&after).unwrap_or_else(|e| panic!("{e}"));
+        let doc =
+            superaligned_engine::core::toml_json::parse(&after).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(doc["model"], "o3");
         assert!(doc["mcp_servers"].get("bfm").is_none(), "{after}");
         assert_eq!(doc["mcp_servers"]["other"]["command"], "/usr/bin/true");
@@ -905,7 +908,8 @@ mod tests {
         assert!(!res.written.is_empty());
         let connected = fs::read_to_string(&codex_path).unwrap_or_default();
         assert!(is_registered_in_raw("codex", &connected), "{connected}");
-        let doc2 = bfm_engine::core::toml_json::parse(&connected).unwrap_or_else(|e| panic!("{e}"));
+        let doc2 = superaligned_engine::core::toml_json::parse(&connected)
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(doc2["mcp_servers"]["other"]["command"], "/usr/bin/true");
         assert_eq!(
             doc2["mcp_servers"]["superaligned"]["url"],
@@ -941,7 +945,8 @@ mod tests {
             remove_toml_at(&p, &["mcp", "servers"], true).unwrap_or_else(|e| panic!("{e}"));
         assert!(changed);
         let after = fs::read_to_string(&p).unwrap_or_default();
-        let doc = bfm_engine::core::toml_json::parse(&after).unwrap_or_else(|e| panic!("{e}"));
+        let doc =
+            superaligned_engine::core::toml_json::parse(&after).unwrap_or_else(|e| panic!("{e}"));
         assert!(doc["mcp"].get("servers").is_none(), "{after}");
         assert_eq!(doc["mcp"]["other"]["flag"], true);
 
@@ -1006,7 +1011,8 @@ mod tests {
         let inc = "[mcp_servers.superaligned]\ncommand = \"/opt/bin/superaligned\"\nargs = [\"mcp-bridge\"]\n";
         let out = merge_toml_mcp(&p, inc, &["mcp_servers"]).unwrap_or_else(|e| panic!("{e}"));
         assert!(out.starts_with("# mine\nmodel = \"o3\"\n"), "{out}");
-        let doc = bfm_engine::core::toml_json::parse(&out).unwrap_or_else(|e| panic!("{e}"));
+        let doc =
+            superaligned_engine::core::toml_json::parse(&out).unwrap_or_else(|e| panic!("{e}"));
         let servers = doc["mcp_servers"]
             .as_object()
             .unwrap_or_else(|| panic!("no mcp_servers: {out}"));
@@ -1019,7 +1025,8 @@ mod tests {
         let collision_raw = "model = \"o3\"\n\n[mcp_servers.superaligned]\ncommand = \"/usr/bin/foreign\"\nargs = [\"serve\"]\n\n[mcp_servers.bfm]\ncommand = \"/opt/bin/bfm\"\nargs = [\"mcp-bridge\"]\n";
         let _ = fs::write(&p, collision_raw);
         let out2 = merge_toml_mcp(&p, inc, &["mcp_servers"]).unwrap_or_else(|e| panic!("{e}"));
-        let doc2 = bfm_engine::core::toml_json::parse(&out2).unwrap_or_else(|e| panic!("{e}"));
+        let doc2 =
+            superaligned_engine::core::toml_json::parse(&out2).unwrap_or_else(|e| panic!("{e}"));
         let servers2 = doc2["mcp_servers"]
             .as_object()
             .unwrap_or_else(|| panic!("no mcp_servers: {out2}"));

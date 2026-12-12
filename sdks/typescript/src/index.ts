@@ -1,14 +1,12 @@
 export {
-  type BfmClient,
   createClient,
-  makeBfmClient,
   makeSuperalignedClient,
   type SuperalignedClient,
   type SuperalignedPromiseClient,
   type SuperalignedPromiseGraphs,
 } from './client.ts'
-export type { BfmOptions, RequestOptions, SuperalignedOptions } from './config.ts'
-export type { BfmError, SuperalignedError } from './errors.ts'
+export type { RequestOptions, SuperalignedOptions } from './config.ts'
+export type { SuperalignedError } from './errors.ts'
 export type {
   GraphEdgeListOptions,
   GraphNodeListOptions,

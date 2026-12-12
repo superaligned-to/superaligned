@@ -101,4 +101,4 @@ Enable the optional `aclp` feature (`cargo add superaligned --features aclp`) fo
 
 ## Scope
 
-Covers health, recalls, elemental memory verbs, and the versioned graph HTTP API (`/v1/graphs/...`, including `revision`/`as_of` reads and `BFM-On-Behalf-Of` delegation via `ClientBuilder::on_behalf_of` and `Client::with_on_behalf_of`), verified against `contracts/openapi.json`. The API may change in minor releases before 1.0. MIT licensed.
+Covers health, recalls, elemental memory verbs, and the versioned graph HTTP API (`/v1/graphs/...`, including `revision`/`as_of` reads and `Superaligned-On-Behalf-Of` delegation via `ClientBuilder::on_behalf_of` and `Client::with_on_behalf_of`), verified against `contracts/openapi.json`. The API may change in minor releases before 1.0. MIT licensed.

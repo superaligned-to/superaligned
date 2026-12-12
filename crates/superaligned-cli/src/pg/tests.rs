@@ -150,7 +150,13 @@ fn unix_clusters_use_a_socket_and_never_touch_a_password() {
     assert!(expected.is_some());
     let dsn = expected.unwrap_or_default();
     assert!(l.is_local_dsn(&dsn));
-    assert!(!l.is_local_dsn("postgres://bfm@127.0.0.1:54329/bfm"));
+    let legacy = dsn.replacen("///superaligned?user=memory&", "///bfm?user=bfm&", 1);
+    assert_ne!(legacy, dsn);
+    assert!(l.is_local_dsn(&legacy));
+    assert!(l.is_local_dsn(&dsn.replacen("///superaligned?", "///bfm?", 1)));
+    assert!(!l.is_local_dsn(&dsn.replacen("user=memory&", "user=superaligned&", 1)));
+    assert!(!l.is_local_dsn(&dsn.replacen("///superaligned?", "///memory?", 1)));
+    assert!(!l.is_local_dsn("postgres://memory@127.0.0.1:54329/superaligned"));
     let _ = std::fs::remove_dir_all(&h);
 }
 
@@ -189,22 +195,24 @@ fn is_local_dsn_survives_home_slash_normalization_and_tmpdir_drift() {
     let dsn_unnormalized = cluster::dsn(&cluster::Addr::Socket(unnormalized_run), &cluster::NEW);
     assert!(l_short.is_local_dsn(&dsn_unnormalized));
 
-    assert!(!l_clean.is_local_dsn("postgres://postgres:postgres@127.0.0.1:55482/bfm_gate"));
+    assert!(
+        !l_clean.is_local_dsn("postgres://postgres:postgres@127.0.0.1:55482/superaligned_gate")
+    );
     assert!(!l_clean.is_local_dsn(
-        "postgresql:///other?user=bfm&host=%2Ftmp%2Fmemory-501-00000000&port=5432&sslmode=disable"
+        "postgresql:///other?user=memory&host=%2Ftmp%2Fmemory-501-00000000&port=5432&sslmode=disable"
     ));
     assert!(!l_clean.is_local_dsn(
-        "postgresql:///bfm?user=other&host=%2Ftmp%2Fmemory-501-00000000&port=5432&sslmode=disable"
+        "postgresql:///superaligned?user=other&host=%2Ftmp%2Fmemory-501-00000000&port=5432&sslmode=disable"
     ));
     assert!(!l_clean.is_local_dsn(&format!(
-        "postgresql:///bfm?user=bfm&host=%2Ftmp%2Fmemory-{}-00000000&port=5432&sslmode=disable",
+        "postgresql:///superaligned?user=memory&host=%2Ftmp%2Fmemory-{}-00000000&port=5432&sslmode=disable",
         uid + 1
     )));
     assert!(!l_clean.is_local_dsn(&format!(
-        "postgresql:///bfm?user=bfm&host=%2Ftmp%2Fmemory-{uid}-deadbeef&port=5432&sslmode=disable"
+        "postgresql:///superaligned?user=memory&host=%2Ftmp%2Fmemory-{uid}-deadbeef&port=5432&sslmode=disable"
     )));
     assert!(!l_clean.is_local_dsn(&format!(
-        "postgresql:///bfm?user=bfm&host={}&port=5432&sslmode=disable",
+        "postgresql:///superaligned?user=memory&host={}&port=5432&sslmode=disable",
         cluster::fallback_name(&l_clean.run(), uid)
     )));
     assert!(!l_clean.is_local_dsn(&format!("{dsn_a}&application_name=evil")));
@@ -215,20 +223,23 @@ fn is_local_dsn_survives_home_slash_normalization_and_tmpdir_drift() {
 
 #[cfg(unix)]
 #[test]
-fn unix_socket_dsn_round_trips_through_bfm_engine_parse_config() {
+fn unix_socket_dsn_round_trips_through_superaligned_engine_parse_config() {
     let dsn = cluster::dsn(
         &cluster::Addr::Socket(PathBuf::from("/tmp/memory-501-deadbeef")),
         &cluster::NEW,
     );
     assert_eq!(
         dsn,
-        "postgresql:///bfm?user=bfm&host=%2Ftmp%2Fmemory-501-deadbeef&port=5432&sslmode=disable"
+        "postgresql:///superaligned?user=memory&host=%2Ftmp%2Fmemory-501-deadbeef&port=5432&sslmode=disable"
     );
     let toml_raw = format!("database_url = \"{dsn}\"\n");
-    let val = bfm_engine::core::toml_json::parse(&toml_raw).unwrap_or_else(|e| panic!("{e}"));
-    let cfg =
-        bfm_engine::service::config::parse_config(&val, &bfm_engine::core::compat::Env::new())
-            .unwrap_or_else(|e| panic!("{}", e.text()));
+    let val =
+        superaligned_engine::core::toml_json::parse(&toml_raw).unwrap_or_else(|e| panic!("{e}"));
+    let cfg = superaligned_engine::service::config::parse_config(
+        &val,
+        &superaligned_engine::core::compat::Env::new(),
+    )
+    .unwrap_or_else(|e| panic!("{}", e.text()));
     assert_eq!(cfg.database_url, dsn);
 }
 
@@ -260,6 +271,7 @@ fn debug_output_hides_the_password_and_the_one_in_the_dsn() {
         dsn: cluster::dsn(&addr, &cluster::NEW),
         password: addr.password().map(str::to_owned),
         names: cluster::NEW,
+        note: None,
         started: true,
         dist: PathBuf::from("/d"),
         data: PathBuf::from("/x"),
@@ -412,7 +424,7 @@ async fn install_with_progress_downloads_verifies_sha256_and_cleans_up_failures(
 #[cfg(unix)]
 #[tokio::test]
 async fn local_pg18_cluster_starts_serves_attached_dsn_and_stops_cleanly() {
-    let prefix = std::env::var_os("BFM_TEST_PG_PREFIX").map_or_else(
+    let prefix = std::env::var_os("SUPERALIGNED_TEST_PG_PREFIX").map_or_else(
         || PathBuf::from("/opt/homebrew/opt/postgresql@18"),
         PathBuf::from,
     );
@@ -434,8 +446,8 @@ async fn local_pg18_cluster_starts_serves_attached_dsn_and_stops_cleanly() {
     assert_eq!(attached(&l).await, Ok(Some(run.dsn.clone())));
     assert!(l.is_local_dsn(&run.dsn));
 
-    let store = bfm_engine::store::postgres::open_postgres_storage(
-        bfm_engine::store::postgres::PostgresOptions {
+    let store = superaligned_engine::store::postgres::open_postgres_storage(
+        superaligned_engine::store::postgres::PostgresOptions {
             url: run.dsn.clone(),
             schema: None,
             pool_max: None,
@@ -450,6 +462,233 @@ async fn local_pg18_cluster_starts_serves_attached_dsn_and_stops_cleanly() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(attached(&l).await, Ok(None));
     let _ = std::fs::remove_dir_all(&h);
+}
+
+#[cfg(unix)]
+struct Legacy {
+    h: PathBuf,
+    l: Layout,
+    dst: PathBuf,
+    addr: cluster::Addr,
+}
+
+#[cfg(unix)]
+impl Legacy {
+    async fn start() -> Option<Self> {
+        let prefix = std::env::var_os("SUPERALIGNED_TEST_PG_PREFIX").map_or_else(
+            || PathBuf::from("/opt/homebrew/opt/postgresql@18"),
+            PathBuf::from,
+        );
+        if !dist::installed(&prefix) {
+            return None;
+        }
+        let h = home();
+        let l = Layout::local(&h.to_string_lossy());
+        let pin = host_pin().unwrap_or_else(|e| panic!("{e}"));
+        private_dir(&l.root).unwrap_or_else(|e| panic!("{e}"));
+        private_dir(&l.root.join("dist")).unwrap_or_else(|e| panic!("{e}"));
+        let dst = l.dist(pin.version, pin.target);
+        std::os::unix::fs::symlink(&prefix, &dst).unwrap_or_else(|e| panic!("{e}"));
+        write_install(&l, &Install::of(&pin)).unwrap_or_else(|e| panic!("{e}"));
+        private_dir(&l.cluster).unwrap_or_else(|e| panic!("{e}"));
+        cluster::initdb(&dst, &l.data(), cluster::LEGACY.user, None, &[])
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let addr = l.addr().unwrap_or_else(|e| panic!("{e}"));
+        cluster::start(&dst, &l.data(), &l.log(), &addr)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let legacy = Self { h, l, dst, addr };
+        legacy
+            .sql(cluster::LEGACY.user, "postgres", "create database bfm")
+            .await;
+        legacy
+            .sql(
+                cluster::LEGACY.user,
+                "postgres",
+                "create role superaligned login",
+            )
+            .await;
+        legacy
+            .sql(
+                cluster::LEGACY.user,
+                cluster::LEGACY.db,
+                "create table kept (v text); insert into kept values ('intact'); create schema superaligned authorization superaligned",
+            )
+            .await;
+        legacy
+            .sql(
+                "superaligned",
+                cluster::LEGACY.db,
+                "create table superaligned.agents (id int); insert into superaligned.agents values (5)",
+            )
+            .await;
+        Some(legacy)
+    }
+
+    async fn sql(&self, user: &str, db: &str, q: &str) -> String {
+        cluster::psql(&self.dst, &self.addr, user, db, q)
+            .await
+            .unwrap_or_else(|e| panic!("{q}: {e}"))
+            .trim()
+            .to_owned()
+    }
+
+    async fn desktop_is_untouched(&self, db: &str) {
+        assert_eq!(
+            self.sql(
+                cluster::USER,
+                "postgres",
+                "select string_agg(rolname, ',' order by rolname) from pg_roles where rolname in ('bfm', 'memory', 'superaligned', 'superaligned_rename')"
+            )
+            .await,
+            "memory,superaligned"
+        );
+        assert_eq!(
+            self.sql("superaligned", db, "select id from superaligned.agents")
+                .await,
+            "5"
+        );
+    }
+
+    async fn stop(self) {
+        cluster::stop(&self.dst, &self.l.data())
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let _ = std::fs::remove_dir_all(&self.h);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_legacy_local_cluster_is_renamed_with_its_data() {
+    let Some(pg) = Legacy::start().await else {
+        return;
+    };
+    let (l, addr) = (&pg.l, &pg.addr);
+    assert!(l.is_local_dsn(&cluster::dsn(addr, &cluster::LEGACY)));
+    assert_eq!(
+        attached(l).await,
+        Ok(Some(cluster::dsn(addr, &cluster::LEGACY)))
+    );
+
+    let run = ensure_running(l).await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(run.names, cluster::NEW);
+    assert_eq!(run.dsn, cluster::dsn(addr, &cluster::NEW));
+    assert_eq!(attached(l).await, Ok(Some(run.dsn.clone())));
+    assert_eq!(
+        pg.sql(cluster::USER, cluster::DB, "select v from kept")
+            .await,
+        "intact"
+    );
+    assert_eq!(
+        pg.sql(
+            cluster::USER,
+            "postgres",
+            "select string_agg(datname, ',' order by datname) from pg_database where datname in ('bfm', 'superaligned')"
+        )
+        .await,
+        "superaligned"
+    );
+    pg.desktop_is_untouched(cluster::DB).await;
+    let again = ensure_running(l).await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(again.names, cluster::NEW);
+    pg.stop().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_legacy_database_in_use_keeps_its_name_until_a_later_start() {
+    let Some(pg) = Legacy::start().await else {
+        return;
+    };
+    let (l, addr) = (&pg.l, &pg.addr);
+    let cfg = pg.h.join("config.toml");
+    let real = pg.h.join("dotfiles-config.toml");
+    let legacy_dsn = cluster::dsn(addr, &cluster::LEGACY);
+    let body = format!(
+        "# local engine\nlisten_port = 8787\ndatabase_url = \"{legacy_dsn}\" # managed\n\n[embeddings]\nmode = \"off\"\n"
+    );
+    crate::private_file::write_private(&real.to_string_lossy(), &body)
+        .unwrap_or_else(|e| panic!("{e}"));
+    std::os::unix::fs::symlink(&real, &cfg).unwrap_or_else(|e| panic!("{e}"));
+
+    let mut holder = cluster::tool(&pg.dst, "psql");
+    cluster::connect(&mut holder, addr);
+    let mut holder = holder
+        .args(["-X", "-U", "superaligned", "-d", "bfm"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let busy = "select count(*) from pg_stat_activity where datname = 'bfm'";
+    for _ in 0..100 {
+        if pg.sql(cluster::LEGACY.user, "postgres", busy).await != "0" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    let run = ensure_running(l).await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(run.names, cluster::MIGRATING);
+    assert!(
+        run.note.as_deref().is_some_and(|n| n.contains("in use")),
+        "{:?}",
+        run.note
+    );
+    assert_eq!(run.dsn, cluster::dsn(addr, &cluster::MIGRATING));
+    assert_eq!(attached(l).await, Ok(Some(run.dsn.clone())));
+    assert!(l.is_local_dsn(&run.dsn));
+    assert_eq!(
+        pg.sql(cluster::USER, cluster::LEGACY.db, "select v from kept")
+            .await,
+        "intact"
+    );
+    assert_eq!(
+        crate::commands::serve::adopt_local_names(l, &cfg, &run.names),
+        Ok(true)
+    );
+    let mid = std::fs::read_to_string(&cfg).unwrap_or_default();
+    assert!(
+        mid.contains(&cluster::dsn(addr, &cluster::MIGRATING)),
+        "{mid}"
+    );
+    pg.desktop_is_untouched(cluster::LEGACY.db).await;
+
+    let _ = holder.kill().await;
+    for _ in 0..100 {
+        if pg.sql(cluster::USER, "postgres", busy).await == "0" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let later = ensure_running(l).await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(later.names, cluster::NEW);
+    assert_eq!(later.note, None);
+    assert_eq!(later.dsn, cluster::dsn(addr, &cluster::NEW));
+    assert_eq!(
+        pg.sql(cluster::USER, cluster::DB, "select v from kept")
+            .await,
+        "intact"
+    );
+    assert_eq!(
+        crate::commands::serve::adopt_local_names(l, &cfg, &later.names),
+        Ok(true)
+    );
+    assert_eq!(
+        std::fs::read_to_string(&cfg).unwrap_or_default(),
+        body.replace(&legacy_dsn, &cluster::dsn(addr, &cluster::NEW))
+    );
+    assert_eq!(mode(&cfg) & 0o777, 0o600);
+    assert!(std::fs::symlink_metadata(&cfg).is_ok_and(|m| m.file_type().is_symlink()));
+    assert_eq!(
+        crate::commands::serve::adopt_local_names(l, &cfg, &later.names),
+        Ok(false)
+    );
+    pg.desktop_is_untouched(cluster::DB).await;
+    pg.stop().await;
 }
 
 #[test]

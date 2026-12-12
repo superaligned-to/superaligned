@@ -72,4 +72,4 @@ venv = ".venv"
 testpaths = ["tests"]
 addopts = "-ra --doctest-modules --import-mode=importlib"
 doctest_optionflags = "ELLIPSIS NORMALIZE_WHITESPACE"
-markers = ["live: needs a superaligned binary (BFM_LIVE_BIN)"]
+markers = ["live: needs a superaligned binary (SUPERALIGNED_LIVE_BIN)"]

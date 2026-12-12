@@ -53,7 +53,7 @@ for (const [name, msg, code] of msgCases) {
 
 const pushCases = [
   ["feature/x", [push("refs/heads/feature/x")], 0],
-  ["feat/bfm-versioning", [push("refs/heads/feat/bfm-versioning")], 0],
+  ["feat/sdk-versioning", [push("refs/heads/feat/sdk-versioning")], 0],
   ["release/v0.1.0", [push("refs/heads/release/v0.1.0")], 0],
   ["main", [push("refs/heads/main")], 0],
   ["tag", [push("refs/tags/v0.1.0")], 0],

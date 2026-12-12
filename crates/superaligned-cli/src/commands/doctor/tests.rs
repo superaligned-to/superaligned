@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use bfm_engine::core::compat::{Env, env_of};
+use superaligned_engine::core::compat::{Env, env_of};
 
 use super::*;
 use crate::harness::plan::{InstallOpts, plan_for_env};
@@ -142,7 +142,7 @@ fn doctor_reports_aclp_hooks_and_registry_and_flags_missing_token_credentials() 
     );
     files.insert(
         "/home/op/.config/aclp/servers.json".to_owned(),
-        r#"{"version":1,"servers":[{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
+        r#"{"version":1,"servers":[{"name":"superaligned","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
             .to_owned(),
     );
     let r = run_harness_doctor_with(&probe(files, env.clone()));
@@ -157,7 +157,7 @@ fn doctor_reports_aclp_hooks_and_registry_and_flags_missing_token_credentials() 
         "{text}"
     );
     assert!(
-        text.contains("aclp registry (bfm): http://127.0.0.1:8788/aclp (claude-code)"),
+        text.contains("aclp registry (superaligned): http://127.0.0.1:8788/aclp (claude-code)"),
         "{text}"
     );
     assert!(
@@ -180,7 +180,7 @@ fn doctor_reports_aclp_hooks_and_registry_and_flags_missing_token_credentials() 
     );
     hermes_only.insert(
         "/home/op/.config/aclp/servers.json".to_owned(),
-        r#"{"version":1,"servers":[{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["hermes"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"token"}}]}"#
+        r#"{"version":1,"servers":[{"name":"superaligned","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["hermes"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"token"}}]}"#
             .to_owned(),
     );
     let missing_cred = run_harness_doctor_with(&probe(hermes_only.clone(), env.clone()));
@@ -196,14 +196,14 @@ fn doctor_reports_aclp_hooks_and_registry_and_flags_missing_token_credentials() 
 
     hermes_only.insert(
         "/home/op/.config/aclp/credentials.json".to_owned(),
-        r#"{"bfm":"{\"accessToken\":\"tok-ok\"}"}"#.to_owned(),
+        r#"{"superaligned":"{\"accessToken\":\"tok-ok\"}"}"#.to_owned(),
     );
     let ok_hermes = run_harness_doctor_with(&probe(hermes_only, env));
     assert_eq!(ok_hermes.exit_code, 0, "{:?}", ok_hermes.err);
     let hermes_text = ok_hermes.out.join("\n");
     assert!(hermes_text.contains("aclp hook (hermes):"), "{hermes_text}");
     assert!(
-        hermes_text.contains("aclp registry (bfm): http://127.0.0.1:8788/aclp (hermes)"),
+        hermes_text.contains("aclp registry (superaligned): http://127.0.0.1:8788/aclp (hermes)"),
         "{hermes_text}"
     );
 }
@@ -272,7 +272,7 @@ fn doctor_flags_mcp_without_aclp_hook_and_uncovered_registry_harness() {
     );
     files.insert(
         "/home/op/.config/aclp/servers.json".to_owned(),
-        r#"{"version":1,"servers":[{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
+        r#"{"version":1,"servers":[{"name":"superaligned","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
             .to_owned(),
     );
     let uncovered = run_harness_doctor_with(&probe(files.clone(), env.clone()));
@@ -289,7 +289,7 @@ fn doctor_flags_mcp_without_aclp_hook_and_uncovered_registry_harness() {
 
     files.insert(
         "/home/op/.config/aclp/servers.json".to_owned(),
-        r#"{"version":1,"servers":[{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code","antigravity"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
+        r#"{"version":1,"servers":[{"name":"superaligned","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code","antigravity"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
             .to_owned(),
     );
     let covered = run_harness_doctor_with(&probe(files.clone(), env.clone()));
@@ -299,7 +299,7 @@ fn doctor_flags_mcp_without_aclp_hook_and_uncovered_registry_harness() {
 
     files.insert(
         "/home/op/.config/aclp/servers.json".to_owned(),
-        r#"{"version":1,"servers":[{"name":"bfm","endpoint":"http://127.0.0.1:8788/aclp","harnesses":"all","events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
+        r#"{"version":1,"servers":[{"name":"superaligned","endpoint":"http://127.0.0.1:8788/aclp","harnesses":"all","events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
             .to_owned(),
     );
     let wildcard = run_harness_doctor_with(&probe(files, env));

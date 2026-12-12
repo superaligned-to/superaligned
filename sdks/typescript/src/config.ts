@@ -17,8 +17,6 @@ export interface SuperalignedOptions {
   readonly fetch?: typeof globalThis.fetch
 }
 
-export type BfmOptions = SuperalignedOptions
-
 export interface RequestOptions {
   readonly timeoutMs?: number
   readonly signal?: AbortSignal

@@ -45,8 +45,8 @@ def shape(method: Any) -> tuple[list[tuple[str, str, str]], str]:
 
 
 def test_the_sync_and_async_clients_expose_the_same_methods():
-    sync = superaligned.Client("http://bfm.test")
-    asynchronous = superaligned.AsyncClient("http://bfm.test")
+    sync = superaligned.Client("http://superaligned.test")
+    asynchronous = superaligned.AsyncClient("http://superaligned.test")
     left, right = public_methods(sync), public_methods(asynchronous)
     assert left.keys() == right.keys()
     for name in left:

@@ -1,6 +1,6 @@
 import { Effect } from 'effect'
 import type { RequestOptions, Settings } from '../config.ts'
-import { type BfmError, InvalidRequest } from '../errors.ts'
+import { InvalidRequest, type SuperalignedError } from '../errors.ts'
 import { OPERATIONS } from '../operations.ts'
 import {
   type ApplyBatchRequest,
@@ -154,7 +154,7 @@ export interface BatchInput extends ApplyBatchRequest {
   readonly graph?: string
 }
 
-const badInput = (message: string): Effect.Effect<never, BfmError> =>
+const badInput = (message: string): Effect.Effect<never, SuperalignedError> =>
   Effect.fail(new InvalidRequest({ message, status: 400 }))
 
 const resolveGraph = (settings: Settings, override?: string): string =>
@@ -164,7 +164,7 @@ export const verbs = (settings: Settings, graphApi: ReturnType<typeof graphs>) =
   recall: (
     input: string | RecallInput,
     opts?: RequestOptions,
-  ): Effect.Effect<RecallResult, BfmError> => {
+  ): Effect.Effect<RecallResult, SuperalignedError> => {
     const raw = typeof input === 'string' ? { prompt: input } : input
     const { graph, ...req } = raw
     const targetGraph = graph ?? settings.graph
@@ -181,7 +181,7 @@ export const verbs = (settings: Settings, graphApi: ReturnType<typeof graphs>) =
   remember: (
     input: string | RememberInput,
     opts?: RequestOptions,
-  ): Effect.Effect<ApplyBatchResponse, BfmError> => {
+  ): Effect.Effect<ApplyBatchResponse, SuperalignedError> => {
     const raw: RememberInput = typeof input === 'string' ? { content: input } : input
     if (raw.ifAbsent && raw.supersedeByKey) {
       return badInput('supersedeByKey cannot be combined with ifAbsent')
@@ -231,23 +231,23 @@ export const verbs = (settings: Settings, graphApi: ReturnType<typeof graphs>) =
   search: (
     input: string | SearchInput,
     opts?: RequestOptions,
-  ): Effect.Effect<GraphSearchResponse, BfmError> => {
+  ): Effect.Effect<GraphSearchResponse, SuperalignedError> => {
     const raw = typeof input === 'string' ? { text: input } : input
     const { graph, ...req } = raw
     return graphApi.search.lexical(resolveGraph(settings, graph), req, opts)
   },
 
-  get: (id: string, opts?: GetOptions): Effect.Effect<GraphNodeRecord, BfmError> => {
+  get: (id: string, opts?: GetOptions): Effect.Effect<GraphNodeRecord, SuperalignedError> => {
     const { graph, ...view } = opts ?? {}
     return graphApi.nodes.get(resolveGraph(settings, graph), id, view)
   },
 
-  getEdge: (id: string, opts?: GetOptions): Effect.Effect<GraphEdgeRecord, BfmError> => {
+  getEdge: (id: string, opts?: GetOptions): Effect.Effect<GraphEdgeRecord, SuperalignedError> => {
     const { graph, ...view } = opts ?? {}
     return graphApi.edges.get(resolveGraph(settings, graph), id, view)
   },
 
-  list: (input?: ListInput, opts?: RequestOptions): Effect.Effect<NodeList, BfmError> => {
+  list: (input?: ListInput, opts?: RequestOptions): Effect.Effect<NodeList, SuperalignedError> => {
     const { graph, about, workspace, where, ...rest } = input ?? {}
     const mergedWhere: Record<string, unknown> = { ...(where ?? {}) }
     if (about !== undefined) {
@@ -263,7 +263,7 @@ export const verbs = (settings: Settings, graphApi: ReturnType<typeof graphs>) =
     return graphApi.query(resolveGraph(settings, graph), req, opts)
   },
 
-  listEdges: (opts?: ListEdgesOptions): Effect.Effect<EdgeList, BfmError> => {
+  listEdges: (opts?: ListEdgesOptions): Effect.Effect<EdgeList, SuperalignedError> => {
     const { graph, ...rest } = opts ?? {}
     return graphApi.edges.list(resolveGraph(settings, graph), rest)
   },
@@ -272,7 +272,7 @@ export const verbs = (settings: Settings, graphApi: ReturnType<typeof graphs>) =
     id: string,
     input: UpdateInput,
     opts?: RequestOptions,
-  ): Effect.Effect<ApplyBatchResponse, BfmError> => {
+  ): Effect.Effect<ApplyBatchResponse, SuperalignedError> => {
     const hasEntity =
       input.type !== undefined ||
       input.properties !== undefined ||
@@ -342,7 +342,7 @@ export const verbs = (settings: Settings, graphApi: ReturnType<typeof graphs>) =
     id: string,
     input: string | CorrectInput,
     opts?: RequestOptions,
-  ): Effect.Effect<ApplyBatchResponse, BfmError> => {
+  ): Effect.Effect<ApplyBatchResponse, SuperalignedError> => {
     const raw: CorrectInput = typeof input === 'string' ? { content: input } : input
     const writeOp: Record<string, unknown> = {
       op: 'write',
@@ -377,7 +377,7 @@ export const verbs = (settings: Settings, graphApi: ReturnType<typeof graphs>) =
     id: string,
     input?: RetractInput,
     opts?: RequestOptions,
-  ): Effect.Effect<ApplyBatchResponse, BfmError> => {
+  ): Effect.Effect<ApplyBatchResponse, SuperalignedError> => {
     const op: Record<string, unknown> = {
       op: 'retract',
       target_id: id,
@@ -391,12 +391,15 @@ export const verbs = (settings: Settings, graphApi: ReturnType<typeof graphs>) =
     return graphApi.apply(resolveGraph(settings, input?.graph), batch, opts)
   },
 
-  forget: (id: string, opts?: ForgetOptions): Effect.Effect<NodeErased, BfmError> => {
+  forget: (id: string, opts?: ForgetOptions): Effect.Effect<NodeErased, SuperalignedError> => {
     const { graph, ...reqOpts } = opts ?? {}
     return graphApi.nodes.erase(resolveGraph(settings, graph), id, reqOpts)
   },
 
-  link: (input: LinkInput, opts?: RequestOptions): Effect.Effect<ApplyBatchResponse, BfmError> => {
+  link: (
+    input: LinkInput,
+    opts?: RequestOptions,
+  ): Effect.Effect<ApplyBatchResponse, SuperalignedError> => {
     const op: Record<string, unknown> = {
       op: 'add_edge',
       type: input.type,
@@ -416,7 +419,7 @@ export const verbs = (settings: Settings, graphApi: ReturnType<typeof graphs>) =
   neighbors: (
     input: string | NeighborsInput,
     opts?: RequestOptions,
-  ): Effect.Effect<GraphTraverseResponse, BfmError> => {
+  ): Effect.Effect<GraphTraverseResponse, SuperalignedError> => {
     const raw: NeighborsInput = typeof input === 'string' ? { seeds: [input] } : input
     const { graph, ...req } = raw
     return graphApi.traverse(resolveGraph(settings, graph), req, opts)
@@ -425,7 +428,7 @@ export const verbs = (settings: Settings, graphApi: ReturnType<typeof graphs>) =
   createEntity: (
     input: CreateEntityInput,
     opts?: RequestOptions,
-  ): Effect.Effect<ApplyBatchResponse, BfmError> => {
+  ): Effect.Effect<ApplyBatchResponse, SuperalignedError> => {
     const op: Record<string, unknown> = {
       op: 'add_node',
       ref_id: 'e1',
@@ -444,7 +447,7 @@ export const verbs = (settings: Settings, graphApi: ReturnType<typeof graphs>) =
   closeEntity: (
     id: string,
     opts?: CloseEntityOptions,
-  ): Effect.Effect<ApplyBatchResponse, BfmError> => {
+  ): Effect.Effect<ApplyBatchResponse, SuperalignedError> => {
     const { graph, idempotencyKey, ...reqOpts } = opts ?? {}
     const batch: ApplyBatchRequest = {
       operations: [{ op: 'close_node', id }],
@@ -456,7 +459,7 @@ export const verbs = (settings: Settings, graphApi: ReturnType<typeof graphs>) =
   batch: (
     input: BatchInput,
     opts?: RequestOptions,
-  ): Effect.Effect<ApplyBatchResponse, BfmError> => {
+  ): Effect.Effect<ApplyBatchResponse, SuperalignedError> => {
     const { graph, ...req } = input
     return graphApi.apply(resolveGraph(settings, graph), req, opts)
   },

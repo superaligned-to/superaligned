@@ -278,13 +278,11 @@ export default {
     const apiBase = (
       trimStr(cfg.url) ??
       trimStr(process.env.SUPERALIGNED_URL) ??
-      trimStr(process.env.BFM_URL) ??
       "http://127.0.0.1:8787"
     ).replace(/\/+$/, "");
     const apiToken =
       trimStr(cfg.token) ??
-      trimStr(process.env.SUPERALIGNED_TOKEN) ??
-      trimStr(process.env.BFM_TOKEN);
+      trimStr(process.env.SUPERALIGNED_TOKEN);
     const rawAclpUrl = trimStr(cfg.aclpUrl) ?? trimStr(process.env.SUPERALIGNED_ACLP_URL);
     const aclpBase = rawAclpUrl === undefined ? undefined : rawAclpUrl.replace(/\/+$/, "");
     const aclpToken =
@@ -295,7 +293,6 @@ export default {
     const defaultGraph =
       trimStr(cfg.graph) ??
       trimStr(process.env.SUPERALIGNED_GRAPH) ??
-      trimStr(process.env.BFM_GRAPH) ??
       "default";
     const allowDmInGroups = cfg.allowDmInGroups === true;
     const defaultRecallLimit = optionalInt(cfg.recallLimit) ?? 8;

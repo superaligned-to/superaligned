@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use bfm_engine::core::compat::Env;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use superaligned_engine::core::compat::Env;
 
 use super::*;
 use crate::args::strs;
@@ -80,7 +80,7 @@ struct StrictWorkerFileConfig {
 }
 
 fn parse_strict_worker_toml(raw: &str) -> StrictWorkerFileConfig {
-    let val = bfm_engine::core::toml_json::parse(raw)
+    let val = superaligned_engine::core::toml_json::parse(raw)
         .unwrap_or_else(|e| panic!("invalid TOML: {e}\n{raw}"));
     serde_json::from_value(val)
         .unwrap_or_else(|e| panic!("failed WorkerFileConfig schema check: {e}\n{raw}"))
@@ -305,17 +305,18 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
 }
 
 #[tokio::test]
-async fn config_global_flag_leaves_bfm_toml_untouched_and_refuses_server_config_as_worker_config() {
-    let mut sys = temp_sys("bfm-guard");
-    let bfm_path = Path::new(&sys.home).join("config.toml");
-    let bfm_original = "listen_address = \"127.0.0.1\"\nlisten_port = 9876\ndatabase_url = \"postgres://u@127.0.0.1:5432/bfm\"\n";
-    std::fs::write(&bfm_path, bfm_original).unwrap_or_else(|e| panic!("{e}"));
-    let bfm_str = bfm_path.to_string_lossy().into_owned();
+async fn config_global_flag_leaves_superaligned_toml_untouched_and_refuses_server_config_as_worker_config()
+ {
+    let mut sys = temp_sys("superaligned-guard");
+    let superaligned_path = Path::new(&sys.home).join("config.toml");
+    let superaligned_original = "listen_address = \"127.0.0.1\"\nlisten_port = 9876\ndatabase_url = \"postgres://u@127.0.0.1:5432/superaligned\"\n";
+    std::fs::write(&superaligned_path, superaligned_original).unwrap_or_else(|e| panic!("{e}"));
+    let superaligned_str = superaligned_path.to_string_lossy().into_owned();
 
     let via_global = dispatch::main_fn(
         &strs(&[
             "--config",
-            &bfm_str,
+            &superaligned_str,
             "config",
             "set",
             "min-relevance",
@@ -326,8 +327,8 @@ async fn config_global_flag_leaves_bfm_toml_untouched_and_refuses_server_config_
     .await;
     assert_eq!(via_global.exit_code, 0, "{:?}", via_global.err);
     assert_eq!(
-        std::fs::read_to_string(&bfm_path).unwrap_or_default(),
-        bfm_original
+        std::fs::read_to_string(&superaligned_path).unwrap_or_default(),
+        superaligned_original
     );
     let worker_path = worker_config_path(&sys.home);
     assert!(worker_path.exists());
@@ -340,7 +341,7 @@ async fn config_global_flag_leaves_bfm_toml_untouched_and_refuses_server_config_
     assert_eq!(worker_parsed.min_relevance, Some(0.55));
 
     let refused_show = dispatch::main_fn(
-        &strs(&["config", "show", "--worker-config", &bfm_str]),
+        &strs(&["config", "show", "--worker-config", &superaligned_str]),
         &sys,
     )
     .await;
@@ -357,27 +358,29 @@ async fn config_global_flag_leaves_bfm_toml_untouched_and_refuses_server_config_
             "set",
             "min-relevance",
             "0.4",
-            &format!("--worker-config={bfm_str}"),
+            &format!("--worker-config={superaligned_str}"),
         ]),
         &sys,
     )
     .await;
     assert_eq!(refused_set.exit_code, 1);
     assert_eq!(
-        std::fs::read_to_string(&bfm_path).unwrap_or_default(),
-        bfm_original
+        std::fs::read_to_string(&superaligned_path).unwrap_or_default(),
+        superaligned_original
     );
 
-    sys.env
-        .insert("SUPERALIGNED_WORKER_CONFIG".to_owned(), bfm_str.clone());
+    sys.env.insert(
+        "SUPERALIGNED_WORKER_CONFIG".to_owned(),
+        superaligned_str.clone(),
+    );
     let refused_env_show = dispatch::main_fn(&strs(&["config", "show"]), &sys).await;
     assert_eq!(refused_env_show.exit_code, 1);
     let refused_env_toggle =
         dispatch::main_fn(&strs(&["config", "disable", "mid-turn"]), &sys).await;
     assert_eq!(refused_env_toggle.exit_code, 1);
     assert_eq!(
-        std::fs::read_to_string(&bfm_path).unwrap_or_default(),
-        bfm_original
+        std::fs::read_to_string(&superaligned_path).unwrap_or_default(),
+        superaligned_original
     );
 
     let missing_path = dispatch::main_fn(&strs(&["config", "--worker-config"]), &sys).await;
@@ -986,7 +989,7 @@ async fn config_toggles_embeddings_and_async_learning_across_server_and_worker_c
             &server_cfg_str,
             "init",
             "--database-url",
-            "postgres://u@127.0.0.1:5432/bfm",
+            "postgres://u@127.0.0.1:5432/superaligned",
         ]),
         &sys,
     )
@@ -1005,12 +1008,13 @@ async fn config_toggles_embeddings_and_async_learning_across_server_and_worker_c
     )
     .await;
     assert_eq!(emb_on.exit_code, 0, "{:?}", emb_on.err);
-    let loaded = bfm_engine::service::config::load_config_file(&server_cfg_str, &Env::new(), false)
-        .unwrap_or_else(|e| panic!("{e}"));
+    let loaded =
+        superaligned_engine::service::config::load_config_file(&server_cfg_str, &Env::new(), false)
+            .unwrap_or_else(|e| panic!("{e}"));
     assert!(loaded.embeddings.enabled);
     assert_eq!(
         loaded.embeddings.mode,
-        bfm_engine::service::config::EmbeddingMode::Ollama
+        superaligned_engine::service::config::EmbeddingMode::Ollama
     );
 
     let set_cos = dispatch::main_fn(
@@ -1027,7 +1031,7 @@ async fn config_toggles_embeddings_and_async_learning_across_server_and_worker_c
     .await;
     assert_eq!(set_cos.exit_code, 0, "{:?}", set_cos.err);
     let loaded2 =
-        bfm_engine::service::config::load_config_file(&server_cfg_str, &Env::new(), false)
+        superaligned_engine::service::config::load_config_file(&server_cfg_str, &Env::new(), false)
             .unwrap_or_else(|e| panic!("{e}"));
     assert!((loaded2.embeddings.min_cosine - 0.44).abs() < 1e-9);
 
@@ -1049,7 +1053,7 @@ async fn config_toggles_embeddings_and_async_learning_across_server_and_worker_c
         parse_strict_worker_toml(&std::fs::read_to_string(&worker_cfg).unwrap_or_default());
     assert_eq!(parsed_w.learning.enabled, Some(false));
     let loaded3 =
-        bfm_engine::service::config::load_config_file(&server_cfg_str, &Env::new(), false)
+        superaligned_engine::service::config::load_config_file(&server_cfg_str, &Env::new(), false)
             .unwrap_or_else(|e| panic!("{e}"));
     assert!(!loaded3.learning.enabled);
 
