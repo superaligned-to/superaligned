@@ -1063,8 +1063,10 @@ async fn openclaw_sqlite_sessions_import_hot_compressed_and_cold_events() {
         .find(|s| s.session_key == "agent:main:telegram:direct:42")
         .unwrap_or_else(|| panic!("missing dm session"));
     assert_eq!(dm.turn_count, Some(3));
+    assert!(sessions.iter().all(|s| s.text.is_empty()));
+    let text = |i: &ImportItem| item_text(i).unwrap_or_else(|e| panic!("{e}")).into_owned();
     assert_eq!(
-        dm.text,
+        text(dm),
         "User: Which database do we use?\n\nAssistant: PostgreSQL 18.\n\nUser: Thanks"
     );
     assert_eq!(dm.workspace.as_deref(), Some("/srv/otto"));
@@ -1079,7 +1081,7 @@ async fn openclaw_sqlite_sessions_import_hot_compressed_and_cold_events() {
         .iter()
         .find(|s| s.session_key == "agent:main:main")
         .unwrap_or_else(|| panic!("missing main session"));
-    assert_eq!(main.text, "User: Deploy on Tuesdays\n\nAssistant: Noted.");
+    assert_eq!(text(main), "User: Deploy on Tuesdays\n\nAssistant: Noted.");
 
     let srv = test_http::serve(|_| {
         (
@@ -1118,6 +1120,9 @@ async fn openclaw_sqlite_sessions_import_hot_compressed_and_cold_events() {
 
     let first = run_import(&run(&["--passthrough"]), None, &sys).await;
     assert_eq!(first.exit_code, 0, "{:?}", first.err);
+    let sent = srv.requests().join("\n");
+    assert!(sent.contains("PostgreSQL 18."), "{sent}");
+    assert!(sent.contains("Deploy on Tuesdays"), "{sent}");
     assert!(
         first.out.join("\n").contains("imported sessions: 2"),
         "{:?}",
