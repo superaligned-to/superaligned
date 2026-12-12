@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <b>A deterministic, bitemporal knowledge graph engine on PostgreSQL.</b><br>
-  Named graphs, versioned ontology profiles, atomic apply batches, and graph retrieval primitives.
+  <b>A multiplayer memory engine for humans and AI agents.</b><br>
+  Superaligned gives your agents one memory across tools and sessions. Save context in Claude Code, pick it up in Codex or OpenClaw, and correct it when things change without losing the history. Built in Rust on PostgreSQL, with fast, deterministic recall.
 </p>
 
 <p align="center">
