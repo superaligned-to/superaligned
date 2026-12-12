@@ -2,6 +2,21 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.5.8] - 2026-12-12
+
+### Security
+
+- **server:** Creating a graph pinned to another graph's ontology now needs `read` on that graph, and the internal embedding routes check scope against the requested graph instead of `default` (#33)
+
+### Fixes
+
+- **cli:** `superaligned import openclaw` streams sessions from OpenClaw's SQLite store one at a time instead of holding every transcript in memory; cold archives are decompressed as a stream (#29)
+- **cli:** `superaligned import` stops starting new items when the provider reports a usage or quota limit and says how many were not attempted; a re-run continues where it stopped (#32)
+- **hooks:** The default hook URL uses the worker's `aclp_listen_address`, `superaligned-worker install` registers that address and stores `aclp_token` as the server credential, and `.deb` prerelease versions sort below the release (#31)
+- **hooks:** `doctor` no longer reports managed marker comments as legacy hook commands (#27)
+- **openclaw:** `doctor` skips the `aclp-hook` binary check when only the native OpenClaw plugin uses ACLP, and `disconnect openclaw` removes the legacy copied `aclp` extension next to the native plugin (#30)
+- **hermes:** `superaligned-hermes` registers the `hermes_agent.memory_providers` entry point, so Hermes finds a pip-installed plugin (#28)
+
 ## [0.5.7] - 2026-12-12
 
 ### Security
