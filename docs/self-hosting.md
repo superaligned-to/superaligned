@@ -127,7 +127,7 @@ The engine image sets `SUPERALIGNED_AUTH_MODE=tokens`. Requests to `/v1` or `/mc
 
 `SUPERALIGNED_AUTH_MODE=none` admits every caller as an administrator and is accepted on loopback `SUPERALIGNED_LISTEN_ADDRESS` only (refused while `SUPERALIGNED_ADMIN_TOKEN` is set).
 
-For `superaligned-worker`, set `SUPERALIGNED_WORKER_TOKEN` to require `Authorization: Bearer <token>` on `/aclp` and `/aclp/hooks/*`. Unauthorized requests return `401` (`{"error":"unauthorized"}`), while `/healthz` and `/readyz` remain unauthenticated for container probes.
+For `superaligned-worker`, set `SUPERALIGNED_WORKER_TOKEN` to require `Authorization: Bearer <token>` on `/aclp`, `/aclp/hooks/*` and `/retry`. `/retry` also accepts only loopback clients; `superaligned worker retry` calls it so a running worker re-queues `failed.jsonl` without a restart. Unauthorized requests return `401` (`{"error":"unauthorized"}`), while `/healthz` and `/readyz` remain unauthenticated for container probes.
 
 ## Environment reference
 

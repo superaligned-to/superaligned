@@ -33,6 +33,7 @@ const TIMEOUT: Duration = Duration::from_secs(600);
 const TOKEN_ENV: &str = "SUPERALIGNED_MCP_TOKEN";
 const MAX_ERROR_CHARS: usize = 500;
 const MAX_STDOUT_SNIPPET_CHARS: usize = 400;
+const MAX_STDERR_SNIPPET_CHARS: usize = 2_000;
 const MAX_ERROR_JSON_DEPTH: usize = 4;
 
 const STRIPPED: &[&str] = &[
@@ -1461,7 +1462,7 @@ fn format_non_zero_exit(
     stderr: &str,
     diag: &StreamDiagnostics,
 ) -> String {
-    let stderr_clean = head_snippet(stderr, MAX_ERROR_CHARS);
+    let stderr_clean = tail_snippet(stderr, MAX_STDERR_SNIPPET_CHARS);
     let detail = match (stderr_clean.is_empty(), diag.last_error.as_deref()) {
         (true, Some(err)) => err.to_owned(),
         (true, None) => {
@@ -1500,7 +1501,7 @@ fn evaluate_harness_output(
     if !status.success() {
         let stderr = String::from_utf8_lossy(stderr_bytes);
         let msg = format_non_zero_exit(name, status, &stdout, &stderr, &diag);
-        return Err(redact_secrets(&msg, token));
+        return Err(crate::scrub::scrub_text(&redact_secrets(&msg, token)));
     }
     if let Some(err) = diag.unrecovered_error {
         return Err(redact_secrets(&format!("{name} failed: {err}"), token));
@@ -3035,6 +3036,50 @@ mod tests {
             &ok_out,
             "ontology_get"
         ));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn spawn_keeps_the_stderr_tail_of_a_failed_provider_and_redacts_tokens() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "bfm-agent-stderr-ut-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let bin = dir.join("fake-codex.sh");
+        std::fs::write(
+            &bin,
+            "#!/bin/sh\ncat >/dev/null\ni=0\nwhile [ $i -lt 100 ]; do echo 'Reading prompt from stdin... noise line' >&2; i=$((i+1)); done\necho 'ERROR: unexpected status 401 Unauthorized: invalid api key sk-proj-AbCdEfGhIjKlMnOpQrStUvWx0123456789' >&2\nexit 1\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let err = spawn(
+            HarnessKind::Codex,
+            Some(&bin.to_string_lossy()),
+            None,
+            &mcp(None),
+            "hello",
+            &dir,
+        )
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected exit 1 error"));
+        assert!(err.starts_with("codex exited with "), "{err}");
+        assert!(
+            err.contains("ERROR: unexpected status 401 Unauthorized: invalid api key"),
+            "{err}"
+        );
+        assert!(!err.contains("AbCdEfGhIjKlMnOpQrStUvWx0123456789"), "{err}");
+        assert!(
+            err.chars().count() <= MAX_STDERR_SNIPPET_CHARS + 64,
+            "{err}"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

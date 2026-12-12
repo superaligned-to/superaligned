@@ -324,6 +324,13 @@ async fn logs_and_retry_operate_on_log_file_and_failed_spool() {
 
     let spool_dir = Path::new(&sys.home).join(".superaligned").join("worker");
     std::fs::create_dir_all(&spool_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        Path::new(&sys.home)
+            .join(".superaligned")
+            .join("worker.toml"),
+        "server_url = \"http://127.0.0.1:8787\"\naclp_port = 1\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     let dup_line = r#"{"session":"s1","id":"t1","role":"user","content":"already","at":"2026-12-01T00:00:00Z"}"#;
     let new_line1 = r#"{"session":"s1","id":"t2","role":"user","content":"retry1","at":"2026-12-01T00:00:01Z"}"#;
     let new_line2 = r#"{"session":"s2","id":"t3","role":"assistant","content":"retry2","at":"2026-12-01T00:00:02Z"}"#;
@@ -343,11 +350,57 @@ async fn logs_and_retry_operate_on_log_file_and_failed_spool() {
         "{out}"
     );
     assert!(out.contains("skipped 2 duplicate turn(s)"), "{out}");
+    assert!(out.contains("hint: "), "{out}");
 
     let spool_after = std::fs::read_to_string(spool_dir.join("spool.jsonl")).unwrap_or_default();
     assert_eq!(spool_after.lines().count(), 3, "{spool_after}");
     let failed_after = std::fs::read_to_string(spool_dir.join("failed.jsonl")).unwrap_or_default();
     assert!(failed_after.is_empty(), "{failed_after}");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn retry_asks_the_running_worker_to_requeue_and_leaves_files_alone() {
+    let sys = temp_sys("retry-live");
+    let worker = test_http::serve(|req| {
+        if req.starts_with("POST /retry ") && req.contains("Bearer live-aclp-token") {
+            (200, r#"{"turns":2,"sessions":1,"duplicates":1}"#.to_owned())
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    let spool_dir = sa_dir.join("worker");
+    std::fs::create_dir_all(&spool_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        format!(
+            "server_url = \"http://127.0.0.1:8787\"\naclp_port = {}\naclp_token = \"live-aclp-token\"\n",
+            port_of(&worker.url)
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let failed = r#"{"session":"s1","id":"t2","role":"user","content":"retry1","at":"2026-12-01T00:00:01Z"}"#;
+    std::fs::write(spool_dir.join("failed.jsonl"), format!("{failed}\n"))
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let retried = run_worker(&strs(&["retry"]), None, &sys).await;
+    assert_eq!(retried.exit_code, 0, "{:?}", retried.err);
+    assert_eq!(
+        retried.out,
+        vec![
+            "re-queued 2 turn(s) across 1 session(s) in the running worker",
+            "skipped 1 duplicate turn(s)"
+        ]
+    );
+    assert_eq!(worker.requests().len(), 1);
+    assert!(!spool_dir.join("spool.jsonl").exists());
+    assert_eq!(
+        std::fs::read_to_string(spool_dir.join("failed.jsonl")).unwrap_or_default(),
+        format!("{failed}\n")
+    );
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
@@ -596,6 +649,43 @@ async fn status_and_doctor_flag_routed_graphs_worker_log_errors_and_missing_hook
         ),
         "{doc_text}"
     );
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[test]
+fn inspect_worker_log_counts_only_errors_since_the_last_worker_start() {
+    let sys = temp_sys("log-since-start");
+    let state_dir = Path::new(&sys.home).join(".superaligned").join("worker");
+    let primary = worker_log_path(&sys.home);
+    if let Some(parent) = Path::new(&primary).parent() {
+        std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+    }
+    std::fs::write(
+        &primary,
+        concat!(
+            "superaligned-worker: session s1: error: codex exited with exit status: 1: \n",
+            "superaligned-worker: session s1: gave up after 3 attempts; turns kept in failed.jsonl\n",
+            "superaligned-worker: started v0.5.6 pid 41 on 127.0.0.1:8788\n",
+            "superaligned-worker: session s2: request timed out after 30s\n",
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let summary = inspect_worker_log(&sys.home, &state_dir.to_string_lossy());
+    assert_eq!(summary.error_count, 1);
+    assert_eq!(
+        summary.last_error.as_deref(),
+        Some("superaligned-worker: session s2: request timed out after 30s")
+    );
+
+    std::fs::write(
+        &primary,
+        "superaligned-worker: session s1: gave up after 3 attempts; turns kept in failed.jsonl\nsuperaligned-worker: started v0.5.7 pid 42 on 127.0.0.1:8788\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let clean = inspect_worker_log(&sys.home, &state_dir.to_string_lossy());
+    assert_eq!(clean.error_count, 0);
+    assert_eq!(diagnostics::worker_log_warning(&clean, true), None);
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }

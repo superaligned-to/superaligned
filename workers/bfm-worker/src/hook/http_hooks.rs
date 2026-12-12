@@ -768,6 +768,18 @@ fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
     )
 }
 
+fn handle_retry(hooks: &Hooks) -> Response<Full<Bytes>> {
+    match hooks.buf.requeue_failed() {
+        Ok(r) => {
+            if r.turns > 0 {
+                hooks.wake.notify_one();
+            }
+            json_response(StatusCode::OK, &json!(r))
+        }
+        Err(e) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &e),
+    }
+}
+
 async fn handle_readyz(hooks: &Hooks) -> Response<Full<Bytes>> {
     match hooks
         .client
@@ -859,6 +871,7 @@ async fn forward_to_aclp(
 
 async fn route(
     req: Request<Incoming>,
+    peer: SocketAddr,
     internal_addr: SocketAddr,
     hooks: Arc<Hooks>,
 ) -> Result<Response<Full<Bytes>>, Infallible> {
@@ -874,6 +887,18 @@ async fn route(
             return Ok(method_not_allowed("GET"));
         }
         return Ok(handle_readyz(&hooks).await);
+    }
+    if path == "/retry" {
+        if !peer.ip().to_canonical().is_loopback() {
+            return Ok(error_response(StatusCode::FORBIDDEN, "forbidden"));
+        }
+        if !is_authorized(&req, hooks.meta.aclp_token.as_deref()) {
+            return Ok(error_response(StatusCode::UNAUTHORIZED, "unauthorized"));
+        }
+        if req.method() != Method::POST {
+            return Ok(method_not_allowed("POST"));
+        }
+        return Ok(handle_retry(&hooks));
     }
     if path == "/.well-known/aclp" {
         return Ok(forward_to_aclp(req, internal_addr).await);
@@ -916,14 +941,14 @@ pub(super) async fn serve_front(
                 break;
             }
             accepted = listener.accept() => {
-                let Ok((stream, _)) = accepted else {
+                let Ok((stream, peer)) = accepted else {
                     continue;
                 };
                 let hooks = Arc::clone(&hooks);
                 let mut conn_shutdown = shutdown_rx.clone();
                 tokio::spawn(async move {
                     let svc = service_fn(move |req| {
-                        route(req, internal_addr, Arc::clone(&hooks))
+                        route(req, peer, internal_addr, Arc::clone(&hooks))
                     });
                     let conn = http1::Builder::new().serve_connection(TokioIo::new(stream), svc);
                     tokio::pin!(conn);
