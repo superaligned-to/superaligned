@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -208,6 +209,27 @@ pub struct ImportItem {
     pub text: String,
     pub sha256: String,
     pub turn_count: Option<usize>,
+    pub db: Option<DbSession>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DbSession {
+    pub db: PathBuf,
+    pub cold: PathBuf,
+    pub id: String,
+}
+
+pub fn item_text(item: &ImportItem) -> Result<Cow<'_, str>, String> {
+    let Some(s) = &item.db else {
+        return Ok(Cow::Borrowed(&item.text));
+    };
+    let mut text = None;
+    let mut warnings = Vec::new();
+    openclaw_db::for_each_window(&s.db, &s.cold, Some(&s.id), &mut warnings, |_, events| {
+        text = Some(parse_openclaw_events(&events, false, None, "", None).transcript);
+    })?;
+    text.map(Cow::Owned)
+        .ok_or_else(|| format!("session {} not found in {}", s.id, s.db.display()))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -794,6 +816,7 @@ pub fn discover_openclaw(
             sha256: sha256_hex(trimmed),
             text: trimmed.to_owned(),
             turn_count: None,
+            db: None,
         });
     }
     doc_items.sort_by(|a, b| a.source_key.cmp(&b.source_key));
@@ -821,40 +844,41 @@ pub fn discover_openclaw(
                 .map(|r| r.display().to_string())
                 .unwrap_or_else(|_| db.display().to_string());
             let mut warnings = Vec::new();
-            let res = openclaw_db::for_each_window(
-                &db,
-                &sessions_dir.join("cold"),
-                &mut warnings,
-                |w, events| {
-                    let parsed = parse_openclaw_events(
-                        &events,
-                        w.is_group || looks_like_group_marker(&w.session_key),
-                        Some(w.session_key.clone()),
-                        &w.session_key,
-                        default_ws.as_deref(),
-                    );
-                    if parsed.is_group && !include_groups {
-                        outcome.skipped_groups += 1;
-                        return;
-                    }
-                    if parsed.turn_count == 0 || parsed.transcript.trim().is_empty() {
-                        return;
-                    }
-                    let digest = sha256_hex(&parsed.transcript);
-                    let doc_ref = format!("{display}#{}", w.session_id);
-                    session_items.push(ImportItem {
-                        kind: ItemKind::Session,
-                        source_key: format!("openclaw:session:{canon}#{}", w.session_id),
-                        display_path: doc_ref.clone(),
-                        session_key: parsed.session_key,
-                        document_ref: Some(doc_ref),
-                        workspace: parsed.workspace,
-                        text: parsed.transcript,
-                        sha256: digest,
-                        turn_count: Some(parsed.turn_count),
-                    });
-                },
-            );
+            let cold = sessions_dir.join("cold");
+            let res = openclaw_db::for_each_window(&db, &cold, None, &mut warnings, |w, events| {
+                let parsed = parse_openclaw_events(
+                    &events,
+                    w.is_group || looks_like_group_marker(&w.session_key),
+                    Some(w.session_key.clone()),
+                    &w.session_key,
+                    default_ws.as_deref(),
+                );
+                if parsed.is_group && !include_groups {
+                    outcome.skipped_groups += 1;
+                    return;
+                }
+                if parsed.turn_count == 0 || parsed.transcript.trim().is_empty() {
+                    return;
+                }
+                let digest = sha256_hex(&parsed.transcript);
+                let doc_ref = format!("{display}#{}", w.session_id);
+                session_items.push(ImportItem {
+                    kind: ItemKind::Session,
+                    source_key: format!("openclaw:session:{canon}#{}", w.session_id),
+                    display_path: doc_ref.clone(),
+                    session_key: parsed.session_key,
+                    document_ref: Some(doc_ref),
+                    workspace: parsed.workspace,
+                    text: String::new(),
+                    sha256: digest,
+                    turn_count: Some(parsed.turn_count),
+                    db: Some(DbSession {
+                        db: db.clone(),
+                        cold: cold.clone(),
+                        id: w.session_id.clone(),
+                    }),
+                });
+            });
             outcome.warnings.extend(warnings);
             if let Err(e) = res {
                 outcome.warnings.push(e);
@@ -911,6 +935,7 @@ pub fn discover_openclaw(
                 text: parsed.transcript,
                 sha256: digest,
                 turn_count: Some(parsed.turn_count),
+                db: None,
             });
         }
     }
@@ -956,6 +981,7 @@ fn discover_files(paths: &[String], cwd: &str) -> Result<DiscoveryOutcome, Strin
             sha256: sha256_hex(trimmed),
             text: trimmed.to_owned(),
             turn_count: None,
+            db: None,
         });
     }
     Ok(outcome)
@@ -1079,8 +1105,9 @@ async fn apply_passthrough(
     token: Option<&str>,
     graph: &str,
     item: &ImportItem,
+    text: &str,
 ) -> Result<(), String> {
-    let chunks = chunk_text(&item.text, MAX_CHUNK_CHARS);
+    let chunks = chunk_text(text, MAX_CHUNK_CHARS);
     if chunks.is_empty() {
         return Ok(());
     }
@@ -1161,13 +1188,14 @@ async fn apply_via_worker(
     server_override: Option<&str>,
     graph: &str,
     item: &ImportItem,
+    text: &str,
 ) -> Result<(), String> {
     let tmp = std::env::temp_dir().join(format!(
         "sa-import-{}-{}.txt",
         std::process::id(),
         uuid::Uuid::new_v4().simple()
     ));
-    std::fs::write(&tmp, &item.text)
+    std::fs::write(&tmp, text)
         .map_err(|e| format!("could not write temp import file {}: {e}", tmp.display()))?;
 
     let mut cmd = Command::new(bin);
@@ -1209,6 +1237,7 @@ async fn apply_item(
     target_graph: &str,
     item: &ImportItem,
 ) -> Result<(), String> {
+    let text = item_text(item)?;
     match mode {
         ExecutionMode::Worker {
             bin,
@@ -1222,6 +1251,7 @@ async fn apply_item(
                 server_override.as_deref(),
                 target_graph,
                 item,
+                &text,
             )
             .await
         }
@@ -1232,6 +1262,7 @@ async fn apply_item(
                 token.as_deref(),
                 target_graph,
                 item,
+                &text,
             )
             .await
         }

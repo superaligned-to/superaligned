@@ -56,6 +56,7 @@ fn push_doc_file(
         text: cleaned.to_owned(),
         sha256: hash,
         turn_count: None,
+        db: None,
     });
 }
 
@@ -360,6 +361,7 @@ pub fn discover_chatgpt_export(
                 text,
                 sha256: hash,
                 turn_count: Some(turns.len()),
+                db: None,
             });
         }
     }
@@ -466,6 +468,7 @@ pub fn discover_claude_export(
                 text,
                 sha256: hash,
                 turn_count: Some(turns.len()),
+                db: None,
             });
         }
     }

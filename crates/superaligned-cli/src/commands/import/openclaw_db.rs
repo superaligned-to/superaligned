@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Statement, params};
@@ -31,20 +31,28 @@ fn has_table(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
 }
 
 fn read_cold_archive(
-    bytes: &[u8],
+    src: impl Read,
     name: &str,
     events: &mut BTreeMap<i64, String>,
     warnings: &mut Vec<String>,
 ) {
-    let text = match zstd_text(bytes) {
-        Ok(t) => t,
+    let dec = match ruzstd::decoding::StreamingDecoder::new(src) {
+        Ok(d) => d,
         Err(e) => {
             warnings.push(format!("could not decompress cold archive {name}: {e}"));
             return;
         }
     };
-    for line in text.lines() {
-        let Ok(rec) = serde_json::from_str::<Value>(line) else {
+    let mut found = BTreeMap::new();
+    for line in BufReader::new(dec).lines() {
+        let line = match line {
+            Ok(l) => l,
+            Err(e) => {
+                warnings.push(format!("could not decompress cold archive {name}: {e}"));
+                return;
+            }
+        };
+        let Ok(rec) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
         if rec.get("kind").and_then(Value::as_str) != Some("event") {
@@ -53,8 +61,11 @@ fn read_cold_archive(
         if let Some(seq) = rec.pointer("/row/seq").and_then(Value::as_i64)
             && let Some(json) = rec.pointer("/row/event_json").and_then(Value::as_str)
         {
-            events.entry(seq).or_insert_with(|| json.to_owned());
+            found.entry(seq).or_insert_with(|| json.to_owned());
         }
+    }
+    for (seq, json) in found {
+        events.entry(seq).or_insert(json);
     }
 }
 
@@ -78,32 +89,31 @@ fn read_cold(
     else {
         return Ok(());
     };
-    let mut archives = match chunk_stmt {
-        Some(stmt) => stmt
-            .query_map(params![session_id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, Option<Vec<u8>>>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?,
-        None => Vec::new(),
-    };
-    if archives.is_empty() {
-        archives.push((name, blob));
-    }
-    for (name, blob) in archives {
-        let bytes = match blob {
-            Some(b) if storage == "sqlite" => b,
-            _ => match std::fs::read(cold_dir.join(&name)) {
-                Ok(b) => b,
-                Err(e) => {
-                    warnings.push(format!(
-                        "could not read cold archive {}: {e}",
-                        cold_dir.join(&name).display()
-                    ));
-                    continue;
-                }
+    let read = |name: &str, blob: Option<Vec<u8>>, events: &mut _, warnings: &mut Vec<String>| {
+        match blob {
+            Some(b) if storage == "sqlite" => read_cold_archive(&b[..], name, events, warnings),
+            _ => match std::fs::File::open(cold_dir.join(name)) {
+                Ok(f) => read_cold_archive(f, name, events, warnings),
+                Err(e) => warnings.push(format!(
+                    "could not read cold archive {}: {e}",
+                    cold_dir.join(name).display()
+                )),
             },
-        };
-        read_cold_archive(&bytes, &name, events, warnings);
+        }
+    };
+    let mut chunked = false;
+    if let Some(stmt) = chunk_stmt {
+        let rows = stmt.query_map(params![session_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<Vec<u8>>>(1)?))
+        })?;
+        for row in rows {
+            let (name, blob) = row?;
+            chunked = true;
+            read(&name, blob, events, warnings);
+        }
+    }
+    if !chunked {
+        read(&name, blob, events, warnings);
     }
     Ok(())
 }
@@ -111,6 +121,7 @@ fn read_cold(
 pub fn for_each_window(
     db: &Path,
     cold_dir: &Path,
+    only: Option<&str>,
     warnings: &mut Vec<String>,
     mut f: impl FnMut(&DbWindow, Vec<String>),
 ) -> Result<(), String> {
@@ -171,6 +182,9 @@ pub fn for_each_window(
         };
 
     for (session_id, session_key, chat_type, scope) in windows {
+        if only.is_some_and(|id| id != session_id) {
+            continue;
+        }
         let mut events: BTreeMap<i64, String> = BTreeMap::new();
         if let Some(stmt) = archive_stmt.as_mut() {
             read_cold(
@@ -191,9 +205,9 @@ pub fn for_each_window(
                     r.get::<_, Option<Vec<u8>>>(2)?,
                 ))
             })
-            .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
             .map_err(sql_err)?;
-        for (seq, json, zstd) in rows {
+        for row in rows {
+            let (seq, json, zstd) = row.map_err(sql_err)?;
             let text = match (json, zstd) {
                 (Some(j), _) => j,
                 (None, Some(b)) => match zstd_text(&b) {
