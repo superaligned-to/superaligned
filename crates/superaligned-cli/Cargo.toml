@@ -40,3 +40,5 @@ rustls = { workspace = true }
 rustls-native-certs = { workspace = true }
 webpki-roots = { workspace = true }
 rprompts = { workspace = true }
+rusqlite = { workspace = true }
+ruzstd = { workspace = true }

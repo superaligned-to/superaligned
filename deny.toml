@@ -35,6 +35,7 @@ skip = [
   { crate = "syn@2.0.119", reason = "proc-macro toolchain split: async-trait (via tokio-postgres) uses syn 3" },
   { crate = "const-oid@0.9.6", reason = "x509-cert 0.2 via tokio-postgres-rustls; digest 0.11 uses const-oid 0.10" },
   { crate = "getrandom@0.2.17", reason = "ring 0.17 pins getrandom 0.2 internally; the workspace pins 0.4" },
+  { crate = "fallible-iterator@0.2.0", reason = "tokio-postgres uses fallible-iterator 0.2; rusqlite (OpenClaw session import) uses 0.3" },
 ]
 
 [sources]

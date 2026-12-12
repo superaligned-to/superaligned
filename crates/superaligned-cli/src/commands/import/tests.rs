@@ -920,3 +920,218 @@ async fn parallel_import_handles_throttle_error_and_records_partial_checkpoint()
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+fn zstd(text: &str) -> Vec<u8> {
+    ruzstd::encoding::compress_to_vec(text.as_bytes(), ruzstd::encoding::CompressionLevel::Fastest)
+}
+
+fn cold_archive(session_id: &str, events: &[(i64, &str)]) -> Vec<u8> {
+    let mut lines = vec![
+        json!({"kind": "header", "version": 1, "sessionId": session_id, "generation": "g1"})
+            .to_string(),
+    ];
+    for (seq, event) in events {
+        lines.push(
+            json!({"kind": "event", "row": {"seq": seq, "event_json": event, "created_at": 1}})
+                .to_string(),
+        );
+    }
+    zstd(&lines.join("\n"))
+}
+
+fn build_sqlite_openclaw(root: &Path) -> PathBuf {
+    let oc = root.join(".openclaw");
+    let agent = oc.join("agents/main");
+    std::fs::create_dir_all(agent.join("agent")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(agent.join("sessions/cold")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        agent.join("sessions/stale.jsonl"),
+        r#"{"role":"user","content":"Stale legacy transcript"}"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let conn = rusqlite::Connection::open(agent.join("agent/openclaw-agent.sqlite"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    conn.execute_batch(
+        "CREATE TABLE session_windows (
+           session_id TEXT NOT NULL PRIMARY KEY,
+           session_key TEXT NOT NULL,
+           session_scope TEXT NOT NULL DEFAULT 'conversation',
+           created_at INTEGER NOT NULL,
+           chat_type TEXT
+         ) STRICT;
+         CREATE TABLE transcript_events (
+           session_id TEXT NOT NULL,
+           seq INTEGER NOT NULL,
+           event_json TEXT,
+           created_at INTEGER NOT NULL,
+           event_zstd BLOB,
+           PRIMARY KEY (session_id, seq)
+         ) STRICT;
+         CREATE TABLE session_transcript_cold_archives (
+           session_id TEXT NOT NULL PRIMARY KEY,
+           archive_name TEXT NOT NULL UNIQUE,
+           storage TEXT NOT NULL,
+           archive_blob BLOB
+         ) STRICT;
+         CREATE TABLE session_transcript_cold_archive_chunks (
+           session_id TEXT NOT NULL,
+           chunk_index INTEGER NOT NULL,
+           archive_name TEXT NOT NULL UNIQUE,
+           archive_blob BLOB,
+           PRIMARY KEY (session_id, chunk_index)
+         ) STRICT, WITHOUT ROWID;
+         INSERT INTO session_windows VALUES
+           ('w-dm', 'agent:main:telegram:direct:42', 'conversation', 1, 'direct'),
+           ('w-group', 'agent:main:telegram:group:-100', 'group', 2, 'group'),
+           ('w-main', 'agent:main:main', 'conversation', 3, NULL);",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let header = r#"{"type":"session","id":"w-dm","cwd":"/srv/otto"}"#;
+    let user = r#"{"type":"message","id":"e1","message":{"role":"user","content":[{"type":"text","text":"Which database do we use?"}]}}"#;
+    let tool = r#"{"type":"message","id":"e2","message":{"role":"toolResult","content":"ok"}}"#;
+    let answer = r#"{"type":"message","id":"e3","message":{"role":"assistant","content":[{"type":"text","text":"PostgreSQL 18."}]}}"#;
+    let follow = r#"{"type":"message","id":"e4","message":{"role":"user","content":"Thanks"}}"#;
+    let cold_name = format!("{}.jsonl.zst", "a".repeat(64));
+    std::fs::write(
+        agent.join("sessions/cold").join(&cold_name),
+        cold_archive("w-dm", &[(1, header), (2, user)]),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    conn.execute(
+        "INSERT INTO session_transcript_cold_archives VALUES ('w-dm', ?1, 'file', NULL)",
+        rusqlite::params![cold_name],
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let insert = "INSERT INTO transcript_events (session_id, seq, event_json, created_at, event_zstd) VALUES (?1, ?2, ?3, 1, ?4)";
+    for (sid, seq, json, blob) in [
+        ("w-dm", 1, None, None),
+        ("w-dm", 2, None, None),
+        ("w-dm", 3, Some(tool), None),
+        ("w-dm", 4, None, Some(zstd(answer))),
+        ("w-dm", 5, Some(follow), None),
+        (
+            "w-group",
+            1,
+            Some(r#"{"type":"message","message":{"role":"user","content":"Hello group"}}"#),
+            None,
+        ),
+    ] {
+        conn.execute(insert, rusqlite::params![sid, seq, json, blob])
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    let first = r#"{"type":"message","message":{"role":"user","content":"Deploy on Tuesdays"}}"#;
+    let second = r#"{"type":"message","message":{"role":"assistant","content":"Noted."}}"#;
+    conn.execute(
+        "INSERT INTO session_transcript_cold_archives VALUES ('w-main', ?1, 'sqlite', ?2)",
+        rusqlite::params![format!("{}.jsonl.zst", "b".repeat(64)), vec![0_u8]],
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    for (idx, seq, event) in [(0, 1, first), (1, 2, second)] {
+        conn.execute(
+            "INSERT INTO session_transcript_cold_archive_chunks VALUES ('w-main', ?1, ?2, ?3)",
+            rusqlite::params![
+                idx,
+                format!("{}.jsonl.zst", idx.to_string().repeat(64)),
+                cold_archive("w-main", &[(seq, event)])
+            ],
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+    oc
+}
+
+#[tokio::test]
+async fn openclaw_sqlite_sessions_import_hot_compressed_and_cold_events() {
+    let sys = temp_sys("sqlite");
+    let oc = build_sqlite_openclaw(Path::new(&sys.home));
+
+    let d =
+        discover_openclaw(&oc, &sys.home, Some("main"), false).unwrap_or_else(|e| panic!("{e}"));
+    assert!(d.warnings.is_empty(), "{:?}", d.warnings);
+    assert_eq!(d.skipped_groups, 1);
+    let sessions: Vec<&ImportItem> = d
+        .items
+        .iter()
+        .filter(|i| i.kind == ItemKind::Session)
+        .collect();
+    assert_eq!(sessions.len(), 2, "{sessions:?}");
+    let dm = sessions
+        .iter()
+        .find(|s| s.session_key == "agent:main:telegram:direct:42")
+        .unwrap_or_else(|| panic!("missing dm session"));
+    assert_eq!(dm.turn_count, Some(3));
+    assert_eq!(
+        dm.text,
+        "User: Which database do we use?\n\nAssistant: PostgreSQL 18.\n\nUser: Thanks"
+    );
+    assert_eq!(dm.workspace.as_deref(), Some("/srv/otto"));
+    assert!(
+        dm.display_path
+            .ends_with("agent/openclaw-agent.sqlite#w-dm"),
+        "{}",
+        dm.display_path
+    );
+    let main = sessions
+        .iter()
+        .find(|s| s.session_key == "agent:main:main")
+        .unwrap_or_else(|| panic!("missing main session"));
+    assert_eq!(main.text, "User: Deploy on Tuesdays\n\nAssistant: Noted.");
+
+    let srv = test_http::serve(|_| {
+        (
+            200,
+            r#"{"revision":1,"idempotent_replay":false,"results":[]}"#.to_owned(),
+        )
+    })
+    .await;
+    let base = strs(&[
+        "openclaw",
+        "--dir",
+        &oc.display().to_string(),
+        "--agent",
+        "main",
+        "--graph",
+        "personal",
+        "--url",
+        &srv.url,
+    ]);
+    let run = |extra: &[&str]| {
+        let mut argv = base.clone();
+        argv.extend(strs(extra));
+        argv
+    };
+
+    let dry = run_import(&run(&["--dry-run"]), None, &sys).await;
+    assert_eq!(dry.exit_code, 0, "{:?}", dry.err);
+    let dry_text = dry.out.join("\n");
+    assert!(dry_text.contains("sessions: 2"), "{dry_text}");
+    assert!(dry_text.contains("skipped (group chats): 1"), "{dry_text}");
+
+    let groups = run_import(&run(&["--dry-run", "--include-groups"]), None, &sys).await;
+    let groups_text = groups.out.join("\n");
+    assert!(groups_text.contains("sessions: 3"), "{groups_text}");
+    assert!(srv.requests().is_empty());
+
+    let first = run_import(&run(&["--passthrough"]), None, &sys).await;
+    assert_eq!(first.exit_code, 0, "{:?}", first.err);
+    assert!(
+        first.out.join("\n").contains("imported sessions: 2"),
+        "{:?}",
+        first.out
+    );
+    let second = run_import(&run(&["--passthrough"]), None, &sys).await;
+    let second_text = second.out.join("\n");
+    assert!(
+        second_text.contains("imported sessions: 0"),
+        "{second_text}"
+    );
+    assert!(
+        second_text.contains("skipped (already imported): 2"),
+        "{second_text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
