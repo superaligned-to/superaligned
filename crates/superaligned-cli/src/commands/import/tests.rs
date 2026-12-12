@@ -1141,3 +1141,58 @@ async fn openclaw_sqlite_sessions_import_hot_compressed_and_cold_events() {
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn worker_import_stops_after_provider_usage_limit() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let mut sys = temp_sys("worker-quota");
+    let root = PathBuf::from(&sys.home);
+    let sa_dir = root.join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        "server_url = \"http://127.0.0.1:8787\"\nprovider = \"codex\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let bin_dir = root.join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("{e}"));
+    let calls = root.join("calls.txt");
+    let fake_worker = bin_dir.join("superaligned-worker");
+    std::fs::write(
+        &fake_worker,
+        format!(
+            "#!/bin/sh\necho x >> \"{}\"\necho \"codex exited with exit status: 1: You've hit your usage limit. Try again at 7:10 PM.\" >&2\nexit 1\n",
+            calls.display()
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::set_permissions(&fake_worker, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    sys.env
+        .insert("PATH".to_owned(), bin_dir.display().to_string());
+
+    let mut argv = Vec::new();
+    for i in 0..6 {
+        let p = root.join(format!("doc_{i}.md"));
+        std::fs::write(&p, format!("Document {i}.\n")).unwrap_or_else(|e| panic!("{e}"));
+        argv.push(p.display().to_string());
+    }
+    argv.extend(strs(&["--concurrency", "1"]));
+
+    let res = run_import(&argv, None, &sys).await;
+    assert_eq!(res.exit_code, 1, "{:?}", res.out);
+    let n = std::fs::read_to_string(&calls)
+        .unwrap_or_default()
+        .lines()
+        .count();
+    assert_eq!(n, 1, "{:?}", res.err);
+    let err = res.err.join("\n");
+    assert!(err.contains("usage limit"), "{err}");
+    assert!(err.contains("import stopped"), "{err}");
+    assert!(err.contains("5 item(s) not attempted"), "{err}");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
