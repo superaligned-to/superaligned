@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use crate::core::access::{
     Access, Actor, CatalogScopes, Grants, GraphName, LOCAL, OntologyAdmin, Permit, Scope, Scopes,
@@ -35,19 +36,52 @@ pub struct OntologyImportOutcome {
     pub edge_types: usize,
 }
 
+pub const MAX_OPEN_GRAPHS: usize = 64;
+pub const IDLE_GRAPH_TTL: Duration = Duration::from_secs(15 * 60);
+
+#[derive(Clone, Copy, Debug)]
+pub struct OpenLimits {
+    pub max: usize,
+    pub idle: Duration,
+}
+
+impl Default for OpenLimits {
+    fn default() -> Self {
+        Self {
+            max: MAX_OPEN_GRAPHS,
+            idle: IDLE_GRAPH_TTL,
+        }
+    }
+}
+
+struct Held {
+    svc: Arc<MemoryService<PostgresStorage>>,
+    used: Instant,
+}
+
 pub struct GraphServices {
     graphs: Arc<Graphs>,
     deps: ServiceDeps<PostgresStorage>,
     budget: Arc<Budget>,
     embeddings: Arc<EmbeddingRuntime>,
-    open: std::sync::Mutex<HashMap<String, Arc<MemoryService<PostgresStorage>>>>,
+    open: std::sync::Mutex<HashMap<String, Held>>,
     opening: Mutex<()>,
     ontology_cache: SharedOntologyCache,
+    limits: OpenLimits,
 }
 
 impl GraphServices {
     #[must_use]
     pub fn new(graphs: Arc<Graphs>, deps: ServiceDeps<PostgresStorage>) -> Self {
+        Self::with_limits(graphs, deps, OpenLimits::default())
+    }
+
+    #[must_use]
+    pub fn with_limits(
+        graphs: Arc<Graphs>,
+        deps: ServiceDeps<PostgresStorage>,
+        limits: OpenLimits,
+    ) -> Self {
         let budget = Arc::new(Budget::megabytes(deps.cfg.projection_memory_mb));
         let embeddings = deps
             .embeddings
@@ -61,6 +95,10 @@ impl GraphServices {
             open: std::sync::Mutex::default(),
             opening: Mutex::default(),
             ontology_cache: Arc::new(RwLock::default()),
+            limits: OpenLimits {
+                max: limits.max.max(1),
+                idle: limits.idle,
+            },
         }
     }
 
@@ -476,16 +514,87 @@ impl GraphServices {
         self.open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(name.to_owned(), Arc::clone(&svc));
+            .insert(
+                name.to_owned(),
+                Held {
+                    svc: Arc::clone(&svc),
+                    used: Instant::now(),
+                },
+            );
+        self.evict_locked().await;
         Ok(svc)
     }
 
-    fn held(&self, name: &str) -> Option<Arc<MemoryService<PostgresStorage>>> {
+    #[must_use]
+    pub fn held_names(&self) -> Vec<String> {
         self.open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(name)
-            .map(Arc::clone)
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    #[must_use]
+    pub fn held_services(&self) -> Vec<(String, Arc<MemoryService<PostgresStorage>>)> {
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(name, held)| (name.clone(), Arc::clone(&held.svc)))
+            .collect()
+    }
+
+    fn held(&self, name: &str) -> Option<Arc<MemoryService<PostgresStorage>>> {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = open.get_mut(name)?;
+        held.used = Instant::now();
+        Some(Arc::clone(&held.svc))
+    }
+
+    pub async fn evict(&self) -> Vec<String> {
+        let _one = self.opening.lock().await;
+        self.evict_locked().await
+    }
+
+    async fn evict_locked(&self) -> Vec<String> {
+        let evicted = self.pick_evictions(Instant::now());
+        for name in &evicted {
+            self.graphs.forget(name).await;
+        }
+        if !evicted.is_empty() {
+            let open = self.held_names();
+            self.embeddings
+                .retain_indexes(|g| g == DEFAULT_GRAPH || open.iter().any(|o| o == g));
+        }
+        evicted
+    }
+
+    fn pick_evictions(&self, now: Instant) -> Vec<String> {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut evicted: Vec<String> = open
+            .iter()
+            .filter(|(name, held)| {
+                name.as_str() != DEFAULT_GRAPH
+                    && now.saturating_duration_since(held.used) >= self.limits.idle
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in &evicted {
+            open.remove(name);
+        }
+        let mut by_age: Vec<(Instant, String)> = open
+            .iter()
+            .filter(|(name, _)| name.as_str() != DEFAULT_GRAPH)
+            .map(|(name, held)| (held.used, name.clone()))
+            .collect();
+        let excess = open.len().saturating_sub(self.limits.max);
+        by_age.sort();
+        for (_, name) in by_age.into_iter().take(excess) {
+            open.remove(&name);
+            evicted.push(name);
+        }
+        evicted
     }
 }
 
@@ -693,6 +802,81 @@ mod tests {
             default.storage().nodes_at(None).await.is_ok(),
             "default graph stays reachable"
         );
+    }
+
+    async fn open_limited(dir: &TempDir, limits: OpenLimits) -> (Arc<Graphs>, GraphServices) {
+        let graphs = Arc::new(Graphs::new(dir.store().clone()));
+        let cfg =
+            parse_config(&serde_json::json!({}), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        let deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
+        let services = GraphServices::with_limits(Arc::clone(&graphs), deps, limits);
+        (graphs, services)
+    }
+
+    async fn new_graph(graphs: &Graphs) -> String {
+        let name = format!("g{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        graphs
+            .create_graph(&name)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        name
+    }
+
+    #[tokio::test]
+    async fn open_graphs_beyond_the_cap_evict_the_least_recently_used() {
+        let dir = temp_dir("memory-graph-cap-");
+        let limits = OpenLimits {
+            max: 2,
+            idle: Duration::from_secs(3600),
+        };
+        let (graphs, services) = open_limited(&dir, limits).await;
+        let a = new_graph(&graphs).await;
+        let b = new_graph(&graphs).await;
+        let _default = service(&services, DEFAULT_GRAPH).await;
+        let first_a = service(&services, &a).await;
+        let _ = services.embeddings().index_for(&a);
+        let _b = service(&services, &b).await;
+
+        let mut held = services.held_names();
+        held.sort();
+        let mut want = vec![DEFAULT_GRAPH.to_owned(), b.clone()];
+        want.sort();
+        assert_eq!(held, want);
+        assert!(!services.embeddings().has_graph_index(&a));
+        assert!(
+            first_a.storage().nodes_at(None).await.is_ok(),
+            "an evicted handle still in use keeps working"
+        );
+        assert!(!Arc::ptr_eq(&first_a, &service(&services, &a).await));
+
+        drop(services);
+        for name in [&a, &b] {
+            graphs
+                .drop_graph(name)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+
+    #[tokio::test]
+    async fn idle_graphs_are_evicted_but_the_default_graph_stays() {
+        let dir = temp_dir("memory-graph-idle-");
+        let limits = OpenLimits {
+            max: MAX_OPEN_GRAPHS,
+            idle: Duration::ZERO,
+        };
+        let (graphs, services) = open_limited(&dir, limits).await;
+        let a = new_graph(&graphs).await;
+        let _default = service(&services, DEFAULT_GRAPH).await;
+        let _ = service(&services, &a).await;
+        services.evict().await;
+        assert_eq!(services.held_names(), vec![DEFAULT_GRAPH.to_owned()]);
+
+        drop(services);
+        graphs
+            .drop_graph(&a)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 
     #[test]

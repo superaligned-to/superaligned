@@ -104,6 +104,7 @@ async fn open_with_pool(
         locked,
         changes: crate::store::changes::ChangeLog::default(),
         ontology: std::sync::RwLock::new(None),
+        idem_pruned: std::sync::Mutex::new(None),
     });
     Ok(PostgresStore {
         storage: PostgresStorage { backend },
@@ -216,6 +217,10 @@ impl Graphs {
         let store = self.sibling(name, schema).await?;
         open.insert(name.to_owned(), store.clone());
         Ok(Some(store))
+    }
+
+    pub async fn forget(&self, name: &str) {
+        self.open.lock().await.remove(name);
     }
 
     pub async fn drop_graph(&self, name: &str) -> Result<bool, StoreError> {
