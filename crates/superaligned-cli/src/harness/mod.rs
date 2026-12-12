@@ -2,6 +2,7 @@ pub mod aclp;
 pub mod detect;
 pub mod install;
 pub mod instructions;
+pub mod openclaw_cli;
 pub mod plan;
 pub mod settings;
 pub mod yaml;

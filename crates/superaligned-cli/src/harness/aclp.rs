@@ -10,6 +10,7 @@ use aclp_hooks::{
 use serde_json::Value;
 use superaligned_engine::core::compat::{Env, state_dir};
 
+use super::openclaw_cli;
 use super::plan::{HARNESS_IDS, is_harness_id};
 use crate::commands::hook::hook_env_from_sys;
 use crate::harness::settings::{env_trimmed, read_worker_token};
@@ -229,6 +230,24 @@ pub fn preview_connect_with_openclaw(
     openclaw_config: Option<OpenclawPluginConfig>,
     sys: &Sys,
 ) -> (Vec<String>, Vec<String>) {
+    if harness == HarnessId::Openclaw && openclaw_cli::find(sys).is_some() {
+        let env = hook_env_from_sys(sys);
+        let cfg = openclaw_config.unwrap_or_default();
+        let mut lines: Vec<String> = openclaw_cli::connect_steps(&cfg, sys)
+            .iter()
+            .map(|s| format!("aclp hook: run {}", s.describe()))
+            .collect();
+        lines.extend(
+            openclaw_cli::legacy_files(sys)
+                .iter()
+                .map(|f| format!("aclp hook: remove {}", f.display())),
+        );
+        lines.push(format!(
+            "aclp server: register {server_name} ({aclp_url}) in {}",
+            env.registry_path().display()
+        ));
+        return (lines, Vec::new());
+    }
     let (env, p) = plan_for_sys_with_openclaw(harness, openclaw_config, sys);
     let mut lines: Vec<String> = describe(&p)
         .into_iter()
@@ -270,6 +289,18 @@ pub fn apply_connect_with_openclaw(
     } else {
         openclaw_config
     };
+    if harness == HarnessId::Openclaw
+        && let Some(bin) = openclaw_cli::find(sys)
+    {
+        return connect_openclaw_cli(
+            &bin,
+            server_name,
+            aclp_url,
+            &effective_openclaw.unwrap_or_default(),
+            aclp_token.as_deref(),
+            sys,
+        );
+    }
     let (env, p) = plan_for_sys_with_openclaw(harness, effective_openclaw, sys);
     let mut notes = p.notes.clone();
     if let Err(e) = ensure_hook_binary(&env) {
@@ -298,6 +329,37 @@ pub fn apply_connect_with_openclaw(
         env.registry_path().display()
     ));
     Ok((lines, notes))
+}
+
+fn connect_openclaw_cli(
+    bin: &Path,
+    server_name: &str,
+    aclp_url: &str,
+    cfg: &OpenclawPluginConfig,
+    aclp_token: Option<&str>,
+    sys: &Sys,
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let env = hook_env_from_sys(sys);
+    let mut lines = Vec::new();
+    for step in openclaw_cli::connect_steps(cfg, sys) {
+        openclaw_cli::run(bin, &step)?;
+        lines.push(format!("{} (aclp-hook)", step.describe()));
+    }
+    for f in openclaw_cli::remove_legacy(sys)? {
+        lines.push(format!("{} (aclp-hook, remove)", f.display()));
+    }
+    register_worker_server_with_token(
+        &env,
+        server_name,
+        aclp_url,
+        HarnessId::Openclaw,
+        aclp_token,
+    )?;
+    lines.push(format!(
+        "{} (aclp-server {server_name} -> {aclp_url})",
+        env.registry_path().display()
+    ));
+    Ok((lines, Vec::new()))
 }
 
 fn backup_note(c: &Change) -> Option<String> {
@@ -424,7 +486,20 @@ fn harness_in_registry(env: &HookEnv, server_name: &str, harness: HarnessId) -> 
 pub fn preview_disconnect(harness: HarnessId, server_name: &str, sys: &Sys) -> Vec<String> {
     let (env, p) = plan_for_sys(harness, sys);
     let mut lines = Vec::new();
-    if has_installed_hook(&p) {
+    if harness == HarnessId::Openclaw && openclaw_cli::find(sys).is_some() {
+        for s in openclaw_cli::disconnect_steps(sys) {
+            lines.push(format!(
+                "would remove ACLP hook for openclaw via {}",
+                s.describe()
+            ));
+        }
+        for f in openclaw_cli::legacy_files(sys) {
+            lines.push(format!(
+                "would remove ACLP hook for openclaw from {}",
+                f.display()
+            ));
+        }
+    } else if has_installed_hook(&p) {
         for edit in &p.edits {
             lines.push(format!(
                 "would remove ACLP hook for {} from {}",
@@ -449,17 +524,34 @@ pub fn apply_disconnect(
     sys: &Sys,
 ) -> Result<Vec<String>, String> {
     let (env, p) = plan_for_sys(harness, sys);
-    let changes = uninstall(&p).map_err(|e| e.to_string())?;
     let mut lines = Vec::new();
-    for c in changes {
-        if c.action == ChangeAction::Remove {
+    if harness == HarnessId::Openclaw
+        && let Some(bin) = openclaw_cli::find(sys)
+    {
+        for step in openclaw_cli::disconnect_steps(sys) {
+            openclaw_cli::run(&bin, &step)?;
             lines.push(format!(
-                "removed ACLP hook for {} from {}",
-                harness.as_str(),
-                c.path.display()
+                "removed ACLP hook for openclaw via {}",
+                step.describe()
             ));
         }
-        lines.extend(backup_note(&c));
+        for f in openclaw_cli::remove_legacy(sys)? {
+            lines.push(format!(
+                "removed ACLP hook for openclaw from {}",
+                f.display()
+            ));
+        }
+    } else {
+        for c in uninstall(&p).map_err(|e| e.to_string())? {
+            if c.action == ChangeAction::Remove {
+                lines.push(format!(
+                    "removed ACLP hook for {} from {}",
+                    harness.as_str(),
+                    c.path.display()
+                ));
+            }
+            lines.extend(backup_note(&c));
+        }
     }
     if prune_harness_from_registry(&env, server_name, harness)? {
         lines.push(format!(
