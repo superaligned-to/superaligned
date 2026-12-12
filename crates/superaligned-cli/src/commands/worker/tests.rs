@@ -999,7 +999,7 @@ async fn setup_blocks_unbootable_async_curator_on_provider_switch_and_rejects_ze
 }
 
 #[tokio::test]
-async fn check_accepts_chatgpt_honors_worker_config_env_empty_path_and_404_models() {
+async fn check_honors_worker_config_env_empty_path_and_404_models() {
     let mut sys = temp_sys("check-env");
     let server = test_http::serve(|req| {
         if req.starts_with("GET /healthz ") {
@@ -1014,7 +1014,7 @@ async fn check_accepts_chatgpt_honors_worker_config_env_empty_path_and_404_model
     .await;
     let worker = test_http::serve(|req| {
         if req.starts_with("GET /healthz ") {
-            (200, r#"{"ok":true,"provider":"chatgpt"}"#.to_owned())
+            (200, r#"{"ok":true,"provider":"passthrough"}"#.to_owned())
         } else if req.starts_with("GET /readyz ") {
             (200, r#"{"ok":true}"#.to_owned())
         } else {
@@ -1027,7 +1027,7 @@ async fn check_accepts_chatgpt_honors_worker_config_env_empty_path_and_404_model
     std::fs::write(
         &custom_cfg,
         format!(
-            "server_url = \"{}\"\naclp_port = {}\nprovider = \"chatgpt\"\ndefault_graph = \"default\"\n",
+            "server_url = \"{}\"\naclp_port = {}\nprovider = \"passthrough\"\ndefault_graph = \"default\"\n",
             server.url,
             port_of(&worker.url),
         ),
@@ -1037,17 +1037,35 @@ async fn check_accepts_chatgpt_honors_worker_config_env_empty_path_and_404_model
         "SUPERALIGNED_WORKER_CONFIG".to_owned(),
         custom_cfg.to_string_lossy().into_owned(),
     );
-    let chatgpt_res = run_worker(&strs(&["check"]), None, &sys).await;
-    let chatgpt_err = chatgpt_res.err.join("\n");
-    assert!(!chatgpt_err.contains("unknown provider"), "{chatgpt_err}");
-    assert!(!chatgpt_err.contains("missing"), "{chatgpt_err}");
+    let custom_res = run_worker(&strs(&["check"]), None, &sys).await;
+    let custom_err = custom_res.err.join("\n");
+    assert!(!custom_err.contains("unknown provider"), "{custom_err}");
+    assert!(!custom_err.contains("missing"), "{custom_err}");
     assert!(
-        chatgpt_res
+        custom_res
             .out
             .join("\n")
             .contains(&custom_cfg.to_string_lossy().into_owned()),
         "{:?}",
-        chatgpt_res.out
+        custom_res.out
+    );
+
+    std::fs::write(
+        &custom_cfg,
+        format!(
+            "server_url = \"{}\"\naclp_port = {}\nprovider = \"chatgpt\"\ndefault_graph = \"default\"\n",
+            server.url,
+            port_of(&worker.url),
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let chatgpt_err = run_worker(&strs(&["check"]), None, &sys)
+        .await
+        .err
+        .join("\n");
+    assert!(
+        chatgpt_err.contains("unknown provider \"chatgpt\""),
+        "{chatgpt_err}"
     );
 
     let llm_no_models = test_http::serve(|req| {

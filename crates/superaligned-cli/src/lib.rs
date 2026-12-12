@@ -10,7 +10,6 @@ pub mod graph_state;
 pub mod harness;
 pub mod help;
 pub mod http;
-pub mod inference;
 pub mod install_paths;
 pub mod paint;
 pub mod pg;

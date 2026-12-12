@@ -1,21 +1,21 @@
 # Quickstart
 
-On macOS and Linux, `install.sh` downloads release binaries (`superaligned`, `aclp-hook`, and `superaligned-worker`), verifies their SHA-256 checksum, installs them to `~/.local/bin`, and runs `superaligned init`:
+On macOS and Linux, `install.sh` downloads release binaries (`superaligned`, `aclp-hook`, and `superaligned-worker`), verifies their SHA-256 checksum, installs them to `~/.local/bin`, and runs `superaligned init` (or `superaligned init --yes --connect` when output is not a terminal):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | sh
+curl -fsSL https://superaligned.to/install.sh | sh
 ```
 
-On Windows (PowerShell), `install.ps1` downloads `superaligned-windows-x86_64.tar.gz`, verifies its SHA-256 checksum, installs `superaligned.exe` and `superaligned-worker.exe` to `%LOCALAPPDATA%\superaligned\bin`, adds it to your user `Path`, and runs `superaligned init --yes`:
+On Windows (PowerShell), `install.ps1` downloads `superaligned-windows-x86_64.zip` or `superaligned-windows-aarch64.zip` (falling back to the `.tar.gz` archive on older releases), verifies its SHA-256 checksum, installs `superaligned.exe`, `superaligned-worker.exe`, and `aclp-hook.exe` to `%LOCALAPPDATA%\superaligned\bin`, adds it to your user `Path`, and runs `superaligned init --yes --connect`:
 
 ```powershell
-irm https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.ps1 | iex
+irm https://superaligned.to/install.ps1 | iex
 ```
 
 For non-interactive setup on macOS and Linux (local PostgreSQL 18 without Docker, background service, and connecting every installed harness):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
+curl -fsSL https://superaligned.to/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
 export PATH="$HOME/.local/bin:$PATH"
 superaligned init --yes && superaligned service install && superaligned connect --all
 ```

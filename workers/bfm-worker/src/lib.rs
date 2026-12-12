@@ -2,7 +2,6 @@
 
 pub mod agent;
 pub mod buffer;
-pub mod chatgpt;
 pub mod check;
 pub mod concurrency;
 pub mod config;
@@ -406,7 +405,6 @@ pub async fn probe_health(url: &str) -> Result<(), String> {
 fn serve_meta(cfg: &WorkerConfig) -> hook::ServeMeta {
     let (provider, model) = match &cfg.provider {
         InferenceProvider::Passthrough => ("passthrough".to_owned(), None),
-        InferenceProvider::ChatGpt { model, .. } => ("chatgpt".to_owned(), model.clone()),
         InferenceProvider::OpenAi { model, .. } => ("openai".to_owned(), Some(model.clone())),
         InferenceProvider::Harness { kind, model, .. } => (kind.as_str().to_owned(), model.clone()),
     };

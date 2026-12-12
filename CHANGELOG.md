@@ -2,6 +2,22 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.5.4] - 2026-12-12
+
+### Features
+
+- **cli:** Add universal importers, lossless markdown/jsonl export, and context packs
+
+### Removals
+
+- **inference:** Remove Sign in with ChatGPT from the CLI and worker. The `superaligned inference` command and `provider = "chatgpt"` are gone; ChatGPT subscription access now lives in Superaligned Desktop and Cloud. Use `openai`, `passthrough`, or a harness provider (`codex`, `claude-code`) instead.
+
+### Chores
+
+- **deps:** Drop the direct `ring` dependency from the CLI
+- **docs:** Update install URLs and Windows installer notes in the quickstart
+- **release:** Prepare 0.5.4
+
 ## [0.5.3] - 2026-12-11
 
 ### Fixes

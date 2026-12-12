@@ -81,10 +81,43 @@ fn default_device_label() -> String {
     }
 }
 
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]")
+}
+
+fn validate_endpoint_url(label: &str, raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let parsed = Url::parse(trimmed).map_err(|e| format!("invalid {label} URL: {e}"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(format!("{label} must not embed credentials"));
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| format!("{label} must include a host"))?;
+    match parsed.scheme() {
+        "https" => Ok(trimmed.to_owned()),
+        "http" if is_loopback_host(host) => Ok(trimmed.to_owned()),
+        other => Err(format!(
+            "{label} must use https:// (http:// is allowed only for loopback hosts, got {other}://{host})"
+        )),
+    }
+}
+
+fn ct_eq(left: &str, right: &str) -> bool {
+    let a = left.as_bytes();
+    let b = right.as_bytes();
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 fn open_browser(url: &str) -> bool {
-    if url.chars().any(char::is_control)
-        || crate::inference::validate_endpoint_url("browser URL", url).is_err()
-    {
+    if url.chars().any(char::is_control) || validate_endpoint_url("browser URL", url).is_err() {
         return false;
     }
     let cmd = if cfg!(target_os = "macos") {
@@ -173,7 +206,7 @@ async fn await_loopback_code(
                     _ => {}
                 }
             }
-            if !crate::inference::ct_eq(state.as_deref().unwrap_or(""), expected_state) {
+            if !ct_eq(state.as_deref().unwrap_or(""), expected_state) {
                 let _ = stream
                     .write_all(
                         bad_request_html("State mismatch. Return to the browser tab started by Superaligned.")

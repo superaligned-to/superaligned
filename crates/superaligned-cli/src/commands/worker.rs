@@ -1167,13 +1167,6 @@ fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> Comma
     let mut out = vec![wrote];
     if let Some(ref choice) = provider_choice {
         match choice {
-            WorkerProviderChoice::ChatGpt { model } => {
-                if let Some(m) = model.as_deref().or(args.llm_model.as_deref()) {
-                    out.push(format!("provider: chatgpt (model: {m})"));
-                } else {
-                    out.push("provider: chatgpt (auto-discovered model)".to_owned());
-                }
-            }
             WorkerProviderChoice::OpenAi {
                 base_url, model, ..
             } => out.push(format!("provider: openai ({base_url}, model: {model})")),
@@ -1252,38 +1245,6 @@ async fn check_provider_directly(
     match cfg.provider.as_str() {
         "passthrough" => {
             out.push(PASSTHROUGH_WARNING.to_owned());
-        }
-        "chatgpt" => {
-            let endpoints = match crate::inference::ChatGptEndpoints::from_env(&sys.env) {
-                Ok(eps) => eps,
-                Err(e) => {
-                    err.push(format!("provider: chatgpt endpoint config invalid: {e}"));
-                    return;
-                }
-            };
-            match crate::inference::discover_chatgpt_models(&sys.home, &endpoints).await {
-                Ok((profile, models)) => {
-                    if !profile.sharing_eligible {
-                        err.push(profile.eligibility_reason().unwrap_or_else(|| {
-                            "provider: chatgpt account is not eligible for plan usage".to_owned()
-                        }));
-                    } else {
-                        let acct = profile.email.as_deref().unwrap_or("connected account");
-                        let model_label = cfg
-                            .llm_model
-                            .as_deref()
-                            .or_else(|| models.first().map(|m| m.slug.as_str()))
-                            .unwrap_or("auto");
-                        out.push(format!(
-                            "provider: chatgpt reachable ({acct}, model: {model_label}, {} model(s) discovered)",
-                            models.len()
-                        ));
-                    }
-                }
-                Err(e) => {
-                    err.push(format!("provider: chatgpt check failed: {e}"));
-                }
-            }
         }
         "openai" => {
             let Some(ref base) = cfg.llm_base_url else {
@@ -1437,7 +1398,6 @@ fn validate_worker_summary_config(cfg: &WorkerConfigSummary, err: &mut Vec<Strin
             cfg_ok = false;
         }
     } else if cfg.provider != "passthrough"
-        && cfg.provider != "chatgpt"
         && parse_worker_harness_provider(&cfg.provider).is_none()
     {
         err.push(format!("config: unknown provider {:?}", cfg.provider));

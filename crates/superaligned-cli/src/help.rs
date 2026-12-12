@@ -25,10 +25,6 @@ const TOP: &[(&str, Rows)] = &[
         &[
             ("login", "Sign in to Superaligned Personal Cloud"),
             ("logout", "Sign out of Superaligned Personal Cloud"),
-            (
-                "inference <action>",
-                "Connect local inference accounts (Sign in with ChatGPT)",
-            ),
             ("init", "Set up local storage, config, and worker"),
             (
                 "config [action]",
@@ -293,7 +289,7 @@ pub fn page(topic: &str) -> Option<Page> {
                     ),
                     (
                         "--provider <name>",
-                        "chatgpt, openai, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, copilot",
+                        "openai, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, copilot",
                     ),
                     ("--llm-base-url <url>", "OpenAI-compatible API base URL"),
                     ("--llm-model <model>", "Model name for LLM extraction"),
@@ -955,7 +951,7 @@ pub fn page(topic: &str) -> Option<Page> {
                 &[
                     (
                         "--provider <name>",
-                        "chatgpt, openai, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, copilot",
+                        "openai, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, copilot",
                     ),
                     ("--llm-base-url <url>", "OpenAI-compatible API base URL"),
                     ("--llm-model <model>", "Model name for LLM extraction"),
@@ -1881,107 +1877,6 @@ pub fn page(topic: &str) -> Option<Page> {
             example: Some("superaligned status"),
             footer: None,
         },
-        "inference" => Page {
-            usage: &[
-                "inference [status] [--json]",
-                "inference connect chatgpt [options]",
-                "inference models [--provider chatgpt] [--json]",
-                "inference disconnect chatgpt [--forget]",
-            ],
-            about: "Connect and manage local inference accounts (Sign in with ChatGPT) separately from Superaligned identity.",
-            sections: &[
-                (
-                    "Commands",
-                    &[
-                        (
-                            "status",
-                            "Show connected inference accounts and local API keys",
-                        ),
-                        (
-                            "connect <provider>",
-                            "Connect an inference account (chatgpt)",
-                        ),
-                        ("models", "List eligible models for a connected account"),
-                        (
-                            "disconnect <provider>",
-                            "Revoke and clear local inference tokens",
-                        ),
-                    ],
-                ),
-                ("Options", &[HELP_ROW]),
-            ],
-            note: Some(
-                "Inference credentials stay local in ~/.superaligned/inference.json (mode 0600) and are separate from ~/.superaligned/cloud.json.",
-            ),
-            example: Some("superaligned inference connect chatgpt"),
-            footer: Some("Run `superaligned inference <action> --help` for action options."),
-        },
-        "inference status" => Page {
-            usage: &["inference status [--json]"],
-            about: "Show local inference account status, subscription eligibility, active worker provider, and detected API key env vars.",
-            sections: &[("Options", &[JSON_ROW, HELP_ROW])],
-            note: None,
-            example: Some("superaligned inference status --json"),
-            footer: None,
-        },
-        "inference connect" => Page {
-            usage: &["inference connect chatgpt [options]"],
-            about: "Run official Sign in with ChatGPT (OAuth PKCE + dynamic registration) and store credentials locally.",
-            sections: &[(
-                "Options",
-                &[
-                    ("--model <slug>", "Model slug to set in worker.toml"),
-                    (
-                        "--new",
-                        "Register a new ChatGPT client instead of reauthorizing",
-                    ),
-                    (
-                        "--no-browser",
-                        "Print the authorize URL without opening a browser",
-                    ),
-                    ("--no-worker", "Do not update worker.toml after connecting"),
-                    CONFIG_ROW,
-                    HELP_ROW,
-                ],
-            )],
-            note: Some(
-                "For Anthropic, use an Anthropic Console API key or `--provider claude-code`; consumer claude.ai OAuth tokens are never reused.",
-            ),
-            example: Some("superaligned inference connect chatgpt"),
-            footer: None,
-        },
-        "inference models" => Page {
-            usage: &["inference models [--provider chatgpt] [--json]"],
-            about: "Discover available models for the connected ChatGPT account via GET /v1/models.",
-            sections: &[(
-                "Options",
-                &[
-                    ("--provider <name>", "Connected provider (default: chatgpt)"),
-                    JSON_ROW,
-                    HELP_ROW,
-                ],
-            )],
-            note: None,
-            example: Some("superaligned inference models --json"),
-            footer: None,
-        },
-        "inference disconnect" => Page {
-            usage: &["inference disconnect chatgpt [--forget]"],
-            about: "Revoke the renewable ChatGPT OAuth session and clear local inference tokens.",
-            sections: &[(
-                "Options",
-                &[
-                    (
-                        "--forget",
-                        "Also delete the saved dynamic client_id registration",
-                    ),
-                    HELP_ROW,
-                ],
-            )],
-            note: None,
-            example: Some("superaligned inference disconnect chatgpt"),
-            footer: None,
-        },
         _ => return None,
     })
 }
@@ -1997,11 +1892,6 @@ mod tests {
 
     const TOPICS: &[&str] = &[
         "init",
-        "inference",
-        "inference status",
-        "inference connect",
-        "inference models",
-        "inference disconnect",
         "config",
         "config show",
         "config enable",

@@ -4,8 +4,8 @@ use bfm_engine::service::config::{Config, load_config_file, read_config_path};
 
 use crate::args::{has, strip_config};
 use crate::commands::{
-    auth, config, consolidate, doctor, embeddings, entity, export, hook, import, inference, init,
-    install, mcp, memory, serve, service, tool, uninstall, update, worker,
+    auth, config, consolidate, doctor, embeddings, entity, export, hook, import, init, install,
+    mcp, memory, serve, service, tool, uninstall, update, worker,
 };
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -74,9 +74,6 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     }
     if command == "status" {
         return auth::run_status(rest, explicit_config.as_deref(), sys).await;
-    }
-    if command == "inference" {
-        return inference::run_inference(rest, explicit_config.as_deref(), sys).await;
     }
     if command == "init" {
         return init::run_init(rest, explicit_config.as_deref(), sys).await;
