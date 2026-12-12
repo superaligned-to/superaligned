@@ -8,31 +8,32 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 - **engine:** Bound open graphs with idle and LRU eviction, backfill only open graphs, and prune old idempotency rows (#18)
 
-### Chores
-
-- **release:** Prepare 0.5.6
 ## [0.5.5] - 2026-12-12
 
 ### Features
 
-- **server:** Turn on embeddings from SUPERALIGNED\_EMBEDDINGS\_MODE, \_BASE\_URL and \_MODEL
+- **server:** Turn on embeddings from `SUPERALIGNED_EMBEDDINGS_MODE`, `SUPERALIGNED_EMBEDDINGS_BASE_URL` and `SUPERALIGNED_EMBEDDINGS_MODEL`, so a hosted server can enable semantic recall without a config file. The API key stays in `SUPERALIGNED_EMBEDDINGS_API_KEY`.
 
 ### Chores
 
 - **release:** Prepare 0.5.5
+
 ## [0.5.4] - 2026-12-12
 
 ### Features
 
 - **cli:** Add universal importers, lossless markdown/jsonl export, and context packs
 
-### Refactors
+### Removals
 
-- **inference:** Remove Sign in with ChatGPT from the CLI and worker
+- **inference:** Remove Sign in with ChatGPT from the CLI and worker. The `superaligned inference` command and `provider = "chatgpt"` are gone; ChatGPT subscription access now lives in Superaligned Desktop and Cloud. Use `openai`, `passthrough`, or a harness provider (`codex`, `claude-code`) instead.
 
 ### Chores
 
+- **deps:** Drop the direct `ring` dependency from the CLI
+- **docs:** Update install URLs and Windows installer notes in the quickstart
 - **release:** Prepare 0.5.4
+
 ## [0.5.3] - 2026-12-11
 
 ### Fixes
@@ -40,13 +41,10 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 - **ci:** Create docker-container buildx builder for image push-by-digest
 - **embeddings:** Calibrate hybrid recall gating and raise query timeout to 20s
 
-### Documentation
-
-- **changelog:** Update for v0.5.3
-
 ### Chores
 
 - **release:** Prepare 0.5.3
+
 ## [0.5.2] - 2026-12-11
 
 ### Fixes
@@ -67,6 +65,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 - **rust:** Adopt clippy.toml, align lints and worker msrv, and bump yanked serde
 - **release:** Prepare 0.5.2
+
 ## [0.5.1] - 2026-12-11
 
 ### Features
@@ -105,6 +104,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 - **sdks:** Update yanked serde 1.0.229 to 1.0.230 and enable PyPI trusted publish
 - **release:** Prepare 0.3.0 SDKs and fix CI live tests
 - **release:** Prepare 0.5.1
+
 ## [0.5.0] - 2026-12-10
 
 ### Features
@@ -155,6 +155,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 - **cleanup:** Remove dead code, obsolete shims, and vacuous tests
 - **cleanup:** Prune dead code, duplicate helpers, and vacuous or racy tests
 - **release:** Prepare 0.5.0
+
 ## [0.4.1] - 2026-12-09
 
 ### Fixes
@@ -176,6 +177,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 - **worker:** Prune dead code, duplicate helpers, and obsolete tests
 - **crates:** Prune dead code, obsolete tests, and duplicate helpers
 - **release:** Prepare 0.4.1
+
 ## [0.4.0] - 2026-12-09
 
 ### Features
@@ -224,6 +226,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 - **lint:** Add zero-comments linter to check-all and CI
 - **lint:** Run ast-grep directly without custom comment script
 - **release:** Prepare 0.4.0
+
 ## [0.3.2] - 2026-12-04
 
 ### Features
@@ -244,6 +247,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 - **ci:** Update deny allowlist, boot\_admin test keys, and biome formatting
 - **release:** Prepare 0.3.2
+
 ## [0.3.1] - 2026-12-04
 
 ### Features
@@ -264,6 +268,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 ### Chores
 
 - **release:** Prepare 0.3.1
+
 ## [0.3.0] - 2026-12-03
 
 ### Features
@@ -288,6 +293,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 ### Chores
 
 - **release:** Prepare 0.3.0
+
 ## [0.2.1] - 2026-12-02
 
 ### Features
@@ -463,6 +469,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 - **deps:** Bump rprompts to 0.1.2
 - Strip comments, slop, and dead code
 - **release:** Prepare 0.2.1
+
 ## [0.2.0] - 2026-11-18
 
 ### Features
