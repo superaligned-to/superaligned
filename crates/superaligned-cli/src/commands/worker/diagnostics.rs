@@ -263,6 +263,19 @@ pub fn routed_graph_warnings(
 }
 
 #[must_use]
+pub fn version_mismatch_warning(worker: &str, server: &str) -> Option<String> {
+    let (w, s) = (
+        worker.trim_start_matches('v'),
+        server.trim_start_matches('v'),
+    );
+    (w != s).then(|| {
+        format!(
+            "worker: warning: superaligned-worker v{w} does not match superaligned v{s}; run `superaligned update` or `superaligned service install`"
+        )
+    })
+}
+
+#[must_use]
 pub fn worker_log_warning(summary: &WorkerLogSummary, doctor_prefix: bool) -> Option<String> {
     if summary.error_count == 0 {
         return None;

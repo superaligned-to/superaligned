@@ -745,7 +745,10 @@ fn current_user(sys: &Sys) -> String {
 }
 
 pub fn real_ctx(sys: &Sys) -> Linux<'static, RealOps> {
-    let exe = crate::install_paths::hook_binary_path();
+    real_ctx_for(sys, crate::install_paths::hook_binary_path())
+}
+
+pub fn real_ctx_for(sys: &Sys, exe: String) -> Linux<'static, RealOps> {
     let env_path = crate::platform::service_path(&sys.home, &exe, &sys.env);
     Linux {
         home: sys.home.clone(),

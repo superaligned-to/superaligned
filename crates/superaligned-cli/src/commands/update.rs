@@ -271,16 +271,17 @@ trait ServiceRestartOps {
     fn detect_loaded(&self, sys: &Sys) -> (bool, bool, bool);
     fn restart_worker_only(&self, sys: &Sys) -> Result<(), String>;
     fn install_cloud_worker(&self, sys: &Sys) -> impl std::future::Future<Output = CommandResult>;
-    fn run_local_service(
+    fn install_local_service(
         &self,
         cfg: &bfm_engine::service::config::Config,
-        action: &str,
         config_path: &str,
         sys: &Sys,
     ) -> impl std::future::Future<Output = CommandResult>;
 }
 
-struct RealServiceRestartOps;
+struct RealServiceRestartOps {
+    exe: String,
+}
 
 impl ServiceRestartOps for RealServiceRestartOps {
     fn detect_loaded(&self, sys: &Sys) -> (bool, bool, bool) {
@@ -307,14 +308,13 @@ impl ServiceRestartOps for RealServiceRestartOps {
         service::run_cloud_worker_service(&["install".to_owned()], sys).await
     }
 
-    async fn run_local_service(
+    async fn install_local_service(
         &self,
         cfg: &bfm_engine::service::config::Config,
-        action: &str,
         config_path: &str,
         sys: &Sys,
     ) -> CommandResult {
-        service::run_service(cfg, &[action.to_owned()], config_path, sys).await
+        service::run_service_as(cfg, &["install".to_owned()], config_path, sys, &self.exe).await
     }
 }
 
@@ -340,19 +340,14 @@ async fn restart_service_with<R: ServiceRestartOps>(
     if !server_loaded && !worker_loaded {
         return ServiceRestart::NotLoaded;
     }
+    if !server_loaded && explicit_config.is_none() && crate::cloud::load(&sys.home).is_some() {
+        return command_result_to_restart(ops.install_cloud_worker(sys).await);
+    }
     if !server_loaded && !needs_migration {
         return match ops.restart_worker_only(sys) {
             Ok(()) => ServiceRestart::Restarted,
             Err(msg) => ServiceRestart::Failed(msg),
         };
-    }
-    if !server_loaded
-        && worker_loaded
-        && needs_migration
-        && explicit_config.is_none()
-        && crate::cloud::load(&sys.home).is_some()
-    {
-        return command_result_to_restart(ops.install_cloud_worker(sys).await);
     }
     let config_path = match explicit_config {
         Some(p) => p.to_owned(),
@@ -365,18 +360,14 @@ async fn restart_service_with<R: ServiceRestartOps>(
         Ok(c) => c,
         Err(e) => return ServiceRestart::Failed(e.text().to_owned()),
     };
-    let action = if needs_migration {
-        "install"
-    } else {
-        "restart"
-    };
-    command_result_to_restart(ops.run_local_service(&cfg, action, &config_path, sys).await)
+    command_result_to_restart(ops.install_local_service(&cfg, &config_path, sys).await)
 }
 
 async fn restart_service_if_loaded(
     explicit_config: Option<&str>,
     sys: &Sys,
     hook: ServiceHook,
+    exe: &Path,
 ) -> ServiceRestart {
     if let ServiceHook::Stub(f) = hook {
         return f();
@@ -384,7 +375,10 @@ async fn restart_service_if_loaded(
     if !cfg!(any(target_os = "macos", target_os = "linux")) {
         return ServiceRestart::NotLoaded;
     }
-    restart_service_with(explicit_config, sys, &RealServiceRestartOps).await
+    let ops = RealServiceRestartOps {
+        exe: exe.to_string_lossy().into_owned(),
+    };
+    restart_service_with(explicit_config, sys, &ops).await
 }
 
 pub struct UpdateRuntime {
@@ -612,7 +606,7 @@ pub async fn run_update_with(
     let restart = if no_restart {
         ServiceRestart::NotLoaded
     } else {
-        restart_service_if_loaded(explicit_config, sys, rt.service_hook).await
+        restart_service_if_loaded(explicit_config, sys, rt.service_hook, &installed_path).await
     };
     let service_restarted = matches!(restart, ServiceRestart::Restarted);
     let warning = hook_warning.or(match restart {

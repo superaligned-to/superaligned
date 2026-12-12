@@ -565,6 +565,12 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
                 "worker: healthy{ver} at {endpoint} (provider: {})",
                 cfg.provider_display()
             ));
+            if let Some(v) = health.version.as_deref() {
+                out.extend(diagnostics::version_mismatch_warning(
+                    v,
+                    env!("CARGO_PKG_VERSION"),
+                ));
+            }
         }
         Err(_) => {
             let start_hint = if cfg!(unix) {
