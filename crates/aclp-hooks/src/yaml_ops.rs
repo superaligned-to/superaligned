@@ -1,6 +1,6 @@
 use crate::edits::{Change, ChangeAction};
 use crate::error::HookError;
-use crate::files::{read_text, remove_if_exists, write_atomic};
+use crate::files::{read_text, remove_if_exists, write_config};
 use crate::types::YamlListEdit;
 
 fn leading_spaces(line: &str) -> usize {
@@ -380,7 +380,7 @@ pub fn apply_yaml_list(edit: &YamlListEdit) -> Result<Change, HookError> {
         lines.push(format!("    - {}", edit.item));
     }
 
-    write_atomic(&edit.path, &render_lines(&lines), 0o644)?;
+    write_config(&edit.path, &render_lines(&lines), 0o777)?;
     Ok(Change::new(edit.path.clone(), ChangeAction::Merge))
 }
 
@@ -460,7 +460,7 @@ pub fn remove_yaml_list(edit: &YamlListEdit) -> Result<Change, HookError> {
     if lines.iter().all(|l| l.trim().is_empty()) {
         remove_if_exists(&edit.path)?;
     } else {
-        write_atomic(&edit.path, &render_lines(&lines), 0o644)?;
+        write_config(&edit.path, &render_lines(&lines), 0o777)?;
     }
     Ok(Change::new(edit.path.clone(), ChangeAction::Remove))
 }

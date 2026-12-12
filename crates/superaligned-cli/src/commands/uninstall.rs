@@ -55,7 +55,10 @@ fn disconnect_all(rest: &[String], sys: &Sys) -> CommandResult {
         }
         if is_harness_id(harness) {
             match disconnect(harness, &sys.home, &sys.env, false) {
-                Ok(Some(path)) => out.push(format!("disconnected {harness} from {path}")),
+                Ok(Some((path, note))) => {
+                    out.push(format!("disconnected {harness} from {path}"));
+                    out.extend(note);
+                }
                 Ok(None) => {}
                 Err(e) => return fail(vec![e.0]),
             }
@@ -132,7 +135,10 @@ pub fn run_uninstall(argv: &[String], sys: &Sys) -> CommandResult {
     let mut out = Vec::new();
     if is_harness_id(first) {
         match disconnect(first, &sys.home, &sys.env, false) {
-            Ok(Some(path)) => out.push(format!("disconnected {first} from {path}")),
+            Ok(Some((path, note))) => {
+                out.push(format!("disconnected {first} from {path}"));
+                out.extend(note);
+            }
             Ok(None) => {}
             Err(e) => return fail(vec![e.0]),
         }
