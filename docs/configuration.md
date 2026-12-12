@@ -77,6 +77,9 @@ Locally, `superaligned init` provisions plain PostgreSQL 18 under `~/.superalign
 | `SUPERALIGNED_PG_POOL_MAX`          | `pg_pool_max`          | `10`      |
 | `SUPERALIGNED_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`      |
 | `SUPERALIGNED_PROJECTION_MEMORY_MB` | `projection_memory_mb` | `4096`    |
+| `SUPERALIGNED_EMBEDDINGS_MODE`      | `embeddings.mode`      | `off`     |
+| `SUPERALIGNED_EMBEDDINGS_BASE_URL`  | `embeddings.base_url`  | none      |
+| `SUPERALIGNED_EMBEDDINGS_MODEL`     | `embeddings.model`     | none      |
 
 Only `SUPERALIGNED_LOG_LEVEL` overrides a `config.toml` file; the rest apply when `superaligned-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.
 
@@ -115,7 +118,7 @@ timeout_ms = 20000
 - `timeout_ms`: optional interactive query budget (`20000` ms default, with bounded retries on transient failures).
 - `min_cosine`: semantic similarity floor in `[0.0, 1.0]` (`0.48` default for `qwen3-embedding`, `0.38` for other models).
 
-Set `SUPERALIGNED_EMBEDDINGS_API_KEY` (or `embeddings.api_key` in mode-600 `config.toml`) when using a remote authenticated endpoint. Manage toggles and background backfill with `superaligned config enable|disable embeddings` and `superaligned embeddings status|setup|backfill|rebuild|clear`.
+Set `SUPERALIGNED_EMBEDDINGS_API_KEY` (or `embeddings.api_key` in mode-600 `config.toml`) when using a remote authenticated endpoint. `superaligned-server` turns embeddings on when `SUPERALIGNED_EMBEDDINGS_MODE` is set to anything but `off`. Manage toggles and background backfill with `superaligned config enable|disable embeddings` and `superaligned embeddings status|setup|backfill|rebuild|clear`.
 
 ## Asynchronous learning
 

@@ -148,6 +148,9 @@ For `superaligned-worker`, set `SUPERALIGNED_WORKER_TOKEN` to require `Authoriza
 | `SUPERALIGNED_HTTP_MAX_CONNECTIONS` | `64`      | Open HTTP connections, 1 to 65535                                                                                          |
 | `SUPERALIGNED_PROJECTION_MEMORY_MB` | `4096`    | Megabytes of in-memory projections across all graphs, 1 to 1048576                                                         |
 | `SUPERALIGNED_LOG_LEVEL`            | `info`    | `error`, `warn`, or `info`; see [Logs](#logs)                                                                              |
+| `SUPERALIGNED_EMBEDDINGS_MODE`      | `off`     | `off`, `ollama`, or `openai`. Anything but `off` turns semantic recall on                                                  |
+| `SUPERALIGNED_EMBEDDINGS_BASE_URL`  | none      | OpenAI-compatible `/v1` endpoint, e.g. `https://api.openai.com/v1`. Required for `openai`                                  |
+| `SUPERALIGNED_EMBEDDINGS_MODEL`     | none      | Embedding model, e.g. `text-embedding-3-small`. Required for `openai`                                                      |
 | `SUPERALIGNED_EMBEDDINGS_API_KEY`   | none      | Optional API key override for `[embeddings]` when using a remote OpenAI-compatible endpoint                                |
 
 To change the startup ontology, import a YAML or JSON ontology via `superaligned graph ontology import` or `POST /v1/graphs/{graph}/ontology/import`; see [Ontologies](ontologies/README.md).

@@ -73,6 +73,12 @@ pub(super) const ENV_KEYS: [EnvKey; 9] = [
     ),
 ];
 
+pub(super) const EMBEDDINGS_ENV: [(&str, &str); 3] = [
+    ("SUPERALIGNED_EMBEDDINGS_MODE", "mode"),
+    ("SUPERALIGNED_EMBEDDINGS_BASE_URL", "base_url"),
+    ("SUPERALIGNED_EMBEDDINGS_MODEL", "model"),
+];
+
 pub const ADMIN_TOKEN_ENV: &str = "SUPERALIGNED_ADMIN_TOKEN";
 const LEGACY_ADMIN_TOKEN_ENV: &str = "BFM_ADMIN_TOKEN";
 
@@ -101,6 +107,15 @@ pub fn env_config(env: &Env) -> Value {
             continue;
         };
         m.insert(e.key.to_owned(), s(&v));
+    }
+    let mut embeddings: Map<String, Value> = EMBEDDINGS_ENV
+        .iter()
+        .filter_map(|(name, key)| trimmed(env, name).map(|v| ((*key).to_owned(), s(&v))))
+        .collect();
+    if !embeddings.is_empty() {
+        let on = embeddings.get("mode").and_then(Value::as_str) != Some("off");
+        embeddings.insert("enabled".to_owned(), Value::Bool(on));
+        m.insert("embeddings".to_owned(), Value::Object(embeddings));
     }
     if let Some(token) = trimmed_with_legacy(env, ADMIN_TOKEN_ENV, LEGACY_ADMIN_TOKEN_ENV) {
         m.insert(
@@ -159,6 +174,32 @@ mod tests {
             .err()
             .unwrap_or_default();
         assert!(e.contains("auth_mode"), "{e}");
+    }
+
+    #[test]
+    fn embeddings_turn_on_from_the_environment() {
+        let off = cfg_of(&[]).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!off.embeddings.enabled);
+        let on = cfg_of(&[
+            ("SUPERALIGNED_EMBEDDINGS_MODE", "openai"),
+            (
+                "SUPERALIGNED_EMBEDDINGS_BASE_URL",
+                "https://api.openai.com/v1",
+            ),
+            ("SUPERALIGNED_EMBEDDINGS_MODEL", "text-embedding-3-small"),
+            ("SUPERALIGNED_EMBEDDINGS_API_KEY", "sk-test"),
+        ])
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(on.embeddings.is_active());
+        assert_eq!(on.embeddings.effective_model(), "text-embedding-3-small");
+        assert_eq!(on.embeddings.api_key.as_deref(), Some("sk-test"));
+        let e = cfg_of(&[("SUPERALIGNED_EMBEDDINGS_MODE", "openai")])
+            .err()
+            .unwrap_or_default();
+        assert!(e.contains("base_url"), "{e}");
+        let stopped =
+            cfg_of(&[("SUPERALIGNED_EMBEDDINGS_MODE", "off")]).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!stopped.embeddings.enabled);
     }
 
     #[test]
@@ -299,10 +340,14 @@ mod tests {
     fn every_variable_is_documented() {
         let cfg_doc = include_str!("../../../../../docs/configuration.md");
         let host_doc = include_str!("../../../../../docs/self-hosting.md");
-        for e in &ENV_KEYS {
-            let tok = format!("`{}`", e.name);
-            assert!(cfg_doc.contains(&tok), "configuration.md lacks {}", e.name);
-            assert!(host_doc.contains(&tok), "self-hosting.md lacks {}", e.name);
+        let names = ENV_KEYS
+            .iter()
+            .map(|e| e.name)
+            .chain(EMBEDDINGS_ENV.iter().map(|(name, _)| *name));
+        for name in names {
+            let tok = format!("`{name}`");
+            assert!(cfg_doc.contains(&tok), "configuration.md lacks {name}");
+            assert!(host_doc.contains(&tok), "self-hosting.md lacks {name}");
         }
     }
 }
