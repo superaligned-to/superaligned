@@ -939,7 +939,7 @@ impl ServiceRestartOps for FakeRestartOps {
 
     async fn install_local_service(
         &self,
-        _cfg: &bfm_engine::service::config::Config,
+        _cfg: &superaligned_engine::service::config::Config,
         _config_path: &str,
         _sys: &Sys,
     ) -> CommandResult {

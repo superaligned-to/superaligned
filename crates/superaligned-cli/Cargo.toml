@@ -18,14 +18,14 @@ path = "src/bin/aclp-hook.rs"
 
 [[bin]]
 name = "superaligned-server"
-path = "src/bin/bfm-server/main.rs"
+path = "src/bin/superaligned-server/main.rs"
 
 [lints]
 workspace = true
 
 [dependencies]
 aclp-hooks = { workspace = true, features = ["tls"] }
-bfm-engine = { workspace = true }
+superaligned-engine = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml_ng = { workspace = true }

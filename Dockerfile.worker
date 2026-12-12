@@ -7,12 +7,12 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates crates
 COPY sdks/rust sdks/rust
-COPY workers/bfm-worker workers/bfm-worker
+COPY workers/superaligned-worker workers/superaligned-worker
 RUN --mount=type=cache,id=superaligned-worker-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=superaligned-worker-cargo-git,target=/usr/local/cargo/git,sharing=locked \
-    --mount=type=cache,id=superaligned-worker-target,target=/src/workers/bfm-worker/target,sharing=locked \
-    cargo build --release --locked --manifest-path workers/bfm-worker/Cargo.toml --bin superaligned-worker \
-    && install -D workers/bfm-worker/target/release/superaligned-worker /out/superaligned-worker \
+    --mount=type=cache,id=superaligned-worker-target,target=/src/workers/superaligned-worker/target,sharing=locked \
+    cargo build --release --locked --manifest-path workers/superaligned-worker/Cargo.toml --bin superaligned-worker \
+    && install -D workers/superaligned-worker/target/release/superaligned-worker /out/superaligned-worker \
     && install -d -m 0755 -o 65532 -g 65532 /out/state
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab

@@ -3,8 +3,6 @@ from __future__ import annotations
 from pydantic import JsonValue
 
 __all__ = [
-    "BfmError",
-    "BfmTimeoutError",
     "ConfigError",
     "ConflictError",
     "CursorInvalidError",
@@ -111,7 +109,3 @@ class SuperalignedTimeoutError(SuperalignedError):
 
 class DecodeError(SuperalignedError):
     kind = "decode"
-
-
-BfmError = SuperalignedError
-BfmTimeoutError = SuperalignedTimeoutError

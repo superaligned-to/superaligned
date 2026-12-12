@@ -1,4 +1,4 @@
-use bfm_engine::service::config::Config;
+use superaligned_engine::service::config::Config;
 use url::Url;
 
 pub fn hook_binary_path() -> String {
@@ -18,14 +18,7 @@ pub fn mcp_binary_path() -> String {
         .unwrap_or_default();
     if matches!(
         name.as_str(),
-        "superaligned"
-            | "superaligned.exe"
-            | "bfm"
-            | "bfm.exe"
-            | "aclp"
-            | "aclp.exe"
-            | "aclp-hooks"
-            | "aclp-hooks.exe"
+        "superaligned" | "superaligned.exe" | "aclp" | "aclp.exe" | "aclp-hooks" | "aclp-hooks.exe"
     ) {
         exe.to_string_lossy().into_owned()
     } else {
@@ -69,8 +62,8 @@ pub fn normalize_server_url(raw: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use bfm_engine::core::compat::Env;
-    use bfm_engine::service::config::parse_config;
+    use superaligned_engine::core::compat::Env;
+    use superaligned_engine::service::config::parse_config;
 
     use super::*;
 

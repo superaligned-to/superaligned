@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
-use bfm_engine::core::compat::Env;
 use serde_json::Value;
+use superaligned_engine::core::compat::Env;
 
 use super::*;
 use crate::args::strs;
@@ -92,7 +92,7 @@ fn parse_and_validate_doc_accepts_yaml_and_json_and_rejects_invalid() {
     for (label, raw) in [
         (
             "default-ontology.yaml",
-            include_str!("../../../../bfm-engine/src/service/default-ontology.yaml"),
+            include_str!("../../../../superaligned-engine/src/service/default-ontology.yaml"),
         ),
         (
             "coding.yaml",

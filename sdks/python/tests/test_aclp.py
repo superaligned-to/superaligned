@@ -127,7 +127,9 @@ def test_recall_for_input_sync_default_graph_and_named_graph():
             json=_recall_json([{"id": "mem-1", "content": "Use PostgreSQL."}]),
         )
 
-    with superaligned.Client("http://bfm.test", httpx_transport=httpx.MockTransport(handler)) as c:
+    with superaligned.Client(
+        "http://superaligned.test", httpx_transport=httpx.MockTransport(handler)
+    ) as c:
         reply = recall_for_input(
             c,
             {
@@ -180,7 +182,7 @@ def test_recall_for_input_async():
 
     async def main() -> dict[str, list[dict[str, str]]]:
         async with superaligned.AsyncClient(
-            "http://bfm.test", httpx_transport=httpx.MockTransport(handler)
+            "http://superaligned.test", httpx_transport=httpx.MockTransport(handler)
         ) as c:
             return await recall_for_input_async(
                 c,
@@ -208,7 +210,7 @@ def test_make_aclp_callbacks_raises_clear_error_when_aclp_missing(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", fake_import)
 
     async def main() -> None:
-        async with superaligned.AsyncClient("http://bfm.test") as c:
+        async with superaligned.AsyncClient("http://superaligned.test") as c:
             with pytest.raises(ImportError, match="superaligned-aclp"):
                 make_aclp_callbacks(c)
 
@@ -239,7 +241,7 @@ def test_make_aclp_callbacks_wires_events_with_stub_aclp(monkeypatch):
 
     async def main() -> None:
         async with superaligned.AsyncClient(
-            "http://bfm.test", httpx_transport=httpx.MockTransport(handler)
+            "http://superaligned.test", httpx_transport=httpx.MockTransport(handler)
         ) as c:
             callbacks = make_aclp_callbacks(
                 c,
@@ -336,7 +338,7 @@ def test_make_aclp_callbacks_integrates_with_real_aclp_when_installed():
 
     async def main() -> dict[str, Any]:
         async with superaligned.AsyncClient(
-            "http://bfm.test", httpx_transport=httpx.MockTransport(handler)
+            "http://superaligned.test", httpx_transport=httpx.MockTransport(handler)
         ) as c:
             callbacks = make_aclp_callbacks(c)
             app = aclp.create_app(callbacks)

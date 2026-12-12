@@ -1,15 +1,15 @@
 import { Effect } from 'effect'
 import { describe, expect, it } from 'vitest'
-import { makeBfmClient } from '../src/index.ts'
+import { makeSuperalignedClient } from '../src/index.ts'
 import { json, mockFetch } from './mock-fetch.ts'
 
 const clientOf = (
   fetch: typeof globalThis.fetch,
   extra?: { bearer?: string; onBehalfOf?: string },
-) => Effect.runPromise(makeBfmClient({ baseUrl: 'http://127.0.0.1:9/', fetch, ...extra }))
+) => Effect.runPromise(makeSuperalignedClient({ baseUrl: 'http://127.0.0.1:9/', fetch, ...extra }))
 
-describe('BFM-On-Behalf-Of header', () => {
-  it('sends BFM-On-Behalf-Of from client options and allows per-call override', async () => {
+describe('Superaligned-On-Behalf-Of header', () => {
+  it('sends Superaligned-On-Behalf-Of from client options and allows per-call override', async () => {
     const m = mockFetch(() => json({ ok: true }))
     const plain = await clientOf(m.fetch)
     await Effect.runPromise(plain.health())
@@ -19,10 +19,10 @@ describe('BFM-On-Behalf-Of header', () => {
     await Effect.runPromise(delegated.health())
     await Effect.runPromise(delegated.health({ onBehalfOf: 'tok-override' }))
 
-    expect(m.calls[0]?.headers.get('bfm-on-behalf-of')).toBeNull()
-    expect(m.calls[1]?.headers.get('bfm-on-behalf-of')).toBe('tok-alice')
-    expect(m.calls[2]?.headers.get('bfm-on-behalf-of')).toBe('tok-default')
-    expect(m.calls[3]?.headers.get('bfm-on-behalf-of')).toBe('tok-override')
+    expect(m.calls[0]?.headers.get('superaligned-on-behalf-of')).toBeNull()
+    expect(m.calls[1]?.headers.get('superaligned-on-behalf-of')).toBe('tok-alice')
+    expect(m.calls[2]?.headers.get('superaligned-on-behalf-of')).toBe('tok-default')
+    expect(m.calls[3]?.headers.get('superaligned-on-behalf-of')).toBe('tok-override')
   })
 })
 

@@ -1,14 +1,15 @@
 import { Effect, Exit, Fiber } from 'effect'
 import { describe, expect, it } from 'vitest'
-import { type BfmError, makeBfmClient, runPromise } from '../src/index.ts'
+import { makeSuperalignedClient, runPromise, type SuperalignedError } from '../src/index.ts'
 import { json, mockFetch, never } from './mock-fetch.ts'
 
 const clientOf = (
   fetch: typeof globalThis.fetch,
   extra?: { timeoutMs?: number; bearer?: string },
-) => Effect.runPromise(makeBfmClient({ baseUrl: 'http://127.0.0.1:9', fetch, ...extra }))
+) => Effect.runPromise(makeSuperalignedClient({ baseUrl: 'http://127.0.0.1:9', fetch, ...extra }))
 
-const failureOf = <A>(effect: Effect.Effect<A, BfmError>) => Effect.runPromise(Effect.flip(effect))
+const failureOf = <A>(effect: Effect.Effect<A, SuperalignedError>) =>
+  Effect.runPromise(Effect.flip(effect))
 
 const envelope = (code: string, message: string) => ({ error: { code, message } })
 
@@ -60,7 +61,7 @@ describe('client failures', () => {
       { baseUrl: 'http://h', timeoutMs: 0 },
     ]
     for (const opts of bad) {
-      const err = await Effect.runPromise(Effect.flip(makeBfmClient(opts)))
+      const err = await Effect.runPromise(Effect.flip(makeSuperalignedClient(opts)))
       expect(err._tag).toBe('ConfigError')
     }
   })
@@ -68,7 +69,7 @@ describe('client failures', () => {
   it('refuses invalid input without sending', async () => {
     const m = mockFetch(() => json({}))
     const c = await clientOf(m.fetch)
-    const bad: ReadonlyArray<Effect.Effect<unknown, BfmError>> = [
+    const bad: ReadonlyArray<Effect.Effect<unknown, SuperalignedError>> = [
       c.health({ onBehalfOf: 'bad token' }),
       c.recall({ prompt: 'x', limit: -1 }),
       c.graphs.apply('default', { operations: [] }),
@@ -165,7 +166,9 @@ describe('client failures', () => {
 describe('runPromise', () => {
   it('rejects with the typed failure', async () => {
     const m = mockFetch(() => json(envelope('not_found', 'gone'), { status: 404 }))
-    const c = await runPromise(makeBfmClient({ baseUrl: 'http://127.0.0.1:9', fetch: m.fetch }))
+    const c = await runPromise(
+      makeSuperalignedClient({ baseUrl: 'http://127.0.0.1:9', fetch: m.fetch }),
+    )
     await expect(runPromise(c.graphs.nodes.get('default', 'x'))).rejects.toMatchObject({
       _tag: 'NotFound',
     })

@@ -430,10 +430,10 @@ describe("@superaligned/openclaw config and manifest", () => {
 
     assert.deepEqual(
       resolveConfig(undefined, {
-        BFM_URL: "http://127.0.0.1:9787/",
-        BFM_ACLP_URL: "http://127.0.0.1:9788/aclp/",
-        BFM_GRAPH: "ops",
-        BFM_TOKEN: "tok-bfm",
+        SUPERALIGNED_URL: "http://127.0.0.1:9787/",
+        SUPERALIGNED_ACLP_URL: "http://127.0.0.1:9788/aclp/",
+        SUPERALIGNED_GRAPH: "ops",
+        SUPERALIGNED_TOKEN: "tok-env",
         SUPERALIGNED_ACLP_TOKEN: "tok-aclp",
         SUPERALIGNED_ALLOW_DM_IN_GROUPS: "true",
         SUPERALIGNED_OPENCLAW_MODE: "companion",
@@ -445,7 +445,7 @@ describe("@superaligned/openclaw config and manifest", () => {
         url: "http://127.0.0.1:9787",
         aclpUrl: "http://127.0.0.1:9788/aclp",
         graph: "ops",
-        token: "tok-bfm",
+        token: "tok-env",
         aclpToken: "tok-aclp",
         allowDmInGroups: true,
         mode: "companion",

@@ -28,12 +28,6 @@ _ENV_SIGNAL_KEYS = (
     "SUPERALIGNED_TOKEN",
     "SUPERALIGNED_ACLP_TOKEN",
     "SUPERALIGNED_WORKER_TOKEN",
-    "BFM_URL",
-    "BFM_ACLP_URL",
-    "BFM_GRAPH",
-    "BFM_TOKEN",
-    "BFM_ACLP_TOKEN",
-    "BFM_WORKER_AUTH_TOKEN",
 )
 
 
@@ -134,23 +128,12 @@ def resolve_config(
     raw_token = _non_empty_str(mapping.get("token"))
     raw_aclp_token = _non_empty_str(mapping.get("aclp_token"))
 
-    env_url = _non_empty_str(source_env.get("SUPERALIGNED_URL")) or _non_empty_str(
-        source_env.get("BFM_URL")
-    )
-    env_aclp = _non_empty_str(source_env.get("SUPERALIGNED_ACLP_URL")) or _non_empty_str(
-        source_env.get("BFM_ACLP_URL")
-    )
-    env_graph = _non_empty_str(source_env.get("SUPERALIGNED_GRAPH")) or _non_empty_str(
-        source_env.get("BFM_GRAPH")
-    )
-    env_token = _non_empty_str(source_env.get("SUPERALIGNED_TOKEN")) or _non_empty_str(
-        source_env.get("BFM_TOKEN")
-    )
-    env_aclp_token = (
-        _non_empty_str(source_env.get("SUPERALIGNED_ACLP_TOKEN"))
-        or _non_empty_str(source_env.get("SUPERALIGNED_WORKER_TOKEN"))
-        or _non_empty_str(source_env.get("BFM_ACLP_TOKEN"))
-        or _non_empty_str(source_env.get("BFM_WORKER_AUTH_TOKEN"))
+    env_url = _non_empty_str(source_env.get("SUPERALIGNED_URL"))
+    env_aclp = _non_empty_str(source_env.get("SUPERALIGNED_ACLP_URL"))
+    env_graph = _non_empty_str(source_env.get("SUPERALIGNED_GRAPH"))
+    env_token = _non_empty_str(source_env.get("SUPERALIGNED_TOKEN"))
+    env_aclp_token = _non_empty_str(source_env.get("SUPERALIGNED_ACLP_TOKEN")) or _non_empty_str(
+        source_env.get("SUPERALIGNED_WORKER_TOKEN")
     )
 
     url = _validate_http_url(raw_url or env_url or DEFAULT_URL, "url")
@@ -224,14 +207,13 @@ def has_local_config(
     source_env = os.environ if env is None else env
     work_dir = Path.cwd() if cwd is None else cwd
 
-    if (work_dir / "config.toml").is_file() or (work_dir / "bfm.toml").is_file():
+    if (work_dir / "config.toml").is_file():
         return True
 
     home = _home_dir(source_env)
     sa_dir = home / ".superaligned"
     if (
         (sa_dir / "config.toml").is_file()
-        or (sa_dir / "bfm.toml").is_file()
         or (sa_dir / "worker.toml").is_file()
         or (sa_dir / "cloud.json").is_file()
     ):

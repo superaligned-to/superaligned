@@ -30,8 +30,8 @@ To build from a source checkout with [rustup](https://rustup.rs/):
 git clone https://github.com/superaligned-to/superaligned.git
 cd superaligned
 cargo build --release --locked -p superaligned-cli
-cargo build --release --locked --manifest-path workers/bfm-worker/Cargo.toml
-export PATH="$PWD/target/release:$PWD/workers/bfm-worker/target/release:$PATH"
+cargo build --release --locked --manifest-path workers/superaligned-worker/Cargo.toml
+export PATH="$PWD/target/release:$PWD/workers/superaligned-worker/target/release:$PATH"
 
 superaligned init
 superaligned doctor
@@ -87,7 +87,7 @@ superaligned connect --all
 superaligned doctor
 ```
 
-To target one harness specifically, run `superaligned connect <harness>` (for example, `superaligned connect claude-code`). Supported harnesses and MCP details are in [agents.md](agents.md). The MCP tool schemas live in `crates/bfm-engine/src/server/mcp/tools.json`.
+To target one harness specifically, run `superaligned connect <harness>` (for example, `superaligned connect claude-code`). Supported harnesses and MCP details are in [agents.md](agents.md). The MCP tool schemas live in `crates/superaligned-engine/src/server/mcp/tools.json`.
 
 ## Run in the background
 

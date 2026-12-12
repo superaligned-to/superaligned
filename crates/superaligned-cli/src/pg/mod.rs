@@ -35,7 +35,10 @@ impl Layout {
     pub fn local(home: &str) -> Self {
         Self::at(
             home,
-            &format!("{}/data", bfm_engine::core::compat::state_dir(home)),
+            &format!(
+                "{}/data",
+                superaligned_engine::core::compat::state_dir(home)
+            ),
         )
     }
 
@@ -164,6 +167,10 @@ impl Layout {
         let Ok(u) = url::Url::parse(dsn) else {
             return false;
         };
+        if ![cluster::DB, cluster::LEGACY.db].contains(&u.path().trim_start_matches('/')) {
+            return false;
+        }
+        let user_known = |user: &str| [cluster::USER, cluster::LEGACY.user].contains(&user);
         if crate::platform::UNIX_SOCKETS {
             let Ok(uid) = self.owner_uid() else {
                 return false;
@@ -173,7 +180,6 @@ impl Layout {
                 || u.password().is_some()
                 || u.host_str().is_some()
                 || u.port().is_some()
-                || u.path().trim_start_matches('/') != cluster::DB
             {
                 return false;
             }
@@ -183,7 +189,7 @@ impl Layout {
             let mut host: Option<String> = None;
             for (k, v) in u.query_pairs() {
                 match k.as_ref() {
-                    "user" => user_ok = v == cluster::USER,
+                    "user" => user_ok = user_known(&v),
                     "port" => port_ok = v == cluster::PORT.to_string(),
                     "sslmode" => ssl_ok = v == "disable",
                     "host" => host = Some(v.into_owned()),
@@ -211,16 +217,15 @@ impl Layout {
             return false;
         };
         matches!(u.scheme(), "postgres" | "postgresql")
-            && u.username() == cluster::USER
+            && user_known(u.username())
             && u.password() == Some(pw.as_str())
             && u.host_str() == Some(cluster::LOOPBACK)
-            && u.path().trim_start_matches('/') == cluster::DB
     }
 }
 
 #[must_use]
 pub fn shared_root(home: &str) -> PathBuf {
-    Path::new(&bfm_engine::core::compat::state_dir(home)).join("postgres")
+    Path::new(&superaligned_engine::core::compat::state_dir(home)).join("postgres")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,6 +313,7 @@ pub struct Running {
     pub dsn: String,
     password: Option<String>,
     pub names: cluster::Names,
+    pub note: Option<String>,
     pub started: bool,
     dist: PathBuf,
     data: PathBuf,
@@ -354,7 +360,8 @@ pub async fn attached(l: &Layout) -> Result<Option<String>, String> {
     let Some(addr) = l.running_addr()? else {
         return Ok(None);
     };
-    Ok(Some(cluster::dsn(&addr, &cluster::NEW)))
+    let names = cluster::current(&dist, &addr).await?;
+    Ok(Some(cluster::dsn(&addr, &names)))
 }
 
 #[cfg(any(unix, test))]
@@ -434,11 +441,12 @@ pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
         let addr = l
             .running_addr()?
             .ok_or_else(|| format!("{}: no address in postmaster.pid", data.display()))?;
-        let names = cluster::ensure_db(&dist, &addr).await?;
+        let (names, note) = cluster::ensure_db(&dist, &addr).await?;
         return Ok(Running {
             dsn: cluster::dsn(&addr, &names),
             password: addr.password().map(str::to_owned),
             names,
+            note,
             started: false,
             dist,
             data,
@@ -446,7 +454,7 @@ pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
     }
     let addr = l.addr()?;
     cluster::start(&dist, &data, &l.log(), &addr).await?;
-    let names = match cluster::ensure_db(&dist, &addr).await {
+    let (names, note) = match cluster::ensure_db(&dist, &addr).await {
         Ok(n) => n,
         Err(e) => {
             let _ = cluster::stop(&dist, &data).await;
@@ -457,6 +465,7 @@ pub async fn ensure_running(l: &Layout) -> Result<Running, String> {
         dsn: cluster::dsn(&addr, &names),
         password: addr.password().map(str::to_owned),
         names,
+        note,
         started: true,
         dist,
         data,

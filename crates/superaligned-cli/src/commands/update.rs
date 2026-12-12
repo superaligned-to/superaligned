@@ -3,10 +3,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bfm_engine::core::compat::{Env, env_value};
-use bfm_engine::service::config::{load_config_file, read_config_path};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use superaligned_engine::core::compat::{Env, env_value};
+use superaligned_engine::service::config::{load_config_file, read_config_path};
 
 use crate::args::{has, last_of, parse_long};
 use crate::commands::{service, systemd};
@@ -108,9 +108,7 @@ pub fn parse_checksum(contents: &str, filename: &str) -> Option<String> {
 
 #[must_use]
 pub fn release_base_url(env: &Env) -> Option<String> {
-    env_value(env, "SUPERALIGNED_RELEASE_BASE_URL")
-        .or_else(|| env_value(env, "BFM_RELEASE_BASE_URL"))
-        .map(|s| s.trim_end_matches('/').to_owned())
+    env_value(env, "SUPERALIGNED_RELEASE_BASE_URL").map(|s| s.trim_end_matches('/').to_owned())
 }
 
 pub(crate) fn build_http_client(timeout: Duration) -> Result<reqwest::Client, String> {
@@ -273,7 +271,7 @@ trait ServiceRestartOps {
     fn install_cloud_worker(&self, sys: &Sys) -> impl std::future::Future<Output = CommandResult>;
     fn install_local_service(
         &self,
-        cfg: &bfm_engine::service::config::Config,
+        cfg: &superaligned_engine::service::config::Config,
         config_path: &str,
         sys: &Sys,
     ) -> impl std::future::Future<Output = CommandResult>;
@@ -310,7 +308,7 @@ impl ServiceRestartOps for RealServiceRestartOps {
 
     async fn install_local_service(
         &self,
-        cfg: &bfm_engine::service::config::Config,
+        cfg: &superaligned_engine::service::config::Config,
         config_path: &str,
         sys: &Sys,
     ) -> CommandResult {

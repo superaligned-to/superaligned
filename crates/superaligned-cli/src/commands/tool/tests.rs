@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use bfm_engine::core::compat::Env;
+use superaligned_engine::core::compat::Env;
 
 use super::*;
 use crate::args::strs;
@@ -260,8 +260,6 @@ fn help_and_graph_listing_come_from_the_tool_table() {
     assert!(text.contains("--limit <integer>"), "{text}");
     assert!(!text.contains("--token"), "{text}");
     assert!(!text.contains("harness.toml"), "{text}");
-    assert!(!text.contains("BFM_URL"), "{text}");
-    assert!(!text.contains("BFM_TOKEN"), "{text}");
 
     let (create_spec, create_tool) = spec_and_tool("graph create");
     let create_help = help(create_spec, create_tool).join("\n");

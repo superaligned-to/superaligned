@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use bfm_engine::service::config::{Config, load_config_file, read_config_path};
+use superaligned_engine::service::config::{
+    Config, expand_tilde_in, load_config_file, read_config_path,
+};
 
 use crate::args::{has, strip_config};
 use crate::commands::{
@@ -31,6 +33,10 @@ fn resolved(cwd: &str, target: &str) -> std::path::PathBuf {
     } else {
         Path::new(cwd).join(p)
     }
+}
+
+fn config_file(cwd: &str, home: &str, target: &str) -> std::path::PathBuf {
+    resolved(cwd, &expand_tilde_in(target, home))
 }
 
 pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
@@ -190,7 +196,10 @@ async fn run_bound(
     match command {
         "connect" | "install" => install::run_install(Some(cfg), rest, sys),
         "disconnect" | "uninstall" => uninstall::run_uninstall(rest, sys),
-        "serve" => serve::run_serve(cfg, rest, &sys.home).await,
+        "serve" => {
+            let path = config_file(&sys.cwd, &sys.home, config_path);
+            serve::run_serve(cfg, rest, &path, &sys.home).await
+        }
         "service" => service::run_service(cfg, rest, config_path, sys).await,
         "doctor" => doctor::run_doctor_cli(cfg, rest, sys).await,
         _ => {
@@ -210,6 +219,19 @@ mod tests {
     use super::*;
     use crate::args::strs;
 
+    #[test]
+    fn the_serve_config_path_expands_tilde_like_the_loader() {
+        assert_eq!(
+            config_file("/w", "/h", "~/.superaligned/config.toml"),
+            Path::new("/h/.superaligned/config.toml")
+        );
+        assert_eq!(config_file("/w", "/h", "c.toml"), Path::new("/w/c.toml"));
+        assert_eq!(
+            config_file("/w", "/h", "/etc/c.toml"),
+            Path::new("/etc/c.toml")
+        );
+    }
+
     fn temp_sys(tag: &str) -> Sys {
         let dir = std::env::temp_dir().join(format!(
             "sa-dispatch-{tag}-{}-{}",
@@ -221,7 +243,7 @@ mod tests {
         Sys {
             home: h.clone(),
             cwd: h,
-            env: bfm_engine::core::compat::Env::new(),
+            env: superaligned_engine::core::compat::Env::new(),
         }
     }
 
@@ -275,7 +297,7 @@ mod tests {
                 &target,
                 "init",
                 "--database-url",
-                "postgres://u@127.0.0.1:5432/bfm",
+                "postgres://u@127.0.0.1:5432/superaligned",
             ]),
             &sys,
         )
@@ -442,7 +464,7 @@ mod tests {
                 "--",
                 "Use",
                 "--config",
-                "/etc/bfm.toml",
+                "/etc/superaligned.toml",
             ]),
             &sys,
         )
@@ -462,7 +484,7 @@ mod tests {
         assert_eq!(calls[2].0, "entity_create");
         assert_eq!(calls[2].1["name"], "Ada Lovelace");
         assert_eq!(calls[3].0, "remember");
-        assert_eq!(calls[3].1["content"], "Use --config /etc/bfm.toml");
+        assert_eq!(calls[3].1["content"], "Use --config /etc/superaligned.toml");
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

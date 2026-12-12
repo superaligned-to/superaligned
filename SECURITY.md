@@ -33,7 +33,7 @@ To help us investigate quickly, include:
 
 - **Local OSS:** Loopback-bound by default (`127.0.0.1`), zero mandatory cloud telemetry, and BYOK inference credentials stored locally on your machine.
 - **Bearer Tokens:** Authenticated servers (`auth_mode = "tokens"`) hash tokens with SHA-256 at rest and enforce catalog roles and per-graph grants.
-- **Personal Cloud (`app.superaligned.to`):** The BFM graph engine runs strictly on private internal networking with no public IPs; every graph is isolated per user account behind verified OAuth/magic-link sessions or scoped credentials.
+- **Personal Cloud (`app.superaligned.to`):** The Superaligned graph engine runs strictly on private internal networking with no public IPs; every graph is isolated per user account behind verified OAuth/magic-link sessions or scoped credentials.
 
 ## Other Contacts
 

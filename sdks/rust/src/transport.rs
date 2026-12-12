@@ -96,7 +96,7 @@ impl Client {
             req = req.bearer_auth(token);
         }
         if let Some(origin) = &self.cfg.on_behalf_of {
-            req = req.header("BFM-On-Behalf-Of", origin);
+            req = req.header("Superaligned-On-Behalf-Of", origin);
         }
         req = match call.body {
             Some(bytes) => req.header(CONTENT_TYPE, "application/json").body(bytes),

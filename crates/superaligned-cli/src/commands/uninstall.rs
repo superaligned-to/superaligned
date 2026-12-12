@@ -171,12 +171,15 @@ mod tests {
     use crate::commands::install::run_install;
 
     fn temp_sys(tag: &str) -> Sys {
-        let dir = std::env::temp_dir().join(format!("bfm-uninst-{tag}-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-uninst-{tag}-{}",
+            uuid::Uuid::new_v4()
+        ));
         let _ = std::fs::create_dir_all(&dir);
         Sys {
             home: dir.to_string_lossy().into_owned(),
             cwd: dir.to_string_lossy().into_owned(),
-            env: bfm_engine::core::compat::Env::new(),
+            env: superaligned_engine::core::compat::Env::new(),
         }
     }
 

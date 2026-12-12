@@ -1,6 +1,7 @@
 use std::path::Path;
 
-use bfm_engine::service::config::Config;
+use superaligned_engine::core::compat::{home_config, legacy_home_config};
+use superaligned_engine::service::config::Config;
 
 use crate::commands::init;
 use crate::daemon::{Health, Ops, RealOps, await_answer, server_log_path, worker_log_path};
@@ -107,27 +108,21 @@ pub fn worker_plist_path(home: &str) -> String {
 
 #[must_use]
 pub fn find_worker_binary(exe: &str, env_path: &str) -> Option<String> {
-    let names: [&str; 2] = if cfg!(windows) {
-        ["superaligned-worker.exe", "bfm-worker.exe"]
+    let name = if cfg!(windows) {
+        "superaligned-worker.exe"
     } else {
-        ["superaligned-worker", "bfm-worker"]
+        "superaligned-worker"
     };
     if let Some(parent) = Path::new(exe).parent()
         && !parent.as_os_str().is_empty()
     {
-        for name in names {
-            let beside = parent.join(name);
-            if crate::platform::is_executable(&beside) {
-                return Some(beside.to_string_lossy().into_owned());
-            }
+        let beside = parent.join(name);
+        if crate::platform::is_executable(&beside) {
+            return Some(beside.to_string_lossy().into_owned());
         }
     }
-    for bin in ["superaligned-worker", "bfm-worker"] {
-        if let Some(found) = crate::platform::find_bin(bin, env_path) {
-            return Some(found.to_string_lossy().into_owned());
-        }
-    }
-    None
+    crate::platform::find_bin("superaligned-worker", env_path)
+        .map(|found| found.to_string_lossy().into_owned())
 }
 
 pub fn xml(s: &str) -> String {
@@ -302,6 +297,17 @@ fn plist_uses_legacy_binary(path: &str) -> bool {
         .is_some_and(|p| is_legacy_binary_path(&p))
 }
 
+pub(crate) fn unit_uses_legacy_home_config(unit: &str, home: &str) -> bool {
+    let legacy = legacy_home_config(home);
+    unit.contains(&legacy)
+        && !(Path::new(&legacy).exists() && Path::new(&home_config(home)).exists())
+}
+
+fn plist_uses_legacy_home_config(path: &str, home: &str) -> bool {
+    std::fs::read_to_string(path)
+        .is_ok_and(|raw| unit_uses_legacy_home_config(&unescape_xml(&raw), home))
+}
+
 fn print_program(stdout: &str) -> Option<String> {
     stdout.lines().find_map(|l| {
         l.trim_start()
@@ -323,6 +329,7 @@ fn loaded_agent_uses_legacy_binary<O: Ops>(c: &SvcCtx<'_, O>, domain: &str, labe
 
 pub fn needs_server_migration<O: Ops>(c: &SvcCtx<'_, O>) -> bool {
     locate_label(&c.uid, LEGACY_LABEL, c.run).is_some()
+        || plist_uses_legacy_home_config(&plist_path(&c.home), &c.home)
         || locate(&c.uid, c.run)
             .is_some_and(|(d, l)| l == LEGACY_LABEL || loaded_agent_uses_legacy_binary(c, &d, l))
 }
@@ -927,7 +934,7 @@ async fn install_cloud_worker<O: Ops>(server_url: &str, c: &SvcCtx<'_, O>) -> Co
         return res(
             1,
             Vec::new(),
-            vec!["could not find superaligned-worker or bfm-worker binary on PATH".to_owned()],
+            vec!["could not find superaligned-worker binary on PATH".to_owned()],
         );
     };
     if let Err(e) = init::ensure_cloud_worker_config_with(
@@ -1199,10 +1206,10 @@ pub fn migration_state(sys: &Sys) -> (bool, bool) {
 fn load_server_cfg(explicit_config: Option<&str>, sys: &Sys) -> Result<(String, Config), String> {
     let config_path = match explicit_config {
         Some(p) => p.to_owned(),
-        None => bfm_engine::service::config::read_config_path(&[], &sys.cwd, &sys.home)
+        None => superaligned_engine::service::config::read_config_path(&[], &sys.cwd, &sys.home)
             .map_err(|e| e.text().to_owned())?,
     };
-    let cfg = bfm_engine::service::config::load_config_file(&config_path, &sys.env, true)
+    let cfg = superaligned_engine::service::config::load_config_file(&config_path, &sys.env, true)
         .map_err(|e| e.text().to_owned())?;
     Ok((config_path, cfg))
 }
@@ -1235,7 +1242,7 @@ pub async fn restart_worker_or_migrate(
     let (server_legacy, worker_legacy) = migration_state(sys);
     if server_legacy || worker_legacy {
         let server_config_exists = explicit_config.is_some_and(|p| Path::new(p).exists())
-            || bfm_engine::service::config::read_config_path(&[], &sys.cwd, &sys.home)
+            || superaligned_engine::service::config::read_config_path(&[], &sys.cwd, &sys.home)
                 .ok()
                 .is_some_and(|p| Path::new(&p).exists());
         if !server_legacy && !server_config_exists && crate::cloud::load(&sys.home).is_some() {
@@ -1343,7 +1350,7 @@ mod tests {
     }
 
     fn temp() -> String {
-        let p = std::env::temp_dir().join(format!("bfm-svc-{}", uuid::Uuid::new_v4()));
+        let p = std::env::temp_dir().join(format!("superaligned-svc-{}", uuid::Uuid::new_v4()));
         let _ = std::fs::create_dir_all(p.join("Library/LaunchAgents"));
         p.to_string_lossy().into_owned()
     }
@@ -1367,12 +1374,15 @@ mod tests {
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .and_then(|l| l.local_addr())
             .map_or(0, |a| a.port());
-        let raw = bfm_engine::core::toml_json::parse(&format!(
+        let raw = superaligned_engine::core::toml_json::parse(&format!(
             "database_url = \"postgres://u@127.0.0.1:1/x\"\nlisten_port = {port}\n"
         ))
         .unwrap_or_else(|e| panic!("{e}"));
-        bfm_engine::service::config::parse_config(&raw, &bfm_engine::core::compat::Env::new())
-            .unwrap_or_else(|e| panic!("{}", e.text()))
+        superaligned_engine::service::config::parse_config(
+            &raw,
+            &superaligned_engine::core::compat::Env::new(),
+        )
+        .unwrap_or_else(|e| panic!("{}", e.text()))
     }
 
     fn argv(a: &[&str]) -> Vec<String> {
@@ -1875,6 +1885,41 @@ mod tests {
         assert!(!fake.has(&format!("gui/501/{LEGACY_WORKER_LABEL}")));
         assert!(!fake.has(&format!("gui/501/{WORKER_LABEL}")));
         assert!(un.out.iter().any(|l| l.contains(LEGACY_WORKER_LABEL)));
+
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn server_plist_pointing_at_legacy_home_config_needs_migration() {
+        let h = temp();
+        let state = superaligned_engine::core::compat::state_dir(&h);
+        std::fs::create_dir_all(&state).unwrap_or_else(|e| panic!("{e}"));
+        let legacy = legacy_home_config(&h);
+        let body = render_plist(&Unit {
+            exe: "/opt/bin/superaligned",
+            config: &legacy,
+            log: "/tmp/s.log",
+            path: "/usr/bin",
+            home: &h,
+        });
+        std::fs::write(plist_path(&h), body).unwrap_or_else(|e| panic!("{e}"));
+        let fake = Fake::new(true, &[format!("gui/501/{LABEL}")]);
+        let run = |a: &[String]| fake.call(a);
+        let ops = NoOps::default();
+        let c = ctx(&h, &run, &ops);
+
+        assert!(needs_server_migration(&c));
+        assert!(!needs_worker_migration(&c));
+        assert!(restart_server_only(&c).is_err());
+
+        std::fs::write(&legacy, "").unwrap_or_else(|e| panic!("{e}"));
+        assert!(needs_server_migration(&c));
+
+        std::fs::write(home_config(&h), "").unwrap_or_else(|e| panic!("{e}"));
+        assert!(!needs_server_migration(&c));
+
+        std::fs::remove_file(&legacy).unwrap_or_else(|e| panic!("{e}"));
+        assert!(needs_server_migration(&c));
 
         let _ = std::fs::remove_dir_all(&h);
     }

@@ -71,8 +71,6 @@ export interface SuperalignedClient extends VerbsApi {
   readonly graph: (name: string) => SuperalignedClient
 }
 
-export type BfmClient = SuperalignedClient
-
 const buildEffectClient = (settings: Settings): SuperalignedClient => {
   const graphApi = graphs(settings)
   return {
@@ -87,8 +85,6 @@ export const makeSuperalignedClient = (
   opts: SuperalignedOptions,
 ): Effect.Effect<SuperalignedClient, ConfigError> =>
   settingsOf(opts).pipe(Effect.map(buildEffectClient))
-
-export const makeBfmClient = makeSuperalignedClient
 
 export interface SuperalignedPromiseGraphs {
   list(opts?: RequestOptions): Promise<GraphList>

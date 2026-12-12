@@ -1,8 +1,8 @@
 use std::fmt;
 use std::path::Path;
 
-use bfm_engine::core::compat::{Env, env_value};
 use serde_json::Value;
+use superaligned_engine::core::compat::{Env, env_value};
 
 pub const HARNESS_IDS: [&str; 26] = [
     "claude-code",
@@ -522,7 +522,7 @@ pub fn plan_for_env(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, Instal
         let doc = nest(key, obj(vec![(MCP_NAME, entry)]));
         if is_toml_harness(&opts.harness) {
             (
-                bfm_engine::core::toml_json::to_string(&doc),
+                superaligned_engine::core::toml_json::to_string(&doc),
                 Merge::Toml(key),
             )
         } else {
@@ -544,7 +544,7 @@ pub fn plan_for_env(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, Instal
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bfm_engine::core::compat::env_of;
+    use superaligned_engine::core::compat::env_of;
 
     fn plan_of(h: &str) -> InstallPlan {
         plan_of_with_token(h, None)
@@ -625,8 +625,8 @@ mod tests {
         let ct = &codex.targets[0];
         assert_eq!(ct.path, "/home/test/.codex/config.toml");
         assert_eq!(ct.merge, Merge::Toml(&["mcp_servers"]));
-        let cdoc =
-            bfm_engine::core::toml_json::parse(&ct.contents).unwrap_or_else(|e| panic!("{e}"));
+        let cdoc = superaligned_engine::core::toml_json::parse(&ct.contents)
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             cdoc,
             serde_json::json!({
@@ -644,8 +644,8 @@ mod tests {
         let pt = &plasma.targets[0];
         assert_eq!(pt.path, "/home/test/.plasma/config.toml");
         assert_eq!(pt.merge, Merge::Toml(&["mcp"]));
-        let pdoc =
-            bfm_engine::core::toml_json::parse(&pt.contents).unwrap_or_else(|e| panic!("{e}"));
+        let pdoc = superaligned_engine::core::toml_json::parse(&pt.contents)
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             pdoc,
             serde_json::json!({

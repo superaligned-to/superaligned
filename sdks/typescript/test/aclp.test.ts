@@ -95,7 +95,7 @@ describe('aclp helpers', () => {
       json(recallPayload([{ id: 'mem-2', content: 'Deploy via Coolify.' }])),
     ])
     const client = await runPromise(
-      makeSuperalignedClient({ baseUrl: 'http://bfm.test', fetch: mock.fetch }),
+      makeSuperalignedClient({ baseUrl: 'http://superaligned.test', fetch: mock.fetch }),
     )
 
     const reply = await recallContext(client, {
@@ -106,7 +106,7 @@ describe('aclp helpers', () => {
     expect(reply).toEqual({
       context: [{ id: 'mem-1', content: 'Use PostgreSQL for the project datastore.' }],
     })
-    expect(mock.calls[0]?.url.href).toBe('http://bfm.test/v1/recalls')
+    expect(mock.calls[0]?.url.href).toBe('http://superaligned.test/v1/recalls')
     expect(mock.calls[0]?.body).toEqual({
       prompt: 'Which datastore do we use?',
       sessionKey: 's1',
@@ -126,7 +126,7 @@ describe('aclp helpers', () => {
       ),
     )
     expect(graphReply).toEqual({ context: [{ id: 'mem-2', content: 'Deploy via Coolify.' }] })
-    expect(mock.calls[1]?.url.href).toBe('http://bfm.test/v1/graphs/ops/recalls')
+    expect(mock.calls[1]?.url.href).toBe('http://superaligned.test/v1/graphs/ops/recalls')
     expect(mock.calls[1]?.body).toEqual({
       prompt: 'ok',
       sessionKey: 's1',
@@ -138,7 +138,7 @@ describe('aclp helpers', () => {
   it('skips filler prompts without calling the server', async () => {
     const mock = sequence([])
     const client = await runPromise(
-      makeSuperalignedClient({ baseUrl: 'http://bfm.test', fetch: mock.fetch }),
+      makeSuperalignedClient({ baseUrl: 'http://superaligned.test', fetch: mock.fetch }),
     )
 
     const reply = await recallContext(client, {
@@ -158,7 +158,7 @@ describe('aclp helpers', () => {
       }),
     ])
     const client = await runPromise(
-      makeSuperalignedClient({ baseUrl: 'http://bfm.test', fetch: mock.fetch }),
+      makeSuperalignedClient({ baseUrl: 'http://superaligned.test', fetch: mock.fetch }),
     )
 
     const res = await applyFact(client, {
@@ -171,7 +171,7 @@ describe('aclp helpers', () => {
       idempotencyKey: 'k1',
     })
     expect(res.revision).toBe(4)
-    expect(mock.calls[0]?.url.href).toBe('http://bfm.test/v1/graphs/ops/apply')
+    expect(mock.calls[0]?.url.href).toBe('http://superaligned.test/v1/graphs/ops/apply')
     expect(mock.calls[0]?.body).toEqual({
       idempotency_key: 'k1',
       session_key: 's1',
@@ -194,7 +194,7 @@ describe('aclp helpers', () => {
       json(recallPayload([{ id: 'mem-1', content: 'Deploy behind copper gateway.' }])),
     ])
     const client = await runPromise(
-      makeSuperalignedClient({ baseUrl: 'http://bfm.test', fetch: mock.fetch }),
+      makeSuperalignedClient({ baseUrl: 'http://superaligned.test', fetch: mock.fetch }),
     )
 
     const captured: CapturedTurn[] = []
@@ -297,7 +297,7 @@ describe('aclp helpers', () => {
       json({ error: { code: 'unavailable', message: 'down' } }, { status: 503 }),
     ])
     const client = await runPromise(
-      makeSuperalignedClient({ baseUrl: 'http://bfm.test', fetch: mock.fetch }),
+      makeSuperalignedClient({ baseUrl: 'http://superaligned.test', fetch: mock.fetch }),
     )
     const seenErrors: unknown[] = []
     const callbacks = createAclpMemoryHandler(client, {

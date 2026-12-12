@@ -33,16 +33,16 @@ async fn free_port() -> u16 {
 }
 
 async fn start() -> Server {
-    let bin = std::env::var("BFM_LIVE_BIN")
-        .unwrap_or_else(|_| panic!("set BFM_LIVE_BIN to a superaligned binary"));
-    let db = std::env::var("BFM_LIVE_DATABASE_URL")
-        .unwrap_or_else(|_| panic!("set BFM_LIVE_DATABASE_URL to a PostgreSQL database"));
+    let bin = std::env::var("SUPERALIGNED_LIVE_BIN")
+        .unwrap_or_else(|_| panic!("set SUPERALIGNED_LIVE_BIN to a superaligned binary"));
+    let db = std::env::var("SUPERALIGNED_LIVE_DATABASE_URL")
+        .unwrap_or_else(|_| panic!("set SUPERALIGNED_LIVE_DATABASE_URL to a PostgreSQL database"));
     let sep = if db.contains('?') { '&' } else { '?' };
     let port = free_port().await;
-    let dir = std::env::temp_dir().join(format!("bfm-live-{}-{port}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("superaligned-live-{}-{port}", std::process::id()));
     let home = dir.join("home");
     std::fs::create_dir_all(&home).expect("create the home dir");
-    let cfg = dir.join("bfm.toml");
+    let cfg = dir.join("superaligned.toml");
     std::fs::write(
         &cfg,
         format!(
@@ -92,7 +92,7 @@ async fn start() -> Server {
 }
 
 #[tokio::test]
-#[ignore = "needs BFM_LIVE_BIN and BFM_LIVE_DATABASE_URL"]
+#[ignore = "needs SUPERALIGNED_LIVE_BIN and SUPERALIGNED_LIVE_DATABASE_URL"]
 async fn write_then_recall_against_a_real_server() {
     let server = start().await;
     let client = Client::builder(&server.url).build().unwrap();
@@ -196,7 +196,7 @@ async fn write_then_recall_against_a_real_server() {
 }
 
 #[tokio::test]
-#[ignore = "needs BFM_LIVE_BIN and BFM_LIVE_DATABASE_URL"]
+#[ignore = "needs SUPERALIGNED_LIVE_BIN and SUPERALIGNED_LIVE_DATABASE_URL"]
 async fn graph_api_routes_work_against_a_real_server() {
     let server = start().await;
     let client = Client::builder(&server.url).build().unwrap();

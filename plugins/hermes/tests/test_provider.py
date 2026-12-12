@@ -355,10 +355,10 @@ def test_config_resolution_and_validation() -> None:
     env_cfg = resolve_config(
         None,
         env={
-            "BFM_URL": "http://127.0.0.1:9787/",
-            "BFM_ACLP_URL": "http://127.0.0.1:9788/aclp/",
-            "BFM_GRAPH": "ops",
-            "BFM_TOKEN": "tok-env",
+            "SUPERALIGNED_URL": "http://127.0.0.1:9787/",
+            "SUPERALIGNED_ACLP_URL": "http://127.0.0.1:9788/aclp/",
+            "SUPERALIGNED_GRAPH": "ops",
+            "SUPERALIGNED_TOKEN": "tok-env",
             "SUPERALIGNED_RECALL_LIMIT": "10",
             "SUPERALIGNED_TIMEOUT_S": "3.5",
         },
@@ -393,27 +393,16 @@ def test_config_resolution_and_validation() -> None:
         env={
             "SUPERALIGNED_ACLP_TOKEN": "tok-aclp-primary",
             "SUPERALIGNED_WORKER_TOKEN": "tok-worker-secondary",
-            "BFM_ACLP_TOKEN": "tok-bfm-aclp",
-            "BFM_WORKER_AUTH_TOKEN": "tok-bfm-worker",
         },
     )
     assert aclp_precedence.aclp_token == "tok-aclp-primary"
 
-    bfm_aclp_precedence = resolve_config(
+    worker_fallback = resolve_config(
         None,
-        env={
-            "BFM_ACLP_TOKEN": "tok-bfm-aclp",
-            "BFM_WORKER_AUTH_TOKEN": "tok-bfm-worker",
-        },
+        env={"SUPERALIGNED_WORKER_TOKEN": "tok-worker"},
     )
-    assert bfm_aclp_precedence.aclp_token == "tok-bfm-aclp"
-
-    bfm_worker_fallback = resolve_config(
-        None,
-        env={"BFM_WORKER_AUTH_TOKEN": "tok-bfm-worker"},
-    )
-    assert bfm_worker_fallback.aclp_token == "tok-bfm-worker"
-    assert bfm_worker_fallback.configured_explicitly is True
+    assert worker_fallback.aclp_token == "tok-worker"
+    assert worker_fallback.configured_explicitly is True
 
     disabled_cfg = resolve_config(None, env={"SUPERALIGNED_DISABLED": "1"})
     assert disabled_cfg.enabled is False
@@ -449,21 +438,21 @@ def test_is_available_is_local_only_with_zero_network_calls(
     )
     assert disabled.is_available() is False
 
-    bfm_dir = tmp_path / ".superaligned"
-    bfm_dir.mkdir()
-    bfm_toml = bfm_dir / "bfm.toml"
-    bfm_toml.write_text("listen_port = 8787\n", encoding="utf-8")
+    sa_dir = tmp_path / ".superaligned"
+    sa_dir.mkdir()
+    config_toml = sa_dir / "config.toml"
+    config_toml.write_text("listen_port = 8787\n", encoding="utf-8")
     assert provider.is_available() is True
-    bfm_toml.unlink()
+    config_toml.unlink()
     assert provider.is_available() is False
 
-    worker_toml = bfm_dir / "worker.toml"
+    worker_toml = sa_dir / "worker.toml"
     worker_toml.write_text('graph = "default"\n', encoding="utf-8")
     assert provider.is_available() is True
     worker_toml.unlink()
     assert provider.is_available() is False
 
-    cloud_json = bfm_dir / "cloud.json"
+    cloud_json = sa_dir / "cloud.json"
     cloud_json.write_text('{"url": "https://api.superaligned.test"}\n', encoding="utf-8")
     assert provider.is_available() is True
 

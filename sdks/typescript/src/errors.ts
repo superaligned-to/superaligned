@@ -69,8 +69,6 @@ export type SuperalignedError =
   | CancelledError
   | DecodeError
 
-export type BfmError = SuperalignedError
-
 const byCode = (code: string, failure: Failure): ServerError | undefined => {
   switch (code) {
     case 'invalid_request':

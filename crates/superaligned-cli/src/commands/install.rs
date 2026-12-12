@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use aclp_hooks::{HarnessId, OpenclawPluginConfig};
-use bfm_engine::core::compat::env_value;
-use bfm_engine::service::config::Config;
+use superaligned_engine::core::compat::env_value;
+use superaligned_engine::service::config::Config;
 
 use crate::args::{has, last_of, parse_long};
 use crate::commands::hook::hook_env_from_sys;
@@ -495,7 +495,7 @@ mod tests {
         Sys {
             home: h.clone(),
             cwd: h,
-            env: bfm_engine::core::compat::Env::default(),
+            env: superaligned_engine::core::compat::Env::default(),
         }
     }
 
@@ -533,7 +533,7 @@ mod tests {
         let env = hook_env_from_sys(&sys);
         let srv = find_server(&env, "superaligned")
             .unwrap_or_else(|e| panic!("{e}"))
-            .unwrap_or_else(|| panic!("expected bfm server in servers.json"));
+            .unwrap_or_else(|| panic!("expected superaligned server in servers.json"));
         assert_eq!(srv.endpoint, "http://127.0.0.1:8788/aclp");
         assert_eq!(srv.harnesses, HarnessScope::Only(vec![HarnessId::Cursor]));
         assert!(
@@ -621,7 +621,7 @@ mod tests {
         let env = hook_env_from_sys(&sys);
         let srv = find_server(&env, "superaligned")
             .unwrap_or_else(|e| panic!("{e}"))
-            .unwrap_or_else(|| panic!("missing bfm server"));
+            .unwrap_or_else(|| panic!("missing superaligned server"));
         assert_eq!(srv.endpoint, "http://127.0.0.1:9199/aclp");
         assert_eq!(srv.harnesses, HarnessScope::Only(vec![HarnessId::Hermes]));
         assert!(Path::new(&format!("{}/.hermes/plugins/aclp/__init__.py", sys.home)).exists());
@@ -743,7 +743,7 @@ mod tests {
         let env = hook_env_from_sys(&sys);
         let srv = find_server(&env, "superaligned")
             .unwrap_or_else(|e| panic!("{e}"))
-            .unwrap_or_else(|| panic!("expected bfm server"));
+            .unwrap_or_else(|| panic!("expected superaligned server"));
         let HarnessScope::Only(registered) = srv.harnesses else {
             panic!("expected HarnessScope::Only");
         };
@@ -979,7 +979,7 @@ mod tests {
         let env = hook_env_from_sys(&sys);
         let srv = find_server(&env, "superaligned")
             .unwrap_or_else(|e| panic!("{e}"))
-            .unwrap_or_else(|| panic!("expected bfm server"));
+            .unwrap_or_else(|| panic!("expected superaligned server"));
         assert_eq!(
             srv.harnesses,
             HarnessScope::Only(vec![HarnessId::Antigravity])

@@ -4,4 +4,4 @@ Synthetic test corpora consumed by the Rust test suites. Commit only synthetic d
 
 | Corpus | Consumed by |
 | --- | --- |
-| `config/config-cases.json` | `bfm-tests/tests/config/round_trip.rs` |
+| `config/config-cases.json` | `superaligned-tests/tests/config/round_trip.rs` |

@@ -25,7 +25,7 @@ def test_health_sends_no_credentials(kind):
 def test_bearer_is_sent_and_hidden_from_repr(kind):
     _, seen = run(kind, json_reply({"ok": True}), lambda c: c.health(), bearer="s3cret")
     assert seen.last.headers["authorization"] == "Bearer s3cret"
-    client = superaligned.Client("http://bfm.test", bearer="s3cret")
+    client = superaligned.Client("http://superaligned.test", bearer="s3cret")
     assert "s3cret" not in repr(client)
     client.close()
 
@@ -202,11 +202,11 @@ def test_an_httpx_timeout_becomes_a_client_timeout(kind):
 @pytest.mark.parametrize(
     "bad",
     [
-        {"base_url": "ftp://bfm.test"},
-        {"base_url": "bfm.test"},
-        {"base_url": "http://bfm.test", "timeout": 0},
-        {"base_url": "http://bfm.test", "bearer": ""},
-        {"base_url": "http://bfm.test", "graph": "  "},
+        {"base_url": "ftp://superaligned.test"},
+        {"base_url": "superaligned.test"},
+        {"base_url": "http://superaligned.test", "timeout": 0},
+        {"base_url": "http://superaligned.test", "bearer": ""},
+        {"base_url": "http://superaligned.test", "graph": "  "},
     ],
 )
 def test_invalid_configuration_is_rejected_at_construction(bad):

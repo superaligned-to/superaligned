@@ -1,14 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bfm_engine::core::access::GraphName;
-use bfm_engine::core::compat::Env;
-use bfm_engine::core::rank::DEFAULT_MIN_RELEVANCE;
-use bfm_engine::service::config::{
+use serde_json::{Value, json};
+use superaligned_engine::core::access::GraphName;
+use superaligned_engine::core::compat::Env;
+use superaligned_engine::core::rank::DEFAULT_MIN_RELEVANCE;
+use superaligned_engine::service::config::{
     DEFAULT_CORROBORATION_THRESHOLD, DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL, EmbeddingMode,
     EmbeddingsConfig, LearningConfig, load_config_file, read_config_path,
 };
-use serde_json::{Value, json};
 use toml_edit::{DocumentMut, Item, Table};
 
 use crate::args::{has, parse_long, parse_mixed};
@@ -613,10 +613,7 @@ pub(crate) fn resolve_worker_config_path(worker_config: Option<&str>, sys: &Sys)
     if let Some(p) = worker_config.map(str::trim).filter(|s| !s.is_empty()) {
         return expand_path(p, &sys.cwd, &sys.home);
     }
-    if let Some((_, p)) = env_first(
-        &sys.env,
-        &["SUPERALIGNED_WORKER_CONFIG", "BFM_WORKER_CONFIG"],
-    ) {
+    if let Some((_, p)) = env_first(&sys.env, &["SUPERALIGNED_WORKER_CONFIG"]) {
         return expand_path(&p, &sys.cwd, &sys.home);
     }
     worker_config_path(&sys.home)
@@ -650,7 +647,7 @@ pub fn load_effective_worker_config(
     let doc = if exists {
         let raw = std::fs::read_to_string(path)
             .map_err(|e| format!("could not read {}: {e}", path.display()))?;
-        let parsed = bfm_engine::core::toml_json::parse(&raw)
+        let parsed = superaligned_engine::core::toml_json::parse(&raw)
             .map_err(|e| format!("invalid TOML in {}: {e}", path.display()))?;
         reject_server_config_value(path, &parsed)?;
         parsed
@@ -680,28 +677,28 @@ pub fn load_effective_worker_config(
         .unwrap_or(DEFAULT_ACLP_PORT);
     let aclp_token = read_worker_token(env).or_else(|| str_field(&doc, "aclp_token"));
 
-    let provider_raw = match env_first(env, &["SUPERALIGNED_PROVIDER", "BFM_PROVIDER"]) {
+    let provider_raw = match env_first(env, &["SUPERALIGNED_PROVIDER"]) {
         Some((k, v)) => {
             note_env(k);
             Some(v)
         }
         None => str_field(&doc, "provider"),
     };
-    let llm_base_url = match env_first(env, &["SUPERALIGNED_LLM_BASE_URL", "BFM_LLM_BASE_URL"]) {
+    let llm_base_url = match env_first(env, &["SUPERALIGNED_LLM_BASE_URL"]) {
         Some((k, v)) => {
             note_env(k);
             Some(v)
         }
         None => str_field(&doc, "llm_base_url"),
     };
-    let llm_model = match env_first(env, &["SUPERALIGNED_LLM_MODEL", "BFM_LLM_MODEL"]) {
+    let llm_model = match env_first(env, &["SUPERALIGNED_LLM_MODEL"]) {
         Some((k, v)) => {
             note_env(k);
             Some(v)
         }
         None => str_field(&doc, "llm_model"),
     };
-    let llm_api_key_set = match env_first(env, &["SUPERALIGNED_LLM_API_KEY", "BFM_LLM_API_KEY"]) {
+    let llm_api_key_set = match env_first(env, &["SUPERALIGNED_LLM_API_KEY"]) {
         Some((k, _)) => {
             note_env(k);
             true
@@ -729,7 +726,7 @@ pub fn load_effective_worker_config(
         }
     };
 
-    let default_graph = match env_first(env, &["SUPERALIGNED_GRAPH", "BFM_DEFAULT_GRAPH"]) {
+    let default_graph = match env_first(env, &["SUPERALIGNED_GRAPH"]) {
         Some((k, v)) => {
             note_env(k);
             v
@@ -1015,7 +1012,11 @@ fn resolve_server_config_path(server_config: Option<&str>, sys: &Sys) -> PathBuf
     }
     read_config_path(&[], &sys.cwd, &sys.home)
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(bfm_engine::service::config::home_config_path(&sys.home)))
+        .unwrap_or_else(|_| {
+            PathBuf::from(superaligned_engine::service::config::home_config_path(
+                &sys.home,
+            ))
+        })
 }
 
 fn load_server_doc_for_edit(path: &Path) -> Result<DocumentMut, String> {
@@ -1460,10 +1461,7 @@ async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -
         ("dm-in-groups", on_off(cfg.allow_dm_in_groups).to_owned()),
         (
             "default-graph",
-            tag_env(
-                cfg.default_graph.clone(),
-                &["SUPERALIGNED_GRAPH", "BFM_DEFAULT_GRAPH"],
-            ),
+            tag_env(cfg.default_graph.clone(), &["SUPERALIGNED_GRAPH"]),
         ),
     ];
     for (label, value) in rows {

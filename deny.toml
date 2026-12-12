@@ -7,7 +7,7 @@ targets = [
 
 [advisories]
 ignore = [
-  { id = "RUSTSEC-2026-0543", reason = "chrono is marked unmaintained with no fixed version; used across bfm-engine for date and timestamp parsing and formatting. Review by 2027-02-01." },
+  { id = "RUSTSEC-2026-0543", reason = "chrono is marked unmaintained with no fixed version; used across superaligned-engine for date and timestamp parsing and formatting. Review by 2027-02-01." },
   { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml is pulled in by serde_yaml_ng with no drop-in safe replacement yet; used for ontology YAML parsing. Review by 2027-02-01." },
 ]
 

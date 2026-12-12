@@ -829,7 +829,7 @@ async fn live_antigravity_install_preserves_siblings_and_delivers_session_turns(
     if let Err(err) = add_server(
         &temp.env,
         ServerEntry {
-            name: "bfm".to_owned(),
+            name: "superaligned".to_owned(),
             endpoint: srv.endpoint.clone(),
             harnesses: HarnessScope::Only(vec![HarnessId::Antigravity]),
             events: vec![
@@ -902,7 +902,7 @@ async fn live_antigravity_install_preserves_siblings_and_delivers_session_turns(
         deny_json,
         json!({
             "decision": "deny",
-            "reason": "ACLP blocked this tool: bfm: blocked rm"
+            "reason": "ACLP blocked this tool: superaligned: blocked rm"
         })
     );
 
@@ -1019,7 +1019,7 @@ async fn live_mid_turn_requests_collect_context_for_session_start_pre_and_post_t
     add_server(
         &temp.env,
         ServerEntry {
-            name: "bfm".to_owned(),
+            name: "superaligned".to_owned(),
             endpoint: srv.endpoint.clone(),
             harnesses: HarnessScope::All,
             events: vec![

@@ -226,7 +226,7 @@ async fn apply_batch_encodes_all_operations_and_decodes_results() {
         BatchOp::set_edge(BatchSetEdge::new("e1", "knows", "a", "b")),
         BatchOp::write(
             BatchWrite::new("Postgres 18", "decision")
-                .entity_ref("project:bfm")
+                .entity_ref("project:superaligned")
                 .source(Source::new().id("src-1").quote("Postgres 18"))
                 .link(Link::new(LinkKind::Supports, "mem-0"))
                 .condition(BatchWriteCondition::SupersedeByKey {

@@ -11,7 +11,7 @@ on:
       - scripts/release-prepare.mjs
       - crates/**
       - sdks/rust/**
-      - workers/bfm-worker/**
+      - workers/superaligned-worker/**
       - Cargo.toml
       - Cargo.lock
       - .github/workflows/image.yml

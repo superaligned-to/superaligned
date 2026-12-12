@@ -3,9 +3,9 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bfm_engine::core::compat::{env_value, state_dir};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use superaligned_engine::core::compat::{env_value, state_dir};
 use tokio::process::Command;
 
 use crate::args::has;
@@ -250,7 +250,7 @@ pub type CheckpointMap = BTreeMap<String, CheckpointEntry>;
 
 #[must_use]
 pub fn sha256_hex(text: &str) -> String {
-    bfm_engine::core::content_hash::sha256_hex(text)
+    superaligned_engine::core::content_hash::sha256_hex(text)
 }
 
 #[must_use]

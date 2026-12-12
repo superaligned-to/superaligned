@@ -111,21 +111,15 @@ export const resolveConfig = (
   raw?: SuperalignedPluginConfig,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): ResolvedSuperalignedConfig => {
-  const url = parseHttpUrl(
-    nonEmpty(raw?.url) ?? nonEmpty(env.SUPERALIGNED_URL) ?? nonEmpty(env.BFM_URL) ?? DEFAULT_URL,
-    "url",
-  );
+  const url = parseHttpUrl(nonEmpty(raw?.url) ?? nonEmpty(env.SUPERALIGNED_URL) ?? DEFAULT_URL, "url");
   const aclpUrl = parseHttpUrl(
-    nonEmpty(raw?.aclpUrl) ?? nonEmpty(env.SUPERALIGNED_ACLP_URL) ?? nonEmpty(env.BFM_ACLP_URL) ?? DEFAULT_ACLP_URL,
+    nonEmpty(raw?.aclpUrl) ?? nonEmpty(env.SUPERALIGNED_ACLP_URL) ?? DEFAULT_ACLP_URL,
     "aclpUrl",
   );
-  const graph = nonEmpty(raw?.graph) ?? nonEmpty(env.SUPERALIGNED_GRAPH) ?? nonEmpty(env.BFM_GRAPH) ?? DEFAULT_GRAPH;
-  const token = nonEmpty(raw?.token) ?? nonEmpty(env.SUPERALIGNED_TOKEN) ?? nonEmpty(env.BFM_TOKEN);
+  const graph = nonEmpty(raw?.graph) ?? nonEmpty(env.SUPERALIGNED_GRAPH) ?? DEFAULT_GRAPH;
+  const token = nonEmpty(raw?.token) ?? nonEmpty(env.SUPERALIGNED_TOKEN);
   const aclpToken =
-    nonEmpty(raw?.aclpToken) ??
-    nonEmpty(env.SUPERALIGNED_ACLP_TOKEN) ??
-    nonEmpty(env.SUPERALIGNED_WORKER_TOKEN) ??
-    nonEmpty(env.BFM_ACLP_TOKEN);
+    nonEmpty(raw?.aclpToken) ?? nonEmpty(env.SUPERALIGNED_ACLP_TOKEN) ?? nonEmpty(env.SUPERALIGNED_WORKER_TOKEN);
   const allowDmInGroups = parseBool(
     raw?.allowDmInGroups,
     env.SUPERALIGNED_ALLOW_DM_IN_GROUPS,

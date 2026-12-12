@@ -7,14 +7,14 @@ Run `scripts/check` from `sdks/rust` before you commit. It runs formatting, Clip
 The live lane starts a real server on a schema of its own in a PostgreSQL database. Build the server binary once from the repository root with `cargo build -p superaligned-cli --bin superaligned`, then point the lane at it and at a database:
 
 ```sh
-BFM_LIVE_BIN="$PWD/../../target/debug/superaligned" BFM_LIVE_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/bfm_test cargo test --test live -- --ignored
+SUPERALIGNED_LIVE_BIN="$PWD/../../target/debug/superaligned" SUPERALIGNED_LIVE_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/superaligned_test cargo test --test live -- --ignored
 ```
 
 `scripts/check` runs it when both variables are set, and says so when the database is missing.
 
 ## Contract
 
-`contracts/openapi.json` is a copy of the server's `docs/openapi.json`. `contracts/bfm.json` records the server commit and the file hash. Do not edit either by hand: run `node scripts/sync-sdk-contracts.mjs` from the repository root, then run the tests. The contract tests fail until every route in the document has a method or is listed as a gap.
+`contracts/openapi.json` is a copy of the server's `docs/openapi.json`. `contracts/superaligned.json` records the server commit and the file hash. Do not edit either by hand: run `node scripts/sync-sdk-contracts.mjs` from the repository root, then run the tests. The contract tests fail until every route in the document has a method or is listed as a gap.
 
 ## Commits
 

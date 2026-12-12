@@ -1,8 +1,8 @@
 use std::fs;
 use std::path::Path;
 
-use bfm_engine::core::access::GraphName;
-use bfm_engine::core::compat::{env_value, state_dir};
+use superaligned_engine::core::access::GraphName;
+use superaligned_engine::core::compat::{env_value, state_dir};
 
 use crate::private_file::write_private;
 use crate::sys::Sys;
@@ -67,7 +67,7 @@ pub fn clear_saved_graph_if_matches(home: &str, name: &str) -> Result<bool, Stri
 
 #[cfg(test)]
 mod tests {
-    use bfm_engine::core::compat::Env;
+    use superaligned_engine::core::compat::Env;
 
     use super::*;
 

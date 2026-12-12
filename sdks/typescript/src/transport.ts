@@ -1,10 +1,10 @@
 import { Effect, Schema } from 'effect'
 import { isValidToken, MAX_REQUEST_BYTES, type RequestOptions, type Settings } from './config.ts'
 import {
-  type BfmError,
   CancelledError,
   DecodeError,
   InvalidRequest,
+  type SuperalignedError,
   serverError,
   TimeoutError,
   TooLarge,
@@ -51,7 +51,7 @@ const failureOf = (
   sent: boolean,
   timeout: AbortSignal,
   caller: AbortSignal | undefined,
-): BfmError => {
+): SuperalignedError => {
   if (timeout.aborted) {
     return new TimeoutError({ message: 'the request timed out', sent })
   }
@@ -77,7 +77,7 @@ const parseJson = (text: string): unknown => {
   }
 }
 
-const errorOf = (reply: Reply): BfmError => {
+const errorOf = (reply: Reply): SuperalignedError => {
   const body = parseJson(reply.text)
   const envelope = Schema.decodeUnknownResult(
     Schema.Struct({
@@ -100,7 +100,7 @@ const sendRaw = (
   settings: Settings,
   spec: CallSpec,
   opts: RequestOptions | undefined,
-): Effect.Effect<Reply, BfmError> =>
+): Effect.Effect<Reply, SuperalignedError> =>
   Effect.suspend(() => {
     const onBehalfOf = opts?.onBehalfOf ?? settings.onBehalfOf
     if (opts?.onBehalfOf !== undefined && !isValidToken(opts.onBehalfOf)) {
@@ -132,7 +132,7 @@ const sendRaw = (
       headers.authorization = `Bearer ${settings.bearer}`
     }
     if (onBehalfOf !== undefined) {
-      headers['bfm-on-behalf-of'] = onBehalfOf
+      headers['superaligned-on-behalf-of'] = onBehalfOf
     }
     const timeout = AbortSignal.timeout(opts?.timeoutMs ?? settings.timeoutMs)
     let sent = false
@@ -166,7 +166,7 @@ export const call = <S extends Schema.Constraint & { readonly DecodingServices: 
   settings: Settings,
   spec: Call<S>,
   opts: RequestOptions | undefined,
-): Effect.Effect<S['Type'], BfmError> =>
+): Effect.Effect<S['Type'], SuperalignedError> =>
   sendRaw(settings, spec, opts).pipe(
     Effect.flatMap((reply) =>
       Schema.decodeUnknownEffect(spec.response)(parseJson(reply.text)).pipe(

@@ -109,41 +109,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "bfm-engine"
-version = "0.5.9"
-dependencies = [
- "chrono",
- "http-body-util",
- "hyper",
- "hyper-util",
- "reqwest",
- "rustls",
- "rustls-native-certs",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha2",
- "tokio",
- "tokio-postgres",
- "tokio-postgres-rustls",
- "toml_edit",
- "url",
- "uuid",
- "webpki-roots",
-]
-
-[[package]]
-name = "bfm-tests"
-version = "0.5.9"
-dependencies = [
- "bfm-engine",
- "serde_json",
- "superaligned-cli",
- "tokio",
- "tokio-postgres",
-]
-
-[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1729,7 +1694,6 @@ name = "superaligned-cli"
 version = "0.5.9"
 dependencies = [
  "aclp-hooks",
- "bfm-engine",
  "chrono",
  "reqwest",
  "rprompts",
@@ -1741,11 +1705,47 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha2",
+ "superaligned-engine",
  "tokio",
  "toml_edit",
  "url",
  "uuid",
  "webpki-roots",
+]
+
+[[package]]
+name = "superaligned-engine"
+version = "0.5.9"
+dependencies = [
+ "chrono",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "reqwest",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2",
+ "tokio",
+ "tokio-postgres",
+ "tokio-postgres-rustls",
+ "toml_edit",
+ "url",
+ "uuid",
+ "webpki-roots",
+]
+
+[[package]]
+name = "superaligned-tests"
+version = "0.5.9"
+dependencies = [
+ "serde_json",
+ "superaligned-cli",
+ "superaligned-engine",
+ "tokio",
+ "tokio-postgres",
 ]
 
 [[package]]

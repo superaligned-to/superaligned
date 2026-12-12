@@ -1,6 +1,6 @@
 import { Effect } from 'effect'
 import type { RequestOptions, Settings } from '../config.ts'
-import type { BfmError } from '../errors.ts'
+import type { SuperalignedError } from '../errors.ts'
 import { OPERATIONS } from '../operations.ts'
 import {
   ApplyBatchRequest,
@@ -54,17 +54,20 @@ export interface OntologyExportOptions extends RequestOptions {
 }
 
 export interface OntologyGroup {
-  export(graph: string, opts?: OntologyExportOptions): Effect.Effect<OntologyDocument, BfmError>
+  export(
+    graph: string,
+    opts?: OntologyExportOptions,
+  ): Effect.Effect<OntologyDocument, SuperalignedError>
   bind(
     graph: string,
     input: BindGraphOntologyRequest,
     opts?: RequestOptions,
-  ): Effect.Effect<GraphInfo, BfmError>
+  ): Effect.Effect<GraphInfo, SuperalignedError>
   import(
     graph: string,
     input: OntologyDocument,
     opts?: RequestOptions,
-  ): Effect.Effect<OntologyImportOutcome, BfmError>
+  ): Effect.Effect<OntologyImportOutcome, SuperalignedError>
 }
 
 export const graphs = (settings: Settings) => {
@@ -113,13 +116,13 @@ export const graphs = (settings: Settings) => {
   }
 
   return {
-    list: (opts?: RequestOptions): Effect.Effect<GraphList, BfmError> =>
+    list: (opts?: RequestOptions): Effect.Effect<GraphList, SuperalignedError> =>
       call(settings, { op: OPERATIONS.graphsList, response: GraphList }, opts),
 
     create: (
       input: CreateGraphRequest,
       opts?: RequestOptions,
-    ): Effect.Effect<GraphInfo, BfmError> =>
+    ): Effect.Effect<GraphInfo, SuperalignedError> =>
       validated(CreateGraphRequest, input, 'create graph request').pipe(
         Effect.flatMap((body) =>
           call(
@@ -135,7 +138,7 @@ export const graphs = (settings: Settings) => {
         ),
       ),
 
-    get: (graph: string, opts?: RequestOptions): Effect.Effect<GraphInfo, BfmError> =>
+    get: (graph: string, opts?: RequestOptions): Effect.Effect<GraphInfo, SuperalignedError> =>
       call(
         settings,
         {
@@ -146,7 +149,10 @@ export const graphs = (settings: Settings) => {
         opts,
       ),
 
-    delete: (graph: string, opts?: RequestOptions): Effect.Effect<GraphDeleted, BfmError> =>
+    delete: (
+      graph: string,
+      opts?: RequestOptions,
+    ): Effect.Effect<GraphDeleted, SuperalignedError> =>
       call(
         settings,
         {
@@ -157,7 +163,7 @@ export const graphs = (settings: Settings) => {
         opts,
       ),
 
-    stats: (graph: string, opts?: RequestOptions): Effect.Effect<GraphStats, BfmError> =>
+    stats: (graph: string, opts?: RequestOptions): Effect.Effect<GraphStats, SuperalignedError> =>
       call(
         settings,
         {
@@ -172,7 +178,7 @@ export const graphs = (settings: Settings) => {
       graph: string,
       input: GraphGcRequest = {},
       opts?: RequestOptions,
-    ): Effect.Effect<GraphGcResponse, BfmError> =>
+    ): Effect.Effect<GraphGcResponse, SuperalignedError> =>
       validated(GraphGcRequest, input, 'gc request').pipe(
         Effect.flatMap((body) =>
           call(
@@ -192,7 +198,7 @@ export const graphs = (settings: Settings) => {
       graph: string,
       input: ApplyBatchRequest,
       opts?: RequestOptions,
-    ): Effect.Effect<ApplyBatchResponse, BfmError> =>
+    ): Effect.Effect<ApplyBatchResponse, SuperalignedError> =>
       validated(ApplyBatchRequest, input, 'apply batch').pipe(
         Effect.flatMap((body) =>
           call(
@@ -212,7 +218,7 @@ export const graphs = (settings: Settings) => {
       graph: string,
       input: NodeQueryRequest,
       opts?: RequestOptions,
-    ): Effect.Effect<NodeList, BfmError> =>
+    ): Effect.Effect<NodeList, SuperalignedError> =>
       validated(NodeQueryRequest, input, 'node query').pipe(
         Effect.flatMap((body) =>
           call(
@@ -232,7 +238,7 @@ export const graphs = (settings: Settings) => {
       graph: string,
       input: GraphTraverseRequest,
       opts?: RequestOptions,
-    ): Effect.Effect<GraphTraverseResponse, BfmError> =>
+    ): Effect.Effect<GraphTraverseResponse, SuperalignedError> =>
       validated(GraphTraverseRequest, input, 'traverse request').pipe(
         Effect.flatMap((body) =>
           call(
@@ -252,7 +258,7 @@ export const graphs = (settings: Settings) => {
       graph: string,
       input: RecallRequest,
       opts?: RequestOptions,
-    ): Effect.Effect<RecallResult, BfmError> =>
+    ): Effect.Effect<RecallResult, SuperalignedError> =>
       validated(RecallRequest, input, 'recall request').pipe(
         Effect.flatMap((body) =>
           call(
@@ -269,7 +275,10 @@ export const graphs = (settings: Settings) => {
       ),
 
     nodes: {
-      list: (graph: string, opts?: GraphNodeListOptions): Effect.Effect<NodeList, BfmError> =>
+      list: (
+        graph: string,
+        opts?: GraphNodeListOptions,
+      ): Effect.Effect<NodeList, SuperalignedError> =>
         call(
           settings,
           {
@@ -291,7 +300,7 @@ export const graphs = (settings: Settings) => {
         graph: string,
         id: string,
         opts?: GraphViewOptions,
-      ): Effect.Effect<GraphNodeRecord, BfmError> =>
+      ): Effect.Effect<GraphNodeRecord, SuperalignedError> =>
         call(
           settings,
           {
@@ -307,7 +316,7 @@ export const graphs = (settings: Settings) => {
         graph: string,
         id: string,
         opts?: RequestOptions,
-      ): Effect.Effect<NodeErased, BfmError> =>
+      ): Effect.Effect<NodeErased, SuperalignedError> =>
         call(
           settings,
           {
@@ -320,7 +329,10 @@ export const graphs = (settings: Settings) => {
     },
 
     edges: {
-      list: (graph: string, opts?: GraphEdgeListOptions): Effect.Effect<EdgeList, BfmError> =>
+      list: (
+        graph: string,
+        opts?: GraphEdgeListOptions,
+      ): Effect.Effect<EdgeList, SuperalignedError> =>
         call(
           settings,
           {
@@ -344,7 +356,7 @@ export const graphs = (settings: Settings) => {
         graph: string,
         id: string,
         opts?: GraphViewOptions,
-      ): Effect.Effect<GraphEdgeRecord, BfmError> =>
+      ): Effect.Effect<GraphEdgeRecord, SuperalignedError> =>
         call(
           settings,
           {
@@ -362,7 +374,7 @@ export const graphs = (settings: Settings) => {
         graph: string,
         input: LexicalSearchRequest,
         opts?: RequestOptions,
-      ): Effect.Effect<GraphSearchResponse, BfmError> =>
+      ): Effect.Effect<GraphSearchResponse, SuperalignedError> =>
         validated(LexicalSearchRequest, input, 'lexical search').pipe(
           Effect.flatMap((body) =>
             call(

@@ -289,10 +289,22 @@ mod tests {
             Err("--config requires a path".to_owned())
         );
         assert_eq!(
-            strip_config(&v(&["remember", "--", "Use", "--config", "/etc/bfm.toml"])),
+            strip_config(&v(&[
+                "remember",
+                "--",
+                "Use",
+                "--config",
+                "/etc/superaligned.toml"
+            ])),
             Ok((
                 None,
-                v(&["remember", "--", "Use", "--config", "/etc/bfm.toml"])
+                v(&[
+                    "remember",
+                    "--",
+                    "Use",
+                    "--config",
+                    "/etc/superaligned.toml"
+                ])
             ))
         );
         assert_eq!(

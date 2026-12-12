@@ -1,4 +1,4 @@
-use bfm_engine::core::compat::{Env, env_value};
+use superaligned_engine::core::compat::{Env, env_value};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HarnessSettings {
@@ -15,8 +15,8 @@ pub(crate) fn env_trimmed(env: &Env, name: &str) -> Option<String> {
 #[must_use]
 pub fn read_settings(env: &Env) -> HarnessSettings {
     HarnessSettings {
-        url: env_trimmed(env, "SUPERALIGNED_URL").or_else(|| env_trimmed(env, "BFM_URL")),
-        token: env_trimmed(env, "SUPERALIGNED_TOKEN").or_else(|| env_trimmed(env, "BFM_TOKEN")),
+        url: env_trimmed(env, "SUPERALIGNED_URL"),
+        token: env_trimmed(env, "SUPERALIGNED_TOKEN"),
     }
 }
 
@@ -24,7 +24,6 @@ pub fn read_settings(env: &Env) -> HarnessSettings {
 pub fn read_worker_token(env: &Env) -> Option<String> {
     env_trimmed(env, "SUPERALIGNED_WORKER_TOKEN")
         .or_else(|| env_trimmed(env, "SUPERALIGNED_ACLP_TOKEN"))
-        .or_else(|| env_trimmed(env, "BFM_WORKER_AUTH_TOKEN"))
 }
 
 #[cfg(test)]
@@ -32,7 +31,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn superaligned_env_overrides_bfm_fallback_and_ignores_blank_values() {
+    fn settings_come_from_the_environment_and_ignore_blank_values() {
         let mut env = Env::new();
         assert_eq!(
             read_settings(&env),
@@ -42,23 +41,13 @@ mod tests {
             }
         );
 
-        env.insert("BFM_URL".to_owned(), " http://127.0.0.1:9000 ".to_owned());
-        env.insert("BFM_TOKEN".to_owned(), " tok-bfm ".to_owned());
-        assert_eq!(
-            read_settings(&env),
-            HarnessSettings {
-                url: Some("http://127.0.0.1:9000".to_owned()),
-                token: Some("tok-bfm".to_owned()),
-            }
-        );
-
         env.insert("SUPERALIGNED_URL".to_owned(), "   ".to_owned());
         env.insert("SUPERALIGNED_TOKEN".to_owned(), "".to_owned());
         assert_eq!(
             read_settings(&env),
             HarnessSettings {
-                url: Some("http://127.0.0.1:9000".to_owned()),
-                token: Some("tok-bfm".to_owned()),
+                url: None,
+                token: None,
             }
         );
 
@@ -77,15 +66,9 @@ mod tests {
     }
 
     #[test]
-    fn worker_token_prefers_superaligned_env_over_aclp_and_bfm_fallback() {
+    fn worker_token_prefers_the_worker_variable_over_the_aclp_one() {
         let mut env = Env::new();
         assert_eq!(read_worker_token(&env), None);
-
-        env.insert(
-            "BFM_WORKER_AUTH_TOKEN".to_owned(),
-            " legacy-tok ".to_owned(),
-        );
-        assert_eq!(read_worker_token(&env).as_deref(), Some("legacy-tok"));
 
         env.insert(
             "SUPERALIGNED_ACLP_TOKEN".to_owned(),

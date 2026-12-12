@@ -12,7 +12,6 @@ target/
 .env
 .env.*
 !.env.example
-bfm.toml
 data/
 
 .worktrees

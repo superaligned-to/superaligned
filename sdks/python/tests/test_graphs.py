@@ -41,7 +41,7 @@ def test_on_behalf_of_header_and_validation(kind):
         on_behalf_of="tok-client",
     )
     assert seen.last.headers["authorization"] == "Bearer root-secret"
-    assert seen.last.headers["bfm-on-behalf-of"] == "tok-client"
+    assert seen.last.headers["superaligned-on-behalf-of"] == "tok-client"
 
     _, seen_override = run(
         kind,
@@ -49,13 +49,13 @@ def test_on_behalf_of_header_and_validation(kind):
         lambda c: c.graphs.list(on_behalf_of="tok-override"),
         on_behalf_of="tok-client",
     )
-    assert seen_override.last.headers["bfm-on-behalf-of"] == "tok-override"
+    assert seen_override.last.headers["superaligned-on-behalf-of"] == "tok-override"
 
     with pytest.raises(superaligned.ConfigError):
-        superaligned.Client("http://bfm.test", on_behalf_of="")
+        superaligned.Client("http://superaligned.test", on_behalf_of="")
 
     with pytest.raises(superaligned.ConfigError):
-        superaligned.Client("http://bfm.test", on_behalf_of="bad token")
+        superaligned.Client("http://superaligned.test", on_behalf_of="bad token")
 
     with pytest.raises(superaligned.InvalidRequestError):
         run(

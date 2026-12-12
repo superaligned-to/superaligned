@@ -2,8 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use bfm_engine::core::compat::{Env, state_dir};
 use serde::{Deserialize, Serialize};
+use superaligned_engine::core::compat::{Env, state_dir};
 
 use super::semver::SemVer;
 use super::{
@@ -80,7 +80,6 @@ pub fn should_check_update(argv: &[String], env: &Env, stderr_is_tty: bool) -> b
     }
     if env
         .get("SUPERALIGNED_NO_UPDATE_CHECK")
-        .or_else(|| env.get("BFM_NO_UPDATE_CHECK"))
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
     {
         return false;

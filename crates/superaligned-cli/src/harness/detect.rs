@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use bfm_engine::core::compat::Env;
+use superaligned_engine::core::compat::Env;
 
 use super::install::is_registered_in_raw;
 use super::plan::{HARNESS_IDS, mcp_config_path_in};
@@ -347,7 +347,8 @@ mod tests {
     #[cfg(unix)]
     impl Tmp {
         fn new() -> Self {
-            let p = std::env::temp_dir().join(format!("bfm-detect-{}", uuid::Uuid::new_v4()));
+            let p =
+                std::env::temp_dir().join(format!("superaligned-detect-{}", uuid::Uuid::new_v4()));
             let _ = fs::create_dir_all(&p);
             Self(p)
         }

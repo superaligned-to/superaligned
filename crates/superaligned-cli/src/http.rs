@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 #[must_use]
 pub fn tls_config() -> rustls::ClientConfig {
-    bfm_engine::service::tls::install_crypto_provider();
+    superaligned_engine::service::tls::install_crypto_provider();
     let mut roots = rustls::RootCertStore::empty();
     for cert in rustls_native_certs::load_native_certs().certs {
         let _ = roots.add(cert);

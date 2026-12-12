@@ -5,7 +5,7 @@
 `superaligned init` writes `~/.superaligned/config.toml` with `database_url` and `listen_port`:
 
 ```toml
-database_url = "postgres://bfm:...@127.0.0.1:54329/bfm"
+database_url = "postgres://memory:...@127.0.0.1:54329/superaligned"
 listen_port = 8787
 ```
 
@@ -27,14 +27,14 @@ superaligned doctor
 
 Every config file of a local install is TOML:
 
-- Engine config: `config.toml` (default `./config.toml` or `~/.superaligned/config.toml`, with automatic fallback to existing `bfm.toml`, override with `--config <path>` on any command).
+- Engine config: `config.toml` (default `./config.toml` or `~/.superaligned/config.toml`, override with `--config <path>` on any command). A `~/.superaligned/bfm.toml` left by a release before 0.6 is renamed to `~/.superaligned/config.toml` when that file is absent, and a background service still pointing at it is reinstalled with the new path on the next `superaligned update` or `superaligned service restart`; a `./bfm.toml` in the working directory is no longer read, so rename it to `config.toml` or pass `--config`.
 - Worker config: `~/.superaligned/worker.toml` (override with `--worker-config <path>` or `SUPERALIGNED_WORKER_CONFIG`). Manage retrieval, mid-turn injection, deduplication, and async curator settings with `superaligned config show|enable|disable|set|reset`; see [worker.md](worker.md#configuration) for every key.
 
 The CLI also stores the selected active graph name in `~/.superaligned/graph` (set via `superaligned graph use <name>` or `superaligned graph create <name> --use`, overridden by `SUPERALIGNED_GRAPH` or `--graph <name>`). Client CLI calls also read `SUPERALIGNED_URL` and `SUPERALIGNED_TOKEN` from the environment. Settings live in `config.toml`, `worker.toml`, and the environment only.
 
 ## Diagnostics (`superaligned doctor`)
 
-`superaligned doctor` checks `config.toml`, registered MCP harnesses (`superaligned`, `superaligned-local`, `bfm`, or `memory`), installed ACLP lifecycle hooks, the ACLP server registry (`~/.config/aclp/servers.json`) and credentials, and the `aclp-hook` binary version. It also verifies PostgreSQL binaries, cluster version, and database connectivity, background service status (`launchd` on macOS and `systemd` user units on Linux), and `superaligned-worker` health (`/healthz`), failed spool turns (`failed.jsonl`), routed graph status, and worker logs. Pass `--fix` to install missing local PostgreSQL 18 binaries. Any failure exits 1.
+`superaligned doctor` checks `config.toml`, registered MCP harnesses (`superaligned`, `superaligned-local`, `memory`, or an entry left by an earlier release), installed ACLP lifecycle hooks, the ACLP server registry (`~/.config/aclp/servers.json`) and credentials, and the `aclp-hook` binary version. It also verifies PostgreSQL binaries, cluster version, and database connectivity, background service status (`launchd` on macOS and `systemd` user units on Linux), and `superaligned-worker` health (`/healthz`), failed spool turns (`failed.jsonl`), routed graph status, and worker logs. Pass `--fix` to install missing local PostgreSQL 18 binaries. Any failure exits 1.
 
 ## Ontologies
 
@@ -57,7 +57,9 @@ No built-in type is locked: import a replacement or extension into `ontology_def
 
 Superaligned stores everything in the PostgreSQL database named by `database_url`, which is required. Plain PostgreSQL is all it needs; no extra extensions are required.
 
-Locally, `superaligned init` provisions plain PostgreSQL 18 under `~/.superaligned/` by default (Docker-free), or pass `--docker` to run PostgreSQL in Docker (container `bfm-postgres`, volume `bfm-pg`, `127.0.0.1:54329`) and writes `database_url`. Everywhere else, pass `--database-url <url>` or set `database_url` to your server's URL.
+Locally, `superaligned init` provisions plain PostgreSQL 18 under `~/.superaligned/` by default (Docker-free), or pass `--docker` to run PostgreSQL in Docker (container `superaligned-postgres`, volume `superaligned-pg`, `127.0.0.1:54329`; a `bfm-postgres` container from a release before 0.6 is renamed and keeps its `bfm-pg` volume, while a leftover `bfm-pg` volume without its container is not reused) and writes `database_url`. Everywhere else, pass `--database-url <url>` or set `database_url` to your server's URL.
+
+Both local setups use role `memory` and database `superaligned`. A local cluster or container left by a release before 0.6 has role `bfm` renamed to `memory` and database `bfm` renamed to `superaligned`; Superaligned Desktop's `superaligned` role is never renamed, but its `superaligned` schema lives in the same database and moves with it. Desktop releases that fall back to the fixed role `bfm` and database `bfm` cannot use that fallback once the names change, so update Superaligned Desktop to a release that accepts role `memory` and database `superaligned` before or together with this upgrade. PostgreSQL renames a database only while no other session uses it, so when another client such as Superaligned Desktop is connected, `superaligned serve` keeps using `bfm` and tries again on its next start, for both the managed cluster and the container. Once the role or database is renamed, `superaligned serve` rewrites only `database_url` in `config.toml` to the new names and keeps the rest of the file.
 
 | Key                    | Default | Meaning                                                                   |
 | ---------------------- | ------- | ------------------------------------------------------------------------- |
@@ -83,7 +85,7 @@ Locally, `superaligned init` provisions plain PostgreSQL 18 under `~/.superalign
 
 Only `SUPERALIGNED_LOG_LEVEL` overrides a `config.toml` file; the rest apply when `superaligned-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.
 
-Superaligned keeps its engine catalog tables in schema `bfm` (override with `?schema=<name>` in `database_url`) and creates an isolated PostgreSQL schema per named graph.
+Superaligned keeps its engine catalog tables in schema `memory` (override with `?schema=<name>` in `database_url`) and creates an isolated PostgreSQL schema per named graph, `memory_g_<name>`, so a graph name is at most 54 bytes. On first start with the default schema, a database still on the pre-0.6 layout has schema `bfm` and its `bfm_g_<name>` graph schemas renamed to `memory` and `memory_g_<name>` in one transaction; other schemas in the database, such as Superaligned Desktop's `superaligned`, are left untouched. The rename refuses, changing nothing, if schema `memory` or a `memory_g_<name>` schema already exists or a graph name would exceed PostgreSQL's 63-byte schema name limit. The database role must own schema `bfm` and every `bfm_g_<name>` schema and hold `CREATE` on the database; otherwise the server refuses to start and names the schema: transfer ownership with `alter schema bfm owner to <role>`, or keep the old layout with `?schema=bfm`. Stop every pre-0.6 server, worker and `bfm` service before you start 0.6 or run `superaligned doctor`, because either one performs the rename and an old server left running fails its queries and can recreate an empty `bfm` schema.
 
 ## In-memory projection cache
 
@@ -152,7 +154,7 @@ Tokens carry:
 
 - `catalog`: optional list of catalog-wide scopes (`"admin"`, `"graph-create"`).
 - `grants`: per-graph scope map (`"*"` for all graphs, or specific graph names) with scopes from `["read", "write", "lifecycle", "ontology-admin", "erase"]`.
-- `delegate`: optional boolean (`true` allows service tokens to pass `BFM-On-Behalf-Of`).
+- `delegate`: optional boolean (`true` allows service tokens to pass `Superaligned-On-Behalf-Of`).
 
 ```toml
 auth_mode = "tokens"
