@@ -123,7 +123,7 @@ pub fn for_each_window(
     cold_dir: &Path,
     only: Option<&str>,
     warnings: &mut Vec<String>,
-    mut f: impl FnMut(&DbWindow, Vec<String>),
+    mut f: impl FnMut(&DbWindow, &mut dyn Iterator<Item = String>),
 ) -> Result<(), String> {
     let sql_err = |e: rusqlite::Error| format!("could not read {}: {e}", db.display());
     let conn = Connection::open_with_flags(
@@ -197,42 +197,56 @@ pub fn for_each_window(
             )
             .map_err(sql_err)?;
         }
-        let rows = events_stmt
-            .query_map(params![session_id], |r| {
+        let is_group = matches!(chat_type.as_deref(), Some("group" | "channel"))
+            || matches!(scope.as_str(), "group" | "channel");
+        let w = DbWindow {
+            session_id,
+            session_key,
+            is_group,
+        };
+        let mut err = None;
+        let mut live = events_stmt
+            .query_map(params![w.session_id], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     r.get::<_, Option<String>>(1)?,
                     r.get::<_, Option<Vec<u8>>>(2)?,
                 ))
             })
-            .map_err(sql_err)?;
-        for row in rows {
-            let (seq, json, zstd) = row.map_err(sql_err)?;
-            let text = match (json, zstd) {
-                (Some(j), _) => j,
+            .map_err(sql_err)?
+            .map_while(|row| row.map_err(|e| err = Some(e)).ok())
+            .filter_map(|(seq, json, zstd)| match (json, zstd) {
+                (Some(j), _) => Some((seq, j)),
                 (None, Some(b)) => match zstd_text(&b) {
-                    Ok(t) => t,
+                    Ok(t) => Some((seq, t)),
                     Err(e) => {
                         warnings.push(format!(
-                            "could not decompress event {seq} of session {session_id}: {e}"
+                            "could not decompress event {seq} of session {}: {e}",
+                            w.session_id
                         ));
-                        continue;
+                        None
                     }
                 },
-                (None, None) => continue,
-            };
-            events.insert(seq, text);
+                (None, None) => None,
+            })
+            .peekable();
+        let mut cold = events.into_iter().peekable();
+        let mut iter = std::iter::from_fn(|| {
+            let l = live.peek().map(|(seq, _)| *seq);
+            if cold.peek().is_some_and(|(c, _)| Some(*c) == l) {
+                cold.next();
+            }
+            match (cold.peek(), l) {
+                (Some((c, _)), Some(l)) if *c < l => cold.next(),
+                (_, Some(_)) => live.next(),
+                _ => cold.next(),
+            }
+            .map(|(_, v)| v)
+        });
+        f(&w, &mut iter);
+        if let Some(e) = err {
+            return Err(sql_err(e));
         }
-        let is_group = matches!(chat_type.as_deref(), Some("group" | "channel"))
-            || matches!(scope.as_str(), "group" | "channel");
-        f(
-            &DbWindow {
-                session_id,
-                session_key,
-                is_group,
-            },
-            events.into_values().collect(),
-        );
     }
     Ok(())
 }
