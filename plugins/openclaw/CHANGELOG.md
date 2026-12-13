@@ -2,6 +2,16 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [openclaw-plugin-v0.3.2] - 2026-12-13
+
+### Security
+
+- **openclaw:** In an isolated group session, `superaligned_apply` checks every node and edge an operation references against the group workspace and rejects the whole batch if any is outside it. Before, a group chat could retract or edit direct-message memories by id (#41)
+
+### Changes
+
+- Requires `@superaligned/sdk` 0.5.0, which sends the `Superaligned-On-Behalf-Of` header that 0.6 servers read (#34)
+
 ## [openclaw-plugin-v0.3.1] - 2026-12-12
 
 ### Fixes
