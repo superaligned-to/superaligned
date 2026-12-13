@@ -5,6 +5,7 @@ use superaligned_engine::core::compat::env_value;
 use superaligned_engine::service::config::Config;
 
 use crate::args::{has, last_of, parse_long};
+use crate::commands::auth::is_loopback_host;
 use crate::commands::hook::hook_env_from_sys;
 use crate::harness::aclp::{
     DEFAULT_ACLP_SERVER_NAME, all_connectable_harnesses, apply_connect_with_openclaw,
@@ -275,6 +276,18 @@ fn connect_one(
             }
             push_unique_notes(notes, &res.notes);
         }
+        if args.token.is_none()
+            && let Some(server) = &args.server
+            && let Ok(url) = url::Url::parse(server)
+            && url.host_str().is_some_and(|h| !is_loopback_host(h))
+        {
+            push_unique_notes(
+                notes,
+                &[format!(
+                    "no Superaligned Cloud credentials for {server}; run `superaligned login` or `superaligned init --cloud` first"
+                )],
+            );
+        }
     }
 
     if !args.mcp_only
@@ -501,6 +514,29 @@ mod tests {
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn connect_to_remote_without_credentials_hints_login() {
+        let sys = home("remote-hint");
+        let r = run_install(
+            None,
+            &args(&["cursor", "--url", "https://app.superaligned.to"]),
+            &sys,
+        );
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        let text = r.out.join("\n");
+        assert!(text.contains("`superaligned login`"), "{text}");
+        assert!(text.contains("`superaligned init --cloud`"), "{text}");
+
+        let local = home("local-no-hint");
+        let r = run_install(
+            None,
+            &args(&["cursor", "--url", "http://127.0.0.1:8787"]),
+            &local,
+        );
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        assert!(!r.out.join("\n").contains("superaligned login"));
     }
 
     #[test]

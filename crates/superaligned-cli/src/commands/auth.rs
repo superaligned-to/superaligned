@@ -81,7 +81,7 @@ fn default_device_label() -> String {
     }
 }
 
-fn is_loopback_host(host: &str) -> bool {
+pub(crate) fn is_loopback_host(host: &str) -> bool {
     matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]")
 }
 
@@ -472,7 +472,7 @@ pub async fn run_login(argv: &[String], sys: &Sys) -> CommandResult {
         out.push(format!("account: {email}"));
     }
     out.push(format!("credentials: {}", saved_path.display()));
-    out.push("Next: run `superaligned status` or `superaligned connect --all`.".to_owned());
+    out.push("Next: run `superaligned init --cloud`.".to_owned());
     CommandResult::ok(out)
 }
 
@@ -732,6 +732,8 @@ mod tests {
         assert_eq!(good.exit_code, 0, "{:?}", good.err);
         assert!(!good.out.join("\n").contains("sa_pat_good"));
         assert!(good.out.join("\n").contains("alice@example.com"));
+        assert!(good.out.join("\n").contains("superaligned init --cloud"));
+        assert!(!good.out.join("\n").contains("connect --all"));
 
         let st = run_status(&strs(&["--json"]), None, &sys).await;
         assert_eq!(st.exit_code, 0, "{:?}", st.err);
