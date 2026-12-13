@@ -2,6 +2,19 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.6] - 2026-12-13
+
+### Features
+
+- **embeddings:** Vectors are no longer held in server memory. Each query reads them from PostgreSQL: with an exact scan on plain PostgreSQL, or with a `halfvec` HNSW index when the database offers the `vector` extension, which the server detects and installs on its own with no setting. Stored vectors are kept, so nothing is re-embedded (#49)
+- **embeddings:** Named entities such as repositories, tools and people are embedded from their type, label and attributes, so recall finds them by meaning as well as by name (#49)
+
+### Bug fixes
+
+- **embeddings:** Consolidation finds vector duplicates in a freshly started process; before, it read an in-memory index that stayed empty until recall had loaded it (#49)
+- **rank:** With no vector hit above the cosine floor, hybrid recall keeps the BM25 order instead of re-sorting it (#49)
+- **cli:** `superaligned embeddings status` reports `dims` instead of `ramBytes` (#49)
+
 ## [0.6.5] - 2026-12-13
 
 ### Bug fixes
