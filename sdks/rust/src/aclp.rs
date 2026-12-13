@@ -182,7 +182,7 @@ pub fn build_context_items(
         let encoded = serde_json::to_vec(&item).map_or(usize::MAX, |b| b.len());
         let len = encoded.saturating_add(usize::from(!kept.is_empty()));
         if bytes.saturating_add(len) > max_bytes {
-            break;
+            continue;
         }
         bytes += len;
         kept.push(item);
@@ -297,5 +297,21 @@ mod tests {
             8192,
         );
         assert_eq!(cleaned, vec![ContextItem::new("anon")]);
+    }
+
+    #[test]
+    fn build_context_items_skips_oversized_item() {
+        let items = vec![
+            ContextItem::with_id("big", "x".repeat(9000)),
+            ContextItem::with_id("p", "User prefers pnpm."),
+            ContextItem::with_id("q", "Uses biome."),
+        ];
+        assert_eq!(
+            build_context_items(items, 8, 4096),
+            vec![
+                ContextItem::with_id("p", "User prefers pnpm."),
+                ContextItem::with_id("q", "Uses biome."),
+            ]
+        );
     }
 }
