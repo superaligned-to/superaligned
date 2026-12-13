@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.3] - 2026-12-13
+
+### Fixes
+
+- **worker:** Two rounds before the tool round cap, extraction tells the model to write what it found with `batch` and finish, and the last round offers only `batch`. Chunks where the model kept reading until the cap now end with a write instead of failing (#42)
+
 ## [0.6.2] - 2026-12-13
 
 ### Security
