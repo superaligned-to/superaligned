@@ -903,6 +903,35 @@ async fn open(options: PostgresOptions) -> Result<PostgresStore, StoreError> {
     graphs::open_store(url, schema, DEFAULT_GRAPH, max, index).await
 }
 
+pub async fn read_schema_version(url: &str) -> Result<(String, Option<i32>), StoreError> {
+    let (url, named) = take_param(url, "schema");
+    let schema = named.unwrap_or_else(|| DEFAULT_SCHEMA.to_owned());
+    schema::validate_schema_name(&schema)?;
+    let pool = Arc::new(Pool::new(url, 1));
+    let res = async {
+        let conn = pool.acquire(&schema).await?;
+        let table = format!("{}.schema_version", schema::quote_schema(&schema));
+        let found: Option<String> = conn
+            .client()
+            .query_one("select to_regclass($1)::text", &[&table])
+            .await
+            .map_err(store_error)?
+            .get(0);
+        if found.is_none() {
+            return Ok(None);
+        }
+        let rows = conn
+            .client()
+            .query(&format!("select version from {table}"), &[])
+            .await
+            .map_err(store_error)?;
+        Ok(rows.first().map(|r| r.get(0)))
+    }
+    .await;
+    pool.close().await;
+    res.map(|v| (schema, v))
+}
+
 #[derive(Clone)]
 pub struct PostgresStorage {
     backend: Arc<Backend>,

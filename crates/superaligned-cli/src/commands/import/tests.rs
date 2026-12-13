@@ -1240,13 +1240,110 @@ fn openclaw_db_merges_live_and_cold_events_in_seq_order() {
     let collect = |id: &str| {
         let mut got = Vec::new();
         let mut warnings = Vec::new();
-        openclaw_db::for_each_window(&db, &cold, Some(id), &mut warnings, |_, events| {
-            got.extend(events);
-        })
+        let mut errors = Vec::new();
+        openclaw_db::for_each_window(
+            &db,
+            &cold,
+            Some(id),
+            &mut warnings,
+            &mut errors,
+            |_, events| {
+                got.extend(events);
+            },
+        )
         .unwrap_or_else(|e| panic!("{e}"));
         assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(errors.is_empty(), "{errors:?}");
         got
     };
     assert_eq!(collect("w-mix"), ["l1", "l2", "c3", "c4", "l5", "c6"]);
     assert_eq!(collect("w-cold"), ["k1", "k2"]);
+}
+
+#[tokio::test]
+async fn openclaw_import_fails_when_a_session_or_database_cannot_be_read() {
+    let sys = temp_sys("sqlite-bad");
+    let oc = build_sqlite_openclaw(Path::new(&sys.home));
+    let db = oc.join("agents/main/agent/openclaw-agent.sqlite");
+    let conn = rusqlite::Connection::open(&db).unwrap_or_else(|e| panic!("{e}"));
+    conn.execute_batch(
+        "ALTER TABLE transcript_events RENAME TO strict_events;
+         CREATE TABLE transcript_events (session_id TEXT, seq INTEGER, event_json TEXT, created_at INTEGER, event_zstd BLOB);
+         INSERT INTO transcript_events SELECT * FROM strict_events;
+         INSERT INTO transcript_events VALUES ('w-dm', 'bad', NULL, 1, NULL);",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    drop(conn);
+    let broken = oc.join("agents/other/agent");
+    std::fs::create_dir_all(&broken).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(broken.join("openclaw-agent.sqlite"), "not a database")
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let d = discover_openclaw(&oc, &sys.home, None, false).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(d.errors.len(), 2, "{:?}", d.errors);
+    assert!(
+        d.errors.iter().any(|e| e.contains("session w-dm")),
+        "{:?}",
+        d.errors
+    );
+    let keys: Vec<&str> = d.items.iter().map(|i| i.session_key.as_str()).collect();
+    assert!(keys.contains(&"agent:main:main"), "{keys:?}");
+    assert!(!keys.contains(&"agent:main:telegram:direct:42"), "{keys:?}");
+
+    let argv = strs(&[
+        "openclaw",
+        "--dir",
+        &oc.display().to_string(),
+        "--graph",
+        "personal",
+        "--url",
+        "http://127.0.0.1:9",
+        "--dry-run",
+    ]);
+    let res = run_import(&argv, None, &sys).await;
+    assert_eq!(res.exit_code, 1, "{:?}", res.out);
+    assert_eq!(res.err.len(), 2, "{:?}", res.err);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn identical_files_at_different_paths_get_distinct_idempotency_keys() {
+    let sys = temp_sys("idem-src");
+    let a = Path::new(&sys.home).join("a.md");
+    let b = Path::new(&sys.home).join("b.md");
+    for p in [&a, &b] {
+        std::fs::write(p, "Same paragraph.").unwrap_or_else(|e| panic!("{e}"));
+    }
+    let srv = test_http::serve(|_| {
+        (
+            200,
+            r#"{"revision":1,"idempotent_replay":false,"results":[]}"#.to_owned(),
+        )
+    })
+    .await;
+    let res = run_import(
+        &strs(&[
+            &a.display().to_string(),
+            &b.display().to_string(),
+            "--url",
+            &srv.url,
+        ]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(res.exit_code, 0, "{:?}", res.err);
+    let keys: BTreeSet<String> = srv
+        .requests()
+        .iter()
+        .filter_map(|r| {
+            let body = r.split("\r\n\r\n").nth(1)?;
+            let v: Value = serde_json::from_str(body).ok()?;
+            v["idempotency_key"].as_str().map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(keys.len(), 2, "{keys:?}");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
 }

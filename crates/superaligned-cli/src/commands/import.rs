@@ -225,9 +225,20 @@ pub fn item_text(item: &ImportItem) -> Result<Cow<'_, str>, String> {
     };
     let mut text = None;
     let mut warnings = Vec::new();
-    openclaw_db::for_each_window(&s.db, &s.cold, Some(&s.id), &mut warnings, |_, events| {
-        text = Some(parse_openclaw_events(events, false, None, "", None).transcript);
-    })?;
+    let mut errors = Vec::new();
+    openclaw_db::for_each_window(
+        &s.db,
+        &s.cold,
+        Some(&s.id),
+        &mut warnings,
+        &mut errors,
+        |_, events| {
+            text = Some(parse_openclaw_events(events, false, None, "", None).transcript);
+        },
+    )?;
+    if let Some((_, e)) = errors.into_iter().next() {
+        return Err(e);
+    }
     text.map(Cow::Owned)
         .ok_or_else(|| format!("session {} not found in {}", s.id, s.db.display()))
 }
@@ -237,6 +248,7 @@ pub struct DiscoveryOutcome {
     pub items: Vec<ImportItem>,
     pub skipped_groups: usize,
     pub warnings: Vec<String>,
+    pub errors: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -844,44 +856,58 @@ pub fn discover_openclaw(
                 .map(|r| r.display().to_string())
                 .unwrap_or_else(|_| db.display().to_string());
             let mut warnings = Vec::new();
+            let mut errors = Vec::new();
             let cold = sessions_dir.join("cold");
-            let res = openclaw_db::for_each_window(&db, &cold, None, &mut warnings, |w, events| {
-                let parsed = parse_openclaw_events(
-                    events,
-                    w.is_group || looks_like_group_marker(&w.session_key),
-                    Some(w.session_key.clone()),
-                    &w.session_key,
-                    default_ws.as_deref(),
-                );
-                if parsed.is_group && !include_groups {
-                    outcome.skipped_groups += 1;
-                    return;
-                }
-                if parsed.turn_count == 0 || parsed.transcript.trim().is_empty() {
-                    return;
-                }
-                let digest = sha256_hex(&parsed.transcript);
-                let doc_ref = format!("{display}#{}", w.session_id);
-                session_items.push(ImportItem {
-                    kind: ItemKind::Session,
-                    source_key: format!("openclaw:session:{canon}#{}", w.session_id),
-                    display_path: doc_ref.clone(),
-                    session_key: parsed.session_key,
-                    document_ref: Some(doc_ref),
-                    workspace: parsed.workspace,
-                    text: String::new(),
-                    sha256: digest,
-                    turn_count: Some(parsed.turn_count),
-                    db: Some(DbSession {
-                        db: db.clone(),
-                        cold: cold.clone(),
-                        id: w.session_id.clone(),
-                    }),
-                });
-            });
+            let res = openclaw_db::for_each_window(
+                &db,
+                &cold,
+                None,
+                &mut warnings,
+                &mut errors,
+                |w, events| {
+                    let parsed = parse_openclaw_events(
+                        events,
+                        w.is_group || looks_like_group_marker(&w.session_key),
+                        Some(w.session_key.clone()),
+                        &w.session_key,
+                        default_ws.as_deref(),
+                    );
+                    if parsed.is_group && !include_groups {
+                        outcome.skipped_groups += 1;
+                        return;
+                    }
+                    if parsed.turn_count == 0 || parsed.transcript.trim().is_empty() {
+                        return;
+                    }
+                    let digest = sha256_hex(&parsed.transcript);
+                    let doc_ref = format!("{display}#{}", w.session_id);
+                    session_items.push(ImportItem {
+                        kind: ItemKind::Session,
+                        source_key: format!("openclaw:session:{canon}#{}", w.session_id),
+                        display_path: doc_ref.clone(),
+                        session_key: parsed.session_key,
+                        document_ref: Some(doc_ref),
+                        workspace: parsed.workspace,
+                        text: String::new(),
+                        sha256: digest,
+                        turn_count: Some(parsed.turn_count),
+                        db: Some(DbSession {
+                            db: db.clone(),
+                            cold: cold.clone(),
+                            id: w.session_id.clone(),
+                        }),
+                    });
+                },
+            );
             outcome.warnings.extend(warnings);
+            for (sid, e) in errors {
+                session_items.retain(|i: &ImportItem| {
+                    i.db.as_ref().is_none_or(|d| d.db != db || d.id != sid)
+                });
+                outcome.errors.push(e);
+            }
             if let Err(e) = res {
-                outcome.warnings.push(e);
+                outcome.errors.push(e);
             }
             continue;
         }
@@ -1124,6 +1150,8 @@ async fn apply_passthrough(
         server_url.trim_end_matches('/')
     );
     let hash_prefix = &item.sha256[..item.sha256.len().min(16)];
+    let src = sha256_hex(&item.source_key);
+    let src_prefix = &src[..16];
 
     for (batch_idx, chunk_batch) in chunks.chunks(MAX_OPS_PER_BATCH).enumerate() {
         let mut ops = Vec::with_capacity(chunk_batch.len());
@@ -1147,7 +1175,7 @@ async fn apply_passthrough(
             ops.push(Value::Object(op));
         }
         let body = json!({
-            "idempotency_key": format!("import:{graph}:{hash_prefix}:{batch_idx}"),
+            "idempotency_key": format!("import:{graph}:{src_prefix}:{hash_prefix}:{batch_idx}"),
             "session_key": item.session_key,
             "operations": ops,
         });
@@ -1427,7 +1455,11 @@ pub async fn run_import(
             discovery.skipped_groups
         ));
         out.push("dry run: no items were imported".to_owned());
-        return CommandResult::ok(out);
+        return CommandResult {
+            exit_code: u32::from(!discovery.errors.is_empty()),
+            out,
+            err: discovery.errors,
+        };
     }
 
     let mut out: Vec<String> = Vec::new();
@@ -1470,12 +1502,14 @@ pub async fn run_import(
         "skipped (group chats): {}",
         discovery.skipped_groups
     ));
-    out.push(format!("failed: {}", exec.failures.len()));
+    let mut err = discovery.errors;
+    err.extend(exec.failures);
+    out.push(format!("failed: {}", err.len()));
 
     CommandResult {
-        exit_code: u32::from(!exec.failures.is_empty()),
+        exit_code: u32::from(!err.is_empty()),
         out,
-        err: exec.failures,
+        err,
     }
 }
 

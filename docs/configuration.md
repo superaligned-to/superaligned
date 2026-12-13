@@ -34,7 +34,7 @@ The CLI also stores the selected active graph name in `~/.superaligned/graph` (s
 
 ## Diagnostics (`superaligned doctor`)
 
-`superaligned doctor` checks `config.toml`, registered MCP harnesses (`superaligned`, `superaligned-local`, `memory`, or an entry left by an earlier release), installed ACLP lifecycle hooks, the ACLP server registry (`~/.config/aclp/servers.json`) and credentials, and the `aclp-hook` binary version. It also verifies PostgreSQL binaries, cluster version, and database connectivity, background service status (`launchd` on macOS and `systemd` user units on Linux), and `superaligned-worker` health (`/healthz`), failed spool turns (`failed.jsonl`), routed graph status, and worker logs. Pass `--fix` to install missing local PostgreSQL 18 binaries. Any failure exits 1.
+`superaligned doctor` checks `config.toml`, registered MCP harnesses (`superaligned`, `superaligned-local`, `memory`, or an entry left by an earlier release), installed ACLP lifecycle hooks, the ACLP server registry (`~/.config/aclp/servers.json`) and credentials, and the `aclp-hook` binary version. It also verifies PostgreSQL binaries, cluster version, and database connectivity and storage schema version (read-only), background service status (`launchd` on macOS and `systemd` user units on Linux), and `superaligned-worker` health (`/healthz`), failed spool turns (`failed.jsonl`), routed graph status, and worker logs. Pass `--fix` to install missing local PostgreSQL 18 binaries and create or migrate the storage schema. Any failure exits 1.
 
 ## Ontologies
 

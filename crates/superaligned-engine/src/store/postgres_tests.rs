@@ -497,3 +497,30 @@ async fn a_server_error_names_the_message_and_sqlstate() {
     drop(client);
     let _ = driver.await;
 }
+
+#[tokio::test]
+async fn reading_the_schema_version_never_creates_the_schema() {
+    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
+        eprintln!(
+            "PostgreSQL schema version test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset"
+        );
+        return;
+    };
+    let schema = format!("test_ver_{}", uuid::Uuid::new_v4().simple());
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let dsn = format!("{url}{sep}schema={schema}");
+    let read = || async {
+        read_schema_version(&dsn)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    assert_eq!(read().await, (schema.clone(), None));
+    assert_eq!(read().await, (schema.clone(), None));
+    let store = pg_test_store(&url, &schema).await;
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        read().await,
+        (schema.clone(), Some(schema::CURRENT_VERSION))
+    );
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+}

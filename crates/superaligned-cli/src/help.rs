@@ -1081,7 +1081,10 @@ pub fn page(topic: &str) -> Option<Page> {
             sections: &[(
                 "Options",
                 &[
-                    ("--fix", "Install missing local PostgreSQL binaries"),
+                    (
+                        "--fix",
+                        "Install missing local PostgreSQL binaries and create or migrate the storage schema",
+                    ),
                     CONFIG_ROW,
                     HELP_ROW,
                 ],
