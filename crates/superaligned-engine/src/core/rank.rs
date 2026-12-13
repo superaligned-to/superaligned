@@ -1758,7 +1758,11 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
                 passing_vector.push(hit.clone());
             }
         }
-        fuse_rrf(&passing_lexical, &passing_vector)
+        if passing_vector.is_empty() {
+            scale_hits(&passing_lexical)
+        } else {
+            fuse_rrf(&passing_lexical, &passing_vector)
+        }
     } else {
         scale_hits(&passing_lexical)
     };
@@ -2915,6 +2919,53 @@ mod tests {
                 .iter()
                 .any(|d| d.id == "unrelated" && d.reason == "below_similarity_threshold")
         );
+    }
+
+    #[test]
+    fn hybrid_with_no_passing_vector_hits_keeps_bm25_order() {
+        let files = vec![
+            mem("deploy", "Deploys run on Fly machines in fra.", "team", &[]),
+            mem("fly", "Fly volumes are snapshotted daily.", "team", &[]),
+        ];
+        let mut source = MapSource::new();
+        for f in &files {
+            source.push(f.clone());
+        }
+        let mut search = LocalSearchBackend::new(&source);
+        let deps = RankDeps {
+            source: &source,
+            search: &mut search,
+            now_ms: JUL_MS,
+            graph: None,
+            aliases: None,
+            scope_index: None,
+        };
+        let req = RankRequest {
+            prompt: "where do deploys run on fly".to_owned(),
+            min_relevance: DEFAULT_MIN_RELEVANCE,
+            ..request(weights())
+        };
+        let lexical = vec![
+            SearchHit::with_relevance("deploy", 3.0, 0.5),
+            SearchHit::with_relevance("fly", 2.0, 0.95),
+        ];
+        let seeded = |vector_used: bool| SeedOutcome {
+            lexical: lexical.clone(),
+            vector: vec![VectorHit {
+                id: "fly".to_owned(),
+                cosine: 0.1,
+            }],
+            lexical_cosines: HashMap::new(),
+            min_cosine: if vector_used { 0.48 } else { 0.0 },
+            vector_used,
+            vector_degraded: false,
+            dropped: Vec::new(),
+            as_of_ms: JUL_MS,
+        };
+        let bm25 = rank_seeded(&deps, &req, seeded(false));
+        let hybrid = rank_seeded(&deps, &req, seeded(true));
+        assert_eq!(ids(&hybrid.picked), ids(&bm25.picked));
+        assert_eq!(ids(&bm25.picked).first().copied(), Some("deploy"));
     }
 
     #[test]
