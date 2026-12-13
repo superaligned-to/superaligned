@@ -2,6 +2,19 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.2] - 2026-12-13
+
+### Security
+
+- **openclaw:** In an isolated group session, `superaligned_apply` checks every node and edge an operation references (`target_id`, `id`, `from`/`to`, `supersedes`, `derived_from`, `superseded_by`, link targets) against the group workspace and rejects the whole batch if any is outside it. Before, a group chat could retract or edit direct-message memories by id (#41)
+
+### Fixes
+
+- **worker:** When extraction hits the 24 tool round cap after at least one successful write, the chunk counts as done instead of failing the whole item. Long sessions no longer fail `superaligned import` on every attempt (#38)
+- **cli:** `superaligned connect openclaw` and `disconnect openclaw` change OpenClaw's config through `openclaw plugins install|uninstall` and `openclaw config patch --stdin` when the `openclaw` binary is on PATH, so changes are validated, backed up and hot-reloaded. Direct file edits remain only as the fallback (#40)
+- **hermes:** Hermes memory replace and remove are mirrored: the provider finds the previous entry from `previous_content`, then supersedes or retracts it instead of adding a duplicate or doing nothing (#37)
+- **sdk-ts:** A non-integer or out-of-range `timeoutMs` returns a typed `ConfigError` or `InvalidRequest` instead of a raw `RangeError` (#39)
+
 ## [0.6.1] - 2026-12-12
 
 ### Fixes
