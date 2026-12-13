@@ -1,0 +1,439 @@
+use std::collections::HashSet;
+use std::sync::{Mutex, PoisonError};
+
+use tokio_postgres::{Client, Row};
+
+use crate::core::search::vector::{VectorHit, decode_unit_f16_le};
+use crate::store::port::{EntityVectorHit, StoreError};
+use crate::store::postgres::embeddings::{CURRENT, LABEL, SCAN_ENTITIES, SCAN_IDS};
+use crate::store::postgres::store_error;
+use crate::store::schema;
+
+const SCAN_BATCH: i64 = 512;
+const SYNC_BATCH_MAX: usize = 256;
+const UNSYNCED: &str =
+    "select node_id, model_id, dims, vec from memory_embeddings where emb is null limit $1";
+
+pub(super) trait VectorSearch {
+    async fn nearest(
+        &self,
+        client: &Client,
+        model_id: &str,
+        query: &[f32],
+        ids: &[String],
+        limit: usize,
+    ) -> Result<Vec<VectorHit>, StoreError>;
+
+    async fn cosines(
+        &self,
+        client: &Client,
+        model_id: &str,
+        query: &[f32],
+        ids: &[String],
+    ) -> Result<Vec<VectorHit>, StoreError>;
+
+    async fn entities(
+        &self,
+        client: &Client,
+        model_id: &str,
+        query: &[f32],
+        limit: usize,
+    ) -> Result<Vec<EntityVectorHit>, StoreError>;
+
+    async fn sync(&self, client: &Client, schema: &str, limit: usize) -> Result<usize, StoreError>;
+}
+
+pub(super) struct Scan;
+
+pub(super) struct Pgvector {
+    vs: String,
+    hnsw: Mutex<HashSet<String>>,
+}
+
+pub(super) enum VectorBackend {
+    Scan(Scan),
+    Pgvector(Pgvector),
+}
+
+pub(super) static SCAN: VectorBackend = VectorBackend::Scan(Scan);
+
+impl VectorBackend {
+    pub(super) fn pgvector(vs: String) -> Self {
+        Self::Pgvector(Pgvector {
+            vs,
+            hnsw: Mutex::new(HashSet::new()),
+        })
+    }
+}
+
+impl VectorSearch for VectorBackend {
+    async fn nearest(
+        &self,
+        client: &Client,
+        model_id: &str,
+        query: &[f32],
+        ids: &[String],
+        limit: usize,
+    ) -> Result<Vec<VectorHit>, StoreError> {
+        match self {
+            Self::Scan(s) => s.nearest(client, model_id, query, ids, limit).await,
+            Self::Pgvector(p) => p.nearest(client, model_id, query, ids, limit).await,
+        }
+    }
+
+    async fn cosines(
+        &self,
+        client: &Client,
+        model_id: &str,
+        query: &[f32],
+        ids: &[String],
+    ) -> Result<Vec<VectorHit>, StoreError> {
+        match self {
+            Self::Scan(s) => s.cosines(client, model_id, query, ids).await,
+            Self::Pgvector(p) => p.cosines(client, model_id, query, ids).await,
+        }
+    }
+
+    async fn entities(
+        &self,
+        client: &Client,
+        model_id: &str,
+        query: &[f32],
+        limit: usize,
+    ) -> Result<Vec<EntityVectorHit>, StoreError> {
+        match self {
+            Self::Scan(s) => s.entities(client, model_id, query, limit).await,
+            Self::Pgvector(p) => p.entities(client, model_id, query, limit).await,
+        }
+    }
+
+    async fn sync(&self, client: &Client, schema: &str, limit: usize) -> Result<usize, StoreError> {
+        match self {
+            Self::Scan(s) => s.sync(client, schema, limit).await,
+            Self::Pgvector(p) => p.sync(client, schema, limit).await,
+        }
+    }
+}
+
+fn dot(a: &[f32], b: &[f32]) -> f64 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| f64::from(*x) * f64::from(*y))
+        .sum()
+}
+
+fn row_unit(row: &Row, dims_at: usize, vec_at: usize) -> Option<Vec<f32>> {
+    let dims = usize::try_from(row.get::<_, i32>(dims_at)).ok()?;
+    decode_unit_f16_le(row.get(vec_at), dims)
+}
+
+fn by_cosine(a: f64, b: f64) -> std::cmp::Ordering {
+    b.partial_cmp(&a).unwrap_or(std::cmp::Ordering::Equal)
+}
+
+fn top(mut hits: Vec<VectorHit>, limit: usize) -> Vec<VectorHit> {
+    hits.sort_by(|a, b| by_cosine(a.cosine, b.cosine).then_with(|| a.id.cmp(&b.id)));
+    hits.truncate(limit);
+    hits
+}
+
+fn literal(model_id: &str) -> String {
+    format!("'{}'", model_id.replace('\'', "''"))
+}
+
+fn halfvec_text(unit: &[f32]) -> String {
+    let parts: Vec<String> = unit.iter().map(f32::to_string).collect();
+    format!("[{}]", parts.join(","))
+}
+
+fn hits_of(rows: &[Row]) -> Vec<VectorHit> {
+    rows.iter()
+        .map(|row| VectorHit {
+            id: row.get(0),
+            cosine: row.get(1),
+        })
+        .collect()
+}
+
+impl Scan {
+    async fn each(
+        client: &Client,
+        model_id: &str,
+        ids: &[String],
+        mut visit: impl FnMut(String, Vec<f32>),
+    ) -> Result<(), StoreError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut after = String::new();
+        loop {
+            let rows = client
+                .query(&*SCAN_IDS, &[&model_id, &ids, &after, &SCAN_BATCH])
+                .await
+                .map_err(store_error)?;
+            let full = i64::try_from(rows.len()).is_ok_and(|n| n == SCAN_BATCH);
+            for row in &rows {
+                let id: String = row.get(0);
+                after.clone_from(&id);
+                if let Some(unit) = row_unit(row, 1, 2) {
+                    visit(id, unit);
+                }
+            }
+            if !full {
+                return Ok(());
+            }
+        }
+    }
+
+    pub(super) async fn load(
+        client: &Client,
+        model_id: &str,
+        ids: &[String],
+    ) -> Result<Vec<(String, Vec<f32>)>, StoreError> {
+        let mut out: Vec<(String, Vec<f32>)> = Vec::new();
+        Self::each(client, model_id, ids, |id, unit| out.push((id, unit))).await?;
+        Ok(out)
+    }
+}
+
+impl VectorSearch for Scan {
+    async fn nearest(
+        &self,
+        client: &Client,
+        model_id: &str,
+        query: &[f32],
+        ids: &[String],
+        limit: usize,
+    ) -> Result<Vec<VectorHit>, StoreError> {
+        let hits = self.cosines(client, model_id, query, ids).await?;
+        Ok(top(hits, limit))
+    }
+
+    async fn cosines(
+        &self,
+        client: &Client,
+        model_id: &str,
+        query: &[f32],
+        ids: &[String],
+    ) -> Result<Vec<VectorHit>, StoreError> {
+        let mut hits: Vec<VectorHit> = Vec::new();
+        Self::each(client, model_id, ids, |id, unit| {
+            if unit.len() == query.len() {
+                hits.push(VectorHit {
+                    id,
+                    cosine: dot(&unit, query),
+                });
+            }
+        })
+        .await?;
+        Ok(hits)
+    }
+
+    async fn entities(
+        &self,
+        client: &Client,
+        model_id: &str,
+        query: &[f32],
+        limit: usize,
+    ) -> Result<Vec<EntityVectorHit>, StoreError> {
+        let mut hits: Vec<EntityVectorHit> = Vec::new();
+        let mut after = String::new();
+        loop {
+            let rows = client
+                .query(&*SCAN_ENTITIES, &[&model_id, &after, &SCAN_BATCH])
+                .await
+                .map_err(store_error)?;
+            let full = i64::try_from(rows.len()).is_ok_and(|n| n == SCAN_BATCH);
+            for row in &rows {
+                let id: String = row.get(0);
+                after.clone_from(&id);
+                let Some(unit) = row_unit(row, 1, 2).filter(|u| u.len() == query.len()) else {
+                    continue;
+                };
+                hits.push(EntityVectorHit {
+                    node_id: id,
+                    cosine: dot(&unit, query),
+                    kind: row.get(3),
+                    label: row.get(4),
+                });
+            }
+            if !full {
+                break;
+            }
+        }
+        hits.sort_by(|a, b| by_cosine(a.cosine, b.cosine).then_with(|| a.node_id.cmp(&b.node_id)));
+        hits.truncate(limit);
+        Ok(hits)
+    }
+
+    async fn sync(
+        &self,
+        _client: &Client,
+        _schema: &str,
+        _limit: usize,
+    ) -> Result<usize, StoreError> {
+        Ok(0)
+    }
+}
+
+impl Pgvector {
+    fn ty(&self, dims: usize) -> String {
+        format!("{}.halfvec({dims})", schema::quote_schema(&self.vs))
+    }
+
+    fn distance(&self, dims: usize) -> String {
+        format!(
+            "(e.emb::{ty} operator({vs}.<=>) $1::text::{ty})",
+            ty = self.ty(dims),
+            vs = schema::quote_schema(&self.vs)
+        )
+    }
+
+    async fn ensure_hnsw(
+        &self,
+        client: &Client,
+        schema: &str,
+        model_id: &str,
+        dims: usize,
+    ) -> Result<(), StoreError> {
+        let digest = crate::core::content_hash::sha256_hex(&format!("{model_id}\u{0}{dims}"));
+        let name = format!("memory_embeddings_hnsw_{}", &digest[..16]);
+        let key = format!("{schema}.{name}");
+        if self
+            .hnsw
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&key)
+        {
+            return Ok(());
+        }
+        let sql = format!(
+            "create index if not exists {name} on memory_embeddings using hnsw ((emb::{ty}) {vs}.halfvec_cosine_ops) where model_id = {m}",
+            ty = self.ty(dims),
+            vs = schema::quote_schema(&self.vs),
+            m = literal(model_id)
+        );
+        client.batch_execute(&sql).await.map_err(store_error)?;
+        self.hnsw
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key);
+        Ok(())
+    }
+}
+
+impl VectorSearch for Pgvector {
+    async fn nearest(
+        &self,
+        client: &Client,
+        model_id: &str,
+        query: &[f32],
+        ids: &[String],
+        limit: usize,
+    ) -> Result<Vec<VectorHit>, StoreError> {
+        if ids.is_empty() || limit == 0 || query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "select e.node_id, 1 - {d} {cur} and e.model_id = {m} and e.node_id = any($2) order by {d} limit $3",
+            d = self.distance(query.len()),
+            cur = *CURRENT,
+            m = literal(model_id)
+        );
+        let lim = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = client
+            .query(&sql, &[&halfvec_text(query), &ids, &lim])
+            .await
+            .map_err(store_error)?;
+        Ok(top(hits_of(&rows), limit))
+    }
+
+    async fn cosines(
+        &self,
+        client: &Client,
+        model_id: &str,
+        query: &[f32],
+        ids: &[String],
+    ) -> Result<Vec<VectorHit>, StoreError> {
+        if ids.is_empty() || query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "select e.node_id, 1 - {d} {cur} and e.model_id = {m} and e.node_id = any($2)",
+            d = self.distance(query.len()),
+            cur = *CURRENT,
+            m = literal(model_id)
+        );
+        let rows = client
+            .query(&sql, &[&halfvec_text(query), &ids])
+            .await
+            .map_err(store_error)?;
+        Ok(hits_of(&rows))
+    }
+
+    async fn entities(
+        &self,
+        client: &Client,
+        model_id: &str,
+        query: &[f32],
+        limit: usize,
+    ) -> Result<Vec<EntityVectorHit>, StoreError> {
+        if limit == 0 || query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "select e.node_id, 1 - {d}, n.type, {LABEL} {cur} and e.model_id = {m} and n.content is null order by {d} limit $2",
+            d = self.distance(query.len()),
+            cur = *CURRENT,
+            m = literal(model_id)
+        );
+        let lim = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = client
+            .query(&sql, &[&halfvec_text(query), &lim])
+            .await
+            .map_err(store_error)?;
+        Ok(rows
+            .iter()
+            .map(|row| EntityVectorHit {
+                node_id: row.get(0),
+                cosine: row.get(1),
+                kind: row.get(2),
+                label: row.get(3),
+            })
+            .collect())
+    }
+
+    async fn sync(&self, client: &Client, schema: &str, limit: usize) -> Result<usize, StoreError> {
+        let lim = i64::try_from(limit.clamp(1, SYNC_BATCH_MAX)).unwrap_or(1);
+        let rows = client.query(UNSYNCED, &[&lim]).await.map_err(store_error)?;
+        let mut ids: Vec<String> = Vec::with_capacity(rows.len());
+        let mut texts: Vec<String> = Vec::with_capacity(rows.len());
+        let mut models: Vec<(String, usize)> = Vec::new();
+        for row in &rows {
+            let Some(unit) = row_unit(row, 2, 3) else {
+                continue;
+            };
+            let model: String = row.get(1);
+            if !models.iter().any(|(m, d)| *m == model && *d == unit.len()) {
+                models.push((model, unit.len()));
+            }
+            ids.push(row.get(0));
+            texts.push(halfvec_text(&unit));
+        }
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let sql = format!(
+            "update memory_embeddings e set emb = t.v::{}.halfvec from unnest($1::text[], $2::text[]) as t(id, v) where e.node_id = t.id",
+            schema::quote_schema(&self.vs)
+        );
+        let synced = client
+            .execute(&sql, &[&ids, &texts])
+            .await
+            .map_err(store_error)?;
+        for (model, dims) in models {
+            self.ensure_hnsw(client, schema, &model, dims).await?;
+        }
+        Ok(usize::try_from(synced).unwrap_or(ids.len()))
+    }
+}

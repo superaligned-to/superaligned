@@ -77,6 +77,12 @@ async fn open_with_pool(
             schema::rename_legacy(migration.client()).await?;
         }
         let opened = schema::migrate(&migration.client_arc(), &schema).await?;
+        if let Some(vs) = schema::detect_pgvector(migration.client()).await? {
+            schema::add_vector_column(migration.client(), &vs).await?;
+            let _ = pool
+                .vectors
+                .set(super::vectors::VectorBackend::pgvector(vs));
+        }
         if graph == DEFAULT_GRAPH {
             schema::install_catalog(migration.client()).await?;
         }

@@ -1,16 +1,16 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
-use crate::core::search::vector::{VectorIndex, encode_f16_le};
+use crate::core::search::vector::encode_f16_le;
 use crate::service::config::EmbeddingsConfig;
 use crate::service::service::GraphServices;
-use crate::store::port::{EmbeddingWatermark, MemoryEmbeddingRow, StorageLike, StoreError};
+use crate::store::port::{MemoryEmbeddingRow, StorageLike, StoreError};
 
 use super::client::EmbeddingClient;
 
@@ -33,16 +33,9 @@ pub struct EmbeddingsStatus {
     pub errors: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
-    pub ram_bytes: u64,
     pub timeout_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub query_p50_ms: Option<f64>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct GraphLoadedState {
-    watermark: EmbeddingWatermark,
-    clear_epoch: u64,
 }
 
 pub struct EmbeddingRuntime {
@@ -52,9 +45,6 @@ pub struct EmbeddingRuntime {
     errors: AtomicU64,
     last_error: Mutex<Option<String>>,
     latencies_ms: Mutex<VecDeque<f64>>,
-    indexes: RwLock<HashMap<String, Arc<RwLock<VectorIndex>>>>,
-    loaded: Mutex<HashMap<String, GraphLoadedState>>,
-    clear_epochs: Mutex<HashMap<String, u64>>,
     graph_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
@@ -86,9 +76,6 @@ impl EmbeddingRuntime {
             errors: AtomicU64::new(errors),
             last_error: Mutex::new(init_err),
             latencies_ms: Mutex::new(VecDeque::with_capacity(LATENCY_WINDOW)),
-            indexes: RwLock::new(HashMap::new()),
-            loaded: Mutex::new(HashMap::new()),
-            clear_epochs: Mutex::new(HashMap::new()),
             graph_locks: Mutex::new(HashMap::new()),
         }
     }
@@ -103,25 +90,6 @@ impl EmbeddingRuntime {
                 .entry(graph.to_owned())
                 .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
         )
-    }
-
-    fn clear_epoch_of(&self, graph: &str) -> u64 {
-        self.clear_epochs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(graph)
-            .copied()
-            .unwrap_or(0)
-    }
-
-    fn bump_clear_epoch(&self, graph: &str) -> u64 {
-        let mut epochs = self
-            .clear_epochs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let slot = epochs.entry(graph.to_owned()).or_insert(0);
-        *slot = slot.saturating_add(1);
-        *slot
     }
 
     #[must_use]
@@ -148,99 +116,6 @@ impl EmbeddingRuntime {
         if self.is_enabled() {
             self.notify.notify_one();
         }
-    }
-
-    #[must_use]
-    pub fn index_for(&self, graph: &str) -> Arc<RwLock<VectorIndex>> {
-        if let Some(existing) = self
-            .indexes
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(graph)
-        {
-            return Arc::clone(existing);
-        }
-        let mut map = self.indexes.write().unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(
-            map.entry(graph.to_owned()).or_insert_with(|| {
-                Arc::new(RwLock::new(VectorIndex::new(self.model_identity(), 0)))
-            }),
-        )
-    }
-
-    pub fn remove_id(&self, graph: &str, id: &str) {
-        if let Some(index) = self
-            .indexes
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(graph)
-        {
-            index
-                .write()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(id);
-        }
-    }
-
-    pub fn clear_memory_index(&self, graph: &str) {
-        self.bump_clear_epoch(graph);
-        if let Some(index) = self
-            .indexes
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(graph)
-        {
-            index
-                .write()
-                .unwrap_or_else(PoisonError::into_inner)
-                .reset_model(self.model_identity(), 0);
-        }
-        self.loaded
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(graph);
-    }
-
-    pub fn drop_memory_index(&self, graph: &str) {
-        self.bump_clear_epoch(graph);
-        self.indexes
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(graph);
-        self.loaded
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(graph);
-    }
-
-    pub fn retain_indexes(&self, keep: impl Fn(&str) -> bool) {
-        self.indexes
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|g, _| keep(g));
-        self.loaded
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|g, _| keep(g));
-        self.graph_locks
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|g, lock| keep(g) || Arc::strong_count(lock) > 1);
-    }
-
-    pub fn invalidate_loaded(&self, graph: &str) {
-        self.loaded
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(graph);
-    }
-
-    #[must_use]
-    pub fn has_graph_index(&self, graph: &str) -> bool {
-        self.indexes
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains_key(graph)
     }
 
     pub fn record_error(&self, err: impl Into<String>) {
@@ -294,60 +169,6 @@ impl EmbeddingRuntime {
         }
     }
 
-    pub async fn ensure_loaded<S: StorageLike>(
-        &self,
-        graph: &str,
-        storage: &S,
-    ) -> Result<usize, StoreError> {
-        if !self.is_enabled() {
-            return Ok(0);
-        }
-        let lock = self.graph_lock(graph);
-        let _guard = lock.lock().await;
-        let model_id = self.model_identity();
-        let watermark = storage.embedding_watermark(&model_id).await?;
-        let epoch_before = self.clear_epoch_of(graph);
-        let cached_matches = self
-            .loaded
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(graph)
-            .is_some_and(|state| state.watermark == watermark && state.clear_epoch == epoch_before)
-            && self.has_graph_index(graph);
-        if cached_matches {
-            return Ok(self
-                .index_for(graph)
-                .read()
-                .unwrap_or_else(PoisonError::into_inner)
-                .len());
-        }
-        let rows = storage.load_memory_embeddings(&model_id).await?;
-        if self.clear_epoch_of(graph) != epoch_before {
-            return Ok(0);
-        }
-        let index = self.index_for(graph);
-        let mut guard = index.write().unwrap_or_else(PoisonError::into_inner);
-        guard.reset_model(&model_id, 0);
-        let mut count = 0usize;
-        for row in &rows {
-            if guard.upsert_bytes(&row.node_id, &row.model_id, row.dims, &row.vec) {
-                count += 1;
-            }
-        }
-        drop(guard);
-        self.loaded
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                graph.to_owned(),
-                GraphLoadedState {
-                    watermark,
-                    clear_epoch: epoch_before,
-                },
-            );
-        Ok(count)
-    }
-
     pub async fn backfill_once<S: StorageLike>(
         &self,
         graph: &str,
@@ -357,17 +178,17 @@ impl EmbeddingRuntime {
         let Some(client) = &self.client else {
             return Ok(0);
         };
-        self.ensure_loaded(graph, storage)
+        let synced = storage
+            .sync_vector_column(batch_size)
             .await
             .map_err(|e| e.to_string())?;
-        let epoch_before = self.clear_epoch_of(graph);
         let model_id = self.model_identity();
         let pending = storage
             .list_pending_embeddings(&model_id, batch_size)
             .await
             .map_err(|e| e.to_string())?;
         if pending.is_empty() {
-            return Ok(0);
+            return Ok(synced);
         }
         let texts: Vec<String> = pending.iter().map(|row| row.content.clone()).collect();
         let vectors = match client.embed_batch(&texts).await {
@@ -377,53 +198,29 @@ impl EmbeddingRuntime {
                 return Err(err);
             }
         };
-        let mut rows = Vec::with_capacity(pending.len());
-        for (item, vec) in pending.into_iter().zip(vectors) {
-            let dims = vec.len();
-            let Some(bytes) = encode_f16_le(&vec) else {
-                continue;
-            };
-            rows.push(MemoryEmbeddingRow {
-                node_id: item.node_id,
-                content_hash: item.content_hash,
-                model_id: model_id.clone(),
-                dims,
-                vec: bytes,
-            });
-        }
+        let rows: Vec<MemoryEmbeddingRow> = pending
+            .into_iter()
+            .zip(vectors)
+            .filter_map(|(item, vec)| {
+                Some(MemoryEmbeddingRow {
+                    node_id: item.node_id,
+                    content_hash: item.content_hash,
+                    model_id: model_id.clone(),
+                    dims: vec.len(),
+                    vec: encode_f16_le(&vec)?,
+                })
+            })
+            .collect();
         if rows.is_empty() {
-            return Ok(0);
+            return Ok(synced);
         }
         let lock = self.graph_lock(graph);
         let _guard = lock.lock().await;
-        if self.clear_epoch_of(graph) != epoch_before {
-            return Ok(0);
-        }
         let written = storage
             .upsert_memory_embeddings(&rows)
             .await
             .map_err(|e| e.to_string())?;
-        let watermark = storage
-            .embedding_watermark(&model_id)
-            .await
-            .map_err(|e| e.to_string())?;
-        let index = self.index_for(graph);
-        let mut guard = index.write().unwrap_or_else(PoisonError::into_inner);
-        for row in &rows {
-            guard.upsert_bytes(&row.node_id, &row.model_id, row.dims, &row.vec);
-        }
-        drop(guard);
-        self.loaded
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                graph.to_owned(),
-                GraphLoadedState {
-                    watermark,
-                    clear_epoch: epoch_before,
-                },
-            );
-        Ok(written)
+        Ok(written + synced)
     }
 
     pub async fn clear_graph<S: StorageLike>(
@@ -433,12 +230,10 @@ impl EmbeddingRuntime {
     ) -> Result<u64, StoreError> {
         let lock = self.graph_lock(graph);
         let _guard = lock.lock().await;
-        let removed = storage.clear_memory_embeddings().await?;
-        self.clear_memory_index(graph);
-        Ok(removed)
+        storage.clear_memory_embeddings().await
     }
 
-    pub async fn status_for<S: StorageLike>(&self, graph: &str, storage: &S) -> EmbeddingsStatus {
+    pub async fn status_for<S: StorageLike>(&self, storage: &S) -> EmbeddingsStatus {
         let enabled = self.is_enabled();
         let model = self.model_identity();
         let stats = if enabled && !model.is_empty() {
@@ -446,25 +241,12 @@ impl EmbeddingRuntime {
         } else {
             crate::store::port::EmbeddingStoreStats::default()
         };
-        let (dims, loaded_count, ram_bytes) = if let Some(idx) = self
-            .indexes
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(graph)
-        {
-            let guard = idx.read().unwrap_or_else(PoisonError::into_inner);
-            (guard.dims(), guard.len(), guard.byte_size())
-        } else {
-            (0, 0, 0)
-        };
-        let ready =
-            enabled && (stats.total_live == 0 || loaded_count > 0 || stats.embedded_for_model > 0);
         EmbeddingsStatus {
             enabled,
             mode: self.cfg.mode.as_str().to_owned(),
-            ready,
+            ready: enabled && (stats.total_live == 0 || stats.embedded_for_model > 0),
             model,
-            dims,
+            dims: stats.dims,
             embedded: stats.embedded_for_model,
             total: stats.total_live,
             pending: stats.pending_for_model,
@@ -474,7 +256,6 @@ impl EmbeddingRuntime {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone(),
-            ram_bytes,
             timeout_ms: self.cfg.effective_timeout_ms(),
             query_p50_ms: self.query_p50_ms(),
         }

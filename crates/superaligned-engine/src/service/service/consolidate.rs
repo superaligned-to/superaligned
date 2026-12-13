@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -8,7 +8,7 @@ use crate::core::access::{Lifecycle, Permit, Write};
 use crate::core::entity_alias::normalize_entity;
 use crate::core::entity_type::classify_entity_subtype_in;
 use crate::core::search::bm25::words;
-use crate::core::search::vector::VectorIndex;
+use crate::core::search::vector::Vectors;
 use crate::core::temporal::{is_valid_as_of, parse_instant};
 use crate::core::types::{MemoryFile, MemoryOrigin, MemoryStatus, SupersessionCause};
 use crate::core::vocab::{Vocabulary, default_dormancy_days};
@@ -210,21 +210,11 @@ fn candidate_indices(
 
 fn large_bucket_vector_neighbors(
     group: &[&MemoryFile],
-    vec_index: Option<&Arc<RwLock<VectorIndex>>>,
+    vectors: &Vectors,
     floor: f64,
 ) -> HashMap<usize, Vec<usize>> {
     let mut neighbors: HashMap<usize, Vec<usize>> = HashMap::new();
-    let Some(idx) = vec_index else {
-        return neighbors;
-    };
-    if group.len() <= SMALL_BUCKET_LIMIT {
-        return neighbors;
-    }
-    let is_empty = idx
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_empty();
-    if is_empty {
+    if group.len() <= SMALL_BUCKET_LIMIT || vectors.is_empty() {
         return neighbors;
     }
     let mut id_to_pos: HashMap<&str, usize> = HashMap::with_capacity(group.len());
@@ -245,10 +235,7 @@ fn large_bucket_vector_neighbors(
         let Some(base_id) = group[pos].frontmatter.id() else {
             continue;
         };
-        let hits = idx
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .nearest_among(base_id, &bucket_ids, 12, floor);
+        let hits = vectors.nearest_among(base_id, &bucket_ids, 12, floor);
         for hit in hits {
             if let Some(&other_pos) = id_to_pos.get(hit.id.as_str())
                 && other_pos != pos
@@ -267,7 +254,7 @@ fn large_bucket_vector_neighbors(
 
 struct PlanInput {
     live: Vec<MemoryFile>,
-    vec_index: Option<Arc<RwLock<VectorIndex>>>,
+    vectors: Vectors,
     proj: Option<Arc<Projection>>,
     vocab: Arc<Vocabulary>,
     budget: usize,
@@ -282,7 +269,7 @@ struct PlanInput {
 fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
     let PlanInput {
         live,
-        vec_index,
+        vectors,
         proj,
         vocab,
         budget,
@@ -309,13 +296,7 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
         .collect();
 
     let vector_similar = |id_a: &str, id_b: &str, floor: f64| -> bool {
-        let Some(ref idx) = vec_index else {
-            return false;
-        };
-        let guard = idx.read().unwrap_or_else(PoisonError::into_inner);
-        guard
-            .cosine_between_ids(id_a, id_b)
-            .is_some_and(|c| c >= floor)
+        vectors.cosine(id_a, id_b).is_some_and(|c| c >= floor)
     };
 
     let mut ops: Vec<BatchOp> = Vec::new();
@@ -330,7 +311,7 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
         HashMap::new()
     };
     let cand_vec_neighbors =
-        large_bucket_vector_neighbors(&candidates, vec_index.as_ref(), CANDIDATE_COSINE_THRESHOLD);
+        large_bucket_vector_neighbors(&candidates, &vectors, CANDIDATE_COSINE_THRESHOLD);
     let mut visited_cand: HashSet<String> = HashSet::new();
     for (i, base) in candidates.iter().enumerate() {
         if ops.len() >= budget {
@@ -461,7 +442,7 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
             HashMap::new()
         };
         let vec_neighbors =
-            large_bucket_vector_neighbors(group, vec_index.as_ref(), DUPLICATE_COSINE_THRESHOLD);
+            large_bucket_vector_neighbors(group, &vectors, DUPLICATE_COSINE_THRESHOLD);
         let mut visited: HashSet<String> = HashSet::new();
         for (i, base) in group.iter().enumerate() {
             if ops.len() >= budget {
@@ -701,15 +682,24 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             })
             .collect();
 
-        let vec_index = self
-            .embeddings
-            .is_enabled()
-            .then(|| self.embeddings.index_for(&namespace));
+        let vectors = if self.embeddings.is_enabled() {
+            let ids: Vec<String> = live
+                .iter()
+                .filter_map(|f| f.frontmatter.id().map(str::to_owned))
+                .collect();
+            Vectors::new(
+                self.storage
+                    .load_embeddings(&self.embeddings.model_identity(), &ids)
+                    .await?,
+            )
+        } else {
+            Vectors::default()
+        };
         let proj = self.projections.get(&*self.storage, &namespace).await.ok();
         let threshold = usize::try_from(self.learning.corroboration_threshold).unwrap_or(2);
         let plan_input = PlanInput {
             live,
-            vec_index,
+            vectors,
             proj,
             vocab: Arc::clone(&self.vocab),
             budget,

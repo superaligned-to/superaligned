@@ -99,7 +99,7 @@ When total estimated projection memory exceeds the budget, the least recently us
 
 ## Optional semantic embeddings
 
-Semantic embeddings are strictly optional and disabled by default (`enabled = false`). Superaligned never requires `pgvector` or an embedded ONNX runtime: vectors are stored as packed `f16` `BYTEA` rows in plain PostgreSQL 18 and scanned in-memory alongside BM25 via Reciprocal Rank Fusion (RRF) with a semantic cosine similarity floor. Any timeout or unreachable endpoint fails open to pure BM25.
+Semantic embeddings are strictly optional and disabled by default (`enabled = false`). Vectors are stored as packed `f16` `BYTEA` rows in PostgreSQL and are never held in server memory between queries. When the database offers the `vector` extension, the server installs it, mirrors each vector into a `halfvec` column and searches a per-model HNSW index. Otherwise, including the bundled PostgreSQL used by the CLI and Desktop, each query scores the graph's vectors exactly in batches read from PostgreSQL, so plain PostgreSQL 18 is enough. Nothing needs configuring either way. Vector hits are fused with BM25 under a semantic cosine similarity floor. Memories and named entities are both embedded. Any timeout or unreachable endpoint fails open to pure BM25.
 
 Configure via `superaligned init --embeddings ollama|openai`, `superaligned embeddings setup`, or `[embeddings]` in `config.toml`:
 

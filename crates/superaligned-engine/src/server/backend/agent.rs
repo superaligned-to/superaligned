@@ -145,12 +145,10 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 c.access
                     .require(crate::core::access::Scope::Read, &graph_name)?;
                 let status = if target_name == svc.graph().as_str() {
-                    svc.embeddings()
-                        .status_for(target_name, svc.storage())
-                        .await
+                    svc.embeddings().status_for(svc.storage()).await
                 } else {
                     let g = b.graphs.get(target_name).await.map_err(|f| fail_of(&f))?;
-                    g.embeddings().status_for(target_name, g.storage()).await
+                    g.embeddings().status_for(g.storage()).await
                 };
                 let json = serde_json::to_value(&status)
                     .map_err(|e| Fail::other(format!("serialize embeddings status: {e}")))?;
@@ -190,10 +188,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                             .await;
                     }
                     svc.embeddings().notify_work();
-                    let status = svc
-                        .embeddings()
-                        .status_for(&target_name, svc.storage())
-                        .await;
+                    let status = svc.embeddings().status_for(svc.storage()).await;
                     let json = serde_json::to_value(&status)
                         .map_err(|e| Fail::other(format!("serialize embeddings status: {e}")))?;
                     Ok(Out::Json(json))
@@ -216,7 +211,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                             .await;
                     }
                     g.embeddings().notify_work();
-                    let status = g.embeddings().status_for(&target_name, g.storage()).await;
+                    let status = g.embeddings().status_for(g.storage()).await;
                     let json = serde_json::to_value(&status)
                         .map_err(|e| Fail::other(format!("serialize embeddings status: {e}")))?;
                     Ok(Out::Json(json))

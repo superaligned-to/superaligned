@@ -1,8 +1,93 @@
+use std::sync::LazyLock;
+
+use crate::core::search::vector::VectorHit;
 use crate::store::port::{
-    EmbeddingStoreStats, EmbeddingWatermark, MemoryEmbeddingRow, PendingEmbeddingRow,
+    EmbeddingStoreStats, EntityVectorHit, MemoryEmbeddingRow, PendingEmbeddingRow,
 };
+use crate::store::postgres::vectors::{Scan, VectorSearch};
 
 use super::*;
+
+const LIVE: &str = "n.revision_to is null \
+and lower(coalesce(n.properties->>'status', '')) not in ('archived', 'forgotten', 'retired') \
+and not (nullif(trim(coalesce(n.properties->>'supersessionCause', '')), '') is not null and nullif(trim(coalesce(n.properties->>'supersededBy', '')), '') is null)";
+
+pub(super) const LABEL: &str = "coalesce(nullif(trim(n.properties->>'name'), ''), nullif(trim(n.properties->>'title'), ''), nullif(trim(n.properties->>'key'), ''))";
+
+static EMBEDDABLE: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "((n.content is not null and length(trim(n.content)) > 0) or (n.content is null \
+and n.type not in ('node_type', 'edge_type', 'property_def') \
+and not (n.properties ? 'session') and {LABEL} is not null))"
+    )
+});
+
+static TEXT: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "case when n.content is not null then n.content else n.type || ': ' || {LABEL} || coalesce(E'\\n' || \
+(select string_agg(j.key || ': ' || j.value, E'\\n' order by j.key) from jsonb_each_text(n.properties) j \
+where j.key not in ('name', 'status', 'contentHash', 'session', 'supersededBy', 'supersessionCause') \
+and jsonb_typeof(n.properties -> j.key) in ('string', 'number', 'boolean')), '') end"
+    )
+});
+
+static HASH: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "case when n.content is not null then coalesce(nullif(n.properties->>'contentHash', ''), \
+encode(sha256(convert_to(n.content, 'UTF8')), 'hex')) else encode(sha256(convert_to({}, 'UTF8')), 'hex') end",
+        *TEXT
+    )
+});
+
+pub(super) static CURRENT: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "from memory_embeddings e join nodes n on n.id = e.node_id and {LIVE} and {} \
+where e.content_hash = {}",
+        *EMBEDDABLE, *HASH
+    )
+});
+
+static LIST_PENDING: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "select n.id, {hash}, {text} from nodes n left join memory_embeddings e on e.node_id = n.id \
+where {LIVE} and {emb} and (e.node_id is null or e.model_id <> $1 or e.content_hash <> {hash}) \
+order by n.revision_from desc, n.id asc limit $2",
+        hash = *HASH,
+        text = *TEXT,
+        emb = *EMBEDDABLE
+    )
+});
+
+static EMBEDDING_STATS: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "select count(*)::bigint, \
+count(*) filter (where e.node_id is not null and e.model_id = $1 and e.content_hash = {hash})::bigint, \
+count(*) filter (where e.node_id is not null and e.model_id <> $1)::bigint, \
+coalesce(max(e.dims) filter (where e.model_id = $1), 0) \
+from nodes n left join memory_embeddings e on e.node_id = n.id where {LIVE} and {emb}",
+        hash = *HASH,
+        emb = *EMBEDDABLE
+    )
+});
+
+static HAS_CURRENT: LazyLock<String> =
+    LazyLock::new(|| format!("select exists(select 1 {} and e.model_id = $1)", *CURRENT));
+
+pub(super) static SCAN_IDS: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "select e.node_id, e.dims, e.vec {} and e.model_id = $1 and e.node_id = any($2) \
+and e.node_id > $3 order by e.node_id limit $4",
+        *CURRENT
+    )
+});
+
+pub(super) static SCAN_ENTITIES: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "select e.node_id, e.dims, e.vec, n.type, {LABEL} {} and e.model_id = $1 and n.content is null \
+and e.node_id > $2 order by e.node_id limit $3",
+        *CURRENT
+    )
+});
 
 const UPSERT_EMBEDDINGS: &str = "insert into memory_embeddings (node_id, content_hash, model_id, dims, vec, updated_at) \
 select t.node_id, t.content_hash, t.model_id, t.dims, t.vec, clock_timestamp() \
@@ -15,58 +100,6 @@ model_id = excluded.model_id, \
 dims = excluded.dims, \
 vec = excluded.vec, \
 updated_at = clock_timestamp()";
-
-const LOAD_EMBEDDINGS: &str = "select e.node_id, e.content_hash, e.model_id, e.dims, e.vec \
-from memory_embeddings e \
-join nodes n on n.id = e.node_id and n.revision_to is null and n.content is not null \
-where e.model_id = $1 \
-and lower(coalesce(n.properties->>'status', '')) not in ('archived', 'forgotten', 'retired') \
-and not (nullif(trim(coalesce(n.properties->>'supersessionCause', '')), '') is not null and nullif(trim(coalesce(n.properties->>'supersededBy', '')), '') is null) \
-and e.content_hash = coalesce(nullif(n.properties->>'contentHash', ''), encode(sha256(convert_to(n.content, 'UTF8')), 'hex')) \
-order by e.node_id asc";
-
-const LIST_PENDING: &str = "select n.id, \
-coalesce(nullif(n.properties->>'contentHash', ''), encode(sha256(convert_to(n.content, 'UTF8')), 'hex')) as effective_hash, \
-n.content \
-from nodes n \
-left join memory_embeddings e on e.node_id = n.id \
-where n.revision_to is null \
-and n.content is not null \
-and length(trim(n.content)) > 0 \
-and lower(coalesce(n.properties->>'status', '')) not in ('archived', 'forgotten', 'retired') \
-and not (nullif(trim(coalesce(n.properties->>'supersessionCause', '')), '') is not null and nullif(trim(coalesce(n.properties->>'supersededBy', '')), '') is null) \
-and ( \
-  e.node_id is null \
-  or e.model_id <> $1 \
-  or e.content_hash <> coalesce(nullif(n.properties->>'contentHash', ''), encode(sha256(convert_to(n.content, 'UTF8')), 'hex')) \
-) \
-order by n.revision_from desc, n.id asc \
-limit $2";
-
-const EMBEDDING_STATS: &str = "select \
-count(*)::bigint as total_live, \
-count(*) filter ( \
-  where e.node_id is not null \
-  and e.model_id = $1 \
-  and e.content_hash = coalesce(nullif(n.properties->>'contentHash', ''), encode(sha256(convert_to(n.content, 'UTF8')), 'hex')) \
-)::bigint as embedded_for_model, \
-count(*) filter (where e.node_id is not null and e.model_id <> $1)::bigint as stale_models \
-from nodes n \
-left join memory_embeddings e on e.node_id = n.id \
-where n.revision_to is null and n.content is not null and length(trim(n.content)) > 0 \
-and lower(coalesce(n.properties->>'status', '')) not in ('archived', 'forgotten', 'retired') \
-and not (nullif(trim(coalesce(n.properties->>'supersessionCause', '')), '') is not null and nullif(trim(coalesce(n.properties->>'supersededBy', '')), '') is null)";
-
-const EMBEDDING_WATERMARK: &str = "select \
-count(*)::bigint, \
-coalesce(to_char(max(e.updated_at) at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), ''), \
-coalesce(sum(hashtext(e.node_id || ':' || e.content_hash))::bigint, 0) \
-from memory_embeddings e \
-join nodes n on n.id = e.node_id and n.revision_to is null and n.content is not null \
-where e.model_id = $1 \
-and lower(coalesce(n.properties->>'status', '')) not in ('archived', 'forgotten', 'retired') \
-and not (nullif(trim(coalesce(n.properties->>'supersessionCause', '')), '') is not null and nullif(trim(coalesce(n.properties->>'supersededBy', '')), '') is null) \
-and e.content_hash = coalesce(nullif(n.properties->>'contentHash', ''), encode(sha256(convert_to(n.content, 'UTF8')), 'hex'))";
 
 const CLEAR_EMBEDDINGS: &str = "delete from memory_embeddings";
 
@@ -92,43 +125,90 @@ impl Backend {
             dims.push(dim_i32);
             vecs.push(row.vec.as_slice());
         }
-        let work = self.work_client().await?;
-        let written = work
-            .client()
-            .execute(
-                UPSERT_EMBEDDINGS,
-                &[&node_ids, &content_hashes, &model_ids, &dims, &vecs],
-            )
-            .await
-            .map_err(store_error)?;
+        let written = {
+            let work = self.work_client().await?;
+            work.client()
+                .execute(
+                    UPSERT_EMBEDDINGS,
+                    &[&node_ids, &content_hashes, &model_ids, &dims, &vecs],
+                )
+                .await
+                .map_err(store_error)?
+        };
+        self.sync_vector_column(rows.len()).await?;
         Ok(usize::try_from(written).unwrap_or(rows.len()))
     }
 
-    pub(super) async fn load_memory_embeddings(
-        &self,
-        model_id: &str,
-    ) -> Result<Vec<MemoryEmbeddingRow>, StoreError> {
+    pub(super) async fn sync_vector_column(&self, limit: usize) -> Result<usize, StoreError> {
         let work = self.work_client().await?;
-        let rows = work
+        self.vectors()
+            .sync(work.client(), &self.schema, limit)
+            .await
+    }
+
+    pub(super) async fn has_embeddings(&self, model_id: &str) -> Result<bool, StoreError> {
+        let work = self.work_client().await?;
+        let row = work
             .client()
-            .query(LOAD_EMBEDDINGS, &[&model_id])
+            .query_one(&*HAS_CURRENT, &[&model_id])
             .await
             .map_err(store_error)?;
-        let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            let dims_i32: i32 = row.get(3);
-            let Ok(dims) = usize::try_from(dims_i32) else {
-                continue;
-            };
-            out.push(MemoryEmbeddingRow {
-                node_id: row.get(0),
-                content_hash: row.get(1),
-                model_id: row.get(2),
-                dims,
-                vec: row.get(4),
-            });
+        Ok(row.get(0))
+    }
+
+    pub(super) async fn nearest_embeddings(
+        &self,
+        model_id: &str,
+        query: &[f32],
+        ids: &[String],
+        limit: usize,
+    ) -> Result<Vec<VectorHit>, StoreError> {
+        if ids.is_empty() || limit == 0 || query.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(out)
+        let work = self.work_client().await?;
+        self.vectors()
+            .nearest(work.client(), model_id, query, ids, limit)
+            .await
+    }
+
+    pub(super) async fn embedding_cosines(
+        &self,
+        model_id: &str,
+        query: &[f32],
+        ids: &[String],
+    ) -> Result<Vec<VectorHit>, StoreError> {
+        if ids.is_empty() || query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let work = self.work_client().await?;
+        self.vectors()
+            .cosines(work.client(), model_id, query, ids)
+            .await
+    }
+
+    pub(super) async fn nearest_entity_embeddings(
+        &self,
+        model_id: &str,
+        query: &[f32],
+        limit: usize,
+    ) -> Result<Vec<EntityVectorHit>, StoreError> {
+        if limit == 0 || query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let work = self.work_client().await?;
+        self.vectors()
+            .entities(work.client(), model_id, query, limit)
+            .await
+    }
+
+    pub(super) async fn load_embeddings(
+        &self,
+        model_id: &str,
+        ids: &[String],
+    ) -> Result<Vec<(String, Vec<f32>)>, StoreError> {
+        let work = self.work_client().await?;
+        Scan::load(work.client(), model_id, ids).await
     }
 
     pub(super) async fn list_pending_embeddings(
@@ -143,18 +223,17 @@ impl Backend {
         let work = self.work_client().await?;
         let rows = work
             .client()
-            .query(LIST_PENDING, &[&model_id, &lim])
+            .query(&*LIST_PENDING, &[&model_id, &lim])
             .await
             .map_err(store_error)?;
-        let mut out = Vec::with_capacity(rows.len());
-        for row in rows {
-            out.push(PendingEmbeddingRow {
+        Ok(rows
+            .into_iter()
+            .map(|row| PendingEmbeddingRow {
                 node_id: row.get(0),
                 content_hash: row.get(1),
                 content: row.get(2),
-            });
-        }
-        Ok(out)
+            })
+            .collect())
     }
 
     pub(super) async fn embedding_stats(
@@ -164,34 +243,19 @@ impl Backend {
         let work = self.work_client().await?;
         let row = work
             .client()
-            .query_one(EMBEDDING_STATS, &[&model_id])
+            .query_one(&*EMBEDDING_STATS, &[&model_id])
             .await
             .map_err(store_error)?;
         let total_live = u64::try_from(row.get::<_, i64>(0)).unwrap_or(0);
         let embedded_for_model = u64::try_from(row.get::<_, i64>(1)).unwrap_or(0);
         let stale_models = u64::try_from(row.get::<_, i64>(2)).unwrap_or(0);
+        let dims = usize::try_from(row.get::<_, i32>(3)).unwrap_or(0);
         Ok(EmbeddingStoreStats {
             total_live,
             embedded_for_model,
             pending_for_model: total_live.saturating_sub(embedded_for_model),
             stale_models,
-        })
-    }
-
-    pub(super) async fn embedding_watermark(
-        &self,
-        model_id: &str,
-    ) -> Result<EmbeddingWatermark, StoreError> {
-        let work = self.work_client().await?;
-        let row = work
-            .client()
-            .query_one(EMBEDDING_WATERMARK, &[&model_id])
-            .await
-            .map_err(store_error)?;
-        Ok(EmbeddingWatermark {
-            count: u64::try_from(row.get::<_, i64>(0)).unwrap_or(0),
-            max_updated_at: row.get(1),
-            digest: row.get(2),
+            dims,
         })
     }
 
@@ -212,13 +276,6 @@ impl PostgresStorage {
         self.backend.upsert_memory_embeddings(rows).await
     }
 
-    pub async fn load_memory_embeddings(
-        &self,
-        model_id: &str,
-    ) -> Result<Vec<MemoryEmbeddingRow>, StoreError> {
-        self.backend.load_memory_embeddings(model_id).await
-    }
-
     pub async fn list_pending_embeddings(
         &self,
         model_id: &str,
@@ -229,13 +286,6 @@ impl PostgresStorage {
 
     pub async fn embedding_stats(&self, model_id: &str) -> Result<EmbeddingStoreStats, StoreError> {
         self.backend.embedding_stats(model_id).await
-    }
-
-    pub async fn embedding_watermark(
-        &self,
-        model_id: &str,
-    ) -> Result<EmbeddingWatermark, StoreError> {
-        self.backend.embedding_watermark(model_id).await
     }
 
     pub async fn clear_memory_embeddings(&self) -> Result<u64, StoreError> {

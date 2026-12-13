@@ -1,4 +1,4 @@
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use crate::core::access::{Permit, Read};
 use crate::core::graph::traverse::TraversalOptions;
@@ -6,6 +6,7 @@ use crate::core::rank::{
     RankDeps, RankRequest, Ranking, Weights, rank_seeded, seed_stage, vector_seed_rejection,
 };
 use crate::core::search::bm25::is_acknowledgement_prompt;
+use crate::core::search::vector::VectorHit;
 use crate::core::source::MemorySource;
 
 use crate::store::port::StorageLike;
@@ -18,6 +19,19 @@ use super::search::ArmedSearch;
 use super::{MemoryService, MsFn};
 
 pub type Stages = Vec<(&'static str, f64)>;
+
+const ENTITY_VECTOR_LIMIT: usize = 8;
+const BELOW_FLOOR_KEEP: usize = 4;
+
+fn floor_hits(hits: Vec<VectorHit>, min_cosine: f64, limit: usize) -> Vec<VectorHit> {
+    if hits.iter().any(|hit| hit.cosine >= min_cosine) {
+        return hits
+            .into_iter()
+            .filter(|hit| hit.cosine >= min_cosine)
+            .collect();
+    }
+    hits.into_iter().take(limit.min(BELOW_FLOOR_KEEP)).collect()
+}
 
 pub struct Laps {
     mono: MsFn,
@@ -125,91 +139,97 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
         let should_embed = self.embeddings.is_enabled()
             && !(rreq.min_relevance > 0.0 && is_acknowledgement_prompt(&rreq.prompt));
-        if should_embed {
-            let loaded_ok = self
-                .embeddings
-                .ensure_loaded(namespace, &*self.storage)
-                .await;
-            let index = self.embeddings.index_for(namespace);
-            let has_vectors = loaded_ok.is_ok()
-                && !index
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .is_empty();
-            if has_vectors {
-                let embed_started = std::time::Instant::now();
-                match self.embeddings.embed_query(&rreq.prompt).await {
-                    Ok(query_unit) => {
-                        let scope = proj.scope_index();
-                        let aliases = Some(&proj.aliases);
-                        let target_ws = rreq
-                            .strict_workspace
-                            .then_some(rreq.workspace.as_deref())
-                            .flatten()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty());
-                        let as_of_ms = seeded.as_of_ms;
-                        let allow = |id: &str| -> bool {
-                            let Some(file) = proj.snap.get_memory_by_id(id) else {
-                                return false;
-                            };
+        let model = self.embeddings.model_identity();
+        let has_vectors =
+            should_embed && self.storage.has_embeddings(&model).await.unwrap_or(false);
+        if should_embed && !has_vectors {
+            seeded.vector_used = false;
+            seeded.vector_degraded = true;
+        }
+        if has_vectors {
+            let started = std::time::Instant::now();
+            let embedded = self.embeddings.embed_query(&rreq.prompt).await;
+            let searched = match embedded {
+                Ok(query) => {
+                    let target_ws = rreq
+                        .strict_workspace
+                        .then_some(rreq.workspace.as_deref())
+                        .flatten()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let allowed: Vec<String> = proj
+                        .snap
+                        .memories(&proj.ns)
+                        .iter()
+                        .filter(|file| {
                             vector_seed_rejection(
-                                &file,
-                                as_of_ms,
+                                file,
+                                seeded.as_of_ms,
                                 rreq.include_archived,
                                 rreq.filter_candidates,
                                 target_ws,
-                                scope,
-                                aliases,
+                                proj.scope_index(),
+                                Some(&proj.aliases),
                             )
                             .is_none()
-                        };
-                        let vec_limit = usize::try_from(rreq.width.max(1))
-                            .unwrap_or(16)
-                            .saturating_mul(2);
-                        let min_cos = if rreq.min_relevance > 0.0 {
-                            self.embeddings.min_cosine()
-                        } else {
-                            0.0
-                        };
-                        let guard = index.read().unwrap_or_else(PoisonError::into_inner);
-                        seeded.vector =
-                            guard.search_cosine_min(&query_unit, vec_limit, min_cos, Some(&allow));
-                        for lex in &seeded.lexical {
-                            if let Some(cos) = guard.cosine_with_id(&lex.id, &query_unit) {
-                                seeded.lexical_cosines.insert(lex.id.clone(), cos);
-                            }
-                        }
-                        seeded.min_cosine = min_cos;
-                        seeded.vector_used = true;
-                        seeded.vector_degraded = false;
-                    }
-                    Err(err) => {
-                        let elapsed_ms = (embed_started.elapsed().as_secs_f64() * 1000.0 * 100.0)
-                            .round()
-                            / 100.0;
-                        crate::core::log::warn(
-                            "embeddings",
-                            "query embedding failed; falling back to BM25",
-                            &[
-                                ("graph", serde_json::Value::String(namespace.to_owned())),
-                                ("elapsed_ms", crate::core::json::num(elapsed_ms)),
-                                (
-                                    "timeout_ms",
-                                    serde_json::Value::from(
-                                        self.embeddings.config().effective_timeout_ms(),
-                                    ),
-                                ),
-                                ("error", serde_json::Value::String(err)),
-                            ],
-                        );
-                        seeded.vector_used = false;
-                        seeded.vector_degraded = true;
-                    }
+                        })
+                        .filter_map(|file| file.frontmatter.id().map(str::to_owned))
+                        .collect();
+                    let limit = usize::try_from(rreq.width.max(1))
+                        .unwrap_or(16)
+                        .saturating_mul(2);
+                    let lexical_ids: Vec<String> =
+                        seeded.lexical.iter().map(|hit| hit.id.clone()).collect();
+                    let min_cos = if rreq.min_relevance > 0.0 {
+                        self.embeddings.min_cosine()
+                    } else {
+                        0.0
+                    };
+                    tokio::try_join!(
+                        self.storage
+                            .nearest_embeddings(&model, &query, &allowed, limit),
+                        self.storage.embedding_cosines(&model, &query, &lexical_ids),
+                        self.storage
+                            .nearest_entity_embeddings(&model, &query, ENTITY_VECTOR_LIMIT),
+                    )
+                    .map(|found| (found, min_cos, limit))
+                    .map_err(|e| e.to_string())
                 }
-            } else {
-                seeded.vector_used = false;
-                seeded.vector_degraded = true;
+                Err(err) => Err(err),
+            };
+            match searched {
+                Ok(((nearest, cosines, entities), min_cos, limit)) => {
+                    seeded.vector = floor_hits(nearest, min_cos, limit);
+                    seeded.lexical_cosines = cosines
+                        .into_iter()
+                        .map(|hit| (hit.id, hit.cosine))
+                        .collect();
+                    seeded.entity_vector = entities;
+                    seeded.min_cosine = min_cos;
+                    seeded.vector_used = true;
+                    seeded.vector_degraded = false;
+                }
+                Err(err) => {
+                    let elapsed_ms =
+                        (started.elapsed().as_secs_f64() * 1000.0 * 100.0).round() / 100.0;
+                    crate::core::log::warn(
+                        "embeddings",
+                        "vector search failed; falling back to BM25",
+                        &[
+                            ("graph", serde_json::Value::String(namespace.to_owned())),
+                            ("elapsed_ms", crate::core::json::num(elapsed_ms)),
+                            (
+                                "timeout_ms",
+                                serde_json::Value::from(
+                                    self.embeddings.config().effective_timeout_ms(),
+                                ),
+                            ),
+                            ("error", serde_json::Value::String(err)),
+                        ],
+                    );
+                    seeded.vector_used = false;
+                    seeded.vector_degraded = true;
+                }
             }
         }
         laps.lap("seed");

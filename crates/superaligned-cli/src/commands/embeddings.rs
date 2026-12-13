@@ -445,7 +445,6 @@ fn format_status_lines(val: &Value) -> Vec<String> {
     let total = val.get("total").and_then(Value::as_u64).unwrap_or(0);
     let pending = val.get("pending").and_then(Value::as_u64).unwrap_or(0);
     let errors = val.get("errors").and_then(Value::as_u64).unwrap_or(0);
-    let ram = val.get("ramBytes").and_then(Value::as_u64).unwrap_or(0);
     let mut lines = vec![format!(
         "embeddings: {} (mode: {mode})",
         if enabled { "enabled" } else { "off" }
@@ -460,10 +459,7 @@ fn format_status_lines(val: &Value) -> Vec<String> {
             "  coverage:   {embedded}/{total} embedded ({pending} pending)"
         ));
         if dims > 0 {
-            lines.push(format!(
-                "  index:      {dims} dims, {:.2} MB RAM",
-                ram as f64 / (1024.0 * 1024.0)
-            ));
+            lines.push(format!("  dims:       {dims}"));
         }
         if let Some(timeout_ms) = val.get("timeoutMs").and_then(Value::as_u64) {
             lines.push(format!("  timeout:    {timeout_ms} ms"));

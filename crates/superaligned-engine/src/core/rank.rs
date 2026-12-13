@@ -20,6 +20,7 @@ use crate::core::temporal::{
 };
 use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryStatus};
 use crate::core::vocab::default_decay_days;
+use crate::store::port::EntityVectorHit;
 
 const ARTIFACT_PREFIXES: [&str; 2] = ["artifacts/", "work/"];
 pub const DEFAULT_MIN_RELEVANCE: f64 = 0.42;
@@ -559,6 +560,7 @@ pub struct SeedOutcome {
     pub lexical: Vec<SearchHit>,
     pub vector: Vec<VectorHit>,
     pub lexical_cosines: HashMap<String, f64>,
+    pub entity_vector: Vec<EntityVectorHit>,
     pub min_cosine: f64,
     pub vector_used: bool,
     pub vector_degraded: bool,
@@ -655,6 +657,7 @@ pub fn seed_stage(
             lexical: Vec::new(),
             vector: Vec::new(),
             lexical_cosines: HashMap::new(),
+            entity_vector: Vec::new(),
             min_cosine: 0.0,
             vector_used: false,
             vector_degraded: false,
@@ -716,6 +719,7 @@ pub fn seed_stage(
             lexical: ok.lexical,
             vector: Vec::new(),
             lexical_cosines: HashMap::new(),
+            entity_vector: Vec::new(),
             min_cosine: 0.0,
             vector_used: false,
             vector_degraded: false,
@@ -934,6 +938,48 @@ pub fn entity_seeds_scoped(
                 }
             }
             Some(SearchHit::new(id, 1.0))
+        })
+        .collect()
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "semantic entity seeds need the graph, hits, alias table, scope index and scoping flags"
+)]
+fn semantic_entity_seeds(
+    graph: &GraphView,
+    hits: &[EntityVectorHit],
+    aliases: Option<&AliasTable>,
+    scope_index: &ScopeIndex,
+    workspace: Option<&str>,
+    include_archived: bool,
+    min_cosine: f64,
+    as_of_ms: f64,
+) -> Vec<SearchHit> {
+    hits.iter()
+        .filter(|hit| hit.cosine >= min_cosine)
+        .filter_map(|hit| {
+            let canon = resolve_entity_ref(&format!("{}:{}", hit.kind, hit.label), aliases);
+            if canon.is_empty() {
+                return None;
+            }
+            let id = format!("{ENTITY_PREFIX}{canon}");
+            let node = graph.nodes.get(&id)?;
+            if node.kind != NodeKind::Entity
+                || !entity_admitted_in_scope(
+                    graph,
+                    &id,
+                    scope_index,
+                    aliases,
+                    workspace,
+                    workspace.is_some(),
+                    include_archived,
+                    as_of_ms,
+                )
+            {
+                return None;
+            }
+            Some(SearchHit::new(id, hit.cosine.clamp(0.0, 1.0)))
         })
         .collect()
 }
@@ -1720,7 +1766,11 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
                 passing_vector.push(hit.clone());
             }
         }
-        fuse_rrf(&passing_lexical, &passing_vector)
+        if passing_vector.is_empty() {
+            scale_hits(&passing_lexical)
+        } else {
+            fuse_rrf(&passing_lexical, &passing_vector)
+        }
     } else {
         scale_hits(&passing_lexical)
     };
@@ -1728,7 +1778,7 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
         .strict_workspace
         .then_some(request.workspace.as_deref())
         .flatten();
-    let entity_named = deps
+    let mut entity_named = deps
         .graph
         .map(|graph| {
             entity_seeds_scoped(
@@ -1744,6 +1794,32 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             )
         })
         .unwrap_or_default();
+    if let Some(graph) = deps.graph {
+        let semantic = semantic_entity_seeds(
+            graph,
+            &seeded.entity_vector,
+            deps.aliases,
+            &scope,
+            scoped_ws,
+            request.include_archived,
+            seeded.min_cosine,
+            as_of_ms,
+        );
+        if !semantic.is_empty() {
+            let mut merged: BTreeMap<String, f64> = BTreeMap::new();
+            for hit in entity_named.iter().chain(semantic.iter()) {
+                let slot = merged.entry(hit.id.clone()).or_insert(0.0);
+                if hit.score > *slot {
+                    *slot = hit.score;
+                }
+            }
+            entity_named = merged
+                .into_iter()
+                .map(|(id, score)| SearchHit::new(id, score))
+                .collect();
+            entity_named.sort_by(by_score_then_id);
+        }
+    }
     let anchored = if let Some(graph) = deps.graph
         && let Some(principal) = request.principal.as_deref()
     {
@@ -2864,6 +2940,7 @@ mod tests {
                 },
             ],
             lexical_cosines: HashMap::new(),
+            entity_vector: Vec::new(),
             min_cosine: 0.48,
             vector_used: true,
             vector_degraded: false,
@@ -2877,6 +2954,54 @@ mod tests {
                 .iter()
                 .any(|d| d.id == "unrelated" && d.reason == "below_similarity_threshold")
         );
+    }
+
+    #[test]
+    fn hybrid_with_no_passing_vector_hits_keeps_bm25_order() {
+        let files = vec![
+            mem("deploy", "Deploys run on Fly machines in fra.", "team", &[]),
+            mem("fly", "Fly volumes are snapshotted daily.", "team", &[]),
+        ];
+        let mut source = MapSource::new();
+        for f in &files {
+            source.push(f.clone());
+        }
+        let mut search = LocalSearchBackend::new(&source);
+        let deps = RankDeps {
+            source: &source,
+            search: &mut search,
+            now_ms: JUL_MS,
+            graph: None,
+            aliases: None,
+            scope_index: None,
+        };
+        let req = RankRequest {
+            prompt: "where do deploys run on fly".to_owned(),
+            min_relevance: DEFAULT_MIN_RELEVANCE,
+            ..request(weights())
+        };
+        let lexical = vec![
+            SearchHit::with_relevance("deploy", 3.0, 0.5),
+            SearchHit::with_relevance("fly", 2.0, 0.95),
+        ];
+        let seeded = |vector_used: bool| SeedOutcome {
+            lexical: lexical.clone(),
+            vector: vec![VectorHit {
+                id: "fly".to_owned(),
+                cosine: 0.1,
+            }],
+            lexical_cosines: HashMap::new(),
+            entity_vector: Vec::new(),
+            min_cosine: if vector_used { 0.48 } else { 0.0 },
+            vector_used,
+            vector_degraded: false,
+            dropped: Vec::new(),
+            as_of_ms: JUL_MS,
+        };
+        let bm25 = rank_seeded(&deps, &req, seeded(false));
+        let hybrid = rank_seeded(&deps, &req, seeded(true));
+        assert_eq!(ids(&hybrid.picked), ids(&bm25.picked));
+        assert_eq!(ids(&bm25.picked).first().copied(), Some("deploy"));
     }
 
     #[test]
@@ -2945,6 +3070,7 @@ mod tests {
                 lexical: lexical.clone(),
                 vector: vector.clone(),
                 lexical_cosines: lexical_cosines.clone(),
+                entity_vector: Vec::new(),
                 min_cosine: 0.48,
                 vector_used: true,
                 vector_degraded: false,
@@ -2965,6 +3091,7 @@ mod tests {
                 lexical,
                 vector,
                 lexical_cosines,
+                entity_vector: Vec::new(),
                 min_cosine: 0.0,
                 vector_used: true,
                 vector_degraded: false,
@@ -3012,6 +3139,7 @@ mod tests {
                 },
             ],
             lexical_cosines: HashMap::new(),
+            entity_vector: Vec::new(),
             min_cosine: 0.48,
             vector_used: true,
             vector_degraded: false,

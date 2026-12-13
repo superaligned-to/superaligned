@@ -323,12 +323,12 @@ async fn schema_migrates_v13_to_v14_and_cascades_embeddings_on_erase() {
     assert_eq!(written, 1);
 
     let loaded_same = storage
-        .load_memory_embeddings("embeddinggemma")
+        .load_embeddings("embeddinggemma", std::slice::from_ref(&mem_id))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(loaded_same.len(), 1);
     let loaded_other = storage
-        .load_memory_embeddings("other-model")
+        .load_embeddings("other-model", std::slice::from_ref(&mem_id))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(loaded_other.is_empty());
@@ -351,7 +351,7 @@ async fn schema_migrates_v13_to_v14_and_cascades_embeddings_on_erase() {
             .unwrap_or_else(|e| panic!("{e}"))
     );
     let after_erase = storage
-        .load_memory_embeddings("embeddinggemma")
+        .load_embeddings("embeddinggemma", std::slice::from_ref(&mem_id))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(after_erase.is_empty());
@@ -426,12 +426,17 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(indexed, 2);
 
-    let status = svc.embeddings().status_for("default", svc.storage()).await;
+    let status = svc.embeddings().status_for(svc.storage()).await;
     assert!(status.enabled && status.ready);
     assert_eq!(status.embedded, 2);
     assert_eq!(status.pending, 0);
     assert_eq!(status.dims, 4);
-    assert!(status.ram_bytes > 0);
+    assert!(
+        svc.storage()
+            .has_embeddings(&svc.embeddings().model_identity())
+            .await
+            .unwrap_or(false)
+    );
 
     let paraphrase = recall(
         &svc,
@@ -700,12 +705,15 @@ async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_ve
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(
         svc_reader
-            .embeddings()
-            .index_for("default")
-            .read()
+            .storage()
+            .load_embeddings(
+                &svc_reader.embeddings().model_identity(),
+                &[fly_id.clone(), other_id.clone()],
+            )
+            .await
             .unwrap_or_else(|e| panic!("{e}"))
             .is_empty(),
-        "retired and retracted memories must be removed from VectorIndex"
+        "retired and retracted memories must not be searchable"
     );
 
     let calls_before = embedder.calls();
@@ -731,7 +739,7 @@ async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_ve
     assert_eq!(
         embedder.calls(),
         calls_before,
-        "empty VectorIndex after eviction must not call embed_query"
+        "a graph with no live vectors must not call embed_query"
     );
     assert!(after_evict.result.included_memories.is_empty());
 
@@ -780,7 +788,7 @@ async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_ve
                 idempotency_key: None,
                 session_key: None,
                 operations: vec![BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
-                    target_id: arch_id,
+                    target_id: arch_id.clone(),
                     status: Some(MemoryStatus::Archived),
                     ..Default::default()
                 })],
@@ -788,26 +796,26 @@ async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_ve
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
+    let model = svc_reader.embeddings().model_identity();
     assert!(
         svc_reader
-            .embeddings()
-            .index_for("default")
-            .read()
+            .storage()
+            .load_embeddings(&model, std::slice::from_ref(&arch_id))
+            .await
             .unwrap_or_else(|e| panic!("{e}"))
             .is_empty()
     );
-    assert_eq!(
-        svc_reader
-            .embeddings()
-            .ensure_loaded("default", svc_reader.storage())
+    assert!(
+        !svc_reader
+            .storage()
+            .has_embeddings(&model)
             .await
-            .unwrap_or_else(|e| panic!("{e}")),
-        0
+            .unwrap_or_else(|e| panic!("{e}"))
     );
 }
 
 #[tokio::test]
-async fn drop_graph_clears_vector_index_across_recreate() {
+async fn drop_graph_clears_vectors_across_recreate() {
     let dir = temp_dir("memory-embeddings-drop-");
     let embedder = MockEmbedder::start().await;
     let cfg = parse_config(
@@ -864,7 +872,14 @@ async fn drop_graph_clears_vector_index_across_recreate() {
             .unwrap_or_else(|e| panic!("{e}")),
         1
     );
-    assert!(services.embeddings().has_graph_index(&gname));
+    let model = services.embeddings().model_identity();
+    assert!(
+        g_svc
+            .storage()
+            .has_embeddings(&model)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    );
 
     assert!(
         services
@@ -872,26 +887,18 @@ async fn drop_graph_clears_vector_index_across_recreate() {
             .await
             .unwrap_or_else(|e| panic!("{e}"))
     );
-    assert!(!services.embeddings().has_graph_index(&gname));
 
     services
         .create_graph(&gname, CreateGraphOntology::None)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let recreated = services.get(&gname).await.unwrap_or_else(|e| panic!("{e}"));
-    let loaded = services
-        .embeddings()
-        .ensure_loaded(&gname, recreated.storage())
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(loaded, 0);
     assert!(
-        services
-            .embeddings()
-            .index_for(&gname)
-            .read()
+        !recreated
+            .storage()
+            .has_embeddings(&model)
+            .await
             .unwrap_or_else(|e| panic!("{e}"))
-            .is_empty()
     );
 }
 
@@ -921,7 +928,7 @@ async fn qwen3_zero_word_overlap_and_cross_lingual_recall_with_default_threshold
     let access = Access::full("local");
     let graph = GraphName::default();
 
-    let status_before = svc.embeddings().status_for("default", svc.storage()).await;
+    let status_before = svc.embeddings().status_for(svc.storage()).await;
     assert_eq!(status_before.timeout_ms, 20_000);
 
     let mut write_paddle = BatchWriteOp::new(
