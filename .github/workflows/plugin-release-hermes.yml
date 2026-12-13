@@ -95,9 +95,8 @@ jobs:
               missing=1
               continue
             fi
-            code="$(curl -sS -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/${pkg}/${ver}/json")"
-            if [ "$code" != "200" ]; then
-              echo "::error::${pkg}==${ver} is not published on pypi.org yet (HTTP ${code}); publish it first, then re-run this job" >&2
+            if ! curl -fsS "https://pypi.org/pypi/${pkg}/json" | python3 -c 'import json,sys; m=tuple(map(int,sys.argv[1].split("."))); r=json.load(sys.stdin)["releases"]; sys.exit(0 if any(v.replace(".","").isdigit() and tuple(map(int,v.split(".")))>=m and r[v] for v in r) else 1)' "$ver"; then
+              echo "::error::no ${pkg}>=${ver} release on pypi.org yet; publish it first, then re-run this job" >&2
               missing=1
             fi
           done
