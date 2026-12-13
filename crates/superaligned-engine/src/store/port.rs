@@ -94,32 +94,6 @@ pub struct EmbeddingStoreStats {
     pub dims: usize,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum EmbeddingIndex {
-    #[default]
-    Scan,
-    Pgvector,
-}
-
-impl EmbeddingIndex {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            EmbeddingIndex::Scan => "scan",
-            EmbeddingIndex::Pgvector => "pgvector",
-        }
-    }
-
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "scan" => Some(EmbeddingIndex::Scan),
-            "pgvector" => Some(EmbeddingIndex::Pgvector),
-            _ => None,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntityVectorHit {
     pub node_id: String,

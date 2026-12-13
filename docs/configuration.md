@@ -82,7 +82,6 @@ Both local setups use role `memory` and database `superaligned`. A local cluster
 | `SUPERALIGNED_EMBEDDINGS_MODE`      | `embeddings.mode`      | `off`     |
 | `SUPERALIGNED_EMBEDDINGS_BASE_URL`  | `embeddings.base_url`  | none      |
 | `SUPERALIGNED_EMBEDDINGS_MODEL`     | `embeddings.model`     | none      |
-| `SUPERALIGNED_EMBEDDINGS_INDEX`     | `embeddings.index`     | `scan`    |
 
 Only `SUPERALIGNED_LOG_LEVEL` overrides a `config.toml` file; the rest apply when `superaligned-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.
 
@@ -100,7 +99,7 @@ When total estimated projection memory exceeds the budget, the least recently us
 
 ## Optional semantic embeddings
 
-Semantic embeddings are strictly optional and disabled by default (`enabled = false`). Vectors are stored as packed `f16` `BYTEA` rows in PostgreSQL and are never held in server memory between queries. With `index = "scan"`, the default, each query scores the graph's vectors exactly in batches read from PostgreSQL, so plain PostgreSQL 18 is enough. With `index = "pgvector"`, the server installs the `vector` extension, mirrors each vector into a `halfvec` column and searches a per-model HNSW index. Vector hits are fused with BM25 under a semantic cosine similarity floor. Memories and named entities are both embedded. Any timeout or unreachable endpoint fails open to pure BM25.
+Semantic embeddings are strictly optional and disabled by default (`enabled = false`). Vectors are stored as packed `f16` `BYTEA` rows in PostgreSQL and are never held in server memory between queries. When the database offers the `vector` extension, the server installs it, mirrors each vector into a `halfvec` column and searches a per-model HNSW index. Otherwise, including the bundled PostgreSQL used by the CLI and Desktop, each query scores the graph's vectors exactly in batches read from PostgreSQL, so plain PostgreSQL 18 is enough. Nothing needs configuring either way. Vector hits are fused with BM25 under a semantic cosine similarity floor. Memories and named entities are both embedded. Any timeout or unreachable endpoint fails open to pure BM25.
 
 Configure via `superaligned init --embeddings ollama|openai`, `superaligned embeddings setup`, or `[embeddings]` in `config.toml`:
 
@@ -120,7 +119,6 @@ timeout_ms = 20000
 - `dimensions`: optional Matryoshka dimension cap (`16` to `4096`).
 - `timeout_ms`: optional interactive query budget (`20000` ms default, with bounded retries on transient failures).
 - `min_cosine`: semantic similarity floor in `[0.0, 1.0]` (`0.48` default for `qwen3-embedding`, `0.38` for other models).
-- `index`: `"scan"` (default) or `"pgvector"`. `pgvector` needs the `vector` extension available to the database role and fails startup when it cannot be installed.
 
 Set `SUPERALIGNED_EMBEDDINGS_API_KEY` (or `embeddings.api_key` in mode-600 `config.toml`) when using a remote authenticated endpoint. `superaligned-server` turns embeddings on when `SUPERALIGNED_EMBEDDINGS_MODE` is set to anything but `off`. Manage toggles and background backfill with `superaligned config enable|disable embeddings` and `superaligned embeddings status|setup|backfill|rebuild|clear`.
 

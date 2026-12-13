@@ -38,7 +38,6 @@ async fn migrate(url: &str) -> Result<(), String> {
         url: url.to_owned(),
         schema: None,
         pool_max: None,
-        index: superaligned_engine::store::port::EmbeddingIndex::Scan,
     })
     .await
     .map_err(|e| e.to_string())?;

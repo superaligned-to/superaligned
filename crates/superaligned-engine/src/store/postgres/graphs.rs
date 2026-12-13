@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 use crate::core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologyRef};
 
 use super::{BEGIN, Backend, COMMIT, Pool, PostgresStorage, PostgresStore, ROLLBACK, store_error};
-use crate::store::port::{EmbeddingIndex, StoreError};
+use crate::store::port::StoreError;
 use crate::store::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA, graph_schema, quote_schema};
 
 const SELECT_GRAPHS: &str = "select name, ontology_graph, ontology_revision, schemaless from graphs order by name collate \"C\"";
@@ -54,9 +54,8 @@ pub(super) async fn open_store(
     schema: String,
     graph: &str,
     max: usize,
-    index: EmbeddingIndex,
 ) -> Result<PostgresStore, StoreError> {
-    let pool = Arc::new(Pool::new(url, max, index));
+    let pool = Arc::new(Pool::new(url, max));
     open_with_pool(pool, true, schema, graph).await
 }
 
@@ -78,8 +77,7 @@ async fn open_with_pool(
             schema::rename_legacy(migration.client()).await?;
         }
         let opened = schema::migrate(&migration.client_arc(), &schema).await?;
-        if pool.index == EmbeddingIndex::Pgvector {
-            let vs = schema::install_pgvector(migration.client()).await?;
+        if let Some(vs) = schema::detect_pgvector(migration.client()).await? {
             schema::add_vector_column(migration.client(), &vs).await?;
             let _ = pool
                 .vectors

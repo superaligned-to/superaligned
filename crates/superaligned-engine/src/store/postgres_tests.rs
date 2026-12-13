@@ -228,7 +228,6 @@ async fn same_key_waiters_never_starve_the_lock_holder_of_connections() {
             url: url.clone(),
             schema: Some(schema.clone()),
             pool_max: None,
-            index: crate::store::port::EmbeddingIndex::Scan,
         })
         .await
         .unwrap_or_else(|err| panic!("{err}")),
@@ -297,7 +296,6 @@ async fn an_exhausted_pool_fails_locked_work_without_running_it() {
         url: url.clone(),
         schema: Some(schema.clone()),
         pool_max: None,
-        index: crate::store::port::EmbeddingIndex::Scan,
     })
     .await
     .unwrap_or_else(|err| panic!("{err}"));
@@ -339,7 +337,6 @@ async fn pg_test_store(url: &str, schema: &str) -> PostgresStore {
         url: url.to_owned(),
         schema: Some(schema.to_owned()),
         pool_max: None,
-        index: crate::store::port::EmbeddingIndex::Scan,
     })
     .await
     .unwrap_or_else(|err| panic!("{err}"))
@@ -425,7 +422,6 @@ async fn schema_version_reports_current_stale_and_closed() {
         url: url.clone(),
         schema: Some(schema.clone()),
         pool_max: None,
-        index: crate::store::port::EmbeddingIndex::Scan,
     })
     .await
     .unwrap_or_else(|err| panic!("{err}"));

@@ -139,7 +139,6 @@ pub async fn boot(cfg: Config, opts: BootOpts) -> Result<Booted, BootError> {
         url,
         schema: None,
         pool_max: Some(cfg.pg_pool_max as usize),
-        index: cfg.embeddings.index,
     })
     .await
     .map_err(fail)?;

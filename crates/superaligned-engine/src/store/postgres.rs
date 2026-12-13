@@ -54,7 +54,7 @@ use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use serde_json::Value;
 
 use crate::core::entity_alias::AliasEntry;
-use crate::store::port::{EmbeddingIndex, LockedWork, MemoryPatch, StorageLike, StoreError};
+use crate::store::port::{LockedWork, MemoryPatch, StorageLike, StoreError};
 use crate::store::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA};
 
 const EPOCH_ISO: &str = "1970-01-01T00:00:00.000Z";
@@ -311,20 +311,14 @@ struct Pool {
     permits: Arc<Semaphore>,
     locked: Arc<Semaphore>,
     closed: AtomicBool,
-    index: EmbeddingIndex,
     vectors: std::sync::OnceLock<vectors::VectorBackend>,
 }
 
 impl Pool {
-    fn new(url: String, max: usize, index: EmbeddingIndex) -> Self {
-        let vectors = std::sync::OnceLock::new();
-        if index == EmbeddingIndex::Scan {
-            let _ = vectors.set(vectors::VectorBackend::Scan(vectors::Scan));
-        }
+    fn new(url: String, max: usize) -> Self {
         Self {
             url,
-            index,
-            vectors,
+            vectors: std::sync::OnceLock::new(),
             idle: std::sync::Mutex::new(Vec::new()),
             tasks: std::sync::Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(max)),
@@ -464,13 +458,9 @@ impl Pool {
         let (ssl_mode, verified) = ssl_mode_for(declared.as_deref())?;
         config.ssl_mode(ssl_mode);
         config.connect_timeout(CONNECT_TIMEOUT);
-        if self.index == EmbeddingIndex::Pgvector {
-            config.options(format!(
-                "-c search_path={schema} -c hnsw.iterative_scan=relaxed_order"
-            ));
-        } else {
-            config.options(format!("-c search_path={schema}"));
-        }
+        config.options(format!(
+            "-c search_path={schema} -c hnsw.iterative_scan=relaxed_order"
+        ));
         Ok((config, verified, rootcert))
     }
 
@@ -846,7 +836,6 @@ pub struct PostgresOptions {
     pub url: String,
     pub schema: Option<String>,
     pub pool_max: Option<usize>,
-    pub index: EmbeddingIndex,
 }
 
 #[derive(Clone)]
@@ -893,14 +882,13 @@ async fn open(options: PostgresOptions) -> Result<PostgresStore, StoreError> {
         url,
         schema,
         pool_max,
-        index,
     } = options;
     let (url, named) = take_param(&url, "schema");
     let schema = schema
         .or(named)
         .unwrap_or_else(|| DEFAULT_SCHEMA.to_owned());
     let max = pool_max.unwrap_or(MAX_CONNECTIONS);
-    graphs::open_store(url, schema, DEFAULT_GRAPH, max, index).await
+    graphs::open_store(url, schema, DEFAULT_GRAPH, max).await
 }
 
 pub async fn read_schema_version(url: &str) -> Result<(String, Option<i32>), StoreError> {

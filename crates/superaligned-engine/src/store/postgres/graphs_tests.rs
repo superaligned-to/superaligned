@@ -18,7 +18,6 @@ async fn open(url: &str, schema: &str) -> PostgresStore {
         url: url.to_owned(),
         schema: Some(schema.to_owned()),
         pool_max: None,
-        index: crate::store::port::EmbeddingIndex::Scan,
     })
     .await
     .unwrap_or_else(|e| panic!("{e}"))
@@ -386,7 +385,6 @@ async fn many_graphs_share_a_bounded_pool_without_exhaustion_or_leakage() {
         url: url.clone(),
         schema: Some(schema.clone()),
         pool_max: Some(pool_max),
-        index: crate::store::port::EmbeddingIndex::Scan,
     })
     .await
     .unwrap_or_else(|e| panic!("{e}"));

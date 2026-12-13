@@ -732,6 +732,7 @@ fn rrf_seed(seed: &SeedOutcome, vec: &[VectorHit], min_cos: f64) -> SeedOutcome 
         lexical: fuse_rank_only(&lex, vec),
         vector: Vec::new(),
         lexical_cosines: HashMap::new(),
+        entity_vector: Vec::new(),
         min_cosine: 0.0,
         vector_used: false,
         vector_degraded: false,

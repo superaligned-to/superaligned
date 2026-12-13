@@ -260,7 +260,6 @@ async fn schema_migrates_v13_to_v14_and_cascades_embeddings_on_erase() {
         url: url.clone(),
         schema: Some(schema.clone()),
         pool_max: None,
-        index: crate::store::port::EmbeddingIndex::Scan,
     })
     .await
     .unwrap_or_else(|e| panic!("migrate 13->14: {e}"));

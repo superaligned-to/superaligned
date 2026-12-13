@@ -2,9 +2,10 @@ use crate::core::graph::types::Node;
 use crate::core::search::vector::{VectorHit, encode_f16_le, l2_normalize};
 use serde_json::json;
 
-use super::memory_tests::{count, fields, finish, memory, ok, target};
-use super::{PostgresOptions, PostgresStorage, PostgresStore, open_postgres_storage};
-use crate::store::port::{EmbeddingIndex, MemoryEmbeddingRow, StorageLike};
+use super::memory_tests::{count, fields, finish, memory, ok, open, target};
+use super::vectors::{Scan, VectorSearch};
+use super::{PostgresStorage, PostgresStore};
+use crate::store::port::{MemoryEmbeddingRow, StorageLike};
 
 const MODEL: &str = "test-embed";
 
@@ -12,19 +13,14 @@ fn unit(raw: &[f32]) -> Vec<f32> {
     l2_normalize(raw).unwrap_or_else(|| panic!("{raw:?} has no direction"))
 }
 
-fn pgvector_enabled() -> bool {
-    crate::core::compat::env_var("SUPERALIGNED_TEST_PGVECTOR").is_some()
-}
-
-async fn open(url: &str, schema: &str, index: EmbeddingIndex) -> PostgresStore {
-    open_postgres_storage(PostgresOptions {
-        url: url.to_owned(),
-        schema: Some(schema.to_owned()),
-        pool_max: None,
-        index,
-    })
+async fn has_pgvector(store: &PostgresStore) -> bool {
+    count(
+        store,
+        "select count(*) from pg_extension where extname = 'vector' and $1 = ''",
+        "",
+    )
     .await
-    .unwrap_or_else(|e| panic!("{e}"))
+        > 0
 }
 
 async fn embed_pending(storage: &PostgresStorage, vecs: &[(&str, [f32; 4])]) -> Vec<String> {
@@ -85,12 +81,7 @@ async fn vector_search_ranks_memories_and_entities_from_postgres() {
     let Some((url, schema)) = target() else {
         return;
     };
-    let index = if pgvector_enabled() {
-        EmbeddingIndex::Pgvector
-    } else {
-        EmbeddingIndex::Scan
-    };
-    let store = open(&url, &schema, index).await;
+    let store = open(&url, &schema).await;
     let storage = store.storage();
     let ids = seed(&storage).await;
     let mems: Vec<String> = ids
@@ -131,34 +122,38 @@ async fn vector_search_ranks_memories_and_entities_from_postgres() {
     let loaded = ok(storage.load_embeddings(MODEL, &mems).await);
     assert_eq!(loaded.len(), 3);
 
-    if index == EmbeddingIndex::Pgvector {
-        let scan = open(&url, &schema, EmbeddingIndex::Scan).await;
-        let exact = ok(scan.storage().nearest_embeddings(MODEL, &q, &mems, 3).await);
+    if has_pgvector(&store).await {
+        let work = ok(store.backend().work_client().await);
+        let exact = ok(Scan.nearest(work.client(), MODEL, &q, &mems, 3).await);
+        drop(work);
         let approx = ok(storage.nearest_embeddings(MODEL, &q, &mems, 3).await);
         assert_eq!(ids_of(&exact), ids_of(&approx));
         for (e, a) in exact.iter().zip(&approx) {
             assert!((e.cosine - a.cosine).abs() < 1e-3, "{e:?} vs {a:?}");
         }
-        ok(scan.close().await);
     }
     finish(&url, &schema, store).await;
 }
 
 #[tokio::test]
-async fn pgvector_backfills_rows_written_before_it_was_enabled() {
+async fn pgvector_backfills_rows_without_a_halfvec_copy() {
     let Some((url, schema)) = target() else {
         return;
     };
-    if !pgvector_enabled() {
+    let store = open(&url, &schema).await;
+    if !has_pgvector(&store).await {
+        finish(&url, &schema, store).await;
         return;
     }
-    let scan = open(&url, &schema, EmbeddingIndex::Scan).await;
-    seed(&scan.storage()).await;
-    ok(scan.close().await);
-
-    let store = open(&url, &schema, EmbeddingIndex::Pgvector).await;
     let storage = store.storage();
+    seed(&storage).await;
     let unsynced = "select count(*) from memory_embeddings where emb is null and node_id <> $1";
+    assert_eq!(count(&store, unsynced, "").await, 0);
+    ok(ok(store.backend().work_client().await)
+        .client()
+        .batch_execute("update memory_embeddings set emb = null")
+        .await
+        .map_err(super::store_error));
     assert_eq!(count(&store, unsynced, "").await, 4);
     assert_eq!(ok(storage.sync_vector_column(100).await), 4);
     assert_eq!(count(&store, unsynced, "").await, 0);

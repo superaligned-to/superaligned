@@ -89,7 +89,6 @@ mod parse;
 pub(crate) mod schema;
 pub(crate) mod validate;
 
-pub use crate::store::port::EmbeddingIndex;
 pub use env::{ADMIN_TOKEN_ENV, env_config};
 pub use features::{
     DEFAULT_CORROBORATION_THRESHOLD, DEFAULT_LOCAL_TIMEOUT_MS, DEFAULT_OLLAMA_BASE_URL,

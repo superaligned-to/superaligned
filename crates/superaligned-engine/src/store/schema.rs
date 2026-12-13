@@ -172,31 +172,50 @@ const SELECT_VECTOR_SCHEMA: &str = "select n.nspname::text from pg_extension e j
 
 const PGVECTOR_LOCK_KEY: &str = "memory:pgvector";
 
-pub async fn install_pgvector(client: &Client) -> Result<String, StoreError> {
+const SELECT_VECTOR_AVAILABLE: &str =
+    "select exists (select 1 from pg_available_extensions where name = 'vector')";
+
+async fn vector_schema(client: &Client) -> Result<Option<String>, StoreError> {
+    Ok(client
+        .query_opt(SELECT_VECTOR_SCHEMA, &[])
+        .await
+        .map_err(store_error)?
+        .map(|row| row.get(0)))
+}
+
+pub async fn detect_pgvector(client: &Client) -> Result<Option<String>, StoreError> {
+    if let Some(vs) = vector_schema(client).await? {
+        return Ok(Some(vs));
+    }
+    let available: bool = client
+        .query_one(SELECT_VECTOR_AVAILABLE, &[])
+        .await
+        .map_err(store_error)?
+        .get(0);
+    if !available {
+        return Ok(None);
+    }
     client
         .execute(ADVISORY_XACT_LOCK, &[&PGVECTOR_LOCK_KEY])
         .await
         .map_err(store_error)?;
-    if let Some(row) = client
-        .query_opt(SELECT_VECTOR_SCHEMA, &[])
-        .await
-        .map_err(store_error)?
-    {
-        return Ok(row.get(0));
-    }
-    client
+    run(client, "savepoint pgvector").await?;
+    match client
         .batch_execute("create extension if not exists vector with schema public")
         .await
-        .map_err(|e| {
-            StoreError::message(format!(
-                "embeddings.index is pgvector but the vector extension cannot be installed: {e}"
-            ))
-        })?;
-    let row = client
-        .query_one(SELECT_VECTOR_SCHEMA, &[])
-        .await
-        .map_err(store_error)?;
-    Ok(row.get(0))
+    {
+        Ok(()) => run(client, "release savepoint pgvector").await?,
+        Err(e) => {
+            run(client, "rollback to savepoint pgvector").await?;
+            crate::core::log::warn(
+                "store",
+                "vector extension is available but cannot be installed; using exact vector scan",
+                &[("error", serde_json::Value::String(e.to_string()))],
+            );
+            return Ok(None);
+        }
+    }
+    vector_schema(client).await
 }
 
 pub async fn add_vector_column(client: &Client, vs: &str) -> Result<(), StoreError> {

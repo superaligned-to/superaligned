@@ -151,7 +151,6 @@ For `superaligned-worker`, set `SUPERALIGNED_WORKER_TOKEN` to require `Authoriza
 | `SUPERALIGNED_EMBEDDINGS_MODE`      | `off`     | `off`, `ollama`, or `openai`. Anything but `off` turns semantic recall on                                                  |
 | `SUPERALIGNED_EMBEDDINGS_BASE_URL`  | none      | OpenAI-compatible `/v1` endpoint, e.g. `https://api.openai.com/v1`. Required for `openai`                                  |
 | `SUPERALIGNED_EMBEDDINGS_MODEL`     | none      | Embedding model, e.g. `text-embedding-3-small`. Required for `openai`                                                      |
-| `SUPERALIGNED_EMBEDDINGS_INDEX`     | `scan`    | `scan` scores vectors exactly from PostgreSQL; `pgvector` uses the `vector` extension with an HNSW index                   |
 | `SUPERALIGNED_EMBEDDINGS_API_KEY`   | none      | Optional API key override for `[embeddings]` when using a remote OpenAI-compatible endpoint                                |
 
 To change the startup ontology, import a YAML or JSON ontology via `superaligned graph ontology import` or `POST /v1/graphs/{graph}/ontology/import`; see [Ontologies](ontologies/README.md).
