@@ -1362,6 +1362,60 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
     }
   });
 
+  it("forces the group workspace on add_node operations in isolated group chats", async () => {
+    const ws = "openclaw:group:whatsapp:120363999@g.us";
+    const engine = await startMockSuperalignedServer();
+    try {
+      const harness = createMockApi({ url: engine.url, graph: "default", mode: "exclusive" });
+      createSuperalignedPlugin({ env: {} }).register(harness.api);
+      const apply = harness
+        .resolveTools({ sessionKey: "agent:main:whatsapp:group:120363999@g.us" })
+        .get("superaligned_apply");
+      assert.ok(apply);
+      const applyCalls = (): number => engine.calls.filter((call) => call.path.endsWith("/apply")).length;
+
+      await apply.execute("call-add-node", {
+        operations: [
+          { op: "add_node", ref_id: "a", type: "fact" },
+          { op: "add_node", ref_id: "b", type: "fact", properties: { content: "kept" } },
+          { op: "add_node", ref_id: "c", type: "fact", workspace: ws, properties: { workspace: ws } },
+        ],
+      });
+      assert.equal(engine.calls.at(-1)?.path, "/v1/graphs/default/apply");
+      const body = engine.calls.at(-1)?.body as {
+        operations: Array<{ properties?: Record<string, unknown> }>;
+      };
+      assert.deepEqual(body.operations[0]?.properties, { workspace: ws });
+      assert.deepEqual(body.operations[1]?.properties, { content: "kept", workspace: ws });
+      assert.deepEqual(body.operations[2]?.properties, { workspace: ws });
+
+      const before = applyCalls();
+      await assert.rejects(
+        () =>
+          apply.execute("call-add-node-top-ws", {
+            operations: [{ op: "add_node", type: "fact", workspace: "personal-dm" }],
+          }),
+        /cannot target another workspace \(operations\[0\]\.workspace\)/,
+      );
+      await assert.rejects(
+        () =>
+          apply.execute("call-add-node-prop-ws", {
+            operations: [{ op: "add_node", type: "fact", properties: { workspace: "personal-dm" } }],
+          }),
+        /cannot target another workspace \(operations\[0\]\.properties\.workspace\)/,
+      );
+      assert.equal(applyCalls(), before);
+
+      const dm = harness.resolveTools({ sessionKey: "agent:main:whatsapp:direct:+15551234" }).get("superaligned_apply");
+      assert.ok(dm);
+      await dm.execute("call-dm-add-node", { operations: [{ op: "add_node", type: "fact" }] });
+      const dmBody = engine.calls.at(-1)?.body as { operations: Array<{ properties?: unknown }> };
+      assert.equal(dmBody.operations[0]?.properties, undefined);
+    } finally {
+      await engine.close();
+    }
+  });
+
   it("falls back to token when aclpToken is unset and supports custom injected fetch", async () => {
     const requests: Array<{ readonly url: string; readonly authorization: string | null }> = [];
     const customFetch: typeof globalThis.fetch = async (input, init) => {
