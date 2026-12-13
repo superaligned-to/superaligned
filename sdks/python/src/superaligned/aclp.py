@@ -358,7 +358,7 @@ def build_context_items(
         encoded = len(json.dumps(item, separators=(",", ":")).encode("utf-8"))
         extra = 1 if kept else 0
         if used_bytes + encoded + extra > max_bytes:
-            break
+            continue
         used_bytes += encoded + extra
         kept.append(item)
     return kept

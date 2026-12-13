@@ -89,6 +89,18 @@ describe('aclp helpers', () => {
     expect(buildContextItems([{ id: '', content: 'anon' }])).toEqual([{ content: 'anon' }])
   })
 
+  it('skips an oversized context item and keeps the smaller ones after it', () => {
+    const items = [
+      { id: 'big', content: 'x'.repeat(9000) },
+      { id: 'p', content: 'User prefers pnpm.' },
+      { id: 'q', content: 'Uses biome.' },
+    ]
+    expect(buildContextItems(items, { maxItems: 8, maxBytes: 4096 })).toEqual([
+      { id: 'p', content: 'User prefers pnpm.' },
+      { id: 'q', content: 'Uses biome.' },
+    ])
+  })
+
   it('runs recallContext and recallContextEffect against default and named graphs', async () => {
     const mock = sequence([
       json(recallPayload([{ id: 'mem-1', content: 'Use PostgreSQL for the project datastore.' }])),
