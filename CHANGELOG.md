@@ -2,6 +2,19 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.5] - 2026-12-13
+
+### Bug fixes
+
+- **cli:** `superaligned doctor` reads the storage schema version instead of opening the store, so it no longer creates or migrates schemas. A missing, older or newer schema is reported; only `--fix` creates or migrates it (#50)
+- **cli:** `superaligned import openclaw` exits non-zero when it cannot read OpenClaw's database, and an unreadable session is recorded as a failure instead of stopping every session after it (#51)
+- **cli:** Worker-mode import writes session transcripts to temporary files with private permissions (#52)
+- **cli:** Import idempotency keys include the source, so identical content under two paths is no longer skipped as a replay (#53)
+- **cli:** `superaligned update` keeps the `--config` path from the installed service instead of rediscovering one from the current directory (#54)
+- **cli:** `superaligned update` stages and checks every binary before swapping any, and reports both the hook and restart warnings when both fail (#55)
+- **python:** Hermes requires the SDK release that ships `superaligned.aclp`, and Hermes releases are blocked while a dependency is unpublished (#57)
+- **worker:** Lock the Rust SDK at 0.5.0 so `--locked` worker builds pass (#56)
+
 ## [0.6.4] - 2026-12-13
 
 ### Bug fixes
