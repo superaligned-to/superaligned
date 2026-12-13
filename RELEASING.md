@@ -34,13 +34,13 @@ has its own tag prefix.
 3. Commit `chore(release): prepare <name> X.Y.Z`.
 4. Tag `<prefix>X.Y.Z`.
 
-| Package                  | Path               | Tag prefix                 |
-| ------------------------ | ------------------ | -------------------------- |
-| `superaligned`           | `sdks/rust`        | `sdk-rs-v`                 |
-| `@superaligned/sdk`      | `sdks/typescript`  | `sdk-ts-v`                 |
-| `superaligned`           | `sdks/python`      | `sdk-py-v`                 |
-| `@superaligned/openclaw` | `plugins/openclaw` | `openclaw-plugin-v`        |
-| `superaligned-hermes`    | `plugins/hermes`   | `hermes-plugin-v` (manual) |
+| Package                  | Path               | Tag prefix          |
+| ------------------------ | ------------------ | ------------------- |
+| `superaligned`           | `sdks/rust`        | `sdk-rs-v`          |
+| `@superaligned/sdk`      | `sdks/typescript`  | `sdk-ts-v`          |
+| `superaligned`           | `sdks/python`      | `sdk-py-v`          |
+| `@superaligned/openclaw` | `plugins/openclaw` | `openclaw-plugin-v` |
+| `superaligned-hermes`    | `plugins/hermes`   | `hermes-plugin-v`   |
 
 `@superaligned/openclaw` publishes with a `^` range on the `@superaligned/sdk`
 version in `sdks/typescript/package.json`, and its publish job fails if that
@@ -58,7 +58,9 @@ mismatch.
 
 `superaligned-hermes` depends on `superaligned` and `superaligned-aclp` from
 PyPI. `superaligned-aclp` is released from `superaligned-to/aclp-sdk` with a
-`py-v` tag. Publish both before uploading the plugin.
+`py-v` tag. Publish both before pushing the `hermes-plugin-v` tag. The plugin
+publish job fails if the minimum versions it requires from either package are
+not on PyPI yet; re-run it once they are.
 
 ## Internal crates
 
