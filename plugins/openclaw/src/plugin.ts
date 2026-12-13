@@ -152,6 +152,12 @@ const lastMessageText = (messages: readonly OpenClawMessage[] | undefined, role:
   return undefined;
 };
 
+const lastTurnMessages = (messages: readonly OpenClawMessage[]): OpenClawMessage[] => {
+  const user = messages.findLast((m) => m.role === "user");
+  const asst = messages.findLast((m) => m.role === "assistant");
+  return messages.filter((m) => m === user || m === asst);
+};
+
 const sessionIdOf = (
   eventSessionId: string | undefined,
   ctx: OpenClawScopeFields | undefined,
@@ -1234,7 +1240,7 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
         ...(text === undefined ? {} : { text }),
         ...(assistantTexts === undefined || assistantTexts.length === 0 ? {} : { assistantTexts }),
         ...(event.output === undefined ? {} : { output: event.output }),
-        ...(event.messages === undefined ? {} : { messages: event.messages }),
+        ...(event.messages === undefined ? {} : { messages: lastTurnMessages(event.messages) }),
         ...(event.model === undefined ? {} : { model: event.model }),
         ...(provider === undefined ? {} : { provider }),
         ...(event.usage === undefined ? {} : { usage: event.usage }),
@@ -1256,7 +1262,7 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
         sessionId,
         ...(userText === undefined ? {} : { prompt: userText }),
         ...(assistantText === undefined ? {} : { response: assistantText }),
-        ...(event.messages === undefined ? {} : { messages: event.messages }),
+        ...(event.messages === undefined ? {} : { messages: lastTurnMessages(event.messages) }),
         ...(status === undefined ? {} : { status }),
         ...scope.captureFields,
       });
