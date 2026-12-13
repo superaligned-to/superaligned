@@ -210,7 +210,7 @@ pub async fn detect_pgvector(client: &Client) -> Result<Option<String>, StoreErr
             crate::core::log::warn(
                 "store",
                 "vector extension is available but cannot be installed; using exact vector scan",
-                &[("error", serde_json::Value::String(e.to_string()))],
+                &[("error", serde_json::Value::String(describe_error(&e)))],
             );
             return Ok(None);
         }
