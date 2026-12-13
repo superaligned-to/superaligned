@@ -57,6 +57,37 @@ jobs:
           path: ${{ runner.temp }}/pack/*.tgz
           if-no-files-found: error
 
+  oidc-check:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: sdks/typescript
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 26.11.1
+          package-manager-cache: false
+
+      - name: Show npm version
+        run: npm --version
+
+      - name: Check npm trusted publishing
+        env:
+          NPM_ENVIRONMENT: npm
+        run: node ../../scripts/npm-oidc-check.mjs
+
   publish:
     needs: package
     if: startsWith(github.ref, 'refs/tags/sdk-ts-v')
@@ -91,6 +122,18 @@ jobs:
 
       - name: Build package
         run: pnpm run build
+
+      - name: Show npm version
+        run: npm --version
+
+      - name: Check npm trusted publishing
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_ENVIRONMENT: npm
+        run: |
+          if [ -z "$NPM_TOKEN" ]; then
+            node ../../scripts/npm-oidc-check.mjs
+          fi
 
       - name: Publish to npm
         env:
