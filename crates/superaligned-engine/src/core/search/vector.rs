@@ -477,41 +477,6 @@ impl VectorIndex {
     }
 
     #[must_use]
-    pub fn nearest_by_id(
-        &self,
-        id: &str,
-        limit: usize,
-        allow: Option<&dyn Fn(&str) -> bool>,
-    ) -> Vec<VectorHit> {
-        if limit == 0 || self.dims == 0 {
-            return Vec::new();
-        }
-        let Some(&slot) = self.at.get(id) else {
-            return Vec::new();
-        };
-        if !self.live[slot] {
-            return Vec::new();
-        }
-        let start = slot * self.dims;
-        let scale = self.scales[slot];
-        let query: Vec<f32> = self.data[start..start + self.dims]
-            .iter()
-            .map(|&v| f32::from(v) * scale)
-            .collect();
-        let Some(unit) = l2_normalize(&query) else {
-            return Vec::new();
-        };
-        let target = id.to_owned();
-        let filter = |candidate: &str| {
-            if candidate == target {
-                return false;
-            }
-            allow.is_none_or(|f| f(candidate))
-        };
-        self.search_cosine(&unit, limit, Some(&filter))
-    }
-
-    #[must_use]
     pub fn byte_size(&self) -> u64 {
         let matrix = self.data.capacity() as u64;
         let scale_bytes = (self.scales.capacity() as u64).saturating_mul(4);
@@ -577,10 +542,6 @@ mod tests {
         assert_eq!(scoped.len(), 2);
         assert_eq!(scoped[0].id, "mem-b");
         assert_eq!(scoped[1].id, "mem-c");
-
-        let near = idx.nearest_by_id("mem-a", 2, None);
-        assert_eq!(near.len(), 2);
-        assert_eq!(near[0].id, "mem-b");
 
         let cos_ab = idx.cosine_between_ids("mem-a", "mem-b").unwrap_or(0.0);
         let cos_ac = idx.cosine_between_ids("mem-a", "mem-c").unwrap_or(1.0);

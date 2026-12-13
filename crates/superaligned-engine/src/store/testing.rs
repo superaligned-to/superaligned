@@ -127,11 +127,6 @@ pub fn url_in(schema: &str) -> String {
     format!("{base}{sep}schema={schema}")
 }
 
-#[must_use]
-pub fn fresh_url() -> String {
-    url_in(&format!("t_{}", uuid::Uuid::new_v4().simple()))
-}
-
 pub struct TempDir {
     path: PathBuf,
     bound: Option<Bound>,

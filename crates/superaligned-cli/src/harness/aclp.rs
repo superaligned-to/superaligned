@@ -159,10 +159,6 @@ pub fn resolve_aclp_url_with_env(
     Ok(url)
 }
 
-pub fn resolve_aclp_url(explicit: Option<&str>, home: &str) -> Result<String, String> {
-    resolve_aclp_url_with_env(explicit, home, &Env::new())
-}
-
 pub fn validate_server_name(raw: &str) -> Result<String, String> {
     let name = raw.trim();
     validate_name(name).map_err(|e| e.to_string())?;
@@ -213,16 +209,6 @@ pub fn plan_for_sys_with_openclaw(
 }
 
 #[must_use]
-pub fn preview_connect(
-    harness: HarnessId,
-    server_name: &str,
-    aclp_url: &str,
-    sys: &Sys,
-) -> (Vec<String>, Vec<String>) {
-    preview_connect_with_openclaw(harness, server_name, aclp_url, None, sys)
-}
-
-#[must_use]
 pub fn preview_connect_with_openclaw(
     harness: HarnessId,
     server_name: &str,
@@ -258,15 +244,6 @@ pub fn preview_connect_with_openclaw(
         env.registry_path().display()
     ));
     (lines, p.notes)
-}
-
-pub fn apply_connect(
-    harness: HarnessId,
-    server_name: &str,
-    aclp_url: &str,
-    sys: &Sys,
-) -> Result<(Vec<String>, Vec<String>), String> {
-    apply_connect_with_openclaw(harness, server_name, aclp_url, None, sys)
 }
 
 pub fn apply_connect_with_openclaw(
@@ -695,8 +672,14 @@ mod tests {
         });
 
         let aclp_url = format!("http://{addr}/aclp");
-        let (lines, _) = apply_connect(HarnessId::ClaudeCode, "superaligned", &aclp_url, &sys)
-            .unwrap_or_else(|e| panic!("{e}"));
+        let (lines, _) = apply_connect_with_openclaw(
+            HarnessId::ClaudeCode,
+            "superaligned",
+            &aclp_url,
+            None,
+            &sys,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         assert!(!lines.join("\n").contains(secret));
 
         let env = hook_env_from_sys(&sys);

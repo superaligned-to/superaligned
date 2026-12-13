@@ -3,5 +3,4 @@ pub mod indexer;
 #[cfg(test)]
 mod tests;
 
-pub use client::EmbeddingClient;
-pub use indexer::{EmbeddingRuntime, EmbeddingsStatus};
+pub use indexer::EmbeddingRuntime;

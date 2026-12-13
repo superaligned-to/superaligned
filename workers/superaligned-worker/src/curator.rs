@@ -784,15 +784,6 @@ impl Curator {
         Self::new_with_options(cfg, client, true, None, false)
     }
 
-    pub fn new_with_recall_options(
-        cfg: CuratorConfig,
-        client: Client,
-        strict_workspace: bool,
-        min_relevance: Option<f64>,
-    ) -> Result<Self, String> {
-        Self::new_with_options(cfg, client, strict_workspace, min_relevance, false)
-    }
-
     pub fn new_with_options(
         cfg: CuratorConfig,
         client: Client,

@@ -243,19 +243,6 @@ impl EmbeddingRuntime {
             .contains_key(graph)
     }
 
-    pub fn total_ram_bytes(&self) -> u64 {
-        self.indexes
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .map(|idx| {
-                idx.read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .byte_size()
-            })
-            .sum()
-    }
-
     pub fn record_error(&self, err: impl Into<String>) {
         self.errors.fetch_add(1, Ordering::Relaxed);
         *self
