@@ -31,6 +31,7 @@ pub const CHECK: &str = "Call ontology_get once for the graph named below, write
 
 pub const MAX_CHARS: usize = 24_000;
 pub const MAX_ROUNDS: usize = 24;
+pub const WRITE_NOW: &str = "You are almost out of tool rounds. Write what you found worth keeping with batch now, passing the session_key you were given, then reply with one short line. If nothing is worth keeping, reply without calling tools.";
 const TIMEOUT: Duration = Duration::from_secs(600);
 const TOKEN_ENV: &str = "SUPERALIGNED_MCP_TOKEN";
 const MAX_ERROR_CHARS: usize = 500;
@@ -1661,19 +1662,32 @@ pub async fn chat_with_prompt(
             }})
         })
         .collect();
+    let writes: Vec<Value> = tools
+        .iter()
+        .filter(|t| t.pointer("/function/name") == Some(&json!("batch")))
+        .cloned()
+        .collect();
     let mut msgs = vec![
         json!({"role": "system", "content": system_prompt}),
         json!({"role": "user", "content": task}),
     ];
     let mut log = String::new();
-    for _ in 0..MAX_ROUNDS {
+    for i in 0..MAX_ROUNDS {
+        if i == MAX_ROUNDS - 2 {
+            msgs.push(json!({"role": "user", "content": WRITE_NOW}));
+        }
+        let offer = if i == MAX_ROUNDS - 1 && !writes.is_empty() {
+            &writes
+        } else {
+            &tools
+        };
         let mut errs = 0u32;
         let mut limited = 0u32;
         let res = loop {
             wait_pause(&url).await;
             let mut req = http
                 .post(&url)
-                .json(&json!({"model": model, "messages": msgs, "tools": tools}));
+                .json(&json!({"model": model, "messages": msgs, "tools": offer}));
             if let Some(k) = api_key {
                 req = req.bearer_auth(k);
             }
