@@ -196,35 +196,47 @@ fn is_legacy_bridge_entry(entry: &Value) -> bool {
 }
 
 fn is_superaligned_key(key: &str) -> bool {
-    matches!(key, "superaligned" | "bfm" | "memory")
-        || key.starts_with("superaligned-local")
-        || key.starts_with("bfm-local")
+    key == "superaligned" || key.starts_with("superaligned-local")
 }
 
-fn is_http_mcp_entry(entry: &Value) -> bool {
-    let Some(f) = entry.as_object() else {
-        return false;
-    };
+fn is_legacy_key(key: &str) -> bool {
+    matches!(key, "bfm" | "memory") || key.starts_with("bfm-local")
+}
+
+fn http_mcp_url(entry: &Value) -> Option<url::Url> {
+    let f = entry.as_object()?;
     if f.contains_key("command") || f.contains_key("cmd") {
-        return false;
+        return None;
     }
-    let Some(raw) = f
+    let raw = f
         .get("url")
         .or_else(|| f.get("httpUrl"))
         .or_else(|| f.get("serverUrl"))
         .or_else(|| f.get("uri"))
-        .and_then(Value::as_str)
-    else {
-        return false;
-    };
-    url::Url::parse(raw).ok().is_some_and(|u| {
+        .and_then(Value::as_str)?;
+    url::Url::parse(raw).ok().filter(|u| {
         matches!(u.scheme(), "http" | "https") && u.path().trim_end_matches('/').ends_with("/mcp")
     })
 }
 
+fn is_loopback(u: &url::Url) -> bool {
+    match u.host() {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 #[must_use]
 pub fn is_current_mcp_client(key: &str, entry: &Value) -> bool {
-    is_legacy_bridge_entry(entry) || (is_superaligned_key(key) && is_http_mcp_entry(entry))
+    if is_legacy_bridge_entry(entry) {
+        return true;
+    }
+    let Some(u) = http_mcp_url(entry) else {
+        return false;
+    };
+    is_superaligned_key(key) || (is_legacy_key(key) && is_loopback(&u))
 }
 
 pub(crate) fn servers_at<'a>(doc: &'a Obj, key: &[&str]) -> Option<&'a Obj> {
@@ -756,6 +768,13 @@ mod tests {
         assert!(is_current_mcp_client("superaligned", &http_sa));
         assert!(is_current_mcp_client("bfm", &http_sa));
         assert!(!is_current_mcp_client("browser", &http_sa));
+        let remote =
+            serde_json::json!({"type": "http", "url": "https://mcp.example-memory.com/mcp"});
+        assert!(!is_current_mcp_client("memory", &remote));
+        assert!(!is_current_mcp_client("bfm-local", &remote));
+        assert!(is_current_mcp_client("superaligned", &remote));
+        let localhost = serde_json::json!({"url": "http://localhost:8787/mcp"});
+        assert!(is_current_mcp_client("memory", &localhost));
         let gemini_http = serde_json::json!({"httpUrl": "http://127.0.0.1:8787/mcp"});
         assert!(is_current_mcp_client("superaligned", &gemini_http));
         let agy_http =
@@ -764,6 +783,51 @@ mod tests {
         assert!(!is_current_mcp_client("tabsmith", &agy_http));
         let other = serde_json::json!({"type": "local", "command": ["npx", "x"]});
         assert!(!is_current_mcp_client("superaligned", &other));
+    }
+
+    #[test]
+    fn connect_and_disconnect_keep_a_third_party_memory_server() {
+        let remote = "https://mcp.example-memory.com/mcp";
+        let cases = [
+            (
+                "claude-code",
+                format!(
+                    "{{\"mcpServers\":{{\"memory\":{{\"type\":\"http\",\"url\":\"{remote}\"}}}}}}\n"
+                ),
+            ),
+            ("plasma", format!("[mcp.memory]\nurl = \"{remote}\"\n")),
+            (
+                "hermes",
+                format!("mcp_servers:\n  memory:\n    url: {remote}\n"),
+            ),
+        ];
+        for (harness, initial) in cases {
+            let h = Home::new();
+            let env = Env::default();
+            let path = PathBuf::from(mcp_config_path_in(harness, &h.s(), &env));
+            let _ = fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
+            let _ = fs::write(&path, &initial);
+            let opts = InstallOpts {
+                harness: harness.to_owned(),
+                url: "http://127.0.0.1:8787".to_owned(),
+                token: None,
+                home: h.s(),
+            };
+            for _ in 0..2 {
+                connect(&opts, &env).unwrap_or_else(|e| panic!("{harness}: {e}"));
+                let raw = fs::read_to_string(&path).unwrap_or_default();
+                assert!(raw.contains(remote), "{harness}: {raw}");
+                assert_eq!(
+                    registered_keys_in_raw(harness, &raw),
+                    vec!["superaligned".to_owned()],
+                    "{harness}: {raw}"
+                );
+            }
+            disconnect(harness, &h.s(), &env, true).unwrap_or_else(|e| panic!("{harness}: {e}"));
+            let raw = fs::read_to_string(&path).unwrap_or_default();
+            assert!(raw.contains(remote), "{harness}: {raw}");
+            assert!(!is_registered_in_raw(harness, &raw), "{harness}: {raw}");
+        }
     }
 
     #[test]
