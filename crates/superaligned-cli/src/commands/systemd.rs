@@ -185,14 +185,6 @@ pub fn unit_path_in(home: &str, env: &Env) -> String {
         .into_owned()
 }
 
-pub fn worker_unit_path_in(home: &str, env: &Env) -> String {
-    let xdg = env_value(env, "XDG_CONFIG_HOME");
-    systemd_user_dir(home, xdg.as_deref())
-        .join(WORKER_UNIT)
-        .to_string_lossy()
-        .into_owned()
-}
-
 pub fn unit_path(home: &str) -> String {
     systemd_user_dir(home, None)
         .join(UNIT)
@@ -1402,13 +1394,6 @@ mod tests {
             Path::new(&xdg)
                 .join("systemd/user")
                 .join(UNIT)
-                .to_string_lossy()
-        );
-        assert_eq!(
-            worker_unit_path_in(&home, &env),
-            Path::new(&xdg)
-                .join("systemd/user")
-                .join(WORKER_UNIT)
                 .to_string_lossy()
         );
 

@@ -523,11 +523,6 @@ pub fn render_worker_config_for_url(server_url: &str, provider: &WorkerProviderC
 }
 
 #[must_use]
-pub fn render_worker_config_with(listen_port: u16, provider: &WorkerProviderChoice) -> String {
-    render_worker_config_for_url(&format!("http://127.0.0.1:{listen_port}"), provider)
-}
-
-#[must_use]
 pub fn listen_port_from_config(path: &Path) -> u16 {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return DEFAULT_LISTEN_PORT;

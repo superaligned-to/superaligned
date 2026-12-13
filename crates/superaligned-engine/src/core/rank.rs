@@ -1223,44 +1223,6 @@ struct PrincipalSeeds {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "public principal seed wrapper forwards all ranking and scope parameters"
-)]
-#[must_use]
-pub fn principal_seeds_scoped(
-    source: &dyn MemorySource,
-    graph: &GraphView,
-    namespace: &str,
-    prompt: &str,
-    principal: Option<&str>,
-    aliases: Option<&AliasTable>,
-    scope_index: &ScopeIndex,
-    workspace: Option<&str>,
-    strict_workspace: bool,
-    include_archived: bool,
-    filter_candidates: bool,
-    raw_seeds_empty: bool,
-    as_of_ms: f64,
-) -> Vec<SearchHit> {
-    principal_seeds_internal(
-        source,
-        graph,
-        namespace,
-        prompt,
-        principal,
-        aliases,
-        scope_index,
-        workspace,
-        strict_workspace,
-        include_archived,
-        filter_candidates,
-        raw_seeds_empty,
-        as_of_ms,
-    )
-    .entities
-}
-
-#[expect(
-    clippy::too_many_arguments,
     reason = "internal principal seed resolver combines source, graph, scope, and filtering flags"
 )]
 fn principal_seeds_internal(
