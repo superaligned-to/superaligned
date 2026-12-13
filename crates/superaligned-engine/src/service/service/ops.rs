@@ -31,7 +31,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         if !erased {
             return Ok(false);
         }
-        self.invalidate_ontology_cache();
         self.projections.evict_namespace(&namespace).await;
         self.reindex(&namespace);
         Ok(true)
@@ -45,7 +44,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         self.check_graph(p)?;
         let report = self.storage.graph_gc(&self.vocab, dry_run).await?;
         if !dry_run && report.has_changes() {
-            self.invalidate_ontology_cache();
             if let Ok(mut guard) = self.node_bm25.lock() {
                 *guard = None;
             }

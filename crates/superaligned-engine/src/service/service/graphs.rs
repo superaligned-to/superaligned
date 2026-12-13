@@ -18,7 +18,6 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use super::batch::ApplyRequest;
-use super::deps::SharedOntologyCache;
 use super::projection::Budget;
 use super::{MemoryService, ServiceDeps};
 use crate::service::embeddings::EmbeddingRuntime;
@@ -54,6 +53,12 @@ impl Default for OpenLimits {
     }
 }
 
+struct CachedOntology {
+    identity: String,
+    revision: i64,
+    compiled: Arc<CompiledOntology>,
+}
+
 struct Held {
     svc: Arc<MemoryService<PostgresStorage>>,
     standing: Standing,
@@ -67,7 +72,7 @@ pub struct GraphServices {
     embeddings: Arc<EmbeddingRuntime>,
     open: std::sync::Mutex<HashMap<String, Held>>,
     opening: Mutex<()>,
-    ontology_cache: SharedOntologyCache,
+    ontology_cache: RwLock<HashMap<(String, i64), CachedOntology>>,
     limits: OpenLimits,
 }
 
@@ -95,7 +100,7 @@ impl GraphServices {
             embeddings,
             open: std::sync::Mutex::default(),
             opening: Mutex::default(),
-            ontology_cache: Arc::new(RwLock::default()),
+            ontology_cache: RwLock::default(),
             limits: OpenLimits {
                 max: limits.max.max(1),
                 idle: limits.idle,
@@ -119,23 +124,28 @@ impl GraphServices {
         revision: i64,
     ) -> Result<Arc<CompiledOntology>, Fault> {
         let key = (ontology_graph.to_owned(), revision);
+        let not_found =
+            || Fault::not_found(format!("ontology graph {ontology_graph} does not exist"));
+        let standing = self
+            .graphs
+            .standing(ontology_graph)
+            .await?
+            .ok_or_else(not_found)?;
+        let store = self
+            .graphs
+            .open_graph(ontology_graph)
+            .await?
+            .ok_or_else(not_found)?;
+        let current_rev = store.storage().revision().await?;
         if let Some(hit) = self
             .ontology_cache
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&key)
+            .filter(|hit| hit.identity == standing.identity && hit.revision == current_rev)
         {
-            return Ok(Arc::clone(hit));
+            return Ok(Arc::clone(&hit.compiled));
         }
-
-        let store = self
-            .graphs
-            .open_graph(ontology_graph)
-            .await?
-            .ok_or_else(|| {
-                Fault::not_found(format!("ontology graph {ontology_graph} does not exist"))
-            })?;
-        let current_rev = store.storage().revision().await?;
         if revision < 0 || revision > current_rev {
             return Err(Fault::bad_request(format!(
                 "ontology graph {ontology_graph} revision {revision} is out of range (current: {current_rev})"
@@ -150,7 +160,14 @@ impl GraphServices {
         self.ontology_cache
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(key, Arc::clone(&compiled));
+            .insert(
+                key,
+                CachedOntology {
+                    identity: standing.identity,
+                    revision: current_rev,
+                    compiled: Arc::clone(&compiled),
+                },
+            );
         Ok(compiled)
     }
 
@@ -269,10 +286,6 @@ impl GraphServices {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(name);
-        self.ontology_cache
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|(g, _), _| g != name);
         let dropped = self.graphs.drop_graph(name).await.map_err(|err| {
             let msg = err.to_string();
             if msg.contains("default graph cannot be dropped") || msg.contains("Invalid graph name")
@@ -496,7 +509,6 @@ impl GraphServices {
             .ok_or_else(|| Fault::not_found(format!("graph {name} does not exist")))?;
         let meta = &standing.graph;
         let mut deps = self.deps.clone();
-        deps.ontology_cache = Some(Arc::clone(&self.ontology_cache));
         deps.embeddings = Some(Arc::clone(&self.embeddings));
         if name != DEFAULT_GRAPH {
             let store = self
@@ -1039,6 +1051,69 @@ mod tests {
 
         drop(services);
         graphs
+            .drop_graph(DEFAULT_ONTOLOGY_GRAPH)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    #[tokio::test]
+    async fn an_ontology_erase_on_one_replica_is_compiled_by_another() {
+        let dir = temp_dir("memory-ontology-replicas-");
+        let (graphs_a, a) = open_limited(&dir, OpenLimits::default()).await;
+        let (_graphs_b, b) = open_limited(&dir, OpenLimits::default()).await;
+        a.create_ontology_graph(DEFAULT_ONTOLOGY_GRAPH)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let graph_name = GraphName::parse(DEFAULT_ONTOLOGY_GRAPH)
+            .unwrap_or_else(|| panic!("invalid default ontology graph"));
+        let access = Access {
+            actor: Actor {
+                principal: LOCAL.to_owned(),
+                token: "test".to_owned(),
+                on_behalf_of: None,
+            },
+            grants: Grants::new(Scopes::default(), vec![(graph_name.clone(), Scopes::ALL)]),
+            catalog: CatalogScopes::default(),
+            delegate: false,
+        };
+        let permit = access
+            .permit::<Write>(&graph_name)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let seeded = a
+            .import_ontology(DEFAULT_ONTOLOGY_GRAPH, &default_document(), permit)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let before = b
+            .compiled_ontology(DEFAULT_ONTOLOGY_GRAPH, seeded.revision)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(before.vocab.base_importance("decision"), 0.55);
+
+        let svc = service(&a, DEFAULT_ONTOLOGY_GRAPH).await;
+        let nodes = svc
+            .storage()
+            .nodes_at(None)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let decision = nodes
+            .iter()
+            .find(|n| n.properties.get("name") == Some(&Value::from("decision")))
+            .unwrap_or_else(|| panic!("decision node type is seeded"));
+        assert!(
+            svc.storage()
+                .erase_node(&decision.id)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+        );
+
+        let after = b
+            .compiled_ontology(DEFAULT_ONTOLOGY_GRAPH, seeded.revision)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_ne!(after.vocab.base_importance("decision"), 0.55);
+
+        drop((a, b));
+        graphs_a
             .drop_graph(DEFAULT_ONTOLOGY_GRAPH)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
