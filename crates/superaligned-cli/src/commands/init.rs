@@ -9,6 +9,7 @@ use tokio::process::Command;
 use toml_edit::DocumentMut;
 
 use crate::args::{has, last_of, parse_long};
+use crate::commands::init_wizard::detect_worker_cli_harnesses_in;
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -939,6 +940,15 @@ pub fn write_worker_config_preserving_with_options(
     Ok(path_str)
 }
 
+fn default_cloud_provider(detected: &[(&'static str, bool)]) -> WorkerProviderChoice {
+    detected
+        .iter()
+        .find(|(_, found)| *found)
+        .map_or(WorkerProviderChoice::Passthrough, |(id, _)| {
+            WorkerProviderChoice::Harness((*id).to_owned())
+        })
+}
+
 async fn run_cloud_init(
     parsed: &[(String, String)],
     provider_choice: Option<WorkerProviderChoice>,
@@ -984,9 +994,9 @@ async fn run_cloud_init(
         ]);
     };
 
-    let choice = provider_choice
-        .clone()
-        .unwrap_or(WorkerProviderChoice::Passthrough);
+    let choice = provider_choice.clone().unwrap_or_else(|| {
+        default_cloud_provider(&detect_worker_cli_harnesses_in(&sys.home, &sys.env))
+    });
     let worker_path = crate::harness::aclp::worker_config_path(&sys.home);
     let worker_exists = worker_path.exists();
     if worker_exists && (force || provider_choice.is_some()) {
@@ -1034,7 +1044,7 @@ async fn run_cloud_init(
         out.push(format!("wrote {}", worker_path.display()));
     }
 
-    if matches!(choice, WorkerProviderChoice::Passthrough) && worker_is_passthrough(&sys.home) {
+    if worker_is_passthrough(&sys.home) {
         out.push(PASSTHROUGH_WARNING.to_owned());
     }
 
@@ -1696,6 +1706,81 @@ mod tests {
             worker_raw.contains("llm_model = \"gpt-4.1-mini\""),
             "{worker_raw}"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_cloud_provider_prefers_first_found_harness() {
+        assert_eq!(
+            default_cloud_provider(&[("claude-code", false), ("codex", true), ("opencode", true)]),
+            WorkerProviderChoice::Harness("codex".to_owned())
+        );
+        assert_eq!(
+            default_cloud_provider(&[("claude-code", false), ("codex", false)]),
+            WorkerProviderChoice::Passthrough
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cloud_init_defaults_to_detected_harness() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sa-cloud-init-detect-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let bin_dir = dir.join(".local").join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("{e}"));
+        let bin = bin_dir.join("claude");
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let h = dir.to_string_lossy().into_owned();
+        let sys = Sys {
+            cwd: h.clone(),
+            home: h,
+            env: superaligned_engine::core::compat::Env::new(),
+        };
+        let stub = crate::commands::test_http::serve(|req| {
+            if req.starts_with("GET /api/cloud/v1/me ") {
+                return (
+                    200,
+                    serde_json::json!({
+                        "user": { "id": "u1", "email": "cloud@example.com", "name": "Cloud" }
+                    })
+                    .to_string(),
+                );
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let res = run_init(
+            &strs(&[
+                "--cloud",
+                "--url",
+                &stub.url,
+                "--token",
+                "sa_pat_init_123",
+                "--no-service",
+                "--no-connect",
+            ]),
+            None,
+            &sys,
+        )
+        .await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        let worker_raw =
+            std::fs::read_to_string(crate::harness::aclp::worker_config_path(&sys.home))
+                .unwrap_or_default();
+        assert!(
+            worker_raw.contains("provider = \"claude-code\""),
+            "{worker_raw}"
+        );
+        assert!(!res.out.iter().any(|l| l == PASSTHROUGH_WARNING));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
