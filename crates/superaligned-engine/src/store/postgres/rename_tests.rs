@@ -40,6 +40,7 @@ impl Scratch {
             url: self.url.clone(),
             schema: schema.map(str::to_owned),
             pool_max: None,
+            index: crate::store::port::EmbeddingIndex::Scan,
         })
         .await
         .map_err(|e| e.to_string())
@@ -281,6 +282,7 @@ async fn concurrent_opens_rename_once_and_all_see_the_result() {
                     url,
                     schema: None,
                     pool_max: None,
+                    index: crate::store::port::EmbeddingIndex::Scan,
                 })
                 .await
                 .map_err(|e| e.to_string())
@@ -326,6 +328,7 @@ async fn a_role_that_does_not_own_the_legacy_schema_gets_both_ways_out() {
         url: url.to_string(),
         schema: None,
         pool_max: None,
+        index: crate::store::port::EmbeddingIndex::Scan,
     })
     .await
     .err()

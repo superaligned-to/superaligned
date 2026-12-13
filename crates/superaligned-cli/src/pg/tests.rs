@@ -451,6 +451,7 @@ async fn local_pg18_cluster_starts_serves_attached_dsn_and_stops_cleanly() {
             url: run.dsn.clone(),
             schema: None,
             pool_max: None,
+            index: superaligned_engine::store::port::EmbeddingIndex::Scan,
         },
     )
     .await

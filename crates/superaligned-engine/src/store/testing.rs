@@ -66,6 +66,11 @@ impl Bound {
                 url,
                 schema: Some(named),
                 pool_max: None,
+                index: if crate::core::compat::env_var("SUPERALIGNED_TEST_PGVECTOR").is_some() {
+                    crate::store::port::EmbeddingIndex::Pgvector
+                } else {
+                    crate::store::port::EmbeddingIndex::Scan
+                },
             })
             .await
             .unwrap_or_else(|e| panic!("{e}"))

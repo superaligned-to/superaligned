@@ -25,6 +25,9 @@ mod nodes_tests;
 mod record;
 #[cfg(test)]
 mod rename_tests;
+mod vectors;
+#[cfg(test)]
+mod vectors_tests;
 pub use accounts::Accounts;
 pub use aliases::ALIAS;
 pub use derive::DERIVED;
@@ -51,7 +54,7 @@ use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use serde_json::Value;
 
 use crate::core::entity_alias::AliasEntry;
-use crate::store::port::{LockedWork, MemoryPatch, StorageLike, StoreError};
+use crate::store::port::{EmbeddingIndex, LockedWork, MemoryPatch, StorageLike, StoreError};
 use crate::store::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA};
 
 const EPOCH_ISO: &str = "1970-01-01T00:00:00.000Z";
@@ -308,12 +311,20 @@ struct Pool {
     permits: Arc<Semaphore>,
     locked: Arc<Semaphore>,
     closed: AtomicBool,
+    index: EmbeddingIndex,
+    vectors: std::sync::OnceLock<vectors::VectorBackend>,
 }
 
 impl Pool {
-    fn new(url: String, max: usize) -> Self {
+    fn new(url: String, max: usize, index: EmbeddingIndex) -> Self {
+        let vectors = std::sync::OnceLock::new();
+        if index == EmbeddingIndex::Scan {
+            let _ = vectors.set(vectors::VectorBackend::Scan(vectors::Scan));
+        }
         Self {
             url,
+            index,
+            vectors,
             idle: std::sync::Mutex::new(Vec::new()),
             tasks: std::sync::Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(max)),
@@ -453,7 +464,13 @@ impl Pool {
         let (ssl_mode, verified) = ssl_mode_for(declared.as_deref())?;
         config.ssl_mode(ssl_mode);
         config.connect_timeout(CONNECT_TIMEOUT);
-        config.options(format!("-c search_path={schema}"));
+        if self.index == EmbeddingIndex::Pgvector {
+            config.options(format!(
+                "-c search_path={schema} -c hnsw.iterative_scan=relaxed_order"
+            ));
+        } else {
+            config.options(format!("-c search_path={schema}"));
+        }
         Ok((config, verified, rootcert))
     }
 
@@ -679,6 +696,10 @@ impl Backend {
         Ok(())
     }
 
+    fn vectors(&self) -> &vectors::VectorBackend {
+        self.pool.vectors.get().unwrap_or(&vectors::SCAN)
+    }
+
     pub(crate) async fn work_client(&self) -> Result<WorkClient, StoreError> {
         self.ensure_open()?;
         if let Some(client) = self.active_client_if_any() {
@@ -825,6 +846,7 @@ pub struct PostgresOptions {
     pub url: String,
     pub schema: Option<String>,
     pub pool_max: Option<usize>,
+    pub index: EmbeddingIndex,
 }
 
 #[derive(Clone)]
@@ -871,13 +893,14 @@ async fn open(options: PostgresOptions) -> Result<PostgresStore, StoreError> {
         url,
         schema,
         pool_max,
+        index,
     } = options;
     let (url, named) = take_param(&url, "schema");
     let schema = schema
         .or(named)
         .unwrap_or_else(|| DEFAULT_SCHEMA.to_owned());
     let max = pool_max.unwrap_or(MAX_CONNECTIONS);
-    graphs::open_store(url, schema, DEFAULT_GRAPH, max).await
+    graphs::open_store(url, schema, DEFAULT_GRAPH, max, index).await
 }
 
 #[derive(Clone)]
@@ -1210,11 +1233,52 @@ impl StorageLike for PostgresStorage {
         self.upsert_memory_embeddings(rows).await
     }
 
-    async fn load_memory_embeddings(
+    async fn has_embeddings(&self, model_id: &str) -> Result<bool, StoreError> {
+        self.backend.has_embeddings(model_id).await
+    }
+
+    async fn nearest_embeddings(
         &self,
         model_id: &str,
-    ) -> Result<Vec<crate::store::port::MemoryEmbeddingRow>, StoreError> {
-        self.load_memory_embeddings(model_id).await
+        query: &[f32],
+        ids: &[String],
+        limit: usize,
+    ) -> Result<Vec<crate::core::search::vector::VectorHit>, StoreError> {
+        self.backend
+            .nearest_embeddings(model_id, query, ids, limit)
+            .await
+    }
+
+    async fn embedding_cosines(
+        &self,
+        model_id: &str,
+        query: &[f32],
+        ids: &[String],
+    ) -> Result<Vec<crate::core::search::vector::VectorHit>, StoreError> {
+        self.backend.embedding_cosines(model_id, query, ids).await
+    }
+
+    async fn nearest_entity_embeddings(
+        &self,
+        model_id: &str,
+        query: &[f32],
+        limit: usize,
+    ) -> Result<Vec<crate::store::port::EntityVectorHit>, StoreError> {
+        self.backend
+            .nearest_entity_embeddings(model_id, query, limit)
+            .await
+    }
+
+    async fn load_embeddings(
+        &self,
+        model_id: &str,
+        ids: &[String],
+    ) -> Result<Vec<(String, Vec<f32>)>, StoreError> {
+        self.backend.load_embeddings(model_id, ids).await
+    }
+
+    async fn sync_vector_column(&self, limit: usize) -> Result<usize, StoreError> {
+        self.backend.sync_vector_column(limit).await
     }
 
     async fn list_pending_embeddings(
@@ -1230,13 +1294,6 @@ impl StorageLike for PostgresStorage {
         model_id: &str,
     ) -> Result<crate::store::port::EmbeddingStoreStats, StoreError> {
         self.embedding_stats(model_id).await
-    }
-
-    async fn embedding_watermark(
-        &self,
-        model_id: &str,
-    ) -> Result<crate::store::port::EmbeddingWatermark, StoreError> {
-        self.embedding_watermark(model_id).await
     }
 
     async fn clear_memory_embeddings(&self) -> Result<u64, StoreError> {

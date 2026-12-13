@@ -12,7 +12,7 @@ use crate::service::service::{
     ApplyRequest, BatchAddNodeOp, BatchOp, BatchOpResult, BatchUpdateLifecycleOp, BatchWriteOp,
     Clock, ConsolidateOptions, MemoryService, ServiceDeps, WriteCondition,
 };
-use crate::store::port::StorageLike;
+use crate::store::port::{MemoryEmbeddingRow, StorageLike};
 use crate::store::testing::temp_dir;
 
 fn fixed_clock(iso: &'static str, ms: f64) -> Clock {
@@ -791,4 +791,90 @@ async fn consolidation_drops_untyped_legacy_entity_ref_under_strict_ontology() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(report.duplicate_clusters_merged, 1);
     assert_eq!(report.duplicates_superseded, 2);
+}
+
+#[tokio::test]
+async fn consolidation_in_a_fresh_service_finds_vector_duplicates_from_postgres() {
+    let dir = temp_dir("memory-consolidate-vectors-");
+    let cfg = parse_config(
+        &json!({
+            "database_url": dir.database_url(),
+            "embeddings": {
+                "enabled": true,
+                "mode": "openai",
+                "base_url": "http://127.0.0.1:9/v1",
+                "model": "mock-embed-v1"
+            }
+        }),
+        &Env::new(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let storage = Arc::new(dir.storage());
+    let access = Access::full("local");
+    let graph = GraphName::default();
+    let writer = MemoryService::open(ServiceDeps::new(cfg.clone(), Arc::clone(&storage)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut a = BatchWriteOp::new("Production deploys go to Fly.io in Frankfurt.", "decision");
+    a.workspace = Some("superaligned".to_owned());
+    let mut b = BatchWriteOp::new("Our hosting platform lives in a German region.", "decision");
+    b.workspace = Some("superaligned".to_owned());
+    writer
+        .apply_batch(
+            Some(
+                access
+                    .permit::<Write>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            None,
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: None,
+                operations: vec![BatchOp::Write(a), BatchOp::Write(b)],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let model = writer.embeddings().model_identity();
+    let unit = crate::core::search::vector::encode_f16_le(&[0.6, 0.8, 0.0, 0.0])
+        .unwrap_or_else(|| panic!("encode"));
+    let rows: Vec<MemoryEmbeddingRow> = storage
+        .list_pending_embeddings(&model, 10)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .map(|p| MemoryEmbeddingRow {
+            node_id: p.node_id,
+            content_hash: p.content_hash,
+            model_id: model.clone(),
+            dims: 4,
+            vec: unit.clone(),
+        })
+        .collect();
+    assert_eq!(rows.len(), 2);
+    storage
+        .upsert_memory_embeddings(&rows)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    drop(writer);
+
+    let fresh = MemoryService::open(ServiceDeps::new(cfg, Arc::clone(&storage)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let report = fresh
+        .consolidate(
+            access
+                .permit::<Write>(&graph)
+                .unwrap_or_else(|e| panic!("{e}")),
+            Some(
+                access
+                    .permit::<Lifecycle>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            ConsolidateOptions {
+                dry_run: true,
+                ..ConsolidateOptions::default()
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.duplicate_clusters_merged, 1, "{report:?}");
 }

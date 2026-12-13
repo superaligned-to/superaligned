@@ -933,6 +933,7 @@ mod tests {
                 url: url.clone(),
                 schema: Some(schema.clone()),
                 pool_max: None,
+                index: crate::store::port::EmbeddingIndex::Scan,
             },
         )
         .await

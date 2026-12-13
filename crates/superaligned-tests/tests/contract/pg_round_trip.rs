@@ -85,6 +85,7 @@ async fn open(url: &str, schema: &str) -> PostgresStore {
         url: url.to_owned(),
         schema: Some(schema.to_owned()),
         pool_max: None,
+        index: superaligned_engine::store::port::EmbeddingIndex::Scan,
     })
     .await
     {
@@ -310,11 +311,13 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
             url: url.clone(),
             schema: Some(schema.clone()),
             pool_max: None,
+            index: superaligned_engine::store::port::EmbeddingIndex::Scan,
         }),
         open_postgres_storage(PostgresOptions {
             url: url.clone(),
             schema: Some(schema.clone()),
             pool_max: None,
+            index: superaligned_engine::store::port::EmbeddingIndex::Scan,
         }),
     );
     let a = first.unwrap_or_else(|error| panic!("first open: {error}"));
@@ -397,6 +400,7 @@ async fn migrations_serialize_reject_future_versions_and_isolate_installations()
         url: url.clone(),
         schema: Some(schema.clone()),
         pool_max: None,
+        index: superaligned_engine::store::port::EmbeddingIndex::Scan,
     })
     .await
     .err()
@@ -503,6 +507,7 @@ async fn sslmode_modes_are_the_node_ones() {
         url: format!("{url}{separator}sslmode=require"),
         schema: Some(schema.clone()),
         pool_max: None,
+        index: superaligned_engine::store::port::EmbeddingIndex::Scan,
     })
     .await;
     if ssl_on {
@@ -521,6 +526,7 @@ async fn sslmode_modes_are_the_node_ones() {
         url: format!("{url}{separator}sslmode=verify-full"),
         schema: Some(schema.clone()),
         pool_max: None,
+        index: superaligned_engine::store::port::EmbeddingIndex::Scan,
     })
     .await;
 
@@ -528,6 +534,7 @@ async fn sslmode_modes_are_the_node_ones() {
         url: format!("{url}{separator}sslmode=wobbly"),
         schema: Some(schema.clone()),
         pool_max: None,
+        index: superaligned_engine::store::port::EmbeddingIndex::Scan,
     })
     .await;
     let refusal = unknown
@@ -542,6 +549,7 @@ async fn sslmode_modes_are_the_node_ones() {
         url: "postgres://postgres@127.0.0.1:1/superaligned_test".to_owned(),
         schema: Some(schema.clone()),
         pool_max: None,
+        index: superaligned_engine::store::port::EmbeddingIndex::Scan,
     })
     .await;
     assert!(unreachable.is_err(), "an unreachable database must refuse");
@@ -550,6 +558,7 @@ async fn sslmode_modes_are_the_node_ones() {
         url: url.clone(),
         schema: Some("NotValid".to_owned()),
         pool_max: None,
+        index: superaligned_engine::store::port::EmbeddingIndex::Scan,
     })
     .await
     .err()

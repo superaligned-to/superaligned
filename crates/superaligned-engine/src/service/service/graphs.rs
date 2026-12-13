@@ -281,9 +281,6 @@ impl GraphServices {
                 Fault::from(err)
             }
         })?;
-        if dropped {
-            self.embeddings.drop_memory_index(name);
-        }
         Ok(dropped)
     }
 
@@ -582,11 +579,6 @@ impl GraphServices {
         for name in &evicted {
             self.graphs.forget(name).await;
         }
-        if !evicted.is_empty() {
-            let open = self.held_names();
-            self.embeddings
-                .retain_indexes(|g| g == DEFAULT_GRAPH || open.iter().any(|o| o == g));
-        }
         evicted
     }
 
@@ -854,7 +846,6 @@ mod tests {
         let b = new_graph(&graphs).await;
         let _default = service(&services, DEFAULT_GRAPH).await;
         let first_a = service(&services, &a).await;
-        let _ = services.embeddings().index_for(&a);
         let _b = service(&services, &b).await;
 
         let mut held = services.held_names();
@@ -862,7 +853,6 @@ mod tests {
         let mut want = vec![DEFAULT_GRAPH.to_owned(), b.clone()];
         want.sort();
         assert_eq!(held, want);
-        assert!(!services.embeddings().has_graph_index(&a));
         assert!(
             first_a.storage().nodes_at(None).await.is_ok(),
             "an evicted handle still in use keeps working"

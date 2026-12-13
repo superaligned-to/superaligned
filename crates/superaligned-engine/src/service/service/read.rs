@@ -124,10 +124,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
     pub async fn health(&self) -> Value {
         let (ok, db) = self.db_state().await;
-        let embeddings_status = self
-            .embeddings
-            .status_for(self.graph().as_str(), &*self.storage)
-            .await;
+        let embeddings_status = self.embeddings.status_for(&*self.storage).await;
         let embeddings_val = serde_json::to_value(&embeddings_status).unwrap_or(Value::Null);
         let learning_val = serde_json::json!({
             "enabled": self.learning.enabled,

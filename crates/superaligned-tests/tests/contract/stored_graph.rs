@@ -17,6 +17,7 @@ async fn postgres_keeps_its_graph_rows_in_step_with_the_records() {
             url: url.clone(),
             schema: Some(schema.clone()),
             pool_max: None,
+            index: superaligned_engine::store::port::EmbeddingIndex::Scan,
         })
         .await
         .unwrap_or_else(|e| panic!("{e}"));

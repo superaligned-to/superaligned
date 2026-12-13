@@ -358,29 +358,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
 
         if changed {
-            for res in &outcome.results {
-                match res {
-                    BatchOpResult::Retracted { id, .. } => {
-                        self.embeddings.remove_id(&namespace, id);
-                    }
-                    BatchOpResult::LifecycleUpdated {
-                        id,
-                        status,
-                        changed: true,
-                        ..
-                    } if matches!(status.as_str(), "retired" | "archived" | "forgotten") => {
-                        self.embeddings.remove_id(&namespace, id);
-                    }
-                    BatchOpResult::LifecycleUpdated {
-                        status,
-                        changed: true,
-                        ..
-                    } if status == "active" => {
-                        self.embeddings.invalidate_loaded(&namespace);
-                    }
-                    _ => {}
-                }
-            }
             self.reindex(&namespace);
         }
 

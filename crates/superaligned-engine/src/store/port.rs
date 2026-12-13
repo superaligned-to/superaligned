@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use crate::core::entity_alias::AliasEntry;
 use crate::core::graph::build::GraphFacts;
 use crate::core::graph::types::{Edge, GraphGcReport, GraphStats, Node};
+use crate::core::search::vector::VectorHit;
 use crate::core::types::{MemoryFile, MemoryWrite, SourceNode};
 use crate::core::vocab::Vocabulary;
 use serde_json::Value;
@@ -90,13 +91,41 @@ pub struct EmbeddingStoreStats {
     pub embedded_for_model: u64,
     pub pending_for_model: u64,
     pub stale_models: u64,
+    pub dims: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct EmbeddingWatermark {
-    pub count: u64,
-    pub max_updated_at: String,
-    pub digest: i64,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EmbeddingIndex {
+    #[default]
+    Scan,
+    Pgvector,
+}
+
+impl EmbeddingIndex {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            EmbeddingIndex::Scan => "scan",
+            EmbeddingIndex::Pgvector => "pgvector",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "scan" => Some(EmbeddingIndex::Scan),
+            "pgvector" => Some(EmbeddingIndex::Pgvector),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntityVectorHit {
+    pub node_id: String,
+    pub kind: String,
+    pub label: String,
+    pub cosine: f64,
 }
 
 pub trait StorageLike: Send + Sync {
@@ -476,12 +505,60 @@ pub trait StorageLike: Send + Sync {
         std::future::ready(Ok(0))
     }
 
-    fn load_memory_embeddings(
+    fn has_embeddings(
         &self,
         model_id: &str,
-    ) -> impl Future<Output = Result<Vec<MemoryEmbeddingRow>, StoreError>> + Send {
+    ) -> impl Future<Output = Result<bool, StoreError>> + Send {
         let _ = model_id;
+        std::future::ready(Ok(false))
+    }
+
+    fn nearest_embeddings(
+        &self,
+        model_id: &str,
+        query: &[f32],
+        ids: &[String],
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<VectorHit>, StoreError>> + Send {
+        let _ = (model_id, query, ids, limit);
         std::future::ready(Ok(Vec::new()))
+    }
+
+    fn embedding_cosines(
+        &self,
+        model_id: &str,
+        query: &[f32],
+        ids: &[String],
+    ) -> impl Future<Output = Result<Vec<VectorHit>, StoreError>> + Send {
+        let _ = (model_id, query, ids);
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    fn nearest_entity_embeddings(
+        &self,
+        model_id: &str,
+        query: &[f32],
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<EntityVectorHit>, StoreError>> + Send {
+        let _ = (model_id, query, limit);
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    fn load_embeddings(
+        &self,
+        model_id: &str,
+        ids: &[String],
+    ) -> impl Future<Output = Result<Vec<(String, Vec<f32>)>, StoreError>> + Send {
+        let _ = (model_id, ids);
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    fn sync_vector_column(
+        &self,
+        limit: usize,
+    ) -> impl Future<Output = Result<usize, StoreError>> + Send {
+        let _ = limit;
+        std::future::ready(Ok(0))
     }
 
     fn list_pending_embeddings(
@@ -499,14 +576,6 @@ pub trait StorageLike: Send + Sync {
     ) -> impl Future<Output = Result<EmbeddingStoreStats, StoreError>> + Send {
         let _ = model_id;
         std::future::ready(Ok(EmbeddingStoreStats::default()))
-    }
-
-    fn embedding_watermark(
-        &self,
-        model_id: &str,
-    ) -> impl Future<Output = Result<EmbeddingWatermark, StoreError>> + Send {
-        let _ = model_id;
-        std::future::ready(Ok(EmbeddingWatermark::default()))
     }
 
     fn clear_memory_embeddings(&self) -> impl Future<Output = Result<u64, StoreError>> + Send {

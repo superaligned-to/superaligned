@@ -6,6 +6,7 @@ use crate::core::json::num;
 
 use super::parse::is_loopback_host;
 use super::validate::{enum_values, issue, type_name};
+use crate::store::port::EmbeddingIndex;
 
 pub const EMBEDDINGS_API_KEY_ENV: &str = "SUPERALIGNED_EMBEDDINGS_API_KEY";
 pub const DEFAULT_OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434/v1";
@@ -35,6 +36,7 @@ pub const DEFAULT_CORROBORATION_THRESHOLD: u32 = 2;
 pub const DEFAULT_DORMANCY_DAYS_EPHEMERAL: f64 = 14.0;
 
 const EMBEDDING_MODES: [&str; 3] = ["off", "ollama", "openai"];
+const EMBEDDING_INDEXES: [&str; 2] = ["scan", "pgvector"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum EmbeddingMode {
@@ -75,6 +77,7 @@ pub struct EmbeddingsConfig {
     pub api_key: Option<String>,
     pub timeout_ms: Option<u64>,
     pub min_cosine: f64,
+    pub index: EmbeddingIndex,
 }
 
 impl Default for EmbeddingsConfig {
@@ -88,6 +91,7 @@ impl Default for EmbeddingsConfig {
             api_key: None,
             timeout_ms: None,
             min_cosine: DEFAULT_MIN_COSINE,
+            index: EmbeddingIndex::Scan,
         }
     }
 }
@@ -103,6 +107,7 @@ impl fmt::Debug for EmbeddingsConfig {
             .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
             .field("timeout_ms", &self.timeout_ms)
             .field("min_cosine", &self.min_cosine)
+            .field("index", &self.index)
             .finish()
     }
 }
@@ -118,6 +123,7 @@ impl EmbeddingsConfig {
             && self.api_key.is_none()
             && self.timeout_ms.is_none()
             && (self.min_cosine - DEFAULT_MIN_COSINE).abs() < f64::EPSILON
+            && self.index == EmbeddingIndex::Scan
     }
 
     #[must_use]
@@ -247,6 +253,7 @@ pub(crate) fn validate_embeddings(path: &mut Vec<String>, value: &Value, issues:
         "api_key",
         "timeout_ms",
         "min_cosine",
+        "index",
     ];
     for key in map.keys() {
         if !allowed.contains(&key.as_str()) {
@@ -285,6 +292,21 @@ pub(crate) fn validate_embeddings(path: &mut Vec<String>, value: &Value, issues:
                     "Expected {}, received {}",
                     enum_values(&EMBEDDING_MODES),
                     type_name(v)
+                ),
+            ),
+        }
+        path.pop();
+    }
+    if let Some(v) = map.get("index") {
+        path.push("index".to_owned());
+        match v.as_str() {
+            Some(s) if EMBEDDING_INDEXES.contains(&s) => {}
+            _ => issue(
+                issues,
+                path,
+                format!(
+                    "Invalid enum value. Expected {}",
+                    enum_values(&EMBEDDING_INDEXES)
                 ),
             ),
         }
@@ -446,6 +468,11 @@ pub(crate) fn embeddings_of(object: &Map<String, Value>) -> EmbeddingsConfig {
         .get("min_cosine")
         .and_then(Value::as_f64)
         .unwrap_or(default_cos);
+    let index = map
+        .get("index")
+        .and_then(Value::as_str)
+        .and_then(EmbeddingIndex::parse)
+        .unwrap_or_default();
     EmbeddingsConfig {
         enabled,
         mode,
@@ -455,6 +482,7 @@ pub(crate) fn embeddings_of(object: &Map<String, Value>) -> EmbeddingsConfig {
         api_key,
         timeout_ms,
         min_cosine,
+        index,
     }
 }
 
@@ -478,6 +506,12 @@ pub(crate) fn embeddings_json(cfg: &EmbeddingsConfig) -> Value {
         map.insert("timeout_ms".to_owned(), num(timeout as f64));
     }
     map.insert("min_cosine".to_owned(), num(cfg.min_cosine));
+    if cfg.index != EmbeddingIndex::Scan {
+        map.insert(
+            "index".to_owned(),
+            Value::String(cfg.index.as_str().to_owned()),
+        );
+    }
     Value::Object(map)
 }
 

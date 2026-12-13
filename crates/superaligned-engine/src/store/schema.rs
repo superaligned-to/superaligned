@@ -168,6 +168,48 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, Store
     Ok(identity)
 }
 
+const SELECT_VECTOR_SCHEMA: &str = "select n.nspname::text from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname = 'vector'";
+
+const PGVECTOR_LOCK_KEY: &str = "memory:pgvector";
+
+pub async fn install_pgvector(client: &Client) -> Result<String, StoreError> {
+    client
+        .execute(ADVISORY_XACT_LOCK, &[&PGVECTOR_LOCK_KEY])
+        .await
+        .map_err(store_error)?;
+    if let Some(row) = client
+        .query_opt(SELECT_VECTOR_SCHEMA, &[])
+        .await
+        .map_err(store_error)?
+    {
+        return Ok(row.get(0));
+    }
+    client
+        .batch_execute("create extension if not exists vector with schema public")
+        .await
+        .map_err(|e| {
+            StoreError::message(format!(
+                "embeddings.index is pgvector but the vector extension cannot be installed: {e}"
+            ))
+        })?;
+    let row = client
+        .query_one(SELECT_VECTOR_SCHEMA, &[])
+        .await
+        .map_err(store_error)?;
+    Ok(row.get(0))
+}
+
+pub async fn add_vector_column(client: &Client, vs: &str) -> Result<(), StoreError> {
+    run(
+        client,
+        &format!(
+            "alter table memory_embeddings add column if not exists emb {}.halfvec",
+            quote_schema(vs)
+        ),
+    )
+    .await
+}
+
 const SELECT_RENAMED_SCHEMAS: &str = "select nspname::text from pg_namespace where nspname in ($1, $2) or starts_with(nspname, $3) or starts_with(nspname, $4)";
 
 pub async fn rename_legacy(client: &Client) -> Result<(), StoreError> {

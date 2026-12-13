@@ -35,10 +35,11 @@ pub(super) const ENV_KEYS: [EnvKey; 9] = [
     ),
 ];
 
-pub(super) const EMBEDDINGS_ENV: [(&str, &str); 3] = [
+pub(super) const EMBEDDINGS_ENV: [(&str, &str); 4] = [
     ("SUPERALIGNED_EMBEDDINGS_MODE", "mode"),
     ("SUPERALIGNED_EMBEDDINGS_BASE_URL", "base_url"),
     ("SUPERALIGNED_EMBEDDINGS_MODEL", "model"),
+    ("SUPERALIGNED_EMBEDDINGS_INDEX", "index"),
 ];
 
 pub const ADMIN_TOKEN_ENV: &str = "SUPERALIGNED_ADMIN_TOKEN";
@@ -69,9 +70,11 @@ pub fn env_config(env: &Env) -> Value {
         .iter()
         .filter_map(|(name, key)| trimmed(env, name).map(|v| ((*key).to_owned(), s(&v))))
         .collect();
-    if !embeddings.is_empty() {
+    if embeddings.keys().any(|k| k != "index") {
         let on = embeddings.get("mode").and_then(Value::as_str) != Some("off");
         embeddings.insert("enabled".to_owned(), Value::Bool(on));
+    }
+    if !embeddings.is_empty() {
         m.insert("embeddings".to_owned(), Value::Object(embeddings));
     }
     if let Some(token) = trimmed(env, ADMIN_TOKEN_ENV) {

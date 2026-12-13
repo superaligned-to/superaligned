@@ -18,6 +18,7 @@ async fn open(url: &str, schema: &str) -> PostgresStore {
         url: url.to_owned(),
         schema: Some(schema.to_owned()),
         pool_max: None,
+        index: crate::store::port::EmbeddingIndex::Scan,
     })
     .await
     .unwrap_or_else(|e| panic!("{e}"))
