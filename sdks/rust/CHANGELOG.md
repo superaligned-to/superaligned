@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [sdk-rs-v0.5.0] - 2026-12-13
+
+### Breaking changes
+
+- **rename:** The client and error types are `SuperalignedClient` and `SuperalignedError`, and the on-behalf-of header is `Superaligned-On-Behalf-Of`. This matches engine 0.6.x; there are no aliases for the old names.
+
 ## [sdk-rs-v0.3.0] - 2026-12-10
 
 ### Features
