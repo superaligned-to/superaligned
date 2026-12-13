@@ -207,12 +207,49 @@ def test_an_httpx_timeout_becomes_a_client_timeout(kind):
         {"base_url": "http://superaligned.test", "timeout": 0},
         {"base_url": "http://superaligned.test", "bearer": ""},
         {"base_url": "http://superaligned.test", "graph": "  "},
+        {"base_url": "http://superaligned.test", "graph": 123},
+        {"base_url": "http://superaligned.test", "timeout": -1},
+        {"base_url": "http://superaligned.test", "timeout": float("nan")},
+        {"base_url": "http://superaligned.test", "timeout": float("inf")},
+        {"base_url": "http://superaligned.test", "timeout": True},
+        {"base_url": "http://superaligned.test", "timeout": "5"},
+        {"base_url": "http://superaligned.test", "timeout": None},
     ],
 )
 def test_invalid_configuration_is_rejected_at_construction(bad):
     for factory in (superaligned.Client, superaligned.AsyncClient):
         with pytest.raises(superaligned.ConfigError):
             factory(**bad)
+
+
+@pytest.mark.parametrize("bad", [0, -1, float("nan"), float("inf"), True, "5"])
+def test_an_invalid_per_call_timeout_is_refused_before_sending(kind, bad):
+    with pytest.raises(superaligned.InvalidRequestError) as info:
+        run(kind, json_reply({"ok": True}), lambda c: c.health(timeout=bad))
+    assert info.value.request_sent is False
+
+
+@pytest.mark.parametrize("graph", ["", "  "])
+def test_a_blank_per_call_graph_is_refused_before_sending(kind, graph):
+    seen_requests: list[object] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return httpx.Response(200)
+
+    for call in (lambda c: c.recall("q", graph=graph), lambda c: c.graphs.stats(graph)):
+        with pytest.raises(superaligned.InvalidRequestError) as info:
+            run(kind, reply, call)
+        assert info.value.request_sent is False
+    assert seen_requests == []
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-5", "1e400", "soon"])
+def test_an_unusable_retry_after_is_dropped(kind, value):
+    reply = json_reply({"error": {"code": "rate_limited"}}, 429, {"retry-after": value})
+    with pytest.raises(superaligned.RateLimitedError) as info:
+        run(kind, reply, lambda c: c.health())
+    assert info.value.retry_after is None
 
 
 def test_elemental_verbs_and_with_graph_emit_expected_requests(kind):

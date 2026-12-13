@@ -15,6 +15,7 @@ from ._core import (
     decode,
     make_request,
     settings,
+    valid_timeout,
 )
 from ._errors import ConfigError, InvalidRequestError
 from ._graphs_async import AsyncGraphs
@@ -794,6 +795,13 @@ class AsyncClient:
         )
 
     async def call(self, call: Call[T], *, timeout: float | None) -> T:
+        if timeout is not None and not valid_timeout(timeout):
+            raise InvalidRequestError(
+                "timeout must be a finite positive number",
+                request_sent=False,
+                method=call.method,
+                path=call.path,
+            )
         request = make_request(self._cfg, call)
         limit = self._cfg.timeout if timeout is None else timeout
         response = await self._transport.send(request, limit)

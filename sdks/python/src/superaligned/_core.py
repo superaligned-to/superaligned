@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
-from typing import Generic, TypeVar
+from typing import Generic, TypeGuard, TypeVar
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, JsonValue, TypeAdapter, ValidationError
@@ -102,6 +103,15 @@ class Settings:
         )
 
 
+def valid_timeout(value: object) -> TypeGuard[float]:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value > 0
+    )
+
+
 def _valid_token_id(value: str) -> bool:
     return bool(value) and all(33 <= ord(ch) <= 126 for ch in value)
 
@@ -109,10 +119,10 @@ def _valid_token_id(value: str) -> bool:
 def settings(
     base_url: str,
     bearer: str | None,
-    timeout: float,
+    timeout: object,
     *,
     on_behalf_of: str | None = None,
-    graph: str | None = None,
+    graph: object = None,
 ) -> Settings:
     parsed = urlparse(base_url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -123,10 +133,12 @@ def settings(
         raise ConfigError(
             "on_behalf_of must be a non-empty token id without spaces or control characters"
         )
+    if graph is not None and not isinstance(graph, str):
+        raise ConfigError("graph must be a string")
     if graph is not None and not graph.strip():
         raise ConfigError("graph must not be empty")
-    if timeout <= 0:
-        raise ConfigError("timeout must be positive")
+    if not valid_timeout(timeout):
+        raise ConfigError("timeout must be a finite positive number")
     return Settings(base_url.rstrip("/"), bearer, on_behalf_of, timeout, graph)
 
 
@@ -238,7 +250,8 @@ def _retry_after(response: Response) -> float | None:
     for key, value in response.headers:
         if key.lower() == "retry-after":
             try:
-                return float(value)
+                seconds = float(value)
             except ValueError:
                 return None
+            return seconds if math.isfinite(seconds) and seconds >= 0 else None
     return None
