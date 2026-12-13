@@ -8,6 +8,7 @@ use super::parse::is_loopback_host;
 use super::validate::{enum_values, issue, type_name};
 
 pub const EMBEDDINGS_API_KEY_ENV: &str = "SUPERALIGNED_EMBEDDINGS_API_KEY";
+pub const DEFAULT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
 pub const DEFAULT_OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434/v1";
 pub const DEFAULT_OLLAMA_MODEL: &str = "qwen3-embedding:0.6b";
 pub const DEFAULT_LOCAL_TIMEOUT_MS: u64 = 20_000;
@@ -127,10 +128,11 @@ impl EmbeddingsConfig {
         {
             return Some(url.trim().trim_end_matches('/').to_owned());
         }
-        if self.mode == EmbeddingMode::Ollama {
-            return Some(DEFAULT_OLLAMA_BASE_URL.to_owned());
+        match self.mode {
+            EmbeddingMode::Ollama => Some(DEFAULT_OLLAMA_BASE_URL.to_owned()),
+            EmbeddingMode::Openai => Some(DEFAULT_OPENAI_BASE_URL.to_owned()),
+            EmbeddingMode::Off => None,
         }
-        None
     }
 
     #[must_use]
