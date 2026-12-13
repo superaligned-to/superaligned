@@ -282,6 +282,37 @@ fn plist_program(raw: &str) -> Option<String> {
     first_xml_string(block)
 }
 
+fn plist_args(raw: &str) -> Vec<String> {
+    let Some(pa) = raw.find("<key>ProgramArguments</key>") else {
+        return Vec::new();
+    };
+    let after = &raw[pa + "<key>ProgramArguments</key>".len()..];
+    let Some(start) = after.find("<array>") else {
+        return Vec::new();
+    };
+    let inside = &after[start + "<array>".len()..];
+    let block = inside.find("</array>").map_or(inside, |end| &inside[..end]);
+    block
+        .split("<string>")
+        .skip(1)
+        .filter_map(|s| s.split_once("</string>"))
+        .map(|(v, _)| unescape_xml(v.trim()))
+        .collect()
+}
+
+pub(crate) fn plist_config_path(raw: &str) -> Option<String> {
+    plist_args(raw)
+        .windows(2)
+        .find(|w| w[0] == "--config")
+        .map(|w| w[1].clone())
+}
+
+pub fn installed_config(home: &str) -> Option<String> {
+    [plist_path(home), plist_of(home, LEGACY_LABEL)]
+        .iter()
+        .find_map(|p| plist_config_path(&std::fs::read_to_string(p).ok()?))
+}
+
 pub(crate) fn is_legacy_binary_path(bin: &str) -> bool {
     let name = Path::new(bin.trim()).file_name().and_then(|s| s.to_str());
     matches!(
@@ -1387,6 +1418,27 @@ mod tests {
 
     fn argv(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_config_path_is_read_back_from_the_agent() {
+        let agent = render_plist(&Unit {
+            exe: "/opt/superaligned",
+            config: "/etc/a&b <c>/config.toml",
+            log: "/var/log/s.log",
+            path: "/usr/bin:/bin",
+            home: "/Users/x",
+        });
+        assert_eq!(
+            plist_config_path(&agent).as_deref(),
+            Some("/etc/a&b <c>/config.toml")
+        );
+        assert_eq!(
+            plist_config_path(
+                "<plist><dict><key>ProgramArguments</key><array><string>/x</string><string>serve</string></array></dict></plist>"
+            ),
+            None
+        );
     }
 
     #[test]

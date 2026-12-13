@@ -935,6 +935,8 @@ async fn force_on_desktop_app_symlink_replaces_symlink_without_touching_app_bund
 struct FakeRestartOps {
     state: (bool, bool, bool),
     calls: std::sync::Mutex<Vec<&'static str>>,
+    installed: Option<String>,
+    used: std::sync::Mutex<Option<String>>,
 }
 
 impl FakeRestartOps {
@@ -942,6 +944,8 @@ impl FakeRestartOps {
         Self {
             state,
             calls: std::sync::Mutex::new(Vec::new()),
+            installed: None,
+            used: std::sync::Mutex::new(None),
         }
     }
 
@@ -961,6 +965,10 @@ impl ServiceRestartOps for FakeRestartOps {
         self.state
     }
 
+    fn installed_config(&self, _sys: &Sys) -> Option<String> {
+        self.installed.clone()
+    }
+
     fn restart_worker_only(&self, _sys: &Sys) -> Result<(), String> {
         self.record("restart_worker_only");
         Ok(())
@@ -974,10 +982,13 @@ impl ServiceRestartOps for FakeRestartOps {
     async fn install_local_service(
         &self,
         _cfg: &superaligned_engine::service::config::Config,
-        _config_path: &str,
+        config_path: &str,
         _sys: &Sys,
     ) -> CommandResult {
         self.record("local_install");
+        if let Ok(mut u) = self.used.lock() {
+            *u = Some(config_path.to_owned());
+        }
         CommandResult::ok(vec!["install".to_owned()])
     }
 }
@@ -1038,4 +1049,40 @@ async fn update_migrates_cloud_worker_only_host_without_local_server_config() {
 
     let _ = fs::remove_dir_all(&root);
     let _ = fs::remove_dir_all(&local_root);
+}
+
+#[tokio::test]
+async fn update_reinstalls_the_service_with_its_installed_config() {
+    let root = temp_dir("unit-cfg");
+    let home = root.join("home");
+    let cwd = root.join("cwd");
+    fs::create_dir_all(&cwd).unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(&home).unwrap_or_else(|e| panic!("{e}"));
+    let body = "database_url = \"postgres://u@127.0.0.1:1/x\"\n";
+    let custom = root.join("custom.toml").to_string_lossy().into_owned();
+    crate::private_file::write_private(&custom, body).unwrap_or_else(|e| panic!("{e}"));
+    crate::private_file::write_private(&cwd.join("config.toml").to_string_lossy(), body)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut sys = sys_for(&home, None);
+    sys.cwd = cwd.to_string_lossy().into_owned();
+
+    let mut ops = FakeRestartOps::new((true, false, false));
+    ops.installed = Some(custom.clone());
+    let res = restart_service_with(None, &sys, &ops).await;
+    assert_eq!(res, ServiceRestart::Restarted);
+    assert_eq!(ops.used.lock().ok().and_then(|u| u.clone()), Some(custom));
+
+    fs::remove_file(cwd.join("config.toml")).unwrap_or_else(|e| panic!("{e}"));
+    let home_cfg = superaligned_engine::core::compat::home_config(&sys.home);
+    fs::create_dir_all(home.join(".superaligned")).unwrap_or_else(|e| panic!("{e}"));
+    crate::private_file::write_private(&home_cfg, body).unwrap_or_else(|e| panic!("{e}"));
+    let bare = FakeRestartOps::new((true, false, false));
+    let res = restart_service_with(None, &sys, &bare).await;
+    assert_eq!(res, ServiceRestart::Restarted);
+    assert_eq!(
+        bare.used.lock().ok().and_then(|u| u.clone()),
+        Some(home_cfg)
+    );
+
+    let _ = fs::remove_dir_all(&root);
 }

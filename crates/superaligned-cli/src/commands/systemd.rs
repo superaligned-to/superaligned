@@ -83,46 +83,74 @@ impl<O: Ops> Linux<'_, O> {
     }
 }
 
-fn parse_exec_start_binary(val: &str) -> Option<String> {
-    let trimmed = val
+fn exec_start_args(val: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    let mut any = false;
+    let mut chars = val
         .trim_start()
         .trim_start_matches(['-', '@', '+', '!'])
-        .trim_start();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Some(rest) = trimmed.strip_prefix('"') {
-        let mut out = String::new();
-        let mut chars = rest.chars();
-        while let Some(ch) = chars.next() {
-            match ch {
-                '"' => return (!out.is_empty()).then_some(out.replace("%%", "%")),
-                '\\' => {
-                    if let Some(next) = chars.next() {
-                        out.push(next);
-                    }
-                }
-                _ => out.push(ch),
+        .chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                any = true;
             }
+            '\\' if quoted => {
+                if let Some(next) = chars.next() {
+                    cur.push(next);
+                }
+            }
+            c if c.is_whitespace() && !quoted => {
+                if any || !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur).replace("%%", "%"));
+                    any = false;
+                }
+            }
+            c => cur.push(c),
         }
-        return (!out.is_empty()).then_some(out.replace("%%", "%"));
     }
-    let token = trimmed.split_whitespace().next()?;
-    (!token.is_empty()).then(|| token.replace("%%", "%"))
+    if any || !cur.is_empty() {
+        out.push(cur.replace("%%", "%"));
+    }
+    out
+}
+
+fn parse_exec_start_binary(val: &str) -> Option<String> {
+    exec_start_args(val)
+        .into_iter()
+        .next()
+        .filter(|s| !s.is_empty())
+}
+
+fn exec_start_lines(raw: &str) -> impl Iterator<Item = &str> {
+    raw.lines().filter_map(|line| {
+        line.trim_start()
+            .strip_prefix("ExecStart")?
+            .trim_start()
+            .strip_prefix('=')
+    })
+}
+
+pub(crate) fn unit_config_path(raw: &str) -> Option<String> {
+    let line = exec_start_lines(raw).last()?;
+    let args = exec_start_args(line);
+    args.windows(2)
+        .find(|w| w[0] == "--config")
+        .map(|w| w[1].clone())
+}
+
+pub fn installed_config<O: Ops>(c: &Linux<'_, O>) -> Option<String> {
+    let (_, p) = c.active_unit()?;
+    unit_config_path(&std::fs::read_to_string(p).ok()?)
 }
 
 fn unit_exec_start_program(raw: &str) -> Option<String> {
-    let mut found = None;
-    for line in raw.lines() {
-        let trimmed = line.trim_start();
-        if let Some(after_key) = trimmed.strip_prefix("ExecStart")
-            && let Some(after_eq) = after_key.trim_start().strip_prefix('=')
-            && let Some(prog) = parse_exec_start_binary(after_eq)
-        {
-            found = Some(prog);
-        }
-    }
-    found
+    exec_start_lines(raw)
+        .filter_map(parse_exec_start_binary)
+        .last()
 }
 
 fn unit_uses_legacy_binary(path: &str) -> bool {
@@ -976,6 +1004,28 @@ mod tests {
             0.0
         }
         async fn wait(&self, _ms: u64) {}
+    }
+
+    #[test]
+    fn the_config_path_is_read_back_from_the_unit() {
+        let unit = render_unit(
+            "/opt/my bin/superaligned",
+            "/etc/a\"b/100% x.toml",
+            "/tmp/s.log",
+            "/usr/bin",
+        );
+        assert_eq!(
+            unit_config_path(&unit).as_deref(),
+            Some("/etc/a\"b/100% x.toml")
+        );
+        assert_eq!(
+            unit_config_path("[Service]\nExecStart=/opt/bin/superaligned serve\n"),
+            None
+        );
+        assert_eq!(
+            unit_config_path("[Service]\nExecStart=/x serve --config /a.toml\nExecStart=/x serve --config /b.toml\n").as_deref(),
+            Some("/b.toml")
+        );
     }
 
     #[tokio::test]
