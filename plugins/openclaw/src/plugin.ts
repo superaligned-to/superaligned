@@ -691,18 +691,165 @@ const assertSameGroupWorkspace = (label: string, value: unknown, requiredWorkspa
   }
 };
 
+interface BatchIdRef {
+  readonly label: string;
+  readonly id: string;
+  readonly edge: boolean;
+}
+
+const isEdgeInWorkspace = async (
+  client: SuperalignedClient,
+  graph: string,
+  edgeId: string,
+  requiredWorkspace: string,
+  reqOpts: { readonly signal?: AbortSignal } | undefined,
+  cache: Map<string, Promise<boolean>>,
+): Promise<boolean> => {
+  const id = edgeId.trim();
+  if (id.length === 0) {
+    return false;
+  }
+  try {
+    const edge = await runPromise(client.graphs.edges.get(graph, id, reqOpts), reqOpts);
+    const ends = await Promise.all([
+      isNodeInWorkspace(client, graph, edge.from, requiredWorkspace, reqOpts, cache),
+      isNodeInWorkspace(client, graph, edge.to, requiredWorkspace, reqOpts, cache),
+    ]);
+    return ends[0] && ends[1];
+  } catch (error) {
+    if (isCancelledError(error, reqOpts?.signal)) {
+      throw error;
+    }
+    if (isNotFoundError(error)) {
+      return false;
+    }
+    throw error;
+  }
+};
+
+const assertBatchRefsInGroupWorkspace = async (
+  client: SuperalignedClient,
+  graph: string,
+  refs: readonly BatchIdRef[],
+  requiredWorkspace: string,
+  reqOpts?: { readonly signal?: AbortSignal },
+): Promise<void> => {
+  const cache = new Map<string, Promise<boolean>>();
+  const checks = await Promise.all(
+    refs.map((ref) =>
+      ref.edge
+        ? isEdgeInWorkspace(client, graph, ref.id, requiredWorkspace, reqOpts, cache)
+        : isNodeInWorkspace(client, graph, ref.id, requiredWorkspace, reqOpts, cache),
+    ),
+  );
+  const bad = refs.find((_ref, idx) => checks[idx] !== true);
+  if (bad !== undefined) {
+    throw new Error(
+      `superaligned_apply cannot target ${bad.edge ? "edge" : "node"} ${bad.id} (${bad.label}) outside the workspace of an isolated group chat`,
+    );
+  }
+};
+
 const sanitizeBatchOperationsForGroup = (
   rawOperations: readonly unknown[],
   requiredWorkspace: string,
   trustedSessionKey: string | undefined,
-): Record<string, unknown>[] => {
+): { readonly operations: Record<string, unknown>[]; readonly refs: BatchIdRef[] } => {
   const sanitized: Record<string, unknown>[] = [];
+  const refs: BatchIdRef[] = [];
+  const declared = new Set<string>();
+  const isBatchRef = (id: string): boolean => declared.has(id) || (id.startsWith("$") && declared.has(id.slice(1)));
+  const addRef = (label: string, val: unknown, edge: boolean, resolvesRefs: boolean): void => {
+    if (val === undefined || val === null) {
+      return;
+    }
+    if (typeof val !== "string") {
+      throw new Error(`superaligned_apply ${label} must be a string`);
+    }
+    if (resolvesRefs && isBatchRef(val)) {
+      return;
+    }
+    refs.push({ label, id: val, edge });
+  };
+  const addRefList = (label: string, val: unknown, resolvesRefs: boolean): void => {
+    if (val === undefined || val === null) {
+      return;
+    }
+    if (!Array.isArray(val)) {
+      throw new Error(`superaligned_apply ${label} must be an array`);
+    }
+    val.forEach((item: unknown, i: number) => {
+      addRef(`${label}[${i}]`, item, false, resolvesRefs);
+    });
+  };
+  const addLinkRefs = (label: string, val: unknown): void => {
+    if (val === undefined || val === null) {
+      return;
+    }
+    if (!Array.isArray(val)) {
+      throw new Error(`superaligned_apply ${label} must be an array`);
+    }
+    val.forEach((link: unknown, i: number) => {
+      if (!isRecord(link)) {
+        throw new Error(`superaligned_apply ${label}[${i}] must be an object`);
+      }
+      addRef(`${label}[${i}].targetId`, link.targetId, false, false);
+    });
+  };
+  const declare = (val: unknown): void => {
+    if (typeof val !== "string") {
+      return;
+    }
+    const bare = val.startsWith("$") ? val.slice(1) : val;
+    if (bare.length > 0) {
+      declared.add(bare);
+    }
+  };
   for (let idx = 0; idx < rawOperations.length; idx += 1) {
     const entry = rawOperations[idx];
     if (!isRecord(entry)) {
       throw new Error("superaligned_apply operations entries must be objects");
     }
     const opName = trimmed(entry.op);
+    const at = `operations[${idx}]`;
+    switch (opName) {
+      case "write":
+        addRefList(`${at}.supersedes`, entry.supersedes, true);
+        addRefList(`${at}.derived_from`, entry.derived_from, false);
+        addLinkRefs(`${at}.links`, entry.links);
+        break;
+      case "retract":
+      case "update_attributes":
+        addRef(`${at}.target_id`, entry.target_id, false, false);
+        break;
+      case "add_links":
+        addRef(`${at}.target_id`, entry.target_id, false, false);
+        addLinkRefs(`${at}.links`, entry.links);
+        break;
+      case "update_lifecycle":
+        addRef(`${at}.target_id`, entry.target_id, false, true);
+        addRef(`${at}.superseded_by`, entry.superseded_by, false, true);
+        break;
+      case "set_node":
+      case "close_node":
+        addRef(`${at}.id`, entry.id, false, true);
+        break;
+      case "add_edge":
+        addRef(`${at}.from`, entry.from, false, true);
+        addRef(`${at}.to`, entry.to, false, true);
+        break;
+      case "set_edge":
+        addRef(`${at}.id`, entry.id, true, false);
+        addRef(`${at}.from`, entry.from, false, true);
+        addRef(`${at}.to`, entry.to, false, true);
+        break;
+      case "close_edge":
+        addRef(`${at}.id`, entry.id, true, false);
+        break;
+    }
+    if (opName === "write" || opName === "add_node") {
+      declare(entry.ref_id);
+    }
     if (opName === "write") {
       if (isRecord(entry.structured_attributes)) {
         assertSameGroupWorkspace(
@@ -733,7 +880,7 @@ const sanitizeBatchOperationsForGroup = (
     }
     sanitized.push(entry);
   }
-  return sanitized;
+  return { operations: sanitized, refs };
 };
 
 export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptions): OpenClawPluginEntry => ({
@@ -1440,8 +1587,12 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
                 throw new Error("superaligned_apply operations must be non-empty");
               }
               const operations: Record<string, unknown>[] = [];
-              if (isolated && scope.workspace !== undefined) {
-                operations.push(...sanitizeBatchOperationsForGroup(params.operations, scope.workspace, sessionKey));
+              const groupWorkspace = isolated ? scope.workspace : undefined;
+              const refs: BatchIdRef[] = [];
+              if (groupWorkspace !== undefined) {
+                const res = sanitizeBatchOperationsForGroup(params.operations, groupWorkspace, sessionKey);
+                operations.push(...res.operations);
+                refs.push(...res.refs);
               } else {
                 for (const entry of params.operations) {
                   if (!isRecord(entry)) {
@@ -1458,6 +1609,9 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
               };
               try {
                 const client = await getClient();
+                if (groupWorkspace !== undefined && refs.length > 0) {
+                  await assertBatchRefsInGroupWorkspace(client, graph, refs, groupWorkspace, reqOpts);
+                }
                 const result = await runPromise(client.graphs.apply(graph, batch, reqOpts), reqOpts);
                 return jsonToolResult(result);
               } catch (error) {
