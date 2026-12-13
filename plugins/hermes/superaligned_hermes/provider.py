@@ -22,6 +22,7 @@ from superaligned import RecalledMemory
 from superaligned.aclp import build_context_items, is_filler_prompt
 
 from .config import (
+    MAX_RECALL_LIMIT,
     SuperalignedHermesConfig,
     config_schema,
     has_local_config,
@@ -294,6 +295,8 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
 
     def _ensure_client(self) -> superaligned.Client:
         with self._lock:
+            if self._closed:
+                raise RuntimeError("superaligned provider is shut down")
             if self._client is None:
                 self._client = superaligned.Client(
                     self._config.url,
@@ -305,6 +308,8 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
 
     def _ensure_aclp_client(self) -> aclp.Client:
         with self._lock:
+            if self._closed:
+                raise RuntimeError("superaligned provider is shut down")
             if self._aclp_client is None:
                 aclp_token = self._config.aclp_token or self._config.token
                 auth = f"Bearer {aclp_token}" if aclp_token is not None else None
@@ -687,7 +692,10 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
                     graph,
                     prompt,
                     session_key=self._session_id,
-                    limit=_optional_int(arguments.get("limit")) or self._config.recall_limit,
+                    limit=min(
+                        _optional_int(arguments.get("limit")) or self._config.recall_limit,
+                        MAX_RECALL_LIMIT,
+                    ),
                     with_memories=True,
                     workspace=_non_empty(arguments.get("workspace")) or self._workspace,
                 )
@@ -779,6 +787,9 @@ class SuperalignedMemoryProvider(MemoryProviderBase):
                 return apply_res.model_dump_json(by_alias=True, exclude_none=True)
 
             return json.dumps({"error": f"unknown tool: {name}"})
+        except superaligned.SuperalignedError as err:
+            _LOGGER.warning("superaligned tool %s failed: %s", name, err)
+            return json.dumps({"error": err.message or str(err), "kind": err.kind})
         except Exception as err:
             _LOGGER.warning("superaligned tool %s failed: %s", name, err)
             return json.dumps({"error": str(err)})
