@@ -11,7 +11,7 @@ use crate::core::ontology::{
     CompiledOntology, CreateGraphOntology, GraphOntology, OntologyDocument, OntologyRef,
     compile_ontology,
 };
-use crate::store::postgres::{DERIVED, Graph, Graphs, PostgresStorage};
+use crate::store::postgres::{DERIVED, Graph, Graphs, PostgresStorage, Standing};
 use crate::store::schema::DEFAULT_GRAPH;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -56,6 +56,7 @@ impl Default for OpenLimits {
 
 struct Held {
     svc: Arc<MemoryService<PostgresStorage>>,
+    standing: Standing,
     used: Instant,
 }
 
@@ -481,18 +482,19 @@ impl GraphServices {
     }
 
     pub async fn get(&self, name: &str) -> Result<Arc<MemoryService<PostgresStorage>>, Fault> {
-        if let Some(svc) = self.held(name) {
+        if let Some(svc) = self.current(name).await? {
             return Ok(svc);
         }
         let _one = self.opening.lock().await;
-        if let Some(svc) = self.held(name) {
+        if let Some(svc) = self.current(name).await? {
             return Ok(svc);
         }
-        let meta = self
+        let standing = self
             .graphs
-            .get(name)
+            .standing(name)
             .await?
             .ok_or_else(|| Fault::not_found(format!("graph {name} does not exist")))?;
+        let meta = &standing.graph;
         let mut deps = self.deps.clone();
         deps.ontology_cache = Some(Arc::clone(&self.ontology_cache));
         deps.embeddings = Some(Arc::clone(&self.embeddings));
@@ -535,6 +537,7 @@ impl GraphServices {
                 name.to_owned(),
                 Held {
                     svc: Arc::clone(&svc),
+                    standing,
                     used: Instant::now(),
                 },
             );
@@ -562,11 +565,33 @@ impl GraphServices {
             .collect()
     }
 
-    fn held(&self, name: &str) -> Option<Arc<MemoryService<PostgresStorage>>> {
+    async fn current(
+        &self,
+        name: &str,
+    ) -> Result<Option<Arc<MemoryService<PostgresStorage>>>, Fault> {
+        let Some((svc, standing)) = self.held(name) else {
+            return Ok(None);
+        };
+        let now = self.graphs.standing(name).await?;
+        if now.as_ref() == Some(&standing) {
+            return Ok(Some(svc));
+        }
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(name);
+        self.graphs.forget(name).await;
+        match now {
+            Some(_) => Ok(None),
+            None => Err(Fault::not_found(format!("graph {name} does not exist"))),
+        }
+    }
+
+    fn held(&self, name: &str) -> Option<(Arc<MemoryService<PostgresStorage>>, Standing)> {
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         let held = open.get_mut(name)?;
         held.used = Instant::now();
-        Some(Arc::clone(&held.svc))
+        Some((Arc::clone(&held.svc), held.standing.clone()))
     }
 
     pub async fn evict(&self) -> Vec<String> {
@@ -832,6 +857,31 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         name
+    }
+
+    #[tokio::test]
+    async fn a_rebind_or_drop_on_one_replica_is_seen_by_the_next_get_on_another() {
+        let dir = temp_dir("memory-graph-replicas-");
+        let (graphs_a, a) = open_limited(&dir, OpenLimits::default()).await;
+        let (_graphs_b, b) = open_limited(&dir, OpenLimits::default()).await;
+        let name = new_graph(&graphs_a).await;
+
+        let before = service(&b, &name).await;
+        assert!(Arc::ptr_eq(&before, &service(&b, &name).await));
+
+        a.bind_ontology(&name, CreateGraphOntology::None)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let after = service(&b, &name).await;
+        assert!(!Arc::ptr_eq(&before, &after));
+        assert!(Arc::ptr_eq(&after, &service(&b, &name).await));
+
+        assert!(a.drop_graph(&name).await.unwrap_or_else(|e| panic!("{e}")));
+        assert_eq!(
+            b.get(&name).await.err(),
+            Some(Fault::not_found(format!("graph {name} does not exist")))
+        );
+        assert!(b.held_names().iter().all(|held| held != &name));
     }
 
     #[tokio::test]
