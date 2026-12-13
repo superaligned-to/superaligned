@@ -82,6 +82,15 @@ def test_prompt_workspace_filler_and_budget_helpers():
     big = [{"id": "a", "content": "x" * 300}, {"id": "b", "content": "y" * 300}]
     assert len(build_context_items(big, max_items=8, max_bytes=400)) == 1
     assert build_context_items([{"id": "", "content": "anon"}]) == [{"content": "anon"}]
+    mixed = [
+        {"id": "big", "content": "x" * 9000},
+        {"id": "p", "content": "User prefers pnpm."},
+        {"id": "q", "content": "Uses biome."},
+    ]
+    assert build_context_items(mixed, max_items=8, max_bytes=4096) == [
+        {"id": "p", "content": "User prefers pnpm."},
+        {"id": "q", "content": "Uses biome."},
+    ]
 
     assert (
         summarize_tool_finished(

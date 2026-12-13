@@ -475,7 +475,7 @@ export const buildContextItems = (
         : { content: raw.content }
     const encoded = utf8Bytes(JSON.stringify(item)) + (kept.length > 0 ? 1 : 0)
     if (usedBytes + encoded > maxBytes) {
-      break
+      continue
     }
     usedBytes += encoded
     kept.push(item)
