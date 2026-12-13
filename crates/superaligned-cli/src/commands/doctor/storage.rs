@@ -1,5 +1,8 @@
 use superaligned_engine::service::config::Config;
-use superaligned_engine::store::postgres::{PostgresOptions, open_postgres_storage};
+use superaligned_engine::store::postgres::{
+    PostgresOptions, open_postgres_storage, read_schema_version,
+};
+use superaligned_engine::store::schema::CURRENT_VERSION;
 
 use crate::pg::{
     Layout, attached, dist, installed, not_installed, read_install, run_install, upgrade,
@@ -11,7 +14,26 @@ pub struct Report {
     pub err: Vec<String>,
 }
 
-async fn probe(url: &str) -> Result<(), String> {
+async fn probe(url: &str, fix: bool) -> Result<(), String> {
+    if fix {
+        return migrate(url).await;
+    }
+    let (schema, ver) = read_schema_version(url).await.map_err(|e| e.to_string())?;
+    match ver {
+        Some(v) if v == CURRENT_VERSION => Ok(()),
+        Some(v) if v < CURRENT_VERSION => Err(format!(
+            "schema \"{schema}\" is at version {v}, expected {CURRENT_VERSION}; run `superaligned doctor --fix` to migrate"
+        )),
+        Some(v) => Err(format!(
+            "schema \"{schema}\" is at version {v}, newer than this build ({CURRENT_VERSION}); upgrade superaligned"
+        )),
+        None => Err(format!(
+            "schema \"{schema}\" is missing; run `superaligned doctor --fix` to create it"
+        )),
+    }
+}
+
+async fn migrate(url: &str) -> Result<(), String> {
     let store = open_postgres_storage(PostgresOptions {
         url: url.to_owned(),
         schema: None,
@@ -71,7 +93,7 @@ pub async fn report(cfg: &Config, home: &str, fix: bool) -> Report {
             }
         }
         match attached(&layout).await {
-            Ok(Some(dsn)) => match probe(&dsn).await {
+            Ok(Some(dsn)) => match probe(&dsn, fix).await {
                 Ok(()) => r.out.push(format!(
                     "storage: local postgres {} ({}) running and reachable",
                     inst.pg, inst.target
@@ -91,7 +113,7 @@ pub async fn report(cfg: &Config, home: &str, fix: bool) -> Report {
     }
 
     let url = redact(&cfg.database_url);
-    match probe(&cfg.database_url).await {
+    match probe(&cfg.database_url, fix).await {
         Ok(()) => r.out.push(format!("storage: postgres {url} reachable")),
         Err(e) => r.err.push(format!("storage: postgres {url}: {e}")),
     }

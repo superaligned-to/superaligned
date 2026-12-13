@@ -474,3 +474,33 @@ fn doctor_skips_hook_binary_check_when_only_native_openclaw_is_installed() {
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn storage_probe_reports_a_missing_schema_without_creating_it() {
+    let Some(url) = superaligned_engine::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL")
+    else {
+        eprintln!("doctor storage test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let schema = format!("test_doctor_{}", uuid::Uuid::new_v4().simple());
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let dsn = format!("{url}{sep}schema={schema}");
+    let cfg = superaligned_engine::service::config::parse_config(
+        &serde_json::json!({ "database_url": dsn }),
+        &Env::new(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let r = storage::report(&cfg, "/nonexistent-home", false).await;
+    assert!(r.out.is_empty(), "{:?}", r.out);
+    assert!(
+        r.err
+            .iter()
+            .any(|e| e.contains(&format!("schema \"{schema}\" is missing"))),
+        "{:?}",
+        r.err
+    );
+    let (_, ver) = superaligned_engine::store::postgres::read_schema_version(&dsn)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ver, None);
+}

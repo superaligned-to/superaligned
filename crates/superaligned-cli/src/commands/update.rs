@@ -267,6 +267,7 @@ pub enum ServiceHook {
 
 trait ServiceRestartOps {
     fn detect_loaded(&self, sys: &Sys) -> (bool, bool, bool);
+    fn installed_config(&self, sys: &Sys) -> Option<String>;
     fn restart_worker_only(&self, sys: &Sys) -> Result<(), String>;
     fn install_cloud_worker(&self, sys: &Sys) -> impl std::future::Future<Output = CommandResult>;
     fn install_local_service(
@@ -289,6 +290,16 @@ impl ServiceRestartOps for RealServiceRestartOps {
             systemd::detect_loaded(&systemd::real_ctx(sys))
         } else {
             (false, false, false)
+        }
+    }
+
+    fn installed_config(&self, sys: &Sys) -> Option<String> {
+        if cfg!(target_os = "macos") {
+            service::installed_config(&sys.home)
+        } else if cfg!(target_os = "linux") {
+            systemd::installed_config(&systemd::real_ctx(sys))
+        } else {
+            None
         }
     }
 
@@ -347,8 +358,10 @@ async fn restart_service_with<R: ServiceRestartOps>(
             Err(msg) => ServiceRestart::Failed(msg),
         };
     }
-    let config_path = match explicit_config {
-        Some(p) => p.to_owned(),
+    let legacy = superaligned_engine::core::compat::legacy_home_config(&sys.home);
+    let installed = ops.installed_config(sys).filter(|p| *p != legacy);
+    let config_path = match explicit_config.map(str::to_owned).or(installed) {
+        Some(p) => p,
         None => match read_config_path(&[], &sys.cwd, &sys.home) {
             Ok(p) => p,
             Err(e) => return ServiceRestart::Failed(e.text().to_owned()),
