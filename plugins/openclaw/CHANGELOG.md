@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [openclaw-plugin-v0.3.3] - 2026-12-13
+
+### Security
+
+- **openclaw:** In an isolated group session, `add_node` operations get the group workspace, so a group chat can no longer create nodes outside its workspace (#43)
+
 ## [openclaw-plugin-v0.3.2] - 2026-12-13
 
 ### Security
