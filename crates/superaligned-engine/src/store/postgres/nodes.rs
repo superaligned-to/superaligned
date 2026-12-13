@@ -391,7 +391,7 @@ impl PostgresStorage {
                 backend.derive_lock().await?;
                 let erased = backend.erase_node(id).await?;
                 if erased {
-                    backend.mark_dirty(false);
+                    backend.mark_dirty(true);
                 }
                 Ok(erased)
             })

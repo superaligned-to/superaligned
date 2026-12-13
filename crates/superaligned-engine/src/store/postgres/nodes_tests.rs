@@ -611,3 +611,18 @@ async fn filtered_lists_paginate_deterministically_by_c_collation_order() {
 
     finish(&url, &schema, store).await;
 }
+
+#[tokio::test]
+async fn erasing_an_entity_advances_the_memory_revision() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let storage = store.storage();
+    let ann = ok(storage.add_node(entity("person", "ann")).await);
+    let before = ok(storage.memory_revision().await);
+
+    assert!(ok(storage.erase_node(&ann.id).await));
+    assert_ne!(ok(storage.memory_revision().await), before);
+    finish(&url, &schema, store).await;
+}

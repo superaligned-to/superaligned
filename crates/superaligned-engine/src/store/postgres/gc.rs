@@ -430,25 +430,29 @@ impl PostgresStorage {
                             .map_err(store_error)?;
                     }
                     backend.mark_versions();
-                    backend.mark_dirty(false);
+                    backend.mark_dirty(true);
                 }
                 if !plan.co_occurs_edge_ids.is_empty() {
                     backend.close_edges(&plan.co_occurs_edge_ids).await?;
+                    backend.mark_dirty(true);
                 }
                 if !plan.edges_to_close.is_empty() {
                     backend.close_edges(&plan.edges_to_close).await?;
+                    backend.mark_dirty(true);
                 }
                 for batch in plan.rewired_edges.chunks(EDGE_BATCH) {
                     backend.add_edges(batch).await?;
+                    backend.mark_dirty(true);
                 }
                 for dup_id in &plan.dup_node_ids {
                     backend.close_entity(dup_id).await?;
+                    backend.mark_dirty(true);
                 }
                 for (mut node, bare_name) in plan.nodes_to_normalize {
                     node.properties
                         .insert("name".to_owned(), Value::String(bare_name));
                     backend.replace_node(&node).await?;
-                    backend.mark_dirty(false);
+                    backend.mark_dirty(true);
                 }
                 let needs_derive =
                     !plan.empty_memory_record_ids.is_empty() || !plan.nodes_to_promote.is_empty();
@@ -709,6 +713,48 @@ mod tests {
             rev_after,
             "no-op gc must not bump revision"
         );
+        finish(&url, &schema, store).await;
+    }
+
+    #[tokio::test]
+    async fn graph_gc_that_changes_something_advances_the_memory_revision() {
+        let Some((url, schema)) = target() else {
+            return;
+        };
+        let store = open(&url, &schema).await;
+        let storage = store.storage();
+        let vocab = test_vocab();
+        ok(storage
+            .write_memory(memory("m1", json!({ "created": AT }), "first memory"))
+            .await);
+        ok(storage
+            .add_node(Node {
+                kind: "turn".to_owned(),
+                properties: json!({"session": "s1", "content": "orphan"})
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                ..Node::default()
+            })
+            .await);
+
+        let before = ok(storage.memory_revision().await);
+        assert_eq!(
+            ok(storage.graph_gc(&vocab, true).await).orphan_turns_pruned,
+            1
+        );
+        assert_eq!(ok(storage.memory_revision().await), before);
+        assert_eq!(
+            ok(storage.graph_gc(&vocab, false).await).orphan_turns_pruned,
+            1
+        );
+        let after = ok(storage.memory_revision().await);
+        assert_ne!(after, before);
+        assert_eq!(
+            ok(storage.graph_gc(&vocab, false).await),
+            GraphGcReport::default()
+        );
+        assert_eq!(ok(storage.memory_revision().await), after);
         finish(&url, &schema, store).await;
     }
 
