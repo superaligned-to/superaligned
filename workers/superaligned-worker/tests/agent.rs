@@ -752,8 +752,101 @@ async fn an_import_that_writes_then_hits_the_round_cap_keeps_its_writes() {
 }
 
 #[tokio::test]
+async fn a_reader_is_told_to_write_near_the_cap_and_then_succeeds() {
+    use superaligned_worker::agent::{MAX_ROUNDS, WRITE_NOW, chat_with_prompt};
+
+    let chats: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let seen = Arc::clone(&chats);
+    let router = Router::new()
+        .route(
+            "/mcp",
+            post(|Json(req): Json<Value>| async move {
+                let id = req["id"].clone();
+                if req["method"].as_str() == Some("tools/list") {
+                    let tools: Vec<Value> = TOOLS
+                        .iter()
+                        .map(|n| json!({"name": n, "description": n, "inputSchema": {"type": "object"}}))
+                        .collect();
+                    return Json(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tools}}));
+                }
+                Json(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {"content": [{"type": "text", "text": "{}"}], "isError": false}
+                }))
+            }),
+        )
+        .route(
+            "/v1/chat/completions",
+            post(move |Json(req): Json<Value>| async move {
+                if let Ok(mut c) = seen.lock() {
+                    c.push(req.clone());
+                }
+                let msgs = req["messages"].as_array().cloned().unwrap_or_default();
+                let last = msgs.last().cloned().unwrap_or_default();
+                if last["content"] == WRITE_NOW {
+                    return Json(use_tool(
+                        "w1",
+                        "batch",
+                        &json!({"graph": "default", "operations": [{"op": "write", "content": "fact", "category": "fact"}]}),
+                    ));
+                }
+                if last["tool_call_id"] == "w1" {
+                    return Json(say("done"));
+                }
+                Json(use_tool(
+                    &format!("r{}", msgs.len()),
+                    "search",
+                    &json!({"graph": "default", "query": "more"}),
+                ))
+            }),
+        );
+    let l = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let addr = l.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(l, router).await;
+    });
+    let url = format!("http://{addr}");
+    let w = Worker::new(&cfg(&url, openai(&url), tmp())).unwrap_or_else(|e| panic!("{e}"));
+    let log = chat_with_prompt(
+        &reqwest::Client::new(),
+        &format!("{url}/v1"),
+        "m1",
+        Some(KEY),
+        &w.agent.mcp,
+        "default",
+        "sys",
+        "task",
+    )
+    .await
+    .unwrap_or_else(|e| panic!("expected the nudge to end in a write: {e}"));
+    assert_eq!(
+        log.lines().filter(|l| *l == "search").count(),
+        MAX_ROUNDS - 2
+    );
+    assert!(log.ends_with("batch\n"), "{log}");
+    let chats = lock(&chats);
+    assert_eq!(chats.len(), MAX_ROUNDS);
+    let names = |c: &Value| -> Vec<String> {
+        c["tools"]
+            .as_array()
+            .map(|t| {
+                t.iter()
+                    .filter_map(|x| x.pointer("/function/name").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(names(&chats[MAX_ROUNDS - 2]).len(), TOOLS.len());
+    assert_eq!(names(&chats[MAX_ROUNDS - 1]), ["batch"]);
+}
+
+#[tokio::test]
 async fn extraction_preserves_spool_on_max_rounds_and_fatal_mcp_and_handles_arg_shapes() {
-    use superaligned_worker::agent::{MAX_ROUNDS, chat_with_prompt};
+    use superaligned_worker::agent::{MAX_ROUNDS, WRITE_NOW, chat_with_prompt};
 
     let m = Mock::default();
     let answers: Vec<(StatusCode, Value)> = (0..=MAX_ROUNDS)
@@ -779,6 +872,17 @@ async fn extraction_preserves_spool_on_max_rounds_and_fatal_mcp_and_handles_arg_
     assert_eq!(buf.pending(), 1);
     let spooled = std::fs::read_to_string(dir.join(SPOOL)).unwrap_or_default();
     assert!(spooled.contains("Important durable fact."), "{spooled}");
+    let loop_chats = lock(&m.chats);
+    assert_eq!(loop_chats.len(), MAX_ROUNDS);
+    assert!(
+        loop_chats[MAX_ROUNDS - 2]["messages"]
+            .as_array()
+            .is_some_and(|ms| ms.iter().any(|x| x["content"] == WRITE_NOW))
+    );
+    assert_eq!(
+        loop_chats[MAX_ROUNDS - 1]["tools"].as_array().map(Vec::len),
+        Some(1)
+    );
     let _ = std::fs::remove_dir_all(&dir);
 
     let bad_probe_mock = Mock::default();
