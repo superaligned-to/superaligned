@@ -607,12 +607,12 @@ pub async fn run_update_with(
         restart_service_if_loaded(explicit_config, sys, rt.service_hook, &installed_path).await
     };
     let service_restarted = matches!(restart, ServiceRestart::Restarted);
-    let warning = hook_warning.or(match restart {
-        ServiceRestart::Failed(msg) => Some(format!(
+    let mut warnings: Vec<String> = hook_warning.into_iter().collect();
+    if let ServiceRestart::Failed(msg) = restart {
+        warnings.push(format!(
             "warning: could not restart background service: {msg}"
-        )),
-        ServiceRestart::NotLoaded | ServiceRestart::Restarted => None,
-    });
+        ));
+    }
     if json_out {
         let mut obj = Map::new();
         obj.insert("current".to_owned(), json!(current.to_string()));
@@ -625,8 +625,8 @@ pub async fn run_update_with(
             json!(installed_path.to_string_lossy().into_owned()),
         );
         obj.insert("service_restarted".to_owned(), json!(service_restarted));
-        if let Some(w) = warning {
-            obj.insert("warning".to_owned(), json!(w));
+        if !warnings.is_empty() {
+            obj.insert("warning".to_owned(), json!(warnings.join("; ")));
         }
         return CommandResult::ok(vec![Value::Object(obj).to_string()]);
     }
@@ -641,7 +641,7 @@ pub async fn run_update_with(
     CommandResult {
         exit_code: 0,
         out,
-        err: warning.into_iter().collect(),
+        err: warnings,
     }
 }
 

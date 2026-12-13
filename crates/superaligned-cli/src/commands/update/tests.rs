@@ -189,7 +189,10 @@ async fn extract_ignores_archive_ownership() {
 
     let dst = root.join("bin").join("superaligned");
     fs::create_dir_all(root.join("bin")).unwrap_or_else(|e| panic!("{e}"));
-    install::install_bin(&out.join("superaligned"), &dst, false).unwrap_or_else(|e| panic!("{e}"));
+    let stage = install::stage_bin(&out.join("superaligned"), &dst)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    install::swap_binary(&stage, &dst, false).unwrap_or_else(|e| panic!("{e}"));
     let installed = fs::metadata(&dst).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(installed.uid(), own_uid);
     assert_eq!(installed.mode() & 0o777, 0o755);
@@ -597,10 +600,17 @@ async fn end_to_end_check_checksum_refusal_desktop_guard_and_atomic_update() {
         .collect();
     assert!(leftovers.is_empty(), "leftover temp dirs: {leftovers:?}");
 
+    let blocker = root.join("aclp-blocker");
+    fs::write(&blocker, b"").unwrap_or_else(|e| panic!("{e}"));
+    let mut warn_sys = sys.clone();
+    warn_sys.env.insert(
+        "ACLP_CONFIG_DIR".to_owned(),
+        blocker.to_string_lossy().into_owned(),
+    );
     let warn_res = run_update_with(
         &strs(&["--version", "0.9.0", "--json"]),
         None,
-        &sys,
+        &warn_sys,
         &make_rt(
             "0.9.0",
             ServiceHook::Stub(|| ServiceRestart::Failed("launchctl failed".to_owned())),
@@ -611,12 +621,9 @@ async fn end_to_end_check_checksum_refusal_desktop_guard_and_atomic_update() {
     let warn_doc: Value = serde_json::from_str(&warn_res.out[0]).unwrap_or(Value::Null);
     assert_eq!(warn_doc["updated"], true);
     assert_eq!(warn_doc["service_restarted"], false);
-    assert!(
-        warn_doc["warning"]
-            .as_str()
-            .unwrap_or("")
-            .contains("launchctl failed")
-    );
+    let warning = warn_doc["warning"].as_str().unwrap_or("");
+    assert!(warning.contains("launchctl failed"), "{warning}");
+    assert!(warning.contains("aclp-hook"), "{warning}");
 
     let _ = fs::remove_dir_all(&root);
 }
@@ -726,6 +733,33 @@ async fn checksum_mismatch_and_broken_binary_refuse_to_touch_installed_files() {
         "{:?}",
         broken_worker.err
     );
+
+    let (good_bytes, good_sha) = make_release_archive(&root, "0.9.3", false);
+    let good_manifest = json!({
+        "version": "0.9.3",
+        "tag": "v0.9.3",
+        "assets": {
+            target: { "file": archive_name, "sha256": good_sha }
+        }
+    })
+    .to_string();
+    let mut good_routes = HashMap::new();
+    good_routes.insert(
+        "/latest.json".to_owned(),
+        (200, "application/json", good_manifest.into_bytes()),
+    );
+    good_routes.insert(
+        format!("/{archive_name}"),
+        (200, "application/gzip", good_bytes),
+    );
+    let good_url = start_bytes_server(good_routes).await;
+    let blocked = install::stage_path(&bin_dir.join("superaligned-worker"));
+    fs::create_dir_all(&blocked).unwrap_or_else(|e| panic!("{e}"));
+    let unstaged = run_update_with(&[], None, &sys_for(&home, Some(&good_url)), &rt).await;
+    assert_eq!(unstaged.exit_code, 1, "{:?}", unstaged.out);
+    assert!(!install::stage_path(&main_bin).exists());
+    assert!(!bin_dir.join("aclp-hook").exists());
+    fs::remove_dir(&blocked).unwrap_or_else(|e| panic!("{e}"));
 
     let out = std::process::Command::new(&main_bin)
         .arg("--version")
