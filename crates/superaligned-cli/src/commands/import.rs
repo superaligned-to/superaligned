@@ -1150,6 +1150,8 @@ async fn apply_passthrough(
         server_url.trim_end_matches('/')
     );
     let hash_prefix = &item.sha256[..item.sha256.len().min(16)];
+    let src = sha256_hex(&item.source_key);
+    let src_prefix = &src[..16];
 
     for (batch_idx, chunk_batch) in chunks.chunks(MAX_OPS_PER_BATCH).enumerate() {
         let mut ops = Vec::with_capacity(chunk_batch.len());
@@ -1173,7 +1175,7 @@ async fn apply_passthrough(
             ops.push(Value::Object(op));
         }
         let body = json!({
-            "idempotency_key": format!("import:{graph}:{hash_prefix}:{batch_idx}"),
+            "idempotency_key": format!("import:{graph}:{src_prefix}:{hash_prefix}:{batch_idx}"),
             "session_key": item.session_key,
             "operations": ops,
         });
