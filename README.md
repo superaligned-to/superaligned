@@ -1,5 +1,5 @@
 <p align="center">
-  <img alt="Superaligned: Memory for humans and agents." src="assets/banner.png" width="100%">
+  <img alt="Superaligned: a multiplayer memory engine for humans and AI agents." src="assets/banner.jpg" width="100%">
 </p>
 
 <p align="center">
