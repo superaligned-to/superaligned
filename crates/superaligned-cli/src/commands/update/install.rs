@@ -126,24 +126,35 @@ pub(crate) async fn extract_archive(archive: &Path, dir: &Path) -> Result<(), St
     Ok(())
 }
 
-pub(crate) fn install_bin(
-    src: &Path,
-    dst: &Path,
-    windows_rename_dance: bool,
-) -> Result<(), String> {
+pub(crate) fn stage_path(dst: &Path) -> PathBuf {
     let name = dst
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let stage = dst.with_file_name(format!(".{name}.tmp.{}", std::process::id()));
+    dst.with_file_name(format!(".tmp.{}.{name}", std::process::id()))
+}
+
+pub(crate) async fn stage_bin(src: &Path, dst: &Path) -> Result<PathBuf, String> {
+    let stage = stage_path(dst);
     let _ = fs::remove_file(&stage);
-    let done = fs::copy(src, &stage)
-        .map_err(|e| format!("{}: {e}", stage.display()))
-        .and_then(|_| swap_binary(&stage, dst, windows_rename_dance));
-    if done.is_err() {
+    let done = match fs::copy(src, &stage) {
+        Ok(_) => match crate::platform::set_mode(&stage, 0o755) {
+            Ok(()) => smoke_test_binary(&stage).await,
+            Err(e) => Err(format!("{}: {e}", stage.display())),
+        },
+        Err(e) => Err(format!("{}: {e}", stage.display())),
+    };
+    if let Err(e) = done {
         let _ = fs::remove_file(&stage);
+        return Err(e);
     }
-    done
+    Ok(stage)
+}
+
+fn remove_stages(staged: &[(PathBuf, PathBuf)]) {
+    for (stage, _) in staged {
+        let _ = fs::remove_file(stage);
+    }
 }
 
 fn is_regular_non_symlink(path: &Path) -> bool {
@@ -219,19 +230,11 @@ pub(crate) async fn extract_verify_and_install(
         .filter_map(|e| e.file_name().into_string().ok())
         .collect();
     bins.sort_by_key(|n| *n != main_name);
-    for name in &bins {
-        let staged = extract_dir.join(name);
-        crate::platform::set_mode(&staged, 0o755)
-            .map_err(|e| format!("{}: {e}", staged.display()))?;
-        smoke_test_binary(&staged).await?;
-    }
-    if windows_rename_dance {
-        cleanup_stale_backups(target_dir, exe_suffix);
-    }
     let main_dst = match install_target.file_name().and_then(|n| n.to_str()) {
         Some(n) if n == main_name || n == legacy_main_name => target_dir.join(&main_name),
         _ => install_target.to_path_buf(),
     };
+    let mut staged: Vec<(PathBuf, PathBuf)> = Vec::new();
     for name in &bins {
         let dst = if *name == main_name {
             main_dst.clone()
@@ -241,7 +244,22 @@ pub(crate) async fn extract_verify_and_install(
         if *name != main_name && dst == main_dst {
             continue;
         }
-        install_bin(&extract_dir.join(name), &dst, windows_rename_dance)?;
+        match stage_bin(&extract_dir.join(name), &dst).await {
+            Ok(stage) => staged.push((stage, dst)),
+            Err(e) => {
+                remove_stages(&staged);
+                return Err(e);
+            }
+        }
+    }
+    if windows_rename_dance {
+        cleanup_stale_backups(target_dir, exe_suffix);
+    }
+    for (i, (stage, dst)) in staged.iter().enumerate() {
+        if let Err(e) = swap_binary(stage, dst, windows_rename_dance) {
+            remove_stages(&staged[i..]);
+            return Err(e);
+        }
     }
     Ok(main_dst)
 }

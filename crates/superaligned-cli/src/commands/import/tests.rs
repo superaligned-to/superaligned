@@ -1307,6 +1307,47 @@ async fn openclaw_import_fails_when_a_session_or_database_cannot_be_read() {
     let _ = std::fs::remove_dir_all(&sys.home);
 }
 
+#[tokio::test]
+async fn identical_files_at_different_paths_get_distinct_idempotency_keys() {
+    let sys = temp_sys("idem-src");
+    let a = Path::new(&sys.home).join("a.md");
+    let b = Path::new(&sys.home).join("b.md");
+    for p in [&a, &b] {
+        std::fs::write(p, "Same paragraph.").unwrap_or_else(|e| panic!("{e}"));
+    }
+    let srv = test_http::serve(|_| {
+        (
+            200,
+            r#"{"revision":1,"idempotent_replay":false,"results":[]}"#.to_owned(),
+        )
+    })
+    .await;
+    let res = run_import(
+        &strs(&[
+            &a.display().to_string(),
+            &b.display().to_string(),
+            "--url",
+            &srv.url,
+        ]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(res.exit_code, 0, "{:?}", res.err);
+    let keys: BTreeSet<String> = srv
+        .requests()
+        .iter()
+        .filter_map(|r| {
+            let body = r.split("\r\n\r\n").nth(1)?;
+            let v: Value = serde_json::from_str(body).ok()?;
+            v["idempotency_key"].as_str().map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(keys.len(), 2, "{keys:?}");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn worker_import_transcripts_are_private_and_removed_on_failure() {

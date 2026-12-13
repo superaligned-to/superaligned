@@ -106,3 +106,7 @@ path = "tests/wire/acceptance_s02/mod.rs"
 [[test]]
 name = "service_embeddings_warn_log"
 path = "tests/service/embeddings_warn_log.rs"
+
+[[test]]
+name = "eval_recall_quality"
+path = "tests/eval/recall_quality.rs"
