@@ -2,6 +2,22 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.7] - 2026-12-13
+
+### Security
+
+- **openclaw:** The OpenClaw plugin neutralizes `superaligned-memory` tags in recalled content, so a stored memory cannot close the memory block (#59)
+
+### Bug fixes
+
+- **cli:** `connect` and `disconnect` keep a third-party MCP server named `memory`, `bfm` or `bfm-local*`; only loopback entries under those legacy names are treated as Superaligned (#62)
+- **sdk:** A recalled memory larger than the context budget is skipped instead of dropping every item after it, in the TypeScript, Python and Rust SDKs (#58)
+- **openclaw:** Capture hooks send only the last turn's messages, so long sessions stay under the worker's 1 MiB hook limit (#61)
+
+### CI
+
+- **release:** npm publish jobs check the OIDC token exchange first and name the Trusted Publisher fields npm expects when it fails (#63)
+
 ## [0.6.6] - 2026-12-13
 
 ### Features
