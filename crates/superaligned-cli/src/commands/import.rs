@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -1223,8 +1224,19 @@ async fn apply_via_worker(
         std::process::id(),
         uuid::Uuid::new_v4().simple()
     ));
-    std::fs::write(&tmp, text)
-        .map_err(|e| format!("could not write temp import file {}: {e}", tmp.display()))?;
+    let werr =
+        |e: std::io::Error| format!("could not write temp import file {}: {e}", tmp.display());
+    let mut f = crate::platform::private_opts()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(werr)?;
+    let written = f.write_all(text.as_bytes());
+    drop(f);
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(werr(e));
+    }
 
     let mut cmd = Command::new(bin);
     cmd.arg("import")

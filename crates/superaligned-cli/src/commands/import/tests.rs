@@ -1347,3 +1347,64 @@ async fn identical_files_at_different_paths_get_distinct_idempotency_keys() {
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn worker_import_transcripts_are_private_and_removed_on_failure() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let mut sys = temp_sys("worker-private");
+    let root = PathBuf::from(&sys.home);
+    let oc = root.join(".openclaw");
+    std::fs::create_dir_all(oc.join("agents/main/sessions")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        oc.join("agents/main/sessions/dm_1.jsonl"),
+        "{\"type\":\"session\",\"key\":\"agent:main:dm:1\"}\n{\"role\":\"user\",\"content\":\"hello\"}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let sa_dir = root.join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        "server_url = \"http://127.0.0.1:8787\"\nprovider = \"openai\"\nllm_base_url = \"https://openrouter.ai/api/v1\"\nllm_model = \"openai/gpt-4.1-mini\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let bin_dir = root.join("bin");
+    std::fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("{e}"));
+    let log = root.join("worker-file.txt");
+    let fake = bin_dir.join("superaligned-worker");
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\nfor a; do last=$a; done\nprintf '%s\\n' \"$last\" > \"{l}\"\n/bin/ls -l \"$last\" >> \"{l}\"\nexit 1\n",
+            l = log.display()
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    sys.env
+        .insert("PATH".to_owned(), bin_dir.display().to_string());
+
+    let res = run_import(
+        &strs(&[
+            "openclaw",
+            "--dir",
+            &oc.display().to_string(),
+            "--graph",
+            "work",
+        ]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(res.exit_code, 1, "{:?}", res.out);
+    let recorded = std::fs::read_to_string(&log).unwrap_or_default();
+    let mut lines = recorded.lines();
+    let tmp = lines.next().unwrap_or_default();
+    let listing = lines.next().unwrap_or_default();
+    assert!(listing.starts_with("-rw-------"), "{recorded}");
+    assert!(!Path::new(tmp).exists(), "{tmp}");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
