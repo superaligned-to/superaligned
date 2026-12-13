@@ -308,10 +308,12 @@ const formatRecalledMemory = (mem: RecalledMemory): string => {
   return out;
 };
 
+const neutralizeMemoryTags = (text: string): string => text.replace(/<(\/?)(superaligned-memory)/gi, "[$1$2");
+
 const formatMemoryBlock = (graph: string, items: readonly ContextItem[]): string | undefined => {
   const lines: string[] = [];
   for (const item of items) {
-    const text = item.content.trim();
+    const text = neutralizeMemoryTags(item.content.trim());
     if (text.length === 0) {
       continue;
     }
