@@ -27,6 +27,9 @@ classifiers = [
 ]
 
 [project.urls]
+Homepage = "https://github.com/superaligned-to/superaligned"
+Issues = "https://github.com/superaligned-to/superaligned/issues"
+Changelog = "https://github.com/superaligned-to/superaligned/blob/main/CHANGELOG.md"
 Repository = "https://github.com/superaligned-to/superaligned"
 Source = "https://github.com/superaligned-to/superaligned/tree/main/sdks/python"
 

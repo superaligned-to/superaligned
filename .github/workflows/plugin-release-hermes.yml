@@ -60,6 +60,10 @@ jobs:
             "$RUNNER_TEMP/hermes-venv/bin/pytest"
           )
 
+      - name: Check the plugin dependencies resolve from PyPI
+        working-directory: .
+        run: uv pip compile --no-sources --python-version 3.11 plugins/hermes/pyproject.toml -o /dev/null
+
       - name: Build the wheel and source archive
         run: uv build --out-dir dist
 
