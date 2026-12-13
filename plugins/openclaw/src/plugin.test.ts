@@ -1446,6 +1446,42 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
     assert.equal(harness.warnings.length, 0);
   });
 
+  it("keeps long-session capture bodies under the worker hook limit", async () => {
+    const bodies: Array<{ readonly url: string; readonly body: Record<string, unknown> }> = [];
+    const customFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const raw = typeof init?.body === "string" ? init.body : "";
+      if (Buffer.byteLength(raw) > 1024 * 1024) {
+        return new Response("payload too large", { status: 413 });
+      }
+      bodies.push({ url, body: JSON.parse(raw) as Record<string, unknown> });
+      return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const harness = createMockApi({ url: "http://127.0.0.1:8787", aclpUrl: "http://127.0.0.1:8788/aclp" });
+    createSuperalignedPlugin({ env: {}, fetch: customFetch }).register(harness.api);
+
+    const pad = "x".repeat(4096);
+    const history = Array.from({ length: 400 }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: `${i} ${pad}`,
+    }));
+    const messages = [
+      ...history,
+      { role: "user", content: "How does Orbit deploy?" },
+      { role: "assistant", content: [{ type: "text", text: "Orbit deploys through Coolify." }] },
+    ];
+    await harness.hooks.agent_end?.({ sessionId: "sess-long", messages });
+    await harness.hooks.llm_output?.({ sessionId: "sess-long", messages });
+
+    assert.deepEqual(harness.warnings, []);
+    assert.equal(bodies.length, 2);
+    for (const { body } of bodies) {
+      assert.deepEqual(body.messages, messages.slice(-2));
+    }
+    assert.equal(bodies[0]?.body.prompt, "How does Orbit deploy?");
+    assert.equal(bodies[0]?.body.response, "Orbit deploys through Coolify.");
+  });
+
   it("registers companion mode supplements with OpenClaw MemoryCorpusSupplement search/get contracts", async () => {
     const groupWorkspace = "openclaw:group:whatsapp:120363999@g.us";
     const engine = await startMockSuperalignedServer({
