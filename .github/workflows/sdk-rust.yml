@@ -79,7 +79,7 @@ jobs:
       contents: read
     services:
       postgres:
-        image: postgres:18-alpine@sha256:1018733457011bf88d81db98cf43aac6d5150afc18787dbe204771fedf80ff95
+        image: pgvector/pgvector:pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
         env:
           POSTGRES_DB: superaligned_test
           POSTGRES_PASSWORD: superaligned-test-only
