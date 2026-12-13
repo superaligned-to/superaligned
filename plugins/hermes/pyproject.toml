@@ -11,7 +11,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
-  "superaligned>=0.2.0",
+  "superaligned>=0.4.0",
   "superaligned-aclp>=0.1.0",
 ]
 classifiers = [
