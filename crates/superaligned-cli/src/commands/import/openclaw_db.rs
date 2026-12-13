@@ -123,6 +123,7 @@ pub fn for_each_window(
     cold_dir: &Path,
     only: Option<&str>,
     warnings: &mut Vec<String>,
+    errors: &mut Vec<(String, String)>,
     mut f: impl FnMut(&DbWindow, &mut dyn Iterator<Item = String>),
 ) -> Result<(), String> {
     let sql_err = |e: rusqlite::Error| format!("could not read {}: {e}", db.display());
@@ -185,9 +186,12 @@ pub fn for_each_window(
         if only.is_some_and(|id| id != session_id) {
             continue;
         }
+        let win_err = |sid: &str, e: rusqlite::Error| {
+            format!("could not read session {sid} in {}: {e}", db.display())
+        };
         let mut events: BTreeMap<i64, String> = BTreeMap::new();
-        if let Some(stmt) = archive_stmt.as_mut() {
-            read_cold(
+        if let Some(stmt) = archive_stmt.as_mut()
+            && let Err(e) = read_cold(
                 &session_id,
                 cold_dir,
                 stmt,
@@ -195,7 +199,10 @@ pub fn for_each_window(
                 &mut events,
                 warnings,
             )
-            .map_err(sql_err)?;
+        {
+            let msg = win_err(&session_id, e);
+            errors.push((session_id, msg));
+            continue;
         }
         let is_group = matches!(chat_type.as_deref(), Some("group" | "channel"))
             || matches!(scope.as_str(), "group" | "channel");
@@ -205,15 +212,20 @@ pub fn for_each_window(
             is_group,
         };
         let mut err = None;
-        let mut live = events_stmt
-            .query_map(params![w.session_id], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, Option<Vec<u8>>>(2)?,
-                ))
-            })
-            .map_err(sql_err)?
+        let rows = match events_stmt.query_map(params![w.session_id], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<Vec<u8>>>(2)?,
+            ))
+        }) {
+            Ok(rows) => rows,
+            Err(e) => {
+                errors.push((w.session_id.clone(), win_err(&w.session_id, e)));
+                continue;
+            }
+        };
+        let mut live = rows
             .map_while(|row| row.map_err(|e| err = Some(e)).ok())
             .filter_map(|(seq, json, zstd)| match (json, zstd) {
                 (Some(j), _) => Some((seq, j)),
@@ -245,7 +257,7 @@ pub fn for_each_window(
         });
         f(&w, &mut iter);
         if let Some(e) = err {
-            return Err(sql_err(e));
+            errors.push((w.session_id.clone(), win_err(&w.session_id, e)));
         }
     }
     Ok(())
