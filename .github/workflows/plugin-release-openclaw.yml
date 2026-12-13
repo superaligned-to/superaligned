@@ -62,6 +62,37 @@ jobs:
           path: ${{ runner.temp }}/pack/*.tgz
           if-no-files-found: error
 
+  oidc-check:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: plugins/openclaw
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 26.11.1
+          package-manager-cache: false
+
+      - name: Show npm version
+        run: npm --version
+
+      - name: Check npm trusted publishing
+        env:
+          NPM_ENVIRONMENT: npm
+        run: node ../../scripts/npm-oidc-check.mjs
+
   publish:
     needs: package
     if: startsWith(github.ref, 'refs/tags/openclaw-plugin-v')
@@ -110,6 +141,18 @@ jobs:
           if ! published="$(npm view "@superaligned/sdk@${SDK_VERSION}" version --registry=https://registry.npmjs.org 2>/dev/null)" || [ "$published" != "$SDK_VERSION" ]; then
             echo "::error::@superaligned/sdk@${SDK_VERSION} is not published on registry.npmjs.org yet; release sdk-ts-v${SDK_VERSION} first, then re-run this job" >&2
             exit 1
+          fi
+
+      - name: Show npm version
+        run: npm --version
+
+      - name: Check npm trusted publishing
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_ENVIRONMENT: npm
+        run: |
+          if [ -z "$NPM_TOKEN" ]; then
+            node ../../scripts/npm-oidc-check.mjs
           fi
 
       - name: Rewrite SDK file reference and publish to npm
