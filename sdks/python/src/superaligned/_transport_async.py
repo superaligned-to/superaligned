@@ -24,6 +24,7 @@ class HttpxAsyncTransport:
         )
 
     async def send(self, request: Request, timeout: float) -> Response:
+        started = False
         try:
             async with (
                 asyncio.timeout(timeout),
@@ -36,6 +37,7 @@ class HttpxAsyncTransport:
                     timeout=httpx.Timeout(timeout),
                 ) as res,
             ):
+                started = True
                 chunks: list[bytes] = []
                 size = 0
                 async for chunk in res.aiter_bytes():
@@ -45,7 +47,7 @@ class HttpxAsyncTransport:
                     chunks.append(chunk)
                 return Response(res.status_code, tuple(res.headers.items()), b"".join(chunks))
         except (httpx.HTTPError, TimeoutError) as err:
-            raise failure_of(err, request) from err
+            raise failure_of(err, request, started) from err
 
     async def aclose(self) -> None:
         await self._http.aclose()

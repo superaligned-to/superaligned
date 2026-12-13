@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import socket
+import threading
 import time
 
 import httpx
@@ -20,6 +22,52 @@ def test_sync_client_enforces_an_overall_deadline():
         pytest.raises(superaligned.SuperalignedTimeoutError),
     ):
         c.health()
+
+
+def _trickle_server() -> str:
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+
+    def serve() -> None:
+        conn, _ = srv.accept()
+        with conn:
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.1 200 OK\r\n")
+            for i in range(20):
+                try:
+                    conn.sendall(b"x-pad-%d: y\r\n" % i)
+                except OSError:
+                    return
+                time.sleep(0.1)
+
+    threading.Thread(target=serve, daemon=True).start()
+    return f"http://127.0.0.1:{srv.getsockname()[1]}"
+
+
+def test_sync_deadline_covers_slow_headers():
+    start = time.monotonic()
+    with (
+        superaligned.Client(_trickle_server(), timeout=0.5) as c,
+        pytest.raises(superaligned.SuperalignedTimeoutError) as info,
+    ):
+        c.health()
+    assert time.monotonic() - start < 1.5
+    assert info.value.request_sent is True
+
+
+def test_sync_deadline_after_the_response_started_marks_it_sent():
+    def slow(request: httpx.Request) -> httpx.Response:
+        time.sleep(0.2)
+        return httpx.Response(200, json={"ok": True})
+
+    mock = httpx.MockTransport(slow)
+    with (
+        superaligned.Client("http://superaligned.test", timeout=0.1, httpx_transport=mock) as c,
+        pytest.raises(superaligned.SuperalignedTimeoutError) as info,
+    ):
+        c.health()
+    assert info.value.request_sent is True
 
 
 def test_async_client_enforces_an_overall_deadline():

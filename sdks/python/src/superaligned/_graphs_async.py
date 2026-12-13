@@ -7,6 +7,7 @@ from urllib.parse import quote
 from pydantic import JsonValue
 
 from ._core import Call, build_call, query_of
+from ._errors import InvalidRequestError
 from ._models import RecallResult
 from ._models_graphs import (
     ApplyBatchResponse,
@@ -49,6 +50,8 @@ class _AsyncCaller(Protocol):
 
 
 def _graph_path(graph: str, suffix: str = "") -> str:
+    if not graph.strip():
+        raise InvalidRequestError("graph must not be empty", request_sent=False)
     return f"/v1/graphs/{quote(graph, safe='')}{suffix}"
 
 
