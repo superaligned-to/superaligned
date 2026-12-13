@@ -2,6 +2,17 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [openclaw-plugin-v0.3.4] - 2026-12-13
+
+### Security
+
+- **openclaw:** `superaligned-memory` tags inside recalled content are neutralized, so a stored memory can no longer close the memory block and inject prompt text (#59)
+
+### Bug fixes
+
+- **openclaw:** `agent_end` and `llm_output` send only the last user and assistant messages, so long sessions are no longer rejected by the worker's 1 MiB hook limit (#61)
+- **sdk:** A recalled memory larger than the context budget is skipped instead of dropping every item after it (#58; needs `@superaligned/sdk` 0.5.1)
+
 ## [openclaw-plugin-v0.3.3] - 2026-12-13
 
 ### Security
