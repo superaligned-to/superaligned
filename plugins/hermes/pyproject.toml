@@ -21,8 +21,14 @@ classifiers = [
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Typing :: Typed",
 ]
+
+[project.urls]
+Homepage = "https://github.com/superaligned-to/superaligned"
+Repository = "https://github.com/superaligned-to/superaligned"
+Issues = "https://github.com/superaligned-to/superaligned/issues"
 
 [project.entry-points."hermes_agent.memory_providers"]
 superaligned = "superaligned_hermes"

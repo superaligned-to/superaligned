@@ -358,11 +358,6 @@ impl MemoryFrontmatter {
         }
     }
 
-    #[must_use]
-    pub fn corroboration_count(&self) -> usize {
-        self.corroborations().len()
-    }
-
     fn text(&self, key: &str) -> Option<&str> {
         self.fields.get(key).and_then(Value::as_str)
     }

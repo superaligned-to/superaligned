@@ -4,14 +4,6 @@ pub fn bstr(body: &Value, k: &str) -> Option<String> {
     body.get(k).and_then(Value::as_str).map(str::to_owned)
 }
 
-pub fn braw(body: &Value, k: &str) -> Option<Value> {
-    body.get(k).cloned()
-}
-
-pub fn bnum(body: &Value, k: &str) -> Option<f64> {
-    body.get(k).and_then(Value::as_f64)
-}
-
 pub fn bflag(body: &Value, k: &str) -> bool {
     body.get(k).and_then(Value::as_bool) == Some(true)
 }

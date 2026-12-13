@@ -2,6 +2,18 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.4] - 2026-12-13
+
+### Bug fixes
+
+- **deps:** Bump webpki-root-certs for RUSTSEC-2026-0383 and replace the yanked sha2 release
+- **sdk-py:** Validate timeouts and graph names, and enforce the sync client's deadline (#46)
+- **hermes:** Surface server error messages and stop work after shutdown (#48)
+
+### Refactor
+
+- Remove unused functions and redundant re-exports (#44)
+
 ## [0.6.3] - 2026-12-13
 
 ### Fixes

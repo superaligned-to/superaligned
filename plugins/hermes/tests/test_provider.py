@@ -980,3 +980,47 @@ def test_on_memory_write_replace_and_remove_resolve_previous_content() -> None:
     ]
     assert len(calls) == 4
     provider.shutdown()
+
+
+def test_tool_errors_carry_the_server_message_and_recall_limit_is_clamped() -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append((req.url.path, json.loads(req.content)))
+        err = {"code": "invalid_request", "message": "limit must be between 1 and 50"}
+        return httpx.Response(400, json={"error": err})
+
+    provider = SuperalignedMemoryProvider(
+        {"url": "http://engine.test", "graph": "g"},
+        env={},
+        httpx_transport=httpx.MockTransport(handler),
+    )
+    reply = json.loads(
+        provider.handle_tool_call("superaligned_recall", {"prompt": "q", "limit": 500})
+    )
+    assert reply == {"error": "limit must be between 1 and 50", "kind": "invalid_request"}
+    assert calls[0][0] == "/v1/graphs/g/recalls"
+    assert calls[0][1]["limit"] == 50
+    provider.shutdown()
+
+
+def test_no_clients_or_requests_after_shutdown() -> None:
+    calls: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(req.url.path)
+        return httpx.Response(200, json={"graph": "g", "revision": 1, "hits": []})
+
+    provider = SuperalignedMemoryProvider(
+        {"url": "http://engine.test", "aclp_url": f"{_closed_port_url()}/aclp", "graph": "g"},
+        env={},
+        httpx_transport=httpx.MockTransport(handler),
+    )
+    provider.shutdown()
+    reply = json.loads(provider.handle_tool_call("superaligned_search", {"text": "x"}))
+    assert "shut down" in reply["error"]
+    provider.on_memory_write("add", "memory", "fact after shutdown")
+    provider.sync_turn("question", "answer", session_id="sess")
+    assert calls == []
+    assert provider._client is None
+    assert provider._aclp_client is None
