@@ -878,6 +878,11 @@ const sanitizeBatchOperationsForGroup = (
     if (isRecord(entry.patch)) {
       assertSameGroupWorkspace(`operations[${idx}].patch.workspace`, entry.patch.workspace, requiredWorkspace);
     }
+    if (opName === "add_node") {
+      const props: Record<string, unknown> = isRecord(entry.properties) ? entry.properties : {};
+      sanitized.push({ ...entry, properties: { ...props, workspace: requiredWorkspace } });
+      continue;
+    }
     sanitized.push(entry);
   }
   return { operations: sanitized, refs };
