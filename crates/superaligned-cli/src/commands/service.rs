@@ -451,8 +451,10 @@ async fn answered<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>, mut out: Vec<String>)
         1,
         out,
         vec![format!(
-            "the service is loaded but nothing answered on {}:{}; check the log",
-            cfg.listen_address, cfg.listen_port
+            "server ({LABEL}) is loaded but nothing answered on {}:{}; check {}",
+            cfg.listen_address,
+            cfg.listen_port,
+            server_log_path(&c.home)
         )],
     )
 }
@@ -511,7 +513,16 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> 
     }
     if let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path) {
         if let Err(e) = install_worker(cfg, &worker_exe, &domain, c, &mut result.out).await {
-            return res(1, result.out, vec![e]);
+            return res(
+                1,
+                result.out,
+                vec![format!(
+                    "server is listening on {}:{}, but worker ({WORKER_LABEL}) failed to start: {e}; check {}",
+                    cfg.listen_address,
+                    cfg.listen_port,
+                    worker_log_path(&c.home)
+                )],
+            );
         }
     } else {
         let legacy_worker_plist = plist_of(&c.home, LEGACY_WORKER_LABEL);
@@ -697,8 +708,11 @@ async fn restart<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> 
                 1,
                 out,
                 vec![format!(
-                    "launchctl kickstart ({w_label}) failed: {}",
-                    w_kicked.stderr.trim()
+                    "server is listening on {}:{}, but worker ({w_label}) failed to restart: {}; check {}",
+                    cfg.listen_address,
+                    cfg.listen_port,
+                    w_kicked.stderr.trim(),
+                    worker_log_path(&c.home)
                 )],
             );
         }
@@ -710,8 +724,11 @@ async fn restart<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> 
                 1,
                 out,
                 vec![format!(
-                    "launchctl bootstrap ({WORKER_LABEL}) failed: {}",
-                    w_boot.stderr.trim()
+                    "server is listening on {}:{}, but worker ({WORKER_LABEL}) failed to start: {}; check {}",
+                    cfg.listen_address,
+                    cfg.listen_port,
+                    w_boot.stderr.trim(),
+                    worker_log_path(&c.home)
                 )],
             );
         }
@@ -1988,6 +2005,158 @@ mod tests {
 
         std::fs::remove_file(&legacy).unwrap_or_else(|e| panic!("{e}"));
         assert!(needs_server_migration(&c));
+
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn install_and_restart_report_server_and_worker_failures_separately_with_log_paths() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        struct AnsweringOps;
+        impl Ops for AnsweringOps {
+            async fn probe(&self, _a: &str, _p: u16) -> Health {
+                Health::Answering
+            }
+            async fn free(&self, _a: &str, _p: u16) -> bool {
+                false
+            }
+            fn now(&self) -> f64 {
+                0.0
+            }
+            async fn wait(&self, _ms: u64) {}
+        }
+
+        let h = temp();
+        let bin_dir = Path::new(&h).join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("{e}"));
+        let sa_exe = bin_dir.join("superaligned");
+        let worker_bin = bin_dir.join("superaligned-worker");
+        std::fs::write(&sa_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&worker_bin, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&sa_exe, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&worker_bin, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let config_path = home_config(&h);
+        if let Some(parent) = Path::new(&config_path).parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        }
+        std::fs::write(
+            &config_path,
+            "database_url = \"postgres://u@127.0.0.1:1/x\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let c_cfg = cfg();
+
+        let silent_ops = NoOps::default();
+        let ok_fake = Fake::new(true, &[]);
+        let ok_run = |a: &[String]| ok_fake.call(a);
+        let silent_ctx = SvcCtx {
+            home: h.clone(),
+            uid: "501".to_owned(),
+            exe: sa_exe.to_string_lossy().into_owned(),
+            env_path: bin_dir.to_string_lossy().into_owned(),
+            run: &ok_run,
+            ops: &silent_ops,
+        };
+        let srv_fail = install(&c_cfg, &config_path, &silent_ctx).await;
+        assert_eq!(srv_fail.exit_code, 1);
+        let srv_err = srv_fail.err.join("\n");
+        assert!(srv_err.contains(LABEL), "{srv_err}");
+        assert!(srv_err.contains(&server_log_path(&h)), "{srv_err}");
+
+        let fail_worker_run = |a: &[String]| {
+            if a.first().map(String::as_str) == Some("bootstrap")
+                && a.get(2).is_some_and(|p| p.contains(WORKER_LABEL))
+            {
+                return Exec {
+                    status: Some(5),
+                    stdout: String::new(),
+                    stderr: "Input/output error".to_owned(),
+                };
+            }
+            if a.first().map(String::as_str) == Some("print") {
+                let target = a.get(1).map(String::as_str).unwrap_or("");
+                return Exec {
+                    status: Some(i32::from(target != "gui/501")),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                };
+            }
+            Exec {
+                status: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+            }
+        };
+        let ans_ops = AnsweringOps;
+        let wk_fail_ctx = SvcCtx {
+            home: h.clone(),
+            uid: "501".to_owned(),
+            exe: sa_exe.to_string_lossy().into_owned(),
+            env_path: bin_dir.to_string_lossy().into_owned(),
+            run: &fail_worker_run,
+            ops: &ans_ops,
+        };
+        let wk_fail = install(&c_cfg, &config_path, &wk_fail_ctx).await;
+        assert_eq!(wk_fail.exit_code, 1);
+        assert!(
+            wk_fail
+                .out
+                .iter()
+                .any(|l| l.contains("Superaligned listening on")),
+            "{:?}",
+            wk_fail.out
+        );
+        let wk_err = wk_fail.err.join("\n");
+        assert!(wk_err.contains("server is listening"), "{wk_err}");
+        assert!(wk_err.contains(WORKER_LABEL), "{wk_err}");
+        assert!(wk_err.contains(&worker_log_path(&h)), "{wk_err}");
+
+        let fail_kick_run = |a: &[String]| {
+            if a.first().map(String::as_str) == Some("print") {
+                let target = a.get(1).map(String::as_str).unwrap_or("");
+                let ok = target == "gui/501"
+                    || target == format!("gui/501/{LABEL}")
+                    || target == format!("gui/501/{WORKER_LABEL}");
+                return Exec {
+                    status: Some(i32::from(!ok)),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                };
+            }
+            if a.first().map(String::as_str) == Some("kickstart")
+                && a.get(2).is_some_and(|t| t.contains(WORKER_LABEL))
+            {
+                return Exec {
+                    status: Some(1),
+                    stdout: String::new(),
+                    stderr: "worker kickstart boom".to_owned(),
+                };
+            }
+            Exec {
+                status: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+            }
+        };
+        let rst_ctx = SvcCtx {
+            home: h.clone(),
+            uid: "501".to_owned(),
+            exe: sa_exe.to_string_lossy().into_owned(),
+            env_path: bin_dir.to_string_lossy().into_owned(),
+            run: &fail_kick_run,
+            ops: &ans_ops,
+        };
+        let rst_fail = restart(&c_cfg, &config_path, &rst_ctx).await;
+        assert_eq!(rst_fail.exit_code, 1);
+        let rst_err = rst_fail.err.join("\n");
+        assert!(rst_err.contains("server is listening"), "{rst_err}");
+        assert!(rst_err.contains(WORKER_LABEL), "{rst_err}");
+        assert!(rst_err.contains(&worker_log_path(&h)), "{rst_err}");
 
         let _ = std::fs::remove_dir_all(&h);
     }

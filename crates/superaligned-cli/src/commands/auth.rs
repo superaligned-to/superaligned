@@ -13,8 +13,13 @@ use uuid::Uuid;
 use crate::args::{has, last_of, parse_long};
 use crate::cloud::{self, CloudProfile, DEFAULT_CLOUD_URL};
 use crate::commands::tool::{base_of, token_of};
+use crate::commands::worker::{load_worker_config_summary_for, probe_worker_healthz_timeout};
+use crate::daemon::{server_log_path, worker_log_path};
 use crate::graph_state::{active_graph, write_saved_graph};
-use crate::harness::aclp::read_worker_aclp_port;
+use crate::harness::aclp::{
+    aclp_endpoint, read_worker_aclp_listen_address, read_worker_aclp_port, read_worker_aclp_token,
+};
+use crate::harness::detect::status_all;
 use crate::harness::disconnect;
 use crate::harness::plan::{HARNESS_IDS, mcp_config_path_in};
 use crate::harness::settings::read_settings;
@@ -681,14 +686,50 @@ pub async fn run_status(
         Err(e) => (false, failure_text(&e)),
     };
 
-    let worker_port = read_worker_aclp_port(&sys.home);
-    let worker_url = format!("http://127.0.0.1:{worker_port}/healthz");
-    let worker_healthy = http
-        .get(&worker_url)
-        .timeout(Duration::from_secs(2))
-        .send()
-        .await
-        .is_ok_and(|r| r.status().is_success());
+    let worker_cfg = load_worker_config_summary_for(sys).ok();
+    let worker_port = worker_cfg
+        .as_ref()
+        .map_or_else(|| read_worker_aclp_port(&sys.home), |w| w.aclp_port);
+    let worker_addr = worker_cfg.as_ref().map_or_else(
+        || read_worker_aclp_listen_address(&sys.home),
+        |w| w.aclp_listen_address.clone(),
+    );
+    let worker_token = worker_cfg
+        .as_ref()
+        .and_then(|w| w.aclp_token.clone())
+        .or_else(|| read_worker_aclp_token(&sys.home, &sys.env));
+    let worker_endpoint = aclp_endpoint(&worker_addr, worker_port);
+    let worker_health = probe_worker_healthz_timeout(
+        &worker_endpoint,
+        worker_token.as_deref(),
+        Duration::from_secs(2),
+    )
+    .await
+    .ok();
+    let worker_healthy = worker_health.is_some();
+    let effective_provider = worker_health
+        .as_ref()
+        .and_then(|h| h.provider.clone())
+        .or_else(|| {
+            worker_cfg
+                .as_ref()
+                .filter(|c| c.exists)
+                .map(|c| c.provider.clone())
+        });
+    let effective_model = worker_health
+        .as_ref()
+        .and_then(|h| h.model.clone())
+        .or_else(|| {
+            worker_cfg
+                .as_ref()
+                .filter(|c| c.exists)
+                .and_then(|c| c.llm_model.clone())
+        });
+    let connected_agents: Vec<String> = status_all(&sys.home, &sys.env, &[], "")
+        .into_iter()
+        .filter(|s| s.registered)
+        .map(|s| s.id.to_owned())
+        .collect();
 
     let account = stored_cloud
         .as_ref()
@@ -704,6 +745,9 @@ pub async fn run_status(
             "authenticated": token.is_some(),
             "account": account,
             "graph": graph,
+            "provider": effective_provider,
+            "model": effective_model,
+            "agents": connected_agents,
             "server": {
                 "healthy": healthy,
                 "detail": health_detail,
@@ -711,6 +755,8 @@ pub async fn run_status(
             "worker": {
                 "healthy": worker_healthy,
                 "port": worker_port,
+                "provider": effective_provider,
+                "model": effective_model,
             },
             "local_config": has_local_config,
         });
@@ -733,6 +779,21 @@ pub async fn run_status(
         format!("mode: {mode}  {base_url}   (cloud: signed in as {who})")
     } else {
         format!("mode: {mode}  {base_url}")
+    };
+
+    let provider_display = match (&effective_provider, &effective_model) {
+        (Some(p), Some(m)) if !m.is_empty() => format!("{p} ({m})"),
+        (Some(p), _) => p.clone(),
+        (None, _) => "not configured".to_owned(),
+    };
+    let agents_display = if connected_agents.is_empty() {
+        "none".to_owned()
+    } else {
+        format!(
+            "{} ({})",
+            connected_agents.len(),
+            connected_agents.join(", ")
+        )
     };
 
     let mut out = vec![
@@ -759,11 +820,13 @@ pub async fn run_status(
         format!(
             "worker: {}",
             if worker_healthy {
-                format!("running on 127.0.0.1:{worker_port}")
+                format!("running on {worker_addr}:{worker_port}")
             } else {
                 format!("not running (port {worker_port})")
             }
         ),
+        format!("provider: {provider_display}"),
+        format!("agents: {agents_display}"),
     ];
     if let Some(src) = override_source {
         out.push(format!("override: {src}"));
@@ -773,6 +836,25 @@ pub async fn run_status(
             "Run `superaligned use cloud` for Personal Cloud or `superaligned init` for local mode."
                 .to_owned(),
         );
+    }
+    if mode == "local" && has_local_config && (!healthy || !worker_healthy) {
+        out.push("Start: superaligned service install  (or: superaligned serve)".to_owned());
+        match (healthy, worker_healthy) {
+            (false, false) => {
+                out.push(format!(
+                    "Logs:  {}  {}",
+                    server_log_path(&sys.home),
+                    worker_log_path(&sys.home)
+                ));
+            }
+            (false, true) => {
+                out.push(format!("Logs:  {}", server_log_path(&sys.home)));
+            }
+            (true, false) => {
+                out.push(format!("Logs:  {}", worker_log_path(&sys.home)));
+            }
+            (true, true) => {}
+        }
     }
     CommandResult {
         exit_code: u32::from(!healthy),
@@ -983,5 +1065,159 @@ mod tests {
         assert_eq!(profile.user_email.as_deref(), Some("pkce@example.com"));
         let reqs = stub.requests();
         assert!(reqs.iter().any(|r| r.contains(verifier)));
+    }
+
+    #[tokio::test]
+    async fn status_reports_provider_agents_and_recovery_hints_for_all_health_states() {
+        let sys = temp_sys("status-matrix");
+        let sa_dir = std::path::Path::new(&sys.home).join(".superaligned");
+        std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+
+        let srv_up = serve(|req| {
+            if req.starts_with("GET /v1/health ") {
+                return (200, json!({"ok": true}).to_string());
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+        let wk_up = serve(|req| {
+            if req.starts_with("GET /healthz ")
+                && req
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer wk-secret-1")
+            {
+                return (
+                    200,
+                    json!({"ok": true, "provider": "anthropic", "model": "claude-haiku-4-5"})
+                        .to_string(),
+                );
+            }
+            (401, json!({"error": "unauthorized"}).to_string())
+        })
+        .await;
+
+        let srv_port = Url::parse(&srv_up.url)
+            .ok()
+            .and_then(|u| u.port())
+            .unwrap_or(8787);
+        let wk_port = Url::parse(&wk_up.url)
+            .ok()
+            .and_then(|u| u.port())
+            .unwrap_or(8788);
+        let dead_port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
+            l.local_addr().map(|a| a.port()).unwrap_or(1)
+        };
+
+        let cfg_path = sa_dir.join("config.toml");
+        let wk_path = sa_dir.join("worker.toml");
+        std::fs::write(
+            &cfg_path,
+            format!("database_url = \"postgres://u@127.0.0.1:1/x\"\nlisten_port = {srv_port}\n"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            &wk_path,
+            format!(
+                "server_url = \"{}\"\naclp_port = {wk_port}\naclp_token = \"wk-secret-1\"\nprovider = \"anthropic\"\nllm_model = \"claude-haiku-4-5\"\n",
+                srv_up.url
+            ),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let c_claude = crate::commands::install::run_install(
+            None,
+            &strs(&["claude-code", "--url", &srv_up.url]),
+            &sys,
+        );
+        assert_eq!(c_claude.exit_code, 0, "{:?}", c_claude.err);
+        let c_pi =
+            crate::commands::install::run_install(None, &strs(&["pi", "--url", &srv_up.url]), &sys);
+        assert_eq!(c_pi.exit_code, 0, "{:?}", c_pi.err);
+
+        let up_text = run_status(&[], None, &sys).await;
+        assert_eq!(up_text.exit_code, 0, "{:?}", up_text.err);
+        let up_joined = up_text.out.join("\n");
+        assert!(
+            up_joined.contains("provider: anthropic (claude-haiku-4-5)"),
+            "{up_joined}"
+        );
+        assert!(
+            up_joined.contains("agents: 2 (claude-code, pi)"),
+            "{up_joined}"
+        );
+        assert!(
+            !up_joined.contains("Start: superaligned service install"),
+            "{up_joined}"
+        );
+
+        let up_json = run_status(&strs(&["--json"]), None, &sys).await;
+        assert_eq!(up_json.exit_code, 0);
+        let doc: Value = serde_json::from_str(&up_json.out.join("\n")).unwrap_or_default();
+        assert_eq!(doc["provider"], "anthropic");
+        assert_eq!(doc["model"], "claude-haiku-4-5");
+        assert_eq!(doc["worker"]["healthy"], true);
+        assert_eq!(doc["worker"]["provider"], "anthropic");
+        assert_eq!(doc["worker"]["model"], "claude-haiku-4-5");
+        assert_eq!(doc["agents"], json!(["claude-code", "pi"]));
+
+        std::fs::write(
+            &wk_path,
+            format!(
+                "server_url = \"{}\"\naclp_port = {dead_port}\nprovider = \"anthropic\"\nllm_model = \"claude-haiku-4-5\"\n",
+                srv_up.url
+            ),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let srv_up_wk_down = run_status(&[], None, &sys).await;
+        assert_eq!(srv_up_wk_down.exit_code, 0);
+        let text2 = srv_up_wk_down.out.join("\n");
+        assert!(
+            text2.contains("Start: superaligned service install"),
+            "{text2}"
+        );
+        assert!(text2.contains(&worker_log_path(&sys.home)), "{text2}");
+        assert!(!text2.contains(&server_log_path(&sys.home)), "{text2}");
+
+        std::fs::write(
+            &cfg_path,
+            format!("database_url = \"postgres://u@127.0.0.1:1/x\"\nlisten_port = {dead_port}\n"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            &wk_path,
+            format!(
+                "server_url = \"http://127.0.0.1:{dead_port}\"\naclp_port = {wk_port}\naclp_token = \"wk-secret-1\"\nprovider = \"anthropic\"\n"
+            ),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let srv_down_wk_up = run_status(&[], None, &sys).await;
+        assert_eq!(srv_down_wk_up.exit_code, 1);
+        let text3 = srv_down_wk_up.out.join("\n");
+        assert!(
+            text3.contains("Start: superaligned service install"),
+            "{text3}"
+        );
+        assert!(text3.contains(&server_log_path(&sys.home)), "{text3}");
+        assert!(!text3.contains(&worker_log_path(&sys.home)), "{text3}");
+
+        std::fs::write(
+            &wk_path,
+            format!(
+                "server_url = \"http://127.0.0.1:{dead_port}\"\naclp_port = {dead_port}\nprovider = \"anthropic\"\n"
+            ),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let both_down = run_status(&[], None, &sys).await;
+        assert_eq!(both_down.exit_code, 1);
+        let text4 = both_down.out.join("\n");
+        assert!(
+            text4.contains("Start: superaligned service install"),
+            "{text4}"
+        );
+        assert!(text4.contains(&server_log_path(&sys.home)), "{text4}");
+        assert!(text4.contains(&worker_log_path(&sys.home)), "{text4}");
+
+        let _ = std::fs::remove_dir_all(&sys.home);
     }
 }

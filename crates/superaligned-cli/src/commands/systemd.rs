@@ -441,7 +441,16 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> C
         out.push(listening(cfg));
         if let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path) {
             if let Err(e) = install_worker(cfg, &worker_exe, c, &mut out) {
-                return res(1, out, vec![e]);
+                return res(
+                    1,
+                    out,
+                    vec![format!(
+                        "server is listening on {}:{}, but worker ({WORKER_UNIT}) failed to start: {e}; check {}",
+                        cfg.listen_address,
+                        cfg.listen_port,
+                        worker_log_path(&c.home)
+                    )],
+                );
             }
         } else {
             let legacy_worker = c.legacy_worker_unit_path();
@@ -455,8 +464,10 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> C
     }
 
     let msg = format!(
-        "the unit is running but nothing answered on {}:{}; check the log",
-        cfg.listen_address, cfg.listen_port
+        "server ({UNIT}) is running but nothing answered on {}:{}; check {}",
+        cfg.listen_address,
+        cfg.listen_port,
+        server_log_path(&c.home)
     );
 
     res(1, out, vec![msg])
@@ -609,7 +620,7 @@ async fn restart<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> C
 
     if await_answer(cfg, c.ops, START_TIMEOUT_MS).await != Health::Answering {
         let msg = format!(
-            "nothing answered on {}:{}; check {}",
+            "server ({unit_name}) restarted but nothing answered on {}:{}; check {}",
             cfg.listen_address,
             cfg.listen_port,
             server_log_path(&c.home)
@@ -621,7 +632,17 @@ async fn restart<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> C
     if let Some((w_unit, _)) = c.active_worker_unit() {
         let w_done = systemctl(c, &["restart", w_unit]);
         if w_done.status != Some(0) {
-            return res(1, out, vec![failed("restart", &w_done)]);
+            return res(
+                1,
+                out,
+                vec![format!(
+                    "server is listening on {}:{}, but worker ({w_unit}) failed to restart: {}; check {}",
+                    cfg.listen_address,
+                    cfg.listen_port,
+                    failed("restart", &w_done),
+                    worker_log_path(&c.home)
+                )],
+            );
         }
         out.push(format!("restarted {w_unit}"));
     }
@@ -1849,6 +1870,144 @@ mod tests {
         std::fs::write(superaligned_engine::core::compat::home_config(&home), "")
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(!needs_server_migration(&c));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn systemd_install_and_restart_report_server_and_worker_failures_with_log_paths() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        struct SilentOps {
+            clock: std::sync::atomic::AtomicU64,
+        }
+        impl Ops for SilentOps {
+            async fn probe(&self, _a: &str, _p: u16) -> Health {
+                Health::Silent
+            }
+            async fn free(&self, _a: &str, _p: u16) -> bool {
+                true
+            }
+            fn now(&self) -> f64 {
+                self.clock
+                    .fetch_add(5_000, std::sync::atomic::Ordering::SeqCst) as f64
+            }
+            async fn wait(&self, _ms: u64) {}
+        }
+
+        let root = std::env::temp_dir().join(format!(
+            "superaligned-systemd-decouple-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let bin_dir = root.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("{e}"));
+        let sa_exe = bin_dir.join("superaligned");
+        let worker_exe = bin_dir.join("superaligned-worker");
+        std::fs::write(&sa_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&worker_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&sa_exe, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&worker_exe, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let home = root.to_string_lossy().into_owned();
+        let config_path = superaligned_engine::core::compat::home_config(&home);
+        if let Some(parent) = Path::new(&config_path).parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        }
+        std::fs::write(
+            &config_path,
+            "database_url = \"postgres://u@127.0.0.1:1/x\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let raw = superaligned_engine::core::toml_json::parse(
+            "database_url = \"postgres://u@127.0.0.1:1/x\"\nlisten_port = 8787\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let c_cfg = superaligned_engine::service::config::parse_config(
+            &raw,
+            &superaligned_engine::core::compat::Env::new(),
+        )
+        .unwrap_or_else(|e| panic!("{}", e.text()));
+
+        let ok_sys = |_: &str, _: &[&str]| Exec {
+            status: Some(0),
+            stdout: "yes\n".to_owned(),
+            stderr: String::new(),
+        };
+        let silent = SilentOps {
+            clock: std::sync::atomic::AtomicU64::new(0),
+        };
+        let silent_ctx = Linux {
+            home: home.clone(),
+            xdg_config_home: None,
+            user: "rob".to_owned(),
+            exe: sa_exe.to_string_lossy().into_owned(),
+            env_path: bin_dir.to_string_lossy().into_owned(),
+            run: &ok_sys,
+            ops: &silent,
+        };
+        let srv_fail = install(&c_cfg, &config_path, &silent_ctx).await;
+        assert_eq!(srv_fail.exit_code, 1);
+        let srv_err = srv_fail.err.join("\n");
+        assert!(srv_err.contains(UNIT), "{srv_err}");
+        assert!(srv_err.contains(&server_log_path(&home)), "{srv_err}");
+
+        let fail_worker = |p: &str, a: &[&str]| {
+            if p == "systemctl" && a.contains(&WORKER_UNIT) && a.contains(&"restart") {
+                return Exec {
+                    status: Some(1),
+                    stdout: String::new(),
+                    stderr: "worker unit failed".to_owned(),
+                };
+            }
+            Exec {
+                status: Some(0),
+                stdout: "yes\n".to_owned(),
+                stderr: String::new(),
+            }
+        };
+        let wk_ctx = Linux {
+            home: home.clone(),
+            xdg_config_home: None,
+            user: "rob".to_owned(),
+            exe: sa_exe.to_string_lossy().into_owned(),
+            env_path: bin_dir.to_string_lossy().into_owned(),
+            run: &fail_worker,
+            ops: &Quiet,
+        };
+        let wk_fail = install(&c_cfg, &config_path, &wk_ctx).await;
+        assert_eq!(wk_fail.exit_code, 1);
+        assert!(
+            wk_fail
+                .out
+                .iter()
+                .any(|l| l.contains("Superaligned listening on")),
+            "{:?}",
+            wk_fail.out
+        );
+        let wk_err = wk_fail.err.join("\n");
+        assert!(wk_err.contains("server is listening"), "{wk_err}");
+        assert!(wk_err.contains(WORKER_UNIT), "{wk_err}");
+        assert!(wk_err.contains(&worker_log_path(&home)), "{wk_err}");
+
+        std::fs::write(
+            worker_unit_path(&home),
+            render_worker_unit(
+                &worker_exe.to_string_lossy(),
+                "/tmp/worker.toml",
+                &worker_log_path(&home),
+                "/usr/bin",
+            ),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let rst_fail = restart(&c_cfg, &config_path, &wk_ctx).await;
+        assert_eq!(rst_fail.exit_code, 1);
+        let rst_err = rst_fail.err.join("\n");
+        assert!(rst_err.contains("server is listening"), "{rst_err}");
+        assert!(rst_err.contains(WORKER_UNIT), "{rst_err}");
+        assert!(rst_err.contains(&worker_log_path(&home)), "{rst_err}");
 
         let _ = std::fs::remove_dir_all(&root);
     }
