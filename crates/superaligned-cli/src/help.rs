@@ -1866,7 +1866,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "logout" => Page {
             usage: &["logout"],
-            about: "Remove saved Personal Cloud credentials (~/.superaligned/cloud.json).",
+            about: "Revoke the Personal Cloud token on the server, disconnect harnesses that use it, and remove ~/.superaligned/cloud.json.",
             sections: &[("Options", &[HELP_ROW])],
             note: Some("Local OSS configuration and data are left untouched."),
             example: Some("superaligned logout"),

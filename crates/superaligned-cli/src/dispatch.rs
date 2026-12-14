@@ -76,7 +76,7 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         return auth::run_login(rest, sys).await;
     }
     if command == "logout" {
-        return auth::run_logout(rest, sys);
+        return auth::run_logout(rest, sys).await;
     }
     if command == "status" {
         return auth::run_status(rest, explicit_config.as_deref(), sys).await;
