@@ -4,7 +4,6 @@ pub mod command;
 pub mod copilot_kiro;
 pub mod hook_spec;
 pub mod mcp_hosts;
-pub mod moltis;
 pub mod observe;
 pub mod observe_extra;
 pub mod openclaw_hermes;
@@ -57,7 +56,6 @@ pub fn adapter_for(harness: HarnessId) -> &'static dyn Adapter {
         HarnessId::Droid => &standard::DROID,
         HarnessId::Antigravity => &antigravity::ANTIGRAVITY,
         HarnessId::Openhands => &standard::OPENHANDS,
-        HarnessId::Moltis => &moltis::MOLTIS,
         HarnessId::Continue => &standard::CONTINUE,
         HarnessId::Auggie => &observe::AUGGIE,
         HarnessId::Goose => &observe_extra::GOOSE,
@@ -70,7 +68,7 @@ pub fn adapter_for(harness: HarnessId) -> &'static dyn Adapter {
 }
 
 #[must_use]
-pub fn all_adapters() -> [&'static dyn Adapter; 27] {
+pub fn all_adapters() -> [&'static dyn Adapter; 26] {
     ALL_HARNESSES.map(adapter_for)
 }
 

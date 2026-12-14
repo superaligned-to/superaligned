@@ -1119,3 +1119,403 @@ async fn a_rate_limit_pauses_every_call_to_the_provider() {
         assert!(*t - seen[0] >= Duration::from_secs(1), "{seen:?}");
     }
 }
+
+type AnthropicAnswer = (StatusCode, Option<&'static str>, Value);
+type RecordedRequest = (Vec<(String, String)>, Value);
+
+#[derive(Clone, Default)]
+struct AnthropicMock {
+    answers: Arc<Mutex<VecDeque<AnthropicAnswer>>>,
+    requests: Arc<Mutex<Vec<RecordedRequest>>>,
+    calls: Arc<Mutex<Vec<(String, Value)>>>,
+    seen: Arc<Mutex<Vec<Instant>>>,
+}
+
+async fn spawn_anthropic(m: &AnthropicMock, answers: Vec<AnthropicAnswer>) -> String {
+    if let Ok(mut a) = m.answers.lock() {
+        a.extend(answers);
+    }
+    let router = Router::new()
+        .route(
+            "/mcp",
+            post(
+                |State(st): State<AnthropicMock>, Json(req): Json<Value>| async move {
+                    let id = req["id"].clone();
+                    match req["method"].as_str() {
+                        Some("tools/list") => {
+                            let tools: Vec<Value> = TOOLS
+                                .iter()
+                                .chain(std::iter::once(&"forget"))
+                                .map(|n| {
+                                    json!({
+                                        "name": n,
+                                        "description": format!("{n} tool"),
+                                        "inputSchema": {"type": "object", "properties": {}}
+                                    })
+                                })
+                                .collect();
+                            Json(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tools}}))
+                        }
+                        _ => {
+                            let name = req["params"]["name"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_owned();
+                            if let Ok(mut c) = st.calls.lock() {
+                                c.push((name.clone(), req["params"]["arguments"].clone()));
+                            }
+                            let text = json!({"tool": name, "ok": true}).to_string();
+                            Json(json!({
+                                "jsonrpc": "2.0",
+                                "id": id,
+                                "result": {"content": [{"type": "text", "text": text}], "isError": false}
+                            }))
+                        }
+                    }
+                },
+            ),
+        )
+        .route(
+            "/v1/messages",
+            post(
+                |State(st): State<AnthropicMock>,
+                 headers: axum::http::HeaderMap,
+                 Json(body): Json<Value>| async move {
+                    let hdrs: Vec<(String, String)> = headers
+                        .iter()
+                        .filter_map(|(k, v)| {
+                            v.to_str()
+                                .ok()
+                                .map(|val| (k.as_str().to_owned(), val.to_owned()))
+                        })
+                        .collect();
+                    if let Ok(mut r) = st.requests.lock() {
+                        r.push((hdrs, body));
+                    }
+                    if let Ok(mut t) = st.seen.lock() {
+                        t.push(Instant::now());
+                    }
+                    let next = st.answers.lock().ok().and_then(|mut a| a.pop_front());
+                    let (status, retry_after, payload) = next.unwrap_or_else(|| {
+                        (
+                            StatusCode::OK,
+                            None,
+                            json!({"id": "msg_done", "type": "message", "role": "assistant", "content": [{"type": "text", "text": "done"}]}),
+                        )
+                    });
+                    let mut res = (status, Json(payload)).into_response();
+                    if let Some(h) = retry_after {
+                        res.headers_mut()
+                            .insert(RETRY_AFTER, HeaderValue::from_static(h));
+                    }
+                    res
+                },
+            ),
+        )
+        .with_state(m.clone());
+    let l = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind: {e}"));
+    let addr = l.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(l, router).await;
+    });
+    format!("http://{addr}")
+}
+
+fn anthropic_provider(url: &str, key: &str) -> InferenceProvider {
+    InferenceProvider::Anthropic {
+        base_url: url.to_owned(),
+        model: "claude-haiku-4-5".to_owned(),
+        api_key: Some(key.to_owned()),
+    }
+}
+
+#[tokio::test]
+async fn anthropic_multi_round_tool_loop_headers_probe_and_healthz() {
+    let m = AnthropicMock::default();
+    let search_args = json!({"graph": "default", "query": "copper"});
+    let batch_args = json!({"graph": "default", "session_key": "s-ant", "operations": [
+        {"op": "write", "content": "Copper deploys on Friday.", "category": "fact"}
+    ]});
+    let url = spawn_anthropic(
+        &m,
+        vec![
+            (
+                StatusCode::OK,
+                None,
+                json!({
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "stop_reason": "tool_use",
+                    "content": [
+                        {"type": "text", "text": "Checking graph"},
+                        {"type": "tool_use", "id": "tu_1", "name": "search", "input": search_args}
+                    ]
+                }),
+            ),
+            (
+                StatusCode::OK,
+                None,
+                json!({
+                    "id": "msg_2",
+                    "type": "message",
+                    "role": "assistant",
+                    "stop_reason": "tool_use",
+                    "content": [
+                        {"type": "tool_use", "id": "tu_bad", "name": "forget", "input": {"graph": "default", "id": "n1"}},
+                        {"type": "tool_use", "id": "tu_2", "name": "batch", "input": batch_args}
+                    ]
+                }),
+            ),
+            (
+                StatusCode::OK,
+                None,
+                json!({
+                    "id": "msg_3",
+                    "type": "message",
+                    "role": "assistant",
+                    "stop_reason": "end_turn",
+                    "content": [{"type": "text", "text": "Stored one fact."}]
+                }),
+            ),
+            (
+                StatusCode::OK,
+                None,
+                json!({
+                    "id": "msg_check_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "stop_reason": "tool_use",
+                    "content": [
+                        {"type": "tool_use", "id": "tu_chk", "name": "ontology_get", "input": {"graph": "default"}}
+                    ]
+                }),
+            ),
+            (
+                StatusCode::OK,
+                None,
+                json!({
+                    "id": "msg_check_2",
+                    "type": "message",
+                    "role": "assistant",
+                    "stop_reason": "end_turn",
+                    "content": [{"type": "text", "text": "ok"}]
+                }),
+            ),
+        ],
+    )
+    .await;
+
+    let api_key = "sk-ant-test-key-1234";
+    let dir = tmp();
+    let wcfg = cfg(&url, anthropic_provider(&url, api_key), dir.clone());
+    assert_eq!(
+        describe(&wcfg.provider),
+        format!("anthropic at {url}, model claude-haiku-4-5")
+    );
+    let w = Worker::new(&wcfg).unwrap_or_else(|e| panic!("{e}"));
+    w.session(
+        "default",
+        "s-ant",
+        &[turn("t1", "user", "Copper deploys on Friday.")],
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let calls = lock(&m.calls);
+    assert_eq!(
+        calls,
+        [
+            ("search".to_owned(), search_args),
+            ("batch".to_owned(), batch_args)
+        ]
+    );
+    let reqs = lock(&m.requests);
+    assert_eq!(reqs.len(), 3);
+    let (hdrs0, body0) = &reqs[0];
+    assert!(hdrs0.contains(&("x-api-key".to_owned(), api_key.to_owned())));
+    assert!(hdrs0.contains(&("anthropic-version".to_owned(), "2023-06-01".to_owned())));
+    assert_eq!(body0["model"], "claude-haiku-4-5");
+    assert_eq!(body0["max_tokens"], 4096);
+    assert!(body0["system"].as_str().is_some_and(|s| !s.is_empty()));
+    let offered: Vec<&str> = body0["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(offered, TOOLS);
+    assert!(body0["tools"][0]["input_schema"].is_object());
+
+    let msgs2 = reqs[2].1["messages"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected messages array"));
+    assert_eq!(msgs2.len(), 5);
+    let roles: Vec<&str> = msgs2.iter().filter_map(|x| x["role"].as_str()).collect();
+    assert_eq!(roles, ["user", "assistant", "user", "assistant", "user"]);
+    assert_eq!(msgs2[4]["content"][0]["type"], "tool_result");
+    assert_eq!(msgs2[4]["content"][0]["tool_use_id"], "tu_bad");
+    assert_eq!(msgs2[4]["content"][0]["is_error"], true);
+    assert_eq!(
+        msgs2[4]["content"][0]["content"],
+        "error: forget is not available"
+    );
+    assert_eq!(msgs2[4]["content"][1]["tool_use_id"], "tu_2");
+    assert!(msgs2[4]["content"][1].get("is_error").is_none());
+
+    let checked = probe(&wcfg).await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(checked.contains("ontology_get"), "{checked}");
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let health_addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let serve_cfg = wcfg.clone();
+    let srv_handle = tokio::spawn(async move {
+        let _ = superaligned_worker::serve(serve_cfg, listener, async move {
+            let _ = rx.await;
+        })
+        .await;
+    });
+    let health_doc: Value = reqwest::Client::new()
+        .get(format!("http://{health_addr}/healthz"))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .json()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(health_doc["ok"], true);
+    assert_eq!(health_doc["provider"], "anthropic");
+    assert_eq!(health_doc["model"], "claude-haiku-4-5");
+    let _ = tx.send(());
+    let _ = srv_handle.await;
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn anthropic_handles_401_redaction_429_backoff_500_retry_and_write_now() {
+    let secret = "sk-ant-supersecret-9999";
+    let m_auth = AnthropicMock::default();
+    let auth_url = spawn_anthropic(
+        &m_auth,
+        vec![(
+            StatusCode::UNAUTHORIZED,
+            None,
+            json!({"type": "error", "error": {"type": "authentication_error", "message": format!("invalid x-api-key: {secret}")}}),
+        )],
+    )
+    .await;
+    let auth_dir = tmp();
+    let auth_err = probe(&cfg(
+        &auth_url,
+        anthropic_provider(&auth_url, secret),
+        auth_dir.clone(),
+    ))
+    .await
+    .err()
+    .unwrap_or_else(|| panic!("expected 401 error"));
+    assert!(auth_err.contains("401"), "{auth_err}");
+    assert!(!auth_err.contains(secret), "{auth_err}");
+    let _ = std::fs::remove_dir_all(&auth_dir);
+
+    let m_retry = AnthropicMock::default();
+    let retry_url = spawn_anthropic(
+        &m_retry,
+        vec![
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                Some("1"),
+                json!({"type": "error", "error": {"type": "rate_limit_error", "message": "slow down"}}),
+            ),
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                None,
+                json!({"type": "error", "error": {"type": "api_error", "message": "temporary 500"}}),
+            ),
+            (
+                StatusCode::OK,
+                None,
+                json!({"id": "msg_ok", "type": "message", "role": "assistant", "content": [{"type": "text", "text": "ok"}]}),
+            ),
+        ],
+    )
+    .await;
+    let retry_dir = tmp();
+    let w = Worker::new(&cfg(
+        &retry_url,
+        anthropic_provider(&retry_url, secret),
+        retry_dir.clone(),
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+    w.session("default", "s-retry", &[turn("t1", "user", "hello")])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let seen = lock(&m_retry.seen);
+    assert_eq!(seen.len(), 3);
+    assert!(seen[1] - seen[0] >= Duration::from_secs(1), "{seen:?}");
+    let _ = std::fs::remove_dir_all(&retry_dir);
+
+    let m_rounds = AnthropicMock::default();
+    let mut round_answers = Vec::new();
+    for r in 0..superaligned_worker::agent::MAX_ROUNDS {
+        let tool = if r + 1 == superaligned_worker::agent::MAX_ROUNDS {
+            "batch"
+        } else {
+            "search"
+        };
+        round_answers.push((
+            StatusCode::OK,
+            None,
+            json!({
+                "id": format!("msg_{r}"),
+                "type": "message",
+                "role": "assistant",
+                "stop_reason": "tool_use",
+                "content": [
+                    {"type": "tool_use", "id": format!("tu_{r}"), "name": tool, "input": {"graph": "default"}}
+                ]
+            }),
+        ));
+    }
+    let rounds_url = spawn_anthropic(&m_rounds, round_answers).await;
+    let rounds_dir = tmp();
+    let rw = Worker::new(&cfg(
+        &rounds_url,
+        anthropic_provider(&rounds_url, secret),
+        rounds_dir.clone(),
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+    rw.session("default", "s-rounds", &[turn("t1", "user", "long")])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let r_reqs = lock(&m_rounds.requests);
+    assert_eq!(r_reqs.len(), superaligned_worker::agent::MAX_ROUNDS);
+    let write_now_req = &r_reqs[superaligned_worker::agent::MAX_ROUNDS - 2].1;
+    let write_now_msgs = write_now_req["messages"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected messages"));
+    for pair in write_now_msgs.windows(2) {
+        assert_ne!(pair[0]["role"], pair[1]["role"], "roles must alternate");
+    }
+    let last_user_blocks = write_now_msgs
+        .last()
+        .and_then(|m| m["content"].as_array())
+        .unwrap_or_else(|| panic!("expected content blocks"));
+    assert!(
+        last_user_blocks
+            .iter()
+            .any(|b| b["type"] == "text" && b["text"] == superaligned_worker::agent::WRITE_NOW),
+        "{last_user_blocks:?}"
+    );
+    let final_tools = r_reqs[superaligned_worker::agent::MAX_ROUNDS - 1].1["tools"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected tools"));
+    assert_eq!(final_tools.len(), 1);
+    assert_eq!(final_tools[0]["name"], "batch");
+    let _ = std::fs::remove_dir_all(&rounds_dir);
+}

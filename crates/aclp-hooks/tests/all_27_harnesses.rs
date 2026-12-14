@@ -156,7 +156,7 @@ fn seed_with_jsonc(edit: &Edit) -> Option<String> {
 
 #[test]
 fn all_27_harnesses_install_with_jsonc_reinstall_status_uninstall_and_dir_pruning() {
-    assert_eq!(ALL_HARNESSES.len(), 27);
+    assert_eq!(ALL_HARNESSES.len(), 26);
     let runtime = HookRuntime::superaligned("/usr/local/bin/superaligned");
 
     for harness in ALL_HARNESSES {
@@ -254,7 +254,7 @@ fn all_27_harnesses_install_with_jsonc_reinstall_status_uninstall_and_dir_prunin
 
             if matches!(
                 harness,
-                HarnessId::Openclaw | HarnessId::Hermes | HarnessId::Moltis | HarnessId::Goose
+                HarnessId::Openclaw | HarnessId::Hermes | HarnessId::Goose
             ) {
                 for edit in &p.edits {
                     if let Edit::File(f) = edit {
@@ -282,7 +282,7 @@ fn all_24_lifecycle_and_observe_harnesses_and_3_mcp_hosts_map_and_render() {
     let cwd = "/Users/alice/repos/orbit";
     let env = HookEnv::with_paths("/Users/alice", cwd);
     let scenarios = scenarios_for_all_24(cwd);
-    assert_eq!(scenarios.len(), 24);
+    assert_eq!(scenarios.len(), 23);
 
     let outcome = Outcome {
         context: vec!["Recalled: use Postgres 18.".to_owned()],
@@ -449,22 +449,6 @@ fn all_24_lifecycle_and_observe_harnesses_and_3_mcp_hosts_map_and_render() {
                             "{harness} AntigravitySystem render mismatch"
                         );
                     }
-                    RenderExpectation::MoltisModify => {
-                        let parsed: Value = match serde_json::from_str(&stdout) {
-                            Ok(v) => v,
-                            Err(err) => panic!("{harness} invalid stdout JSON: {err}"),
-                        };
-                        assert_eq!(
-                            parsed["action"],
-                            json!("modify"),
-                            "{harness} MoltisModify action mismatch"
-                        );
-                        assert_eq!(
-                            parsed["data"]["messages"][0],
-                            json!({ "role": "system", "content": expected_framed }),
-                            "{harness} MoltisModify system message mismatch"
-                        );
-                    }
                 }
             } else {
                 assert!(
@@ -520,10 +504,7 @@ fn all_24_lifecycle_and_observe_harnesses_and_3_mcp_hosts_map_and_render() {
             );
         } else {
             assert!(
-                matches!(
-                    harness,
-                    HarnessId::Antigravity | HarnessId::Moltis | HarnessId::Windsurf
-                ),
+                matches!(harness, HarnessId::Antigravity | HarnessId::Windsurf),
                 "{harness} unexpectedly omitted session_end"
             );
         }
@@ -539,7 +520,7 @@ fn all_24_lifecycle_and_observe_harnesses_and_3_mcp_hosts_map_and_render() {
         }
     }
 
-    assert_eq!(covered_non_mcp, 24);
+    assert_eq!(covered_non_mcp, 23);
     assert_eq!(covered_mcp, 3);
 }
 

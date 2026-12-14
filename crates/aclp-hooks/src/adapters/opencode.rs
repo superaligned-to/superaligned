@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use aclp::events::{
     ContentBlock, ContextCompactionRequestedParams, Failure, InputSubmittedParams,
     ObservedToolCall, ProposedToolCall, RunCompletion, RunFinishedParams, SessionEndedParams,
@@ -32,6 +34,10 @@ pub struct OpencodeAdapter;
 
 pub static OPENCODE: OpencodeAdapter = OpencodeAdapter;
 
+fn opencode_config_dir(env: &HookEnv) -> PathBuf {
+    env.env_path("OPENCODE_CONFIG_DIR", env.xdg_config_dir().join("opencode"))
+}
+
 impl Adapter for OpencodeAdapter {
     fn id(&self) -> HarnessId {
         HarnessId::Opencode
@@ -50,17 +56,13 @@ impl Adapter for OpencodeAdapter {
     }
 
     fn detect(&self, env: &HookEnv) -> bool {
-        env.xdg_config_dir().join("opencode").exists() || env.home.join(".opencode").exists()
+        opencode_config_dir(env).exists() || env.home.join(".opencode").exists()
     }
 
     fn plan(&self, env: &HookEnv, opts: &PlanOptions) -> Plan {
         let path = match opts.scope {
             Scope::Project => env.cwd.join(".opencode").join("plugins").join("aclp.js"),
-            Scope::User => env
-                .xdg_config_dir()
-                .join("opencode")
-                .join("plugins")
-                .join("aclp.js"),
+            Scope::User => opencode_config_dir(env).join("plugins").join("aclp.js"),
         };
         Plan {
             harness: HarnessId::Opencode,
@@ -245,5 +247,32 @@ impl Adapter for OpencodeAdapter {
 
     fn render(&self, event: &str, outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
         plugin_render(event, "prompt", "tool.before", outcome)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::HookRuntime;
+
+    #[test]
+    fn opencode_honors_opencode_config_dir_for_detect_and_plan() {
+        let root = std::env::temp_dir().join(format!("aclp-oc-dir-{}", std::process::id()));
+        let custom = root.join("custom-oc");
+        let xdg = root.join("xdg");
+        std::fs::create_dir_all(&custom).unwrap_or_else(|e| panic!("{e}"));
+        let env = HookEnv::with_paths(&root, &root)
+            .with_var("XDG_CONFIG_HOME", xdg.to_string_lossy())
+            .with_var("OPENCODE_CONFIG_DIR", custom.to_string_lossy());
+        assert!(OPENCODE.detect(&env));
+        let p = OPENCODE.plan(
+            &env,
+            &PlanOptions {
+                scope: Scope::User,
+                runtime: HookRuntime::stable("aclp-hook", "aclp-mcp"),
+            },
+        );
+        assert_eq!(p.edits[0].path(), custom.join("plugins").join("aclp.js"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

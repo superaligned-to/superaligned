@@ -430,6 +430,7 @@ fn serve_meta(cfg: &WorkerConfig) -> hook::ServeMeta {
     let (provider, model) = match &cfg.provider {
         InferenceProvider::Passthrough => ("passthrough".to_owned(), None),
         InferenceProvider::OpenAi { model, .. } => ("openai".to_owned(), Some(model.clone())),
+        InferenceProvider::Anthropic { model, .. } => ("anthropic".to_owned(), Some(model.clone())),
         InferenceProvider::Harness { kind, model, .. } => (kind.as_str().to_owned(), model.clone()),
     };
     hook::ServeMeta {

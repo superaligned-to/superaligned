@@ -82,7 +82,6 @@ def test_portable_agentskills_skill_md() -> None:
         "PicoClaw",
         "IronClaw",
         "Nanobot",
-        "Moltis",
         "OpenHands",
         "Hermes",
         "OpenClaw",

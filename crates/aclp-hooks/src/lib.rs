@@ -25,7 +25,7 @@ pub use error::HookError;
 pub use health::{load_health, record_health};
 pub use hook_binary::{ensure_hook_binary, install_hook_binary};
 pub use hook_log::{HookLogEntry, HookRunOutcome, log_hook};
-pub use install::{describe, install, status, uninstall};
+pub use install::{describe, install, status, uninstall, validate};
 pub use paths::{HookEnv, Platform};
 pub use registry::{
     HarnessScope, OnError, REGISTRY_VERSION, Registry, ServerAuth, ServerEntry, add_server,

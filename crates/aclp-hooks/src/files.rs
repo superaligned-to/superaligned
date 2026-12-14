@@ -225,7 +225,12 @@ pub fn read_json_object(path: &Path) -> Result<Option<Map<String, Value>>, HookE
     if cleaned.trim().is_empty() {
         return Ok(None);
     }
-    let parsed: Value = serde_json::from_str(&cleaned)?;
+    let parsed: Value = serde_json::from_str(&cleaned).map_err(|err| {
+        HookError::invalid_config(format!(
+            "{} is not valid JSON ({err}); fix it before installing",
+            path.display()
+        ))
+    })?;
     match parsed {
         Value::Object(map) => Ok(Some(map)),
         _ => Err(HookError::invalid_config(format!(
@@ -279,4 +284,23 @@ pub fn is_executable(path: &Path) -> bool {
 #[must_use]
 pub fn is_executable(path: &Path) -> bool {
     path.is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_json_object_includes_file_path_on_corrupt_json() {
+        let dir = std::env::temp_dir().join(format!("aclp-json-err-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let p = dir.join("settings.json");
+        std::fs::write(&p, "{ broken json").unwrap_or_else(|e| panic!("{e}"));
+        let err = match read_json_object(&p) {
+            Ok(v) => panic!("expected error, got {v:?}"),
+            Err(e) => e.to_string(),
+        };
+        assert!(err.contains(&p.display().to_string()), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

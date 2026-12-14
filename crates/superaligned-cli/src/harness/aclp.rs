@@ -4,8 +4,8 @@ use aclp_hooks::{
     ALL_HARNESSES, Change, ChangeAction, Credential, HarnessId, HarnessScope, HookEnv, HookRuntime,
     OpenclawPluginConfig, Plan, PlanOptions, Scope, ServerAuth, ServerEntry, Support, adapter_for,
     add_server, delete_file_credential, describe, ensure_hook_binary, find_server, install,
-    load_registry, plan, remove_server, save_file_credential, status, uninstall, validate_endpoint,
-    validate_name,
+    load_registry, plan, remove_server, save_file_credential, status, uninstall, validate,
+    validate_endpoint, validate_name,
 };
 use serde_json::Value;
 use superaligned_engine::core::compat::{Env, state_dir};
@@ -244,6 +244,18 @@ pub fn preview_connect_with_openclaw(
         env.registry_path().display()
     ));
     (lines, p.notes)
+}
+
+pub fn preflight_connect_with_openclaw(
+    harness: HarnessId,
+    openclaw_config: Option<OpenclawPluginConfig>,
+    sys: &Sys,
+) -> Result<(), String> {
+    if harness == HarnessId::Openclaw && openclaw_cli::find(sys).is_some() {
+        return Ok(());
+    }
+    let (_, p) = plan_for_sys_with_openclaw(harness, openclaw_config, sys);
+    validate(&p).map_err(|e| e.to_string())
 }
 
 pub fn apply_connect_with_openclaw(

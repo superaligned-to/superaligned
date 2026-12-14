@@ -231,7 +231,12 @@ pub(crate) async fn switch_to_cloud(
         if login.exit_code != 0 {
             return Err(login);
         }
-        out.extend(login.out);
+        out.extend(
+            login
+                .out
+                .into_iter()
+                .filter(|l| !l.starts_with("Next: run `superaligned init --cloud`")),
+        );
     }
 
     let profile = match cloud::set_active(&sys.home, true) {
@@ -620,6 +625,14 @@ mod tests {
         .await;
         assert_eq!(first_cloud.exit_code, 0, "{:?}", first_cloud.err);
         assert_eq!(me_hits.load(Ordering::SeqCst), 1);
+        assert!(
+            !first_cloud
+                .out
+                .join("\n")
+                .contains("superaligned init --cloud"),
+            "{:?}",
+            first_cloud.out
+        );
 
         let worker_path = worker_config_path(&sys.home);
         let worker_cloud = std::fs::read_to_string(&worker_path).unwrap_or_default();

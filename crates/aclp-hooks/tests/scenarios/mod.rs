@@ -7,7 +7,6 @@ pub enum RenderExpectation {
     CopilotPrompt(&'static str),
     KiroPlain,
     AntigravitySystem,
-    MoltisModify,
 }
 
 pub struct HarnessScenario {
@@ -533,46 +532,6 @@ pub fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             session_end: Some(std_end("oh-1")),
             compaction: Some(std_compact("oh-1")),
             expected_render: Some(RenderExpectation::HookSpecific("UserPromptSubmit")),
-        },
-        HarnessScenario {
-            harness: HarnessId::Moltis,
-            prompt: Some((
-                "BeforeLLMCall",
-                json!({
-                    "event": "BeforeLLMCall",
-                    "session_key": "ml-1",
-                    "working_directory": cwd,
-                    "messages": [{ "role": "user", "content": "How is Orbit deployed?" }]
-                }),
-                "How is Orbit deployed?",
-            )),
-            tool_done: (
-                "AfterToolCall",
-                json!({
-                    "event": "AfterToolCall",
-                    "session_key": "ml-1",
-                    "tool_name": "exec",
-                    "tool_call_id": "tc-1",
-                    "success": true,
-                    "result": "ok"
-                }),
-                "exec",
-            ),
-            assistant_reply: (
-                "AfterAgentEnd",
-                json!({
-                    "event": "AfterAgentEnd",
-                    "session_key": "ml-1",
-                    "assistant_response": "Orbit deploys via Coolify."
-                }),
-                "Orbit deploys via Coolify.",
-            ),
-            session_end: None,
-            compaction: Some((
-                "BeforeCompaction",
-                json!({ "event": "BeforeCompaction", "session_key": "ml-1", "trigger": "auto" }),
-            )),
-            expected_render: Some(RenderExpectation::MoltisModify),
         },
         HarnessScenario {
             harness: HarnessId::Continue,

@@ -131,13 +131,6 @@ fn check_antigravity_context(body: &Value, expected: &str) -> bool {
         .is_some_and(|s| s.contains(expected))
 }
 
-fn check_moltis_context(body: &Value, expected: &str) -> bool {
-    body["action"] == "modify"
-        && body["data"]["messages"][0]["content"]
-            .as_str()
-            .is_some_and(|s| s.contains(expected))
-}
-
 fn check_cursor_continue(body: &Value, _expected: &str) -> bool {
     body == &json!({"continue": true})
 }
@@ -916,54 +909,6 @@ fn harness_cases() -> Vec<HarnessCase> {
             end_event: Some(("SessionEnd", json!({"session_id": "s-openhands"}))),
         },
         HarnessCase {
-            id: HarnessId::Moltis,
-            graph: "g_moltis",
-            workspace_path: "/work/moltis",
-            workspace_name: "moltis",
-            session_id: "s-moltis",
-            session_start: Some((
-                "SessionStart",
-                json!({"session_key": "s-moltis", "working_directory": "/work/moltis"}),
-            )),
-            prompt: Some((
-                "BeforeLLMCall",
-                json!({
-                    "session_key": "s-moltis",
-                    "messages": [{"role": "user", "content": "Where does moltis deploy?"}],
-                    "working_directory": "/work/moltis"
-                }),
-                "Where does moltis deploy?",
-            )),
-            prompt_check: Some(check_moltis_context),
-            tools: vec![(
-                "AfterToolCall",
-                json!({
-                    "session_key": "s-moltis",
-                    "tool_name": "exec_command",
-                    "arguments": {"cmd": "uname -a"}
-                }),
-            )],
-            expected_tools: vec!["tool: exec_command\ncmd: uname -a\nstatus: success"],
-            replies: vec![
-                (
-                    "AfterAgentEnd",
-                    json!({
-                        "session_key": "s-moltis",
-                        "messages": [{"role": "assistant", "content": [{"type": "output_text", "text": "Moltis reply."}]}]
-                    }),
-                ),
-                (
-                    "AfterAgentEnd",
-                    json!({
-                        "session_key": "s-moltis",
-                        "messages": [{"role": "assistant", "content": [{"type": "output_text", "text": "Moltis reply."}]}]
-                    }),
-                ),
-            ],
-            expected_reply: "Moltis reply.",
-            end_event: Some(("BeforeCompaction", json!({"session_key": "s-moltis"}))),
-        },
-        HarnessCase {
             id: HarnessId::Continue,
             graph: "g_continue",
             workspace_path: "/work/continue",
@@ -1199,7 +1144,7 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
         .filter(|id| adapter_for(*id).support() != Support::Mcp)
         .collect();
     let tested: BTreeSet<HarnessId> = cases.iter().map(|c| c.id).collect();
-    assert_eq!(tested.len(), 24);
+    assert_eq!(tested.len(), 23);
     assert_eq!(tested, expected_non_mcp);
 
     let (engine_url, calls) = mock_engine().await;

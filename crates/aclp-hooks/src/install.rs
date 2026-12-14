@@ -8,7 +8,7 @@ use crate::edits::{
     remove_toml, remove_yaml_list, toml_ready, yaml_list_ready,
 };
 use crate::error::HookError;
-use crate::files::{read_json_object, write_json_config};
+use crate::files::{read_json_object, read_text, write_json_config};
 use crate::types::{Edit, HooksEdit, Plan};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,7 +220,48 @@ fn revert_edit(edit: &Edit, harness: &str) -> Result<Change, HookError> {
     }
 }
 
+fn validate_edit(edit: &Edit, harness: &str) -> Result<(), HookError> {
+    match edit {
+        Edit::Hooks(e) => {
+            if let Some(doc) = read_json_object(&e.path)? {
+                let current = hooks_of(e, &doc)?;
+                let _ = strip_all(e, harness, &current)?;
+            }
+            Ok(())
+        }
+        Edit::Json(e) => {
+            let _ = json_ready(e)?;
+            Ok(())
+        }
+        Edit::Toml(e) => {
+            let _ = toml_ready(e)?;
+            Ok(())
+        }
+        Edit::YamlList(e) => {
+            let _ = yaml_list_ready(e)?;
+            Ok(())
+        }
+        Edit::File(e) => {
+            let _ = read_text(&e.path)?;
+            Ok(())
+        }
+        Edit::Block(e) => {
+            let _ = read_text(&e.path)?;
+            Ok(())
+        }
+    }
+}
+
+pub fn validate(plan: &Plan) -> Result<(), HookError> {
+    let harness = plan.harness.as_str();
+    for edit in &plan.edits {
+        validate_edit(edit, harness)?;
+    }
+    Ok(())
+}
+
 pub fn install(plan: &Plan) -> Result<Vec<Change>, HookError> {
+    validate(plan)?;
     let harness = plan.harness.as_str();
     let mut changes = Vec::with_capacity(plan.edits.len());
     for edit in &plan.edits {

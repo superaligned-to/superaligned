@@ -236,22 +236,20 @@ fn find_section(
 }
 
 fn validate_yaml_root(raw: &str, path: &str) -> Result<(), InstallError> {
-    let first = raw.lines().find(|l| !is_blank_or_comment(l));
-    let Some(line) = first else {
-        return Ok(());
-    };
-    let trimmed = line.trim();
-    if trimmed == "{}" {
+    if raw.trim().is_empty() {
         return Ok(());
     }
-    if trimmed.starts_with('-') || trimmed.starts_with('[') || trimmed.starts_with('{') {
+    let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(raw).map_err(|e| {
+        InstallError(format!(
+            "{path} exists but is not valid YAML ({e}). Fix or move it before installing."
+        ))
+    })?;
+    if !matches!(
+        parsed,
+        serde_yaml_ng::Value::Mapping(_) | serde_yaml_ng::Value::Null
+    ) {
         return fail(format!(
             "{path} exists but is not a YAML mapping. Fix or move it before installing."
-        ));
-    }
-    if indent_of(line) == 0 && parse_mapping_key(line).is_none() {
-        return fail(format!(
-            "{path} exists but is not valid YAML ({trimmed}). Fix or move it before installing."
         ));
     }
     Ok(())
@@ -507,6 +505,49 @@ mod tests {
             merged_doc.contains("name: superaligned-local"),
             "{merged_doc}"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_yaml_is_rejected_without_mutating_file() {
+        let dir = std::env::temp_dir().join(format!("sa-yaml-corrupt-{}", uuid::Uuid::new_v4()));
+        let _ = fs::create_dir_all(&dir);
+        let entry = json!({"url": "http://127.0.0.1:8787/mcp"});
+
+        for (label, section, bad) in [
+            (
+                "tab-indent",
+                "extensions",
+                "ok: true\nextensions:\n\tbad: 1\n",
+            ),
+            (
+                "unclosed-flow",
+                "mcp_servers",
+                "model: gpt-5\nmcp_servers: [unclosed\n",
+            ),
+            (
+                "broken-syntax",
+                "extensions",
+                "ok: true\n  bad: [a, b\nfoo: : :\n",
+            ),
+            ("sequence-root", "mcp_servers", "- item1\n- item2\n"),
+        ] {
+            let path = dir.join(format!("{label}.yaml"));
+            let p = path.to_string_lossy().into_owned();
+            fs::write(&path, bad).unwrap_or_else(|e| panic!("{e}"));
+            let incoming = render_yaml_doc(section, "superaligned", &entry);
+            let err = match merge_yaml_doc(&p, &incoming, &[section]) {
+                Ok(v) => panic!("{label} should have failed, got:\n{v}"),
+                Err(e) => e.0,
+            };
+            assert!(err.contains(&p), "{label}: missing path in {err}");
+            assert_eq!(
+                fs::read_to_string(&path).unwrap_or_default(),
+                bad,
+                "{label}: file was mutated"
+            );
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

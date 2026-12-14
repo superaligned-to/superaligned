@@ -712,60 +712,6 @@
       "methods": ["session.ended"]
     }
   ],
-  "moltis": [
-    {
-      "event": "SessionStart",
-      "payload": { "event": "SessionStart", "session_key": "ml-1" },
-      "methods": ["session.started"]
-    },
-    {
-      "event": "BeforeLLMCall",
-      "payload": {
-        "event": "BeforeLLMCall",
-        "session_key": "ml-1",
-        "messages": [{ "role": "system", "content": "Be brief." }, { "role": "user", "content": "Draft the changelog" }]
-      },
-      "methods": ["input.submitted"]
-    },
-    {
-      "event": "BeforeToolCall",
-      "payload": {
-        "event": "BeforeToolCall",
-        "session_key": "ml-1",
-        "tool_name": "exec",
-        "tool_call_id": "tc-1",
-        "arguments": { "cmd": "git status" }
-      },
-      "methods": ["tool.requested"]
-    },
-    {
-      "event": "AfterToolCall",
-      "payload": {
-        "event": "AfterToolCall",
-        "session_key": "ml-1",
-        "tool_name": "exec",
-        "tool_call_id": "tc-1",
-        "arguments": { "cmd": "git status" },
-        "success": true,
-        "result": "clean"
-      },
-      "methods": ["tool.finished"]
-    },
-    {
-      "event": "BeforeCompaction",
-      "payload": {
-        "event": "BeforeCompaction",
-        "session_key": "ml-1",
-        "trigger": "auto"
-      },
-      "methods": ["context.compaction.requested"]
-    },
-    {
-      "event": "AfterAgentEnd",
-      "payload": { "event": "AfterAgentEnd", "session_key": "ml-1" },
-      "methods": ["run.finished"]
-    }
-  ],
   "continue": [
     {
       "event": "SessionStart",
