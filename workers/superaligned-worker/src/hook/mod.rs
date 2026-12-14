@@ -2581,6 +2581,10 @@ fn aclp_client_harness(ctx: &CallContext) -> Option<aclp_hooks::HarnessId> {
     None
 }
 
+fn aclp_client_harness_str(ctx: &CallContext) -> Option<&'static str> {
+    aclp_client_harness(ctx).map(aclp_hooks::HarnessId::as_str)
+}
+
 fn is_openclaw_client(ctx: &CallContext) -> bool {
     aclp_client_harness(ctx) == Some(aclp_hooks::HarnessId::Openclaw)
 }
@@ -2690,6 +2694,10 @@ struct RecallScope {
 }
 
 impl Hooks {
+    pub(super) fn set_session_harness(&self, session: &str, harness: Option<&str>) {
+        self.sessions.set_harness(session, harness);
+    }
+
     fn capture(&self, session: &str, role: &str, content: String) {
         if role == "user" && is_synthetic_harness_payload(&content) {
             return;
@@ -2709,6 +2717,7 @@ impl Hooks {
             workspace: self.sessions.effective_workspace(session),
             workspace_path: self.sessions.workspace_path(session),
             agent_id: self.sessions.agent_id(session),
+            harness: self.sessions.harness(session),
             is_group: self.sessions.is_group(session),
         };
         if let Err(e) = self.buf.push(session, turn) {
@@ -3257,6 +3266,7 @@ fn callbacks(
         .request_with(
             schema,
             move |params: SessionStartedParams, ctx: CallContext| {
+                start.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
                 let allow_drain = aclp_client_supports_session_context(&ctx);
                 let allow_curate = aclp_client_supports_prompt_context(&ctx);
                 let reply = start.on_session_started(
@@ -3273,6 +3283,7 @@ fn callbacks(
             schema,
             move |params: InputSubmittedParams, ctx: CallContext| {
                 let hooks = Arc::clone(&input);
+                hooks.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
                 let scope = client_scope(&ctx);
                 let allow_curate = aclp_client_supports_prompt_context(&ctx);
                 async move {
@@ -3285,6 +3296,7 @@ fn callbacks(
         .request_with(
             tool_schema,
             move |params: ToolRequestedParams, ctx: CallContext| {
+                tool_req.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
                 let allow_drain = aclp_client_supports_tool_context(&ctx);
                 let reply =
                     tool_req.on_tool_requested(&params, None, client_scope(&ctx), allow_drain);
@@ -3294,6 +3306,7 @@ fn callbacks(
         .request_with(
             schema,
             move |params: ToolFinishedParams, ctx: CallContext| {
+                tool_done.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
                 let allow_drain = aclp_client_supports_tool_context(&ctx);
                 let allow_curate = aclp_client_supports_prompt_context(&ctx);
                 let reply = tool_done.on_tool_finished(
@@ -3307,6 +3320,7 @@ fn callbacks(
             },
         )
         .notification_with(move |params: ModelFinishedParams, ctx: CallContext| {
+            reply.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
             reply.on_model_finished(&params, None, client_scope(&ctx));
             async { Ok::<_, Infallible>(()) }
         })
@@ -3316,6 +3330,7 @@ fn callbacks(
         })
         .notification_with(
             move |params: ContextCompactionRequestedParams, ctx: CallContext| {
+                compact.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
                 compact.on_compaction_requested(&params, None, client_scope(&ctx));
                 async { Ok::<_, Infallible>(()) }
             },

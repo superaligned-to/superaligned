@@ -1,5 +1,4 @@
-use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use crate::core::access::{GraphName, Need, Permit};
 use crate::core::ontology::{CompiledOntology, GraphOntology};
@@ -14,14 +13,11 @@ use crate::service::embeddings::EmbeddingRuntime;
 use crate::service::fault::{Fault, ServiceCode};
 use crate::service::ontology::default_ontology;
 
-pub(crate) type SharedOntologyCache = Arc<RwLock<HashMap<(String, i64), Arc<CompiledOntology>>>>;
-
 pub struct ServiceDeps<S: StorageLike + 'static> {
     pub cfg: Config,
     pub storage: Arc<S>,
     pub clock: Clock,
     pub ontology: Option<(Arc<CompiledOntology>, GraphOntology)>,
-    pub(crate) ontology_cache: Option<SharedOntologyCache>,
     pub(crate) embeddings: Option<Arc<EmbeddingRuntime>>,
 }
 
@@ -33,7 +29,6 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
             storage,
             clock: Clock::system(),
             ontology: None,
-            ontology_cache: None,
             embeddings: None,
         }
     }
@@ -49,7 +44,6 @@ impl<S: StorageLike + 'static> Clone for ServiceDeps<S> {
                 .ontology
                 .as_ref()
                 .map(|(compiled, binding)| (Arc::clone(compiled), binding.clone())),
-            ontology_cache: self.ontology_cache.as_ref().map(Arc::clone),
             embeddings: self.embeddings.as_ref().map(Arc::clone),
         }
     }
@@ -62,7 +56,6 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) vocab: Arc<Vocabulary>,
     pub(crate) ontology: Arc<CompiledOntology>,
     pub(crate) ontology_binding: GraphOntology,
-    pub(crate) ontology_cache: Option<SharedOntologyCache>,
     pub(crate) projections: Arc<projection::Projections>,
     pub(crate) node_bm25: std::sync::Mutex<Option<Arc<super::search::CachedNodeBm25>>>,
     pub(crate) recorder: recorder::Recorder,
@@ -101,7 +94,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             vocab,
             ontology,
             ontology_binding,
-            ontology_cache: deps.ontology_cache,
             recorder,
             embeddings,
             learning,
@@ -129,16 +121,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ));
         }
         Ok(())
-    }
-
-    pub(crate) fn invalidate_ontology_cache(&self) {
-        if let Some(cache) = &self.ontology_cache {
-            let graph = self.graph.as_str();
-            cache
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .retain(|(g, _), _| g != graph);
-        }
     }
 
     #[must_use]

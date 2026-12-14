@@ -162,12 +162,22 @@ fn is_regular_non_symlink(path: &Path) -> bool {
 }
 
 async fn smoke_test_binary(bin: &Path) -> Result<(), String> {
-    let out = tokio::process::Command::new(bin)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .map_err(|e| format!("smoke test failed for {}: {e}", bin.display()))?;
+    let mut attempt = 0u8;
+    let out = loop {
+        match tokio::process::Command::new(bin)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .output()
+            .await
+        {
+            Ok(out) => break out,
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 5 => {
+                attempt += 1;
+                tokio::time::sleep(Duration::from_millis(20 * u64::from(attempt))).await;
+            }
+            Err(e) => return Err(format!("smoke test failed for {}: {e}", bin.display())),
+        }
+    };
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(format!(

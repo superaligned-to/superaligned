@@ -53,6 +53,7 @@ class RecalledMemory(WireModel):
     category: str | None = None
     entity_ref: str | None = None
     workspace: str | None = None
+    agent: str | None = None
     relations: list[RecalledRelation] = []
 
 

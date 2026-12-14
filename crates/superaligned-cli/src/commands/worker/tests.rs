@@ -1268,3 +1268,28 @@ async fn check_honors_worker_config_env_empty_path_and_404_models() {
     let _ = std::fs::remove_dir_all(&sys.home);
     let _ = std::fs::remove_dir_all(&env_only_sys.home);
 }
+
+#[test]
+fn worker_summary_ignores_inactive_cloud_profile() {
+    let sys = temp_sys("summary-inactive");
+    let mut profile = crate::cloud::CloudProfile {
+        url: "https://app.superaligned.to".to_owned(),
+        token: "tok".to_owned(),
+        user_email: None,
+        user_name: None,
+        graph: None,
+        active: true,
+    };
+    crate::cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
+    let cloud = load_worker_config_summary_for(&sys).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(cloud.server_url, "https://app.superaligned.to");
+    assert_eq!(cloud.token.as_deref(), Some("tok"));
+
+    profile.active = false;
+    crate::cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
+    let local = load_worker_config_summary_for(&sys).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(local.server_url, DEFAULT_SERVER_URL);
+    assert_eq!(local.token, None);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}

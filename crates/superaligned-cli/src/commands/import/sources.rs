@@ -1,21 +1,64 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde_json::Value;
 
-use super::{DiscoveryOutcome, ImportItem, ItemKind, canonical_string, expand_path, sha256_hex};
+use super::{
+    DiscoveryOutcome, ImportItem, ItemKind, canonical_string, collect_markdown_in_dir, expand_path,
+    sha256_hex,
+};
 
-fn strip_frontmatter(raw: &str) -> &str {
+fn split_frontmatter(raw: &str) -> (Option<&str>, &str) {
     let trimmed = raw.trim_start_matches('\u{feff}');
     if let Some(rest) = trimmed
         .strip_prefix("---\n")
         .or_else(|| trimmed.strip_prefix("---\r\n"))
         && let Some(end) = rest.find("\n---")
     {
+        let fm = &rest[..end];
         let after = &rest[end + 4..];
-        return after.trim_start_matches(['\r', '\n']);
+        return (Some(fm), after.trim_start_matches(['\r', '\n']));
     }
-    trimmed
+    (None, trimmed)
+}
+
+fn strip_frontmatter(raw: &str) -> &str {
+    split_frontmatter(raw).1
+}
+
+fn push_doc(
+    source_tag: &str,
+    path: &Path,
+    text: &str,
+    workspace: Option<String>,
+    category: &'static str,
+    seen: &mut BTreeSet<String>,
+    out: &mut DiscoveryOutcome,
+) {
+    let cleaned = text.trim();
+    if cleaned.is_empty() {
+        return;
+    }
+    let canon = canonical_string(path);
+    if !seen.insert(canon.clone()) {
+        return;
+    }
+    let hash = sha256_hex(cleaned);
+    let prefix = &hash[..hash.len().min(16)];
+    out.items.push(ImportItem {
+        kind: ItemKind::Doc,
+        source_key: format!("{source_tag}:{canon}"),
+        display_path: path.display().to_string(),
+        session_key: format!("import:{source_tag}:{prefix}"),
+        document_ref: Some(format!("{source_tag}:{canon}")),
+        workspace,
+        category,
+        text: cleaned.to_owned(),
+        sha256: hash,
+        turn_count: None,
+        db: None,
+    });
 }
 
 fn push_doc_file(
@@ -28,10 +71,6 @@ fn push_doc_file(
     if !path.is_file() {
         return;
     }
-    let canon = canonical_string(path);
-    if !seen.insert(canon.clone()) {
-        return;
-    }
     let raw = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) => {
@@ -40,24 +79,254 @@ fn push_doc_file(
             return;
         }
     };
-    let cleaned = strip_frontmatter(&raw).trim();
-    if cleaned.is_empty() {
-        return;
+    let cleaned = strip_frontmatter(&raw);
+    push_doc(source_tag, path, cleaned, workspace, "fact", seen, out);
+}
+
+fn unquote_yaml_scalar(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        return trimmed[1..trimmed.len() - 1].trim();
     }
-    let hash = sha256_hex(cleaned);
-    let prefix = &hash[..hash.len().min(16)];
-    out.items.push(ImportItem {
-        kind: ItemKind::Doc,
-        source_key: format!("{source_tag}:{canon}"),
-        display_path: path.display().to_string(),
-        session_key: format!("import:{source_tag}:{prefix}"),
-        document_ref: Some(format!("{source_tag}:{canon}")),
-        workspace,
-        text: cleaned.to_owned(),
-        sha256: hash,
-        turn_count: None,
-        db: None,
+    trimmed
+}
+
+fn extract_frontmatter_type(frontmatter: Option<&str>) -> Option<String> {
+    let fm = frontmatter?;
+    let mut in_metadata = false;
+    let mut nested_type: Option<String> = None;
+
+    for raw_line in fm.lines() {
+        let line = raw_line.trim_end();
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len().saturating_sub(line.trim_start().len());
+        if indent == 0 {
+            in_metadata = trimmed == "metadata:";
+            if let Some(rest) = trimmed.strip_prefix("type:") {
+                let val = unquote_yaml_scalar(rest);
+                if !val.is_empty() {
+                    return Some(val.to_ascii_lowercase());
+                }
+            }
+        } else if in_metadata
+            && nested_type.is_none()
+            && let Some(rest) = trimmed.strip_prefix("type:")
+        {
+            let val = unquote_yaml_scalar(rest);
+            if !val.is_empty() {
+                nested_type = Some(val.to_ascii_lowercase());
+            }
+        }
+    }
+
+    nested_type
+}
+
+fn claude_memory_category(frontmatter_type: Option<&str>) -> &'static str {
+    match frontmatter_type {
+        Some("user") => "preference",
+        Some("feedback") => "correction",
+        Some("project") => "decision",
+        _ => "fact",
+    }
+}
+
+fn strip_list_marker(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    if let Some(rest) = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .or_else(|| trimmed.strip_prefix("+ "))
+    {
+        return Some(rest.trim_start());
+    }
+    let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0 {
+        let after = &trimmed[digits..];
+        if let Some(rest) = after
+            .strip_prefix(". ")
+            .or_else(|| after.strip_prefix(") "))
+        {
+            return Some(rest.trim_start());
+        }
+    }
+    None
+}
+
+fn is_markdown_topic_index_line(line: &str) -> bool {
+    let Some(rest) = strip_list_marker(line) else {
+        return false;
+    };
+    let Some(after_open) = rest.strip_prefix('[') else {
+        return false;
+    };
+    let Some(mid) = after_open.find("](") else {
+        return false;
+    };
+    let after_mid = &after_open[mid + 2..];
+    let Some(close) = after_mid.find(')') else {
+        return false;
+    };
+    let raw_target = after_mid[..close].trim();
+    let target = raw_target
+        .strip_prefix('<')
+        .and_then(|s| s.strip_suffix('>'))
+        .unwrap_or(raw_target)
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .trim();
+    if target.is_empty() || target.starts_with("http://") || target.starts_with("https://") {
+        return false;
+    }
+    target
+        .rsplit('.')
+        .next()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+}
+
+fn strip_memory_index_lines(body: &str) -> String {
+    let kept: Vec<&str> = body
+        .lines()
+        .filter(|line| !is_markdown_topic_index_line(line))
+        .collect();
+    let has_content = kept.iter().any(|line| {
+        let t = line.trim();
+        !t.is_empty() && !t.starts_with('#')
     });
+    if !has_content {
+        return String::new();
+    }
+    kept.join("\n").trim().to_owned()
+}
+
+fn cwd_from_session_jsonl(path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        if let Some(cwd) = val
+            .get("cwd")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(cwd.to_owned());
+        }
+    }
+    None
+}
+
+fn workspace_for_claude_project(project_dir: &Path) -> String {
+    if let Ok(entries) = std::fs::read_dir(project_dir) {
+        let mut transcripts: Vec<(SystemTime, PathBuf)> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| e.eq_ignore_ascii_case("jsonl"))
+            })
+            .map(|p| {
+                let mtime = p
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+                (mtime, p)
+            })
+            .collect();
+        transcripts.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        for (_, path) in transcripts {
+            if let Some(cwd) = cwd_from_session_jsonl(&path) {
+                return cwd;
+            }
+        }
+    }
+    let encoded = project_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    encoded.replace('-', "/")
+}
+
+pub fn discover_claude_memory(home: &str) -> Result<DiscoveryOutcome, String> {
+    let projects_dir = Path::new(home).join(".claude").join("projects");
+    if !projects_dir.is_dir() {
+        return Err(format!(
+            "Claude Code projects directory not found: {}",
+            projects_dir.display()
+        ));
+    }
+
+    let mut project_dirs: Vec<PathBuf> = std::fs::read_dir(&projects_dir)
+        .map_err(|e| format!("could not read {}: {e}", projects_dir.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    project_dirs.sort();
+
+    let mut out = DiscoveryOutcome::default();
+    let mut seen = BTreeSet::new();
+
+    for project_dir in project_dirs {
+        let mut files = Vec::new();
+        collect_markdown_in_dir(&project_dir, &mut files);
+        if files.is_empty() {
+            continue;
+        }
+        let workspace = Some(workspace_for_claude_project(&project_dir));
+
+        for file in files {
+            let raw = match std::fs::read_to_string(&file) {
+                Ok(text) => text,
+                Err(e) => {
+                    out.warnings
+                        .push(format!("could not read {}: {e}", file.display()));
+                    continue;
+                }
+            };
+            let (frontmatter, body) = split_frontmatter(&raw);
+            let fm_type = extract_frontmatter_type(frontmatter);
+            let category = claude_memory_category(fm_type.as_deref());
+            let is_index = file
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("MEMORY.md"));
+            let processed = if is_index {
+                strip_memory_index_lines(body)
+            } else {
+                body.trim().to_owned()
+            };
+            push_doc(
+                "claude-memory",
+                &file,
+                &processed,
+                workspace.clone(),
+                category,
+                &mut seen,
+                &mut out,
+            );
+        }
+    }
+
+    if out.items.is_empty() {
+        return Err("no claude-memory files found".to_owned());
+    }
+
+    Ok(out)
 }
 
 fn collect_ext_recursive(root: &Path, exts: &[&str], skip_dirs: &[&str], out: &mut Vec<PathBuf>) {
@@ -358,6 +627,7 @@ pub fn discover_chatgpt_export(
                 session_key: format!("import:chatgpt:{conv_id}"),
                 document_ref: Some(format!("chatgpt:{conv_id}")),
                 workspace: None,
+                category: "fact",
                 text,
                 sha256: hash,
                 turn_count: Some(turns.len()),
@@ -465,6 +735,7 @@ pub fn discover_claude_export(
                 session_key: format!("import:claude:{conv_id}"),
                 document_ref: Some(format!("claude:{conv_id}")),
                 workspace: None,
+                category: "fact",
                 text,
                 sha256: hash,
                 turn_count: Some(turns.len()),

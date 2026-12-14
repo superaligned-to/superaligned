@@ -722,6 +722,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 &ApplyRequest {
                     idempotency_key: None,
                     session_key: Some("consolidate".to_owned()),
+                    agent: None,
                     operations: ops,
                 },
             )

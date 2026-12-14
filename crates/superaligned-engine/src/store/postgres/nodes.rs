@@ -20,6 +20,8 @@ const NODE_TYPE_COUNTS: &str =
 const EDGE_TYPE_COUNTS: &str =
     "select type, count(*)::bigint from edges where revision_to is null group by type";
 
+const AGENT_COUNTS: &str = "select properties->>'agent', count(*)::bigint from nodes where revision_to is null and properties ? 'agent' and btrim(coalesce(properties->>'agent', '')) <> '' group by 1";
+
 const SELECT_REVISION: &str = "select revision from schema_version where singleton";
 
 const INSERT_NODE: &str = "with identity as (insert into node_ids(id) values ($1) on conflict do nothing) \
@@ -264,6 +266,11 @@ impl PostgresStorage {
             .query(EDGE_TYPE_COUNTS, &[])
             .await
             .map_err(store_error)?;
+        let agent_rows = client
+            .client()
+            .query(AGENT_COUNTS, &[])
+            .await
+            .map_err(store_error)?;
         let mut stats = GraphStats::default();
         for row in node_rows {
             let kind: String = row.get(0);
@@ -279,6 +286,11 @@ impl PostgresStorage {
             let count = u64::try_from(row.get::<_, i64>(1)).unwrap_or(0);
             stats.edges = stats.edges.saturating_add(count);
             stats.edge_types.insert(kind, count);
+        }
+        for row in agent_rows {
+            let agent: String = row.get(0);
+            let count = u64::try_from(row.get::<_, i64>(1)).unwrap_or(0);
+            stats.agents.insert(agent, count);
         }
         Ok(stats)
     }
@@ -391,7 +403,7 @@ impl PostgresStorage {
                 backend.derive_lock().await?;
                 let erased = backend.erase_node(id).await?;
                 if erased {
-                    backend.mark_dirty(false);
+                    backend.mark_dirty(true);
                 }
                 Ok(erased)
             })

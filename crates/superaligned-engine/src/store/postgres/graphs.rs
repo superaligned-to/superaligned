@@ -2,6 +2,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use tokio_postgres::error::SqlState;
+
 use crate::core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologyRef};
 
 use super::{BEGIN, Backend, COMMIT, Pool, PostgresStorage, PostgresStore, ROLLBACK, store_error};
@@ -128,6 +130,12 @@ pub struct Graph {
     pub ontology_ref: GraphOntology,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    pub graph: Graph,
+    pub identity: String,
+}
+
 pub struct Graphs {
     default: PostgresStore,
     open: tokio::sync::Mutex<HashMap<String, PostgresStore>>,
@@ -166,6 +174,36 @@ impl Graphs {
             .await
             .map_err(store_error)?;
         Ok(row.as_ref().map(graph_of))
+    }
+
+    pub async fn standing(&self, name: &str) -> Result<Option<Standing>, StoreError> {
+        let schema = graph_schema(self.default.schema(), name)?;
+        let work = self.default.backend().work_client().await?;
+        let client = work.client();
+        let Some(row) = client
+            .query_opt(SELECT_GRAPH_ROW, &[&name])
+            .await
+            .map_err(store_error)?
+        else {
+            return Ok(None);
+        };
+        let sql = format!(
+            "select identity::text from {}.schema_version",
+            quote_schema(&schema)
+        );
+        match client.query_one(&sql, &[]).await {
+            Ok(found) => Ok(Some(Standing {
+                graph: graph_of(&row),
+                identity: found.get(0),
+            })),
+            Err(err)
+                if err.code() == Some(&SqlState::UNDEFINED_TABLE)
+                    || err.code() == Some(&SqlState::INVALID_SCHEMA_NAME) =>
+            {
+                Ok(None)
+            }
+            Err(err) => Err(store_error(err)),
+        }
     }
 
     pub async fn create_graph(&self, name: &str) -> Result<PostgresStore, StoreError> {

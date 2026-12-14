@@ -1408,3 +1408,350 @@ async fn worker_import_transcripts_are_private_and_removed_on_failure() {
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[test]
+fn parse_import_args_validates_claude_memory_source() {
+    let ok =
+        parse_import_args(&strs(&["claude-memory", "--dry-run"])).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(ok.source, ImportSource::ClaudeMemory);
+    assert!(ok.dry_run);
+
+    let extra = parse_import_args(&strs(&["claude-memory", "extra"]));
+    assert!(extra.is_err(), "extra arg must be rejected");
+
+    let with_dir = parse_import_args(&strs(&["claude-memory", "--dir", "/tmp"]));
+    assert!(with_dir.is_err(), "--dir must be rejected");
+
+    let with_agent = parse_import_args(&strs(&["claude-memory", "--agent", "main"]));
+    assert!(with_agent.is_err(), "--agent must be rejected");
+
+    let with_groups = parse_import_args(&strs(&["claude-memory", "--include-groups"]));
+    assert!(with_groups.is_err(), "--include-groups must be rejected");
+}
+
+#[tokio::test]
+async fn claude_memory_import_maps_workspace_category_skips_index_and_checkpoints() {
+    let sys = temp_sys("claude-memory");
+    let projects = Path::new(&sys.home).join(".claude").join("projects");
+
+    let proj_a = projects.join("-Users-alice-repos-sa-pgvector");
+    let proj_a_mem = proj_a.join("memory");
+    std::fs::create_dir_all(&proj_a_mem).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_a.join("session-1.jsonl"),
+        "{\"type\":\"user\",\"cwd\":\"/Users/alice/repos/sa-pgvector\"}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_a_mem.join("MEMORY.md"),
+        "# Memory Index\n\n- [User Role](user_role.md) — Staff engineer\n- [Testing](feedback_testing.md): No mocks\n* [Deploy](project_deploy.md) - Release notes\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_a_mem.join("user_role.md"),
+        "---\nname: User Role\ntype: user\n---\nPrefers concise Rust diffs without comments.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_a_mem.join("feedback_testing.md"),
+        "---\nmetadata:\n  type: feedback\n---\nNever mock Postgres in integration tests.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_a_mem.join("project_deploy.md"),
+        "---\ntype: project\n---\nEngine ships from feat/engine-v068.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let proj_b = projects.join("-Users-alice-notes");
+    let proj_b_mem = proj_b.join("memory");
+    std::fs::create_dir_all(&proj_b_mem).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_b_mem.join("MEMORY.md"),
+        "# Notes\n- [Linear](ref_linear.md) — Issue tracker pointer\n- Always run cargo fmt before committing.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_b_mem.join("ref_linear.md"),
+        "---\ntype: reference\n---\nBugs are tracked in Endurance board superaligned.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let srv = test_http::serve(|req| {
+        if req.starts_with("POST /v1/graphs/default/apply ") {
+            (
+                200,
+                r#"{"revision":1,"idempotent_replay":false,"results":[]}"#.to_owned(),
+            )
+        } else {
+            (404, r#"{"error":{"message":"not found"}}"#.to_owned())
+        }
+    })
+    .await;
+
+    let dry = run_import(
+        &strs(&["claude-memory", "--dry-run", "--url", &srv.url]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(dry.exit_code, 0, "{:?}", dry.err);
+    assert!(dry.out.join("\n").contains("docs: 5"), "{:?}", dry.out);
+    assert!(srv.requests().is_empty());
+
+    let first = run_import(
+        &strs(&["claude-memory", "--passthrough", "--url", &srv.url]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(first.exit_code, 0, "{:?}", first.err);
+    assert!(
+        first.out.join("\n").contains("imported docs: 5"),
+        "{:?}",
+        first.out
+    );
+
+    let reqs = srv.requests();
+    assert_eq!(reqs.len(), 5, "{reqs:?}");
+
+    let mut writes: Vec<(String, String, String)> = Vec::new();
+    for raw_req in &reqs {
+        let body = raw_req.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+        let parsed: Value = serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"));
+        let ops = parsed["operations"]
+            .as_array()
+            .unwrap_or_else(|| panic!("missing operations: {parsed}"));
+        for op in ops {
+            let content = op["content"].as_str().unwrap_or_default().to_owned();
+            let category = op["category"].as_str().unwrap_or_default().to_owned();
+            let workspace = op["workspace"].as_str().unwrap_or_default().to_owned();
+            assert!(!content.contains("user_role.md"), "{content}");
+            assert!(!content.contains("feedback_testing.md"), "{content}");
+            assert!(!content.contains("project_deploy.md"), "{content}");
+            assert!(!content.contains("ref_linear.md"), "{content}");
+            writes.push((workspace, category, content));
+        }
+    }
+
+    assert!(writes.iter().any(|(ws, cat, body)| {
+        ws == "/Users/alice/repos/sa-pgvector"
+            && cat == "preference"
+            && body.contains("concise Rust diffs")
+    }));
+    assert!(writes.iter().any(|(ws, cat, body)| {
+        ws == "/Users/alice/repos/sa-pgvector"
+            && cat == "correction"
+            && body.contains("Never mock Postgres")
+    }));
+    assert!(writes.iter().any(|(ws, cat, body)| {
+        ws == "/Users/alice/repos/sa-pgvector"
+            && cat == "decision"
+            && body.contains("feat/engine-v068")
+    }));
+    assert!(writes.iter().any(|(ws, cat, body)| {
+        ws == "/Users/alice/notes" && cat == "fact" && body.contains("Always run cargo fmt")
+    }));
+    assert!(writes.iter().any(|(ws, cat, body)| {
+        ws == "/Users/alice/notes" && cat == "fact" && body.contains("Endurance board superaligned")
+    }));
+
+    let second = run_import(
+        &strs(&["claude-memory", "--passthrough", "--url", &srv.url]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(second.exit_code, 0, "{:?}", second.err);
+    let second_text = second.out.join("\n");
+    assert!(second_text.contains("imported docs: 0"), "{second_text}");
+    assert!(
+        second_text.contains("skipped (already imported): 5"),
+        "{second_text}"
+    );
+    assert_eq!(srv.requests().len(), 5);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn dry_run_json_counts_by_workspace_and_live_json_streams_monotonic_ndjson() {
+    let sys = temp_sys("json-progress");
+    let root = Path::new(&sys.home);
+
+    let projects = root.join(".claude").join("projects");
+    let proj_a = projects.join("-Users-bob-app");
+    let proj_b = projects.join("-Users-bob-lib");
+    std::fs::create_dir_all(proj_a.join("memory")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(proj_b.join("memory")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_a.join("s1.jsonl"),
+        "{\"type\":\"user\",\"cwd\":\"/Users/bob/app\"}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_a.join("memory/one.md"),
+        "---\ntype: project\n---\nApp decision one.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_a.join("memory/two.md"),
+        "---\ntype: user\n---\nApp preference two.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_b.join("memory/three.md"),
+        "---\ntype: reference\n---\nLib reference three.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    std::fs::write(root.join("CLAUDE.md"), "# Project\nUse pnpm.\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        root.join("AGENTS.md"),
+        "# Agents\nKeep commits single-line.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let srv = test_http::serve(|req| {
+        if req.starts_with("POST /v1/graphs/default/apply ") {
+            (
+                200,
+                r#"{"revision":1,"idempotent_replay":false,"results":[]}"#.to_owned(),
+            )
+        } else {
+            (404, r#"{"error":{"message":"not found"}}"#.to_owned())
+        }
+    })
+    .await;
+
+    let mut dry_buf = Vec::new();
+    let dry_cm = run_import_with_progress(
+        &strs(&["claude-memory", "--dry-run", "--json", "--url", &srv.url]),
+        None,
+        &sys,
+        &mut dry_buf,
+    )
+    .await;
+    assert_eq!(dry_cm.exit_code, 0, "{:?}", dry_cm.err);
+    assert!(dry_buf.is_empty());
+    assert!(srv.requests().is_empty());
+    assert!(!checkpoint_path(&sys.home).exists());
+    assert_eq!(dry_cm.out.len(), 1);
+    let cm_json: Value = serde_json::from_str(&dry_cm.out[0]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(cm_json["source"], "claude-memory");
+    assert_eq!(cm_json["graph"], "default");
+    assert_eq!(cm_json["total"], 3);
+    assert_eq!(cm_json["pending"], 3);
+    assert_eq!(cm_json["already_imported"], 0);
+    assert_eq!(cm_json["skipped_groups"], 0);
+    let cm_ws = cm_json["workspaces"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing workspaces: {cm_json}"));
+    assert_eq!(cm_ws.len(), 2, "{cm_ws:?}");
+    assert!(
+        cm_ws
+            .iter()
+            .any(|w| w["workspace"] == "/Users/bob/app" && w["count"] == 2),
+        "{cm_ws:?}"
+    );
+    assert!(
+        cm_ws
+            .iter()
+            .any(|w| w["workspace"] == "/Users/bob/lib" && w["count"] == 1),
+        "{cm_ws:?}"
+    );
+
+    let dry_claude_md = run_import(
+        &strs(&["claude-md", "--dry-run", "--json", "--url", &srv.url]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(dry_claude_md.exit_code, 0, "{:?}", dry_claude_md.err);
+    let cmd_json: Value =
+        serde_json::from_str(&dry_claude_md.out[0]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(cmd_json["source"], "claude-md");
+    assert_eq!(cmd_json["total"], 1);
+    assert_eq!(cmd_json["pending"], 1);
+    assert_eq!(
+        cmd_json["workspaces"][0]["workspace"],
+        canonical_string(root)
+    );
+    assert_eq!(cmd_json["workspaces"][0]["count"], 1);
+
+    let dry_agents_md = run_import(
+        &strs(&["agents-md", "--dry-run", "--json", "--url", &srv.url]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(dry_agents_md.exit_code, 0, "{:?}", dry_agents_md.err);
+    let amd_json: Value =
+        serde_json::from_str(&dry_agents_md.out[0]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(amd_json["source"], "agents-md");
+    assert_eq!(amd_json["total"], 1);
+    assert_eq!(amd_json["pending"], 1);
+    assert_eq!(amd_json["workspaces"][0]["count"], 1);
+
+    let mut progress_buf: Vec<u8> = Vec::new();
+    let live = run_import_with_progress(
+        &strs(&[
+            "claude-memory",
+            "--passthrough",
+            "--json",
+            "--url",
+            &srv.url,
+        ]),
+        None,
+        &sys,
+        &mut progress_buf,
+    )
+    .await;
+    assert_eq!(live.exit_code, 0, "{:?}", live.err);
+    assert_eq!(live.out.len(), 1);
+
+    let stream = String::from_utf8(progress_buf).unwrap_or_else(|e| panic!("{e}"));
+    let progress_lines: Vec<Value> = stream
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+        .collect();
+    assert_eq!(progress_lines.len(), 3, "{progress_lines:?}");
+    let mut prev_done = 0u64;
+    for entry in &progress_lines {
+        assert_eq!(entry["source"], "claude-memory");
+        assert_eq!(entry["total"], 3);
+        let done = entry["done"].as_u64().unwrap_or(0);
+        assert!(
+            done > prev_done,
+            "done must be strictly increasing: {progress_lines:?}"
+        );
+        prev_done = done;
+    }
+    assert_eq!(prev_done, 3);
+
+    let summary: Value = serde_json::from_str(&live.out[0]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(summary["source"], "claude-memory");
+    assert_eq!(summary["graph"], "default");
+    assert_eq!(summary["imported_docs"], 3);
+    assert_eq!(summary["imported_sessions"], 0);
+    assert_eq!(summary["already_imported"], 0);
+    assert_eq!(summary["skipped_groups"], 0);
+    assert_eq!(summary["failed"], 0);
+    assert_eq!(summary["errors"], json!([]));
+
+    let dry_after = run_import(
+        &strs(&["claude-memory", "--dry-run", "--json", "--url", &srv.url]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(dry_after.exit_code, 0, "{:?}", dry_after.err);
+    let after_json: Value =
+        serde_json::from_str(&dry_after.out[0]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(after_json["total"], 3);
+    assert_eq!(after_json["pending"], 0);
+    assert_eq!(after_json["already_imported"], 3);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}

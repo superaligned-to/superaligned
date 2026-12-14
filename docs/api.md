@@ -67,7 +67,7 @@ curl -fsS -X POST 'http://127.0.0.1:8787/v1/graphs/backend/ontology/import' \
 
 ## Atomic apply batches
 
-`POST /v1/graphs/{graph}/apply` (requires `write` scope) executes an ordered array of operations atomically in a single transaction, advancing the graph's `revision` by one. Passing `idempotency_key` makes retries safe: a repeated key returns `idempotent_replay: true` with the original results.
+`POST /v1/graphs/{graph}/apply` (requires `write` scope) executes an ordered array of operations atomically in a single transaction, advancing the graph's `revision` by one. Passing `idempotency_key` makes retries safe: a repeated key returns `idempotent_replay: true` with the original results. Optional batch-level `session_key` and `agent` apply as defaults to every `write` operation in the batch (recording `threadId` and writer harness `agent` on written memory nodes).
 
 Supported `operations` entries (`"op"` field):
 

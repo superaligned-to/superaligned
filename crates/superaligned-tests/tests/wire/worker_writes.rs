@@ -438,3 +438,229 @@ async fn local_auth_mode_accepts_on_behalf_of_header() {
 
     live.stop().await;
 }
+
+async fn mcp_tool(port: u16, name: &str, args: Value) -> Value {
+    let rpc = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": name,
+            "arguments": args
+        }
+    });
+    let (status, body) = req(port, "POST", "/mcp", Some(&rpc), None).await;
+    assert_eq!(status, 200, "{body}");
+    body
+}
+
+fn mcp_result_json(body: &Value) -> Value {
+    assert_ne!(body["result"]["isError"], json!(true), "{body}");
+    let text = body["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing mcp text: {body}"));
+    serde_json::from_str(text).unwrap_or_else(|e| panic!("invalid mcp json ({e}): {text}"))
+}
+
+#[tokio::test]
+async fn batch_agent_and_session_key_filter_list_stats_and_recall() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let (st, applied_t1) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "session_key": "t1",
+            "agent": "codex",
+            "operations": [
+                {
+                    "op": "write",
+                    "content": "The zeppelin cache runs on a dedicated Redis cluster.",
+                    "category": "fact"
+                },
+                {
+                    "op": "write",
+                    "content": "Canary rollouts pause for ten minutes before full traffic shift.",
+                    "category": "decision"
+                }
+            ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{applied_t1:?}");
+
+    let (st, applied_t2) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "session_key": "t2",
+            "agent": "claude-code",
+            "operations": [
+                {
+                    "op": "write",
+                    "content": "Database backups archive nightly to cold object storage.",
+                    "category": "fact"
+                }
+            ]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{applied_t2:?}");
+
+    let mcp_batch = mcp_tool(
+        port,
+        "batch",
+        json!({
+            "graph": "default",
+            "session_key": "t3",
+            "agent": "cursor",
+            "operations": [
+                {
+                    "op": "write",
+                    "content": "UI snapshots run in headless Chromium.",
+                    "category": "fact"
+                }
+            ]
+        }),
+    )
+    .await;
+    let _ = mcp_result_json(&mcp_batch);
+
+    let list_t1 = mcp_result_json(
+        &mcp_tool(
+            port,
+            "list",
+            json!({
+                "graph": "default",
+                "session_key": "t1"
+            }),
+        )
+        .await,
+    );
+    let items_t1 = list_t1["nodes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing nodes: {list_t1}"));
+    assert_eq!(items_t1.len(), 2, "{list_t1}");
+    for item in items_t1 {
+        assert_eq!(item["properties"]["threadId"], json!("t1"), "{item}");
+        assert_eq!(item["properties"]["agent"], json!("codex"), "{item}");
+    }
+
+    let list_before = mcp_result_json(
+        &mcp_tool(
+            port,
+            "list",
+            json!({
+                "graph": "default",
+                "session_key": "t1",
+                "updated_after": "2020-01-01T00:00:00+00:00"
+            }),
+        )
+        .await,
+    );
+    assert_eq!(
+        list_before["nodes"].as_array().map(Vec::len),
+        Some(2),
+        "{list_before}"
+    );
+
+    let max_updated = items_t1
+        .iter()
+        .filter_map(|item| item["properties"]["updated"].as_str())
+        .max()
+        .unwrap_or_else(|| panic!("missing updated property: {items_t1:?}"))
+        .to_owned();
+    let list_exact = mcp_result_json(
+        &mcp_tool(
+            port,
+            "list",
+            json!({
+                "graph": "default",
+                "session_key": "t1",
+                "updated_after": max_updated
+            }),
+        )
+        .await,
+    );
+    assert_eq!(
+        list_exact["nodes"].as_array().map(Vec::len),
+        Some(0),
+        "{list_exact}"
+    );
+
+    let list_after = mcp_result_json(
+        &mcp_tool(
+            port,
+            "list",
+            json!({
+                "graph": "default",
+                "session_key": "t1",
+                "updated_after": "2099-01-01T00:00:00+00:00"
+            }),
+        )
+        .await,
+    );
+    assert_eq!(
+        list_after["nodes"].as_array().map(Vec::len),
+        Some(0),
+        "{list_after}"
+    );
+
+    for bad_args in [
+        json!({"graph": "default", "updated_after": "not-a-timestamp"}),
+        json!({"graph": "default", "session_key": "t1", "where": {"threadId": "t1"}}),
+        json!({
+            "graph": "default",
+            "updated_after": "2020-01-01T00:00:00Z",
+            "where": {"updated": {"$gt": "2020-01-01T00:00:00.000Z"}}
+        }),
+        json!({"graph": "default", "kind": "edges", "session_key": "t1"}),
+        json!({"graph": "default", "kind": "edges", "updated_after": "2020-01-01T00:00:00Z"}),
+    ] {
+        let resp = mcp_tool(port, "list", bad_args.clone()).await;
+        assert_eq!(resp["error"]["code"], json!(-32602), "{bad_args}: {resp}");
+        assert_eq!(
+            resp["error"]["data"]["code"],
+            json!("invalid_request"),
+            "{bad_args}: {resp}"
+        );
+    }
+
+    let (st, stats) = req(port, "GET", "/v1/graphs/default/stats", None, None).await;
+    assert_eq!(st, 200, "{stats}");
+    assert_eq!(stats["agents"]["codex"], json!(2), "{stats}");
+    assert_eq!(stats["agents"]["claude-code"], json!(1), "{stats}");
+    assert_eq!(stats["agents"]["cursor"], json!(1), "{stats}");
+
+    let (st, recalled) = req(
+        port,
+        "POST",
+        "/v1/recalls",
+        Some(&json!({
+            "prompt": "zeppelin cache Redis cluster",
+            "withMemories": true
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{recalled}");
+    let memories = recalled["memories"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing memories: {recalled}"));
+    assert!(
+        memories.iter().any(|m| {
+            m["content"]
+                .as_str()
+                .is_some_and(|c| c.contains("zeppelin cache"))
+                && m["agent"] == json!("codex")
+        }),
+        "{recalled}"
+    );
+
+    live.stop().await;
+}

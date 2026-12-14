@@ -165,6 +165,8 @@ pub struct GraphStats {
     pub node_types: BTreeMap<String, u64>,
     #[serde(default)]
     pub edge_types: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub agents: BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]

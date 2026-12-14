@@ -23,4 +23,5 @@ pub mod test_http;
 pub mod tool;
 pub mod uninstall;
 pub mod update;
+pub mod use_mode;
 pub mod worker;

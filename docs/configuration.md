@@ -80,7 +80,7 @@ Both local setups use role `memory` and database `superaligned`. A local cluster
 | `SUPERALIGNED_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`      |
 | `SUPERALIGNED_PROJECTION_MEMORY_MB` | `projection_memory_mb` | `4096`    |
 | `SUPERALIGNED_EMBEDDINGS_MODE`      | `embeddings.mode`      | `off`     |
-| `SUPERALIGNED_EMBEDDINGS_BASE_URL`  | `embeddings.base_url`  | none      |
+| `SUPERALIGNED_EMBEDDINGS_BASE_URL`  | `embeddings.base_url`  | by mode   |
 | `SUPERALIGNED_EMBEDDINGS_MODEL`     | `embeddings.model`     | none      |
 
 Only `SUPERALIGNED_LOG_LEVEL` overrides a `config.toml` file; the rest apply when `superaligned-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.

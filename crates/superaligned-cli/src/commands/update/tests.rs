@@ -1008,6 +1008,7 @@ async fn update_migrates_cloud_worker_only_host_without_local_server_config() {
             user_email: None,
             user_name: None,
             graph: None,
+            active: true,
         },
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -1083,6 +1084,33 @@ async fn update_reinstalls_the_service_with_its_installed_config() {
         bare.used.lock().ok().and_then(|u| u.clone()),
         Some(home_cfg)
     );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn update_restart_does_not_install_cloud_worker_when_cloud_inactive() {
+    let root = temp_dir("cloud-inactive");
+    let home = root.join("home");
+    fs::create_dir_all(&home).unwrap_or_else(|e| panic!("{e}"));
+    let sys = sys_for(&home, None);
+    crate::cloud::save(
+        &sys.home,
+        &crate::cloud::CloudProfile {
+            url: "https://app.superaligned.to".to_owned(),
+            token: "tok_cloud_1".to_owned(),
+            user_email: None,
+            user_name: None,
+            graph: None,
+            active: false,
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let ops = FakeRestartOps::new((false, true, false));
+    let res = restart_service_with(None, &sys, &ops).await;
+    assert_eq!(res, ServiceRestart::Restarted);
+    assert_eq!(ops.calls(), vec!["restart_worker_only"]);
 
     let _ = fs::remove_dir_all(&root);
 }

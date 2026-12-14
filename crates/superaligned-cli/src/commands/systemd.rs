@@ -227,6 +227,13 @@ pub fn worker_unit_path(home: &str) -> String {
         .into_owned()
 }
 
+pub fn legacy_worker_unit_path(home: &str) -> String {
+    systemd_user_dir(home, None)
+        .join(LEGACY_WORKER_UNIT)
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn quoted(s: &str) -> String {
     let escaped = s
         .replace('\\', "\\\\")

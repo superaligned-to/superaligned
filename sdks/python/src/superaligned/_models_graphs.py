@@ -66,6 +66,7 @@ class GraphStats(GraphModel):
     untyped_nodes: int = Field(ge=0)
     node_types: dict[str, int]
     edge_types: dict[str, int]
+    agents: dict[str, int] = Field(default_factory=dict)
 
 
 class GraphGcResponse(GraphModel):

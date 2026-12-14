@@ -4,11 +4,12 @@ use std::time::Duration;
 
 use superaligned_engine::core::access::GraphName;
 use superaligned_engine::core::compat::{env_value, state_dir};
-use superaligned_engine::service::config::read_config_path;
+use superaligned_engine::service::config::{load_config_file, read_config_path};
 use tokio::process::Command;
 use toml_edit::DocumentMut;
 
 use crate::args::{has, last_of, parse_long};
+use crate::commands::init_wizard::detect_worker_cli_harnesses_in;
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -939,118 +940,123 @@ pub fn write_worker_config_preserving_with_options(
     Ok(path_str)
 }
 
+async fn local_graph_migration_hint(sys: &Sys) -> Option<String> {
+    let raw_path = read_config_path(&[], &sys.cwd, &sys.home).ok()?;
+    let cfg_path = if Path::new(&raw_path).is_absolute() {
+        raw_path
+    } else {
+        Path::new(&sys.cwd)
+            .join(&raw_path)
+            .to_string_lossy()
+            .into_owned()
+    };
+    let cfg = load_config_file(&cfg_path, &sys.env, false).ok()?;
+    let local_url = crate::install_paths::default_url(&cfg);
+    let stats_url = format!(
+        "{}/v1/graphs/default/stats",
+        local_url.trim_end_matches('/')
+    );
+    let http = crate::http::client().ok()?;
+    let res = http
+        .get(&stats_url)
+        .timeout(Duration::from_secs(2))
+        .send()
+        .await
+        .ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let body = res.text().await.ok()?;
+    let parsed: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let nodes = parsed.get("nodes").and_then(serde_json::Value::as_u64)?;
+    if nodes == 0 {
+        return None;
+    }
+    Some(format!(
+        "local graph has {nodes} memories: run `superaligned pack export --out local.sapack.json --url {local_url}` then `superaligned pack import local.sapack.json`"
+    ))
+}
+
+pub(crate) fn default_cloud_provider_for(sys: &Sys) -> WorkerProviderChoice {
+    default_cloud_provider(&detect_worker_cli_harnesses_in(&sys.home, &sys.env))
+}
+
+fn default_cloud_provider(detected: &[(&'static str, bool)]) -> WorkerProviderChoice {
+    detected
+        .iter()
+        .find(|(_, found)| *found)
+        .map_or(WorkerProviderChoice::Passthrough, |(id, _)| {
+            WorkerProviderChoice::Harness((*id).to_owned())
+        })
+}
+
 async fn run_cloud_init(
     parsed: &[(String, String)],
     provider_choice: Option<WorkerProviderChoice>,
     harness_model: Option<String>,
     force: bool,
+    worker_service: bool,
     sys: &Sys,
 ) -> CommandResult {
-    let url_flag = last_of(parsed, "--url");
-    let token_flag = last_of(parsed, "--token");
+    let url_flag = last_of(parsed, "--url").map(str::to_owned);
+    let token_flag = last_of(parsed, "--token").map(str::to_owned);
     let token_stdin = parsed.iter().any(|(k, _)| k == "--token-stdin");
     let no_browser = parsed.iter().any(|(k, _)| k == "--no-browser");
     let no_service = parsed.iter().any(|(k, _)| k == "--no-service");
     let no_connect = parsed.iter().any(|(k, _)| k == "--no-connect");
+    let no_instructions = parsed.iter().any(|(k, _)| k == "--no-instructions");
 
-    let mut out = Vec::new();
-    let existing = crate::cloud::load(&sys.home);
-    if existing.is_none() || url_flag.is_some() || token_flag.is_some() || token_stdin {
-        let mut login_args = Vec::new();
-        if let Some(u) = url_flag {
-            login_args.push("--url".to_owned());
-            login_args.push(u.to_owned());
-        }
-        if let Some(t) = token_flag {
-            login_args.push("--token".to_owned());
-            login_args.push(t.to_owned());
-        }
-        if token_stdin {
-            login_args.push("--token-stdin".to_owned());
-        }
-        if no_browser {
-            login_args.push("--no-browser".to_owned());
-        }
-        let login = crate::commands::auth::run_login(&login_args, sys).await;
-        if login.exit_code != 0 {
-            return login;
-        }
-        out.extend(login.out);
-    }
-
-    let Some(profile) = crate::cloud::load(&sys.home) else {
-        return CommandResult::fail(vec![
-            "Cloud credentials were not saved. Run `superaligned login` and retry.".to_owned(),
-        ]);
+    let switch_opts = crate::commands::use_mode::CloudSwitchOptions {
+        url: url_flag,
+        token: token_flag,
+        token_stdin,
+        no_browser,
+        connect_all: false,
+        no_connect: true,
+        mcp_only: false,
+        no_instructions,
+        restart_worker: false,
+        provider_choice,
+        harness_model,
+        force_worker_config: force,
     };
 
-    let choice = provider_choice
-        .clone()
-        .unwrap_or(WorkerProviderChoice::Passthrough);
-    let worker_path = crate::harness::aclp::worker_config_path(&sys.home);
-    let worker_exists = worker_path.exists();
-    if worker_exists && (force || provider_choice.is_some()) {
-        if let Err(e) = write_worker_config_preserving(
-            &sys.home,
-            DEFAULT_LISTEN_PORT,
-            Some(&choice),
-            harness_model.as_deref(),
-            None,
-            None,
-        ) {
-            return CommandResult::fail(vec![e]);
-        }
-        if let Ok(raw) = std::fs::read_to_string(&worker_path)
-            && let Ok(mut doc) = raw.parse::<DocumentMut>()
-        {
-            doc["server_url"] = toml_edit::value(profile.url.as_str());
-            let mut body = doc.to_string();
-            if !body.ends_with('\n') {
-                body.push('\n');
-            }
-            let target = worker_path.to_string_lossy().into_owned();
-            if let Err(e) = write_private(&target, &body) {
-                return CommandResult::fail(vec![format!("could not write {target}: {e}")]);
-            }
-        }
-        out.push(format!("updated {}", worker_path.display()));
-    } else if let Err(e) = ensure_cloud_worker_config_with(&sys.home, &profile.url, &choice, force)
-    {
-        return CommandResult::fail(vec![e]);
-    } else if !worker_exists {
-        if let Some(model) = harness_model.as_deref()
-            && matches!(choice, WorkerProviderChoice::Harness(_))
-            && let Err(e) = write_worker_config_preserving(
-                &sys.home,
-                DEFAULT_LISTEN_PORT,
-                Some(&choice),
-                Some(model),
-                None,
-                None,
-            )
-        {
-            return CommandResult::fail(vec![e]);
-        }
-        out.push(format!("wrote {}", worker_path.display()));
-    }
+    let outcome = match crate::commands::use_mode::switch_to_cloud(&switch_opts, None, sys).await {
+        Ok(v) => v,
+        Err(res) => return res,
+    };
+    let profile = outcome.profile;
+    let mut out = outcome.out;
 
-    if matches!(choice, WorkerProviderChoice::Passthrough) && worker_is_passthrough(&sys.home) {
+    if worker_is_passthrough(&sys.home) {
         out.push(PASSTHROUGH_WARNING.to_owned());
     }
 
+    let mut mcp_only_connect = false;
     if !no_service {
-        let svc =
-            crate::commands::service::run_cloud_worker_service(&["install".to_owned()], sys).await;
-        if svc.exit_code == 0 {
-            out.extend(svc.out);
+        if worker_service {
+            let svc =
+                crate::commands::service::run_cloud_worker_service(&["install".to_owned()], sys)
+                    .await;
+            if svc.exit_code == 0 {
+                out.extend(svc.out);
+            } else {
+                out.push(format!("worker service skipped: {}", svc.err.join("; ")));
+            }
         } else {
-            out.push(format!("worker service skipped: {}", svc.err.join("; ")));
+            mcp_only_connect = true;
+            out.push(
+                "worker service is not supported on this OS; run `superaligned-worker` manually, then run `superaligned connect --all` to add ACLP hooks"
+                    .to_owned(),
+            );
         }
     }
 
     if !no_connect {
-        let no_instructions = parsed.iter().any(|(k, _)| k == "--no-instructions");
         let mut conn_args = vec!["--all".to_owned()];
+        if mcp_only_connect {
+            conn_args.push("--mcp-only".to_owned());
+        }
         if no_instructions {
             conn_args.push("--no-instructions".to_owned());
         }
@@ -1060,6 +1066,10 @@ async fn run_cloud_init(
         } else {
             out.push(format!("harness connect skipped: {}", conn.err.join("; ")));
         }
+    }
+
+    if let Some(hint) = local_graph_migration_hint(sys).await {
+        out.push(hint);
     }
 
     out.push(format!("Superaligned Cloud initialized ({})", profile.url));
@@ -1181,7 +1191,15 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
         }
     };
     if is_cloud {
-        return run_cloud_init(&parsed, provider_choice, harness_model, force, sys).await;
+        return run_cloud_init(
+            &parsed,
+            provider_choice,
+            harness_model,
+            force,
+            crate::commands::service::worker_service_supported(),
+            sys,
+        )
+        .await;
     }
     let embeddings_choice = match crate::commands::embeddings::EmbeddingsChoice::from_flags(
         last_of(&parsed, "--embeddings"),
@@ -1700,6 +1718,81 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn default_cloud_provider_prefers_first_found_harness() {
+        assert_eq!(
+            default_cloud_provider(&[("claude-code", false), ("codex", true), ("opencode", true)]),
+            WorkerProviderChoice::Harness("codex".to_owned())
+        );
+        assert_eq!(
+            default_cloud_provider(&[("claude-code", false), ("codex", false)]),
+            WorkerProviderChoice::Passthrough
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cloud_init_defaults_to_detected_harness() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sa-cloud-init-detect-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let bin_dir = dir.join(".local").join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("{e}"));
+        let bin = bin_dir.join("claude");
+        std::fs::write(&bin, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let h = dir.to_string_lossy().into_owned();
+        let sys = Sys {
+            cwd: h.clone(),
+            home: h,
+            env: superaligned_engine::core::compat::Env::new(),
+        };
+        let stub = crate::commands::test_http::serve(|req| {
+            if req.starts_with("GET /api/cloud/v1/me ") {
+                return (
+                    200,
+                    serde_json::json!({
+                        "user": { "id": "u1", "email": "cloud@example.com", "name": "Cloud" }
+                    })
+                    .to_string(),
+                );
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let res = run_init(
+            &strs(&[
+                "--cloud",
+                "--url",
+                &stub.url,
+                "--token",
+                "sa_pat_init_123",
+                "--no-service",
+                "--no-connect",
+            ]),
+            None,
+            &sys,
+        )
+        .await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        let worker_raw =
+            std::fs::read_to_string(crate::harness::aclp::worker_config_path(&sys.home))
+                .unwrap_or_default();
+        assert!(
+            worker_raw.contains("provider = \"claude-code\""),
+            "{worker_raw}"
+        );
+        assert!(!res.out.iter().any(|l| l == PASSTHROUGH_WARNING));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn init_rejects_conflicting_connect_flags() {
         let sys = Sys {
@@ -1716,5 +1809,172 @@ mod tests {
             "{:?}",
             res.err
         );
+    }
+
+    #[tokio::test]
+    async fn cloud_init_prints_pack_migration_hint_only_when_local_graph_has_nodes() {
+        let cloud_stub = crate::commands::test_http::serve(|req| {
+            if req.starts_with("GET /api/cloud/v1/me ") {
+                return (
+                    200,
+                    serde_json::json!({
+                        "user": { "id": "u1", "email": "cloud@example.com", "name": "Cloud" }
+                    })
+                    .to_string(),
+                );
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let local_non_empty = crate::commands::test_http::serve(|req| {
+            if req.starts_with("GET /v1/graphs/default/stats ") {
+                return (
+                    200,
+                    serde_json::json!({ "nodes": 12, "edges": 4 }).to_string(),
+                );
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let local_empty = crate::commands::test_http::serve(|req| {
+            if req.starts_with("GET /v1/graphs/default/stats ") {
+                return (
+                    200,
+                    serde_json::json!({ "nodes": 0, "edges": 0 }).to_string(),
+                );
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let port_of = |url: &str| -> u16 {
+            url.rsplit(':')
+                .next()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(8787)
+        };
+
+        for (tag, local_url, expect_hint) in [
+            ("non-empty", &local_non_empty.url, true),
+            ("empty", &local_empty.url, false),
+        ] {
+            let dir = std::env::temp_dir().join(format!(
+                "sa-cloud-hint-{tag}-{}-{}",
+                std::process::id(),
+                uuid::Uuid::new_v4()
+            ));
+            let cfg_dir = dir.join(".superaligned");
+            std::fs::create_dir_all(&cfg_dir).unwrap_or_else(|e| panic!("{e}"));
+            let port = port_of(local_url);
+            let cfg_toml = format!(
+                "listen_port = {port}\ndatabase_url = \"postgres://postgres@127.0.0.1:5432/superaligned\"\n"
+            );
+            std::fs::write(cfg_dir.join("config.toml"), cfg_toml).unwrap_or_else(|e| panic!("{e}"));
+
+            let h = dir.to_string_lossy().into_owned();
+            let sys = Sys {
+                cwd: h.clone(),
+                home: h,
+                env: superaligned_engine::core::compat::Env::new(),
+            };
+
+            let res = run_init(
+                &strs(&[
+                    "--cloud",
+                    "--url",
+                    &cloud_stub.url,
+                    "--token",
+                    "sa_pat_hint_123",
+                    "--no-service",
+                    "--no-connect",
+                ]),
+                None,
+                &sys,
+            )
+            .await;
+            assert_eq!(res.exit_code, 0, "{:?}", res.err);
+
+            let joined = res.out.join("\n");
+            let expected_cmd =
+                format!("superaligned pack export --out local.sapack.json --url {local_url}");
+            if expect_hint {
+                assert!(joined.contains(&expected_cmd), "{joined}");
+                assert!(
+                    joined.contains("superaligned pack import local.sapack.json"),
+                    "{joined}"
+                );
+            } else {
+                assert!(!joined.contains("superaligned pack export"), "{joined}");
+            }
+
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cloud_init_without_worker_service_connects_mcp_only_and_skips_aclp_hooks() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sa-cloud-nosvc-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let bin_dir = dir.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("{e}"));
+        let cursor_bin = bin_dir.join("cursor");
+        std::fs::write(&cursor_bin, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&cursor_bin, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let h = dir.to_string_lossy().into_owned();
+        let mut env = superaligned_engine::core::compat::Env::new();
+        env.insert("PATH".to_owned(), bin_dir.to_string_lossy().into_owned());
+        let sys = Sys {
+            cwd: h.clone(),
+            home: h,
+            env,
+        };
+
+        let stub = crate::commands::test_http::serve(|req| {
+            if req.starts_with("GET /api/cloud/v1/me ") {
+                return (
+                    200,
+                    serde_json::json!({
+                        "user": { "id": "u1", "email": "cloud@example.com", "name": "Cloud" }
+                    })
+                    .to_string(),
+                );
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let parsed = vec![
+            ("--cloud".to_owned(), String::new()),
+            ("--url".to_owned(), stub.url.clone()),
+            ("--token".to_owned(), "sa_pat_nosvc_123".to_owned()),
+            ("--no-instructions".to_owned(), String::new()),
+        ];
+
+        let res = run_cloud_init(&parsed, None, None, false, false, &sys).await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+
+        let joined = res.out.join("\n");
+        assert!(joined.contains("superaligned-worker"), "{joined}");
+        assert!(joined.contains("superaligned connect --all"), "{joined}");
+
+        let cursor_mcp = dir.join(".cursor").join("mcp.json");
+        assert!(cursor_mcp.exists(), "expected MCP config at {cursor_mcp:?}");
+        let cursor_hooks = dir.join(".cursor").join("hooks.json");
+        assert!(
+            !cursor_hooks.exists(),
+            "unexpected ACLP hook file at {cursor_hooks:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -127,6 +127,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: Some("sess-1".to_owned()),
+                agent: None,
                 operations: vec![
                     BatchOp::Write(explicit_op),
                     BatchOp::Write(inferred_op),
@@ -218,6 +219,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: Some("sess-2".to_owned()),
+                agent: None,
                 operations: vec![BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
                     target_id: inferred_id.clone(),
                     corroborate_session: Some("sess-2".to_owned()),
@@ -290,6 +292,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: Some("sess-2".to_owned()),
+                agent: None,
                 operations: vec![BatchOp::Write(luca_new)],
             },
         )
@@ -442,6 +445,7 @@ async fn consolidation_merges_duplicates_promotes_candidates_links_contradiction
         &ApplyRequest {
             idempotency_key: None,
             session_key: None,
+            agent: None,
             operations: vec![
                 BatchOp::Write(dup1),
                 BatchOp::Write(dup2),
@@ -630,6 +634,7 @@ async fn graph_stored_principal_anchors_first_person_cofounder_recall_end_to_end
     let req = ApplyRequest {
         idempotency_key: None,
         session_key: Some("sess-principal".to_owned()),
+        agent: None,
         operations: vec![
             BatchOp::AddNode(BatchAddNodeOp {
                 ref_id: Some("p-alice".to_owned()),
@@ -753,6 +758,7 @@ async fn consolidation_drops_untyped_legacy_entity_ref_under_strict_ontology() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: Some("legacy".to_owned()),
+                agent: None,
                 operations: vec![BatchOp::Write(m1), BatchOp::Write(m2)],
             },
         )
@@ -829,6 +835,7 @@ async fn consolidation_in_a_fresh_service_finds_vector_duplicates_from_postgres(
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(a), BatchOp::Write(b)],
             },
         )

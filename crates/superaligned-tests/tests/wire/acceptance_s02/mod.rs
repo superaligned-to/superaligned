@@ -109,6 +109,7 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
     let dir = temp_dir("acceptance-s02-");
     let db_url = dir.database_url();
 
+    let live1 = boot_server(&db_url).await;
     let base_url = superaligned_engine::store::testing::database_url();
     let (pg, conn) = tokio_postgres::connect(&base_url, tokio_postgres::NoTls)
         .await
@@ -116,19 +117,27 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
     let conn_task = tokio::spawn(async move {
         let _ = conn.await;
     });
+    let vector_available: bool = pg
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector')",
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("pg_available_extensions query failed: {e}"))
+        .get(0);
     let exts = pg
         .query("SELECT extname FROM pg_extension", &[])
         .await
         .unwrap_or_else(|e| panic!("pg_extension query failed: {e}"));
     let ext_names: Vec<String> = exts.iter().map(|r| r.get::<_, String>(0)).collect();
-    assert!(
-        !ext_names.iter().any(|e| e == "vector"),
-        "plain PG18 test DB must not install vector extension: {ext_names:?}"
+    assert_eq!(
+        ext_names.iter().any(|e| e == "vector"),
+        vector_available,
+        "vector extension state must match availability: available={vector_available} installed={ext_names:?}"
     );
     drop(pg);
     conn_task.abort();
 
-    let live1 = boot_server(&db_url).await;
     let port1 = live1.port();
     for graph in ["alpha", "beta"] {
         let (st, v) = req(

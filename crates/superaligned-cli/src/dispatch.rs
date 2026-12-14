@@ -7,7 +7,7 @@ use superaligned_engine::service::config::{
 use crate::args::{has, strip_config};
 use crate::commands::{
     auth, config, consolidate, doctor, embeddings, entity, export, hook, import, init, install,
-    mcp, memory, serve, service, tool, uninstall, update, worker,
+    mcp, memory, serve, service, tool, uninstall, update, use_mode, worker,
 };
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -76,10 +76,13 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         return auth::run_login(rest, sys).await;
     }
     if command == "logout" {
-        return auth::run_logout(rest, sys);
+        return auth::run_logout(rest, sys).await;
     }
     if command == "status" {
         return auth::run_status(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "use" {
+        return use_mode::run_use(rest, explicit_config.as_deref(), sys).await;
     }
     if command == "init" {
         return init::run_init(rest, explicit_config.as_deref(), sys).await;
@@ -106,7 +109,14 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         return worker::run_worker(rest, explicit_config.as_deref(), sys).await;
     }
     if command == "import" {
-        return import::run_import(rest, explicit_config.as_deref(), sys).await;
+        let mut stdout = std::io::stdout();
+        return import::run_import_with_progress(
+            rest,
+            explicit_config.as_deref(),
+            sys,
+            &mut stdout,
+        )
+        .await;
     }
     if command == "export" {
         return export::run_export(rest, explicit_config.as_deref(), sys).await;
@@ -163,11 +173,11 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         if command == "connect" || command == "install" {
             return install::run_install(None, rest, sys);
         }
-        if command == "service" && crate::cloud::load(&sys.home).is_some() {
+        if command == "service" && crate::cloud::active(&sys.home).is_some() {
             return service::run_cloud_worker_service(rest, sys).await;
         }
         if command == "doctor" {
-            if crate::cloud::load(&sys.home).is_some() {
+            if crate::cloud::active(&sys.home).is_some() {
                 return doctor::run_cloud_doctor(sys).await;
             }
             return doctor::run_harness_doctor(sys);
@@ -261,6 +271,7 @@ mod tests {
         }
         for cmd in [
             "init",
+            "use [local|cloud]",
             "config [action]",
             "connect <harness>",
             "disconnect <harness>",
@@ -320,6 +331,10 @@ mod tests {
             &["connect", "--help"],
             &["disconnect", "--help"],
             &["init", "--help"],
+            &["use", "--help"],
+            &["status", "--help"],
+            &["login", "--help"],
+            &["logout", "--help"],
             &["config", "--help"],
             &["config", "show", "--help"],
             &["config", "enable", "--help"],
@@ -364,6 +379,7 @@ mod tests {
             &["doctor", "--bogus"],
             &["service", "status", "--bogus"],
             &["init", "--path", &target],
+            &["use", "--bogus"],
             &["config", "--bogus"],
             &["config", "show", "--bogus"],
             &["update", "--bogus"],
@@ -485,6 +501,38 @@ mod tests {
         assert_eq!(calls[2].1["name"], "Ada Lovelace");
         assert_eq!(calls[3].0, "remember");
         assert_eq!(calls[3].1["content"], "Use --config /etc/superaligned.toml");
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn dispatch_routes_doctor_and_service_to_local_when_cloud_inactive() {
+        let sys = temp_sys("cloud-inactive");
+        crate::cloud::save(
+            &sys.home,
+            &crate::cloud::CloudProfile {
+                url: "https://app.superaligned.to".to_owned(),
+                token: "tok".to_owned(),
+                user_email: Some("alice@example.com".to_owned()),
+                user_name: None,
+                graph: None,
+                active: false,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let doc = main_fn(&strs(&["doctor"]), &sys).await;
+        let doc_text = [doc.out.clone(), doc.err.clone()].concat().join("\n");
+        assert!(!doc_text.contains("cloud:"), "{doc_text}");
+        assert!(!doc_text.contains("app.superaligned.to"), "{doc_text}");
+
+        let svc = main_fn(&strs(&["service", "status"]), &sys).await;
+        assert_eq!(svc.exit_code, 1);
+        assert!(
+            svc.err.join("\n").contains("superaligned init"),
+            "{:?}",
+            svc.err
+        );
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

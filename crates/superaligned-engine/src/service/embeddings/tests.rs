@@ -293,6 +293,7 @@ async fn schema_migrates_v13_to_v14_and_cascades_embeddings_on_erase() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(write_m1)],
             },
         )
@@ -409,6 +410,7 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(write_fly), BatchOp::Write(write_tar)],
             },
         )
@@ -603,6 +605,7 @@ async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_ve
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(write_fly), BatchOp::Write(write_other)],
             },
         )
@@ -688,6 +691,7 @@ async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_ve
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![
                     BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
                         target_id: fly_id.clone(),
@@ -756,6 +760,7 @@ async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_ve
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(archive_op)],
             },
         )
@@ -787,6 +792,7 @@ async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_ve
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
                     target_id: arch_id.clone(),
                     status: Some(MemoryStatus::Archived),
@@ -859,6 +865,7 @@ async fn drop_graph_clears_vectors_across_recreate() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(write_op)],
             },
         )
@@ -967,6 +974,7 @@ async fn qwen3_zero_word_overlap_and_cross_lingual_recall_with_default_threshold
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![
                     BatchOp::Write(write_paddle),
                     BatchOp::Write(write_ph1),
@@ -1144,6 +1152,7 @@ async fn query_embeddings_retry_transient_errors_and_fail_fast_on_client_error()
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(write_fly)],
             },
         )

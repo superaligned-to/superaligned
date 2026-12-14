@@ -658,12 +658,16 @@ const DEFAULT_CLOUD_CONFIG: &str = "~/.superaligned/cloud.json";
 struct CloudFallback {
     url: Option<String>,
     token: Option<String>,
+    active: Option<bool>,
 }
 
 fn load_cloud_fallback(env: &BTreeMap<String, String>) -> Option<(String, String)> {
     let path = expand(DEFAULT_CLOUD_CONFIG, env);
     let raw = std::fs::read_to_string(path).ok()?;
     let parsed: CloudFallback = serde_json::from_str(&raw).ok()?;
+    if parsed.active == Some(false) {
+        return None;
+    }
     let url = non_empty(parsed.url)?.trim_end_matches('/').to_owned();
     let token = non_empty(parsed.token)?;
     Some((url, token))
@@ -2295,6 +2299,32 @@ model = "local-curator"
         };
         assert_eq!(local_cfg.server_url, "http://127.0.0.1:8787");
         assert_eq!(local_cfg.token, None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cloud_json_fallback_is_ignored_when_inactive() {
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-cloud-off-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let sa_dir = dir.join(".superaligned");
+        std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            sa_dir.join("cloud.json"),
+            r#"{"url":"https://app.superaligned.to","token":"sa_pat_worker_123","active":false}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let home_env = BTreeMap::from([("HOME".to_owned(), dir.to_string_lossy().into_owned())]);
+        let ParseOutcome::Run(cfg) = parse_args(&[], &home_env).unwrap_or_else(|e| panic!("{e}"))
+        else {
+            panic!("expected Run");
+        };
+        assert_ne!(cfg.server_url, "https://app.superaligned.to");
+        assert_eq!(cfg.token, None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

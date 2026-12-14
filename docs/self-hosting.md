@@ -1,6 +1,6 @@
 # Self-hosting
 
-Superaligned self-hosts as a three-service Docker Compose stack: PostgreSQL (`db`), the graph engine (`server` / `superaligned-server`), and the ACLP hook and extraction worker (`worker` / `superaligned-worker`). Neither Superaligned image holds an embedded database, and `superaligned-server` runs as a single engine replica.
+Superaligned self-hosts as a three-service Docker Compose stack: PostgreSQL (`db`), the graph engine (`server` / `superaligned-server`), and the ACLP hook and extraction worker (`worker` / `superaligned-worker`). Neither Superaligned image holds an embedded database. Two `superaligned-server` replicas can overlap, for example during a rolling deploy.
 
 ## Quickstart
 
@@ -149,7 +149,7 @@ For `superaligned-worker`, set `SUPERALIGNED_WORKER_TOKEN` to require `Authoriza
 | `SUPERALIGNED_PROJECTION_MEMORY_MB` | `4096`    | Megabytes of in-memory projections across all graphs, 1 to 1048576                                                         |
 | `SUPERALIGNED_LOG_LEVEL`            | `info`    | `error`, `warn`, or `info`; see [Logs](#logs)                                                                              |
 | `SUPERALIGNED_EMBEDDINGS_MODE`      | `off`     | `off`, `ollama`, or `openai`. Anything but `off` turns semantic recall on                                                  |
-| `SUPERALIGNED_EMBEDDINGS_BASE_URL`  | none      | OpenAI-compatible `/v1` endpoint, e.g. `https://api.openai.com/v1`. Required for `openai`                                  |
+| `SUPERALIGNED_EMBEDDINGS_BASE_URL`  | by mode   | OpenAI-compatible `/v1` endpoint. `https://api.openai.com/v1` for `openai`, `http://127.0.0.1:11434/v1` for `ollama`       |
 | `SUPERALIGNED_EMBEDDINGS_MODEL`     | none      | Embedding model, e.g. `text-embedding-3-small`. Required for `openai`                                                      |
 | `SUPERALIGNED_EMBEDDINGS_API_KEY`   | none      | Optional API key override for `[embeddings]` when using a remote OpenAI-compatible endpoint                                |
 
@@ -274,9 +274,21 @@ Create a Docker Compose resource from this repository and select `compose.yml`:
 2. Assign your domain to the `server` service on port `8787` (and optionally to `worker` on port `8788` if remote hooks connect over HTTPS).
 3. Set the health check path to `/readyz`.
 
-## Single replica
+## Running two replicas
 
-Run one `superaligned-server` container and one `superaligned-worker` container per spool volume. In-memory projections and caches in `superaligned-server` are process-local and not coordinated across replicas.
+Two `superaligned-server` replicas can serve the same database at once. Every process-local cache in the engine is checked against storage before it is used, so a write, rebind, drop, erase or gc on one replica is visible to the other on its next request, with no restart and no idle wait.
+
+| Cache                                | Across replicas | Why                                                                                                                                                                                                                                                                     |
+| ------------------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Projection (per graph and namespace) | Safe            | Every load reads `memory_revision`, the alias table and the principal from Postgres. It patches from the local change log only when that log holds every revision in the range, and rebuilds fully otherwise. Entity erases and gc changes also move `memory_revision`. |
+| Node BM25 index                      | Safe            | Keyed by the graph revision, which is read from Postgres on every query.                                                                                                                                                                                                |
+| Graph handles                        | Safe            | Each `get` reads the graph row, the graph schema identity, and any pinned ontology back from Postgres. A rebind, a recreated schema, or an erase in the pinned ontology reopens the handle, and a dropped graph returns not found.                                      |
+| Ontology cache                       | Safe            | An entry is used only while the ontology graph identity and its current revision match Postgres.                                                                                                                                                                        |
+| Embeddings                           | Safe            | There is no query vector cache. Vectors live in Postgres.                                                                                                                                                                                                               |
+
+Both replicas run the embedding backfill. During an overlap they can embed the same pending rows, which costs duplicate provider calls. The stored result is the same because writes are upserts.
+
+Run one `superaligned-worker` container per spool volume.
 
 ## Logs
 

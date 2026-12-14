@@ -50,6 +50,7 @@ async fn batch_is_one_transaction_returns_revision_and_rolls_back_on_failure() {
     let failing = ApplyRequest {
         idempotency_key: Some("tx-fail-1".to_owned()),
         session_key: Some("sess-1".to_owned()),
+        agent: None,
         operations: vec![
             BatchOp::Write(BatchWriteOp::new("should roll back", "fact")),
             BatchOp::Retract(BatchRetractOp::new(
@@ -79,6 +80,7 @@ async fn batch_is_one_transaction_returns_revision_and_rolls_back_on_failure() {
     let ok_batch = ApplyRequest {
         idempotency_key: Some("tx-fail-1".to_owned()),
         session_key: Some("sess-1".to_owned()),
+        agent: None,
         operations: vec![
             BatchOp::Write(BatchWriteOp::new("first atomic fact", "fact")),
             BatchOp::Write(BatchWriteOp::new("second atomic fact", "fact")),
@@ -124,6 +126,7 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
     let batch1 = ApplyRequest {
         idempotency_key: Some("idem-key-1".to_owned()),
         session_key: None,
+        agent: None,
         operations: vec![BatchOp::Write(w1.clone())],
     };
     let out1 = svc
@@ -153,6 +156,7 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(w_dup)],
             },
         )
@@ -180,6 +184,7 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(w2)],
             },
         )
@@ -231,6 +236,7 @@ async fn batch_runs_deterministic_dedup_and_supersession_within_one_batch() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![
                     BatchOp::Write(w1),
                     BatchOp::Write(w1_dup),
@@ -273,6 +279,7 @@ async fn retraction_is_a_primitive_requiring_lifecycle_permit() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(BatchWriteOp::new("temporary claim", "fact"))],
             },
         )
@@ -292,6 +299,7 @@ async fn retraction_is_a_primitive_requiring_lifecycle_permit() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Retract(retract_op.clone())],
             },
         )
@@ -306,6 +314,7 @@ async fn retraction_is_a_primitive_requiring_lifecycle_permit() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Retract(retract_op.clone())],
             },
         )
@@ -365,6 +374,7 @@ async fn retracting_an_already_retracted_memory_is_a_replay() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(BatchWriteOp::new("fact one", "fact"))],
             },
         )
@@ -378,6 +388,7 @@ async fn retracting_an_already_retracted_memory_is_a_replay() {
     let retract_req = ApplyRequest {
         idempotency_key: None,
         session_key: None,
+        agent: None,
         operations: vec![BatchOp::Retract(op)],
     };
     let first = svc
@@ -509,6 +520,7 @@ async fn apply(svc: &MemoryService<Counted>, ops: Vec<BatchOp>) -> Result<ApplyO
     let req = ApplyRequest {
         idempotency_key: None,
         session_key: None,
+        agent: None,
         operations: ops,
     };
     svc.apply_batch(

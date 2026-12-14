@@ -629,10 +629,12 @@ async fn handle_native_hook(
     let allow_curate = !capture_only && adapter.support() == Support::Lifecycle;
     let allow_session_drain = allow_curate && harness_supports_session_context(harness_id);
     let allow_tool_drain = allow_curate && harness_supports_tool_context(harness_id);
+    let harness = Some(harness_id.as_str());
 
     for msg in &messages {
         match &msg.event {
             AclpEvent::SessionStarted(params) => {
+                hooks.set_session_harness(&params.session_id, harness);
                 let reply = hooks.on_session_started(
                     params,
                     workspace.clone(),
@@ -645,6 +647,7 @@ async fn handle_native_hook(
                     .extend(reply.context.into_iter().map(|c| c.content));
             }
             AclpEvent::InputSubmitted(params) => {
+                hooks.set_session_harness(&params.session_id, harness);
                 match hooks
                     .on_input_submitted(
                         params,
@@ -666,6 +669,7 @@ async fn handle_native_hook(
                 }
             }
             AclpEvent::ToolFinished(params) => {
+                hooks.set_session_harness(&params.session_id, harness);
                 let reply = hooks.on_tool_finished(
                     params,
                     workspace.clone(),
@@ -678,22 +682,26 @@ async fn handle_native_hook(
                     .extend(reply.context.into_iter().map(|c| c.content));
             }
             AclpEvent::ModelFinished(params) => {
+                hooks.set_session_harness(&params.session_id, harness);
                 if reply_text(params).is_some() {
                     captured_model_output = true;
                 }
                 hooks.on_model_finished(params, workspace.clone(), scope.clone());
             }
             AclpEvent::ContextCompactionRequested(params) => {
+                hooks.set_session_harness(&params.session_id, harness);
                 hooks.on_compaction_requested(params, workspace.clone(), scope.clone());
             }
             AclpEvent::SessionEnded(params) => {
                 hooks.on_session_ended(params);
             }
             AclpEvent::RunFinished(params) => {
+                hooks.set_session_harness(&params.session_id, harness);
                 hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
                 run_finished_session = Some(params.session_id.clone());
             }
             AclpEvent::ToolRequested(params) => {
+                hooks.set_session_harness(&params.session_id, harness);
                 let reply = hooks.on_tool_requested(
                     params,
                     workspace.clone(),
@@ -705,9 +713,11 @@ async fn handle_native_hook(
                     .extend(reply.context.into_iter().map(|c| c.content));
             }
             AclpEvent::AgentStarted(params) => {
+                hooks.set_session_harness(&params.session_id, harness);
                 hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
             }
             AclpEvent::AgentFinished(params) => {
+                hooks.set_session_harness(&params.session_id, harness);
                 hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
             }
         }
@@ -721,6 +731,7 @@ async fn handle_native_hook(
                 .flatten()
         });
         if let Some(sid) = fallback_session {
+            hooks.set_session_harness(&sid, harness);
             hooks.capture_assistant(&sid, text, workspace, scope);
         }
     }

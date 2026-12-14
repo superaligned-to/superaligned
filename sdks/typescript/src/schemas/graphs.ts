@@ -80,6 +80,7 @@ export const GraphStats = Schema.Struct({
   untyped_nodes: nonNegative,
   node_types: countMap,
   edge_types: countMap,
+  agents: Schema.optionalKey(countMap),
 })
 export type GraphStats = typeof GraphStats.Type
 
@@ -153,6 +154,7 @@ export type EdgeList = typeof EdgeList.Type
 export const ApplyBatchRequest = Schema.Struct({
   idempotency_key: Schema.optionalKey(Schema.String),
   session_key: Schema.optionalKey(Schema.String),
+  agent: Schema.optionalKey(Schema.String),
   operations: Schema.Array(jsonObject).check(Schema.isMinLength(1)),
 })
 export type ApplyBatchRequest = typeof ApplyBatchRequest.Type

@@ -15,6 +15,8 @@ use crate::cloud::{self, CloudProfile, DEFAULT_CLOUD_URL};
 use crate::commands::tool::{base_of, token_of};
 use crate::graph_state::{active_graph, write_saved_graph};
 use crate::harness::aclp::read_worker_aclp_port;
+use crate::harness::disconnect;
+use crate::harness::plan::{HARNESS_IDS, mcp_config_path_in};
 use crate::harness::settings::read_settings;
 use crate::http::{client, failure_text};
 use crate::install_paths::normalize_server_url;
@@ -81,7 +83,7 @@ fn default_device_label() -> String {
     }
 }
 
-fn is_loopback_host(host: &str) -> bool {
+pub(crate) fn is_loopback_host(host: &str) -> bool {
     matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]")
 }
 
@@ -354,6 +356,7 @@ async fn exchange_code(base_url: &str, code: &str, verifier: &str) -> Result<Clo
         user_email,
         user_name,
         graph: None,
+        active: true,
     })
 }
 
@@ -442,6 +445,7 @@ pub async fn run_login(argv: &[String], sys: &Sys) -> CommandResult {
             user_email,
             user_name,
             graph: graph.clone(),
+            active: true,
         }
     } else {
         let label = last_of(&parsed, "--name")
@@ -472,7 +476,7 @@ pub async fn run_login(argv: &[String], sys: &Sys) -> CommandResult {
         out.push(format!("account: {email}"));
     }
     out.push(format!("credentials: {}", saved_path.display()));
-    out.push("Next: run `superaligned status` or `superaligned connect --all`.".to_owned());
+    out.push("Next: run `superaligned init --cloud`.".to_owned());
     CommandResult::ok(out)
 }
 
@@ -510,7 +514,41 @@ async fn browser_pkce_login(
     exchange_code(base_url, &code, &verifier).await
 }
 
-pub fn run_logout(argv: &[String], sys: &Sys) -> CommandResult {
+async fn revoke_token(base_url: &str, token: &str) -> Result<(), String> {
+    let http = client()?;
+    let url = format!("{}/api/cloud/v1/token", base_url.trim_end_matches('/'));
+
+    let res = http
+        .delete(&url)
+        .bearer_auth(token)
+        .timeout(HTTP_TIMEOUT)
+        .send()
+        .await
+        .map_err(|e| format!("request to {url} failed: {}", failure_text(&e)))?;
+    let status = res.status();
+
+    if status.is_success() || status.as_u16() == 401 {
+        return Ok(());
+    }
+    Err(format!("{url} returned HTTP {status}"))
+}
+
+fn disconnect_token_harnesses(token: &str, sys: &Sys) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for id in HARNESS_IDS {
+        let path = mcp_config_path_in(id, &sys.home, &sys.env);
+        if !std::fs::read_to_string(&path).is_ok_and(|raw| raw.contains(token)) {
+            continue;
+        }
+        if let Some((path, note)) = disconnect(id, &sys.home, &sys.env, false).map_err(|e| e.0)? {
+            out.push(format!("disconnected {id} from {path}"));
+            out.extend(note);
+        }
+    }
+    Ok(out)
+}
+
+pub async fn run_logout(argv: &[String], sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(logout_usage());
     }
@@ -519,13 +557,64 @@ pub fn run_logout(argv: &[String], sys: &Sys) -> CommandResult {
         err.extend(logout_usage());
         return CommandResult::fail(err);
     }
+
+    let Some(profile) = cloud::load(&sys.home) else {
+        return CommandResult::ok(vec!["Not signed in to Superaligned Cloud.".to_owned()]);
+    };
+
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    if profile.active && crate::commands::use_mode::local_config_for(None, sys).is_some() {
+        match crate::commands::use_mode::switch_to_local(false, None, sys).await {
+            Ok(switched) => {
+                out.push(format!("mode: local  {}", switched.url));
+                if !switched.reconnected.is_empty() {
+                    out.push(format!("reconnected: {}", switched.reconnected.join(", ")));
+                }
+                out.extend(switched.out);
+            }
+            Err(failed) => {
+                err.extend(failed.err);
+            }
+        }
+    }
+
+    match revoke_token(&profile.url, &profile.token).await {
+        Ok(()) => out.push(format!("Revoked token on {}", profile.url)),
+        Err(e) => err.push(format!("warning: could not revoke token on server: {e}")),
+    }
+
+    match disconnect_token_harnesses(&profile.token, sys) {
+        Ok(lines) => out.extend(lines),
+        Err(e) => {
+            err.push(e);
+            return CommandResult {
+                exit_code: 1,
+                out,
+                err,
+            };
+        }
+    }
+
     match cloud::remove(&sys.home) {
-        Ok(true) => CommandResult::ok(vec![format!(
+        Ok(_) => out.push(format!(
             "Signed out of Superaligned Cloud (removed {}).",
             cloud::cloud_config_path(&sys.home).display()
-        )]),
-        Ok(false) => CommandResult::ok(vec!["Not signed in to Superaligned Cloud.".to_owned()]),
-        Err(e) => CommandResult::fail(vec![e]),
+        )),
+        Err(e) => {
+            err.push(e);
+            return CommandResult {
+                exit_code: 1,
+                out,
+                err,
+            };
+        }
+    }
+
+    CommandResult {
+        exit_code: 0,
+        out,
+        err,
     }
 }
 
@@ -547,24 +636,31 @@ pub async fn run_status(
     };
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
     let url_flag = last_of(&parsed, "--url");
+    let env_url = read_settings(&sys.env).url;
+    let override_source: Option<&str> = if url_flag.is_some() {
+        Some("--url")
+    } else if env_url.is_some() {
+        Some("SUPERALIGNED_URL")
+    } else if explicit_config.is_some() {
+        Some("--config")
+    } else {
+        None
+    };
     let base_url = match base_of(explicit_config, url_flag, sys) {
         Ok(u) => u,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let cloud_profile = cloud::load(&sys.home);
+    let stored_cloud = cloud::load(&sys.home);
+    let active_cloud = stored_cloud.as_ref().filter(|p| p.active);
+    let cloud_signed_in = stored_cloud.is_some();
     let token = token_of(&base_url, sys);
     let has_local_config = explicit_config.is_some()
         || read_config_path(&[], &sys.cwd, &sys.home)
             .ok()
             .and_then(|p| load_config_file(&p, &sys.env, false).ok())
             .is_some();
-    let mode = if cloud_profile
-        .as_ref()
-        .is_some_and(|p| cloud::same_origin(&p.url, &base_url))
-    {
+    let mode = if active_cloud.is_some() {
         "cloud"
-    } else if !base_url.contains("127.0.0.1") && !base_url.contains("localhost") {
-        "remote"
     } else {
         "local"
     };
@@ -594,7 +690,7 @@ pub async fn run_status(
         .await
         .is_ok_and(|r| r.status().is_success());
 
-    let account = cloud_profile
+    let account = stored_cloud
         .as_ref()
         .filter(|p| cloud::same_origin(&p.url, &base_url))
         .and_then(|p| p.user_email.clone());
@@ -603,6 +699,8 @@ pub async fn run_status(
         let payload = json!({
             "mode": mode,
             "url": base_url,
+            "cloud_signed_in": cloud_signed_in,
+            "override": override_source,
             "authenticated": token.is_some(),
             "account": account,
             "graph": graph,
@@ -624,9 +722,21 @@ pub async fn run_status(
         };
     }
 
+    let mode_line = if mode == "local"
+        && let Some(profile) = stored_cloud.as_ref()
+    {
+        let who = profile
+            .user_email
+            .as_deref()
+            .or(profile.user_name.as_deref())
+            .unwrap_or(profile.url.as_str());
+        format!("mode: {mode}  {base_url}   (cloud: signed in as {who})")
+    } else {
+        format!("mode: {mode}  {base_url}")
+    };
+
     let mut out = vec![
-        format!("mode: {mode}"),
-        format!("url: {base_url}"),
+        mode_line,
         format!(
             "auth: {}",
             if let Some(email) = account {
@@ -655,9 +765,12 @@ pub async fn run_status(
             }
         ),
     ];
+    if let Some(src) = override_source {
+        out.push(format!("override: {src}"));
+    }
     if mode == "local" && !has_local_config && !healthy {
         out.push(
-            "Run `superaligned login` for Personal Cloud or `superaligned init` for local mode."
+            "Run `superaligned use cloud` for Personal Cloud or `superaligned init` for local mode."
                 .to_owned(),
         );
     }
@@ -720,6 +833,9 @@ mod tests {
             if req.starts_with("GET /v1/health ") {
                 return (200, json!({"ok": true}).to_string());
             }
+            if req.starts_with("DELETE /api/cloud/v1/token ") {
+                return (200, json!({"revoked": true}).to_string());
+            }
             (404, json!({"error": "not found"}).to_string())
         })
         .await;
@@ -732,6 +848,8 @@ mod tests {
         assert_eq!(good.exit_code, 0, "{:?}", good.err);
         assert!(!good.out.join("\n").contains("sa_pat_good"));
         assert!(good.out.join("\n").contains("alice@example.com"));
+        assert!(good.out.join("\n").contains("superaligned init --cloud"));
+        assert!(!good.out.join("\n").contains("connect --all"));
 
         let st = run_status(&strs(&["--json"]), None, &sys).await;
         assert_eq!(st.exit_code, 0, "{:?}", st.err);
@@ -741,8 +859,72 @@ mod tests {
         assert_eq!(parsed["account"], "alice@example.com");
         assert_eq!(parsed["server"]["healthy"], true);
 
-        let out = run_logout(&[], &sys);
+        let claude_path = mcp_config_path_in("claude-code", &sys.home, &sys.env);
+        let cursor_path = mcp_config_path_in("cursor", &sys.home, &sys.env);
+        for (path, token) in [
+            (&claude_path, "sa_pat_good"),
+            (&cursor_path, "sa_pat_other"),
+        ] {
+            if let Some(dir) = std::path::Path::new(path).parent() {
+                std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{e}"));
+            }
+            let cfg = json!({"mcpServers": {"superaligned": {
+                "url": "https://x/mcp",
+                "headers": {"Authorization": format!("Bearer {token}")}
+            }}});
+            std::fs::write(path, cfg.to_string()).unwrap_or_else(|e| panic!("{e}"));
+        }
+
+        let out = run_logout(&[], &sys).await;
         assert_eq!(out.exit_code, 0, "{:?}", out.err);
+        assert!(cloud::load(&sys.home).is_none());
+
+        let all = [out.out.clone(), out.err.clone()].concat().join("\n");
+        assert!(!all.contains("sa_pat_good"));
+        assert!(all.contains("disconnected claude-code"));
+
+        let del = stub
+            .requests()
+            .into_iter()
+            .find(|r| r.starts_with("DELETE /api/cloud/v1/token "))
+            .unwrap_or_else(|| panic!("no DELETE sent"));
+        assert!(
+            del.to_ascii_lowercase()
+                .contains("authorization: bearer sa_pat_good")
+        );
+
+        let claude: Value = serde_json::from_str(
+            &std::fs::read_to_string(&claude_path).unwrap_or_else(|e| panic!("{e}")),
+        )
+        .unwrap_or_default();
+        assert!(claude.pointer("/mcpServers/superaligned").is_none());
+        let cursor = std::fs::read_to_string(&cursor_path).unwrap_or_default();
+        assert!(cursor.contains("sa_pat_other"));
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn logout_warns_and_signs_out_when_cloud_unreachable() {
+        let sys = temp_sys("logout-down");
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
+            l.local_addr().map(|a| a.port()).unwrap_or(0)
+        };
+        let profile = CloudProfile {
+            url: format!("http://127.0.0.1:{port}"),
+            token: "sa_pat_down".to_owned(),
+            user_email: None,
+            user_name: None,
+            graph: None,
+            active: true,
+        };
+        cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
+
+        let out = run_logout(&[], &sys).await;
+        assert_eq!(out.exit_code, 0);
+        assert!(out.err.join("\n").contains("could not revoke"));
+        assert!(!out.err.join("\n").contains("sa_pat_down"));
         assert!(cloud::load(&sys.home).is_none());
 
         let _ = std::fs::remove_dir_all(&sys.home);

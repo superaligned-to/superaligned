@@ -253,7 +253,7 @@ pub fn load_worker_config_summary_for(sys: &Sys) -> Result<WorkerConfigSummary, 
     let path = resolve_worker_config_path(None, sys);
     let default_state = Path::new(&state_dir(home)).join("worker");
     let settings = read_settings(env);
-    let cloud_profile = crate::cloud::load(home);
+    let cloud_profile = crate::cloud::active(home);
     let env_server_url = settings.url;
     let env_token = settings.token;
     let env_aclp_token = read_worker_token(env);

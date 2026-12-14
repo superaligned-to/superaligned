@@ -349,7 +349,7 @@ async fn restart_service_with<R: ServiceRestartOps>(
     if !server_loaded && !worker_loaded {
         return ServiceRestart::NotLoaded;
     }
-    if !server_loaded && explicit_config.is_none() && crate::cloud::load(&sys.home).is_some() {
+    if !server_loaded && explicit_config.is_none() && crate::cloud::active(&sys.home).is_some() {
         return command_result_to_restart(ops.install_cloud_worker(sys).await);
     }
     if !server_loaded && !needs_migration {

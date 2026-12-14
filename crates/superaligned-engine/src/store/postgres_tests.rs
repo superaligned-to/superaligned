@@ -495,6 +495,36 @@ async fn a_server_error_names_the_message_and_sqlstate() {
 }
 
 #[tokio::test]
+async fn a_denied_extension_names_the_permission_and_hint() {
+    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
+        eprintln!(
+            "PostgreSQL denied extension test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset"
+        );
+        return;
+    };
+    let (client, driver) = crate::store::tests_support::connect(&url).await;
+    let role = format!("test_role_{}", uuid::Uuid::new_v4().simple());
+    let err = client
+        .batch_execute(&format!(
+            "begin; create role {role} nosuperuser; set local role {role}; create extension postgres_fdw"
+        ))
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("a non-superuser must not create postgres_fdw"));
+    let text = describe_error(&err);
+    client
+        .batch_execute("rollback")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        text,
+        "db error: ERROR: permission denied to create extension \"postgres_fdw\" (SQLSTATE 42501); HINT: Must be superuser to create this extension."
+    );
+    drop(client);
+    let _ = driver.await;
+}
+
+#[tokio::test]
 async fn reading_the_schema_version_never_creates_the_schema() {
     let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
         eprintln!(

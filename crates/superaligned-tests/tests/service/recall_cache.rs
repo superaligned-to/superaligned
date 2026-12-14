@@ -166,6 +166,7 @@ async fn a_graph_ontology_is_used_by_writes_and_recall() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(write)],
             },
         )
@@ -206,6 +207,7 @@ async fn writing_the_same_content_twice_answers_with_the_first_memory() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(w.clone())],
             },
         )
@@ -223,6 +225,7 @@ async fn writing_the_same_content_twice_answers_with_the_first_memory() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(w)],
             },
         )
@@ -252,6 +255,7 @@ async fn every_write_path_is_seen_by_the_next_recall() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(w)],
             },
         )
@@ -271,6 +275,7 @@ async fn every_write_path_is_seen_by_the_next_recall() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Retract(BatchRetractOp::new(
                     &written_id,
                     SupersessionCause::Correction,
@@ -478,6 +483,7 @@ async fn with_memories_populates_metadata_workspace_and_relations() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(target)],
             },
         )
@@ -503,6 +509,7 @@ async fn with_memories_populates_metadata_workspace_and_relations() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(second)],
             },
         )

@@ -1142,6 +1142,22 @@ pub async fn run_cloud_worker_service_with<O: Ops>(
     }
 }
 
+pub(crate) fn worker_service_supported() -> bool {
+    cfg!(any(target_os = "macos", target_os = "linux"))
+}
+
+pub(crate) fn worker_service_installed_in(home: &str) -> bool {
+    if cfg!(target_os = "macos") {
+        Path::new(&worker_plist_path(home)).exists()
+            || Path::new(&plist_of(home, LEGACY_WORKER_LABEL)).exists()
+    } else if cfg!(target_os = "linux") {
+        Path::new(&super::systemd::worker_unit_path(home)).exists()
+            || Path::new(&super::systemd::legacy_worker_unit_path(home)).exists()
+    } else {
+        false
+    }
+}
+
 pub async fn run_cloud_worker_service(argv: &[String], sys: &Sys) -> CommandResult {
     if let Some(early) = check_args(argv) {
         return early;
@@ -1276,7 +1292,7 @@ pub async fn restart_worker_or_migrate(
             || superaligned_engine::service::config::read_config_path(&[], &sys.cwd, &sys.home)
                 .ok()
                 .is_some_and(|p| Path::new(&p).exists());
-        if !server_legacy && !server_config_exists && crate::cloud::load(&sys.home).is_some() {
+        if !server_legacy && !server_config_exists && crate::cloud::active(&sys.home).is_some() {
             return command_ok(run_cloud_worker_service(&["install".to_owned()], sys).await);
         }
         let (config_path, cfg) = load_server_cfg(explicit_config, sys)?;

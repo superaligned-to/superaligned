@@ -148,10 +148,20 @@ mod tests {
         assert!(on.embeddings.is_active());
         assert_eq!(on.embeddings.effective_model(), "text-embedding-3-small");
         assert_eq!(on.embeddings.api_key.as_deref(), Some("sk-test"));
+        let derived = cfg_of(&[
+            ("SUPERALIGNED_EMBEDDINGS_MODE", "openai"),
+            ("SUPERALIGNED_EMBEDDINGS_MODEL", "text-embedding-3-small"),
+        ])
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(derived.embeddings.is_active());
+        assert_eq!(
+            derived.embeddings.effective_base_url().as_deref(),
+            Some("https://api.openai.com/v1")
+        );
         let e = cfg_of(&[("SUPERALIGNED_EMBEDDINGS_MODE", "openai")])
             .err()
             .unwrap_or_default();
-        assert!(e.contains("base_url"), "{e}");
+        assert!(e.contains("model"), "{e}");
         let stopped =
             cfg_of(&[("SUPERALIGNED_EMBEDDINGS_MODE", "off")]).unwrap_or_else(|e| panic!("{e}"));
         assert!(!stopped.embeddings.enabled);

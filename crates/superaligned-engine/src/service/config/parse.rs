@@ -209,12 +209,6 @@ impl Config {
                         .to_owned(),
                 );
             }
-            if self.embeddings.effective_base_url().is_none() {
-                return Some(
-                    "embeddings.enabled is true with mode \"openai\" but embeddings.base_url is not set"
-                        .to_owned(),
-                );
-            }
             if self.embeddings.effective_model().is_empty() {
                 return Some(
                     "embeddings.enabled is true but embeddings.model is not set".to_owned(),

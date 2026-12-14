@@ -1258,3 +1258,34 @@ async fn recall_boolean_flags_support_equals_no_prefix_and_bare_values() {
         })
     );
 }
+
+#[test]
+fn base_of_ignores_inactive_cloud_profile_and_keeps_active_one() {
+    let sys = temp_sys("base-of-active");
+    let mut profile = crate::cloud::CloudProfile {
+        url: "https://app.superaligned.to".to_owned(),
+        token: "tok".to_owned(),
+        user_email: None,
+        user_name: None,
+        graph: None,
+        active: true,
+    };
+    crate::cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        base_of(None, None, &sys).unwrap_or_else(|e| panic!("{e}")),
+        "https://app.superaligned.to"
+    );
+
+    profile.active = false;
+    crate::cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        base_of(None, None, &sys).unwrap_or_else(|e| panic!("{e}")),
+        DEFAULT_URL
+    );
+    assert_eq!(
+        base_of(None, Some("https://app.superaligned.to"), &sys).unwrap_or_else(|e| panic!("{e}")),
+        "https://app.superaligned.to"
+    );
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}

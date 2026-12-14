@@ -51,6 +51,7 @@ async fn memory_service_erase_node_requires_erase_scope_and_leaves_tombstone() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(BatchWriteOp::new(
                     "sensitive fact to erase",
                     "fact",
@@ -152,6 +153,7 @@ async fn erase_node_scrubs_all_versions() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: Some("s-erase".to_owned()),
+                agent: None,
                 operations: vec![BatchOp::Write(op)],
             },
         )

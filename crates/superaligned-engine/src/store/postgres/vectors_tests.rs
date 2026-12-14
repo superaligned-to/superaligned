@@ -14,13 +14,18 @@ fn unit(raw: &[f32]) -> Vec<f32> {
 }
 
 async fn has_pgvector(store: &PostgresStore) -> bool {
-    count(
-        store,
-        "select count(*) from pg_extension where extname = 'vector' and $1 = ''",
-        "",
-    )
-    .await
-        > 0
+    let available =
+        "select count(*) from pg_available_extensions where name = 'vector' and $1 = ''";
+    if count(store, available, "").await == 0 {
+        return false;
+    }
+    let installed = "select count(*) from pg_extension where extname = 'vector' and $1 = ''";
+    assert_eq!(
+        count(store, installed, "").await,
+        1,
+        "pgvector is available but was not installed"
+    );
+    true
 }
 
 async fn embed_pending(storage: &PostgresStorage, vecs: &[(&str, [f32; 4])]) -> Vec<String> {

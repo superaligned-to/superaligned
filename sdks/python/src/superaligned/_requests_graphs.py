@@ -36,6 +36,7 @@ class GraphGcRequest(GraphModel):
 class ApplyBatchRequest(GraphModel):
     idempotency_key: str | None = None
     session_key: str | None = None
+    agent: str | None = None
     operations: list[dict[str, JsonValue]] = Field(min_length=1)
 
 

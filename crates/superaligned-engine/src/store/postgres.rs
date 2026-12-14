@@ -32,7 +32,7 @@ pub use accounts::Accounts;
 pub use aliases::ALIAS;
 pub use derive::DERIVED;
 pub use encoding::{decode_uri_component, encode_uri_component};
-pub use graphs::{Graph, Graphs};
+pub use graphs::{Graph, Graphs, Standing};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
