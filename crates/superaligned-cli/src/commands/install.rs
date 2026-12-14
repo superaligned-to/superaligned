@@ -8,9 +8,9 @@ use crate::commands::auth::is_loopback_host;
 use crate::commands::hook::hook_env_from_sys;
 use crate::harness::aclp::{
     DEFAULT_ACLP_SERVER_NAME, all_connectable_harnesses, apply_connect_with_openclaw,
-    is_hook_installed, is_supported_harness, kind_of, preview_connect_with_openclaw,
-    read_worker_aclp_token, read_worker_server_url, resolve_aclp_url_with_env,
-    validate_server_name,
+    is_hook_installed, is_supported_harness, kind_of, preflight_connect_with_openclaw,
+    preview_connect_with_openclaw, read_worker_aclp_token, read_worker_server_url,
+    resolve_aclp_url_with_env, validate_server_name,
 };
 use crate::harness::detect::{detect_all, detect_harness, display_name};
 use crate::harness::install::{apply, is_registered_in_raw};
@@ -168,7 +168,6 @@ fn list_harnesses(rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
             let has_native_mcp = is_harness_id(id);
             let has_aclp_mcp = support == Some(Support::Mcp);
             let has_hook = matches!(support, Some(Support::Lifecycle | Support::Observe));
-            let mcp = has_native_mcp || has_aclp_mcp;
             let found = mcp_det.is_some_and(|d| d.found)
                 || aclp_hid.is_some_and(|h| aclp_found.contains(&h));
             let native_mcp_connected = has_native_mcp && {
@@ -177,6 +176,8 @@ fn list_harnesses(rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
                     .ok()
                     .is_some_and(|raw| is_registered_in_raw(id, &raw))
             };
+            let mcp =
+                (has_native_mcp && (id != "openclaw" || native_mcp_connected)) || has_aclp_mcp;
             let aclp_installed = aclp_hid.is_some_and(|h| is_hook_installed(h, sys));
             let mcp_connected = native_mcp_connected || (has_aclp_mcp && aclp_installed);
             let hook_connected = has_hook && aclp_installed;
@@ -265,6 +266,23 @@ fn connect_one(
     out: &mut Vec<String>,
     notes: &mut Vec<String>,
 ) -> Result<(), String> {
+    let aclp_target = (!args.mcp_only)
+        .then(|| HarnessId::parse(harness))
+        .flatten();
+    let openclaw_cfg = aclp_target.and_then(|hid| {
+        (hid == HarnessId::Openclaw).then(|| OpenclawPluginConfig {
+            url: args.server.clone(),
+            aclp_url: Some(args.aclp_url.clone()),
+            token: args.token.clone(),
+            aclp_token: read_worker_aclp_token(&sys.home, &sys.env),
+        })
+    });
+    if !args.dry
+        && let Some(hid) = aclp_target
+    {
+        preflight_connect_with_openclaw(hid, openclaw_cfg.clone(), sys)?;
+    }
+
     let verb = if args.dry {
         "would connect"
     } else {
@@ -299,15 +317,7 @@ fn connect_one(
         }
     }
 
-    if !args.mcp_only
-        && let Some(hid) = HarnessId::parse(harness)
-    {
-        let openclaw_cfg = (hid == HarnessId::Openclaw).then(|| OpenclawPluginConfig {
-            url: args.server.clone(),
-            aclp_url: Some(args.aclp_url.clone()),
-            token: args.token.clone(),
-            aclp_token: read_worker_aclp_token(&sys.home, &sys.env),
-        });
+    if let Some(hid) = aclp_target {
         if args.dry {
             let (lines, hook_notes) = preview_connect_with_openclaw(
                 hid,
@@ -765,9 +775,9 @@ mod tests {
     fn every_mcp_and_aclp_harness_can_be_connected() {
         let sys = home("all31");
         let all = all_connectable_harnesses();
-        assert_eq!(HARNESS_IDS.len(), 26);
-        assert_eq!(ALL_HARNESSES.len(), 27);
-        assert_eq!(all.len(), 31);
+        assert_eq!(HARNESS_IDS.len(), 25);
+        assert_eq!(ALL_HARNESSES.len(), 26);
+        assert_eq!(all.len(), 30);
 
         for &h in &all {
             let r = run_install(None, &args(&[h, "--url", "http://127.0.0.1:8787"]), &sys);
@@ -885,8 +895,8 @@ mod tests {
             serde_json::from_str(&r.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
         let arr = items.as_array().unwrap_or_else(|| panic!("expected array"));
         assert!(
-            arr.len() >= 27,
-            "expected >=27 harnesses, got {}",
+            arr.len() >= 26,
+            "expected >=26 harnesses, got {}",
             arr.len()
         );
         let claude = arr
@@ -1546,7 +1556,7 @@ mod tests {
     }
 
     #[test]
-    fn all_31_harnesses_matrix_connect_status_list_idempotent_disconnect_and_env_overrides() {
+    fn all_30_harnesses_matrix_connect_status_list_idempotent_disconnect_and_env_overrides() {
         use aclp_hooks::Edit;
 
         use crate::commands::uninstall::run_uninstall;
@@ -1555,7 +1565,7 @@ mod tests {
         use crate::harness::plan::Merge;
 
         let harnesses = all_connectable_harnesses();
-        assert_eq!(harnesses.len(), 31, "expected 31 harnesses: {harnesses:?}");
+        assert_eq!(harnesses.len(), 30, "expected 30 harnesses: {harnesses:?}");
 
         for harness in harnesses {
             let mut sys = home(&format!("matrix-{harness}"));
@@ -1716,7 +1726,7 @@ mod tests {
             );
 
             let expected_override_dir: Option<&Path> = match harness {
-                "opencode" | "goose" | "zed" | "moltis" | "amp" | "devin-cli" => Some(&custom_xdg),
+                "opencode" | "goose" | "zed" | "amp" | "devin-cli" => Some(&custom_xdg),
                 "codex" | "chatgpt-desktop" => Some(&custom_codex),
                 "gemini-cli" => Some(&custom_gemini),
                 "copilot-cli" => Some(&custom_copilot),
@@ -1739,7 +1749,7 @@ mod tests {
             let expect_hook = matches!(support, Some(Support::Lifecycle | Support::Observe));
 
             let statuses = status_all(&sys.home, &sys.env, &[], "");
-            assert_eq!(statuses.len(), 31, "{harness}: status_all len");
+            assert_eq!(statuses.len(), 30, "{harness}: status_all len");
             let st = statuses
                 .iter()
                 .find(|s| s.id == harness)
@@ -1764,7 +1774,7 @@ mod tests {
             let list_arr = list_val
                 .as_array()
                 .unwrap_or_else(|| panic!("expected json array"));
-            assert_eq!(list_arr.len(), 31);
+            assert_eq!(list_arr.len(), 30);
             let item = list_arr
                 .iter()
                 .find(|v| v["id"] == harness)
@@ -1994,6 +2004,178 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{e}"));
         assert!(after_doc["mcp"]["servers"].get("superaligned").is_none());
         assert!(after_doc["mcp"]["servers"].get("sibling").is_some());
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn corrupt_claude_settings_fails_with_filename_and_does_not_write_claude_json() {
+        let sys = home("corrupt-hook");
+        let root = PathBuf::from(&sys.home);
+        let settings = root.join(".claude").join("settings.json");
+        std::fs::create_dir_all(settings.parent().unwrap_or_else(|| panic!("no parent")))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let corrupt = "{ \"hooks\": [ broken json";
+        std::fs::write(&settings, corrupt).unwrap_or_else(|e| panic!("{e}"));
+
+        let res = run_install(
+            None,
+            &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        );
+        assert_eq!(res.exit_code, 1);
+        let err = res.err.join("\n");
+        assert!(
+            err.contains(&settings.to_string_lossy().into_owned()),
+            "error missing filename: {err}"
+        );
+        assert!(
+            !root.join(".claude.json").exists(),
+            "should not have partially written .claude.json"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&settings).unwrap_or_default(),
+            corrupt
+        );
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn corrupt_goose_and_hermes_yaml_fail_without_mutating_files() {
+        let mut sys = home("corrupt-yaml");
+        let root = PathBuf::from(&sys.home);
+        let xdg = root.join("xdg");
+        let hermes_home = root.join("hermes-home");
+        sys.env.insert(
+            "XDG_CONFIG_HOME".to_owned(),
+            xdg.to_string_lossy().into_owned(),
+        );
+        sys.env.insert(
+            "HERMES_HOME".to_owned(),
+            hermes_home.to_string_lossy().into_owned(),
+        );
+
+        let goose_cfg = xdg.join("goose").join("config.yaml");
+        std::fs::create_dir_all(goose_cfg.parent().unwrap_or_else(|| panic!("no parent")))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let bad_goose = "GOOSE_PROVIDER: anthropic\nextensions:\n\tbad: [unclosed\n";
+        std::fs::write(&goose_cfg, bad_goose).unwrap_or_else(|e| panic!("{e}"));
+        let r_goose = run_install(
+            None,
+            &args(&["goose", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        );
+        assert_eq!(r_goose.exit_code, 1);
+        assert!(
+            r_goose.err.join("\n").contains("config.yaml"),
+            "{:?}",
+            r_goose.err
+        );
+        assert_eq!(
+            std::fs::read_to_string(&goose_cfg).unwrap_or_default(),
+            bad_goose
+        );
+
+        let hermes_cfg = hermes_home.join("config.yaml");
+        std::fs::create_dir_all(&hermes_home).unwrap_or_else(|e| panic!("{e}"));
+        let bad_hermes = "model: gpt-5\nmcp_servers: {unclosed: true\n";
+        std::fs::write(&hermes_cfg, bad_hermes).unwrap_or_else(|e| panic!("{e}"));
+        let r_hermes = run_install(
+            None,
+            &args(&["hermes", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        );
+        assert_eq!(r_hermes.exit_code, 1);
+        assert!(
+            r_hermes.err.join("\n").contains("config.yaml"),
+            "{:?}",
+            r_hermes.err
+        );
+        assert_eq!(
+            std::fs::read_to_string(&hermes_cfg).unwrap_or_default(),
+            bad_hermes
+        );
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn connect_openclaw_reports_accurate_mcp_and_hook_fields_in_list_json() {
+        let sys = home("oc-list");
+        let conn = run_install(
+            None,
+            &args(&["openclaw", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        );
+        assert_eq!(conn.exit_code, 0, "{:?}", conn.err);
+        let listed = run_install(None, &args(&["--list", "--json"]), &sys);
+        assert_eq!(listed.exit_code, 0, "{:?}", listed.err);
+        let items: serde_json::Value =
+            serde_json::from_str(&listed.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+        let oc = items
+            .as_array()
+            .and_then(|a| a.iter().find(|v| v["id"] == "openclaw"))
+            .unwrap_or_else(|| panic!("missing openclaw"));
+        assert_eq!(oc["connected"], true, "{oc}");
+        assert_eq!(oc["hookConnected"], true, "{oc}");
+        assert_eq!(oc["mcp"], false, "{oc}");
+        assert_eq!(oc["mcpConnected"], false, "{oc}");
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn connect_honors_claude_config_dir_and_opencode_config_dir_end_to_end() {
+        use crate::commands::uninstall::run_uninstall;
+
+        let mut sys = home("env-claude-opencode");
+        let root = PathBuf::from(&sys.home);
+        let claude_dir = root.join("claude-custom");
+        let opencode_dir = root.join("opencode-custom");
+        let xdg_dir = root.join("xdg-other");
+        sys.env.insert(
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            claude_dir.to_string_lossy().into_owned(),
+        );
+        sys.env.insert(
+            "OPENCODE_CONFIG_DIR".to_owned(),
+            opencode_dir.to_string_lossy().into_owned(),
+        );
+        sys.env.insert(
+            "XDG_CONFIG_HOME".to_owned(),
+            xdg_dir.to_string_lossy().into_owned(),
+        );
+
+        let r_claude = run_install(
+            None,
+            &args(&["claude-code", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        );
+        assert_eq!(r_claude.exit_code, 0, "{:?}", r_claude.err);
+        assert!(claude_dir.join(".claude.json").exists());
+        assert!(claude_dir.join("settings.json").exists());
+        assert!(claude_dir.join("rules").join("superaligned.md").exists());
+        assert!(!root.join(".claude.json").exists());
+        assert!(!root.join(".claude").exists());
+
+        let r_oc = run_install(
+            None,
+            &args(&["opencode", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        );
+        assert_eq!(r_oc.exit_code, 0, "{:?}", r_oc.err);
+        assert!(opencode_dir.join("opencode.json").exists());
+        assert!(opencode_dir.join("plugins").join("aclp.js").exists());
+        assert!(opencode_dir.join("rules").join("superaligned.md").exists());
+        assert!(!xdg_dir.join("opencode").exists());
+
+        let d_claude = run_uninstall(&args(&["claude-code"]), &sys);
+        assert_eq!(d_claude.exit_code, 0, "{:?}", d_claude.err);
+        let d_oc = run_uninstall(&args(&["opencode"]), &sys);
+        assert_eq!(d_oc.exit_code, 0, "{:?}", d_oc.err);
+        assert!(!opencode_dir.join("plugins").join("aclp.js").exists());
+        assert!(!claude_dir.join("rules").join("superaligned.md").exists());
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

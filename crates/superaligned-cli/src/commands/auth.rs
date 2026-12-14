@@ -837,23 +837,19 @@ pub async fn run_status(
                 .to_owned(),
         );
     }
-    if mode == "local" && has_local_config && (!healthy || !worker_healthy) {
+    if healthy && !worker_healthy {
+        out.push("Start: superaligned service install  (or: superaligned-worker)".to_owned());
+        out.push(format!("Logs:  {}", worker_log_path(&sys.home)));
+    } else if !healthy && mode == "local" && has_local_config {
         out.push("Start: superaligned service install  (or: superaligned serve)".to_owned());
-        match (healthy, worker_healthy) {
-            (false, false) => {
-                out.push(format!(
-                    "Logs:  {}  {}",
-                    server_log_path(&sys.home),
-                    worker_log_path(&sys.home)
-                ));
-            }
-            (false, true) => {
-                out.push(format!("Logs:  {}", server_log_path(&sys.home)));
-            }
-            (true, false) => {
-                out.push(format!("Logs:  {}", worker_log_path(&sys.home)));
-            }
-            (true, true) => {}
+        if worker_healthy {
+            out.push(format!("Logs:  {}", server_log_path(&sys.home)));
+        } else {
+            out.push(format!(
+                "Logs:  {}  {}",
+                server_log_path(&sys.home),
+                worker_log_path(&sys.home)
+            ));
         }
     }
     CommandResult {
@@ -1173,7 +1169,7 @@ mod tests {
         assert_eq!(srv_up_wk_down.exit_code, 0);
         let text2 = srv_up_wk_down.out.join("\n");
         assert!(
-            text2.contains("Start: superaligned service install"),
+            text2.contains("Start: superaligned service install  (or: superaligned-worker)"),
             "{text2}"
         );
         assert!(text2.contains(&worker_log_path(&sys.home)), "{text2}");
@@ -1195,7 +1191,7 @@ mod tests {
         assert_eq!(srv_down_wk_up.exit_code, 1);
         let text3 = srv_down_wk_up.out.join("\n");
         assert!(
-            text3.contains("Start: superaligned service install"),
+            text3.contains("Start: superaligned service install  (or: superaligned serve)"),
             "{text3}"
         );
         assert!(text3.contains(&server_log_path(&sys.home)), "{text3}");
@@ -1212,11 +1208,33 @@ mod tests {
         assert_eq!(both_down.exit_code, 1);
         let text4 = both_down.out.join("\n");
         assert!(
-            text4.contains("Start: superaligned service install"),
+            text4.contains("Start: superaligned service install  (or: superaligned serve)"),
             "{text4}"
         );
         assert!(text4.contains(&server_log_path(&sys.home)), "{text4}");
         assert!(text4.contains(&worker_log_path(&sys.home)), "{text4}");
+
+        cloud::save(
+            &sys.home,
+            &CloudProfile {
+                url: srv_up.url.clone(),
+                token: "sa_pat_cloud".to_owned(),
+                user_email: Some("cloud@example.com".to_owned()),
+                user_name: None,
+                graph: None,
+                active: true,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let cloud_wk_down = run_status(&[], None, &sys).await;
+        assert_eq!(cloud_wk_down.exit_code, 0);
+        let text5 = cloud_wk_down.out.join("\n");
+        assert!(
+            text5.contains("Start: superaligned service install  (or: superaligned-worker)"),
+            "{text5}"
+        );
+        assert!(text5.contains(&worker_log_path(&sys.home)), "{text5}");
+        assert!(!text5.contains(&server_log_path(&sys.home)), "{text5}");
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

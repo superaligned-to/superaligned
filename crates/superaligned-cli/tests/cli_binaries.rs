@@ -164,7 +164,7 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
         return;
     }
 
-    if matches!(harness, "codex" | "plasma" | "moltis" | "zeroclaw") {
+    if matches!(harness, "codex" | "plasma" | "zeroclaw") {
         let doc = superaligned_engine::core::toml_json::parse(raw)
             .unwrap_or_else(|e| panic!("{harness} TOML parse: {e}\n{raw}"));
         let servers = match harness {
@@ -258,7 +258,7 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
     let sa = env!("CARGO_BIN_EXE_superaligned");
     let token = "tok_m6_isolated_secret";
 
-    assert_eq!(HARNESS_IDS.len(), 26);
+    assert_eq!(HARNESS_IDS.len(), 25);
     for (idx, &h) in HARNESS_IDS.iter().enumerate() {
         let extra = if idx == 0 {
             vec![("SUPERALIGNED_TOKEN", token)]

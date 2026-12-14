@@ -1,9 +1,9 @@
 ---
 
 name: superaligned
-description: Connect and operate Superaligned as a persistent, deterministic, bitemporal knowledge graph memory across MCP, CLI, and native memory plugins for ZeroClaw, PicoClaw, IronClaw, Nanobot, Moltis, OpenHands, Hermes Agent, OpenClaw, and generic agents.
+description: Connect and operate Superaligned as a persistent, deterministic, bitemporal knowledge graph memory across MCP, CLI, and native memory plugins for ZeroClaw, PicoClaw, IronClaw, Nanobot, OpenHands, Hermes Agent, OpenClaw, and generic agents.
 license: MIT
-compatibility: Requires a local or remote Superaligned engine (HTTP API on port 8787 and Streamable HTTP MCP at /mcp) or the superaligned CLI. Works with ZeroClaw, PicoClaw, IronClaw, Nanobot, Moltis, OpenHands, Hermes Agent, OpenClaw, and any Streamable HTTP MCP or shell agent.
+compatibility: Requires a local or remote Superaligned engine (HTTP API on port 8787 and Streamable HTTP MCP at /mcp) or the superaligned CLI. Works with ZeroClaw, PicoClaw, IronClaw, Nanobot, OpenHands, Hermes Agent, OpenClaw, and any Streamable HTTP MCP or shell agent.
 metadata: {"author": "Superaligned", "version": "0.1.0", "homepage": "https://superaligned.to", "repository": "https://github.com/superaligned-to/superaligned"}
 ---
 
@@ -134,18 +134,6 @@ Add Superaligned under `tools.mcpServers` in Nanobot's JSON configuration:
   }
 }
 ```
-
-### Moltis
-
-Configure Streamable HTTP MCP and lifecycle hooks in `moltis.toml`:
-
-```toml
-[mcp.servers.superaligned]
-transport = "http"
-url = "http://127.0.0.1:8787/mcp"
-```
-
-Wire Moltis `BeforeLLMCall`, `AfterLLMCall`, `BeforeCompaction`, and `AfterAgentEnd` hooks via `[[hooks.hooks]]` or `HOOK.md` to query `/v1/graphs/{graph}/recalls` and emit ACLP events to `http://127.0.0.1:8788/aclp`.
 
 ### OpenHands
 

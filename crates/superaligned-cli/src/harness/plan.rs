@@ -4,7 +4,7 @@ use std::path::Path;
 use serde_json::Value;
 use superaligned_engine::core::compat::{Env, env_value};
 
-pub const HARNESS_IDS: [&str; 26] = [
+pub const HARNESS_IDS: [&str; 25] = [
     "claude-code",
     "openclaw",
     "codex",
@@ -21,7 +21,6 @@ pub const HARNESS_IDS: [&str; 26] = [
     "zed",
     "copilot-cli",
     "openhands",
-    "moltis",
     "continue",
     "zeroclaw",
     "picoclaw",
@@ -40,7 +39,7 @@ pub fn is_harness_id(raw: &str) -> bool {
 
 #[must_use]
 pub fn is_toml_harness(harness: &str) -> bool {
-    matches!(harness, "codex" | "plasma" | "moltis" | "zeroclaw")
+    matches!(harness, "codex" | "plasma" | "zeroclaw")
 }
 
 #[must_use]
@@ -372,7 +371,7 @@ pub fn mcp_key(harness: &str) -> &'static [&'static str] {
     match harness {
         "codex" | "hermes" => &["mcp_servers"],
         "plasma" => &["mcp"],
-        "opencode" | "openclaw" | "moltis" | "zeroclaw" => &["mcp", "servers"],
+        "opencode" | "openclaw" | "zeroclaw" => &["mcp", "servers"],
         "zed" => &["context_servers"],
         "goose" => &["extensions"],
         "picoclaw" => &["tools", "mcp", "servers"],
@@ -432,6 +431,12 @@ fn xdg_config_home(home: &str, env: &Env) -> String {
         .unwrap_or_else(|| path_join(&[home, ".config"]))
 }
 
+fn opencode_config_dir(home: &str, env: &Env) -> String {
+    env_value(env, "OPENCODE_CONFIG_DIR")
+        .filter(|v| is_absolute(v))
+        .unwrap_or_else(|| path_join(&[&xdg_config_home(home, env), "opencode"]))
+}
+
 #[must_use]
 pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
     match harness {
@@ -450,7 +455,7 @@ pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
                 env_value(env, "CODEX_HOME").unwrap_or_else(|| path_join(&[home, ".codex"]));
             path_join(&[&codex_home, "config.toml"])
         }
-        "opencode" => path_join(&[&xdg_config_home(home, env), "opencode", "opencode.json"]),
+        "opencode" => path_join(&[&opencode_config_dir(home, env), "opencode.json"]),
         "droid" => path_join(&[home, ".factory", "mcp.json"]),
         "goose" => path_join(&[&xdg_config_home(home, env), "goose", "config.yaml"]),
         "cline-cli" => path_join(&[
@@ -470,7 +475,6 @@ pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
             path_join(&[&copilot_home, "mcp-config.json"])
         }
         "openhands" => path_join(&[home, ".openhands", "mcp.json"]),
-        "moltis" => path_join(&[&xdg_config_home(home, env), "moltis", "moltis.toml"]),
         "continue" => path_join(&[home, ".continue", "config.json"]),
         "zeroclaw" => path_join(&[home, ".zeroclaw", "config.toml"]),
         "picoclaw" => path_join(&[home, ".picoclaw", "config.json"]),
@@ -485,7 +489,14 @@ pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
         "devin-cli" => path_join(&[&xdg_config_home(home, env), "devin", "mcp_config.json"]),
         "qwen-code" => path_join(&[home, ".qwen", "settings.json"]),
         "omp" => path_join(&[home, ".omp", "agent", "mcp.json"]),
-        _ => path_join(&[home, ".claude.json"]),
+        _ => {
+            if let Some(claude_dir) = env_value(env, "CLAUDE_CONFIG_DIR").filter(|v| is_absolute(v))
+            {
+                path_join(&[&claude_dir, ".claude.json"])
+            } else {
+                path_join(&[home, ".claude.json"])
+            }
+        }
     }
 }
 
@@ -777,8 +788,8 @@ mod tests {
     }
 
     #[test]
-    fn all_26_mcp_targets_build_valid_plans_with_expected_paths_and_schemas() {
-        assert_eq!(HARNESS_IDS.len(), 26);
+    fn all_25_mcp_targets_build_valid_plans_with_expected_paths_and_schemas() {
+        assert_eq!(HARNESS_IDS.len(), 25);
         for (h, path, merge) in [
             (
                 "droid",
@@ -819,11 +830,6 @@ mod tests {
                 "openhands",
                 "/home/test/.openhands/mcp.json",
                 Merge::Json(&["mcpServers"]),
-            ),
-            (
-                "moltis",
-                "/home/test/.config/moltis/moltis.toml",
-                Merge::Toml(&["mcp", "servers"]),
             ),
             (
                 "continue",
@@ -944,6 +950,37 @@ mod tests {
         assert_eq!(
             pico["tools"]["mcp"]["servers"]["superaligned"]["url"],
             "http://127.0.0.1:8787/mcp"
+        );
+    }
+
+    #[test]
+    fn env_overrides_claude_config_dir_and_opencode_config_dir() {
+        let env = env_of([
+            ("CLAUDE_CONFIG_DIR", "/custom/claude"),
+            ("XDG_CONFIG_HOME", "/custom/xdg"),
+            ("OPENCODE_CONFIG_DIR", "/custom/opencode"),
+        ]);
+        assert_eq!(
+            mcp_config_path_in("claude-code", "/home/test", &env),
+            "/custom/claude/.claude.json"
+        );
+        assert_eq!(
+            mcp_config_path_in("opencode", "/home/test", &env),
+            "/custom/opencode/opencode.json"
+        );
+
+        let rel_env = env_of([
+            ("CLAUDE_CONFIG_DIR", "relative/claude"),
+            ("OPENCODE_CONFIG_DIR", "relative/opencode"),
+            ("XDG_CONFIG_HOME", "/custom/xdg"),
+        ]);
+        assert_eq!(
+            mcp_config_path_in("claude-code", "/home/test", &rel_env),
+            "/home/test/.claude.json"
+        );
+        assert_eq!(
+            mcp_config_path_in("opencode", "/home/test", &rel_env),
+            "/custom/xdg/opencode/opencode.json"
         );
     }
 

@@ -300,11 +300,14 @@ fn probe_codex_auth(bin: &Path, home: &str, env: &Env) -> CliAuthState {
     }
 }
 
-fn probe_claude_auth(bin: &Path, home: &str) -> CliAuthState {
+fn probe_claude_auth(bin: &Path, home: &str, env: &Env) -> CliAuthState {
     let mut cmd = Command::new(bin);
     cmd.args(["auth", "status"]);
     if !home.is_empty() {
         cmd.env("HOME", home);
+    }
+    if let Some(cc) = env_key(env, "CLAUDE_CONFIG_DIR") {
+        cmd.env("CLAUDE_CONFIG_DIR", cc);
     }
     match run_cmd_timeout(cmd, PROBE_CMD_TIMEOUT) {
         Some((code, out)) => {
@@ -406,9 +409,10 @@ pub async fn probe_providers_live(home: &str, env: &Env) -> ProviderProbes {
     });
 
     let home_claude = home.to_owned();
+    let env_claude = env.clone();
     let claude_task = tokio::task::spawn_blocking(move || {
         claude_bin.as_deref().map_or(CliAuthState::Unknown, |b| {
-            probe_claude_auth(b, &home_claude)
+            probe_claude_auth(b, &home_claude, &env_claude)
         })
     });
 
@@ -584,13 +588,22 @@ pub(crate) fn run_live_cli_login(
             .stdin(Stdio::inherit())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit());
+        if !home.is_empty() {
+            cmd.env("HOME", home);
+        }
+        if let Some(ch) = env_key(env, "CODEX_HOME") {
+            cmd.env("CODEX_HOME", ch);
+        }
+        if let Some(cc) = env_key(env, "CLAUDE_CONFIG_DIR") {
+            cmd.env("CLAUDE_CONFIG_DIR", cc);
+        }
         let ok = cmd.status().is_ok_and(|s| s.success());
         if !ok {
             return false;
         }
         match cli {
             "codex" => probe_codex_auth(&bin, home, env) == CliAuthState::SignedIn,
-            "claude-code" => probe_claude_auth(&bin, home) == CliAuthState::SignedIn,
+            "claude-code" => probe_claude_auth(&bin, home, env) == CliAuthState::SignedIn,
             _ => true,
         }
     })
@@ -1583,14 +1596,48 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
         return CommandResult::ok(Vec::new());
     }
 
-    if !verified.server_ok {
-        let _ = log::warn("Agents will fail to connect until Superaligned is running.");
-        let _ = log::step("Start: superaligned service install  or  superaligned serve");
-        let _ = outro("Configured. Start: superaligned service install  or  superaligned serve");
-    } else {
-        let _ = outro("Ready. Try: superaligned recall \"what are we working on?\"");
+    let outcome = no_service_outcome(&verified);
+    if let Some(warn) = outcome.warn {
+        let _ = log::warn(warn);
     }
+    if let Some(step) = outcome.step {
+        let _ = log::step(step);
+    }
+    let _ = outro(outcome.outro);
     CommandResult::ok(Vec::new())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NoServiceOutcome {
+    warn: Option<&'static str>,
+    step: Option<&'static str>,
+    outro: &'static str,
+}
+
+fn no_service_outcome(verified: &LiveVerification) -> NoServiceOutcome {
+    if !verified.server_ok || !verified.mcp_ok {
+        NoServiceOutcome {
+            warn: Some(if verified.server_ok {
+                "Server is up, but MCP verification failed; agents will not connect."
+            } else {
+                "Agents will fail to connect until Superaligned is running."
+            }),
+            step: Some("Start: superaligned service install  or  superaligned serve"),
+            outro: "Configured. Start: superaligned service install  or  superaligned serve",
+        }
+    } else if !verified.worker_ok {
+        NoServiceOutcome {
+            warn: Some("Worker is not running; automatic memory extraction is paused."),
+            step: Some("Start: superaligned service install  or  superaligned-worker"),
+            outro: "Configured; worker not running. Start: superaligned service install  or  superaligned-worker",
+        }
+    } else {
+        NoServiceOutcome {
+            warn: None,
+            step: None,
+            outro: "Ready. Try: superaligned recall \"what are we working on?\"",
+        }
+    }
 }
 
 #[cfg(not(unix))]
@@ -2291,14 +2338,60 @@ mod tests {
         );
 
         let claude_in = write_script("claude", "#!/bin/sh\necho '{\"loggedIn\":true}'\nexit 0\n");
-        assert_eq!(probe_claude_auth(&claude_in, &home), CliAuthState::SignedIn);
+        assert_eq!(
+            probe_claude_auth(&claude_in, &home, &env),
+            CliAuthState::SignedIn
+        );
 
         let claude_out = write_script("claude", "#!/bin/sh\necho '{\"loggedIn\":false}'\nexit 0\n");
         assert_eq!(
-            probe_claude_auth(&claude_out, &home),
+            probe_claude_auth(&claude_out, &home, &env),
             CliAuthState::LoginRequired
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_service_outcome_only_reports_ready_when_server_mcp_and_worker_are_all_healthy() {
+        let down = no_service_outcome(&LiveVerification {
+            server_ok: false,
+            mcp_ok: false,
+            worker_ok: false,
+            ..Default::default()
+        });
+        assert!(!down.outro.starts_with("Ready"), "{down:?}");
+        assert!(down.outro.contains("superaligned serve"), "{down:?}");
+
+        let bad_mcp = no_service_outcome(&LiveVerification {
+            server_ok: true,
+            mcp_ok: false,
+            worker_ok: true,
+            ..Default::default()
+        });
+        assert!(!bad_mcp.outro.starts_with("Ready"), "{bad_mcp:?}");
+        assert!(
+            bad_mcp.warn.is_some_and(|w| w.contains("MCP")),
+            "{bad_mcp:?}"
+        );
+
+        let wk_down = no_service_outcome(&LiveVerification {
+            server_ok: true,
+            mcp_ok: true,
+            worker_ok: false,
+            ..Default::default()
+        });
+        assert!(!wk_down.outro.starts_with("Ready"), "{wk_down:?}");
+        assert!(wk_down.outro.contains("worker not running"), "{wk_down:?}");
+        assert!(wk_down.outro.contains("superaligned-worker"), "{wk_down:?}");
+
+        let all_ok = no_service_outcome(&LiveVerification {
+            server_ok: true,
+            mcp_ok: true,
+            worker_ok: true,
+            ..Default::default()
+        });
+        assert!(all_ok.warn.is_none());
+        assert!(all_ok.outro.starts_with("Ready."), "{all_ok:?}");
     }
 }

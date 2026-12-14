@@ -109,10 +109,6 @@ pub fn probe_of(harness: &str) -> Option<Probe> {
             apps: &[],
             bins: &["openhands"],
         },
-        "moltis" => Probe {
-            apps: &[],
-            bins: &["moltis"],
-        },
         "continue" => Probe {
             apps: &[],
             bins: &["cn", "continue"],
@@ -192,7 +188,6 @@ pub fn display_name(harness: &str) -> Option<&'static str> {
         "zed" => "Zed",
         "copilot-cli" => "GitHub Copilot CLI",
         "openhands" => "OpenHands",
-        "moltis" => "Moltis",
         "continue" => "Continue",
         "zeroclaw" => "ZeroClaw",
         "picoclaw" => "PicoClaw",
@@ -341,7 +336,6 @@ pub fn status_all(home: &str, env: &Env, apps: &[PathBuf], path: &str) -> Vec<Ha
             let support = aclp_hid.map(|h| adapter_for(h).support());
             let has_native_mcp = is_harness_id(id);
             let has_aclp_mcp = support == Some(Support::Mcp);
-            let mcp = has_native_mcp || has_aclp_mcp;
             let has_hook = matches!(support, Some(Support::Lifecycle | Support::Observe));
             let found = d.found || aclp_hid.is_some_and(|h| aclp_found.contains(&h));
             let native_mcp_connected = has_native_mcp && {
@@ -350,6 +344,8 @@ pub fn status_all(home: &str, env: &Env, apps: &[PathBuf], path: &str) -> Vec<Ha
                     .ok()
                     .is_some_and(|raw| is_registered_in_raw(id, &raw))
             };
+            let mcp =
+                (has_native_mcp && (id != "openclaw" || native_mcp_connected)) || has_aclp_mcp;
             let aclp_installed = aclp_hid.is_some_and(|h| is_hook_installed(h, &sys));
             let mcp_connected = native_mcp_connected || (has_aclp_mcp && aclp_installed);
             let hook_connected = has_hook && aclp_installed;
@@ -437,7 +433,7 @@ mod tests {
 
         let all = detect_all(&[apps], &bin.to_string_lossy(), true);
         assert_eq!(all.len(), all_connectable_harnesses().len());
-        assert_eq!(all.len(), 31);
+        assert_eq!(all.len(), 30);
         assert!(all.values().all(|d| !d.found && d.version.is_none()));
     }
 
@@ -499,7 +495,7 @@ mod tests {
             &bin.to_string_lossy(),
         );
         assert_eq!(statuses.len(), all_connectable_harnesses().len());
-        assert_eq!(statuses.len(), 31);
+        assert_eq!(statuses.len(), 30);
         let plasma = statuses
             .iter()
             .find(|s| s.id == "plasma")

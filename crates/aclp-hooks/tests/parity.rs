@@ -132,9 +132,9 @@ fn all_events_callbacks(seen: Arc<Mutex<Vec<&'static str>>>) -> Callbacks {
 
 #[test]
 fn all_27_harnesses_are_registered_with_metadata() {
-    assert_eq!(ALL_HARNESSES.len(), 27);
+    assert_eq!(ALL_HARNESSES.len(), 26);
     let adapters = all_adapters();
-    assert_eq!(adapters.len(), 27);
+    assert_eq!(adapters.len(), 26);
     for (idx, harness) in ALL_HARNESSES.iter().enumerate() {
         let adapter = adapters[idx];
         assert_eq!(adapter.id(), *harness);
@@ -148,7 +148,7 @@ fn all_27_harnesses_are_registered_with_metadata() {
 async fn every_events_json_fixture_maps_and_validates_against_aclp_schema() {
     let raw = read_fixture("events.json");
     let fixtures: BTreeMap<String, Vec<FixtureCase>> = parse_json(&raw);
-    assert_eq!(fixtures.len(), 23);
+    assert_eq!(fixtures.len(), 22);
 
     let seen = Arc::new(Mutex::new(Vec::new()));
     let listener = match TcpListener::bind("127.0.0.1:0").await {
@@ -300,12 +300,6 @@ fn prompt_hooks_render_context_and_blocks_natively() {
             0,
         ),
         (
-            HarnessId::Moltis,
-            "BeforeLLMCall",
-            "\"action\":\"modify\"".to_owned(),
-            1,
-        ),
-        (
             HarnessId::KiroCli,
             "PromptSubmit",
             format!("{expected_context}\n"),
@@ -391,28 +385,6 @@ fn prompt_hooks_render_context_and_blocks_natively() {
             .stdout
             .as_deref(),
         Some("{}\n")
-    );
-
-    let moltis_payload = json!({
-        "event": "BeforeLLMCall",
-        "messages": [{ "role": "user", "content": "Ship it" }]
-    });
-    let moltis_raw = adapter_for(HarnessId::Moltis)
-        .render("dispatch", &context, Some(&moltis_payload))
-        .stdout
-        .unwrap_or_default();
-    let moltis_val: Value = parse_json(&moltis_raw);
-    assert_eq!(
-        moltis_val,
-        json!({
-            "action": "modify",
-            "data": {
-                "messages": [
-                    { "role": "system", "content": expected_context },
-                    { "role": "user", "content": "Ship it" }
-                ]
-            }
-        })
     );
 }
 
@@ -910,12 +882,6 @@ fn antigravity_session_start_and_invocation_num_render_strict_schema() {
             HarnessId::Hermes,
             "on_session_start",
             "post_tool_call",
-            json!({"session_id": "s1", "tool_name": "bash"}),
-        ),
-        (
-            HarnessId::Moltis,
-            "SessionStart",
-            "AfterToolCall",
             json!({"session_id": "s1", "tool_name": "bash"}),
         ),
     ] {

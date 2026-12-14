@@ -25,7 +25,6 @@ pub enum HarnessId {
     Droid,
     Antigravity,
     Openhands,
-    Moltis,
     Continue,
     Auggie,
     Goose,
@@ -36,7 +35,7 @@ pub enum HarnessId {
     Zed,
 }
 
-pub const ALL_HARNESSES: [HarnessId; 27] = [
+pub const ALL_HARNESSES: [HarnessId; 26] = [
     HarnessId::ClaudeCode,
     HarnessId::Codex,
     HarnessId::Opencode,
@@ -55,7 +54,6 @@ pub const ALL_HARNESSES: [HarnessId; 27] = [
     HarnessId::Droid,
     HarnessId::Antigravity,
     HarnessId::Openhands,
-    HarnessId::Moltis,
     HarnessId::Continue,
     HarnessId::Auggie,
     HarnessId::Goose,
@@ -88,7 +86,6 @@ impl HarnessId {
             Self::Droid => "droid",
             Self::Antigravity => "antigravity",
             Self::Openhands => "openhands",
-            Self::Moltis => "moltis",
             Self::Continue => "continue",
             Self::Auggie => "auggie",
             Self::Goose => "goose",
@@ -121,7 +118,6 @@ impl HarnessId {
             "droid" => Some(Self::Droid),
             "antigravity" => Some(Self::Antigravity),
             "openhands" => Some(Self::Openhands),
-            "moltis" => Some(Self::Moltis),
             "continue" => Some(Self::Continue),
             "auggie" => Some(Self::Auggie),
             "goose" => Some(Self::Goose),

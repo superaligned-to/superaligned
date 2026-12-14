@@ -71,9 +71,14 @@ fn xdg_config_home(home: &str, env: &Env) -> String {
 
 fn target_spec(harness: &str, home: &str, env: &Env) -> Option<TargetSpec> {
     match harness {
-        "claude-code" => Some(TargetSpec::StandaloneMarkdown {
-            path: path_join(&[home, ".claude", "rules", "superaligned.md"]),
-        }),
+        "claude-code" => {
+            let claude_dir = env_value(env, "CLAUDE_CONFIG_DIR")
+                .filter(|v| is_absolute(v))
+                .unwrap_or_else(|| path_join(&[home, ".claude"]));
+            Some(TargetSpec::StandaloneMarkdown {
+                path: path_join(&[&claude_dir, "rules", "superaligned.md"]),
+            })
+        }
         "cursor" => Some(TargetSpec::CursorMdc {
             path: path_join(&[home, ".cursor", "rules", "superaligned.mdc"]),
         }),
@@ -97,7 +102,9 @@ fn target_spec(harness: &str, home: &str, env: &Env) -> Option<TargetSpec> {
             ]),
         }),
         "opencode" => {
-            let base = path_join(&[&xdg_config_home(home, env), "opencode"]);
+            let base = env_value(env, "OPENCODE_CONFIG_DIR")
+                .filter(|v| is_absolute(v))
+                .unwrap_or_else(|| path_join(&[&xdg_config_home(home, env), "opencode"]));
             Some(TargetSpec::OpencodeRule {
                 rule_md: path_join(&[&base, "rules", "superaligned.md"]),
                 config_json: path_join(&[&base, "opencode.json"]),
@@ -931,6 +938,38 @@ mod tests {
         assert!(fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()));
         assert_eq!(fs::read_to_string(&real).unwrap_or_default(), "# Mine\n");
         assert_eq!(crate::platform::mode(Path::new(&real)), Some(0o600));
+
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn instructions_honor_claude_config_dir_and_opencode_config_dir() {
+        let home = temp_dir("env-dirs");
+        let claude_dir = path_join(&[&home, "custom-claude"]);
+        let opencode_dir = path_join(&[&home, "custom-opencode"]);
+        let xdg_dir = path_join(&[&home, "custom-xdg"]);
+        let mut env = Env::default();
+        env.insert("CLAUDE_CONFIG_DIR".to_owned(), claude_dir.clone());
+        env.insert("OPENCODE_CONFIG_DIR".to_owned(), opencode_dir.clone());
+        env.insert("XDG_CONFIG_HOME".to_owned(), xdg_dir);
+
+        let (c_written, _) =
+            apply_install("claude-code", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        let expected_claude = path_join(&[&claude_dir, "rules", "superaligned.md"]);
+        assert_eq!(c_written.len(), 1);
+        assert!(c_written[0].starts_with(&expected_claude), "{c_written:?}");
+        assert!(Path::new(&expected_claude).exists());
+        assert!(!Path::new(&path_join(&[&home, ".claude", "rules", "superaligned.md"])).exists());
+
+        let (o_written, _) =
+            apply_install("opencode", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        let expected_rule = path_join(&[&opencode_dir, "rules", "superaligned.md"]);
+        let expected_cfg = path_join(&[&opencode_dir, "opencode.json"]);
+        assert_eq!(o_written.len(), 2);
+        assert!(o_written[0].starts_with(&expected_rule), "{o_written:?}");
+        assert!(o_written[1].starts_with(&expected_cfg), "{o_written:?}");
+        assert!(Path::new(&expected_rule).exists());
+        assert!(Path::new(&expected_cfg).exists());
 
         let _ = fs::remove_dir_all(&home);
     }
