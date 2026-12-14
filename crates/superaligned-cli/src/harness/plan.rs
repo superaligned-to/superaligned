@@ -394,7 +394,11 @@ pub fn mcp_entry(harness: &str, mcp_url: &str, token: Option<&str>) -> Value {
             ("url", s(mcp_url)),
             ("tools", Value::Array(vec![s("*")])),
         ],
-        "opencode" => vec![("type", s("remote")), ("url", s(mcp_url))],
+        "opencode" => vec![
+            ("type", s("remote")),
+            ("url", s(mcp_url)),
+            ("oauth", Value::Bool(false)),
+        ],
         "openclaw" | "openhands" => {
             vec![("transport", s("streamable-http")), ("url", s(mcp_url))]
         }
@@ -418,9 +422,6 @@ pub fn mcp_entry(harness: &str, mcp_url: &str, token: Option<&str>) -> Value {
             "headers"
         };
         entries.push((header_key, headers));
-        if harness == "opencode" {
-            entries.push(("oauth", Value::Bool(false)));
-        }
     }
     obj(entries)
 }
@@ -669,7 +670,7 @@ mod tests {
         let doc: Value = serde_json::from_str(&t.contents).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             doc,
-            serde_json::json!({"mcp": {"servers": {"superaligned": {"type": "remote", "url": "http://127.0.0.1:8787/mcp"}}}})
+            serde_json::json!({"mcp": {"servers": {"superaligned": {"type": "remote", "url": "http://127.0.0.1:8787/mcp", "oauth": false}}}})
         );
 
         let claw = plan_of("openclaw");

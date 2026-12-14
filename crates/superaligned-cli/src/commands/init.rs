@@ -16,6 +16,19 @@ use crate::sys::Sys;
 
 pub const PASSTHROUGH_WARNING: &str = "warning: superaligned-worker is in passthrough mode (raw capture only, no LLM entity extraction); run `superaligned worker setup` to configure an LLM provider";
 
+pub const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
+pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-haiku-4-5";
+pub const GEMINI_API_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+pub const GEMINI_API_DEFAULT_MODEL: &str = "gemini-2.5-flash";
+pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
+pub const OPENROUTER_DEFAULT_MODEL: &str = "openai/gpt-4.1-mini";
+pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
+pub const OPENAI_DEFAULT_MODEL: &str = "gpt-4.1-mini";
+pub const OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434/v1";
+pub const OLLAMA_DEFAULT_MODEL: &str = "qwen2.5:7b";
+pub const LM_STUDIO_BASE_URL: &str = "http://127.0.0.1:1234/v1";
+pub const LM_STUDIO_DEFAULT_MODEL: &str = "local-model";
+
 pub const WORKER_HARNESS_PROVIDERS: [(&str, &str); 11] = [
     ("claude-code", "claude"),
     ("codex", "codex"),
@@ -51,6 +64,11 @@ pub fn parse_worker_harness_provider(raw: &str) -> Option<(&'static str, &'stati
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WorkerProviderChoice {
     OpenAi {
+        base_url: String,
+        model: String,
+        api_key: Option<String>,
+    },
+    Anthropic {
         base_url: String,
         model: String,
         api_key: Option<String>,
@@ -97,6 +115,65 @@ impl WorkerProviderChoice {
                     }
                     Ok(Some(Self::Passthrough))
                 }
+                "anthropic" | "claude-api" => {
+                    let u = base_url.unwrap_or(ANTHROPIC_BASE_URL);
+                    validate_llm_base_url(u)?;
+                    let m = model.unwrap_or(ANTHROPIC_DEFAULT_MODEL);
+                    Ok(Some(Self::Anthropic {
+                        base_url: u.to_owned(),
+                        model: m.to_owned(),
+                        api_key: api_key.map(str::to_owned),
+                    }))
+                }
+                "gemini-api" => {
+                    let u = base_url.unwrap_or(GEMINI_API_BASE_URL);
+                    validate_llm_base_url(u)?;
+                    let m = model.unwrap_or(GEMINI_API_DEFAULT_MODEL);
+                    Ok(Some(Self::OpenAi {
+                        base_url: u.to_owned(),
+                        model: m.to_owned(),
+                        api_key: api_key.map(str::to_owned),
+                    }))
+                }
+                "openrouter" => {
+                    let u = base_url.unwrap_or(OPENROUTER_BASE_URL);
+                    validate_llm_base_url(u)?;
+                    let m = model.unwrap_or(OPENROUTER_DEFAULT_MODEL);
+                    Ok(Some(Self::OpenAi {
+                        base_url: u.to_owned(),
+                        model: m.to_owned(),
+                        api_key: api_key.map(str::to_owned),
+                    }))
+                }
+                "ollama" => {
+                    let u = base_url.unwrap_or(OLLAMA_BASE_URL);
+                    validate_llm_base_url(u)?;
+                    let m = model.unwrap_or(OLLAMA_DEFAULT_MODEL);
+                    Ok(Some(Self::OpenAi {
+                        base_url: u.to_owned(),
+                        model: m.to_owned(),
+                        api_key: api_key.map(str::to_owned),
+                    }))
+                }
+                "lm-studio" | "lmstudio" => {
+                    let u = base_url.unwrap_or(LM_STUDIO_BASE_URL);
+                    validate_llm_base_url(u)?;
+                    let m = model.unwrap_or(LM_STUDIO_DEFAULT_MODEL);
+                    Ok(Some(Self::OpenAi {
+                        base_url: u.to_owned(),
+                        model: m.to_owned(),
+                        api_key: api_key.map(str::to_owned),
+                    }))
+                }
+                "chatgpt" => {
+                    if base_url.is_some() || api_key.is_some() {
+                        return Err(
+                            "--llm-base-url and --llm-api-key cannot be used with --provider chatgpt"
+                                .to_owned(),
+                        );
+                    }
+                    Ok(Some(Self::Harness("codex".to_owned())))
+                }
                 "openai" => {
                     let Some(u) = base_url else {
                         return Err("--provider openai requires --llm-base-url <url>".to_owned());
@@ -121,7 +198,7 @@ impl WorkerProviderChoice {
                         Ok(Some(Self::Harness(canonical.to_owned())))
                     }
                     None => Err(format!(
-                        "unknown --provider {other:?}: expected openai, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, or copilot"
+                        "unknown --provider {other:?}: expected anthropic, openai, gemini-api, openrouter, ollama, lm-studio, chatgpt, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, or copilot"
                     )),
                 },
             },
@@ -132,6 +209,7 @@ impl WorkerProviderChoice {
     pub fn provider_name(&self) -> &str {
         match self {
             Self::OpenAi { .. } => "openai",
+            Self::Anthropic { .. } => "anthropic",
             Self::Harness(name) => name.as_str(),
             Self::Passthrough => "passthrough",
         }
@@ -516,6 +594,18 @@ pub fn render_worker_config_for_url(server_url: &str, provider: &WorkerProviderC
                 out.push_str(&format!("llm_api_key = {}\n", toml_str(key)));
             }
         }
+        WorkerProviderChoice::Anthropic {
+            base_url,
+            model,
+            api_key,
+        } => {
+            out.push_str("provider = \"anthropic\"\n");
+            out.push_str(&format!("llm_base_url = {}\n", toml_str(base_url)));
+            out.push_str(&format!("llm_model = {}\n", toml_str(model)));
+            if let Some(key) = api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                out.push_str(&format!("llm_api_key = {}\n", toml_str(key)));
+            }
+        }
         WorkerProviderChoice::Harness(name) => {
             out.push_str(&format!("provider = {}\n", toml_str(name)));
         }
@@ -852,6 +942,24 @@ pub fn write_worker_config_preserving_with_options(
                 api_key,
             } => {
                 doc["provider"] = toml_edit::value("openai");
+                doc["llm_base_url"] = toml_edit::value(base_url.as_str());
+                doc["llm_model"] = toml_edit::value(model.as_str());
+                match api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(k) => {
+                        doc["llm_api_key"] = toml_edit::value(k);
+                    }
+                    None => {
+                        doc.remove("llm_api_key");
+                    }
+                }
+                doc.remove("harness_bin");
+            }
+            WorkerProviderChoice::Anthropic {
+                base_url,
+                model,
+                api_key,
+            } => {
+                doc["provider"] = toml_edit::value("anthropic");
                 doc["llm_base_url"] = toml_edit::value(base_url.as_str());
                 doc["llm_model"] = toml_edit::value(model.as_str());
                 match api_key.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -1973,6 +2081,158 @@ mod tests {
         assert!(
             !cursor_hooks.exists(),
             "unexpected ACLP hook file at {cursor_hooks:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn init_provider_shortcuts_cover_anthropic_gemini_api_local_llms_chatgpt_and_harnesses() {
+        assert_eq!(
+            WorkerProviderChoice::from_flags(Some("anthropic"), None, None, Some("sk-ant-1")),
+            Ok(Some(WorkerProviderChoice::Anthropic {
+                base_url: ANTHROPIC_BASE_URL.to_owned(),
+                model: ANTHROPIC_DEFAULT_MODEL.to_owned(),
+                api_key: Some("sk-ant-1".to_owned()),
+            }))
+        );
+        assert_eq!(
+            WorkerProviderChoice::from_flags(
+                Some("claude-api"),
+                Some("https://proxy.example"),
+                Some("claude-sonnet-4-6"),
+                None,
+            ),
+            Ok(Some(WorkerProviderChoice::Anthropic {
+                base_url: "https://proxy.example".to_owned(),
+                model: "claude-sonnet-4-6".to_owned(),
+                api_key: None,
+            }))
+        );
+        assert_eq!(
+            WorkerProviderChoice::from_flags(Some("gemini-api"), None, None, Some("g-key")),
+            Ok(Some(WorkerProviderChoice::OpenAi {
+                base_url: GEMINI_API_BASE_URL.to_owned(),
+                model: GEMINI_API_DEFAULT_MODEL.to_owned(),
+                api_key: Some("g-key".to_owned()),
+            }))
+        );
+        assert_eq!(
+            WorkerProviderChoice::from_flags(Some("gemini"), None, None, None),
+            Ok(Some(WorkerProviderChoice::Harness("gemini".to_owned())))
+        );
+        assert_eq!(
+            WorkerProviderChoice::from_flags(Some("openrouter"), None, None, Some("or-key")),
+            Ok(Some(WorkerProviderChoice::OpenAi {
+                base_url: OPENROUTER_BASE_URL.to_owned(),
+                model: OPENROUTER_DEFAULT_MODEL.to_owned(),
+                api_key: Some("or-key".to_owned()),
+            }))
+        );
+        assert_eq!(
+            WorkerProviderChoice::from_flags(Some("ollama"), None, None, None),
+            Ok(Some(WorkerProviderChoice::OpenAi {
+                base_url: OLLAMA_BASE_URL.to_owned(),
+                model: OLLAMA_DEFAULT_MODEL.to_owned(),
+                api_key: None,
+            }))
+        );
+        for alias in ["lm-studio", "lmstudio"] {
+            assert_eq!(
+                WorkerProviderChoice::from_flags(Some(alias), None, Some("qwen3:8b"), None),
+                Ok(Some(WorkerProviderChoice::OpenAi {
+                    base_url: LM_STUDIO_BASE_URL.to_owned(),
+                    model: "qwen3:8b".to_owned(),
+                    api_key: None,
+                }))
+            );
+        }
+        assert_eq!(
+            WorkerProviderChoice::from_flags(Some("chatgpt"), None, None, None),
+            Ok(Some(WorkerProviderChoice::Harness("codex".to_owned())))
+        );
+        assert_eq!(
+            WorkerProviderChoice::from_flags(Some("pi"), None, None, None),
+            Ok(Some(WorkerProviderChoice::Harness("pi".to_owned())))
+        );
+        assert_eq!(
+            WorkerProviderChoice::from_flags(Some("passthrough"), None, None, None),
+            Ok(Some(WorkerProviderChoice::Passthrough))
+        );
+
+        let dir = std::env::temp_dir().join(format!(
+            "sa-init-shortcuts-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let cfg_path = dir.join("superaligned.toml");
+        let target = cfg_path.to_string_lossy().into_owned();
+        let mut env = superaligned_engine::core::compat::Env::new();
+        env.insert("SUPERALIGNED_NO_PROMPT".to_owned(), "1".to_owned());
+        let sys = Sys {
+            home: dir.to_string_lossy().into_owned(),
+            cwd: dir.to_string_lossy().into_owned(),
+            env,
+        };
+        let worker_cfg = crate::harness::aclp::worker_config_path(&sys.home);
+
+        let r_ant = run_init(
+            &strs(&[
+                "--database-url",
+                "postgres://u@127.0.0.1:5432/superaligned",
+                "--provider",
+                "claude-api",
+                "--llm-api-key",
+                "sk-ant-secret",
+            ]),
+            Some(&target),
+            &sys,
+        )
+        .await;
+        assert_eq!(r_ant.exit_code, 0, "{:?}", r_ant.err);
+        let raw_ant = std::fs::read_to_string(&worker_cfg).unwrap_or_default();
+        assert!(raw_ant.contains("provider = \"anthropic\""), "{raw_ant}");
+        assert!(
+            raw_ant.contains(&format!("llm_base_url = \"{ANTHROPIC_BASE_URL}\"")),
+            "{raw_ant}"
+        );
+        assert!(
+            raw_ant.contains(&format!("llm_model = \"{ANTHROPIC_DEFAULT_MODEL}\"")),
+            "{raw_ant}"
+        );
+        assert!(
+            raw_ant.contains("llm_api_key = \"sk-ant-secret\""),
+            "{raw_ant}"
+        );
+
+        let r_cgpt = run_init(
+            &strs(&["--yes", "--provider", "chatgpt"]),
+            Some(&target),
+            &sys,
+        )
+        .await;
+        assert_eq!(r_cgpt.exit_code, 0, "{:?}", r_cgpt.err);
+        let raw_cgpt = std::fs::read_to_string(&worker_cfg).unwrap_or_default();
+        assert!(raw_cgpt.contains("provider = \"codex\""), "{raw_cgpt}");
+        assert!(!raw_cgpt.contains("llm_api_key"), "{raw_cgpt}");
+
+        let r_gem = run_init(
+            &strs(&["--yes", "--provider", "gemini-api"]),
+            Some(&target),
+            &sys,
+        )
+        .await;
+        assert_eq!(r_gem.exit_code, 0, "{:?}", r_gem.err);
+        let raw_gem = std::fs::read_to_string(&worker_cfg).unwrap_or_default();
+        assert!(raw_gem.contains("provider = \"openai\""), "{raw_gem}");
+        assert!(
+            raw_gem.contains(&format!("llm_base_url = \"{GEMINI_API_BASE_URL}\"")),
+            "{raw_gem}"
+        );
+        assert!(
+            raw_gem.contains(&format!("llm_model = \"{GEMINI_API_DEFAULT_MODEL}\"")),
+            "{raw_gem}"
         );
 
         let _ = std::fs::remove_dir_all(&dir);

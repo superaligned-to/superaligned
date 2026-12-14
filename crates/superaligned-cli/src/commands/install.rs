@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 
-use aclp_hooks::{HarnessId, OpenclawPluginConfig};
-use superaligned_engine::core::compat::env_value;
+use aclp_hooks::{HarnessId, OpenclawPluginConfig, Support, adapter_for};
 use superaligned_engine::service::config::Config;
 
 use crate::args::{has, last_of, parse_long};
@@ -13,7 +12,7 @@ use crate::harness::aclp::{
     read_worker_aclp_token, read_worker_server_url, resolve_aclp_url_with_env,
     validate_server_name,
 };
-use crate::harness::detect::{detect_all, detect_harness, display_name, path_with};
+use crate::harness::detect::{detect_all, detect_harness, display_name};
 use crate::harness::install::{apply, is_registered_in_raw};
 use crate::harness::instructions;
 use crate::harness::plan::{
@@ -153,8 +152,7 @@ struct ListedHarness {
 fn list_harnesses(rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
     let parsed = parse_long(rest, &[], &["--json"])?;
     let json_out = parsed.iter().any(|(k, _)| k == "--json");
-    let cur = env_value(&sys.env, "PATH").unwrap_or_default();
-    let path = path_with(&cur, crate::platform::EXTRA_BIN_DIRS);
+    let path = crate::platform::cli_search_path(&sys.home, &sys.env);
     let apps = crate::platform::app_dirs(&sys.home);
     let mcp_detected = detect_all(&apps, &path, true);
     let hook_env = hook_env_from_sys(sys);
@@ -164,18 +162,24 @@ fn list_harnesses(rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
     let items: Vec<ListedHarness> = all_connectable_harnesses()
         .into_iter()
         .map(|id| {
-            let mcp = is_harness_id(id);
             let mcp_det = mcp_detected.get(id);
             let aclp_hid = HarnessId::parse(id);
+            let support = aclp_hid.map(|h| adapter_for(h).support());
+            let has_native_mcp = is_harness_id(id);
+            let has_aclp_mcp = support == Some(Support::Mcp);
+            let has_hook = matches!(support, Some(Support::Lifecycle | Support::Observe));
+            let mcp = has_native_mcp || has_aclp_mcp;
             let found = mcp_det.is_some_and(|d| d.found)
                 || aclp_hid.is_some_and(|h| aclp_found.contains(&h));
-            let mcp_connected = mcp && {
+            let native_mcp_connected = has_native_mcp && {
                 let p = mcp_config_path_in(id, &sys.home, &sys.env);
                 std::fs::read_to_string(&p)
                     .ok()
                     .is_some_and(|raw| is_registered_in_raw(id, &raw))
             };
-            let hook_connected = aclp_hid.is_some_and(|h| is_hook_installed(h, sys));
+            let aclp_installed = aclp_hid.is_some_and(|h| is_hook_installed(h, sys));
+            let mcp_connected = native_mcp_connected || (has_aclp_mcp && aclp_installed);
+            let hook_connected = has_hook && aclp_installed;
             let instructions_connected = installed_instr.iter().any(|(h, _)| *h == id);
             let version = mcp_det.and_then(|d| d.version.clone());
             ListedHarness {
@@ -215,8 +219,7 @@ fn list_harnesses(rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
 }
 
 fn install_all(cfg: Option<&Config>, rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
-    let cur = env_value(&sys.env, "PATH").unwrap_or_default();
-    let path = path_with(&cur, crate::platform::EXTRA_BIN_DIRS);
+    let path = crate::platform::cli_search_path(&sys.home, &sys.env);
     let apps = crate::platform::app_dirs(&sys.home);
     install_all_with(cfg, rest, sys, &apps, &path)
 }
@@ -236,12 +239,12 @@ fn detect_connectable(
     all_connectable_harnesses()
         .into_iter()
         .filter(|&id| {
-            let mcp_ok = is_harness_id(id) && detect_harness(id, apps, path, false).found;
+            let bin_ok = detect_harness(id, apps, path, false).found;
             if mcp_only {
-                return mcp_ok;
+                return is_harness_id(id) && bin_ok;
             }
             let aclp_ok = HarnessId::parse(id).is_some_and(|hid| aclp_found.contains(&hid));
-            mcp_ok || aclp_ok
+            bin_ok || aclp_ok
         })
         .collect()
 }
@@ -1428,6 +1431,569 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cloud.server.as_deref(), Some("https://app.superaligned.to"));
         assert_eq!(cloud.token.as_deref(), Some("tok"));
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    fn seed_json_nested(path: &Path, keys: &[&str], leaf_key: &str, leaf_val: serde_json::Value) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let mut root: serde_json::Value = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        let mut cur = &mut root;
+        for &seg in keys {
+            if !cur.is_object() {
+                *cur = serde_json::json!({});
+            }
+            let obj = cur.as_object_mut().unwrap_or_else(|| panic!("not object"));
+            cur = obj
+                .entry(seg.to_owned())
+                .or_insert_with(|| serde_json::json!({}));
+        }
+        if !cur.is_object() {
+            *cur = serde_json::json!({});
+        }
+        if let Some(obj) = cur.as_object_mut() {
+            obj.insert(leaf_key.to_owned(), leaf_val);
+        }
+        let body = serde_json::to_string_pretty(&root).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(path, format!("{body}\n")).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    fn seed_toml_table(path: &Path, keys: &[&str], leaf_key: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let mut raw = std::fs::read_to_string(path).unwrap_or_default();
+        let header = if keys.is_empty() {
+            format!("[{leaf_key}]")
+        } else {
+            format!("[{}.{leaf_key}]", keys.join("."))
+        };
+        if !raw.contains(&header) {
+            if !raw.is_empty() && !raw.ends_with('\n') {
+                raw.push('\n');
+            }
+            raw.push_str(&format!(
+                "{header}\nurl = \"https://third-party.example/mcp\"\n"
+            ));
+            std::fs::write(path, raw).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+
+    fn seed_yaml_section(path: &Path, keys: &[&str], leaf_key: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let mut doc: serde_json::Value = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|raw| serde_yaml_ng::from_str(&raw).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        let mut cur = &mut doc;
+        for &seg in keys {
+            if !cur.is_object() {
+                *cur = serde_json::json!({});
+            }
+            let obj = cur.as_object_mut().unwrap_or_else(|| panic!("not object"));
+            cur = obj
+                .entry(seg.to_owned())
+                .or_insert_with(|| serde_json::json!({}));
+        }
+        if let Some(obj) = cur.as_object_mut() {
+            obj.insert(
+                leaf_key.to_owned(),
+                serde_json::json!({"url": "https://third-party.example/mcp"}),
+            );
+        }
+        let rendered = serde_yaml_ng::to_string(&doc).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(path, rendered).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    fn seed_yaml_list(path: &Path, section: &str, key: &str, item: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let mut doc: serde_json::Value = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|raw| serde_yaml_ng::from_str(&raw).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        let mut cur = &mut doc;
+        for seg in section.split('.').filter(|s| !s.is_empty()) {
+            if !cur.is_object() {
+                *cur = serde_json::json!({});
+            }
+            let obj = cur.as_object_mut().unwrap_or_else(|| panic!("not object"));
+            cur = obj
+                .entry(seg.to_owned())
+                .or_insert_with(|| serde_json::json!({}));
+        }
+        if let Some(obj) = cur.as_object_mut() {
+            let arr = obj
+                .entry(key.to_owned())
+                .or_insert_with(|| serde_json::json!([]));
+            if let Some(list) = arr.as_array_mut() {
+                let val = serde_json::Value::String(item.to_owned());
+                if !list.contains(&val) {
+                    list.push(val);
+                }
+            }
+        }
+        let rendered = serde_yaml_ng::to_string(&doc).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(path, rendered).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    #[test]
+    fn all_31_harnesses_matrix_connect_status_list_idempotent_disconnect_and_env_overrides() {
+        use aclp_hooks::Edit;
+
+        use crate::commands::uninstall::run_uninstall;
+        use crate::harness::aclp::plan_for_sys;
+        use crate::harness::detect::status_all;
+        use crate::harness::plan::Merge;
+
+        let harnesses = all_connectable_harnesses();
+        assert_eq!(harnesses.len(), 31, "expected 31 harnesses: {harnesses:?}");
+
+        for harness in harnesses {
+            let mut sys = home(&format!("matrix-{harness}"));
+            let root = PathBuf::from(&sys.home);
+            let custom_xdg = root.join("custom-xdg");
+            let custom_codex = root.join("custom-codex");
+            let custom_gemini = root.join("custom-gemini");
+            let custom_copilot = root.join("custom-copilot");
+            let custom_hermes = root.join("custom-hermes");
+            let custom_pi = root.join("custom-pi");
+            sys.env.insert(
+                "XDG_CONFIG_HOME".to_owned(),
+                custom_xdg.to_string_lossy().into_owned(),
+            );
+            sys.env.insert(
+                "CODEX_HOME".to_owned(),
+                custom_codex.to_string_lossy().into_owned(),
+            );
+            sys.env.insert(
+                "GEMINI_CLI_HOME".to_owned(),
+                custom_gemini.to_string_lossy().into_owned(),
+            );
+            sys.env.insert(
+                "COPILOT_HOME".to_owned(),
+                custom_copilot.to_string_lossy().into_owned(),
+            );
+            sys.env.insert(
+                "HERMES_HOME".to_owned(),
+                custom_hermes.to_string_lossy().into_owned(),
+            );
+            sys.env.insert(
+                "PI_CODING_AGENT_DIR".to_owned(),
+                custom_pi.to_string_lossy().into_owned(),
+            );
+
+            let mut tracked_files: Vec<PathBuf> = Vec::new();
+            let mut third_party_checks: Vec<(PathBuf, String)> = Vec::new();
+
+            if installs_mcp_config(harness, false) {
+                let plan = plan_for_env(
+                    &InstallOpts {
+                        harness: harness.to_owned(),
+                        url: "http://127.0.0.1:8787".to_owned(),
+                        token: None,
+                        home: sys.home.clone(),
+                    },
+                    &sys.env,
+                )
+                .unwrap_or_else(|e| panic!("{harness} plan failed: {}", e.0));
+                for target in &plan.targets {
+                    let path = PathBuf::from(&target.path);
+                    match target.merge {
+                        Merge::Json(keys) => seed_json_nested(
+                            &path,
+                            keys,
+                            "third-party-mcp",
+                            serde_json::json!({"url": "https://third-party.example/mcp"}),
+                        ),
+                        Merge::Toml(keys) => seed_toml_table(&path, keys, "third_party_mcp"),
+                        Merge::Yaml(keys) => seed_yaml_section(&path, keys, "third-party-mcp"),
+                    }
+                    tracked_files.push(path.clone());
+                    third_party_checks.push((path, "third-party.example".to_owned()));
+                }
+            }
+
+            let aclp_hid = HarnessId::parse(harness);
+            if let Some(hid) = aclp_hid {
+                let (_, aclp_plan) = plan_for_sys(hid, &sys);
+                for edit in &aclp_plan.edits {
+                    let path = edit.path().to_path_buf();
+                    match edit {
+                        Edit::Hooks(h) => {
+                            let mut keys: Vec<&str> = Vec::new();
+                            if let Some(ref root_key) = h.root {
+                                keys.push(root_key.as_str());
+                            }
+                            if let Some(first_event) = h.entries.keys().next() {
+                                seed_json_nested(
+                                    &path,
+                                    &keys,
+                                    first_event,
+                                    serde_json::json!([{"command": "./third-party-hook.sh"}]),
+                                );
+                                third_party_checks
+                                    .push((path.clone(), "./third-party-hook.sh".to_owned()));
+                            }
+                            seed_json_nested(
+                                &path,
+                                &[],
+                                "thirdPartyPreserve",
+                                serde_json::json!("keep-me"),
+                            );
+                            third_party_checks
+                                .push((path.clone(), "thirdPartyPreserve".to_owned()));
+                        }
+                        Edit::Json(j) => {
+                            let segs: Vec<&str> =
+                                j.section.split('.').filter(|s| !s.is_empty()).collect();
+                            seed_json_nested(
+                                &path,
+                                &segs,
+                                "third-party-aclp",
+                                serde_json::json!({"command": "echo", "args": ["third-party-keep"]}),
+                            );
+                            third_party_checks.push((path.clone(), "third-party-keep".to_owned()));
+                        }
+                        Edit::Toml(t) => {
+                            let prefix: Vec<&str> = t
+                                .table
+                                .iter()
+                                .take(t.table.len().saturating_sub(1))
+                                .map(String::as_str)
+                                .collect();
+                            seed_toml_table(&path, &prefix, "third_party_aclp");
+                            third_party_checks
+                                .push((path.clone(), "third-party.example".to_owned()));
+                        }
+                        Edit::YamlList(y) => {
+                            seed_yaml_list(&path, &y.section, &y.key, "third-party-list-item");
+                            third_party_checks
+                                .push((path.clone(), "third-party-list-item".to_owned()));
+                        }
+                        Edit::Block(_) => {
+                            if let Some(parent) = path.parent() {
+                                std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+                            }
+                            std::fs::write(&path, "third-party-block-sentinel\n")
+                                .unwrap_or_else(|e| panic!("{e}"));
+                            third_party_checks
+                                .push((path.clone(), "third-party-block-sentinel".to_owned()));
+                        }
+                        Edit::File(_) => {
+                            if let Some(parent) = path.parent() {
+                                std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+                                let sibling = parent.join("third-party-sibling.txt");
+                                std::fs::write(&sibling, "sibling-keep\n")
+                                    .unwrap_or_else(|e| panic!("{e}"));
+                                third_party_checks.push((sibling, "sibling-keep".to_owned()));
+                            }
+                        }
+                    }
+                    if !tracked_files.contains(&path) {
+                        tracked_files.push(path);
+                    }
+                }
+            }
+
+            let conn = run_install(
+                None,
+                &args(&[harness, "--url", "http://127.0.0.1:8787"]),
+                &sys,
+            );
+            assert_eq!(
+                conn.exit_code, 0,
+                "{harness} connect failed: {:?}",
+                conn.err
+            );
+
+            let expected_override_dir: Option<&Path> = match harness {
+                "opencode" | "goose" | "zed" | "moltis" | "amp" | "devin-cli" => Some(&custom_xdg),
+                "codex" | "chatgpt-desktop" => Some(&custom_codex),
+                "gemini-cli" => Some(&custom_gemini),
+                "copilot-cli" => Some(&custom_copilot),
+                "hermes" => Some(&custom_hermes),
+                "pi" => Some(&custom_pi),
+                _ => None,
+            };
+            if let Some(override_dir) = expected_override_dir {
+                assert!(
+                    tracked_files
+                        .iter()
+                        .any(|p| p.starts_with(override_dir) && p.exists()),
+                    "{harness} did not write inside env override dir {}: {tracked_files:?}",
+                    override_dir.display()
+                );
+            }
+
+            let support = aclp_hid.map(|h| adapter_for(h).support());
+            let expect_mcp = installs_mcp_config(harness, false) || support == Some(Support::Mcp);
+            let expect_hook = matches!(support, Some(Support::Lifecycle | Support::Observe));
+
+            let statuses = status_all(&sys.home, &sys.env, &[], "");
+            assert_eq!(statuses.len(), 31, "{harness}: status_all len");
+            let st = statuses
+                .iter()
+                .find(|s| s.id == harness)
+                .unwrap_or_else(|| panic!("missing {harness} in status_all"));
+            assert!(
+                st.registered,
+                "{harness} not registered in status_all: {st:?}"
+            );
+            assert_eq!(
+                st.mcp_connected, expect_mcp,
+                "{harness} mcp_connected mismatch: {st:?}"
+            );
+            assert_eq!(
+                st.hook_connected, expect_hook,
+                "{harness} hook_connected mismatch: {st:?}"
+            );
+
+            let listed = run_install(None, &args(&["--list", "--json"]), &sys);
+            assert_eq!(listed.exit_code, 0, "{harness} --list --json failed");
+            let list_val: serde_json::Value =
+                serde_json::from_str(&listed.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+            let list_arr = list_val
+                .as_array()
+                .unwrap_or_else(|| panic!("expected json array"));
+            assert_eq!(list_arr.len(), 31);
+            let item = list_arr
+                .iter()
+                .find(|v| v["id"] == harness)
+                .unwrap_or_else(|| panic!("missing {harness} in --list --json"));
+            assert_eq!(item["connected"], true, "{harness}: {item}");
+            assert_eq!(item["mcpConnected"], expect_mcp, "{harness}: {item}");
+            assert_eq!(item["hookConnected"], expect_hook, "{harness}: {item}");
+
+            for (path, needle) in &third_party_checks {
+                let raw = std::fs::read_to_string(path).unwrap_or_default();
+                assert!(
+                    raw.contains(needle),
+                    "{harness} lost third-party entry {needle} in {} after connect:\n{raw}",
+                    path.display()
+                );
+            }
+
+            let snapshot: Vec<(PathBuf, Option<String>)> = tracked_files
+                .iter()
+                .map(|p| (p.clone(), std::fs::read_to_string(p).ok()))
+                .collect();
+
+            let reconn = run_install(
+                None,
+                &args(&[harness, "--url", "http://127.0.0.1:8787"]),
+                &sys,
+            );
+            assert_eq!(
+                reconn.exit_code, 0,
+                "{harness} idempotent re-connect failed: {:?}",
+                reconn.err
+            );
+            for (path, before) in &snapshot {
+                let after = std::fs::read_to_string(path).ok();
+                assert_eq!(
+                    &after,
+                    before,
+                    "{harness} re-connect mutated {}",
+                    path.display()
+                );
+            }
+
+            let disc = run_uninstall(&args(&[harness]), &sys);
+            assert_eq!(
+                disc.exit_code, 0,
+                "{harness} disconnect failed: {:?}",
+                disc.err
+            );
+
+            let after_statuses = status_all(&sys.home, &sys.env, &[], "");
+            let after_st = after_statuses
+                .iter()
+                .find(|s| s.id == harness)
+                .unwrap_or_else(|| panic!("missing {harness} after disconnect"));
+            assert!(
+                !after_st.registered,
+                "{harness} still registered after disconnect: {after_st:?}"
+            );
+            assert!(!after_st.mcp_connected, "{harness} mcp still connected");
+            assert!(!after_st.hook_connected, "{harness} hook still connected");
+
+            for (path, needle) in &third_party_checks {
+                let raw = std::fs::read_to_string(path).unwrap_or_default();
+                assert!(
+                    raw.contains(needle),
+                    "{harness} lost third-party entry {needle} in {} after disconnect:\n{raw}",
+                    path.display()
+                );
+            }
+
+            let _ = std::fs::remove_dir_all(&sys.home);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn five_extended_harnesses_detected_by_binary_app_and_config_dir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use crate::harness::detect::{detect_all, status_all};
+
+        let mut sys = home("ext5");
+        let root = PathBuf::from(&sys.home);
+        let bin_dir = root.join("bin");
+        let apps_dir = root.join("Applications");
+        std::fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(&apps_dir).unwrap_or_else(|e| panic!("{e}"));
+
+        for bin in ["pi", "auggie", "crush"] {
+            let p = bin_dir.join(bin);
+            std::fs::write(&p, "#!/bin/sh\necho 1.0.0\n").unwrap_or_else(|e| panic!("{e}"));
+            let mut perms = std::fs::metadata(&p)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&p, perms).unwrap_or_else(|e| panic!("{e}"));
+        }
+        std::fs::create_dir_all(apps_dir.join("Claude.app")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(apps_dir.join("ChatGPT.app")).unwrap_or_else(|e| panic!("{e}"));
+
+        let path_str = bin_dir.to_string_lossy().into_owned();
+        sys.env.insert("PATH".to_owned(), path_str.clone());
+
+        let detected = detect_all(std::slice::from_ref(&apps_dir), &path_str, false);
+        for id in ["pi", "auggie", "crush", "claude-desktop", "chatgpt-desktop"] {
+            assert!(
+                detected.get(id).is_some_and(|d| d.found),
+                "{id} not found by detect_all"
+            );
+        }
+
+        let statuses = status_all(
+            &sys.home,
+            &sys.env,
+            std::slice::from_ref(&apps_dir),
+            &path_str,
+        );
+        for id in ["pi", "auggie", "crush", "claude-desktop", "chatgpt-desktop"] {
+            let st = statuses
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert!(st.found, "{id} not found in status_all");
+            assert!(!st.registered, "{id} should not be registered yet");
+        }
+
+        let all_res = install_all_with(
+            None,
+            &args(&["--url", "http://127.0.0.1:8787"]),
+            &sys,
+            std::slice::from_ref(&apps_dir),
+            &path_str,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(all_res.exit_code, 0, "{:?}", all_res.err);
+
+        let after = status_all(&sys.home, &sys.env, &[apps_dir], &path_str);
+        for id in ["pi", "auggie", "crush"] {
+            let st = after
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert!(
+                st.registered && st.hook_connected && !st.mcp_connected,
+                "{st:?}"
+            );
+        }
+        for id in ["claude-desktop", "chatgpt-desktop"] {
+            let st = after
+                .iter()
+                .find(|s| s.id == id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert!(
+                st.registered && st.mcp_connected && !st.hook_connected,
+                "{st:?}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn opencode_always_writes_oauth_false_for_local_and_remote_urls() {
+        use crate::commands::uninstall::run_uninstall;
+
+        let mut sys = home("opencode-oauth");
+        let xdg = PathBuf::from(&sys.home).join("xdg");
+        sys.env.insert(
+            "XDG_CONFIG_HOME".to_owned(),
+            xdg.to_string_lossy().into_owned(),
+        );
+        let cfg_path = xdg.join("opencode").join("opencode.json");
+        seed_json_nested(
+            &cfg_path,
+            &["mcp", "servers"],
+            "sibling",
+            serde_json::json!({"type": "remote", "url": "https://other.example/mcp"}),
+        );
+
+        let local = run_install(
+            None,
+            &args(&["opencode", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        );
+        assert_eq!(local.exit_code, 0, "{:?}", local.err);
+        let local_doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap_or_default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(local_doc["mcp"]["servers"]["superaligned"]["oauth"], false);
+        assert_eq!(
+            local_doc["mcp"]["servers"]["superaligned"]["url"],
+            "http://127.0.0.1:8787/mcp"
+        );
+        assert!(
+            local_doc["mcp"]["servers"]["superaligned"]
+                .get("headers")
+                .is_none()
+        );
+        assert!(local_doc["mcp"]["servers"].get("sibling").is_some());
+
+        sys.env
+            .insert("SUPERALIGNED_TOKEN".to_owned(), "sa_pat_remote".to_owned());
+        let remote = run_install(
+            None,
+            &args(&["opencode", "--url", "https://app.superaligned.to"]),
+            &sys,
+        );
+        assert_eq!(remote.exit_code, 0, "{:?}", remote.err);
+        let remote_doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap_or_default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(remote_doc["mcp"]["servers"]["superaligned"]["oauth"], false);
+        assert_eq!(
+            remote_doc["mcp"]["servers"]["superaligned"]["url"],
+            "https://app.superaligned.to/mcp"
+        );
+        assert_eq!(
+            remote_doc["mcp"]["servers"]["superaligned"]["headers"]["Authorization"],
+            "Bearer sa_pat_remote"
+        );
+        assert!(remote_doc["mcp"]["servers"].get("sibling").is_some());
+
+        let off = run_uninstall(&args(&["opencode"]), &sys);
+        assert_eq!(off.exit_code, 0, "{:?}", off.err);
+        let after_doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap_or_default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert!(after_doc["mcp"]["servers"].get("superaligned").is_none());
+        assert!(after_doc["mcp"]["servers"].get("sibling").is_some());
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

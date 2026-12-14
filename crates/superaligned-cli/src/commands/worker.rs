@@ -21,13 +21,16 @@ use crate::commands::doctor::harness::missing_aclp_hooks;
 #[cfg(unix)]
 use crate::commands::init::write_worker_config_preserving;
 use crate::commands::init::{
-    DEFAULT_LISTEN_PORT, PASSTHROUGH_WARNING, WorkerFeatureOptions, WorkerProviderChoice,
-    listen_port_from_config, parse_worker_harness_provider, validate_llm_base_url,
+    ANTHROPIC_BASE_URL, ANTHROPIC_DEFAULT_MODEL, DEFAULT_LISTEN_PORT, PASSTHROUGH_WARNING,
+    WorkerFeatureOptions, WorkerProviderChoice, listen_port_from_config,
+    parse_worker_harness_provider, validate_llm_base_url,
     write_worker_config_preserving_with_options,
 };
 use crate::commands::init_wizard::is_interactive;
 #[cfg(unix)]
-use crate::commands::init_wizard::{detect_worker_cli_harnesses_in, prompt_worker_provider};
+use crate::commands::init_wizard::{
+    LiveTermSession, probe_providers_live, prompt_worker_provider_with_login, run_live_cli_login,
+};
 use crate::commands::service::find_worker_binary;
 use crate::daemon::worker_log_path;
 use crate::harness::aclp::{DEFAULT_ACLP_PORT, aclp_endpoint};
@@ -239,11 +242,10 @@ pub fn load_worker_config_summary_in(home: &str, env: &Env) -> Result<WorkerConf
 }
 
 fn normalize_worker_provider(raw: String) -> String {
-    let lower = raw.to_ascii_lowercase();
-    if lower == "claude" {
-        "claude-code".to_owned()
-    } else {
-        lower
+    match raw.to_ascii_lowercase().as_str() {
+        "claude" => "claude-code".to_owned(),
+        "claude-api" => "anthropic".to_owned(),
+        other => other.to_owned(),
     }
 }
 
@@ -277,15 +279,24 @@ pub fn load_worker_config_summary_for(sys: &Sys) -> Result<WorkerConfigSummary, 
             None if env_llm_base_url.is_some() && env_llm_model.is_some() => "openai".to_owned(),
             None => "passthrough".to_owned(),
         };
+        let llm_base_url = env_llm_base_url
+            .or_else(|| (provider == "anthropic").then(|| ANTHROPIC_BASE_URL.to_owned()));
+        let llm_model = env_llm_model
+            .or_else(|| (provider == "anthropic").then(|| ANTHROPIC_DEFAULT_MODEL.to_owned()));
+        let llm_api_key = env_llm_api_key.or_else(|| {
+            (provider == "anthropic")
+                .then(|| env_trimmed(env, "ANTHROPIC_API_KEY"))
+                .flatten()
+        });
         return Ok(WorkerConfigSummary {
             path,
             exists: false,
             server_url,
             token,
             provider,
-            llm_base_url: env_llm_base_url,
-            llm_model: env_llm_model,
-            llm_api_key: env_llm_api_key,
+            llm_base_url,
+            llm_model,
+            llm_api_key,
             harness_bin: None,
             aclp_port: DEFAULT_ACLP_PORT,
             aclp_listen_address: DEFAULT_ACLP_LISTEN.to_owned(),
@@ -316,20 +327,29 @@ pub fn load_worker_config_summary_for(sys: &Sys) -> Result<WorkerConfigSummary, 
             .filter(|p| crate::cloud::same_origin(&p.url, &server_url))
             .map(|p| p.token.clone())
     });
-    let llm_base_url = env_llm_base_url.or_else(|| str_field(&doc, "llm_base_url"));
-    let llm_model = env_llm_model.or_else(|| str_field(&doc, "llm_model"));
-    let llm_api_key = env_llm_api_key.or_else(|| str_field(&doc, "llm_api_key"));
+    let raw_llm_base_url = env_llm_base_url.or_else(|| str_field(&doc, "llm_base_url"));
+    let raw_llm_model = env_llm_model.or_else(|| str_field(&doc, "llm_model"));
+    let raw_llm_api_key = env_llm_api_key.or_else(|| str_field(&doc, "llm_api_key"));
     let harness_bin = str_field(&doc, "harness_bin");
     let provider = match env_provider.or_else(|| str_field(&doc, "provider")) {
         Some(p) => normalize_worker_provider(p),
         None => {
-            if llm_base_url.is_some() && llm_model.is_some() {
+            if raw_llm_base_url.is_some() && raw_llm_model.is_some() {
                 "openai".to_owned()
             } else {
                 "passthrough".to_owned()
             }
         }
     };
+    let llm_base_url = raw_llm_base_url
+        .or_else(|| (provider == "anthropic").then(|| ANTHROPIC_BASE_URL.to_owned()));
+    let llm_model = raw_llm_model
+        .or_else(|| (provider == "anthropic").then(|| ANTHROPIC_DEFAULT_MODEL.to_owned()));
+    let llm_api_key = raw_llm_api_key.or_else(|| {
+        (provider == "anthropic")
+            .then(|| env_trimmed(env, "ANTHROPIC_API_KEY"))
+            .flatten()
+    });
     let aclp_port = doc
         .get("aclp_port")
         .and_then(Value::as_u64)
@@ -622,7 +642,7 @@ pub async fn run_worker(
     let rest = &argv[1..];
     match sub {
         "status" => run_status(rest, sys).await,
-        "setup" => run_setup(rest, explicit_config, sys),
+        "setup" => run_setup(rest, explicit_config, sys).await,
         "check" => run_check(rest, sys).await,
         "logs" => run_logs(rest, sys),
         "retry" => run_retry(rest, sys).await,
@@ -715,6 +735,10 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
             "health_error": health.as_ref().err(),
             "provider": effective_provider,
             "model": effective_model,
+            "llm_base_url": cfg.llm_base_url.as_deref().map(crate::commands::config::scrub_url_credentials),
+            "llm_model": effective_model,
+            "api_key_set": cfg.llm_api_key.is_some(),
+            "harness_bin": cfg.harness_bin,
             "passthrough_warning": is_passthrough,
             "server_url": cfg.server_url,
             "aclp_endpoint": endpoint,
@@ -1041,17 +1065,21 @@ fn resolved_listen_port(explicit_config: Option<&str>, sys: &Sys) -> u16 {
 }
 
 #[cfg(unix)]
-fn run_setup_interactive(explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let cli_harnesses = detect_worker_cli_harnesses_in(&sys.home, &sys.env);
+async fn run_setup_interactive(explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let probes = probe_providers_live(&sys.home, &sys.env).await;
     let choice = {
-        let mut term = match rprompts::LiveTerminal::enter() {
+        let mut session = match LiveTermSession::enter() {
             Ok(t) => t,
             Err(rprompts::PromptError::Io(e)) => return CommandResult::fail(vec![e.to_string()]),
             Err(rprompts::PromptError::Cancelled) => {
                 return CommandResult::fail(vec!["cancelled".to_owned()]);
             }
         };
-        match prompt_worker_provider(&mut term, &sys.env, &cli_harnesses) {
+        let home = sys.home.clone();
+        let env = sys.env.clone();
+        let mut run_login =
+            |io: &mut LiveTermSession, cli: &str| run_live_cli_login(io, cli, &home, &env);
+        match prompt_worker_provider_with_login(&mut session, &probes, &mut run_login) {
             Ok(c) => c,
             Err(rprompts::PromptError::Cancelled) => {
                 return CommandResult {
@@ -1066,12 +1094,19 @@ fn run_setup_interactive(explicit_config: Option<&str>, sys: &Sys) -> CommandRes
     let port = resolved_listen_port(explicit_config, sys);
     match write_worker_config_preserving(&sys.home, port, Some(&choice), None, None, None) {
         Ok(wp) => {
-            let mut out = vec![
-                format!("wrote {wp} (mode 600)"),
-                format!("provider: {}", choice.provider_name()),
-            ];
-            if choice == WorkerProviderChoice::Passthrough {
-                out.push(PASSTHROUGH_WARNING.to_owned());
+            let mut out = vec![format!("wrote {wp} (mode 600)")];
+            match &choice {
+                WorkerProviderChoice::OpenAi {
+                    base_url, model, ..
+                } => out.push(format!("provider: openai ({base_url}, model: {model})")),
+                WorkerProviderChoice::Anthropic {
+                    base_url, model, ..
+                } => out.push(format!("provider: anthropic ({base_url}, model: {model})")),
+                WorkerProviderChoice::Harness(name) => out.push(format!("provider: {name}")),
+                WorkerProviderChoice::Passthrough => {
+                    out.push("provider: passthrough".to_owned());
+                    out.push(PASSTHROUGH_WARNING.to_owned());
+                }
             }
             out.push(
                 "next: run `superaligned service restart` (or `superaligned service install`) to apply changes"
@@ -1084,7 +1119,7 @@ fn run_setup_interactive(explicit_config: Option<&str>, sys: &Sys) -> CommandRes
 }
 
 #[cfg(not(unix))]
-fn run_setup_interactive(_explicit_config: Option<&str>, _sys: &Sys) -> CommandResult {
+async fn run_setup_interactive(_explicit_config: Option<&str>, _sys: &Sys) -> CommandResult {
     let mut err = vec![
         "interactive worker setup requires a Unix TTY; pass flags such as --provider openai --llm-base-url <url> --llm-model <model>".to_owned(),
     ];
@@ -1092,7 +1127,7 @@ fn run_setup_interactive(_explicit_config: Option<&str>, _sys: &Sys) -> CommandR
     CommandResult::fail(err)
 }
 
-fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+async fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(worker_setup_usage());
     }
@@ -1106,7 +1141,7 @@ fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> Comma
     };
     if args.is_empty() {
         if is_interactive(&sys.env) {
-            return run_setup_interactive(explicit_config, sys);
+            return run_setup_interactive(explicit_config, sys).await;
         }
         let mut err = vec![
             "worker setup requires an interactive TTY or explicit flags (e.g. --provider openai --llm-base-url <url> --llm-model <model>)"
@@ -1169,6 +1204,9 @@ fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> Comma
             WorkerProviderChoice::OpenAi {
                 base_url, model, ..
             } => out.push(format!("provider: openai ({base_url}, model: {model})")),
+            WorkerProviderChoice::Anthropic {
+                base_url, model, ..
+            } => out.push(format!("provider: anthropic ({base_url}, model: {model})")),
             WorkerProviderChoice::Harness(name) => {
                 if let Some(m) = args.llm_model.as_deref() {
                     out.push(format!("provider: {name} (model: {m})"));
@@ -1317,6 +1355,90 @@ async fn check_provider_directly(
                 }
             }
         }
+        "anthropic" => {
+            let base = cfg.llm_base_url.as_deref().unwrap_or(ANTHROPIC_BASE_URL);
+            let model = cfg.llm_model.as_deref().unwrap_or(ANTHROPIC_DEFAULT_MODEL);
+            let trimmed = base.trim_end_matches('/');
+            let models_url = if trimmed.ends_with("/v1") {
+                format!("{trimmed}/models")
+            } else {
+                format!("{trimmed}/v1/models")
+            };
+            let Ok(http) = client() else {
+                err.push("provider: failed to build HTTP client".to_owned());
+                return;
+            };
+            let mut req = http
+                .get(&models_url)
+                .header("anthropic-version", "2023-06-01")
+                .timeout(CHECK_TIMEOUT);
+            if let Some(ref key) = cfg.llm_api_key {
+                req = req.header("x-api-key", key);
+            }
+            match req.send().await {
+                Ok(res) if res.status().is_success() => {
+                    out.push(format!(
+                        "provider: anthropic reachable at {base} (model: {model})"
+                    ));
+                }
+                Ok(res) if matches!(res.status().as_u16(), 403..=405) => {
+                    let models_status = res.status().as_u16();
+                    let msg_url = if trimmed.ends_with("/v1/messages") {
+                        trimmed.to_owned()
+                    } else if trimmed.ends_with("/v1") {
+                        format!("{trimmed}/messages")
+                    } else {
+                        format!("{trimmed}/v1/messages")
+                    };
+                    let mut msg_req = http
+                        .post(&msg_url)
+                        .header("anthropic-version", "2023-06-01")
+                        .timeout(CHECK_TIMEOUT)
+                        .json(&json!({
+                            "model": model,
+                            "max_tokens": 1,
+                            "messages": [{ "role": "user", "content": "ping" }]
+                        }));
+                    if let Some(ref key) = cfg.llm_api_key {
+                        msg_req = msg_req.header("x-api-key", key);
+                    }
+                    match msg_req.send().await {
+                        Ok(msg_res)
+                            if msg_res.status().is_success()
+                                || matches!(msg_res.status().as_u16(), 400 | 422) =>
+                        {
+                            out.push(format!(
+                                "provider: anthropic reachable at {base} (model: {model})"
+                            ));
+                        }
+                        Ok(msg_res) => {
+                            err.push(format!(
+                                "provider: {models_url} returned HTTP {models_status}; {msg_url} returned HTTP {}",
+                                msg_res.status().as_u16()
+                            ));
+                        }
+                        Err(e) => {
+                            err.push(format!(
+                                "provider: anthropic endpoint {base} unreachable: {}",
+                                failure_text(&e)
+                            ));
+                        }
+                    }
+                }
+                Ok(res) => {
+                    err.push(format!(
+                        "provider: {models_url} returned HTTP {}",
+                        res.status().as_u16()
+                    ));
+                }
+                Err(e) => {
+                    err.push(format!(
+                        "provider: anthropic endpoint {base} unreachable: {}",
+                        failure_text(&e)
+                    ));
+                }
+            }
+        }
         other => match parse_worker_harness_provider(other) {
             Some((canonical, default_bin)) => {
                 let bin = cfg.harness_bin.as_deref().unwrap_or(default_bin);
@@ -1394,6 +1516,13 @@ fn validate_worker_summary_config(cfg: &WorkerConfigSummary, err: &mut Vec<Strin
         }
         if cfg.llm_model.is_none() {
             err.push("config: provider openai requires llm_model".to_owned());
+            cfg_ok = false;
+        }
+    } else if cfg.provider == "anthropic" {
+        if let Some(u) = cfg.llm_base_url.as_deref()
+            && let Err(e) = validate_llm_base_url(u)
+        {
+            err.push(format!("config: {e}"));
             cfg_ok = false;
         }
     } else if cfg.provider != "passthrough"

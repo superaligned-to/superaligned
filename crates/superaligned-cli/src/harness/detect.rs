@@ -5,11 +5,15 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use aclp_hooks::{HarnessId, Support, adapter_for};
 use superaligned_engine::core::compat::Env;
 
+use super::aclp::{all_connectable_harnesses, is_hook_installed};
 use super::install::is_registered_in_raw;
-use super::plan::{HARNESS_IDS, mcp_config_path_in};
+use super::plan::{is_harness_id, mcp_config_path_in};
+use crate::commands::hook::hook_env_from_sys;
 use crate::platform;
+use crate::sys::Sys;
 
 const VERSION_WAIT: Duration = Duration::from_secs(2);
 
@@ -32,6 +36,10 @@ pub struct HarnessStatus {
     pub name: &'static str,
     pub found: bool,
     pub registered: bool,
+    pub mcp: bool,
+    pub has_hook: bool,
+    pub mcp_connected: bool,
+    pub hook_connected: bool,
 }
 
 #[must_use]
@@ -141,6 +149,26 @@ pub fn probe_of(harness: &str) -> Option<Probe> {
             apps: &[],
             bins: &["omp"],
         },
+        "pi" => Probe {
+            apps: &[],
+            bins: &["pi"],
+        },
+        "auggie" => Probe {
+            apps: &[],
+            bins: &["auggie"],
+        },
+        "crush" => Probe {
+            apps: &[],
+            bins: &["crush"],
+        },
+        "claude-desktop" => Probe {
+            apps: &["Claude.app"],
+            bins: &[],
+        },
+        "chatgpt-desktop" => Probe {
+            apps: &["ChatGPT.app"],
+            bins: &[],
+        },
         _ => return None,
     })
 }
@@ -210,10 +238,6 @@ fn run_with_timeout(mut cmd: Command, wait: Duration) -> Option<(Option<i32>, St
     Some((code, reader.join().ok()?))
 }
 
-pub(crate) fn path_with(cur: &str, extra: &[&str]) -> String {
-    platform::join_path(std::env::split_paths(cur).chain(extra.iter().map(PathBuf::from)))
-}
-
 #[must_use]
 pub fn parse_version(raw: &str) -> Option<String> {
     let line = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
@@ -267,9 +291,9 @@ pub fn detect_all(
     path: &str,
     with_versions: bool,
 ) -> BTreeMap<&'static str, Detected> {
-    let mut base: BTreeMap<&'static str, Detected> = HARNESS_IDS
-        .iter()
-        .filter_map(|&id| {
+    let mut base: BTreeMap<&'static str, Detected> = all_connectable_harnesses()
+        .into_iter()
+        .filter_map(|id| {
             let probe = probe_of(id)?;
             let (found, bin) = probe_presence(&probe, apps, path);
             Some((
@@ -302,19 +326,43 @@ pub fn detect_all(
 #[must_use]
 pub fn status_all(home: &str, env: &Env, apps: &[PathBuf], path: &str) -> Vec<HarnessStatus> {
     let mut detected = detect_all(apps, path, false);
-    HARNESS_IDS
-        .iter()
-        .map(|&id| {
+    let sys = Sys {
+        home: home.to_owned(),
+        cwd: home.to_owned(),
+        env: env.clone(),
+    };
+    let hook_env = hook_env_from_sys(&sys);
+    let aclp_found = aclp_hooks::detect_all(&hook_env);
+    all_connectable_harnesses()
+        .into_iter()
+        .map(|id| {
             let d = detected.remove(id).unwrap_or_default();
-            let config_path = mcp_config_path_in(id, home, env);
-            let registered = std::fs::read_to_string(&config_path)
-                .ok()
-                .is_some_and(|raw| is_registered_in_raw(id, &raw));
+            let aclp_hid = HarnessId::parse(id);
+            let support = aclp_hid.map(|h| adapter_for(h).support());
+            let has_native_mcp = is_harness_id(id);
+            let has_aclp_mcp = support == Some(Support::Mcp);
+            let mcp = has_native_mcp || has_aclp_mcp;
+            let has_hook = matches!(support, Some(Support::Lifecycle | Support::Observe));
+            let found = d.found || aclp_hid.is_some_and(|h| aclp_found.contains(&h));
+            let native_mcp_connected = has_native_mcp && {
+                let config_path = mcp_config_path_in(id, home, env);
+                std::fs::read_to_string(&config_path)
+                    .ok()
+                    .is_some_and(|raw| is_registered_in_raw(id, &raw))
+            };
+            let aclp_installed = aclp_hid.is_some_and(|h| is_hook_installed(h, &sys));
+            let mcp_connected = native_mcp_connected || (has_aclp_mcp && aclp_installed);
+            let hook_connected = has_hook && aclp_installed;
+            let registered = mcp_connected || hook_connected;
             HarnessStatus {
                 id,
                 name: display_name(id).unwrap_or(id),
-                found: d.found,
+                found,
                 registered,
+                mcp,
+                has_hook,
+                mcp_connected,
+                hook_connected,
             }
         })
         .collect()
@@ -388,7 +436,8 @@ mod tests {
         stub_bin(&bin, "claude", "#!/bin/sh\necho 9.9.9\n", false);
 
         let all = detect_all(&[apps], &bin.to_string_lossy(), true);
-        assert_eq!(all.len(), HARNESS_IDS.len());
+        assert_eq!(all.len(), all_connectable_harnesses().len());
+        assert_eq!(all.len(), 31);
         assert!(all.values().all(|d| !d.found && d.version.is_none()));
     }
 
@@ -449,7 +498,8 @@ mod tests {
             &[apps],
             &bin.to_string_lossy(),
         );
-        assert_eq!(statuses.len(), HARNESS_IDS.len());
+        assert_eq!(statuses.len(), all_connectable_harnesses().len());
+        assert_eq!(statuses.len(), 31);
         let plasma = statuses
             .iter()
             .find(|s| s.id == "plasma")

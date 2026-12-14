@@ -222,6 +222,7 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
         "opencode" => {
             assert_eq!(entry["type"], "remote");
             assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+            assert_eq!(entry["oauth"], false);
         }
         "openclaw" | "openhands" => {
             assert_eq!(entry["transport"], "streamable-http");

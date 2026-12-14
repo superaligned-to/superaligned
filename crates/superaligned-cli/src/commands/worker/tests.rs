@@ -1293,3 +1293,148 @@ fn worker_summary_ignores_inactive_cloud_profile() {
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[tokio::test]
+async fn worker_status_json_exposes_provider_fields_without_leaking_api_key() {
+    let sys = temp_sys("status-json-fields");
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    let secret = "sk-ant-super-secret-value-999";
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        format!(
+            "server_url = \"http://127.0.0.1:8787\"\naclp_port = 1\nprovider = \"anthropic\"\nllm_base_url = \"https://user:pass@api.anthropic.com\"\nllm_model = \"claude-sonnet-4-6\"\nllm_api_key = \"{secret}\"\nharness_bin = \"/custom/bin/claude\"\n"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let res = run_worker(&strs(&["status", "--json"]), None, &sys).await;
+    assert_eq!(res.exit_code, 0, "{:?}", res.err);
+    let body = res.out.join("\n");
+    assert!(!body.contains(secret), "leaked api key: {body}");
+    assert!(!body.contains("user:pass"), "leaked url creds: {body}");
+    let doc: serde_json::Value = serde_json::from_str(&body).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(doc["provider"], "anthropic");
+    assert_eq!(doc["model"], "claude-sonnet-4-6");
+    assert_eq!(doc["llm_model"], "claude-sonnet-4-6");
+    assert_eq!(doc["llm_base_url"], "https://api.anthropic.com/");
+    assert_eq!(doc["api_key_set"], true);
+    assert_eq!(doc["harness_bin"], "/custom/bin/claude");
+
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        "server_url = \"http://127.0.0.1:8787\"\naclp_port = 1\nprovider = \"codex\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let res2 = run_worker(&strs(&["status", "--json"]), None, &sys).await;
+    assert_eq!(res2.exit_code, 0, "{:?}", res2.err);
+    let doc2: serde_json::Value =
+        serde_json::from_str(&res2.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(doc2["provider"], "codex");
+    assert_eq!(doc2["api_key_set"], false);
+    assert!(doc2["llm_base_url"].is_null());
+    assert!(doc2["harness_bin"].is_null());
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn worker_check_direct_anthropic_models_fallback_and_401_redaction() {
+    use crate::commands::test_http::serve;
+
+    let secret = "sk-ant-check-secret-42";
+    let stub_ok = serve(|req| {
+        if req.starts_with("GET /v1/models ")
+            && req
+                .to_ascii_lowercase()
+                .contains("x-api-key: sk-ant-check-secret-42")
+            && req
+                .to_ascii_lowercase()
+                .contains("anthropic-version: 2023-06-01")
+        {
+            return (
+                200,
+                json!({"data": [{"id": "claude-haiku-4-5"}]}).to_string(),
+            );
+        }
+        (
+            401,
+            json!({"error": {"message": "invalid x-api-key sk-ant-check-secret-42"}}).to_string(),
+        )
+    })
+    .await;
+
+    let mut cfg = WorkerConfigSummary {
+        path: PathBuf::from("/tmp/worker.toml"),
+        exists: true,
+        server_url: DEFAULT_SERVER_URL.to_owned(),
+        token: None,
+        provider: "anthropic".to_owned(),
+        llm_base_url: Some(stub_ok.url.clone()),
+        llm_model: Some("claude-haiku-4-5".to_owned()),
+        llm_api_key: Some(secret.to_owned()),
+        harness_bin: None,
+        aclp_port: 8788,
+        aclp_listen_address: DEFAULT_ACLP_LISTEN.to_owned(),
+        aclp_token: None,
+        state_dir: PathBuf::from("/tmp/state"),
+        idle_flush_ms: DEFAULT_IDLE_FLUSH_MS,
+        default_graph: DEFAULT_GRAPH.to_owned(),
+        allow_dm_in_groups: false,
+        workspace_routes: 0,
+        agent_routes: 0,
+        routed_graphs: Vec::new(),
+        graph_instructions: 0,
+        max_concurrency: None,
+    };
+    let sys = temp_sys("anth-check");
+
+    let (mut out1, mut err1) = (Vec::new(), Vec::new());
+    check_provider_directly(&cfg, &sys, &mut out1, &mut err1).await;
+    assert!(err1.is_empty(), "{err1:?}");
+    let ok_msg = out1.join("\n");
+    assert!(ok_msg.contains("anthropic"), "{ok_msg}");
+    assert!(ok_msg.contains("claude-haiku-4-5"), "{ok_msg}");
+
+    let stub_fallback = serve(|req| {
+        if req.starts_with("GET /v1/models ") {
+            return (404, json!({"error": "not found"}).to_string());
+        }
+        if req.starts_with("POST /v1/messages ")
+            && req
+                .to_ascii_lowercase()
+                .contains("x-api-key: sk-ant-check-secret-42")
+        {
+            return (
+                200,
+                json!({"id": "msg_1", "type": "message", "content": [{"type": "text", "text": "ok"}]})
+                    .to_string(),
+            );
+        }
+        (500, "{}".to_owned())
+    })
+    .await;
+    cfg.llm_base_url = Some(stub_fallback.url.clone());
+    let (mut out2, mut err2) = (Vec::new(), Vec::new());
+    check_provider_directly(&cfg, &sys, &mut out2, &mut err2).await;
+    assert!(err2.is_empty(), "{err2:?}");
+    let fb_msg = out2.join("\n");
+    assert!(fb_msg.contains("anthropic"), "{fb_msg}");
+
+    let stub_401 = serve(|_| {
+        (
+            401,
+            json!({"error": {"message": "bad key sk-ant-check-secret-42"}}).to_string(),
+        )
+    })
+    .await;
+    cfg.llm_base_url = Some(stub_401.url.clone());
+    let (mut out3, mut err3) = (Vec::new(), Vec::new());
+    check_provider_directly(&cfg, &sys, &mut out3, &mut err3).await;
+    assert!(!err3.is_empty(), "expected 401 failure, out={out3:?}");
+    let err = err3.join("\n");
+    assert!(err.contains("401"), "{err}");
+    assert!(!err.contains(secret), "leaked secret in error: {err}");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}

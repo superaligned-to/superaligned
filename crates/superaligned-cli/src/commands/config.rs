@@ -709,10 +709,10 @@ pub fn load_effective_worker_config(
     let (provider, is_openai) = match provider_raw {
         Some(p) => {
             let lower = p.to_ascii_lowercase();
-            let canonical = if lower == "claude" {
-                "claude-code".to_owned()
-            } else {
-                lower
+            let canonical = match lower.as_str() {
+                "claude" => "claude-code".to_owned(),
+                "claude-api" => "anthropic".to_owned(),
+                _ => lower,
             };
             let openai = canonical == "openai";
             (canonical, openai)
@@ -725,6 +725,12 @@ pub fn load_effective_worker_config(
             }
         }
     };
+    let llm_api_key_set = llm_api_key_set
+        || (provider == "anthropic"
+            && env_first(env, &["ANTHROPIC_API_KEY"]).is_some_and(|(k, _)| {
+                note_env(k);
+                true
+            }));
 
     let default_graph = match env_first(env, &["SUPERALIGNED_GRAPH"]) {
         Some((k, v)) => {
