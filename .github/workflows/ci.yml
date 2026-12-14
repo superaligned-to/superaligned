@@ -119,9 +119,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-            workers/superaligned-worker/target
+            workers/default/target
             sdks/rust/target
-          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'sdks/rust/rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'workers/superaligned-worker/Cargo.lock', 'sdks/rust/Cargo.lock') }}
+          key: rust-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'sdks/rust/rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'workers/default/Cargo.lock', 'sdks/rust/Cargo.lock') }}
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -130,10 +130,10 @@ jobs:
         run: cargo test -p aclp-hooks -p superaligned-cli --locked
 
       - name: Worker Clippy
-        run: cargo clippy --manifest-path workers/superaligned-worker/Cargo.toml --all-targets --locked -- -D warnings
+        run: cargo clippy --manifest-path workers/default/Cargo.toml --all-targets --locked -- -D warnings
 
       - name: Worker Test
-        run: cargo test --manifest-path workers/superaligned-worker/Cargo.toml --locked
+        run: cargo test --manifest-path workers/default/Cargo.toml --locked
 
       - name: Rust SDK Clippy
         working-directory: sdks/rust
@@ -165,17 +165,17 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            workers/superaligned-worker/target
-          key: rust-worker-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('workers/superaligned-worker/Cargo.lock') }}
+            workers/default/target
+          key: rust-worker-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('workers/default/Cargo.lock') }}
 
       - name: Format
-        run: cargo fmt --manifest-path workers/superaligned-worker/Cargo.toml --check
+        run: cargo fmt --manifest-path workers/default/Cargo.toml --check
 
       - name: Clippy
-        run: cargo clippy --manifest-path workers/superaligned-worker/Cargo.toml --all-targets --locked -- -D warnings
+        run: cargo clippy --manifest-path workers/default/Cargo.toml --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test --manifest-path workers/superaligned-worker/Cargo.toml --locked
+        run: cargo test --manifest-path workers/default/Cargo.toml --locked
 
   plugins:
     runs-on: ubuntu-24.04

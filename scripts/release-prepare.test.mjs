@@ -52,7 +52,7 @@ test("checkTag verifies both workspace and worker versions", () => {
   assert.deepEqual(checkTag("v0.3.0", "0.3.0", "0.3.0"), []);
   const workerMismatch = checkTag("v0.3.0", "0.3.0", "0.2.9");
   assert.equal(workerMismatch.length, 1);
-  assert.match(workerMismatch[0], /workers\/superaligned-worker\/Cargo\.toml/);
+  assert.match(workerMismatch[0], /workers\/default\/Cargo\.toml/);
   assert.match(workerMismatch[0], /0\.2\.9/);
   const workspaceMismatch = checkTag("v0.3.0", "0.2.9", "0.3.0");
   assert.equal(workspaceMismatch.length, 1);
@@ -68,7 +68,7 @@ test("isSemver", () => {
 
 test("workspaceVersion and workerVersion read and match the real manifests", () => {
   const ver = workspaceVersion(readFileSync("Cargo.toml", "utf8"));
-  const wver = workerVersion(readFileSync("workers/superaligned-worker/Cargo.toml", "utf8"));
+  const wver = workerVersion(readFileSync("workers/default/Cargo.toml", "utf8"));
   assert.ok(isSemver(ver));
   assert.ok(isSemver(wver));
   assert.equal(wver, ver);
@@ -97,5 +97,5 @@ test("--check-tag exit codes", () => {
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /v999\.0\.0/);
   assert.match(bad.stderr, new RegExp(cur.replaceAll(".", "\\.")));
-  assert.match(bad.stderr, /workers\/superaligned-worker\/Cargo\.toml/);
+  assert.match(bad.stderr, /workers\/default\/Cargo\.toml/);
 });

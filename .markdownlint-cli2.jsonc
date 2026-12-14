@@ -21,7 +21,7 @@
     "sdks/*/README.md",
     "sdks/*/CONTRIBUTING.md",
     "skills/**/*.md",
-    "workers/superaligned-worker/README.md"
+    "workers/default/README.md"
   ],
   "ignores": ["node_modules/**"]
 }

@@ -123,7 +123,7 @@ jobs:
           CC_aarch64_unknown_linux_musl: musl-gcc
         run: |
           cargo build --release --locked -p superaligned-cli --target "$TRIPLE"
-          cargo build --release --locked --manifest-path workers/superaligned-worker/Cargo.toml --target "$TRIPLE"
+          cargo build --release --locked --manifest-path workers/default/Cargo.toml --target "$TRIPLE"
 
       - name: Smoke the built binaries
         env:
@@ -133,8 +133,8 @@ jobs:
           "target/${TRIPLE}/release/superaligned${EXE}" --help
           "target/${TRIPLE}/release/superaligned${EXE}" --version
           "target/${TRIPLE}/release/aclp-hook${EXE}" --version
-          "workers/superaligned-worker/target/${TRIPLE}/release/superaligned-worker${EXE}" --help
-          "workers/superaligned-worker/target/${TRIPLE}/release/superaligned-worker${EXE}" --version
+          "workers/default/target/${TRIPLE}/release/superaligned-worker${EXE}" --help
+          "workers/default/target/${TRIPLE}/release/superaligned-worker${EXE}" --version
 
       - name: Stage binaries and tar.gz archive
         env:
@@ -145,7 +145,7 @@ jobs:
           mkdir -p out stage
           cp "target/${TRIPLE}/release/superaligned${EXE}" "stage/superaligned${EXE}"
           cp "target/${TRIPLE}/release/aclp-hook${EXE}" "stage/aclp-hook${EXE}"
-          cp "workers/superaligned-worker/target/${TRIPLE}/release/superaligned-worker${EXE}" "stage/superaligned-worker${EXE}"
+          cp "workers/default/target/${TRIPLE}/release/superaligned-worker${EXE}" "stage/superaligned-worker${EXE}"
           tar -czf "out/superaligned-${NAME}.tar.gz" -C stage "superaligned${EXE}" "aclp-hook${EXE}" "superaligned-worker${EXE}"
 
       - name: Package macOS installer (.pkg)

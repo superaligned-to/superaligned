@@ -4112,7 +4112,7 @@ mod tests {
                     "session_id": "cc-flow-1",
                     "cwd": "/Users/alice/repos/superaligned",
                     "tool_name": "Edit",
-                    "tool_input": {"file_path": "workers/superaligned-worker/src/hook/session.rs"}
+                    "tool_input": {"file_path": "workers/default/src/hook/session.rs"}
                 }),
             ),
             (
@@ -4121,7 +4121,7 @@ mod tests {
                     "session_id": "cc-flow-1",
                     "agent_id": "af8a52806d25aaf77",
                     "tool_name": "Write",
-                    "tool_input": {"file_path": "workers/superaligned-worker/src/lib.rs"}
+                    "tool_input": {"file_path": "workers/default/src/lib.rs"}
                 }),
             ),
             (
@@ -4422,10 +4422,10 @@ mod tests {
             "cat > /tmp/check.py << 'EOF'\nimport json\nprint('hi')\nEOF",
             "cat <<'EOF' > /tmp/run.sh\necho ok\nEOF\nbash /tmp/run.sh && rm -f /tmp/run.sh",
             "tee /private/tmp/out.log << EOF\nline1\nEOF",
-            "rtk read workers/superaligned-worker/src/hook/mod.rs",
+            "rtk read workers/default/src/hook/mod.rs",
             "rtk read -l minimal Cargo.toml",
             "cargo check --workspace --locked",
-            "cargo test --manifest-path workers/superaligned-worker/Cargo.toml --locked",
+            "cargo test --manifest-path workers/default/Cargo.toml --locked",
             "cargo clippy --all-targets -- -D warnings",
             "cargo fmt --check",
             "cd /repo && cargo test && cargo clippy",
