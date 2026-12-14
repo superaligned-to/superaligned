@@ -2,6 +2,20 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.9] - 2026-12-14
+
+### Features
+
+- **worker:** Add native Anthropic Messages API provider and tool loop (`provider = "anthropic"`)
+- **cli:** Redesign `superaligned init` and `superaligned worker setup` with live probing — Local agent CLI first and recommended, direct ChatGPT sign-in, native Anthropic / OpenAI / Gemini APIs, live Ollama & LM Studio model discovery, OpenRouter, custom OpenAI-compatible endpoints, off, and live Docker status flagging
+- **cli:** Add Pi (`pi`) harness support across `aclp-hooks` and `superaligned connect` (30 connectable harnesses: 26 ACLP hooks, 25 MCP clients) and remove `moltis`
+
+### Fixes
+
+- **cli:** Write `"oauth": false` for OpenCode MCP config and honor `CLAUDE_CONFIG_DIR` and `OPENCODE_CONFIG_DIR` across MCP, ACLP hooks, and instructions
+- **cli:** Decouple service and worker startup failures, verify live server/MCP/worker health in `init`, and print actionable recovery commands and log paths in `superaligned status` for both local and Cloud modes
+- **cli:** Validate full YAML files (`goose`, `hermes`) and preflight ACLP hook configs atomically before writing MCP configs, with file paths in parse errors
+
 ## [0.6.8] - 2026-12-14
 
 ### Features
