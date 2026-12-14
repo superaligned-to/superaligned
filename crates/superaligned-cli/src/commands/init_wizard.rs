@@ -25,6 +25,7 @@ use crate::commands::init::{
 use crate::commands::worker::{WorkerHealth, probe_worker_healthz_timeout};
 #[cfg(unix)]
 use crate::commands::{install, service};
+#[cfg(unix)]
 use crate::daemon::{server_log_path, worker_log_path};
 #[cfg(unix)]
 use crate::harness::aclp::{
@@ -1274,6 +1275,7 @@ pub async fn verify_live_stack(
     }
 }
 
+#[cfg(any(unix, test))]
 pub(crate) fn tail_log_lines(path: &str, limit: usize) -> Vec<String> {
     let Ok(raw) = std::fs::read_to_string(path) else {
         return Vec::new();
@@ -1288,6 +1290,7 @@ pub(crate) fn tail_log_lines(path: &str, limit: usize) -> Vec<String> {
     lines[start..].to_vec()
 }
 
+#[cfg(any(unix, test))]
 pub(crate) fn host_port_display(url: &str) -> String {
     let Ok(parsed) = url::Url::parse(url) else {
         return url.to_owned();
@@ -1299,6 +1302,7 @@ pub(crate) fn host_port_display(url: &str) -> String {
     }
 }
 
+#[cfg(any(unix, test))]
 pub(crate) fn format_verification_summary(
     base_url: &str,
     worker_endpoint: &str,
@@ -1607,6 +1611,7 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
     CommandResult::ok(Vec::new())
 }
 
+#[cfg(any(unix, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct NoServiceOutcome {
     warn: Option<&'static str>,
@@ -1614,6 +1619,7 @@ struct NoServiceOutcome {
     outro: &'static str,
 }
 
+#[cfg(any(unix, test))]
 fn no_service_outcome(verified: &LiveVerification) -> NoServiceOutcome {
     if !verified.server_ok || !verified.mcp_ok {
         NoServiceOutcome {
