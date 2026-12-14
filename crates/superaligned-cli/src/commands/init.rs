@@ -991,6 +991,7 @@ async fn run_cloud_init(
     provider_choice: Option<WorkerProviderChoice>,
     harness_model: Option<String>,
     force: bool,
+    worker_service: bool,
     sys: &Sys,
 ) -> CommandResult {
     let url_flag = last_of(parsed, "--url");
@@ -1085,19 +1086,32 @@ async fn run_cloud_init(
         out.push(PASSTHROUGH_WARNING.to_owned());
     }
 
+    let mut mcp_only_connect = false;
     if !no_service {
-        let svc =
-            crate::commands::service::run_cloud_worker_service(&["install".to_owned()], sys).await;
-        if svc.exit_code == 0 {
-            out.extend(svc.out);
+        if worker_service {
+            let svc =
+                crate::commands::service::run_cloud_worker_service(&["install".to_owned()], sys)
+                    .await;
+            if svc.exit_code == 0 {
+                out.extend(svc.out);
+            } else {
+                out.push(format!("worker service skipped: {}", svc.err.join("; ")));
+            }
         } else {
-            out.push(format!("worker service skipped: {}", svc.err.join("; ")));
+            mcp_only_connect = true;
+            out.push(
+                "worker service is not supported on this OS; run `superaligned-worker` manually, then run `superaligned connect --all` to add ACLP hooks"
+                    .to_owned(),
+            );
         }
     }
 
     if !no_connect {
         let no_instructions = parsed.iter().any(|(k, _)| k == "--no-instructions");
         let mut conn_args = vec!["--all".to_owned()];
+        if mcp_only_connect {
+            conn_args.push("--mcp-only".to_owned());
+        }
         if no_instructions {
             conn_args.push("--no-instructions".to_owned());
         }
@@ -1232,7 +1246,15 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
         }
     };
     if is_cloud {
-        return run_cloud_init(&parsed, provider_choice, harness_model, force, sys).await;
+        return run_cloud_init(
+            &parsed,
+            provider_choice,
+            harness_model,
+            force,
+            crate::commands::service::worker_service_supported(),
+            sys,
+        )
+        .await;
     }
     let embeddings_choice = match crate::commands::embeddings::EmbeddingsChoice::from_flags(
         last_of(&parsed, "--embeddings"),
@@ -1944,5 +1966,70 @@ mod tests {
 
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cloud_init_without_worker_service_connects_mcp_only_and_skips_aclp_hooks() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sa-cloud-nosvc-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let bin_dir = dir.join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("{e}"));
+        let cursor_bin = bin_dir.join("cursor");
+        std::fs::write(&cursor_bin, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&cursor_bin, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let h = dir.to_string_lossy().into_owned();
+        let mut env = superaligned_engine::core::compat::Env::new();
+        env.insert("PATH".to_owned(), bin_dir.to_string_lossy().into_owned());
+        let sys = Sys {
+            cwd: h.clone(),
+            home: h,
+            env,
+        };
+
+        let stub = crate::commands::test_http::serve(|req| {
+            if req.starts_with("GET /api/cloud/v1/me ") {
+                return (
+                    200,
+                    serde_json::json!({
+                        "user": { "id": "u1", "email": "cloud@example.com", "name": "Cloud" }
+                    })
+                    .to_string(),
+                );
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let parsed = vec![
+            ("--cloud".to_owned(), String::new()),
+            ("--url".to_owned(), stub.url.clone()),
+            ("--token".to_owned(), "sa_pat_nosvc_123".to_owned()),
+            ("--no-instructions".to_owned(), String::new()),
+        ];
+
+        let res = run_cloud_init(&parsed, None, None, false, false, &sys).await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+
+        let joined = res.out.join("\n");
+        assert!(joined.contains("superaligned-worker"), "{joined}");
+        assert!(joined.contains("superaligned connect --all"), "{joined}");
+
+        let cursor_mcp = dir.join(".cursor").join("mcp.json");
+        assert!(cursor_mcp.exists(), "expected MCP config at {cursor_mcp:?}");
+        let cursor_hooks = dir.join(".cursor").join("hooks.json");
+        assert!(
+            !cursor_hooks.exists(),
+            "unexpected ACLP hook file at {cursor_hooks:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

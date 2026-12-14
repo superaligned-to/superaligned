@@ -1142,6 +1142,10 @@ pub async fn run_cloud_worker_service_with<O: Ops>(
     }
 }
 
+pub(crate) fn worker_service_supported() -> bool {
+    cfg!(any(target_os = "macos", target_os = "linux"))
+}
+
 pub async fn run_cloud_worker_service(argv: &[String], sys: &Sys) -> CommandResult {
     if let Some(early) = check_args(argv) {
         return early;
