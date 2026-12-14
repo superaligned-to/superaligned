@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.11] - 2026-12-14
+
+### Changes
+
+- **brand:** Switch README banner and Windows installer icon to Official Black (`#0C0F17`) monochrome C01 identity
+
 ## [0.6.10] - 2026-12-14
 
 ### Changes
