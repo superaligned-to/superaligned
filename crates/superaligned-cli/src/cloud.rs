@@ -64,6 +64,15 @@ pub fn active(home: &str) -> Option<CloudProfile> {
     load(home).filter(|p| p.active)
 }
 
+pub fn set_active(home: &str, active: bool) -> Result<Option<CloudProfile>, String> {
+    let Some(mut profile) = load(home) else {
+        return Ok(None);
+    };
+    profile.active = active;
+    save(home, &profile)?;
+    Ok(Some(profile))
+}
+
 pub fn save(home: &str, profile: &CloudProfile) -> Result<PathBuf, String> {
     let url = normalize_server_url(profile.url.trim())?;
     let token = profile.token.trim().to_owned();

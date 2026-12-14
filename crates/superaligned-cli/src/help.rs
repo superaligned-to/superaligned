@@ -25,6 +25,10 @@ const TOP: &[(&str, Rows)] = &[
         &[
             ("login", "Sign in to Superaligned Personal Cloud"),
             ("logout", "Sign out of Superaligned Personal Cloud"),
+            (
+                "use [local|cloud]",
+                "Show or switch between Local and Cloud mode",
+            ),
             ("init", "Set up local storage, config, and worker"),
             (
                 "config [action]",
@@ -269,11 +273,29 @@ pub fn render_dynamic_page(
 pub fn page(topic: &str) -> Option<Page> {
     Some(match topic {
         "init" => Page {
-            usage: &["init [options]"],
-            about: "Set up local PostgreSQL storage, write config.toml, and configure the memory extraction worker.",
+            usage: &["init [options]", "init --cloud [options]"],
+            about: "Set up local PostgreSQL storage, write config.toml, and configure the memory extraction worker. Pass --cloud to configure Personal Cloud with the background worker instead of local PostgreSQL.",
             sections: &[(
                 "Options",
                 &[
+                    (
+                        "--cloud",
+                        "Initialize Personal Cloud mode and worker service",
+                    ),
+                    ("--url <url>", "Cloud server URL (with --cloud)"),
+                    ("--token <token>", "Personal API token (with --cloud)"),
+                    (
+                        "--token-stdin",
+                        "Read a Personal API token from stdin (with --cloud)",
+                    ),
+                    (
+                        "--no-browser",
+                        "Print sign-in URL without launching a browser (with --cloud)",
+                    ),
+                    (
+                        "--no-service",
+                        "Skip installing the background worker service (with --cloud)",
+                    ),
                     ("--yes", "Use defaults without prompting"),
                     ("--connect", "Also connect detected agent harnesses"),
                     ("--no-connect", "Skip connecting harnesses (with --cloud)"),
@@ -1866,7 +1888,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "logout" => Page {
             usage: &["logout"],
-            about: "Revoke the Personal Cloud token on the server, disconnect harnesses that use it, and remove ~/.superaligned/cloud.json.",
+            about: "Switch to local mode first when local config exists, revoke the Personal Cloud token on the server, disconnect harnesses that still use it, and remove ~/.superaligned/cloud.json.",
             sections: &[("Options", &[HELP_ROW])],
             note: Some("Local OSS configuration and data are left untouched."),
             example: Some("superaligned logout"),
@@ -1874,10 +1896,51 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "status" => Page {
             usage: &["status [options]"],
-            about: "Show active mode (cloud or local), target URL, signed-in account, and health.",
+            about: "Show active mode (local or cloud), target URL, cloud sign-in state, active override if any, and server and worker health.",
             sections: &[("Options", &[URL_ROW, JSON_ROW, CONFIG_ROW, HELP_ROW])],
-            note: None,
+            note: Some("Use `superaligned use local|cloud` to switch the active mode."),
             example: Some("superaligned status"),
+            footer: None,
+        },
+        "use" => Page {
+            usage: &[
+                "use [--json]",
+                "use local [--all] [--json]",
+                "use cloud [--url <url>] [--token-stdin] [--all] [--json]",
+            ],
+            about: "Print the active mode and URL, or switch between Local and Personal Cloud mode, updating worker.toml and reconnecting harnesses.",
+            sections: &[(
+                "Options",
+                &[
+                    (
+                        "--url <url>",
+                        "Cloud server URL when signing in (with `use cloud`)",
+                    ),
+                    (
+                        "--token <token>",
+                        "Personal API token when signing in (with `use cloud`)",
+                    ),
+                    (
+                        "--token-stdin",
+                        "Read a Personal API token from stdin (with `use cloud`)",
+                    ),
+                    (
+                        "--no-browser",
+                        "Print sign-in URL without launching a browser",
+                    ),
+                    (
+                        "--all",
+                        "Reconnect every detected harness instead of only connected ones",
+                    ),
+                    JSON_ROW,
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: Some(
+                "Switching to local keeps saved Cloud credentials with active=false so switching back needs no re-login.",
+            ),
+            example: Some("superaligned use cloud"),
             footer: None,
         },
         _ => return None,
@@ -1945,6 +2008,10 @@ mod tests {
         "graph ontology get",
         "graph ontology import",
         "graph ontology bind",
+        "login",
+        "logout",
+        "status",
+        "use",
     ];
 
     #[test]

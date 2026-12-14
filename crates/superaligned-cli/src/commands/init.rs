@@ -977,6 +977,10 @@ async fn local_graph_migration_hint(sys: &Sys) -> Option<String> {
     ))
 }
 
+pub(crate) fn default_cloud_provider_for(sys: &Sys) -> WorkerProviderChoice {
+    default_cloud_provider(&detect_worker_cli_harnesses_in(&sys.home, &sys.env))
+}
+
 fn default_cloud_provider(detected: &[(&'static str, bool)]) -> WorkerProviderChoice {
     detected
         .iter()
@@ -994,93 +998,35 @@ async fn run_cloud_init(
     worker_service: bool,
     sys: &Sys,
 ) -> CommandResult {
-    let url_flag = last_of(parsed, "--url");
-    let token_flag = last_of(parsed, "--token");
+    let url_flag = last_of(parsed, "--url").map(str::to_owned);
+    let token_flag = last_of(parsed, "--token").map(str::to_owned);
     let token_stdin = parsed.iter().any(|(k, _)| k == "--token-stdin");
     let no_browser = parsed.iter().any(|(k, _)| k == "--no-browser");
     let no_service = parsed.iter().any(|(k, _)| k == "--no-service");
     let no_connect = parsed.iter().any(|(k, _)| k == "--no-connect");
+    let no_instructions = parsed.iter().any(|(k, _)| k == "--no-instructions");
 
-    let mut out = Vec::new();
-    let existing = crate::cloud::load(&sys.home);
-    if existing.is_none() || url_flag.is_some() || token_flag.is_some() || token_stdin {
-        let mut login_args = Vec::new();
-        if let Some(u) = url_flag {
-            login_args.push("--url".to_owned());
-            login_args.push(u.to_owned());
-        }
-        if let Some(t) = token_flag {
-            login_args.push("--token".to_owned());
-            login_args.push(t.to_owned());
-        }
-        if token_stdin {
-            login_args.push("--token-stdin".to_owned());
-        }
-        if no_browser {
-            login_args.push("--no-browser".to_owned());
-        }
-        let login = crate::commands::auth::run_login(&login_args, sys).await;
-        if login.exit_code != 0 {
-            return login;
-        }
-        out.extend(login.out);
-    }
-
-    let Some(profile) = crate::cloud::load(&sys.home) else {
-        return CommandResult::fail(vec![
-            "Cloud credentials were not saved. Run `superaligned login` and retry.".to_owned(),
-        ]);
+    let switch_opts = crate::commands::use_mode::CloudSwitchOptions {
+        url: url_flag,
+        token: token_flag,
+        token_stdin,
+        no_browser,
+        connect_all: false,
+        no_connect: true,
+        mcp_only: false,
+        no_instructions,
+        restart_worker: false,
+        provider_choice,
+        harness_model,
+        force_worker_config: force,
     };
 
-    let choice = provider_choice.clone().unwrap_or_else(|| {
-        default_cloud_provider(&detect_worker_cli_harnesses_in(&sys.home, &sys.env))
-    });
-    let worker_path = crate::harness::aclp::worker_config_path(&sys.home);
-    let worker_exists = worker_path.exists();
-    if worker_exists && (force || provider_choice.is_some()) {
-        if let Err(e) = write_worker_config_preserving(
-            &sys.home,
-            DEFAULT_LISTEN_PORT,
-            Some(&choice),
-            harness_model.as_deref(),
-            None,
-            None,
-        ) {
-            return CommandResult::fail(vec![e]);
-        }
-        if let Ok(raw) = std::fs::read_to_string(&worker_path)
-            && let Ok(mut doc) = raw.parse::<DocumentMut>()
-        {
-            doc["server_url"] = toml_edit::value(profile.url.as_str());
-            let mut body = doc.to_string();
-            if !body.ends_with('\n') {
-                body.push('\n');
-            }
-            let target = worker_path.to_string_lossy().into_owned();
-            if let Err(e) = write_private(&target, &body) {
-                return CommandResult::fail(vec![format!("could not write {target}: {e}")]);
-            }
-        }
-        out.push(format!("updated {}", worker_path.display()));
-    } else if let Err(e) = ensure_cloud_worker_config_with(&sys.home, &profile.url, &choice, force)
-    {
-        return CommandResult::fail(vec![e]);
-    } else if !worker_exists {
-        if let Some(model) = harness_model.as_deref()
-            && matches!(choice, WorkerProviderChoice::Harness(_))
-            && let Err(e) = write_worker_config_preserving(
-                &sys.home,
-                DEFAULT_LISTEN_PORT,
-                Some(&choice),
-                Some(model),
-                None,
-                None,
-            )
-        {
-            return CommandResult::fail(vec![e]);
-        }
-        out.push(format!("wrote {}", worker_path.display()));
-    }
+    let outcome = match crate::commands::use_mode::switch_to_cloud(&switch_opts, None, sys).await {
+        Ok(v) => v,
+        Err(res) => return res,
+    };
+    let profile = outcome.profile;
+    let mut out = outcome.out;
 
     if worker_is_passthrough(&sys.home) {
         out.push(PASSTHROUGH_WARNING.to_owned());
@@ -1107,7 +1053,6 @@ async fn run_cloud_init(
     }
 
     if !no_connect {
-        let no_instructions = parsed.iter().any(|(k, _)| k == "--no-instructions");
         let mut conn_args = vec!["--all".to_owned()];
         if mcp_only_connect {
             conn_args.push("--mcp-only".to_owned());

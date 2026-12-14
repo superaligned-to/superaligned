@@ -564,6 +564,21 @@ pub async fn run_logout(argv: &[String], sys: &Sys) -> CommandResult {
 
     let mut out = Vec::new();
     let mut err = Vec::new();
+    if profile.active && crate::commands::use_mode::local_config_for(None, sys).is_some() {
+        match crate::commands::use_mode::switch_to_local(false, None, sys).await {
+            Ok(switched) => {
+                out.push(format!("mode: local  {}", switched.url));
+                if !switched.reconnected.is_empty() {
+                    out.push(format!("reconnected: {}", switched.reconnected.join(", ")));
+                }
+                out.extend(switched.out);
+            }
+            Err(failed) => {
+                err.extend(failed.err);
+            }
+        }
+    }
+
     match revoke_token(&profile.url, &profile.token).await {
         Ok(()) => out.push(format!("Revoked token on {}", profile.url)),
         Err(e) => err.push(format!("warning: could not revoke token on server: {e}")),
@@ -621,24 +636,31 @@ pub async fn run_status(
     };
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
     let url_flag = last_of(&parsed, "--url");
+    let env_url = read_settings(&sys.env).url;
+    let override_source: Option<&str> = if url_flag.is_some() {
+        Some("--url")
+    } else if env_url.is_some() {
+        Some("SUPERALIGNED_URL")
+    } else if explicit_config.is_some() {
+        Some("--config")
+    } else {
+        None
+    };
     let base_url = match base_of(explicit_config, url_flag, sys) {
         Ok(u) => u,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let cloud_profile = cloud::load(&sys.home);
+    let stored_cloud = cloud::load(&sys.home);
+    let active_cloud = stored_cloud.as_ref().filter(|p| p.active);
+    let cloud_signed_in = stored_cloud.is_some();
     let token = token_of(&base_url, sys);
     let has_local_config = explicit_config.is_some()
         || read_config_path(&[], &sys.cwd, &sys.home)
             .ok()
             .and_then(|p| load_config_file(&p, &sys.env, false).ok())
             .is_some();
-    let mode = if cloud_profile
-        .as_ref()
-        .is_some_and(|p| cloud::same_origin(&p.url, &base_url))
-    {
+    let mode = if active_cloud.is_some() {
         "cloud"
-    } else if !base_url.contains("127.0.0.1") && !base_url.contains("localhost") {
-        "remote"
     } else {
         "local"
     };
@@ -668,7 +690,7 @@ pub async fn run_status(
         .await
         .is_ok_and(|r| r.status().is_success());
 
-    let account = cloud_profile
+    let account = stored_cloud
         .as_ref()
         .filter(|p| cloud::same_origin(&p.url, &base_url))
         .and_then(|p| p.user_email.clone());
@@ -677,6 +699,8 @@ pub async fn run_status(
         let payload = json!({
             "mode": mode,
             "url": base_url,
+            "cloud_signed_in": cloud_signed_in,
+            "override": override_source,
             "authenticated": token.is_some(),
             "account": account,
             "graph": graph,
@@ -698,9 +722,21 @@ pub async fn run_status(
         };
     }
 
+    let mode_line = if mode == "local"
+        && let Some(profile) = stored_cloud.as_ref()
+    {
+        let who = profile
+            .user_email
+            .as_deref()
+            .or(profile.user_name.as_deref())
+            .unwrap_or(profile.url.as_str());
+        format!("mode: {mode}  {base_url}   (cloud: signed in as {who})")
+    } else {
+        format!("mode: {mode}  {base_url}")
+    };
+
     let mut out = vec![
-        format!("mode: {mode}"),
-        format!("url: {base_url}"),
+        mode_line,
         format!(
             "auth: {}",
             if let Some(email) = account {
@@ -729,9 +765,12 @@ pub async fn run_status(
             }
         ),
     ];
+    if let Some(src) = override_source {
+        out.push(format!("override: {src}"));
+    }
     if mode == "local" && !has_local_config && !healthy {
         out.push(
-            "Run `superaligned login` for Personal Cloud or `superaligned init` for local mode."
+            "Run `superaligned use cloud` for Personal Cloud or `superaligned init` for local mode."
                 .to_owned(),
         );
     }

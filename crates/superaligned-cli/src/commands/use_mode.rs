@@ -1,0 +1,872 @@
+use std::path::Path;
+
+use aclp_hooks::HarnessId;
+use serde_json::json;
+use superaligned_engine::service::config::{Config, load_config_file, read_config_path};
+use toml_edit::DocumentMut;
+
+use crate::args::{has, last_of, parse_long};
+use crate::cloud::{self, CloudProfile};
+use crate::commands::auth::run_login;
+use crate::commands::doctor::harness::{installed, installed_aclp};
+use crate::commands::init::{
+    DEFAULT_LISTEN_PORT, WorkerProviderChoice, default_cloud_provider_for,
+    ensure_cloud_worker_config_with, write_worker_config_preserving,
+};
+use crate::commands::install::run_install;
+use crate::commands::service::{restart_worker_or_migrate, worker_service_installed_in};
+use crate::commands::tool::DEFAULT_URL;
+use crate::harness::aclp::{is_hook_installed, worker_config_path};
+use crate::harness::instructions;
+use crate::install_paths::default_url;
+use crate::private_file::write_private;
+use crate::result::CommandResult;
+use crate::sys::Sys;
+
+pub fn use_usage() -> Vec<String> {
+    crate::help::for_topic("use")
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CloudSwitchOptions {
+    pub url: Option<String>,
+    pub token: Option<String>,
+    pub token_stdin: bool,
+    pub no_browser: bool,
+    pub connect_all: bool,
+    pub no_connect: bool,
+    pub mcp_only: bool,
+    pub no_instructions: bool,
+    pub restart_worker: bool,
+    pub provider_choice: Option<WorkerProviderChoice>,
+    pub harness_model: Option<String>,
+    pub force_worker_config: bool,
+}
+
+pub(crate) struct CloudSwitchOutcome {
+    pub profile: CloudProfile,
+    pub out: Vec<String>,
+    pub reconnected: Vec<String>,
+}
+
+pub(crate) struct LocalSwitchOutcome {
+    pub url: String,
+    pub out: Vec<String>,
+    pub reconnected: Vec<String>,
+}
+
+fn resolve_config_path(cwd: &str, raw: &str) -> String {
+    let p = Path::new(raw);
+    if p.is_absolute() {
+        raw.to_owned()
+    } else {
+        Path::new(cwd).join(p).to_string_lossy().into_owned()
+    }
+}
+
+pub(crate) fn local_config_for(
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> Option<(String, Config)> {
+    let raw_path = match explicit_config {
+        Some(p) => p.to_owned(),
+        None => read_config_path(&[], &sys.cwd, &sys.home).ok()?,
+    };
+    let resolved = resolve_config_path(&sys.cwd, &raw_path);
+    if !Path::new(&resolved).exists() {
+        return None;
+    }
+    let cfg = load_config_file(&resolved, &sys.env, false).ok()?;
+    Some((resolved, cfg))
+}
+
+pub(crate) fn local_base_url(explicit_config: Option<&str>, sys: &Sys) -> String {
+    local_config_for(explicit_config, sys)
+        .map(|(_, cfg)| default_url(&cfg))
+        .unwrap_or_else(|| DEFAULT_URL.to_owned())
+}
+
+pub(crate) fn current_mode_and_url(
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> (&'static str, String) {
+    if let Some(profile) = cloud::active(&sys.home) {
+        return ("cloud", profile.url);
+    }
+    ("local", local_base_url(explicit_config, sys))
+}
+
+pub(crate) fn set_worker_server_url(home: &str, url: &str) -> Result<bool, String> {
+    let path = worker_config_path(home);
+    if !path.exists() {
+        return Ok(false);
+    }
+    let raw = std::fs::read_to_string(&path)
+        .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    let mut doc = raw
+        .parse::<DocumentMut>()
+        .map_err(|e| format!("invalid TOML in {}: {e}", path.display()))?;
+    doc["server_url"] = toml_edit::value(url);
+    let mut body = doc.to_string();
+    if !body.ends_with('\n') {
+        body.push('\n');
+    }
+    let target = path.to_string_lossy().into_owned();
+    write_private(&target, &body).map_err(|e| format!("could not write {target}: {e}"))?;
+    Ok(true)
+}
+
+fn connected_harnesses(sys: &Sys) -> Vec<&'static str> {
+    let read_file = |p: &str| std::fs::read_to_string(p).ok();
+    let mut ids: Vec<&'static str> = installed(&sys.home, &sys.env, &read_file)
+        .into_iter()
+        .map(|(id, _, _)| id)
+        .collect();
+    for (id, _, _) in installed_aclp(&sys.home, &sys.env, &read_file) {
+        if id == "openclaw" && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
+fn reconnect_harnesses(
+    target_url: &str,
+    connect_all: bool,
+    mcp_only: bool,
+    no_instructions: bool,
+    cfg: Option<&Config>,
+    sys: &Sys,
+) -> (Vec<String>, Vec<String>) {
+    let mut reconnected = Vec::new();
+    let mut warnings = Vec::new();
+
+    if connect_all {
+        let mut args = vec![
+            "--all".to_owned(),
+            "--url".to_owned(),
+            target_url.to_owned(),
+        ];
+        if mcp_only {
+            args.push("--mcp-only".to_owned());
+        }
+        if no_instructions {
+            args.push("--no-instructions".to_owned());
+        }
+        let res = run_install(cfg, &args, sys);
+        if res.exit_code == 0 {
+            for line in &res.out {
+                if let Some(rest) = line.strip_prefix("connected ")
+                    && let Some(id) = rest.strip_suffix(" to Superaligned:")
+                {
+                    reconnected.push(id.to_owned());
+                }
+            }
+        } else {
+            warnings.push(format!("harness connect skipped: {}", res.err.join("; ")));
+        }
+        return (reconnected, warnings);
+    }
+
+    let read_file = |p: &str| std::fs::read_to_string(p).ok();
+    let installed_instr = instructions::installed(&sys.home, &sys.env, &read_file);
+    let existing = connected_harnesses(sys);
+
+    for id in existing {
+        let mut args = vec![id.to_owned(), "--url".to_owned(), target_url.to_owned()];
+        let has_hook = HarnessId::parse(id).is_some_and(|hid| is_hook_installed(hid, sys));
+        if mcp_only || (id != "openclaw" && !has_hook) {
+            args.push("--mcp-only".to_owned());
+        }
+        let has_instr = installed_instr.iter().any(|(h, _)| *h == id);
+        if no_instructions || !has_instr {
+            args.push("--no-instructions".to_owned());
+        }
+        let res = run_install(cfg, &args, sys);
+        if res.exit_code == 0 {
+            reconnected.push(id.to_owned());
+        } else {
+            warnings.push(format!("reconnect {id} skipped: {}", res.err.join("; ")));
+        }
+    }
+
+    (reconnected, warnings)
+}
+
+async fn restart_worker_line(mode: &str, explicit_config: Option<&str>, sys: &Sys) -> String {
+    if !worker_service_installed_in(&sys.home) {
+        return format!("worker: -> {mode}");
+    }
+    match restart_worker_or_migrate(explicit_config, sys).await {
+        Ok(()) => format!("worker: -> {mode}"),
+        Err(e) => format!("worker: -> {mode} (restart skipped: {e})"),
+    }
+}
+
+pub(crate) async fn switch_to_cloud(
+    opts: &CloudSwitchOptions,
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> Result<CloudSwitchOutcome, CommandResult> {
+    let mut out = Vec::new();
+    let existing = cloud::load(&sys.home);
+
+    if existing.is_none() || opts.url.is_some() || opts.token.is_some() || opts.token_stdin {
+        let mut login_args = Vec::new();
+        if let Some(ref u) = opts.url {
+            login_args.push("--url".to_owned());
+            login_args.push(u.clone());
+        }
+        if let Some(ref t) = opts.token {
+            login_args.push("--token".to_owned());
+            login_args.push(t.clone());
+        }
+        if opts.token_stdin {
+            login_args.push("--token-stdin".to_owned());
+        }
+        if opts.no_browser {
+            login_args.push("--no-browser".to_owned());
+        }
+        let login = run_login(&login_args, sys).await;
+        if login.exit_code != 0 {
+            return Err(login);
+        }
+        out.extend(login.out);
+    }
+
+    let profile = match cloud::set_active(&sys.home, true) {
+        Ok(Some(p)) => p,
+        Ok(None) => {
+            return Err(CommandResult::fail(vec![
+                "Cloud credentials were not saved. Run `superaligned login` and retry.".to_owned(),
+            ]));
+        }
+        Err(e) => return Err(CommandResult::fail(vec![e])),
+    };
+
+    let worker_path = worker_config_path(&sys.home);
+    let worker_exists = worker_path.exists();
+    if worker_exists {
+        if opts.force_worker_config || opts.provider_choice.is_some() {
+            let choice = opts
+                .provider_choice
+                .clone()
+                .unwrap_or_else(|| default_cloud_provider_for(sys));
+            if let Err(e) = write_worker_config_preserving(
+                &sys.home,
+                DEFAULT_LISTEN_PORT,
+                Some(&choice),
+                opts.harness_model.as_deref(),
+                None,
+                None,
+            ) {
+                return Err(CommandResult::fail(vec![e]));
+            }
+            if let Err(e) = set_worker_server_url(&sys.home, &profile.url) {
+                return Err(CommandResult::fail(vec![e]));
+            }
+            out.push(format!("updated {}", worker_path.display()));
+        } else if let Err(e) = set_worker_server_url(&sys.home, &profile.url) {
+            return Err(CommandResult::fail(vec![e]));
+        }
+    } else {
+        let choice = opts
+            .provider_choice
+            .clone()
+            .unwrap_or_else(|| default_cloud_provider_for(sys));
+        if let Err(e) = ensure_cloud_worker_config_with(
+            &sys.home,
+            &profile.url,
+            &choice,
+            opts.force_worker_config,
+        ) {
+            return Err(CommandResult::fail(vec![e]));
+        }
+        if let Some(model) = opts.harness_model.as_deref()
+            && matches!(choice, WorkerProviderChoice::Harness(_))
+        {
+            if let Err(e) = write_worker_config_preserving(
+                &sys.home,
+                DEFAULT_LISTEN_PORT,
+                Some(&choice),
+                Some(model),
+                None,
+                None,
+            ) {
+                return Err(CommandResult::fail(vec![e]));
+            }
+            if let Err(e) = set_worker_server_url(&sys.home, &profile.url) {
+                return Err(CommandResult::fail(vec![e]));
+            }
+        }
+        out.push(format!("wrote {}", worker_path.display()));
+    }
+
+    let mut reconnected = Vec::new();
+    if !opts.no_connect {
+        let (ids, warnings) = reconnect_harnesses(
+            &profile.url,
+            opts.connect_all,
+            opts.mcp_only,
+            opts.no_instructions,
+            None,
+            sys,
+        );
+        reconnected = ids;
+        out.extend(warnings);
+    }
+
+    if opts.restart_worker {
+        out.push(restart_worker_line("cloud", explicit_config, sys).await);
+    }
+
+    Ok(CloudSwitchOutcome {
+        profile,
+        out,
+        reconnected,
+    })
+}
+
+pub(crate) async fn switch_to_local(
+    connect_all: bool,
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> Result<LocalSwitchOutcome, CommandResult> {
+    let Some((_, cfg)) = local_config_for(explicit_config, sys) else {
+        return Err(CommandResult::fail(vec![
+            "run superaligned init first".to_owned(),
+        ]));
+    };
+    let local_url = default_url(&cfg);
+
+    if let Err(e) = cloud::set_active(&sys.home, false) {
+        return Err(CommandResult::fail(vec![e]));
+    }
+
+    let worker_updated = match set_worker_server_url(&sys.home, &local_url) {
+        Ok(updated) => updated,
+        Err(e) => return Err(CommandResult::fail(vec![e])),
+    };
+
+    let (reconnected, warnings) =
+        reconnect_harnesses(&local_url, connect_all, false, false, Some(&cfg), sys);
+
+    let mut out = Vec::new();
+    out.extend(warnings);
+    if worker_updated {
+        out.push(restart_worker_line("local", explicit_config, sys).await);
+    }
+
+    Ok(LocalSwitchOutcome {
+        url: local_url,
+        out,
+        reconnected,
+    })
+}
+
+pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    if has(argv, "--help") || has(argv, "-h") {
+        return CommandResult::ok(use_usage());
+    }
+
+    let mut target: Option<&str> = None;
+    let mut flag_tokens: Vec<String> = Vec::new();
+    let mut i = 0;
+
+    while i < argv.len() {
+        let tok = argv[i].as_str();
+        if tok.starts_with('-') {
+            flag_tokens.push(argv[i].clone());
+            if matches!(tok, "--url" | "--token")
+                && let Some(val) = argv.get(i + 1)
+            {
+                flag_tokens.push(val.clone());
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if target.is_none() {
+            target = Some(tok);
+            i += 1;
+            continue;
+        }
+        return CommandResult::fail(vec![format!("unexpected argument: {tok}")]);
+    }
+
+    let parsed = match parse_long(
+        &flag_tokens,
+        &["--url", "--token"],
+        &["--token-stdin", "--no-browser", "--all", "--json"],
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            let mut err = vec![e];
+            err.extend(use_usage());
+            return CommandResult::fail(err);
+        }
+    };
+
+    let as_json = parsed.iter().any(|(k, _)| k == "--json");
+    let connect_all = parsed.iter().any(|(k, _)| k == "--all");
+    let url = last_of(&parsed, "--url").map(str::to_owned);
+    let token = last_of(&parsed, "--token").map(str::to_owned);
+    let token_stdin = parsed.iter().any(|(k, _)| k == "--token-stdin");
+    let no_browser = parsed.iter().any(|(k, _)| k == "--no-browser");
+    let has_cloud_auth_flags = url.is_some() || token.is_some() || token_stdin || no_browser;
+
+    match target {
+        None => {
+            if has_cloud_auth_flags || connect_all {
+                return CommandResult::fail(vec![
+                    "pass `local` or `cloud` when switching mode".to_owned(),
+                ]);
+            }
+            let (mode, current_url) = current_mode_and_url(explicit_config, sys);
+            let cloud_signed_in = cloud::load(&sys.home).is_some();
+            if as_json {
+                let payload = json!({
+                    "mode": mode,
+                    "url": current_url,
+                    "cloud_signed_in": cloud_signed_in,
+                });
+                let text =
+                    serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
+                return CommandResult::ok(vec![text]);
+            }
+            CommandResult::ok(vec![format!("{mode}  {current_url}")])
+        }
+        Some("cloud") => {
+            let opts = CloudSwitchOptions {
+                url,
+                token,
+                token_stdin,
+                no_browser,
+                connect_all,
+                no_connect: false,
+                mcp_only: false,
+                no_instructions: false,
+                restart_worker: true,
+                provider_choice: None,
+                harness_model: None,
+                force_worker_config: false,
+            };
+            let outcome = match switch_to_cloud(&opts, explicit_config, sys).await {
+                Ok(v) => v,
+                Err(res) => return res,
+            };
+            if as_json {
+                let payload = json!({
+                    "mode": "cloud",
+                    "url": outcome.profile.url,
+                    "cloud_signed_in": true,
+                    "reconnected": outcome.reconnected,
+                });
+                let text =
+                    serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
+                return CommandResult::ok(vec![text]);
+            }
+            let mut lines = Vec::new();
+            let mut trailing = Vec::new();
+            for line in outcome.out {
+                if line.starts_with("worker: ")
+                    || line.starts_with("reconnect")
+                    || line.starts_with("harness ")
+                {
+                    trailing.push(line);
+                } else {
+                    lines.push(line);
+                }
+            }
+            lines.push(format!("mode: cloud  {}", outcome.profile.url));
+            if !outcome.reconnected.is_empty() {
+                lines.push(format!("reconnected: {}", outcome.reconnected.join(", ")));
+            }
+            lines.extend(trailing);
+            CommandResult::ok(lines)
+        }
+        Some("local") => {
+            if has_cloud_auth_flags {
+                return CommandResult::fail(vec![
+                    "--url, --token, --token-stdin, and --no-browser apply only to `use cloud`"
+                        .to_owned(),
+                ]);
+            }
+            let outcome = match switch_to_local(connect_all, explicit_config, sys).await {
+                Ok(v) => v,
+                Err(res) => return res,
+            };
+            if as_json {
+                let payload = json!({
+                    "mode": "local",
+                    "url": outcome.url,
+                    "cloud_signed_in": cloud::load(&sys.home).is_some(),
+                    "reconnected": outcome.reconnected,
+                });
+                let text =
+                    serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
+                return CommandResult::ok(vec![text]);
+            }
+            let mut lines = vec![format!("mode: local  {}", outcome.url)];
+            if !outcome.reconnected.is_empty() {
+                lines.push(format!("reconnected: {}", outcome.reconnected.join(", ")));
+            }
+            lines.extend(outcome.out);
+            CommandResult::ok(lines)
+        }
+        Some(other) => {
+            let mut err = vec![format!(
+                "unknown mode: {other} (expected `local` or `cloud`)"
+            )];
+            err.extend(use_usage());
+            CommandResult::fail(err)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use serde_json::Value;
+
+    use super::*;
+    use crate::args::strs;
+    use crate::commands::auth::{run_logout, run_status};
+    use crate::commands::test_http::serve;
+    use crate::harness::plan::mcp_config_path_in;
+
+    fn temp_sys(tag: &str) -> Sys {
+        let dir = std::env::temp_dir().join(format!(
+            "sa-use-{tag}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let h = dir.to_string_lossy().into_owned();
+        Sys {
+            cwd: h.clone(),
+            home: h,
+            env: superaligned_engine::core::compat::Env::new(),
+        }
+    }
+
+    fn write_local_config(home: &str, port: u16) {
+        let dir = Path::new(home).join(".superaligned");
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let body = format!(
+            "listen_port = {port}\ndatabase_url = \"postgres://postgres@127.0.0.1:5432/superaligned\"\n"
+        );
+        std::fs::write(dir.join("config.toml"), body).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    #[tokio::test]
+    async fn cloud_local_cloud_roundtrip_logs_in_once_and_clears_bearer_and_worker_url_in_local() {
+        let me_hits = Arc::new(AtomicUsize::new(0));
+        let me_hits_srv = Arc::clone(&me_hits);
+        let stub = serve(move |req| {
+            if req.starts_with("GET /api/cloud/v1/me ") {
+                me_hits_srv.fetch_add(1, Ordering::SeqCst);
+                return (
+                    200,
+                    json!({
+                        "user": { "id": "u1", "email": "alice@example.com", "name": "Alice" }
+                    })
+                    .to_string(),
+                );
+            }
+            if req.starts_with("GET /v1/health ") {
+                return (200, json!({ "ok": true }).to_string());
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let sys = temp_sys("roundtrip");
+        write_local_config(&sys.home, 18787);
+
+        let claude_path = mcp_config_path_in("claude-code", &sys.home, &sys.env);
+        let codex_path = mcp_config_path_in("codex", &sys.home, &sys.env);
+        if let Some(parent) = Path::new(&claude_path).parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        }
+        if let Some(parent) = Path::new(&codex_path).parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        }
+        std::fs::write(
+            &claude_path,
+            json!({
+                "mcpServers": {
+                    "other": { "type": "http", "url": "https://other.example/mcp" },
+                    "superaligned": { "type": "http", "url": "http://127.0.0.1:18787/mcp" }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            &codex_path,
+            "[mcp_servers.superaligned]\nurl = \"http://127.0.0.1:18787/mcp\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let first_cloud = run_use(
+            &strs(&["cloud", "--url", &stub.url, "--token", "sa_pat_once"]),
+            None,
+            &sys,
+        )
+        .await;
+        assert_eq!(first_cloud.exit_code, 0, "{:?}", first_cloud.err);
+        assert_eq!(me_hits.load(Ordering::SeqCst), 1);
+
+        let worker_path = worker_config_path(&sys.home);
+        let worker_cloud = std::fs::read_to_string(&worker_path).unwrap_or_default();
+        assert!(worker_cloud.contains(&stub.url), "{worker_cloud}");
+
+        let claude_cloud = std::fs::read_to_string(&claude_path).unwrap_or_default();
+        assert!(claude_cloud.contains("sa_pat_once"), "{claude_cloud}");
+        assert!(claude_cloud.contains(&stub.url), "{claude_cloud}");
+
+        let codex_cloud = std::fs::read_to_string(&codex_path).unwrap_or_default();
+        assert!(codex_cloud.contains("sa_pat_once"), "{codex_cloud}");
+        assert!(codex_cloud.contains(&stub.url), "{codex_cloud}");
+
+        let back_local = run_use(&strs(&["local"]), None, &sys).await;
+        assert_eq!(back_local.exit_code, 0, "{:?}", back_local.err);
+        assert!(
+            back_local
+                .out
+                .iter()
+                .any(|l| l == "mode: local  http://127.0.0.1:18787"),
+            "{:?}",
+            back_local.out
+        );
+
+        let stored_after_local = cloud::load(&sys.home).unwrap_or_else(|| panic!("profile gone"));
+        assert!(!stored_after_local.active);
+        assert_eq!(stored_after_local.token, "sa_pat_once");
+        assert!(cloud::active(&sys.home).is_none());
+
+        let worker_local = std::fs::read_to_string(&worker_path).unwrap_or_default();
+        assert!(
+            worker_local.contains("server_url = \"http://127.0.0.1:18787\""),
+            "{worker_local}"
+        );
+        assert!(!worker_local.contains(&stub.url), "{worker_local}");
+
+        let claude_local = std::fs::read_to_string(&claude_path).unwrap_or_default();
+        assert!(
+            claude_local.contains("http://127.0.0.1:18787/mcp"),
+            "{claude_local}"
+        );
+        assert!(!claude_local.contains("Bearer"), "{claude_local}");
+        assert!(!claude_local.contains("sa_pat_once"), "{claude_local}");
+        assert!(
+            claude_local.contains("https://other.example/mcp"),
+            "{claude_local}"
+        );
+
+        let codex_local = std::fs::read_to_string(&codex_path).unwrap_or_default();
+        assert!(
+            codex_local.contains("http://127.0.0.1:18787/mcp"),
+            "{codex_local}"
+        );
+        assert!(!codex_local.contains("Bearer"), "{codex_local}");
+        assert!(!codex_local.contains("sa_pat_once"), "{codex_local}");
+
+        let use_local_json = run_use(&strs(&["--json"]), None, &sys).await;
+        assert_eq!(use_local_json.exit_code, 0, "{:?}", use_local_json.err);
+        let parsed: Value =
+            serde_json::from_str(&use_local_json.out.join("\n")).unwrap_or(Value::Null);
+        assert_eq!(parsed["mode"], "local");
+        assert_eq!(parsed["url"], "http://127.0.0.1:18787");
+        assert_eq!(parsed["cloud_signed_in"], true);
+
+        let second_cloud = run_use(&strs(&["cloud"]), None, &sys).await;
+        assert_eq!(second_cloud.exit_code, 0, "{:?}", second_cloud.err);
+        assert_eq!(me_hits.load(Ordering::SeqCst), 1);
+
+        let claude_cloud_again = std::fs::read_to_string(&claude_path).unwrap_or_default();
+        assert!(
+            claude_cloud_again.contains("sa_pat_once"),
+            "{claude_cloud_again}"
+        );
+        let worker_cloud_again = std::fs::read_to_string(&worker_path).unwrap_or_default();
+        assert!(
+            worker_cloud_again.contains(&stub.url),
+            "{worker_cloud_again}"
+        );
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn use_local_fails_without_config_toml() {
+        let sys = temp_sys("no-config");
+        let res = run_use(&strs(&["local"]), None, &sys).await;
+        assert_eq!(res.exit_code, 1);
+        assert!(
+            res.err
+                .iter()
+                .any(|l| l.contains("run superaligned init first")),
+            "{:?}",
+            res.err
+        );
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn status_reports_cloud_signed_in_and_override_only_when_override_wins() {
+        let local_stub = serve(|req| {
+            if req.starts_with("GET /v1/health ") {
+                return (200, json!({ "ok": true }).to_string());
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+        let local_port: u16 = local_stub
+            .url
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or(8787);
+
+        let sys = temp_sys("status-override");
+        write_local_config(&sys.home, local_port);
+        cloud::save(
+            &sys.home,
+            &CloudProfile {
+                url: "https://app.superaligned.to".to_owned(),
+                token: "sa_pat_saved".to_owned(),
+                user_email: Some("bob@example.com".to_owned()),
+                user_name: Some("Bob".to_owned()),
+                graph: None,
+                active: false,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let use_plain = run_use(&[], None, &sys).await;
+        assert_eq!(use_plain.exit_code, 0);
+        assert_eq!(use_plain.out, vec![format!("local  {}", local_stub.url)]);
+
+        let st_plain = run_status(&[], None, &sys).await;
+        assert_eq!(st_plain.exit_code, 0, "{:?}", st_plain.err);
+        let st_text = st_plain.out.join("\n");
+        assert!(
+            st_text.contains(&format!("mode: local  {}", local_stub.url)),
+            "{st_text}"
+        );
+        assert!(
+            st_text.contains("cloud: signed in as bob@example.com"),
+            "{st_text}"
+        );
+        assert!(!st_text.contains("override:"), "{st_text}");
+
+        let st_json = run_status(&strs(&["--json"]), None, &sys).await;
+        assert_eq!(st_json.exit_code, 0);
+        let parsed: Value = serde_json::from_str(&st_json.out.join("\n")).unwrap_or(Value::Null);
+        assert_eq!(parsed["mode"], "local");
+        assert_eq!(parsed["url"], local_stub.url);
+        assert_eq!(parsed["cloud_signed_in"], true);
+
+        let mut env_sys = sys.clone();
+        env_sys
+            .env
+            .insert("SUPERALIGNED_URL".to_owned(), local_stub.url.clone());
+        let st_env = run_status(&[], None, &env_sys).await;
+        assert_eq!(st_env.exit_code, 0);
+        assert!(
+            st_env.out.iter().any(|l| l == "override: SUPERALIGNED_URL"),
+            "{:?}",
+            st_env.out
+        );
+
+        let st_flag = run_status(&strs(&["--url", &local_stub.url]), None, &sys).await;
+        assert_eq!(st_flag.exit_code, 0);
+        assert!(
+            st_flag.out.iter().any(|l| l == "override: --url"),
+            "{:?}",
+            st_flag.out
+        );
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn logout_in_cloud_mode_switches_harnesses_and_worker_to_local_and_removes_credentials() {
+        let stub = serve(|req| {
+            if req.starts_with("DELETE /api/cloud/v1/token ") {
+                return (200, json!({ "revoked": true }).to_string());
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let sys = temp_sys("logout-cloud");
+        write_local_config(&sys.home, 18789);
+        cloud::save(
+            &sys.home,
+            &CloudProfile {
+                url: stub.url.clone(),
+                token: "sa_pat_logout".to_owned(),
+                user_email: Some("carol@example.com".to_owned()),
+                user_name: None,
+                graph: None,
+                active: true,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let worker_path = worker_config_path(&sys.home);
+        std::fs::write(
+            &worker_path,
+            format!("server_url = \"{}\"\naclp_port = 8788\ndefault_graph = \"default\"\nprovider = \"passthrough\"\n", stub.url),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let claude_path = mcp_config_path_in("claude-code", &sys.home, &sys.env);
+        if let Some(parent) = Path::new(&claude_path).parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        }
+        std::fs::write(
+            &claude_path,
+            json!({
+                "mcpServers": {
+                    "superaligned": {
+                        "type": "http",
+                        "url": format!("{}/mcp", stub.url),
+                        "headers": { "Authorization": "Bearer sa_pat_logout" }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let res = run_logout(&[], &sys).await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        assert!(cloud::load(&sys.home).is_none());
+        assert!(cloud::active(&sys.home).is_none());
+
+        let worker_after = std::fs::read_to_string(&worker_path).unwrap_or_default();
+        assert!(
+            worker_after.contains("server_url = \"http://127.0.0.1:18789\""),
+            "{worker_after}"
+        );
+        let claude_after = std::fs::read_to_string(&claude_path).unwrap_or_default();
+        assert!(
+            claude_after.contains("http://127.0.0.1:18789/mcp"),
+            "{claude_after}"
+        );
+        assert!(!claude_after.contains("Bearer"), "{claude_after}");
+        assert!(!claude_after.contains("sa_pat_logout"), "{claude_after}");
+
+        let use_after = run_use(&[], None, &sys).await;
+        assert_eq!(use_after.out, vec!["local  http://127.0.0.1:18789"]);
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+}

@@ -98,3 +98,19 @@ Use `superaligned service status` and `superaligned doctor` to check where the s
 ## What `superaligned init` configures
 
 `superaligned init` writes `~/.superaligned/config.toml` with `database_url` (interactively in a terminal, or non-interactively with `--yes`, keeping an existing file unless `--force` is passed) and `~/.superaligned/worker.toml` for the background capture and extraction worker. Engine keys are documented in [configuration.md](configuration.md); worker retrieval, injection, and async curator settings live in `~/.superaligned/worker.toml` and can be managed with `superaligned config` (see [worker.md](worker.md)).
+
+## Personal Cloud and switching modes
+
+To connect to Superaligned Personal Cloud instead of running local PostgreSQL:
+
+```bash
+superaligned init --cloud
+```
+
+Switch between Personal Cloud and your local server at any time without signing in again, and check the active mode and health:
+
+```bash
+superaligned use local
+superaligned use cloud
+superaligned status
+```

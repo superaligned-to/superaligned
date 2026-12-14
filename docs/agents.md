@@ -71,7 +71,7 @@ superaligned graph apply --help
 - Arguments are the tool's own, as `--kebab-case` flags; required ones other than `graph` may be given positionally, in order. `graph get` and `graph delete` also accept an optional positional graph name.
 - Graph selection precedence: `--graph <name>`, then `SUPERALIGNED_GRAPH`, then `~/.superaligned/graph` (set via `superaligned graph use <name>` or `superaligned graph create <name> --use`), then `default`. Deleting the active graph resets `~/.superaligned/graph` back to `default`.
 - Array and object values take JSON, `@file`, or `-` for stdin; an array also takes `a,b,c`. `--input` passes every argument as one JSON object.
-- The server comes from `--url`, then `SUPERALIGNED_URL`, then `--config` / `config.toml`, then `http://127.0.0.1:8787`. For authenticated servers, set `SUPERALIGNED_TOKEN`.
+- The server comes from `--url`, then `SUPERALIGNED_URL`, then `--config`, then active Personal Cloud mode (`~/.superaligned/cloud.json`, toggled with `superaligned use cloud|local`), then `config.toml`, then `http://127.0.0.1:8787`. For authenticated servers, set `SUPERALIGNED_TOKEN`.
 - A failed call prints the tool's error and exits 1.
 
 `--trace` on a recall returns `trace.walk`: each node the recall reached, with its score, hop count, and the node and edge kind it was reached from, next to the lexical seeds, what was dropped and why, and the final ranking.
