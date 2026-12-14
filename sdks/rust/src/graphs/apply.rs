@@ -574,6 +574,8 @@ pub struct ApplyBatch {
     idempotency_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     session_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<String>,
     operations: Vec<BatchOp>,
 }
 
@@ -582,6 +584,7 @@ impl ApplyBatch {
         Self {
             idempotency_key: None,
             session_key: None,
+            agent: None,
             operations: operations.into_iter().collect(),
         }
     }
@@ -595,6 +598,12 @@ impl ApplyBatch {
     #[must_use]
     pub fn session_key(mut self, key: impl Into<String>) -> Self {
         self.session_key = Some(key.into());
+        self
+    }
+
+    #[must_use]
+    pub fn agent(mut self, agent: impl Into<String>) -> Self {
+        self.agent = Some(agent.into());
         self
     }
 

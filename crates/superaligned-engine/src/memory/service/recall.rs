@@ -55,6 +55,8 @@ pub struct RecalledMemory {
     pub entity_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relations: Vec<RecalledRelation>,
 }
@@ -81,6 +83,9 @@ fn recalled_memory_json(mem: &RecalledMemory) -> Value {
     }
     if let Some(workspace) = &mem.workspace {
         fields.insert("workspace".to_owned(), Value::String(workspace.clone()));
+    }
+    if let Some(agent) = &mem.agent {
+        fields.insert("agent".to_owned(), Value::String(agent.clone()));
     }
     if !mem.relations.is_empty() {
         fields.insert(
@@ -244,6 +249,7 @@ pub async fn recall<S: StorageLike + 'static>(
                         .map(str::to_owned),
                     entity_ref: field("entityRef"),
                     workspace: field("workspace"),
+                    agent: field("agent"),
                     relations: result.relations.get(&m.id).cloned().unwrap_or_default(),
                 })
             })

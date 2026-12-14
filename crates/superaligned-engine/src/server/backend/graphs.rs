@@ -612,6 +612,7 @@ fn parse_apply_request(c: &Call<'_>) -> Result<ApplyRequest, Fail> {
     Ok(ApplyRequest {
         idempotency_key: opt_str(body, "idempotency_key")?,
         session_key: opt_str(body, "session_key")?,
+        agent: opt_str(body, "agent")?,
         operations,
     })
 }
@@ -754,6 +755,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     "untyped_nodes": stats.untyped_nodes,
                     "node_types": stats.node_types,
                     "edge_types": stats.edge_types,
+                    "agents": stats.agents,
                 })))
             }
             .await

@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aclp::events::{
-    ContextCompactionRequestedParams, InputSubmittedParams, ModelFinishedParams,
-    SessionEndedParams, SessionStartedParams, ToolFinishedParams,
+    ClientInfo, ContextCompactionRequestedParams, InputSubmittedParams, ModelFinishedParams,
+    SessionEndedParams, SessionStartedParams, SoftwareRef, ToolFinishedParams,
 };
 use aclp::{Client, ClientOptions};
 use axum::extract::{Path, State};
@@ -1736,6 +1736,78 @@ async fn openclaw_group_routes_bypass_workspace_dirs_allows_dm_in_groups_and_nor
             .any(|op| op["content"].as_str() == Some("deploy service")),
         "{group_writes:?}"
     );
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn aclp_and_http_hook_sessions_stamp_session_key_and_writer_harness_on_apply() {
+    let (url, calls) = engine().await;
+    let dir = tmp();
+    let live = start(cfg(&url, &dir, Duration::from_secs(600))).await;
+    let schema = context_schema().unwrap_or_else(|e| panic!("{e}"));
+
+    let codex_client = Client::new(
+        ClientOptions::new(format!("{}/aclp", live.base_url)).client(ClientInfo {
+            name: "aclp-hooks".to_owned(),
+            version: Some("0.1.0".to_owned()),
+            harness: Some(SoftwareRef {
+                name: "codex".to_owned(),
+                version: Some("1.0".to_owned()),
+            }),
+        }),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let input: InputSubmittedParams = event(json!({
+        "sessionId": "t1",
+        "content": [{"type": "text", "text": "The billing queue runs on Postgres 18."}]
+    }));
+    let _ = codex_client
+        .request(&input, &schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let end: SessionEndedParams = event(json!({"sessionId": "t1"}));
+    codex_client.notify(&end).unwrap_or_else(|e| panic!("{e}"));
+
+    assert!(until(|| seen(&calls, "/apply").len() == 1).await);
+    let aclp_apply = &seen(&calls, "/apply")[0];
+    assert_eq!(aclp_apply["session_key"], json!("t1"), "{aclp_apply}");
+    assert_eq!(aclp_apply["agent"], json!("codex"), "{aclp_apply}");
+
+    let http = test_http();
+    let prompt_resp = http
+        .post(format!(
+            "{}/aclp/hooks/codex?event=UserPromptSubmit",
+            live.base_url
+        ))
+        .json(&json!({
+            "session_id": "t2",
+            "prompt": "Canary rollouts pause for ten minutes before shifting traffic."
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(prompt_resp.status(), reqwest::StatusCode::OK);
+
+    let end_resp = http
+        .post(format!(
+            "{}/aclp/hooks/codex?event=SessionEnd",
+            live.base_url
+        ))
+        .json(&json!({"session_id": "t2"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(end_resp.status(), reqwest::StatusCode::OK);
+
+    assert!(until(|| seen(&calls, "/apply").len() == 2).await);
+    let applies = seen(&calls, "/apply");
+    let hook_apply = applies
+        .iter()
+        .find(|body| body["session_key"] == json!("t2"))
+        .unwrap_or_else(|| panic!("missing t2 apply: {applies:?}"));
+    assert_eq!(hook_apply["agent"], json!("codex"), "{hook_apply}");
 
     halt(live).await;
     let _ = std::fs::remove_dir_all(&dir);

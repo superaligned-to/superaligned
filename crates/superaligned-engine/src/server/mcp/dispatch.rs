@@ -1,6 +1,7 @@
 use crate::core::access::GraphName;
 use crate::core::entity_alias::normalize_entity;
 use crate::core::json::obj;
+use crate::core::temporal::{iso_instant, parse_instant};
 use serde_json::{Map, Value, json};
 
 use super::tools::{find_tool, has_graph_arg, known_args, need_of, public_tool, tools};
@@ -307,7 +308,7 @@ const ROUTE_TOOLS: [RouteTool; 12] = [
         "POST /v1/graphs/{graph}/apply",
         None,
         &[],
-        &["operations", "idempotency_key", "session_key"],
+        &["operations", "idempotency_key", "session_key", "agent"],
     ),
     plain_route("graph_list", "GET /v1/graphs", None, &[], &[]),
     plain_route(
@@ -691,6 +692,8 @@ async fn run_list<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>)
             for disallowed in [
                 "about",
                 "workspace",
+                "session_key",
+                "updated_after",
                 "where",
                 "order_by",
                 "order",
@@ -750,6 +753,29 @@ async fn run_list<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>)
                     ));
                 }
                 where_map.insert("workspace".to_owned(), Value::String(ws));
+            }
+            if let Some(session_key) = opt_non_empty_str(a, "session_key")? {
+                if where_map.contains_key("threadId") {
+                    return Err(McpError::bad_request(
+                        "cannot specify both session_key and where.threadId",
+                    ));
+                }
+                where_map.insert("threadId".to_owned(), Value::String(session_key));
+            }
+            if let Some(updated_after) = opt_non_empty_str(a, "updated_after")? {
+                if where_map.contains_key("updated") {
+                    return Err(McpError::bad_request(
+                        "cannot specify both updated_after and where.updated",
+                    ));
+                }
+                let normalized = parse_instant(&updated_after)
+                    .and_then(iso_instant)
+                    .ok_or_else(|| {
+                        McpError::bad_request(format!(
+                            "updated_after must be a parseable ISO 8601 timestamp, got {updated_after:?}"
+                        ))
+                    })?;
+                where_map.insert("updated".to_owned(), json!({ "$gt": normalized }));
             }
             let mut body = Map::new();
             copy_present(

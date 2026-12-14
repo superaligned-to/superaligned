@@ -361,6 +361,9 @@
             "workspace": {
               "type": "string"
             },
+            "agent": {
+              "type": "string"
+            },
             "relations": {
               "type": "array",
               "items": {
@@ -525,6 +528,13 @@
         }
       },
       "edge_types": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "agents": {
         "type": "object",
         "additionalProperties": {
           "type": "integer",
@@ -741,6 +751,9 @@
         "type": "string"
       },
       "session_key": {
+        "type": "string"
+      },
+      "agent": {
         "type": "string"
       },
       "operations": {

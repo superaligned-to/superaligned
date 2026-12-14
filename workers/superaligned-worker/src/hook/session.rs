@@ -489,6 +489,7 @@ fn truncate_context_chars(raw: &str, max_chars: usize) -> String {
 struct Session {
     workspace: Option<Workspace>,
     scope: Option<SessionScope>,
+    harness: Option<String>,
     last_turn: Option<(String, String)>,
     injected_ids: HashSet<String>,
     injected_order: VecDeque<String>,
@@ -535,6 +536,24 @@ impl Sessions {
                 }
             }
         });
+    }
+
+    pub(super) fn set_harness(&self, id: &str, harness: Option<&str>) {
+        let Some(trimmed) = harness.map(str::trim).filter(|s| !s.is_empty()) else {
+            return;
+        };
+        self.with(id, |s| {
+            s.harness = Some(trimmed.to_owned());
+        });
+    }
+
+    pub(super) fn harness(&self, id: &str) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)?
+            .harness
+            .clone()
     }
 
     pub(super) fn effective_workspace(&self, id: &str) -> Option<String> {

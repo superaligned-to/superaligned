@@ -23,6 +23,8 @@ pub struct Turn {
     pub workspace_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_group: bool,
 }
@@ -391,6 +393,7 @@ mod tests {
             workspace: None,
             workspace_path: None,
             agent_id: None,
+            harness: None,
             is_group: false,
         }
     }

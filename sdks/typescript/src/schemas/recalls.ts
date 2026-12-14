@@ -53,6 +53,7 @@ export const RecalledMemory = Schema.Struct({
   category: Schema.optionalKey(Schema.String),
   entityRef: Schema.optionalKey(Schema.String),
   workspace: Schema.optionalKey(Schema.String),
+  agent: Schema.optionalKey(Schema.String),
   relations: Schema.optionalKey(Schema.Array(RecalledRelation)),
 })
 export type RecalledMemory = typeof RecalledMemory.Type

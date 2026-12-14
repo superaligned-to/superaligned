@@ -379,6 +379,7 @@ impl GraphServices {
                 &ApplyRequest {
                     idempotency_key: None,
                     session_key: Some("ontology-import".to_owned()),
+                    agent: None,
                     operations: ops,
                 },
             )

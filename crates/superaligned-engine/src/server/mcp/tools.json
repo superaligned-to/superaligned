@@ -386,6 +386,14 @@
           "type": "string",
           "description": "filter nodes by workspace property (nodes only)"
         },
+        "session_key": {
+          "type": "string",
+          "description": "filter nodes by threadId session key (nodes only)"
+        },
+        "updated_after": {
+          "type": "string",
+          "description": "filter nodes updated strictly after this ISO-8601 timestamp (nodes only)"
+        },
         "where": {
           "type": "object",
           "description": "property filter predicates keyed by property name or dotted path (nodes only); each value is either an exact match scalar/array or an operator object combining $eq, $ne, $gt, $gte, $lt, $lte, $in, $exists, and $prefix",
@@ -1454,6 +1462,10 @@
         "session_key": {
           "type": "string",
           "description": "optional session key"
+        },
+        "agent": {
+          "type": "string",
+          "description": "optional writer harness or agent identifier"
         }
       }
     }

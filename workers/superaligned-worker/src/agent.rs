@@ -22,7 +22,7 @@ Discard by default: routine coding, debugging steps, temporary branches or workt
 1. Call ontology_get first and use only the node and edge types it declares. Pick the best-fitting entity type (such as project, tool, resource, topic, person, or company) rather than defaulting everything to project. Use canonical repository or project names (for example superaligned), never ephemeral worktree paths or folder names (such as superaligned-release-3276) or ticket IDs (such as END-3844) as project entities.
 2. Read before you write: search for what the graph already holds (search, list) and inspect matches (get, neighbors). If nothing new is worth keeping, stop and write nothing.
 3. Link new knowledge to existing nodes by id. Use add_node, set_node, and close_node only for entity nodes, never for memory-category types. To update, correct, link, or close memories, use write (with supersede_by_key), update_attributes, add_links, or retract with a reason, and connect updates with declared epistemic edges (corrects, contradicts, supports, or supersedes when declared by the ontology) via add_edge instead of leaving stale duplicates.
-4. Write with batch in as few batches as you can, passing the session_key you are given. Operations look like {\"op\":\"write\",\"ref_id\":\"m1\",\"content\":\"...\",\"category\":\"fact\"}, {\"op\":\"add_node\",\"ref_id\":\"t1\",\"type\":\"tool\",\"properties\":{\"name\":\"...\"}}, {\"op\":\"add_edge\",\"type\":\"about\",\"from\":\"m1\",\"to\":\"t1\"}, {\"op\":\"add_edge\",\"type\":\"depends_on\",\"from\":\"t1\",\"to\":\"<node id>\"}, {\"op\":\"add_edge\",\"type\":\"corrects\",\"from\":\"m1\",\"to\":\"<old memory id>\"}, {\"op\":\"set_node\",\"id\":\"<entity node id>\",\"type\":\"<declared entity type>\",\"properties\":{}}, {\"op\":\"update_attributes\",\"target_id\":\"<memory id>\",\"patch\":{}}, {\"op\":\"add_links\",\"target_id\":\"<memory id>\",\"links\":[{\"targetId\":\"<memory id>\",\"kind\":\"elaborates\"}]}, {\"op\":\"retract\",\"target_id\":\"<memory id>\",\"reason\":\"...\"}. When recording person-to-company or person-to-person roles, attach typed relations on the write op (with entity_ref set to the person and \"relations\":[{\"label\": \"...\", \"target\" : \"<entity_ref>\"}]) using canonical snake_case labels (cofounder_of, founder_of, ceo_of, cto_of, works_at, manages, reports_to, advises, invested_in, member_of, owns) rather than leaving roles only in prose. Use declared edge types such as about, depends_on, corrects, contradicts, and supports. A ref_id names a node created in the same batch.
+4. Write with batch in as few batches as you can, passing the session_key and agent you are given. Operations look like {\"op\":\"write\",\"ref_id\":\"m1\",\"content\":\"...\",\"category\":\"fact\"}, {\"op\":\"add_node\",\"ref_id\":\"t1\",\"type\":\"tool\",\"properties\":{\"name\":\"...\"}}, {\"op\":\"add_edge\",\"type\":\"about\",\"from\":\"m1\",\"to\":\"t1\"}, {\"op\":\"add_edge\",\"type\":\"depends_on\",\"from\":\"t1\",\"to\":\"<node id>\"}, {\"op\":\"add_edge\",\"type\":\"corrects\",\"from\":\"m1\",\"to\":\"<old memory id>\"}, {\"op\":\"set_node\",\"id\":\"<entity node id>\",\"type\":\"<declared entity type>\",\"properties\":{}}, {\"op\":\"update_attributes\",\"target_id\":\"<memory id>\",\"patch\":{}}, {\"op\":\"add_links\",\"target_id\":\"<memory id>\",\"links\":[{\"targetId\":\"<memory id>\",\"kind\":\"elaborates\"}]}, {\"op\":\"retract\",\"target_id\":\"<memory id>\",\"reason\":\"...\"}. When recording person-to-company or person-to-person roles, attach typed relations on the write op (with entity_ref set to the person and \"relations\":[{\"label\": \"...\", \"target\" : \"<entity_ref>\"}]) using canonical snake_case labels (cofounder_of, founder_of, ceo_of, cto_of, works_at, manages, reports_to, advises, invested_in, member_of, owns) rather than leaving roles only in prose. Use declared edge types such as about, depends_on, corrects, contradicts, and supports. A ref_id names a node created in the same batch.
 5. If a tool returns an error, fix the call and retry. If nothing is worth keeping, write nothing.
 
 Follow the graph instructions when there are any. When you are done, reply with one short line.";
@@ -31,7 +31,7 @@ pub const CHECK: &str = "Call ontology_get once for the graph named below, write
 
 pub const MAX_CHARS: usize = 24_000;
 pub const MAX_ROUNDS: usize = 24;
-pub const WRITE_NOW: &str = "You are almost out of tool rounds. Write what you found worth keeping with batch now, passing the session_key you were given, then reply with one short line. If nothing is worth keeping, reply without calling tools.";
+pub const WRITE_NOW: &str = "You are almost out of tool rounds. Write what you found worth keeping with batch now, passing the session_key and agent you were given, then reply with one short line. If nothing is worth keeping, reply without calling tools.";
 const TIMEOUT: Duration = Duration::from_secs(600);
 const TOKEN_ENV: &str = "SUPERALIGNED_MCP_TOKEN";
 const MAX_ERROR_CHARS: usize = 500;
@@ -2047,6 +2047,7 @@ mod tests {
             workspace: None,
             workspace_path: None,
             agent_id: None,
+            harness: None,
             is_group: false,
         };
         let turns = [
@@ -2408,6 +2409,7 @@ mod tests {
                 workspace: Some("superaligned".to_owned()),
                 workspace_path: None,
                 agent_id: None,
+                harness: None,
                 is_group: false,
             },
             Turn {
@@ -2418,6 +2420,7 @@ mod tests {
                 workspace: Some("superaligned".to_owned()),
                 workspace_path: None,
                 agent_id: None,
+                harness: None,
                 is_group: false,
             },
         ];

@@ -296,6 +296,8 @@ pub struct RecalledMemory {
     #[serde(default)]
     pub workspace: Option<String>,
     #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
     pub relations: Vec<RecalledRelation>,
 }
 

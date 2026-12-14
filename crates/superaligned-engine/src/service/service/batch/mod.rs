@@ -221,6 +221,7 @@ pub enum BatchOp {
 pub struct ApplyRequest {
     pub idempotency_key: Option<String>,
     pub session_key: Option<String>,
+    pub agent: Option<String>,
     pub operations: Vec<BatchOp>,
 }
 
@@ -437,6 +438,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         .exec_batch_write(
                             write_op,
                             req.session_key.as_deref(),
+                            req.agent.as_deref(),
                             &ref_map,
                             namespace,
                             actor,
@@ -793,6 +795,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         op: &BatchWriteOp,
         batch_session: Option<&str>,
+        batch_agent: Option<&str>,
         ref_map: &BTreeMap<String, String>,
         namespace: &str,
         actor: &Actor,
@@ -869,6 +872,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     Some(std::mem::take(&mut links))
                 },
                 derived_from: op.derived_from.clone(),
+                agent: batch_agent
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
                 actor: Some(actor.clone()),
                 origin: op.origin,
                 status: op.status,

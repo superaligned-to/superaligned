@@ -194,6 +194,7 @@ fn turn(id: &str, role: &str, content: &str) -> Turn {
         workspace: Some("atlas".to_owned()),
         workspace_path: None,
         agent_id: None,
+        harness: None,
         is_group: false,
     }
 }
@@ -372,6 +373,7 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
             workspace: Some("billing".to_owned()),
             workspace_path: Some("/Users/alice/work/billing".to_owned()),
             agent_id: None,
+            harness: None,
             is_group: false,
         },
     )
@@ -386,6 +388,7 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
             workspace: Some("acme".to_owned()),
             workspace_path: None,
             agent_id: None,
+            harness: None,
             is_group: false,
         },
     )

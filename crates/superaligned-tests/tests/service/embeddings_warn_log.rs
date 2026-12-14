@@ -89,6 +89,7 @@ async fn query_embedding_timeout_fail_open_logs_warn_with_elapsed_ms() {
             &ApplyRequest {
                 idempotency_key: None,
                 session_key: None,
+                agent: None,
                 operations: vec![BatchOp::Write(op)],
             },
         )
