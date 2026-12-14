@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use superaligned_engine::core::access::GraphName;
 use superaligned_engine::core::compat::{env_value, state_dir};
-use superaligned_engine::service::config::read_config_path;
+use superaligned_engine::service::config::{load_config_file, read_config_path};
 use tokio::process::Command;
 use toml_edit::DocumentMut;
 
@@ -940,6 +940,43 @@ pub fn write_worker_config_preserving_with_options(
     Ok(path_str)
 }
 
+async fn local_graph_migration_hint(sys: &Sys) -> Option<String> {
+    let raw_path = read_config_path(&[], &sys.cwd, &sys.home).ok()?;
+    let cfg_path = if Path::new(&raw_path).is_absolute() {
+        raw_path
+    } else {
+        Path::new(&sys.cwd)
+            .join(&raw_path)
+            .to_string_lossy()
+            .into_owned()
+    };
+    let cfg = load_config_file(&cfg_path, &sys.env, false).ok()?;
+    let local_url = crate::install_paths::default_url(&cfg);
+    let stats_url = format!(
+        "{}/v1/graphs/default/stats",
+        local_url.trim_end_matches('/')
+    );
+    let http = crate::http::client().ok()?;
+    let res = http
+        .get(&stats_url)
+        .timeout(Duration::from_secs(2))
+        .send()
+        .await
+        .ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let body = res.text().await.ok()?;
+    let parsed: serde_json::Value = serde_json::from_str(&body).ok()?;
+    let nodes = parsed.get("nodes").and_then(serde_json::Value::as_u64)?;
+    if nodes == 0 {
+        return None;
+    }
+    Some(format!(
+        "local graph has {nodes} memories: run `superaligned pack export --out local.sapack.json --url {local_url}` then `superaligned pack import local.sapack.json`"
+    ))
+}
+
 fn default_cloud_provider(detected: &[(&'static str, bool)]) -> WorkerProviderChoice {
     detected
         .iter()
@@ -1070,6 +1107,10 @@ async fn run_cloud_init(
         } else {
             out.push(format!("harness connect skipped: {}", conn.err.join("; ")));
         }
+    }
+
+    if let Some(hint) = local_graph_migration_hint(sys).await {
+        out.push(hint);
     }
 
     out.push(format!("Superaligned Cloud initialized ({})", profile.url));
@@ -1801,5 +1842,107 @@ mod tests {
             "{:?}",
             res.err
         );
+    }
+
+    #[tokio::test]
+    async fn cloud_init_prints_pack_migration_hint_only_when_local_graph_has_nodes() {
+        let cloud_stub = crate::commands::test_http::serve(|req| {
+            if req.starts_with("GET /api/cloud/v1/me ") {
+                return (
+                    200,
+                    serde_json::json!({
+                        "user": { "id": "u1", "email": "cloud@example.com", "name": "Cloud" }
+                    })
+                    .to_string(),
+                );
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let local_non_empty = crate::commands::test_http::serve(|req| {
+            if req.starts_with("GET /v1/graphs/default/stats ") {
+                return (
+                    200,
+                    serde_json::json!({ "nodes": 12, "edges": 4 }).to_string(),
+                );
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let local_empty = crate::commands::test_http::serve(|req| {
+            if req.starts_with("GET /v1/graphs/default/stats ") {
+                return (
+                    200,
+                    serde_json::json!({ "nodes": 0, "edges": 0 }).to_string(),
+                );
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let port_of = |url: &str| -> u16 {
+            url.rsplit(':')
+                .next()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(8787)
+        };
+
+        for (tag, local_url, expect_hint) in [
+            ("non-empty", &local_non_empty.url, true),
+            ("empty", &local_empty.url, false),
+        ] {
+            let dir = std::env::temp_dir().join(format!(
+                "sa-cloud-hint-{tag}-{}-{}",
+                std::process::id(),
+                uuid::Uuid::new_v4()
+            ));
+            let cfg_dir = dir.join(".superaligned");
+            std::fs::create_dir_all(&cfg_dir).unwrap_or_else(|e| panic!("{e}"));
+            let port = port_of(local_url);
+            let cfg_toml = format!(
+                "listen_port = {port}\ndatabase_url = \"postgres://postgres@127.0.0.1:5432/superaligned\"\n"
+            );
+            std::fs::write(cfg_dir.join("config.toml"), cfg_toml).unwrap_or_else(|e| panic!("{e}"));
+
+            let h = dir.to_string_lossy().into_owned();
+            let sys = Sys {
+                cwd: h.clone(),
+                home: h,
+                env: superaligned_engine::core::compat::Env::new(),
+            };
+
+            let res = run_init(
+                &strs(&[
+                    "--cloud",
+                    "--url",
+                    &cloud_stub.url,
+                    "--token",
+                    "sa_pat_hint_123",
+                    "--no-service",
+                    "--no-connect",
+                ]),
+                None,
+                &sys,
+            )
+            .await;
+            assert_eq!(res.exit_code, 0, "{:?}", res.err);
+
+            let joined = res.out.join("\n");
+            let expected_cmd =
+                format!("superaligned pack export --out local.sapack.json --url {local_url}");
+            if expect_hint {
+                assert!(joined.contains(&expected_cmd), "{joined}");
+                assert!(
+                    joined.contains("superaligned pack import local.sapack.json"),
+                    "{joined}"
+                );
+            } else {
+                assert!(!joined.contains("superaligned pack export"), "{joined}");
+            }
+
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }
