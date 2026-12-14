@@ -11,6 +11,8 @@ pub const DEFAULT_STATE_DIR: &str = "~/.superaligned/worker";
 pub const DEFAULT_IDLE_FLUSH_MS: u64 = 30_000;
 pub const DEFAULT_GRAPH: &str = "default";
 pub const DEFAULT_CONFIG: &str = "~/.superaligned/worker.toml";
+pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
+pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5";
 pub const DEFAULT_INJECT_MAX_ITEMS: usize = 4;
 pub const DEFAULT_INJECT_MAX_TOKENS: usize = 600;
 pub const DEFAULT_CURATOR_TIMEOUT_MS: u64 = 8_000;
@@ -94,6 +96,11 @@ pub enum InferenceProvider {
     #[default]
     Passthrough,
     OpenAi {
+        base_url: String,
+        model: String,
+        api_key: Option<String>,
+    },
+    Anthropic {
         base_url: String,
         model: String,
         api_key: Option<String>,
@@ -264,9 +271,9 @@ impl WorkerConfig {
             InferenceProvider::Harness { .. } => {
                 crate::concurrency::DEFAULT_HARNESS_MAX_CONCURRENCY
             }
-            InferenceProvider::OpenAi { .. } | InferenceProvider::Passthrough => {
-                crate::concurrency::DEFAULT_API_MAX_CONCURRENCY
-            }
+            InferenceProvider::OpenAi { .. }
+            | InferenceProvider::Anthropic { .. }
+            | InferenceProvider::Passthrough => crate::concurrency::DEFAULT_API_MAX_CONCURRENCY,
         }
     }
 }
@@ -1103,6 +1110,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         llm_model,
         llm_api_key,
         harness_bin,
+        env,
     )?;
 
     let (fallback_base, fallback_model, fallback_key) = match &provider {
@@ -1111,7 +1119,9 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
             model,
             api_key,
         } => (Some(base_url.clone()), Some(model.clone()), api_key.clone()),
-        InferenceProvider::Passthrough | InferenceProvider::Harness { .. } => (None, None, None),
+        InferenceProvider::Passthrough
+        | InferenceProvider::Anthropic { .. }
+        | InferenceProvider::Harness { .. } => (None, None, None),
     };
     let inherited_primary_url = curator_base_url.is_none();
     let resolved_curator_base = match curator_base_url.or(fallback_base) {
@@ -1242,6 +1252,7 @@ fn resolve_provider(
     llm_model: Option<String>,
     llm_api_key: Option<String>,
     harness_bin: Option<String>,
+    env: &BTreeMap<String, String>,
 ) -> Result<InferenceProvider, String> {
     match provider_name.map(|s| s.trim().to_ascii_lowercase()) {
         None => match (llm_base_url, llm_model) {
@@ -1253,6 +1264,16 @@ fn resolve_provider(
             _ => Ok(InferenceProvider::Passthrough),
         },
         Some(ref p) if p == "passthrough" => Ok(InferenceProvider::Passthrough),
+        Some(ref p) if p == "anthropic" || p == "claude-api" => {
+            let base_url = llm_base_url.unwrap_or_else(|| DEFAULT_ANTHROPIC_BASE_URL.to_owned());
+            let model = llm_model.unwrap_or_else(|| DEFAULT_ANTHROPIC_MODEL.to_owned());
+            let api_key = llm_api_key.or_else(|| env_first(env, &["ANTHROPIC_API_KEY"]));
+            Ok(InferenceProvider::Anthropic {
+                base_url,
+                model,
+                api_key,
+            })
+        }
         Some(ref p) if p == "openai" => {
             let base_url = llm_base_url.ok_or_else(|| {
                 "--provider openai requires --llm-base-url or SUPERALIGNED_LLM_BASE_URL".to_owned()
@@ -1269,7 +1290,7 @@ fn resolve_provider(
         Some(ref p) => {
             let kind = HarnessKind::parse(p).ok_or_else(|| {
                 format!(
-                    "unknown --provider {p:?}: expected passthrough, openai, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, or copilot"
+                    "unknown --provider {p:?}: expected passthrough, anthropic, openai, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, or copilot"
                 )
             })?;
             Ok(InferenceProvider::Harness {
@@ -1302,11 +1323,11 @@ pub fn usage() -> &'static str {
        --state-dir <DIR>                Session spool directory (default: ~/.superaligned/worker)\n  \
        --idle-flush-ms <MS>             Extract a session after this much quiet (default: 30000)\n  \
        --concurrency <N>                Maximum concurrent extraction jobs (env: SUPERALIGNED_WORKER_MAX_CONCURRENCY, default: 4 harness, 8 api)\n  \
-       --provider <NAME>                passthrough|openai|claude-code|codex|opencode|antigravity|pi|plasma|gemini|cursor|amp|goose|copilot (env: SUPERALIGNED_PROVIDER)\n  \
+       --provider <NAME>                passthrough|anthropic|openai|claude-code|codex|opencode|antigravity|pi|plasma|gemini|cursor|amp|goose|copilot (env: SUPERALIGNED_PROVIDER)\n  \
        --harness-bin <PATH>             Override path for the harness CLI binary\n  \
-       --llm-base-url <URL>             OpenAI-compatible chat completions base URL (env: SUPERALIGNED_LLM_BASE_URL)\n  \
-       --llm-model <MODEL>              Model name for the openai or harness provider (env: SUPERALIGNED_LLM_MODEL)\n  \
-       --llm-api-key <KEY>              API key for the openai provider (env: SUPERALIGNED_LLM_API_KEY)\n  \
+       --llm-base-url <URL>             Anthropic or OpenAI-compatible API base URL (env: SUPERALIGNED_LLM_BASE_URL)\n  \
+       --llm-model <MODEL>              Model name for the anthropic, openai, or harness provider (env: SUPERALIGNED_LLM_MODEL)\n  \
+       --llm-api-key <KEY>              API key for the anthropic or openai provider (env: SUPERALIGNED_LLM_API_KEY, ANTHROPIC_API_KEY)\n  \
        --inject-max-items <N>           Max memory items injected per hook (env: SUPERALIGNED_INJECT_MAX_ITEMS, default: 4)\n  \
        --inject-max-tokens <N>          Max token budget injected per hook (env: SUPERALIGNED_INJECT_MAX_TOKENS, default: 600)\n  \
        --mid-turn-injection <BOOL>      Enable mid-turn outbox injection on tool/re-invocation hooks (env: SUPERALIGNED_MID_TURN_INJECTION, default: true)\n  \
@@ -2381,6 +2402,82 @@ instructions = "track deploys"
             cfg.graph_instructions.get("ops").map(String::as_str),
             Some("track deploys")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn anthropic_provider_supports_defaults_alias_and_api_key_precedence() {
+        let empty = BTreeMap::new();
+        let Ok(ParseOutcome::Run(default_cfg)) =
+            parse_args(&["--provider".to_owned(), "anthropic".to_owned()], &empty)
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(
+            default_cfg.provider,
+            InferenceProvider::Anthropic {
+                base_url: DEFAULT_ANTHROPIC_BASE_URL.to_owned(),
+                model: DEFAULT_ANTHROPIC_MODEL.to_owned(),
+                api_key: None,
+            }
+        );
+        assert_eq!(default_cfg.effective_max_concurrency(), 8);
+        assert_eq!(default_cfg.curator.mode, CuratorMode::Off);
+
+        let env_anth = BTreeMap::from([("ANTHROPIC_API_KEY".to_owned(), "sk-ant-env".to_owned())]);
+        let Ok(ParseOutcome::Run(alias_cfg)) = parse_args(
+            &["--provider".to_owned(), "claude-api".to_owned()],
+            &env_anth,
+        ) else {
+            panic!("expected Run");
+        };
+        assert_eq!(
+            alias_cfg.provider,
+            InferenceProvider::Anthropic {
+                base_url: DEFAULT_ANTHROPIC_BASE_URL.to_owned(),
+                model: DEFAULT_ANTHROPIC_MODEL.to_owned(),
+                api_key: Some("sk-ant-env".to_owned()),
+            }
+        );
+
+        let (dir, args) = write_cfg(
+            r#"provider = "anthropic"
+llm_base_url = "https://proxy.anthropic.local"
+llm_model = "claude-sonnet-4-6"
+llm_api_key = "sk-ant-file"
+"#,
+        );
+        let Ok(ParseOutcome::Run(file_cfg)) = parse_args(&args, &env_anth) else {
+            panic!("expected Run");
+        };
+        assert_eq!(
+            file_cfg.provider,
+            InferenceProvider::Anthropic {
+                base_url: "https://proxy.anthropic.local".to_owned(),
+                model: "claude-sonnet-4-6".to_owned(),
+                api_key: Some("sk-ant-file".to_owned()),
+            }
+        );
+
+        let env_override = BTreeMap::from([
+            ("ANTHROPIC_API_KEY".to_owned(), "sk-ant-env".to_owned()),
+            (
+                "SUPERALIGNED_LLM_API_KEY".to_owned(),
+                "sk-ant-super".to_owned(),
+            ),
+        ]);
+        let Ok(ParseOutcome::Run(override_cfg)) = parse_args(&args, &env_override) else {
+            panic!("expected Run");
+        };
+        assert_eq!(
+            override_cfg.provider,
+            InferenceProvider::Anthropic {
+                base_url: "https://proxy.anthropic.local".to_owned(),
+                model: "claude-sonnet-4-6".to_owned(),
+                api_key: Some("sk-ant-super".to_owned()),
+            }
+        );
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

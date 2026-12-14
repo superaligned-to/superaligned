@@ -40,6 +40,8 @@ const MAX_STDERR_SNIPPET_CHARS: usize = 2_000;
 const MAX_ERROR_JSON_DEPTH: usize = 4;
 const RATE_LIMIT_TRIES: u32 = 10;
 const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(300);
+const ANTHROPIC_VERSION: &str = "2023-06-01";
+const ANTHROPIC_MAX_TOKENS: u32 = 4096;
 
 static PAUSES: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 
@@ -931,12 +933,51 @@ fn scrub_bearer_tokens(input: &str) -> String {
     out
 }
 
+fn scrub_api_key_headers(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if matches_ascii_keyword_at(bytes, i, b"x-api-key") {
+            let mut j = skip_optional_quote(bytes, i + "x-api-key".len());
+            while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+                j += 1;
+            }
+            if j < bytes.len() && matches!(bytes[j], b':' | b'=') {
+                j += 1;
+                while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+                    j += 1;
+                }
+                j = skip_optional_quote(bytes, j);
+                while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+                    j += 1;
+                }
+                let tok_len = consume_secret_token(&input[j..]);
+                if tok_len > 0 {
+                    out.push_str(&input[i..j]);
+                    out.push_str("***");
+                    i = j + tok_len;
+                    continue;
+                }
+            }
+        }
+        if let Some(ch) = input[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
 pub(crate) fn redact_secrets(text: &str, token: Option<&str>) -> String {
     let mut out = text.to_owned();
     if let Some(secret) = token.map(str::trim).filter(|s| !s.is_empty()) {
         out = out.replace(secret, "***");
     }
     let out = scrub_authorization_headers(&out);
+    let out = scrub_api_key_headers(&out);
     scrub_bearer_tokens(&out)
 }
 
@@ -1766,6 +1807,205 @@ pub async fn chat_with_prompt(
     ))
 }
 
+fn anthropic_messages_url(base_url: &str) -> String {
+    let base = base_url.trim_end_matches('/');
+    if base.ends_with("/v1/messages") {
+        base.to_owned()
+    } else if base.ends_with("/v1") {
+        format!("{base}/messages")
+    } else {
+        format!("{base}/v1/messages")
+    }
+}
+
+fn append_anthropic_write_now(msgs: &mut Vec<Value>) {
+    if let Some(last) = msgs.last_mut()
+        && last.get("role").and_then(Value::as_str) == Some("user")
+    {
+        match last.get_mut("content") {
+            Some(Value::Array(blocks)) => {
+                blocks.push(json!({"type": "text", "text": WRITE_NOW}));
+                return;
+            }
+            Some(Value::String(existing)) => {
+                let prev = std::mem::take(existing);
+                last["content"] = json!([
+                    {"type": "text", "text": prev},
+                    {"type": "text", "text": WRITE_NOW},
+                ]);
+                return;
+            }
+            _ => {}
+        }
+    }
+    msgs.push(json!({"role": "user", "content": WRITE_NOW}));
+}
+
+pub async fn anthropic(
+    http: &reqwest::Client,
+    base_url: &str,
+    model: &str,
+    api_key: Option<&str>,
+    mcp: &Mcp,
+    graph: &str,
+    task: &str,
+) -> Result<String, String> {
+    anthropic_with_prompt(http, base_url, model, api_key, mcp, graph, PROMPT, task).await
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "public anthropic runner takes HTTP client, endpoint config, MCP client, graph, and prompts"
+)]
+pub async fn anthropic_with_prompt(
+    http: &reqwest::Client,
+    base_url: &str,
+    model: &str,
+    api_key: Option<&str>,
+    mcp: &Mcp,
+    graph: &str,
+    system_prompt: &str,
+    task: &str,
+) -> Result<String, String> {
+    let url = anthropic_messages_url(base_url);
+    let tools: Vec<Value> = mcp
+        .tools_for(graph)
+        .await?
+        .into_iter()
+        .map(|t| {
+            let schema = match t.get("inputSchema") {
+                Some(v) if v.is_object() => v.clone(),
+                _ => json!({"type": "object", "properties": {}}),
+            };
+            json!({
+                "name": t["name"],
+                "description": t["description"],
+                "input_schema": schema,
+            })
+        })
+        .collect();
+    let writes: Vec<Value> = tools
+        .iter()
+        .filter(|t| t.get("name") == Some(&json!("batch")))
+        .cloned()
+        .collect();
+    let mut msgs = vec![json!({"role": "user", "content": task})];
+    let mut log = String::new();
+    for i in 0..MAX_ROUNDS {
+        if i == MAX_ROUNDS - 2 {
+            append_anthropic_write_now(&mut msgs);
+        }
+        let offer = if i == MAX_ROUNDS - 1 && !writes.is_empty() {
+            &writes
+        } else {
+            &tools
+        };
+        let mut errs = 0u32;
+        let mut limited = 0u32;
+        let res = loop {
+            wait_pause(&url).await;
+            let mut req = http
+                .post(&url)
+                .header("anthropic-version", ANTHROPIC_VERSION)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .json(&json!({
+                    "model": model,
+                    "max_tokens": ANTHROPIC_MAX_TOKENS,
+                    "system": system_prompt,
+                    "messages": msgs,
+                    "tools": offer,
+                }));
+            if let Some(k) = api_key {
+                req = req.header("x-api-key", k);
+            }
+            let res = req.send().await.map_err(|e| {
+                format!(
+                    "anthropic request: {}",
+                    redact_tokens(&e.to_string(), api_key, mcp.token.as_deref())
+                )
+            })?;
+            let status = res.status();
+            if status.is_success() {
+                break res;
+            }
+            let header = res
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_secs);
+            let text = res.text().await.unwrap_or_default();
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS && limited < RATE_LIMIT_TRIES {
+                limited += 1;
+                let wait = header
+                    .or_else(|| retry_hint(&text))
+                    .unwrap_or_else(|| Duration::from_secs(1 << limited.min(9)))
+                    .min(MAX_RATE_LIMIT_WAIT);
+                pause(&url, wait + jitter(wait));
+                continue;
+            }
+            if (status.is_server_error() || status.as_u16() == 529) && errs < 2 {
+                errs += 1;
+                tokio::time::sleep(Duration::from_millis(100 * u64::from(errs))).await;
+                continue;
+            }
+            let safe = crate::hook::truncate_chars(
+                &redact_tokens(&text, api_key, mcp.token.as_deref()),
+                MAX_ERROR_CHARS,
+            );
+            return Err(format!("anthropic returned HTTP {status}: {safe}"));
+        };
+        let raw: Value = res.json().await.map_err(|e| {
+            format!(
+                "decode anthropic response: {}",
+                redact_tokens(&e.to_string(), api_key, mcp.token.as_deref())
+            )
+        })?;
+        let content = raw
+            .get("content")
+            .and_then(Value::as_array)
+            .cloned()
+            .ok_or_else(|| "anthropic response has no content array".to_owned())?;
+        let calls: Vec<Value> = content
+            .iter()
+            .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"))
+            .cloned()
+            .collect();
+        msgs.push(json!({"role": "assistant", "content": content}));
+        if calls.is_empty() {
+            return Ok(log);
+        }
+        let mut results = Vec::with_capacity(calls.len());
+        for c in calls {
+            let id = c.get("id").and_then(Value::as_str).unwrap_or_default();
+            let name = c.get("name").and_then(Value::as_str).unwrap_or_default();
+            let (out, ok) = match parse_tool_arguments(c.get("input")) {
+                Some(a) => mcp.call_checked(name, a).await?,
+                None => ("error: arguments are not a JSON object".to_owned(), false),
+            };
+            if ok {
+                log.push_str(name);
+                log.push('\n');
+            }
+            let mut block = json!({
+                "type": "tool_result",
+                "tool_use_id": id,
+                "content": out,
+            });
+            if !ok {
+                block["is_error"] = Value::Bool(true);
+            }
+            results.push(block);
+        }
+        msgs.push(json!({"role": "user", "content": results}));
+    }
+    if log.lines().any(|l| l == "batch") {
+        return Ok(log);
+    }
+    Err(format!(
+        "anthropic exceeded {MAX_ROUNDS} tool rounds without finishing"
+    ))
+}
+
 #[derive(Clone)]
 pub struct Agent {
     pub provider: InferenceProvider,
@@ -1820,6 +2060,23 @@ impl Agent {
                 api_key,
             } => {
                 chat_with_prompt(
+                    &self.http,
+                    base_url,
+                    model,
+                    api_key.as_deref(),
+                    &self.mcp,
+                    graph,
+                    &sys_prompt,
+                    &task,
+                )
+                .await
+            }
+            InferenceProvider::Anthropic {
+                base_url,
+                model,
+                api_key,
+            } => {
+                anthropic_with_prompt(
                     &self.http,
                     base_url,
                     model,

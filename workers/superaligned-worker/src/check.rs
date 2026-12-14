@@ -12,6 +12,9 @@ pub fn describe(provider: &InferenceProvider) -> String {
         InferenceProvider::OpenAi {
             base_url, model, ..
         } => format!("openai-compatible at {base_url}, model {model}"),
+        InferenceProvider::Anthropic {
+            base_url, model, ..
+        } => format!("anthropic at {base_url}, model {model}"),
         InferenceProvider::Harness { kind, model, .. } => match model {
             Some(m) => format!("{} CLI, model {m}", kind.as_str()),
             None => format!("{} CLI", kind.as_str()),
@@ -22,11 +25,16 @@ pub fn describe(provider: &InferenceProvider) -> String {
 pub async fn probe(cfg: &WorkerConfig) -> Result<String, String> {
     let res = verify(cfg).await;
     res.map_err(|mut err| {
-        if let InferenceProvider::OpenAi {
-            api_key: Some(key), ..
-        } = &cfg.provider
-        {
-            err = redact_secrets(&err, Some(key.as_str()));
+        match &cfg.provider {
+            InferenceProvider::OpenAi {
+                api_key: Some(key), ..
+            }
+            | InferenceProvider::Anthropic {
+                api_key: Some(key), ..
+            } => {
+                err = redact_secrets(&err, Some(key.as_str()));
+            }
+            _ => {}
         }
         redact_secrets(&err, cfg.token.as_deref())
     })
