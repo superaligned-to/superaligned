@@ -278,18 +278,15 @@ Create a Docker Compose resource from this repository and select `compose.yml`:
 
 Two `superaligned-server` replicas can serve the same database at once. Every process-local cache in the engine is checked against storage before it is used, so a write, rebind, drop, erase or gc on one replica is visible to the other on its next request, with no restart and no idle wait.
 
-| Cache | Across replicas | Why |
-| --- | --- | --- |
-| Projection (per graph and namespace) | Safe | Every load reads `memory_revision`, the alias table and the principal from Postgres. It patches from the local change log only when that log holds every revision in the range, and rebuilds fully otherwise. Entity erases and gc changes also move `memory_revision`. |
-| Node BM25 index | Safe | Keyed by the graph revision, which is read from Postgres on every query. |
-| Graph handles | Safe | Each `get` reads the graph row and the graph schema identity back from Postgres. A rebind or a recreated schema reopens the handle, and a dropped graph returns not found. |
-| Ontology cache | Safe | An entry is used only while the ontology graph identity and its current revision match Postgres. |
-| Embeddings | Safe | There is no query vector cache. Vectors live in Postgres. |
+| Cache                                | Across replicas | Why                                                                                                                                                                                                                                                                     |
+| ------------------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Projection (per graph and namespace) | Safe            | Every load reads `memory_revision`, the alias table and the principal from Postgres. It patches from the local change log only when that log holds every revision in the range, and rebuilds fully otherwise. Entity erases and gc changes also move `memory_revision`. |
+| Node BM25 index                      | Safe            | Keyed by the graph revision, which is read from Postgres on every query.                                                                                                                                                                                                |
+| Graph handles                        | Safe            | Each `get` reads the graph row, the graph schema identity, and any pinned ontology back from Postgres. A rebind, a recreated schema, or an erase in the pinned ontology reopens the handle, and a dropped graph returns not found.                                      |
+| Ontology cache                       | Safe            | An entry is used only while the ontology graph identity and its current revision match Postgres.                                                                                                                                                                        |
+| Embeddings                           | Safe            | There is no query vector cache. Vectors live in Postgres.                                                                                                                                                                                                               |
 
-Two limits remain:
-
-- A graph pinned to an ontology keeps the ontology it compiled when its handle opened. An erase inside the ontology graph reaches that graph when its handle reopens: a rebind, a drop, or idle eviction after 15 minutes.
-- Both replicas run the embedding backfill. During an overlap they can embed the same pending rows, which costs duplicate provider calls. The stored result is the same because writes are upserts.
+Both replicas run the embedding backfill. During an overlap they can embed the same pending rows, which costs duplicate provider calls. The stored result is the same because writes are upserts.
 
 Run one `superaligned-worker` container per spool volume.
 

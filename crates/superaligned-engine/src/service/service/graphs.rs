@@ -586,7 +586,16 @@ impl GraphServices {
         };
         let now = self.graphs.standing(name).await?;
         if now.as_ref() == Some(&standing) {
-            return Ok(Some(svc));
+            let fresh = match &standing.graph.ontology_ref {
+                GraphOntology::Pinned(r) => {
+                    let compiled = self.compiled_ontology(&r.graph, r.revision).await?;
+                    Arc::ptr_eq(&compiled, &svc.ontology)
+                }
+                _ => true,
+            };
+            if fresh {
+                return Ok(Some(svc));
+            }
         }
         self.open
             .lock()
@@ -1055,6 +1064,7 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
     }
+
     #[tokio::test]
     async fn an_ontology_erase_on_one_replica_is_compiled_by_another() {
         let dir = temp_dir("memory-ontology-replicas-");
@@ -1082,12 +1092,28 @@ mod tests {
             .import_ontology(DEFAULT_ONTOLOGY_GRAPH, &default_document(), permit)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
+        let pinned_name = format!("p{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        a.create_graph(
+            &pinned_name,
+            CreateGraphOntology::Ref {
+                graph: DEFAULT_ONTOLOGY_GRAPH.to_owned(),
+                revision: Some(seeded.revision),
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
 
         let before = b
             .compiled_ontology(DEFAULT_ONTOLOGY_GRAPH, seeded.revision)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(before.vocab.base_importance("decision"), 0.55);
+        let pinned_before = service(&b, &pinned_name).await;
+        assert_eq!(pinned_before.vocab().base_importance("decision"), 0.55);
+        assert!(Arc::ptr_eq(
+            &pinned_before,
+            &service(&b, &pinned_name).await
+        ));
 
         let svc = service(&a, DEFAULT_ONTOLOGY_GRAPH).await;
         let nodes = svc
@@ -1106,6 +1132,11 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{e}"))
         );
 
+        let pinned_after = service(&b, &pinned_name).await;
+        assert!(!Arc::ptr_eq(&pinned_before, &pinned_after));
+        assert_ne!(pinned_after.vocab().base_importance("decision"), 0.55);
+        assert!(Arc::ptr_eq(&pinned_after, &service(&b, &pinned_name).await));
+
         let after = b
             .compiled_ontology(DEFAULT_ONTOLOGY_GRAPH, seeded.revision)
             .await
@@ -1113,6 +1144,10 @@ mod tests {
         assert_ne!(after.vocab.base_importance("decision"), 0.55);
 
         drop((a, b));
+        graphs_a
+            .drop_graph(&pinned_name)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
         graphs_a
             .drop_graph(DEFAULT_ONTOLOGY_GRAPH)
             .await
