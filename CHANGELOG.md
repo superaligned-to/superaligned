@@ -2,6 +2,25 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.8] - 2026-12-14
+
+### Features
+
+- **cli:** Add explicit Local/Cloud mode (`active` in `cloud.json`) and `superaligned use local|cloud` across status, logout, and `init --cloud`
+- **cli:** Add `claude-memory` import source for Claude Code auto-memory, plus `superaligned import --dry-run --json` counts and NDJSON progress output
+- **cli:** Make `pack export` and `pack import` carry graph edges so local memory moves intact to cloud
+- **engine:** Tag extracted memories with `sessionKey` and writer harness provenance and support filtering by both in memory list queries (OpenAPI and TypeScript/Python/Rust SDKs updated)
+
+### Fixes
+
+- **cli:** Default `init --cloud` to the detected harness provider instead of passthrough, skip ACLP hook install when the worker service cannot run, and make `superaligned logout` revoke its token server-side and disconnect harnesses
+- **cli:** Retry `ETXTBSY` when smoke-testing freshly staged update binaries on Linux
+- **engine:** Default the OpenAI embeddings base URL, log the PostgreSQL error text when `vector` cannot be installed, and invalidate pinned-ontology cache entries safely across overlapping replicas
+
+### CI
+
+- Run engine and SDK CI against a digest-pinned `pgvector/pgvector:pg18` service image
+
 ## [0.6.7] - 2026-12-13
 
 ### Security
