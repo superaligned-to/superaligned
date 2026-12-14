@@ -5,7 +5,7 @@ Thank you for your interest in contributing to Superaligned. Superaligned is bui
 ## Repository Layout
 
 - `crates/`: Rust memory graph engine (`superaligned-engine`), CLI (`superaligned`), ACLP hooks (`aclp-hooks`), and integration tests.
-- `workers/superaligned-worker/`: Local BYOK extraction and context-injection worker (`superaligned-worker`).
+- `workers/default/`: Local BYOK extraction and context-injection worker (`superaligned-worker`).
 - `sdks/`: Independent TypeScript (`@superaligned/sdk`), Python (`superaligned`), and Rust (`superaligned`) graph SDKs synced to `docs/openapi.json`.
 - `plugins/`: Native memory plugins (`@superaligned/openclaw`, `superaligned-hermes`).
 - `fixtures/`: Recorded wire and contract fixtures.
@@ -55,7 +55,7 @@ with `cargo build -p superaligned-cli --bin superaligned`. `docs/openapi.json` i
 ## Releases
 
 `node scripts/release-prepare.mjs X.Y.Z` bumps the workspace version in
-`Cargo.toml` and `workers/superaligned-worker/Cargo.toml`, refreshes both `Cargo.lock`
+`Cargo.toml` and `workers/default/Cargo.toml`, refreshes both `Cargo.lock`
 files, regenerates `docs/openapi.json` and the SDK contract copies, and commits
 `chore(release): prepare X.Y.Z`. It does not tag or push. A `vX.Y.Z` tag that
 equals the workspace version runs `release.yml` and `image.yml`; both fail on a

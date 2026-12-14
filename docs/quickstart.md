@@ -30,8 +30,8 @@ To build from a source checkout with [rustup](https://rustup.rs/):
 git clone https://github.com/superaligned-to/superaligned.git
 cd superaligned
 cargo build --release --locked -p superaligned-cli
-cargo build --release --locked --manifest-path workers/superaligned-worker/Cargo.toml
-export PATH="$PWD/target/release:$PWD/workers/superaligned-worker/target/release:$PATH"
+cargo build --release --locked --manifest-path workers/default/Cargo.toml
+export PATH="$PWD/target/release:$PWD/workers/default/target/release:$PATH"
 
 superaligned init
 superaligned doctor

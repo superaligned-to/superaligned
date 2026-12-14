@@ -11,8 +11,8 @@ const semver =
 export const RELEASE_FILES = Object.freeze([
   "Cargo.toml",
   "Cargo.lock",
-  "workers/superaligned-worker/Cargo.toml",
-  "workers/superaligned-worker/Cargo.lock",
+  "workers/default/Cargo.toml",
+  "workers/default/Cargo.lock",
   SPEC,
   ...SDKS.flatMap((dir) => [`${dir}/contracts/openapi.json`, `${dir}/contracts/superaligned.json`]),
 ]);
@@ -31,7 +31,7 @@ export function workerVersion(toml) {
   const normalized = toml.replace(/\r\n/g, "\n");
   const sec = normalized.match(/^\[package\]\n((?:(?!\[).*\n?)*)/m);
   const m = sec?.[1].match(/^version = "([^"]+)"/m);
-  if (!m) throw new Error("no [package] version in workers/superaligned-worker/Cargo.toml");
+  if (!m) throw new Error("no [package] version in workers/default/Cargo.toml");
   return m[1];
 }
 
@@ -54,7 +54,7 @@ export function checkTag(tag, workspaceVer, workerVer) {
   }
   if (tag !== `v${workerVer}`) {
     errors.push(
-      `tag ${tag} does not match worker version ${workerVer} in workers/superaligned-worker/Cargo.toml (expected v${workerVer})`,
+      `tag ${tag} does not match worker version ${workerVer} in workers/default/Cargo.toml (expected v${workerVer})`,
     );
   }
   return errors;
@@ -64,7 +64,7 @@ const run = (cmd, args) => execFileSync(cmd, args, { cwd: root, stdio: "inherit"
 
 function main(args) {
   const manifest = join(root, "Cargo.toml");
-  const workerManifest = join(root, "workers/superaligned-worker/Cargo.toml");
+  const workerManifest = join(root, "workers/default/Cargo.toml");
   const cur = workspaceVersion(readFileSync(manifest, "utf8"));
   const workerCur = workerVersion(readFileSync(workerManifest, "utf8"));
   if (args[0] === "--current") {
