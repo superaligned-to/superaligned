@@ -109,7 +109,14 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         return worker::run_worker(rest, explicit_config.as_deref(), sys).await;
     }
     if command == "import" {
-        return import::run_import(rest, explicit_config.as_deref(), sys).await;
+        let mut stdout = std::io::stdout();
+        return import::run_import_with_progress(
+            rest,
+            explicit_config.as_deref(),
+            sys,
+            &mut stdout,
+        )
+        .await;
     }
     if command == "export" {
         return export::run_export(rest, explicit_config.as_deref(), sys).await;

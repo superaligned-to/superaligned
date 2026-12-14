@@ -123,6 +123,7 @@ pub(super) async fn execute_pending_items(
     target_graph: &str,
     ckpt_path: &Path,
     checkpoint: &mut CheckpointMap,
+    on_done: &mut (dyn FnMut(usize) + Send),
 ) -> Result<ExecutionOutcome, String> {
     if pending.is_empty() {
         return Ok(ExecutionOutcome {
@@ -143,6 +144,7 @@ pub(super) async fn execute_pending_items(
     let mut join_set: JoinSet<(usize, ImportItem, Result<(), String>)> = JoinSet::new();
     let mut imported_docs = 0usize;
     let mut imported_sessions = 0usize;
+    let mut done = 0usize;
     let mut indexed_failures: Vec<(usize, String)> = Vec::new();
 
     while !pending.is_empty() || !join_set.is_empty() {
@@ -201,6 +203,8 @@ pub(super) async fn execute_pending_items(
                 indexed_failures.push((usize::MAX, format!("import task failed: {join_err}")));
             }
         }
+        done += 1;
+        on_done(done);
     }
 
     indexed_failures.sort_by_key(|(idx, _)| *idx);

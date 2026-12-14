@@ -1573,3 +1573,185 @@ async fn claude_memory_import_maps_workspace_category_skips_index_and_checkpoint
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[tokio::test]
+async fn dry_run_json_counts_by_workspace_and_live_json_streams_monotonic_ndjson() {
+    let sys = temp_sys("json-progress");
+    let root = Path::new(&sys.home);
+
+    let projects = root.join(".claude").join("projects");
+    let proj_a = projects.join("-Users-bob-app");
+    let proj_b = projects.join("-Users-bob-lib");
+    std::fs::create_dir_all(proj_a.join("memory")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(proj_b.join("memory")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_a.join("s1.jsonl"),
+        "{\"type\":\"user\",\"cwd\":\"/Users/bob/app\"}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_a.join("memory/one.md"),
+        "---\ntype: project\n---\nApp decision one.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_a.join("memory/two.md"),
+        "---\ntype: user\n---\nApp preference two.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        proj_b.join("memory/three.md"),
+        "---\ntype: reference\n---\nLib reference three.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    std::fs::write(root.join("CLAUDE.md"), "# Project\nUse pnpm.\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        root.join("AGENTS.md"),
+        "# Agents\nKeep commits single-line.\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let srv = test_http::serve(|req| {
+        if req.starts_with("POST /v1/graphs/default/apply ") {
+            (
+                200,
+                r#"{"revision":1,"idempotent_replay":false,"results":[]}"#.to_owned(),
+            )
+        } else {
+            (404, r#"{"error":{"message":"not found"}}"#.to_owned())
+        }
+    })
+    .await;
+
+    let mut dry_buf = Vec::new();
+    let dry_cm = run_import_with_progress(
+        &strs(&["claude-memory", "--dry-run", "--json", "--url", &srv.url]),
+        None,
+        &sys,
+        &mut dry_buf,
+    )
+    .await;
+    assert_eq!(dry_cm.exit_code, 0, "{:?}", dry_cm.err);
+    assert!(dry_buf.is_empty());
+    assert!(srv.requests().is_empty());
+    assert!(!checkpoint_path(&sys.home).exists());
+    assert_eq!(dry_cm.out.len(), 1);
+    let cm_json: Value = serde_json::from_str(&dry_cm.out[0]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(cm_json["source"], "claude-memory");
+    assert_eq!(cm_json["graph"], "default");
+    assert_eq!(cm_json["total"], 3);
+    assert_eq!(cm_json["pending"], 3);
+    assert_eq!(cm_json["already_imported"], 0);
+    assert_eq!(cm_json["skipped_groups"], 0);
+    let cm_ws = cm_json["workspaces"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing workspaces: {cm_json}"));
+    assert_eq!(cm_ws.len(), 2, "{cm_ws:?}");
+    assert!(
+        cm_ws
+            .iter()
+            .any(|w| w["workspace"] == "/Users/bob/app" && w["count"] == 2),
+        "{cm_ws:?}"
+    );
+    assert!(
+        cm_ws
+            .iter()
+            .any(|w| w["workspace"] == "/Users/bob/lib" && w["count"] == 1),
+        "{cm_ws:?}"
+    );
+
+    let dry_claude_md = run_import(
+        &strs(&["claude-md", "--dry-run", "--json", "--url", &srv.url]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(dry_claude_md.exit_code, 0, "{:?}", dry_claude_md.err);
+    let cmd_json: Value =
+        serde_json::from_str(&dry_claude_md.out[0]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(cmd_json["source"], "claude-md");
+    assert_eq!(cmd_json["total"], 1);
+    assert_eq!(cmd_json["pending"], 1);
+    assert_eq!(
+        cmd_json["workspaces"][0]["workspace"],
+        canonical_string(root)
+    );
+    assert_eq!(cmd_json["workspaces"][0]["count"], 1);
+
+    let dry_agents_md = run_import(
+        &strs(&["agents-md", "--dry-run", "--json", "--url", &srv.url]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(dry_agents_md.exit_code, 0, "{:?}", dry_agents_md.err);
+    let amd_json: Value =
+        serde_json::from_str(&dry_agents_md.out[0]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(amd_json["source"], "agents-md");
+    assert_eq!(amd_json["total"], 1);
+    assert_eq!(amd_json["pending"], 1);
+    assert_eq!(amd_json["workspaces"][0]["count"], 1);
+
+    let mut progress_buf: Vec<u8> = Vec::new();
+    let live = run_import_with_progress(
+        &strs(&[
+            "claude-memory",
+            "--passthrough",
+            "--json",
+            "--url",
+            &srv.url,
+        ]),
+        None,
+        &sys,
+        &mut progress_buf,
+    )
+    .await;
+    assert_eq!(live.exit_code, 0, "{:?}", live.err);
+    assert_eq!(live.out.len(), 1);
+
+    let stream = String::from_utf8(progress_buf).unwrap_or_else(|e| panic!("{e}"));
+    let progress_lines: Vec<Value> = stream
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+        .collect();
+    assert_eq!(progress_lines.len(), 3, "{progress_lines:?}");
+    let mut prev_done = 0u64;
+    for entry in &progress_lines {
+        assert_eq!(entry["source"], "claude-memory");
+        assert_eq!(entry["total"], 3);
+        let done = entry["done"].as_u64().unwrap_or(0);
+        assert!(
+            done > prev_done,
+            "done must be strictly increasing: {progress_lines:?}"
+        );
+        prev_done = done;
+    }
+    assert_eq!(prev_done, 3);
+
+    let summary: Value = serde_json::from_str(&live.out[0]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(summary["source"], "claude-memory");
+    assert_eq!(summary["graph"], "default");
+    assert_eq!(summary["imported_docs"], 3);
+    assert_eq!(summary["imported_sessions"], 0);
+    assert_eq!(summary["already_imported"], 0);
+    assert_eq!(summary["skipped_groups"], 0);
+    assert_eq!(summary["failed"], 0);
+    assert_eq!(summary["errors"], json!([]));
+
+    let dry_after = run_import(
+        &strs(&["claude-memory", "--dry-run", "--json", "--url", &srv.url]),
+        None,
+        &sys,
+    )
+    .await;
+    assert_eq!(dry_after.exit_code, 0, "{:?}", dry_after.err);
+    let after_json: Value =
+        serde_json::from_str(&dry_after.out[0]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(after_json["total"], 3);
+    assert_eq!(after_json["pending"], 0);
+    assert_eq!(after_json["already_imported"], 3);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}

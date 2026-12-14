@@ -47,6 +47,23 @@ enum ImportSource {
     Files(Vec<String>),
 }
 
+impl ImportSource {
+    fn tag(&self) -> &'static str {
+        match self {
+            Self::OpenClaw => "openclaw",
+            Self::ClaudeMemory => "claude-memory",
+            Self::ClaudeMd(_) => "claude-md",
+            Self::AgentsMd(_) => "agents-md",
+            Self::CursorRules(_) => "cursor-rules",
+            Self::SkillMd(_) => "skill-md",
+            Self::ChatGpt(_) => "chatgpt",
+            Self::Claude(_) => "claude",
+            Self::Obsidian(_) => "obsidian",
+            Self::Files(_) => "files",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ImportArgs {
     source: ImportSource,
@@ -57,6 +74,7 @@ struct ImportArgs {
     dry_run: bool,
     reset_checkpoint: bool,
     passthrough: bool,
+    json: bool,
     url: Option<String>,
     concurrency: Option<usize>,
 }
@@ -71,6 +89,7 @@ fn parse_import_args(argv: &[String]) -> Result<ImportArgs, String> {
     let mut dry_run = false;
     let mut reset_checkpoint = false;
     let mut passthrough = false;
+    let mut json = false;
     let mut positionals: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -85,7 +104,7 @@ fn parse_import_args(argv: &[String]) -> Result<ImportArgs, String> {
         let name = eq.map_or(tok, |idx| &tok[..idx]);
         let is_bare = matches!(
             name,
-            "--include-groups" | "--dry-run" | "--reset-checkpoint" | "--passthrough"
+            "--include-groups" | "--dry-run" | "--reset-checkpoint" | "--passthrough" | "--json"
         );
         let is_valued = matches!(
             name,
@@ -103,6 +122,7 @@ fn parse_import_args(argv: &[String]) -> Result<ImportArgs, String> {
                 "--dry-run" => dry_run = true,
                 "--reset-checkpoint" => reset_checkpoint = true,
                 "--passthrough" => passthrough = true,
+                "--json" => json = true,
                 _ => {}
             }
             continue;
@@ -201,6 +221,7 @@ fn parse_import_args(argv: &[String]) -> Result<ImportArgs, String> {
         dry_run,
         reset_checkpoint,
         passthrough,
+        json,
         url,
         concurrency,
     })
@@ -1338,6 +1359,16 @@ pub async fn run_import(
     explicit_config: Option<&str>,
     sys: &Sys,
 ) -> CommandResult {
+    let mut stdout = std::io::stdout();
+    run_import_with_progress(argv, explicit_config, sys, &mut stdout).await
+}
+
+pub async fn run_import_with_progress(
+    argv: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+    progress: &mut (dyn std::io::Write + Send),
+) -> CommandResult {
     if argv.is_empty() {
         return CommandResult {
             exit_code: 1,
@@ -1450,16 +1481,20 @@ pub async fn run_import(
     let worker_max_concurrency = worker_cfg.as_ref().and_then(|c| c.max_concurrency);
     let cap = concurrency::resolve_max_concurrency(args.concurrency, worker_max_concurrency, &mode);
 
+    let source_tag = args.source.tag();
+
     if args.dry_run {
         let mut doc_lines = Vec::new();
         let mut session_lines = Vec::new();
         let mut skipped_cached = 0usize;
+        let mut by_workspace: BTreeMap<Option<String>, usize> = BTreeMap::new();
         for item in &discovery.items {
             let cached =
                 !args.reset_checkpoint && is_already_imported(&checkpoint, item, &target_graph);
             if cached {
                 skipped_cached += 1;
             }
+            *by_workspace.entry(item.workspace.clone()).or_insert(0) += 1;
             let tag = if cached { " [already imported]" } else { "" };
             match item.kind {
                 ItemKind::Doc => doc_lines.push(format!("  {}{tag}", item.display_path)),
@@ -1469,7 +1504,31 @@ pub async fn run_import(
                 }
             }
         }
-        let pending_count = discovery.items.len().saturating_sub(skipped_cached);
+        let total = discovery.items.len();
+        let pending_count = total.saturating_sub(skipped_cached);
+        if args.json {
+            let workspaces: Vec<Value> = by_workspace
+                .into_iter()
+                .map(|(workspace, count)| json!({ "workspace": workspace, "count": count }))
+                .collect();
+            let payload = json!({
+                "source": source_tag,
+                "graph": target_graph,
+                "total": total,
+                "pending": pending_count,
+                "already_imported": skipped_cached,
+                "skipped_groups": discovery.skipped_groups,
+                "workspaces": workspaces,
+                "warnings": discovery.warnings,
+                "errors": discovery.errors,
+            });
+            let line = serde_json::to_string(&payload).unwrap_or_else(|_| payload.to_string());
+            return CommandResult {
+                exit_code: u32::from(!discovery.errors.is_empty()),
+                out: vec![line],
+                err: discovery.errors,
+            };
+        }
         let effective = effective_concurrency(pending_count, cap);
         let mut out = vec![
             format!("target graph: {target_graph}"),
@@ -1511,7 +1570,19 @@ pub async fn run_import(
         }
     }
 
-    let effective = effective_concurrency(pending.len(), cap);
+    let pending_total = pending.len();
+    let effective = effective_concurrency(pending_total, cap);
+    let mut on_done = |done: usize| {
+        if args.json {
+            let line = json!({
+                "source": source_tag,
+                "done": done,
+                "total": pending_total,
+            });
+            let _ = writeln!(progress, "{line}");
+            let _ = progress.flush();
+        }
+    };
     let exec = match concurrency::execute_pending_items(
         pending,
         effective,
@@ -1519,12 +1590,35 @@ pub async fn run_import(
         &target_graph,
         &ckpt_path,
         &mut checkpoint,
+        &mut on_done,
     )
     .await
     {
         Ok(res) => res,
         Err(e) => return CommandResult::fail(vec![e]),
     };
+
+    let mut err = discovery.errors;
+    err.extend(exec.failures);
+
+    if args.json {
+        let summary = json!({
+            "source": source_tag,
+            "graph": target_graph,
+            "imported_docs": exec.imported_docs,
+            "imported_sessions": exec.imported_sessions,
+            "already_imported": skipped_cached,
+            "skipped_groups": discovery.skipped_groups,
+            "failed": err.len(),
+            "errors": err,
+        });
+        let line = serde_json::to_string(&summary).unwrap_or_else(|_| summary.to_string());
+        return CommandResult {
+            exit_code: u32::from(!err.is_empty()),
+            out: vec![line],
+            err,
+        };
+    }
 
     out.push(format!("target graph: {target_graph}"));
     out.push(format!("mode: {}", mode.label()));
@@ -1536,8 +1630,6 @@ pub async fn run_import(
         "skipped (group chats): {}",
         discovery.skipped_groups
     ));
-    let mut err = discovery.errors;
-    err.extend(exec.failures);
     out.push(format!("failed: {}", err.len()));
 
     CommandResult {
