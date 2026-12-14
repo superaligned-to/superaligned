@@ -854,9 +854,10 @@ pub fn page(topic: &str) -> Option<Page> {
         "import" => Page {
             usage: &[
                 "import openclaw [options]",
+                "import claude-memory [options]",
                 "import <file>... [--graph <name>]",
             ],
-            about: "Import existing OpenClaw memory files and session transcripts, or ingest local markdown and text files into a graph.",
+            about: "Import existing OpenClaw memory files and session transcripts, Claude Code auto-memory, or local markdown and text files into a graph.",
             sections: &[
                 (
                     "Sources",
@@ -864,6 +865,10 @@ pub fn page(topic: &str) -> Option<Page> {
                         (
                             "openclaw",
                             "Import OpenClaw MEMORY.md, USER.md, and sessions",
+                        ),
+                        (
+                            "claude-memory",
+                            "Import Claude Code auto-memory from ~/.claude/projects",
                         ),
                         (
                             "<file>...",

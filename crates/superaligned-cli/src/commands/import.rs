@@ -36,6 +36,7 @@ pub fn import_usage() -> Vec<String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ImportSource {
     OpenClaw,
+    ClaudeMemory,
     ClaudeMd(Vec<String>),
     AgentsMd(Vec<String>),
     CursorRules(Vec<String>),
@@ -149,6 +150,18 @@ fn parse_import_args(argv: &[String]) -> Result<ImportArgs, String> {
             }
             ImportSource::OpenClaw
         }
+        "claude-memory" => {
+            if positionals.len() > 1 {
+                return Err(format!("unexpected argument: {}", positionals[1]));
+            }
+            if dir.is_some() || agent.is_some() || include_groups {
+                return Err(
+                    "--dir, --agent, and --include-groups are only supported with `superaligned import openclaw`"
+                        .to_owned(),
+                );
+            }
+            ImportSource::ClaudeMemory
+        }
         "claude-md" | "agents-md" | "cursor-rules" | "skill-md" | "chatgpt" | "claude"
         | "obsidian" => {
             if dir.is_some() || agent.is_some() || include_groups {
@@ -207,6 +220,7 @@ pub struct ImportItem {
     pub session_key: String,
     pub document_ref: Option<String>,
     pub workspace: Option<String>,
+    pub category: &'static str,
     pub text: String,
     pub sha256: String,
     pub turn_count: Option<usize>,
@@ -826,6 +840,7 @@ pub fn discover_openclaw(
             session_key,
             document_ref: Some(display),
             workspace,
+            category: "fact",
             sha256: sha256_hex(trimmed),
             text: trimmed.to_owned(),
             turn_count: None,
@@ -889,6 +904,7 @@ pub fn discover_openclaw(
                         session_key: parsed.session_key,
                         document_ref: Some(doc_ref),
                         workspace: parsed.workspace,
+                        category: "fact",
                         text: String::new(),
                         sha256: digest,
                         turn_count: Some(parsed.turn_count),
@@ -959,6 +975,7 @@ pub fn discover_openclaw(
                 session_key: parsed.session_key,
                 document_ref: Some(display),
                 workspace: parsed.workspace,
+                category: "fact",
                 text: parsed.transcript,
                 sha256: digest,
                 turn_count: Some(parsed.turn_count),
@@ -1005,6 +1022,7 @@ fn discover_files(paths: &[String], cwd: &str) -> Result<DiscoveryOutcome, Strin
             session_key: format!("doc:{fname}"),
             document_ref: Some(raw.clone()),
             workspace: None,
+            category: "fact",
             sha256: sha256_hex(trimmed),
             text: trimmed.to_owned(),
             turn_count: None,
@@ -1160,7 +1178,7 @@ async fn apply_passthrough(
             let mut op = Map::new();
             op.insert("op".to_owned(), json!("write"));
             op.insert("content".to_owned(), json!(chunk));
-            op.insert("category".to_owned(), json!("fact"));
+            op.insert("category".to_owned(), json!(item.category));
             op.insert("condition".to_owned(), json!("if_absent_by_hash"));
             op.insert("session_key".to_owned(), json!(item.session_key));
             if let Some(ref doc_ref) = item.document_ref
@@ -1366,6 +1384,10 @@ pub async fn run_import(
                 Err(e) => return CommandResult::fail(vec![e]),
             }
         }
+        ImportSource::ClaudeMemory => match sources::discover_claude_memory(&sys.home) {
+            Ok(d) => d,
+            Err(e) => return CommandResult::fail(vec![e]),
+        },
         ImportSource::ClaudeMd(paths) => {
             match sources::discover_markdown_source("claude-md", paths, &sys.cwd, &sys.home) {
                 Ok(d) => d,
