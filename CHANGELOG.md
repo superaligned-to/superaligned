@@ -2,6 +2,13 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.10] - 2026-12-14
+
+### Changes
+
+- **brand:** Adopt the canonical C01 logo and Manrope ExtraBold wordmark in the README banner and Windows installer icon
+- **worker:** Rename `workers/superaligned-worker` directory to `workers/default` (#66)
+
 ## [0.6.9] - 2026-12-14
 
 ### Features
