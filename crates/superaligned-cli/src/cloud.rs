@@ -20,6 +20,12 @@ pub struct CloudProfile {
     pub user_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<String>,
+    #[serde(default = "default_active")]
+    pub active: bool,
+}
+
+const fn default_active() -> bool {
+    true
 }
 
 #[must_use]
@@ -53,6 +59,11 @@ pub fn load(home: &str) -> Option<CloudProfile> {
     Some(profile)
 }
 
+#[must_use]
+pub fn active(home: &str) -> Option<CloudProfile> {
+    load(home).filter(|p| p.active)
+}
+
 pub fn save(home: &str, profile: &CloudProfile) -> Result<PathBuf, String> {
     let url = normalize_server_url(profile.url.trim())?;
     let token = profile.token.trim().to_owned();
@@ -80,6 +91,7 @@ pub fn save(home: &str, profile: &CloudProfile) -> Result<PathBuf, String> {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned),
+        active: profile.active,
     };
     let path = cloud_config_path(home);
     if let Some(parent) = path.parent() {
@@ -144,6 +156,7 @@ mod tests {
             user_email: Some("alice@example.com".to_owned()),
             user_name: Some("Alice".to_owned()),
             graph: Some("default".to_owned()),
+            active: true,
         };
         let path = save(&home, &profile).unwrap_or_else(|e| panic!("{e}"));
         assert!(path.is_file());
@@ -181,6 +194,33 @@ mod tests {
         assert_eq!(remove(&home).ok(), Some(true));
         assert!(load(&home).is_none());
         assert_eq!(remove(&home).ok(), Some(false));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn active_defaults_true_and_false_hides_profile_from_active_only() {
+        let home = temp_home("active");
+        let path = cloud_config_path(&home);
+        std::fs::create_dir_all(path.parent().unwrap_or_else(|| panic!("no parent")))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            &path,
+            r#"{"url":"https://app.superaligned.to","token":"tok"}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(load(&home).is_some_and(|p| p.active));
+        assert!(active(&home).is_some());
+
+        let mut profile = load(&home).unwrap_or_else(|| panic!("profile"));
+        profile.active = false;
+        save(&home, &profile).unwrap_or_else(|e| panic!("{e}"));
+        assert!(load(&home).is_some_and(|p| !p.active));
+        assert!(active(&home).is_none());
+        assert_eq!(
+            token_for_url(&home, &Env::new(), "https://app.superaligned.to").as_deref(),
+            Some("tok")
+        );
+
         let _ = std::fs::remove_dir_all(&home);
     }
 }

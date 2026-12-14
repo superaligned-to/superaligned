@@ -688,7 +688,7 @@ pub(crate) fn base_of(
         let cfg = load_config_file(path, &sys.env, false).map_err(|e| e.text().to_owned())?;
         return Ok(default_url(&cfg));
     }
-    if let Some(profile) = crate::cloud::load(&sys.home) {
+    if let Some(profile) = crate::cloud::active(&sys.home) {
         return Ok(profile.url.trim_end_matches('/').to_owned());
     }
     let from_cfg = read_config_path(&[], &sys.cwd, &sys.home)

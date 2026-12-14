@@ -163,11 +163,11 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         if command == "connect" || command == "install" {
             return install::run_install(None, rest, sys);
         }
-        if command == "service" && crate::cloud::load(&sys.home).is_some() {
+        if command == "service" && crate::cloud::active(&sys.home).is_some() {
             return service::run_cloud_worker_service(rest, sys).await;
         }
         if command == "doctor" {
-            if crate::cloud::load(&sys.home).is_some() {
+            if crate::cloud::active(&sys.home).is_some() {
                 return doctor::run_cloud_doctor(sys).await;
             }
             return doctor::run_harness_doctor(sys);
@@ -485,6 +485,38 @@ mod tests {
         assert_eq!(calls[2].1["name"], "Ada Lovelace");
         assert_eq!(calls[3].0, "remember");
         assert_eq!(calls[3].1["content"], "Use --config /etc/superaligned.toml");
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn dispatch_routes_doctor_and_service_to_local_when_cloud_inactive() {
+        let sys = temp_sys("cloud-inactive");
+        crate::cloud::save(
+            &sys.home,
+            &crate::cloud::CloudProfile {
+                url: "https://app.superaligned.to".to_owned(),
+                token: "tok".to_owned(),
+                user_email: Some("alice@example.com".to_owned()),
+                user_name: None,
+                graph: None,
+                active: false,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let doc = main_fn(&strs(&["doctor"]), &sys).await;
+        let doc_text = [doc.out.clone(), doc.err.clone()].concat().join("\n");
+        assert!(!doc_text.contains("cloud:"), "{doc_text}");
+        assert!(!doc_text.contains("app.superaligned.to"), "{doc_text}");
+
+        let svc = main_fn(&strs(&["service", "status"]), &sys).await;
+        assert_eq!(svc.exit_code, 1);
+        assert!(
+            svc.err.join("\n").contains("superaligned init"),
+            "{:?}",
+            svc.err
+        );
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

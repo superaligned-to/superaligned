@@ -356,6 +356,7 @@ async fn exchange_code(base_url: &str, code: &str, verifier: &str) -> Result<Clo
         user_email,
         user_name,
         graph: None,
+        active: true,
     })
 }
 
@@ -444,6 +445,7 @@ pub async fn run_login(argv: &[String], sys: &Sys) -> CommandResult {
             user_email,
             user_name,
             graph: graph.clone(),
+            active: true,
         }
     } else {
         let label = last_of(&parsed, "--name")
@@ -876,6 +878,7 @@ mod tests {
             user_email: None,
             user_name: None,
             graph: None,
+            active: true,
         };
         cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
 

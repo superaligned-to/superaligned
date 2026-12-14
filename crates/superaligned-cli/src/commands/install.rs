@@ -96,12 +96,18 @@ fn resolve_connect_args(
         &["--dry-run", "--mcp-only", "--no-instructions"],
     )?;
     let env_settings = read_settings(&sys.env);
-    let cloud_profile = crate::cloud::load(&sys.home);
+    let stored = crate::cloud::load(&sys.home);
+    let cloud_profile = stored.as_ref().filter(|p| p.active);
     let url = last_of(&parsed, "--url")
         .map(str::to_owned)
         .or(env_settings.url)
-        .or_else(|| cloud_profile.as_ref().map(|p| p.url.clone()))
-        .or_else(|| read_worker_server_url(&sys.home))
+        .or_else(|| cloud_profile.map(|p| p.url.clone()))
+        .or_else(|| {
+            if stored.is_some() {
+                return None;
+            }
+            read_worker_server_url(&sys.home)
+        })
         .or_else(|| cfg.map(default_url));
     let server = match url {
         Some(u) => Some(normalize_server_url(&u)?),
@@ -1388,5 +1394,41 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&mcp_sys.home);
         let _ = std::fs::remove_dir_all(&all_sys.home);
+    }
+
+    #[test]
+    fn connect_resolves_local_without_token_when_cloud_inactive_but_explicit_url_authenticates() {
+        let sys = home("cloud-inactive");
+        let sa_dir = Path::new(&sys.home).join(".superaligned");
+        std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            sa_dir.join("worker.toml"),
+            "server_url = \"https://app.superaligned.to\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        crate::cloud::save(
+            &sys.home,
+            &crate::cloud::CloudProfile {
+                url: "https://app.superaligned.to".to_owned(),
+                token: "tok".to_owned(),
+                user_email: None,
+                user_name: None,
+                graph: None,
+                active: false,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let local = resolve_connect_args(None, &[], &sys).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(local.server, None);
+        assert_eq!(local.token, None);
+
+        let cloud =
+            resolve_connect_args(None, &args(&["--url", "https://app.superaligned.to"]), &sys)
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cloud.server.as_deref(), Some("https://app.superaligned.to"));
+        assert_eq!(cloud.token.as_deref(), Some("tok"));
+
+        let _ = std::fs::remove_dir_all(&sys.home);
     }
 }
