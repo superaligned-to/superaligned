@@ -151,6 +151,7 @@ const SHELL_TOOLS: &[&str] = &[
 const COMMAND_KEYS: &[&str] = &["command", "cmd", "command_line", "CommandLine"];
 const MAX_COMMAND_SUMMARY_CHARS: usize = 200;
 const MAX_ARG_SUMMARY_CHARS: usize = 300;
+const MAX_ERROR_SUMMARY_CHARS: usize = 300;
 
 const SYNTHETIC_XML_TAGS: &[&str] = &[
     "<task-notification",
@@ -454,6 +455,11 @@ fn bound_command_summary(raw: &str, max_chars: usize) -> String {
 fn bound_single_line(raw: &str, max_chars: usize) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     truncate_chars(&collapsed, max_chars)
+}
+
+fn format_tool_error(raw: &str) -> String {
+    let scrubbed = crate::scrub::scrub_text(raw);
+    bound_single_line(&scrubbed, MAX_ERROR_SUMMARY_CHARS)
 }
 
 fn format_summary_value(key: &str, raw: &str) -> String {
@@ -1599,13 +1605,32 @@ fn is_noisy_go(args: &[ShellWord]) -> bool {
     })
 }
 
-fn is_noisy_python(args: &[ShellWord]) -> bool {
+fn is_always_noisy_python(args: &[ShellWord]) -> bool {
     if args.is_empty() {
         return false;
     }
     if args.len() == 1 && matches!(args[0].text.as_str(), "-V" | "--version") {
         return true;
     }
+    let mut idx = 0;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if s == "-m" {
+            return false;
+        }
+        if s.starts_with('-') {
+            if matches!(s, "-c" | "-W" | "-X") {
+                return false;
+            }
+            idx += 1;
+            continue;
+        }
+        return is_temp_path(s);
+    }
+    false
+}
+
+fn is_build_or_test_python(args: &[ShellWord]) -> bool {
     let mut idx = 0;
     while let Some(arg) = args.get(idx) {
         let s = arg.text.as_str();
@@ -1624,12 +1649,12 @@ fn is_noisy_python(args: &[ShellWord]) -> bool {
             idx += 1;
             continue;
         }
-        return is_temp_path(s);
+        return false;
     }
     false
 }
 
-fn is_noisy_script_runner(cmd: &str, args: &[ShellWord]) -> bool {
+fn is_always_noisy_script_runner(cmd: &str, args: &[ShellWord]) -> bool {
     if args.len() == 1 {
         let single = args[0].text.as_str();
         if single == "--version"
@@ -1642,7 +1667,7 @@ fn is_noisy_script_runner(cmd: &str, args: &[ShellWord]) -> bool {
     while let Some(arg) = args.get(idx) {
         let s = arg.text.as_str();
         if cmd == "node" && s == "--test" {
-            return true;
+            return false;
         }
         if s.starts_with('-') {
             if matches!(s, "-c" | "-e" | "--eval" | "-p") {
@@ -1652,6 +1677,25 @@ fn is_noisy_script_runner(cmd: &str, args: &[ShellWord]) -> bool {
             continue;
         }
         return is_temp_path(s);
+    }
+    false
+}
+
+fn is_build_or_test_node(args: &[ShellWord]) -> bool {
+    let mut idx = 0;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if s == "--test" {
+            return true;
+        }
+        if s.starts_with('-') {
+            if matches!(s, "-c" | "-e" | "--eval" | "-p") {
+                return false;
+            }
+            idx += 1;
+            continue;
+        }
+        return false;
     }
     false
 }
@@ -1755,10 +1799,27 @@ fn is_noisy_temp_file_op(cmd: &str, args: &[ShellWord]) -> bool {
     }
 }
 
-fn is_noisy_segment(words: &[ShellWord]) -> bool {
+fn is_always_noisy_segment(words: &[ShellWord]) -> bool {
     if is_read_only_segment(words) {
         return true;
     }
+    let Some((cmd, args, _)) = unwrap_segment_with_rtk(words) else {
+        return false;
+    };
+    match cmd {
+        "git" => git_subcommand(args).is_some_and(|(sub, _)| sub == "fetch"),
+        "python" | "python3" => is_always_noisy_python(args),
+        "bash" | "sh" | "zsh" | "node" | "ruby" | "perl" => {
+            is_always_noisy_script_runner(cmd, args)
+        }
+        "tee" | "rm" | "mkdir" | "touch" | "chmod" | "mktemp" | "cp" | "mv" => {
+            is_noisy_temp_file_op(cmd, args)
+        }
+        _ => false,
+    }
+}
+
+fn is_build_or_test_segment(words: &[ShellWord]) -> bool {
     let Some((cmd, args, via_rtk)) = unwrap_segment_with_rtk(words) else {
         return false;
     };
@@ -1771,7 +1832,6 @@ fn is_noisy_segment(words: &[ShellWord]) -> bool {
         return true;
     }
     match cmd {
-        "git" => git_subcommand(args).is_some_and(|(sub, _)| sub == "fetch"),
         "cargo" => is_noisy_cargo(args),
         "pnpm" | "npm" | "yarn" | "bun" => is_noisy_pkg_manager(args),
         "npx" => is_noisy_npx(args),
@@ -1788,13 +1848,14 @@ fn is_noisy_segment(words: &[ShellWord]) -> bool {
                     .get(1..)
                     .is_some_and(|rest| !rest.is_empty() && is_noisy_segment(rest))
         }
-        "python" | "python3" => is_noisy_python(args),
-        "bash" | "sh" | "zsh" | "node" | "ruby" | "perl" => is_noisy_script_runner(cmd, args),
-        "tee" | "rm" | "mkdir" | "touch" | "chmod" | "mktemp" | "cp" | "mv" => {
-            is_noisy_temp_file_op(cmd, args)
-        }
+        "python" | "python3" => is_build_or_test_python(args),
+        "node" => is_build_or_test_node(args),
         _ => false,
     }
+}
+
+fn is_noisy_segment(words: &[ShellWord]) -> bool {
+    is_always_noisy_segment(words) || is_build_or_test_segment(words)
 }
 
 fn is_db_url_key(ident: &str) -> bool {
@@ -2371,7 +2432,7 @@ pub fn is_sensitive_shell_command(command: &str) -> bool {
 }
 
 #[must_use]
-pub fn is_noisy_shell_command(command: &str) -> bool {
+pub fn is_noisy_shell_command_with_context(command: &str, preserve_build_test: bool) -> bool {
     if is_sensitive_shell_command(command) || is_read_only_shell_command(command) {
         return true;
     }
@@ -2379,10 +2440,26 @@ pub fn is_noisy_shell_command(command: &str) -> bool {
     let Some(segments) = tokenize_shell_segments_with(&cleaned, true) else {
         return false;
     };
-    !segments.is_empty() && segments.iter().all(|seg| is_noisy_segment(seg))
+    if segments.is_empty() {
+        return false;
+    }
+    if preserve_build_test {
+        segments.iter().all(|seg| is_always_noisy_segment(seg))
+    } else {
+        segments.iter().all(|seg| is_noisy_segment(seg))
+    }
 }
 
-fn is_skipped_shell_call(name: &str, args: Option<&Value>) -> bool {
+#[must_use]
+pub fn is_noisy_shell_command(command: &str) -> bool {
+    is_noisy_shell_command_with_context(command, false)
+}
+
+fn is_skipped_shell_call_in_context(
+    name: &str,
+    args: Option<&Value>,
+    preserve_build_test: bool,
+) -> bool {
     if !is_shell_tool(name) {
         return false;
     }
@@ -2394,7 +2471,7 @@ fn is_skipped_shell_call(name: &str, args: Option<&Value>) -> bool {
             if is_sensitive_shell_command(cmd) {
                 return true;
             }
-            if !is_noisy_shell_command(cmd) {
+            if !is_noisy_shell_command_with_context(cmd, preserve_build_test) {
                 all_noisy = false;
             }
         }
@@ -2410,21 +2487,42 @@ fn tool_text(params: &ToolFinishedParams) -> Option<String> {
 
 #[must_use]
 pub fn tool_text_with(params: &ToolFinishedParams, extra_tools: &[String]) -> Option<String> {
+    tool_text_in_context(params, extra_tools, false)
+}
+
+#[must_use]
+pub(crate) fn tool_text_in_context(
+    params: &ToolFinishedParams,
+    extra_tools: &[String],
+    preserve_build_test: bool,
+) -> Option<String> {
     let name = params.call.name.as_str();
     if !is_captured_tool(name, extra_tools) {
         return None;
     }
-    let status = match &params.outcome {
-        ToolCompletion::Succeeded { .. } => Some("success"),
-        ToolCompletion::Failed { .. } => Some("failure"),
-        ToolCompletion::Cancelled { .. } => Some("cancelled"),
-        ToolCompletion::Unknown { .. } => None,
+    let (status, error_msg) = match &params.outcome {
+        ToolCompletion::Succeeded { .. } => (Some("success"), None),
+        ToolCompletion::Failed { error, .. } => (
+            Some("failure"),
+            error
+                .as_ref()
+                .map(|e| format_tool_error(&e.message))
+                .filter(|s| !s.is_empty()),
+        ),
+        ToolCompletion::Cancelled { .. } => (Some("cancelled"), None),
+        ToolCompletion::Unknown { .. } => (None, None),
         ToolCompletion::Denied { .. } => return None,
     };
-    if is_skipped_shell_call(name, params.call.arguments.as_ref()) {
+    let preserve = preserve_build_test || matches!(params.outcome, ToolCompletion::Failed { .. });
+    if is_skipped_shell_call_in_context(name, params.call.arguments.as_ref(), preserve) {
         return None;
     }
-    Some(summary(name, params.call.arguments.as_ref(), status))
+    let mut out = summary(name, params.call.arguments.as_ref(), status);
+    if let Some(err) = error_msg {
+        out.push_str("\nerror: ");
+        out.push_str(&err);
+    }
+    Some(out)
 }
 
 #[must_use]
@@ -2739,6 +2837,7 @@ impl Hooks {
             harness: self.sessions.harness(session),
             is_group: self.sessions.is_group(session),
             delivered_playbook_ids: self.sessions.delivered_playbook_ids(session),
+            delivered_playbook_summaries: self.sessions.delivered_playbook_summaries(session),
         };
         if let Err(e) = self.buf.push(session, turn) {
             eprintln!("superaligned-worker: aclp: {e}");
@@ -2848,7 +2947,7 @@ impl Hooks {
         workspace: Option<&str>,
         playbook_ids: &[String],
         already_injected: &HashSet<String>,
-    ) -> Vec<ContextItem> {
+    ) -> Vec<(ContextItem, String)> {
         let wanted: Vec<&str> = playbook_ids
             .iter()
             .map(String::as_str)
@@ -2901,7 +3000,9 @@ impl Hooks {
                 continue;
             };
             if let Some(block) = crate::playbooks::render_playbook_block_from_view(pb) {
-                items.push(ContextItem::with_id(pb_id.to_owned(), block));
+                let summary = crate::playbooks::summarize_playbook_view(pb)
+                    .unwrap_or_else(|| pb_id.to_owned());
+                items.push((ContextItem::with_id(pb_id.to_owned(), block), summary));
             }
         }
         items
@@ -2913,7 +3014,7 @@ impl Hooks {
         query: &str,
         max_tokens: usize,
         already_injected: &HashSet<String>,
-    ) -> Result<(Vec<ContextItem>, Vec<ContextItem>), String> {
+    ) -> Result<(Vec<(ContextItem, String)>, Vec<ContextItem>), String> {
         if max_tokens == 0 {
             return Ok((Vec::new(), Vec::new()));
         }
@@ -2960,7 +3061,17 @@ impl Hooks {
                         let ctx = pb.context.trim();
                         !id.is_empty() && !ctx.is_empty() && !already_injected.contains(id)
                     })
-                    .map(|pb| ContextItem::with_id(pb.id.clone(), pb.context.clone()))
+                    .map(|pb| {
+                        let summary = crate::playbooks::summarize_recalled_playbook(
+                            &pb.id,
+                            &pb.name,
+                            &pb.context,
+                        );
+                        (
+                            ContextItem::with_id(pb.id.clone(), pb.context.clone()),
+                            summary,
+                        )
+                    })
                     .collect()
             } else {
                 self.fetch_rendered_playbooks(
@@ -3150,9 +3261,18 @@ impl Hooks {
         if self.meta.include_playbooks {
             if self.meta.inject_max_items > 0 && self.meta.inject_max_tokens > 0 && MAX_BYTES >= 2 {
                 let already = self.effective_injected_ids(id);
-                let (playbook_items, memory_items) = self
+                let (playbook_entries, memory_items) = self
                     .recall_candidates(id, &query, self.meta.inject_max_tokens, &already)
                     .await?;
+                let mut summary_by_id: std::collections::HashMap<String, String> =
+                    std::collections::HashMap::new();
+                let mut playbook_items = Vec::with_capacity(playbook_entries.len());
+                for (item, summary) in playbook_entries {
+                    if let Some(pid) = &item.id {
+                        summary_by_id.insert(pid.clone(), summary);
+                    }
+                    playbook_items.push(item);
+                }
                 let packed_pbs = pack_context_items(
                     playbook_items,
                     self.meta.inject_max_items,
@@ -3160,10 +3280,19 @@ impl Hooks {
                     MAX_BYTES,
                 );
                 let pb_ids: Vec<String> = packed_pbs.iter().filter_map(|c| c.id.clone()).collect();
+                let pb_summaries: Vec<String> = pb_ids
+                    .iter()
+                    .filter_map(|pid| summary_by_id.get(pid).cloned())
+                    .collect();
                 if !pb_ids.is_empty() {
                     self.sessions
                         .mark_delivered_playbooks(id, pb_ids.iter().cloned());
-                    if let Err(e) = self.buf.record_playbooks(id, &pb_ids) {
+                    self.sessions
+                        .mark_delivered_playbook_summaries(id, pb_summaries.iter().cloned());
+                    if let Err(e) =
+                        self.buf
+                            .record_playbooks_with_summaries(id, &pb_ids, &pb_summaries)
+                    {
                         eprintln!("superaligned-worker: aclp: {e}");
                     }
                     self.mark_delivered_ids(id, pb_ids);
@@ -3288,7 +3417,15 @@ impl Hooks {
             resolved_ws,
             scope_with_agent(merged_scope, params.agent_id.as_deref()),
         );
-        let captured_text = tool_text_with(params, &self.meta.capture_tools);
+        let is_failure = matches!(params.outcome, ToolCompletion::Failed { .. });
+        let preserve_build_test = is_failure
+            || self.sessions.has_delivered_playbooks(id)
+            || self.sessions.has_recent_tool_failure(id);
+        if is_failure {
+            self.sessions.record_tool_failure(id);
+        }
+        let captured_text =
+            tool_text_in_context(params, &self.meta.capture_tools, preserve_build_test);
         if let Some(t) = &captured_text {
             self.capture(id, "assistant", t.clone());
         }
@@ -3299,7 +3436,13 @@ impl Hooks {
             _ => None,
         };
         let signal_text = match (&captured_text, failed_error) {
-            (Some(t), Some(err)) => Some(format!("{t}\nerror: {}", crate::scrub::scrub_text(err))),
+            (Some(t), Some(err)) => {
+                if t.contains("\nerror: ") {
+                    Some(t.clone())
+                } else {
+                    Some(format!("{t}\nerror: {}", crate::scrub::scrub_text(err)))
+                }
+            }
             (Some(t), None) => Some(t.clone()),
             (None, Some(err)) => Some(format!(
                 "tool: {}\nstatus: failure\nerror: {}",

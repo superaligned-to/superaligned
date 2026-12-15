@@ -13,17 +13,18 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
 use superaligned_worker::Worker;
-use superaligned_worker::agent::{prompt_for_extraction, prompt_for_learning};
+use superaligned_worker::agent::{PROMPT, prompt_for_extraction, prompt_for_learning};
 use superaligned_worker::buffer::{SPOOL, Turn};
 use superaligned_worker::config::{
     CuratorConfig, DEFAULT_GRAPH, DEFAULT_INJECT_MAX_ITEMS, DEFAULT_INJECT_MAX_TOKENS,
-    DEFAULT_LISTEN_ADDRESS, InferenceProvider, LearningConfig, ParseOutcome, WorkerConfig,
-    parse_args,
+    DEFAULT_LISTEN_ADDRESS, HarnessKind, InferenceProvider, LearningConfig, ParseOutcome,
+    WorkerConfig, parse_args,
 };
-use superaligned_worker::hook::context_schema;
-use superaligned_worker::mcp::TOOLS;
+use superaligned_worker::hook::{context_schema, is_noisy_shell_command_with_context};
+use superaligned_worker::mcp::{REQUIRED_TOOLS, TOOLS};
 use superaligned_worker::playbooks::{
     CompositeOntology, parse_composite_ontology, render_composite_prompt_section,
+    render_playbook_block_from_view,
 };
 use superaligned_worker::telemetry::WorkerTelemetryConfig;
 use tokio::net::TcpListener;
@@ -380,6 +381,7 @@ async fn worker_session_fetches_graph_ontology_caches_and_passes_delivered_playb
         harness: Some("cursor".to_owned()),
         is_group: false,
         delivered_playbook_ids: vec!["pb-deploy-1".to_owned()],
+        delivered_playbook_summaries: Vec::new(),
     }];
 
     for graph in ["default", "ops", "ops", "plain", "fallback"] {
@@ -1149,5 +1151,876 @@ async fn default_600_token_budget_injects_complete_four_step_playbook_first_acro
 
     let _ = stop_tx.send(());
     let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_tools_add_emit_event_while_keeping_six_required_tools() {
+    assert!(TOOLS.contains(&"emit_event"));
+    assert!(TOOLS.contains(&"playbook_report"));
+    assert_eq!(
+        REQUIRED_TOOLS,
+        [
+            "ontology_get",
+            "search",
+            "list",
+            "get",
+            "neighbors",
+            "batch"
+        ]
+    );
+}
+
+#[test]
+fn agent_prompts_allow_composite_nodes_and_specify_sources_and_subject_schemas() {
+    assert!(
+        !PROMPT.contains("only for entity nodes"),
+        "PROMPT must allow structured/composite node types: {PROMPT}"
+    );
+    assert!(
+        PROMPT.contains("entity nodes and declared structured/composite node types"),
+        "{PROMPT}"
+    );
+    let learning = prompt_for_learning(&LearningConfig::default());
+    assert!(
+        learning.contains(r#"sources=[{"kind":"turn","id":"<turn_id>"}]"#),
+        "{learning}"
+    );
+    assert!(
+        learning.contains(r#"subject="user"|"agent"|"world""#),
+        "{learning}"
+    );
+}
+
+#[test]
+fn kernel_ontology_parses_guidance_upsert_channels_signals_and_generates_valid_batch_snippet() {
+    let kernel_doc = json!({
+        "name": "ops_kernel",
+        "node_types": [
+            { "name": "fact", "kind": "category", "fallback": true },
+            { "name": "correction", "kind": "category" },
+            {
+                "name": "runbook",
+                "role": "composite",
+                "extract": true,
+                "extract_guidance": "Always record the rollback command and target cluster.",
+                "upsert_by": ["workspace", "name", "cluster"],
+                "properties": [
+                    { "name": "name", "value_type": "string", "required": true },
+                    { "name": "cluster", "value_type": "string", "required": true },
+                    { "name": "workspace", "value_type": "string", "required": false },
+                    { "name": "intent", "value_type": "string", "required": false }
+                ]
+            },
+            {
+                "name": "stage",
+                "role": "composite_item",
+                "extract": true,
+                "extract_guidance": "Each stage must specify a concrete verification check.",
+                "properties": [
+                    { "name": "title", "value_type": "string", "required": true },
+                    { "name": "action", "value_type": "string", "required": true },
+                    { "name": "order", "value_type": "integer", "required": false }
+                ]
+            }
+        ],
+        "edge_types": [
+            { "name": "first_stage", "role": "entry", "domain": ["runbook"], "range": ["stage"] },
+            { "name": "then", "role": "sequence", "domain": ["stage"], "range": ["stage"] },
+            { "name": "blocked_by", "role": "guard" }
+        ],
+        "channels": [
+            {
+                "name": "runbooks",
+                "mode": "subgraph_chain",
+                "root_types": ["runbook"],
+                "item_types": ["stage"],
+                "entry_edges": ["first_stage"],
+                "sequence_edges": ["then"],
+                "context_fields": ["cluster"]
+            },
+            {
+                "name": "runbook_alerts",
+                "mode": "alerts",
+                "root_types": ["runbook"],
+                "alert_prop": "stale_reason"
+            }
+        ],
+        "signals": [
+            {
+                "kind": "runbook.verified",
+                "target_types": ["runbook"],
+                "ops": [{ "op": "inc", "prop": "success_count", "delta": 1 }]
+            },
+            {
+                "kind": "runbook.recovered",
+                "target_types": ["runbook"],
+                "ops": [{ "op": "inc", "prop": "failure_count", "delta": 1 }]
+            }
+        ]
+    });
+
+    let spec =
+        parse_composite_ontology(&kernel_doc).unwrap_or_else(|| panic!("expected kernel spec"));
+    assert_eq!(spec.channels.len(), 2);
+    assert_eq!(spec.channels[0].mode, "subgraph_chain");
+    assert_eq!(spec.channels[1].mode, "alerts");
+    assert_eq!(spec.signals.len(), 2);
+    assert_eq!(spec.signals[0].kind, "runbook.verified");
+    assert_eq!(
+        spec.root_types[0].extract_guidance.as_deref(),
+        Some("Always record the rollback command and target cluster.")
+    );
+    assert_eq!(
+        spec.root_types[0].upsert_by,
+        vec!["workspace", "name", "cluster"]
+    );
+
+    let section = render_composite_prompt_section(&spec);
+    for expected in [
+        "Always record the rollback command and target cluster.",
+        "Each stage must specify a concrete verification check.",
+        "upsert_by [workspace, name, cluster]",
+        "Upsert keys for runbook: [workspace, name, cluster]",
+        "runbooks (mode=subgraph_chain",
+        "context_fields=[cluster]",
+        "runbook_alerts (mode=alerts",
+        r#"list(graph, type="runbook", workspace="<ws>")"#,
+        "content: NULL",
+        r#"outcome="recovered""#,
+        r#"kind="playbook.recovered""#,
+        "runbook.verified (targets: runbook)",
+        "runbook.recovered (targets: runbook)",
+        "emit_event",
+    ] {
+        assert!(
+            section.contains(expected),
+            "missing {expected:?} in:\n{section}"
+        );
+    }
+
+    let snippet_line = section
+        .lines()
+        .find_map(|l| l.strip_prefix("- Minimal batch example: "))
+        .unwrap_or_else(|| panic!("missing minimal batch example in:\n{section}"));
+    let parsed_batch: Value = serde_json::from_str(snippet_line)
+        .unwrap_or_else(|e| panic!("invalid JSON batch example: {e}\n{snippet_line}"));
+    let ops = parsed_batch["operations"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing operations in {parsed_batch}"));
+    assert_eq!(ops[0]["op"], "add_node");
+    assert_eq!(ops[0]["type"], "runbook");
+    assert!(ops[0]["properties"].get("name").is_some());
+    assert!(ops[0]["properties"].get("cluster").is_some());
+    assert!(ops[0]["properties"].get("workspace").is_some());
+    assert_eq!(ops[1]["type"], "stage");
+    assert_eq!(ops[2]["type"], "stage");
+    assert!(
+        ops.iter()
+            .any(|o| o["op"] == "add_edge" && o["type"] == "first_stage")
+    );
+    assert!(
+        ops.iter()
+            .any(|o| o["op"] == "add_edge" && o["type"] == "then")
+    );
+    assert!(
+        ops.iter()
+            .any(|o| o["op"] == "add_edge" && o["type"] == "blocked_by")
+    );
+}
+
+#[test]
+fn extract_false_cascades_even_when_channels_and_signals_exist_and_channel_only_ontologies_work() {
+    let disabled_with_mechanisms = json!({
+        "name": "disabled_composite",
+        "node_types": [
+            { "name": "fact", "kind": "category", "fallback": true },
+            { "name": "playbook", "role": "composite", "extract": false, "properties": [{"name": "name", "value_type": "string", "required": true}] },
+            { "name": "step", "role": "composite_item", "extract": true, "properties": [{"name": "title", "value_type": "string", "required": true}] }
+        ],
+        "edge_types": [
+            { "name": "starts_at", "role": "entry" }
+        ],
+        "channels": [
+            { "name": "playbooks", "mode": "subgraph_chain", "root_types": ["playbook"], "item_types": ["step"], "entry_edges": ["starts_at"] }
+        ],
+        "signals": [
+            { "kind": "playbook.succeeded", "target_types": ["playbook"], "ops": [{"op": "inc", "prop": "success_count"}] }
+        ]
+    });
+    assert_eq!(parse_composite_ontology(&disabled_with_mechanisms), None);
+
+    let channel_only = json!({
+        "name": "pinned_and_bag",
+        "node_types": [
+            { "name": "fact", "kind": "category", "fallback": true },
+            {
+                "name": "checklist",
+                "extract": true,
+                "extract_guidance": "Capture recurring release checklists.",
+                "upsert_by": ["workspace", "name"],
+                "properties": [
+                    { "name": "name", "value_type": "string", "required": true },
+                    { "name": "workspace", "value_type": "string", "required": false },
+                    { "name": "surface", "value_type": "string", "required": false }
+                ]
+            },
+            {
+                "name": "check_item",
+                "extract": true,
+                "properties": [
+                    { "name": "title", "value_type": "string", "required": true }
+                ]
+            }
+        ],
+        "edge_types": [
+            { "name": "includes", "domain": ["checklist"], "range": ["check_item"] }
+        ],
+        "channels": [
+            {
+                "name": "pinned_guides",
+                "mode": "pinned",
+                "root_types": ["checklist"],
+                "context_fields": ["surface"]
+            },
+            {
+                "name": "check_bags",
+                "mode": "subgraph_bag",
+                "root_types": ["checklist"],
+                "item_types": ["check_item"],
+                "entry_edges": ["includes"]
+            }
+        ],
+        "signals": [
+            {
+                "kind": "checklist.checked",
+                "target_types": ["checklist"],
+                "ops": [{ "op": "inc", "prop": "check_count" }]
+            }
+        ]
+    });
+
+    let parsed = parse_composite_ontology(&channel_only)
+        .unwrap_or_else(|| panic!("expected channel-only spec"));
+    assert!(!parsed.has_composite_role);
+    assert_eq!(parsed.channels.len(), 2);
+    assert_eq!(parsed.channels[0].mode, "pinned");
+    assert_eq!(parsed.channels[1].mode, "subgraph_bag");
+    let section = render_composite_prompt_section(&parsed);
+    assert!(section.contains("checklist"), "{section}");
+    assert!(section.contains("check_item"), "{section}");
+    assert!(section.contains("mode=pinned"), "{section}");
+    assert!(section.contains("mode=subgraph_bag"), "{section}");
+    assert!(section.contains("checklist.checked"), "{section}");
+    assert!(section.contains("emit_event"), "{section}");
+    assert!(!section.contains("playbook_report"), "{section}");
+}
+
+#[test]
+fn render_playbook_block_from_view_includes_custom_properties_and_deduped_root_guards() {
+    let view = json!({
+        "id": "rb-1",
+        "nodeType": "runbook",
+        "name": "Rotate API Keys",
+        "intent": "Rotate service credentials without downtime",
+        "workspace": "billing",
+        "lifecycle": "active",
+        "successCount": 2,
+        "customProperties": {
+            "severity": "p1",
+            "cluster": "eu-west-1",
+            "empty_ignored": "   "
+        },
+        "guards": [
+            { "id": "g-root-1", "content": "Never rotate primary and replica keys in the same window.", "closed": false },
+            { "id": "g-closed", "content": "Old closed guard", "closed": true }
+        ],
+        "steps": [
+            {
+                "id": "s-1",
+                "title": "Issue Secondary Key",
+                "action": "vault write auth/keys/secondary",
+                "verify": "vault read auth/keys/secondary",
+                "customProperties": {
+                    "timeout_sec": 30,
+                    "owner": "platform"
+                },
+                "guards": [
+                    { "id": "g-root-1", "content": "Never rotate primary and replica keys in the same window.", "closed": false },
+                    { "id": "g-step-1", "content": "Confirm propagation before revoking old key.", "closed": false }
+                ],
+                "onFailure": "Re-enable previous key immediately"
+            }
+        ]
+    });
+
+    let block =
+        render_playbook_block_from_view(&view).unwrap_or_else(|| panic!("expected rendered block"));
+    assert!(
+        block.starts_with(
+            "[RUNBOOK: Rotate API Keys | VERIFIED 2× | workspace: billing | cluster=eu-west-1 | severity=p1]"
+        ),
+        "{block}"
+    );
+    assert_eq!(
+        block
+            .matches("   guard: Never rotate primary and replica keys in the same window.")
+            .count(),
+        1,
+        "root guard must render once and not duplicate on step:\n{block}"
+    );
+    assert!(!block.contains("Old closed guard"), "{block}");
+    assert!(
+        block.contains("   owner=platform, timeout_sec=30"),
+        "{block}"
+    );
+    assert!(
+        block.contains("   guard: Confirm propagation before revoking old key."),
+        "{block}"
+    );
+    assert!(
+        block.contains("   on_failure: Re-enable previous key immediately"),
+        "{block}"
+    );
+}
+
+#[tokio::test]
+async fn hooks_preserve_post_tool_failure_errors_and_workflow_build_test_commands() {
+    assert!(is_noisy_shell_command_with_context("cargo test", false));
+    assert!(!is_noisy_shell_command_with_context("cargo test", true));
+    assert!(!is_noisy_shell_command_with_context("pnpm build", true));
+    assert!(!is_noisy_shell_command_with_context("pnpm test", true));
+    assert!(!is_noisy_shell_command_with_context("npm test", true));
+    assert!(!is_noisy_shell_command_with_context(
+        "cd /repo && cargo test",
+        true
+    ));
+    assert!(is_noisy_shell_command_with_context("ls -la", true));
+    assert!(is_noisy_shell_command_with_context("pwd", true));
+    assert!(is_noisy_shell_command_with_context("git status", true));
+    assert!(is_noisy_shell_command_with_context("cat .env", true));
+
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(|| async {
+                Json(json!({
+                    "context": "",
+                    "truncated": false,
+                    "includedMemories": [],
+                    "omitted": [],
+                    "playbookIds": ["pb-deploy-1"],
+                    "settings": {},
+                    "memories": []
+                }))
+            }),
+        )
+        .route(
+            "/v1/internal/graphs/{graph}/playbooks",
+            get(|| async {
+                Json(json!({
+                    "graph": "default",
+                    "enabled": true,
+                    "summary": { "total": 1, "active": 1, "stale": 0, "dormant": 0, "totalRuns": 1 },
+                    "playbooks": [{
+                        "id": "pb-deploy-1",
+                        "nodeType": "playbook",
+                        "name": "Deploy Billing",
+                        "intent": "Deploy billing cleanly",
+                        "workspace": "billing",
+                        "lifecycle": "active",
+                        "successCount": 1,
+                        "failureCount": 0,
+                        "agents": ["claude-code"],
+                        "guards": [],
+                        "dependencies": [],
+                        "customProperties": {},
+                        "steps": [{
+                            "id": "step-1",
+                            "nodeType": "step",
+                            "order": 1,
+                            "title": "Build Release",
+                            "action": "cargo test",
+                            "guards": [],
+                            "dependencies": [],
+                            "customProperties": {}
+                        }]
+                    }]
+                }))
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("hooks-failure-steps");
+    let worker_cfg = WorkerConfig {
+        server_url: format!("http://{eng_addr}"),
+        token: None,
+        provider: InferenceProvider::Passthrough,
+        default_graph: DEFAULT_GRAPH.to_owned(),
+        workspace_graphs: BTreeMap::new(),
+        agent_graphs: BTreeMap::new(),
+        graph_instructions: BTreeMap::new(),
+        aclp_listen_address: DEFAULT_LISTEN_ADDRESS.to_owned(),
+        aclp_port: 0,
+        aclp_token: None,
+        allow_dm_in_groups: false,
+        capture_tools: Vec::new(),
+        state_dir: dir.clone(),
+        idle_flush: Duration::from_secs(600),
+        max_concurrency: None,
+        inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
+        inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        mid_turn_injection: true,
+        session_dedup: true,
+        session_instructions: false,
+        strict_workspace: true,
+        include_playbooks: true,
+        min_relevance: None,
+        curator: CuratorConfig::default(),
+        learning: LearningConfig::default(),
+        telemetry: WorkerTelemetryConfig::default(),
+    };
+
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(
+        worker_cfg,
+        aclp_listener,
+        async {
+            let _ = stop_rx.await;
+        },
+    ));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let secret_tok = format!("{}{}", "sk-", "failuresecret1234567890xy");
+    let long_err = format!(
+        "codesign failed with SIGKILL token={secret_tok} {}",
+        "detail ".repeat(80)
+    );
+    let _ = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=PostToolUseFailure"
+        ))
+        .json(&json!({
+            "session_id": "s-fail-workflow",
+            "cwd": "/work/billing",
+            "tool_name": "Bash",
+            "tool_input": { "command": "cargo test --locked" },
+            "error": long_err
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("post failure hook: {e}"));
+
+    let _ = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=PostToolUse"
+        ))
+        .json(&json!({
+            "session_id": "s-fail-workflow",
+            "cwd": "/work/billing",
+            "tool_name": "Bash",
+            "tool_input": { "command": "pnpm build" }
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("post build hook: {e}"));
+
+    let _ = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=PostToolUse"
+        ))
+        .json(&json!({
+            "session_id": "s-fail-workflow",
+            "cwd": "/work/billing",
+            "tool_name": "Bash",
+            "tool_input": { "command": "git status" }
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("post git status hook: {e}"));
+
+    let _ = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit"
+        ))
+        .json(&json!({
+            "session_id": "s-pb-workflow",
+            "cwd": "/work/billing",
+            "prompt": "Deploy billing cleanly right now"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("pb submit hook: {e}"));
+
+    let _ = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=PostToolUse"
+        ))
+        .json(&json!({
+            "session_id": "s-pb-workflow",
+            "cwd": "/work/billing",
+            "tool_name": "Bash",
+            "tool_input": { "command": "npm test" }
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("pb npm test hook: {e}"));
+
+    let _ = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=PostToolUse"
+        ))
+        .json(&json!({
+            "session_id": "s-pb-workflow",
+            "cwd": "/work/billing",
+            "tool_name": "Bash",
+            "tool_input": { "command": "ls -la" }
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("pb ls hook: {e}"));
+
+    let spool = std::fs::read_to_string(dir.join(SPOOL)).unwrap_or_default();
+    assert!(spool.contains("command: cargo test --locked"), "{spool}");
+    assert!(spool.contains("status: failure"), "{spool}");
+    assert!(
+        spool.contains("error: codesign failed with SIGKILL"),
+        "{spool}"
+    );
+    assert!(
+        !spool.contains(&secret_tok),
+        "error secret must be scrubbed before spooling: {spool}"
+    );
+    assert!(spool.contains("command: pnpm build"), "{spool}");
+    assert!(spool.contains("command: npm test"), "{spool}");
+    assert!(!spool.contains("command: git status"), "{spool}");
+    assert!(!spool.contains("command: ls -la"), "{spool}");
+    assert!(
+        spool.contains("pb-deploy-1 (Deploy Billing | steps: 1:step-1=Build Release)"),
+        "expected delivered playbook step map in spool: {spool}"
+    );
+
+    let fail_err_line = spool
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["session"] == "s-fail-workflow")
+        .filter_map(|v| v["content"].as_str().map(str::to_owned))
+        .find_map(|c| {
+            c.lines()
+                .find_map(|l| l.strip_prefix("error: ").map(str::to_owned))
+        })
+        .unwrap_or_else(|| panic!("missing error: line in spooled failure turn:\n{spool}"));
+    assert!(
+        fail_err_line.chars().count() <= 300,
+        "error line exceeded 300 chars: {}",
+        fail_err_line.chars().count()
+    );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn document_with_passes_explicit_agent_and_session_surfaces_delivered_playbook_summaries() {
+    let mock = ExtractMock::default();
+    let router = Router::new()
+        .route(
+            "/mcp",
+            post(|Json(req): Json<Value>| async move {
+                let id = req["id"].clone();
+                if req["method"].as_str() == Some("tools/list") {
+                    let tools: Vec<Value> = TOOLS
+                        .iter()
+                        .map(|n| {
+                            json!({
+                                "name": n,
+                                "description": n,
+                                "inputSchema": {"type": "object"}
+                            })
+                        })
+                        .collect();
+                    Json(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tools}}))
+                } else {
+                    Json(json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {"content": [{"type": "text", "text": "{}"}], "isError": false}
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/v1/chat/completions",
+            post(
+                |State(m): State<ExtractMock>, Json(req): Json<Value>| async move {
+                    if let Ok(mut g) = m.chats.lock() {
+                        g.push(req);
+                    }
+                    Json(json!({"choices": [{"message": {"role": "assistant", "content": "ok"}}]}))
+                },
+            ),
+        )
+        .route(
+            "/v1/graphs/{graph}/ontology",
+            get(|| async { (StatusCode::OK, Json(default_ontology_json())) }),
+        )
+        .with_state(mock.clone());
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind: {e}"));
+    let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    let base_url = format!("http://{addr}");
+
+    let dir = tmp_dir("doc-agent-and-summary");
+    let config = WorkerConfig {
+        server_url: base_url.clone(),
+        token: None,
+        provider: InferenceProvider::OpenAi {
+            base_url: format!("{base_url}/v1"),
+            model: "test-model".to_owned(),
+            api_key: None,
+        },
+        default_graph: DEFAULT_GRAPH.to_owned(),
+        workspace_graphs: BTreeMap::new(),
+        agent_graphs: BTreeMap::new(),
+        graph_instructions: BTreeMap::new(),
+        aclp_listen_address: DEFAULT_LISTEN_ADDRESS.to_owned(),
+        aclp_port: 0,
+        aclp_token: None,
+        allow_dm_in_groups: false,
+        capture_tools: Vec::new(),
+        state_dir: dir.clone(),
+        idle_flush: Duration::from_secs(60),
+        max_concurrency: None,
+        inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
+        inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        mid_turn_injection: true,
+        session_dedup: true,
+        session_instructions: true,
+        strict_workspace: true,
+        include_playbooks: true,
+        min_relevance: None,
+        curator: CuratorConfig::default(),
+        learning: LearningConfig::default(),
+        telemetry: WorkerTelemetryConfig::default(),
+    };
+
+    let worker = Worker::new(&config).unwrap_or_else(|e| panic!("{e}"));
+    worker
+        .document_with(
+            "default",
+            "/tmp/fake-claude-runbook.md",
+            "Step 1: build. Step 2: verify.",
+            Some("doc:runbook"),
+            Some("billing"),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("document_with: {e}"));
+
+    let turns = vec![Turn {
+        id: "t-rec".to_owned(),
+        role: "user".to_owned(),
+        content: "Hit SIGKILL on step 2 then codesigned and finished cleanly.".to_owned(),
+        at: "2026-12-15T12:00:00Z".to_owned(),
+        workspace: Some("billing".to_owned()),
+        workspace_path: None,
+        agent_id: None,
+        harness: Some("claude-code".to_owned()),
+        is_group: false,
+        delivered_playbook_ids: vec!["pb-deploy-1".to_owned()],
+        delivered_playbook_summaries: vec![
+            "pb-deploy-1 (Deploy Billing | steps: 1:step-1=Build, 2:step-2=Install)".to_owned(),
+        ],
+    }];
+    worker
+        .session("default", "s-rec", &turns)
+        .await
+        .unwrap_or_else(|e| panic!("session: {e}"));
+
+    let chats = mock.chats.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(chats.len(), 2);
+
+    let doc_user = chats[0]["messages"][1]["content"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        doc_user.contains(r#"Pass session_key "doc:runbook" and agent "openai" to batch."#),
+        "{doc_user}"
+    );
+    assert!(
+        doc_user.contains(r#"Pass workspace "billing" on every write operation in batch."#),
+        "{doc_user}"
+    );
+
+    let offered_tools: Vec<&str> = chats[0]["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str))
+        .collect();
+    assert!(offered_tools.contains(&"emit_event"), "{offered_tools:?}");
+
+    let rec_user = chats[1]["messages"][1]["content"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        rec_user.contains(
+            r#"Delivered playbook summaries: ["pb-deploy-1 (Deploy Billing | steps: 1:step-1=Build, 2:step-2=Install)"]"#
+        ),
+        "{rec_user}"
+    );
+    assert!(rec_user.contains(r#"outcome "recovered""#), "{rec_user}");
+    assert!(
+        rec_user.contains(r#"kind "playbook.recovered""#),
+        "{rec_user}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn antigravity_probe_uses_stream_json_stdin_without_bare_p_flag_and_surfaces_result_errors() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let router = Router::new()
+        .route(
+            "/mcp",
+            post(|Json(req): Json<Value>| async move {
+                let id = req["id"].clone();
+                let tools: Vec<Value> = TOOLS
+                    .iter()
+                    .map(|n| {
+                        json!({
+                            "name": n,
+                            "description": n,
+                            "inputSchema": {"type": "object"}
+                        })
+                    })
+                    .collect();
+                Json(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tools}}))
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/ontology",
+            get(|| async { (StatusCode::OK, Json(default_ontology_json())) }),
+        );
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind: {e}"));
+    let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    let base_url = format!("http://{addr}");
+
+    let dir = tmp_dir("agy-probe");
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    let ok_bin = dir.join("mock-agy-ok.sh");
+    let ok_script = concat!(
+        "#!/bin/sh\n",
+        "for a in \"$@\"; do\n",
+        "  if [ \"$a\" = \"-p\" ]; then\n",
+        "    echo 'Error: -p took next flag as prompt' >&2\n",
+        "    exit 2\n",
+        "  fi\n",
+        "done\n",
+        "IFS= read -r line\n",
+        "case \"$line\" in\n",
+        "  *'\"event\":\"user\"'*'\"content\"'*) ;;\n",
+        "  *) echo \"bad stdin: $line\" >&2; exit 2 ;;\n",
+        "esac\n",
+        "printf '%s\\n' '{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"tool\",\"state\":\"DONE\",\"tool_name\":\"ontology_get\"}}'\n",
+        "printf '%s\\n' '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n"
+    );
+    std::fs::write(&ok_bin, ok_script).unwrap_or_else(|e| panic!("write script: {e}"));
+    std::fs::set_permissions(&ok_bin, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("chmod: {e}"));
+
+    let cfg_ok = WorkerConfig {
+        server_url: base_url.clone(),
+        token: None,
+        provider: InferenceProvider::Harness {
+            kind: HarnessKind::Antigravity,
+            model: None,
+            bin: Some(ok_bin.to_string_lossy().into_owned()),
+        },
+        default_graph: DEFAULT_GRAPH.to_owned(),
+        workspace_graphs: BTreeMap::new(),
+        agent_graphs: BTreeMap::new(),
+        graph_instructions: BTreeMap::new(),
+        aclp_listen_address: DEFAULT_LISTEN_ADDRESS.to_owned(),
+        aclp_port: 0,
+        aclp_token: None,
+        allow_dm_in_groups: false,
+        capture_tools: Vec::new(),
+        state_dir: dir.clone(),
+        idle_flush: Duration::from_secs(60),
+        max_concurrency: None,
+        inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
+        inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        mid_turn_injection: true,
+        session_dedup: true,
+        session_instructions: true,
+        strict_workspace: true,
+        include_playbooks: true,
+        min_relevance: None,
+        curator: CuratorConfig::default(),
+        learning: LearningConfig::default(),
+        telemetry: WorkerTelemetryConfig::default(),
+    };
+    let ok_msg = superaligned_worker::check::probe(&cfg_ok)
+        .await
+        .unwrap_or_else(|e| panic!("expected agy probe success: {e}"));
+    assert!(ok_msg.contains("ontology_get"), "{ok_msg}");
+
+    let err_bin = dir.join("mock-agy-err.sh");
+    let err_script = concat!(
+        "#!/bin/sh\n",
+        "cat >/dev/null\n",
+        "printf '%s\\n' '{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"invalid model selection\"}}'\n",
+        "exit 0\n"
+    );
+    std::fs::write(&err_bin, err_script).unwrap_or_else(|e| panic!("write err script: {e}"));
+    std::fs::set_permissions(&err_bin, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("chmod: {e}"));
+
+    let mut cfg_err = cfg_ok;
+    cfg_err.provider = InferenceProvider::Harness {
+        kind: HarnessKind::Antigravity,
+        model: None,
+        bin: Some(err_bin.to_string_lossy().into_owned()),
+    };
+    let err_msg = superaligned_worker::check::probe(&cfg_err)
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("expected agy ERROR result to fail probe"));
+    assert!(
+        err_msg.contains("invalid model selection"),
+        "expected nested agy result error message: {err_msg}"
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
 }

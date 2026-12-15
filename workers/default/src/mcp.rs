@@ -13,7 +13,7 @@ pub const REQUIRED_TOOLS: [&str; 6] = [
     "batch",
 ];
 
-pub const TOOLS: [&str; 7] = [
+pub const TOOLS: [&str; 8] = [
     "ontology_get",
     "search",
     "list",
@@ -21,6 +21,7 @@ pub const TOOLS: [&str; 7] = [
     "neighbors",
     "batch",
     "playbook_report",
+    "emit_event",
 ];
 
 #[derive(Clone, Debug)]

@@ -6,6 +6,7 @@ use serde_json::Value;
 const SESSIONS: usize = 1024;
 const MAX_INJECTED_IDS: usize = 512;
 const MAX_DELIVERED_PLAYBOOKS: usize = 64;
+const MAX_DELIVERED_SUMMARY_CHARS: usize = 240;
 const MAX_RECENT_CONTEXT: usize = 6;
 const MAX_RECENT_CONTEXT_CHARS: usize = 400;
 
@@ -495,6 +496,8 @@ struct Session {
     injected_ids: HashSet<String>,
     injected_order: VecDeque<String>,
     delivered_playbook_ids: Vec<String>,
+    delivered_playbook_summaries: Vec<String>,
+    has_tool_failure: bool,
     recent_context: VecDeque<(String, String)>,
     oriented: bool,
 }
@@ -697,6 +700,63 @@ impl Sessions {
             .unwrap_or_else(PoisonError::into_inner)
             .get(session)
             .map_or_else(Vec::new, |s| s.delivered_playbook_ids.clone())
+    }
+
+    pub(super) fn has_delivered_playbooks(&self, session: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session)
+            .is_some_and(|s| !s.delivered_playbook_ids.is_empty())
+    }
+
+    pub(super) fn mark_delivered_playbook_summaries(
+        &self,
+        session: &str,
+        summaries: impl IntoIterator<Item = String>,
+    ) {
+        self.with(session, |s| {
+            for raw in summaries {
+                let scrubbed = crate::scrub::scrub_text(&raw);
+                let trimmed = scrubbed.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let bounded = truncate_context_chars(trimmed, MAX_DELIVERED_SUMMARY_CHARS);
+                if s.delivered_playbook_summaries
+                    .iter()
+                    .any(|existing| existing == &bounded)
+                {
+                    continue;
+                }
+                if s.delivered_playbook_summaries.len() >= MAX_DELIVERED_PLAYBOOKS {
+                    s.delivered_playbook_summaries.remove(0);
+                }
+                s.delivered_playbook_summaries.push(bounded);
+            }
+        });
+    }
+
+    pub(super) fn delivered_playbook_summaries(&self, session: &str) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session)
+            .map_or_else(Vec::new, |s| s.delivered_playbook_summaries.clone())
+    }
+
+    pub(super) fn record_tool_failure(&self, session: &str) {
+        self.with(session, |s| {
+            s.has_tool_failure = true;
+        });
+    }
+
+    pub(super) fn has_recent_tool_failure(&self, session: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session)
+            .is_some_and(|s| s.has_tool_failure)
     }
 
     pub(super) fn clear_injected(&self, session: &str) {

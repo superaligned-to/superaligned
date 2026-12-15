@@ -24,7 +24,7 @@ Discard by default: routine coding, debugging steps, temporary branches or workt
 
 1. Call ontology_get first and use only the node and edge types it declares. Pick the best-fitting entity type (such as project, tool, resource, topic, person, or company) rather than defaulting everything to project. Use canonical repository or project names (for example superaligned), never ephemeral worktree paths or folder names (such as superaligned-release-3276) or ticket IDs (such as END-3844) as project entities.
 2. Read before you write: search for what the graph already holds (search, list) and inspect matches (get, neighbors). If nothing new is worth keeping, stop and write nothing.
-3. Link new knowledge to existing nodes by id. Use add_node, set_node, and close_node only for entity nodes, never for memory-category types. To update, correct, link, or close memories, use write (with supersede_by_key), update_attributes, add_links, or retract with a reason, and connect updates with declared epistemic edges (corrects, contradicts, supports, or supersedes when declared by the ontology) via add_edge instead of leaving stale duplicates.
+3. Link new knowledge to existing nodes by id. Use add_node, set_node, and close_node for entity nodes and declared structured/composite node types, never for memory-category types. To update, correct, link, or close memories, use write (with supersede_by_key), update_attributes, add_links, or retract with a reason, and connect updates with declared epistemic edges (corrects, contradicts, supports, or supersedes when declared by the ontology) via add_edge instead of leaving stale duplicates.
 4. Write with batch in as few batches as you can, passing the session_key and agent you are given. Operations look like {\"op\":\"write\",\"ref_id\":\"m1\",\"content\":\"...\",\"category\":\"fact\"}, {\"op\":\"add_node\",\"ref_id\":\"t1\",\"type\":\"tool\",\"properties\":{\"name\":\"...\"}}, {\"op\":\"add_edge\",\"type\":\"about\",\"from\":\"m1\",\"to\":\"t1\"}, {\"op\":\"add_edge\",\"type\":\"depends_on\",\"from\":\"t1\",\"to\":\"<node id>\"}, {\"op\":\"add_edge\",\"type\":\"corrects\",\"from\":\"m1\",\"to\":\"<old memory id>\"}, {\"op\":\"set_node\",\"id\":\"<entity node id>\",\"type\":\"<declared entity type>\",\"properties\":{}}, {\"op\":\"update_attributes\",\"target_id\":\"<memory id>\",\"patch\":{}}, {\"op\":\"add_links\",\"target_id\":\"<memory id>\",\"links\":[{\"targetId\":\"<memory id>\",\"kind\":\"elaborates\"}]}, {\"op\":\"retract\",\"target_id\":\"<memory id>\",\"reason\":\"...\"}. When recording person-to-company or person-to-person roles, attach typed relations on the write op (with entity_ref set to the person and \"relations\":[{\"label\": \"...\", \"target\" : \"<entity_ref>\"}]) using canonical snake_case labels (cofounder_of, founder_of, ceo_of, cto_of, works_at, manages, reports_to, advises, invested_in, member_of, owns) rather than leaving roles only in prose. Use declared edge types such as about, depends_on, corrects, contradicts, and supports. A ref_id names a node created in the same batch.
 5. If a tool returns an error, fix the call and retry. If nothing is worth keeping, write nothing.
 
@@ -71,7 +71,7 @@ pub fn prompt_for_learning(cfg: &LearningConfig) -> String {
     if cfg.correction_detection {
         out.push_str("\n\nExplicit corrections and constraints (1-shot learning):\n\
 - Treat direct user pushback, prohibitions, standing imperatives (\"never ...\", \"always ...\", \"stop ...\"), and state reversals (\"we switched to ...\", \"X was offboarded\") as highest-priority learning events.\n\
-- Record them immediately on the first occurrence with origin=\"explicit\", status=\"active\", category=\"correction\" (or \"principle\" / \"preference\"), scope=\"user\"|\"workspace\"|\"org\", and sources citing the triggering turn.\n\
+- Record them immediately on the first occurrence with origin=\"explicit\", status=\"active\", category=\"correction\" (or \"principle\" / \"preference\"), scope=\"user\"|\"workspace\"|\"org\", sources=[{\"kind\":\"turn\",\"id\":\"<turn_id>\"}] citing the triggering turn, and (when provided) subject=\"user\"|\"agent\"|\"world\".\n\
 - Search existing memories first. When a correction updates or reverses prior state, set supersedes=[\"<old_id>\"], supersession_cause=\"correction\" on the write op and emit {\"op\":\"add_edge\",\"type\":\"corrects\",\"from\":\"<ref_id>\",\"to\":\"<old_id>\"}.\n\
 - When two claims on the same entity or topic conflict without a clear resolution, link them via {\"op\":\"add_links\",\"target_id\":\"<id>\",\"links\":[{\"targetId\":\"<other_id>\",\"kind\":\"contradicts\"}]} instead of silently duplicating.");
     }
@@ -570,7 +570,8 @@ pub fn command(
             let p = dir.join(".agents").join("mcp_config.json");
             write_private_file(&p, &json!({"mcpServers": {SERVER: server}}).to_string())?;
             cmd.args([
-                "-p",
+                "--input-format",
+                "stream-json",
                 "--output-format",
                 "stream-json",
                 "--disable-slash-commands",
@@ -1302,6 +1303,7 @@ fn classify_stream_event(map: &serde_json::Map<String, Value>) -> StreamEventKin
     let event_type = map
         .get("type")
         .or_else(|| map.get("kind"))
+        .or_else(|| map.get("event"))
         .and_then(Value::as_str)
         .map(str::trim);
 
@@ -1322,7 +1324,17 @@ fn classify_stream_event(map: &serde_json::Map<String, Value>) -> StreamEventKin
 
         match ty.to_ascii_lowercase().as_str() {
             "result" => {
-                let is_err = has_error_flag(map)
+                let nested_result = map.get("result").and_then(Value::as_object);
+                let nested_err = nested_result.is_some_and(|res| {
+                    has_error_flag(res)
+                        || res.get("success").and_then(Value::as_bool) == Some(false)
+                        || res.get("status").and_then(Value::as_str).is_some_and(|s| {
+                            s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed")
+                        })
+                        || has_truthy_error_field(res)
+                });
+                let is_err = nested_err
+                    || has_error_flag(map)
                     || map.get("success").and_then(Value::as_bool) == Some(false)
                     || map.get("status").and_then(Value::as_str).is_some_and(|s| {
                         s.eq_ignore_ascii_case("error") || s.eq_ignore_ascii_case("failed")
@@ -1342,10 +1354,10 @@ fn classify_stream_event(map: &serde_json::Map<String, Value>) -> StreamEventKin
                         .get("subtype")
                         .and_then(non_empty_str)
                         .unwrap_or_else(|| "result error".to_owned());
-                    return StreamEventKind::Error {
-                        detail: extract_object_error_detail(map),
-                        fallback,
-                    };
+                    let detail = nested_result
+                        .and_then(extract_object_error_detail)
+                        .or_else(|| extract_object_error_detail(map));
+                    return StreamEventKind::Error { detail, fallback };
                 }
                 return StreamEventKind::Success;
             }
@@ -1543,6 +1555,16 @@ fn evaluate_harness_output(
     Ok(stdout)
 }
 
+fn antigravity_stdin_payload(prompt: &str) -> String {
+    let mut line = json!({
+        "event": "user",
+        "message": { "content": prompt },
+    })
+    .to_string();
+    line.push('\n');
+    line
+}
+
 async fn spawn(
     kind: HarnessKind,
     bin: Option<&str>,
@@ -1560,8 +1582,15 @@ async fn spawn(
     }
     let mut child = cmd.spawn().map_err(|e| format!("spawn {name}: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
-        if kind != HarnessKind::Copilot {
-            let _ = stdin.write_all(prompt.as_bytes()).await;
+        match kind {
+            HarnessKind::Copilot => {}
+            HarnessKind::Antigravity => {
+                let payload = antigravity_stdin_payload(prompt);
+                let _ = stdin.write_all(payload.as_bytes()).await;
+            }
+            _ => {
+                let _ = stdin.write_all(prompt.as_bytes()).await;
+            }
         }
         let _ = stdin.shutdown().await;
     }
@@ -2335,6 +2364,7 @@ mod tests {
             harness: None,
             is_group: false,
             delivered_playbook_ids: Vec::new(),
+            delivered_playbook_summaries: Vec::new(),
         };
         let turns = [
             t("a", "x".repeat(60)),
@@ -2354,10 +2384,30 @@ mod tests {
     #[test]
     fn extended_harnesses_isolate_mcp_configs_and_strip_worker_secrets() {
         let (args, envs, dir) = built(HarnessKind::Antigravity, Some("tok"));
-        assert_eq!(args[0], "agy");
-        assert!(args.contains(&"--sandbox".to_owned()));
-        assert_eq!(after(&args, "--output-format"), "stream-json");
-        assert_eq!(after(&args, "--model"), "m1");
+        assert_eq!(
+            args,
+            vec![
+                "agy",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--disable-slash-commands",
+                "--dangerously-skip-permissions",
+                "--sandbox",
+                "--model",
+                "m1",
+            ]
+        );
+        assert!(!args.contains(&"-p".to_owned()));
+        let agy_stdin = antigravity_stdin_payload("Call ontology_get");
+        assert!(agy_stdin.ends_with('\n'));
+        let parsed_stdin: Value =
+            serde_json::from_str(agy_stdin.trim()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            parsed_stdin,
+            json!({"event": "user", "message": {"content": "Call ontology_get"}})
+        );
         let agy_cfg: Value = serde_json::from_str(
             &std::fs::read_to_string(dir.join(".agents/mcp_config.json")).unwrap_or_default(),
         )
@@ -2681,6 +2731,7 @@ mod tests {
                 harness: None,
                 is_group: false,
                 delivered_playbook_ids: Vec::new(),
+                delivered_playbook_summaries: Vec::new(),
             },
             Turn {
                 id: "t2".to_owned(),
@@ -2693,6 +2744,7 @@ mod tests {
                 harness: None,
                 is_group: false,
                 delivered_playbook_ids: Vec::new(),
+                delivered_playbook_summaries: Vec::new(),
             },
         ];
         let parts = transcript(&turns, MAX_CHARS);
