@@ -123,7 +123,8 @@ mod tests {
 
     #[test]
     fn structured_schemas_cover_batch_ops_ontology_import_and_list_where() {
-        assert_eq!(tools().len(), 23);
+        assert_eq!(tools().len(), 24);
+        assert!(find_tool("playbook_report").is_some());
         let batch = find_tool("batch").unwrap_or_else(|| panic!("batch missing"));
         let variants = batch["inputSchema"]["properties"]["operations"]["items"]["oneOf"]
             .as_array()

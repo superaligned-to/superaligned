@@ -325,6 +325,46 @@ impl PostgresStorage {
         rows.iter().map(edge_of).collect()
     }
 
+    pub async fn edges_from_types(
+        &self,
+        srcs: &[String],
+        kinds: &[String],
+    ) -> Result<Vec<Edge>, StoreError> {
+        if srcs.is_empty() || kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "select {EDGE_COLUMNS} from edges where src = any($1) and type = any($2) and revision_to is null order by id collate \"C\""
+        );
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(&sql, &[&srcs, &kinds])
+            .await
+            .map_err(store_error)?;
+        rows.iter().map(edge_of).collect()
+    }
+
+    pub async fn edges_to_types(
+        &self,
+        dsts: &[String],
+        kinds: &[String],
+    ) -> Result<Vec<Edge>, StoreError> {
+        if dsts.is_empty() || kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "select {EDGE_COLUMNS} from edges where dst = any($1) and type = any($2) and revision_to is null order by id collate \"C\""
+        );
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(&sql, &[&dsts, &kinds])
+            .await
+            .map_err(store_error)?;
+        rows.iter().map(edge_of).collect()
+    }
+
     pub async fn add_edge(&self, mut edge: Edge) -> Result<Edge, StoreError> {
         edge.id = uuid::Uuid::new_v4().to_string();
         let backend = &self.backend;

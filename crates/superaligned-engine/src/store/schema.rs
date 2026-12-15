@@ -9,7 +9,7 @@ pub const DEFAULT_SCHEMA: &str = "memory";
 
 const LEGACY_SCHEMA: &str = "bfm";
 
-pub const CURRENT_VERSION: i32 = 14;
+pub const CURRENT_VERSION: i32 = 15;
 
 pub const DEFAULT_GRAPH: &str = "default";
 
@@ -68,7 +68,7 @@ pub const CREATE_SCHEMA_VERSION_TABLE: &str = "create table if not exists schema
 pub const SELECT_SCHEMA_VERSION: &str = "select version, identity::text from schema_version";
 
 pub const INSERT_SCHEMA_VERSION: &str =
-    "insert into schema_version(singleton, version, identity) values (true, 14, $1::text::uuid)";
+    "insert into schema_version(singleton, version, identity) values (true, 15, $1::text::uuid)";
 
 pub const CATALOG_STATEMENTS: [&str; 5] = [
     "create table if not exists graphs (name text primary key, ontology_graph text, ontology_revision bigint, schemaless boolean not null default false)",
@@ -85,7 +85,12 @@ pub const MEMORY_EMBEDDINGS_STATEMENTS: [&str; 2] = [
     "create index if not exists memory_embeddings_model on memory_embeddings(model_id)",
 ];
 
-pub const BASELINE_STATEMENTS: [&str; 27] = [
+pub const RECALL_EVENTS_STATEMENTS: [&str; 2] = [
+    "create table if not exists recall_events (id bigserial primary key, at timestamptz not null default now(), actor text not null, agent text, session_key text, workspace text, memory_ids text[] not null, playbook_ids text[] not null default '{}')",
+    "create index if not exists recall_events_at_idx on recall_events(at desc)",
+];
+
+pub const BASELINE_STATEMENTS: [&str; 29] = [
     IDEMPOTENCY,
     "create table node_ids (id text primary key)",
     "create table node_tombstones (id text primary key, erased_at_revision bigint not null)",
@@ -113,6 +118,8 @@ pub const BASELINE_STATEMENTS: [&str; 27] = [
     "create index entity_relations_target on entity_relations(target)",
     MEMORY_EMBEDDINGS_STATEMENTS[0],
     MEMORY_EMBEDDINGS_STATEMENTS[1],
+    RECALL_EVENTS_STATEMENTS[0],
+    RECALL_EVENTS_STATEMENTS[1],
 ];
 
 const IDEMPOTENCY: &str = "create table idempotency (key text primary key, body text not null, created_at timestamptz not null default now())";
@@ -138,11 +145,24 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, Store
         .await
         .map_err(store_error)?;
     if let Some(row) = rows.first() {
-        let version: i32 = row.get(0);
+        let original: i32 = row.get(0);
+        let mut version = original;
         if version == 13 {
             for statement in MEMORY_EMBEDDINGS_STATEMENTS {
                 run(client, statement).await?;
             }
+            version = 14;
+        }
+        if version == 14 {
+            for statement in RECALL_EVENTS_STATEMENTS {
+                run(client, statement).await?;
+            }
+            version = 15;
+        }
+        if version != CURRENT_VERSION {
+            return Err(StoreError::message(unsupported_version_message(version)));
+        }
+        if original != CURRENT_VERSION {
             client
                 .execute(
                     "update schema_version set version = $1 where singleton",
@@ -150,10 +170,6 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, Store
                 )
                 .await
                 .map_err(store_error)?;
-            return Ok(row.get(1));
-        }
-        if version != CURRENT_VERSION {
-            return Err(StoreError::message(unsupported_version_message(version)));
         }
         return Ok(row.get(1));
     }

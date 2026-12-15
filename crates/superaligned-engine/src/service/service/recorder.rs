@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::store::port::StorageLike;
+use crate::store::port::{RecallEventRecord, StorageLike};
 use tokio::sync::{mpsc, oneshot};
 
 const QUEUE: usize = 1024;
@@ -11,10 +11,11 @@ const QUEUE: usize = 1024;
 pub(crate) struct Served {
     pub ids: Vec<String>,
     pub at: String,
+    pub event: Option<RecallEventRecord>,
 }
 
 enum Job {
-    Served(Served),
+    Served(Box<Served>),
     Flush(oneshot::Sender<()>),
 }
 
@@ -29,10 +30,21 @@ impl Recorder {
             while let Some(job) = rx.recv().await {
                 match job {
                     Job::Served(s) => {
-                        if let Err(err) = storage.record_access_many(&s.ids, &s.at).await {
+                        if !s.ids.is_empty()
+                            && let Err(err) = storage.record_access_many(&s.ids, &s.at).await
+                        {
                             log::warn(
                                 "service",
                                 "could not record recall access",
+                                &[("error", Value::String(err.to_string()))],
+                            );
+                        }
+                        if let Some(event) = s.event
+                            && let Err(err) = storage.record_recall_event(&event).await
+                        {
+                            log::warn(
+                                "service",
+                                "could not record recall event",
                                 &[("error", Value::String(err.to_string()))],
                             );
                         }
@@ -47,7 +59,7 @@ impl Recorder {
     }
 
     pub(crate) fn record(&self, served: Served) {
-        let _ = self.tx.try_send(Job::Served(served));
+        let _ = self.tx.try_send(Job::Served(Box::new(served)));
     }
 
     pub(crate) async fn drain(&self, deadline: Duration) -> bool {
@@ -91,6 +103,7 @@ mod tests {
             rec.record(Served {
                 ids: vec!["mem-0000000a".to_owned(), "mem-0000000b".to_owned()],
                 at: AT.to_owned(),
+                event: None,
             });
         }
         assert!(rec.drain(Duration::from_secs(10)).await);

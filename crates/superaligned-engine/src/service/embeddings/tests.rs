@@ -455,6 +455,7 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -485,6 +486,7 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -510,6 +512,7 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -538,6 +541,7 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -633,6 +637,7 @@ async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_ve
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -661,6 +666,7 @@ async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_ve
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -736,6 +742,7 @@ async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_ve
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -1011,6 +1018,7 @@ async fn qwen3_zero_word_overlap_and_cross_lingual_recall_with_default_threshold
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -1037,6 +1045,7 @@ async fn qwen3_zero_word_overlap_and_cross_lingual_recall_with_default_threshold
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -1071,6 +1080,7 @@ async fn qwen3_zero_word_overlap_and_cross_lingual_recall_with_default_threshold
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -1100,6 +1110,7 @@ async fn qwen3_zero_word_overlap_and_cross_lingual_recall_with_default_threshold
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -1186,6 +1197,7 @@ async fn query_embeddings_retry_transient_errors_and_fail_fast_on_client_error()
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -1216,6 +1228,7 @@ async fn query_embeddings_retry_transient_errors_and_fail_fast_on_client_error()
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await

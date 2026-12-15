@@ -11,6 +11,7 @@ pub mod graph_ops;
 mod graphs;
 mod ids;
 mod ops;
+pub(crate) mod playbooks;
 pub mod projection;
 mod rank;
 mod read;
@@ -37,6 +38,12 @@ pub use deps::{MemoryService, ServiceDeps};
 pub use graph_ops::{GraphTraverseOutcome, GraphTraverseRequest};
 pub use graphs::{GraphServices, OntologyImportOutcome};
 pub use ids::{memory_id_shape, require_text};
+pub use playbooks::{
+    AgentReuseView, CrossHarnessFlowView, DailyReuseView, PlaybookDependencyView,
+    PlaybookGuardInput, PlaybookGuardView, PlaybookListQuery, PlaybookReportRequest,
+    PlaybookSchemaView, PlaybookStepView, PlaybookView, PlaybooksResponse, PlaybooksSummary,
+    RecentTransferView, ReuseQuery, ReuseResponse, ReuseTotalsView,
+};
 pub use rank::{RankIn, RankOut, Stages};
 pub use read::{NodeQuery, NodeView};
 pub use search::{ArmedSearch, Ranked, Ranking, snapshot};

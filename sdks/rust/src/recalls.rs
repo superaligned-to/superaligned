@@ -40,6 +40,8 @@ pub struct Recall {
     #[serde(skip_serializing_if = "Option::is_none")]
     include_context: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    include_playbooks: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     with_memories: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     workspace: Option<String>,
@@ -47,6 +49,8 @@ pub struct Recall {
     strict_workspace: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     principal: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<String>,
 }
 
 impl Recall {
@@ -70,10 +74,12 @@ impl Recall {
             include_candidates: None,
             include_source: None,
             include_context: None,
+            include_playbooks: None,
             with_memories: None,
             workspace: None,
             strict_workspace: None,
             principal: None,
+            agent: None,
         }
     }
 
@@ -180,6 +186,12 @@ impl Recall {
     }
 
     #[must_use]
+    pub fn include_playbooks(mut self, on: bool) -> Self {
+        self.include_playbooks = Some(on);
+        self
+    }
+
+    #[must_use]
     pub fn with_memories(mut self, on: bool) -> Self {
         self.with_memories = Some(on);
         self
@@ -200,6 +212,12 @@ impl Recall {
     #[must_use]
     pub fn principal(mut self, principal: impl Into<String>) -> Self {
         self.principal = Some(principal.into());
+        self
+    }
+
+    #[must_use]
+    pub fn agent(mut self, agent: impl Into<String>) -> Self {
+        self.agent = Some(agent.into());
         self
     }
 }
@@ -252,6 +270,8 @@ pub struct RecallResult {
     pub truncated: bool,
     pub included_memories: Vec<IncludedMemory>,
     pub omitted: Vec<Value>,
+    #[serde(default)]
+    pub playbook_ids: Vec<String>,
     #[serde(default)]
     pub seed_count: Option<u32>,
     #[serde(default)]

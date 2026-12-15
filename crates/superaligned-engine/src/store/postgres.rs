@@ -1212,6 +1212,69 @@ impl StorageLike for PostgresStorage {
         self.edges_touching(ids).await
     }
 
+    async fn nodes_by_types(
+        &self,
+        kinds: &[String],
+    ) -> Result<Vec<crate::core::graph::types::Node>, StoreError> {
+        self.nodes_by_types(kinds).await
+    }
+
+    async fn nodes_by_ids(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<crate::core::graph::types::Node>, StoreError> {
+        self.nodes_by_ids(ids).await
+    }
+
+    async fn latest_nodes_by_ids(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<(crate::core::graph::types::Node, bool)>, StoreError> {
+        self.latest_nodes_by_ids(ids).await
+    }
+
+    async fn edges_from_types(
+        &self,
+        srcs: &[String],
+        kinds: &[String],
+    ) -> Result<Vec<crate::core::graph::types::Edge>, StoreError> {
+        self.edges_from_types(srcs, kinds).await
+    }
+
+    async fn edges_to_types(
+        &self,
+        dsts: &[String],
+        kinds: &[String],
+    ) -> Result<Vec<crate::core::graph::types::Edge>, StoreError> {
+        self.edges_to_types(dsts, kinds).await
+    }
+
+    async fn record_recall_event(
+        &self,
+        event: &crate::store::port::RecallEventRecord,
+    ) -> Result<(), StoreError> {
+        self.backend.record_recall_event(event).await
+    }
+
+    async fn prune_recall_events(&self, older_than_iso: &str) -> Result<u64, StoreError> {
+        self.backend.prune_recall_events(older_than_iso).await
+    }
+
+    async fn playbook_recall_agents(
+        &self,
+        playbook_ids: &[String],
+    ) -> Result<std::collections::BTreeMap<String, Vec<String>>, StoreError> {
+        self.backend.playbook_recall_agents(playbook_ids).await
+    }
+
+    async fn recall_events_since(
+        &self,
+        since_iso: &str,
+        workspace: Option<&str>,
+    ) -> Result<Vec<crate::store::port::StoredRecallEvent>, StoreError> {
+        self.backend.recall_events_since(since_iso, workspace).await
+    }
+
     async fn source_nodes(
         &self,
         ids: &[String],

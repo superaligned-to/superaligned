@@ -9,7 +9,7 @@ use crate::core::entity_alias::normalize_entity;
 use crate::core::entity_type::classify_entity_subtype_in;
 use crate::core::search::bm25::words;
 use crate::core::search::vector::Vectors;
-use crate::core::temporal::{is_valid_as_of, parse_instant};
+use crate::core::temporal::{is_valid_as_of, iso_instant, parse_instant};
 use crate::core::types::{MemoryFile, MemoryOrigin, MemoryStatus, SupersessionCause};
 use crate::core::vocab::{Vocabulary, default_dormancy_days};
 use crate::service::fault::Fault;
@@ -17,7 +17,12 @@ use crate::store::port::StorageLike;
 
 use super::MemoryService;
 use super::batch::{
-    ApplyRequest, BatchAddLinksOp, BatchOp, BatchUpdateLifecycleOp, BatchWriteOp, WriteCondition,
+    ApplyRequest, BatchAddLinksOp, BatchOp, BatchSetNodeOp, BatchUpdateLifecycleOp, BatchWriteOp,
+    WriteCondition,
+};
+use super::playbooks::{
+    PLAYBOOK_DORMANCY_DAYS, RECALL_EVENTS_RETENTION_DAYS, playbook_dormancy_ref_ms,
+    playbook_lifecycle, prop_i64,
 };
 use super::projection::Projection;
 
@@ -710,9 +715,46 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             graph: namespace,
             dry_run: opts.dry_run,
         };
-        let (mut report, ops) = tokio::task::spawn_blocking(move || plan_consolidation(plan_input))
-            .await
-            .map_err(|e| Fault::internal(format!("consolidation task failed: {e}")))?;
+        let (mut report, mut ops) =
+            tokio::task::spawn_blocking(move || plan_consolidation(plan_input))
+                .await
+                .map_err(|e| Fault::internal(format!("consolidation task failed: {e}")))?;
+
+        if let Some(spec) = self.ontology.schema.composite_spec()
+            && ops.len() < budget
+        {
+            let roots = self.storage.nodes_by_types(&spec.root_types).await?;
+            let now_iso = self.now();
+            for root in roots {
+                if ops.len() >= budget {
+                    break;
+                }
+                if playbook_lifecycle(&root) != "active" {
+                    continue;
+                }
+                if prop_i64(&root.properties, "success_count") > 1 {
+                    continue;
+                }
+                let expired = playbook_dormancy_ref_ms(&root)
+                    .is_some_and(|ms| ((now_ms - ms) / MS_PER_DAY) > PLAYBOOK_DORMANCY_DAYS);
+                if !expired {
+                    continue;
+                }
+                let mut properties = root.properties.clone();
+                properties.insert("lifecycle".to_owned(), Value::String("dormant".to_owned()));
+                let mut provenance = root.provenance.clone();
+                provenance.insert("updated_at".to_owned(), Value::String(now_iso.clone()));
+                ops.push(BatchOp::SetNode(BatchSetNodeOp {
+                    id: root.id,
+                    kind: root.kind,
+                    properties,
+                    valid_at: root.valid_at,
+                    invalid_at: root.invalid_at,
+                    provenance,
+                }));
+                report.dormant_marked += 1;
+            }
+        }
 
         if !opts.dry_run && !ops.is_empty() {
             let applied = ops.len();
@@ -728,6 +770,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             )
             .await?;
             report.ops_applied = applied;
+        }
+
+        if !opts.dry_run {
+            let cutoff_ms = now_ms - RECALL_EVENTS_RETENTION_DAYS * MS_PER_DAY;
+            if let Some(cutoff_iso) = iso_instant(cutoff_ms) {
+                let _ = self.storage.prune_recall_events(&cutoff_iso).await?;
+            }
         }
 
         Ok(report)

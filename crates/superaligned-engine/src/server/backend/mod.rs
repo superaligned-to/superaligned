@@ -4,6 +4,7 @@ mod graph_algo;
 mod graphs;
 mod graphs_search;
 mod mcp;
+mod playbooks;
 
 use std::sync::Arc;
 
@@ -124,6 +125,9 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceB
                 return r;
             }
             if let Some(r) = graph_algo::handle(self, call).await {
+                return r;
+            }
+            if let Some(r) = playbooks::handle(self, call).await {
                 return r;
             }
             if let Some(r) = agent::handle(self, call).await {

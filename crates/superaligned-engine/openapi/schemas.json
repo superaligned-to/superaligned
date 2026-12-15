@@ -132,6 +132,10 @@
         "type": "boolean",
         "description": "Assemble the Markdown context string (defaults to true). Set false with withMemories to skip context packing and return structured memories only."
       },
+      "includePlaybooks": {
+        "type": "boolean",
+        "description": "Include matched structured playbooks in recall context (defaults to true when defined by the graph ontology)."
+      },
       "withMemories": {
         "type": "boolean",
         "description": "Also return each packed memory's id and content, in packed order."
@@ -147,6 +151,10 @@
       "principal": {
         "type": "string",
         "description": "Entity ID or name of the caller/user (for example entity:person:alice or alice). Anchors first-person references (I, me, my, we, our) to this node and traverses typed role relations; falls back to an entity node with properties.principal = true."
+      },
+      "agent": {
+        "type": "string",
+        "description": "Optional calling harness or agent identifier recorded in durable recall reuse metrics."
       }
     }
   },
@@ -255,6 +263,13 @@
       "omitted": {
         "type": "array",
         "items": {}
+      },
+      "playbookIds": {
+        "type": "array",
+        "description": "Present when one or more structured playbooks were matched and attached to the recall.",
+        "items": {
+          "type": "string"
+        }
       },
       "seedCount": {
         "type": "integer"

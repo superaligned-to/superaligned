@@ -128,12 +128,16 @@ pub const ROUTES: [Route; 21] = [
     read("POST /v1/graphs/{graph}/recalls"),
 ];
 
-pub const INTERNAL_ROUTES: [Route; 5] = [
+pub const INTERNAL_ROUTES: [Route; 9] = [
     admin("GET /v1/metrics"),
     read("GET /v1/internal/embeddings/status"),
     write("POST /v1/internal/embeddings/backfill"),
     erase("POST /v1/internal/embeddings/clear"),
     write("POST /v1/internal/graphs/{graph}/consolidate"),
+    read("GET /v1/internal/graphs/{graph}/playbooks"),
+    write("POST /v1/internal/graphs/{graph}/playbooks/{id}/report"),
+    write("DELETE /v1/internal/graphs/{graph}/playbooks/{id}"),
+    read("GET /v1/internal/graphs/{graph}/reuse"),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

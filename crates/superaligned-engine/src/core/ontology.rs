@@ -163,6 +163,64 @@ pub struct PropertyDef {
     pub description: Option<String>,
 }
 
+pub const NODE_ROLE_COMPOSITE: &str = "composite";
+pub const NODE_ROLE_COMPOSITE_ITEM: &str = "composite_item";
+pub const EDGE_ROLE_ENTRY: &str = "entry";
+pub const EDGE_ROLE_SEQUENCE: &str = "sequence";
+pub const EDGE_ROLE_GUARD: &str = "guard";
+pub const EDGE_ROLE_DEPENDENCY: &str = "dependency";
+pub const EDGE_ROLE_RECOVERY: &str = "recovery";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompositeSchema {
+    pub root_types: Vec<String>,
+    pub item_types: Vec<String>,
+    pub entry_edges: Vec<String>,
+    pub sequence_edges: Vec<String>,
+    pub guard_edges: Vec<String>,
+    pub dependency_edges: Vec<String>,
+    pub recovery_edges: Vec<String>,
+    pub extractable_root_types: Vec<String>,
+}
+
+impl CompositeSchema {
+    #[must_use]
+    pub fn is_root_type(&self, kind: &str) -> bool {
+        self.root_types.iter().any(|k| k == kind)
+    }
+
+    #[must_use]
+    pub fn is_item_type(&self, kind: &str) -> bool {
+        self.item_types.iter().any(|k| k == kind)
+    }
+
+    #[must_use]
+    pub fn is_entry_edge(&self, kind: &str) -> bool {
+        self.entry_edges.iter().any(|k| k == kind)
+    }
+
+    #[must_use]
+    pub fn is_sequence_edge(&self, kind: &str) -> bool {
+        self.sequence_edges.iter().any(|k| k == kind)
+    }
+
+    #[must_use]
+    pub fn is_guard_edge(&self, kind: &str) -> bool {
+        self.guard_edges.iter().any(|k| k == kind)
+    }
+
+    #[must_use]
+    pub fn is_dependency_edge(&self, kind: &str) -> bool {
+        self.dependency_edges.iter().any(|k| k == kind)
+    }
+
+    #[must_use]
+    pub fn is_recovery_edge(&self, kind: &str) -> bool {
+        self.recovery_edges.iter().any(|k| k == kind)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodeTypeDef {
     pub name: String,
@@ -174,6 +232,8 @@ pub struct NodeTypeDef {
     pub properties: BTreeMap<String, PropertyDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_importance: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -254,6 +314,7 @@ impl OntologySchema {
                     prop("name", PropertyType::String, true),
                     prop("description", PropertyType::String, false),
                     prop("kind", PropertyType::String, false),
+                    prop("role", PropertyType::String, false),
                     prop("base_importance", PropertyType::Number, false),
                     prop("actor", PropertyType::Boolean, false),
                     prop("dashed", PropertyType::Boolean, false),
@@ -261,6 +322,7 @@ impl OntologySchema {
                     prop("fallback", PropertyType::Boolean, false),
                 ]),
                 kind: None,
+                role: None,
                 base_importance: None,
                 actor: None,
                 dashed: None,
@@ -282,6 +344,7 @@ impl OntologySchema {
                     prop("role", PropertyType::String, false),
                 ]),
                 kind: None,
+                role: None,
                 base_importance: None,
                 actor: None,
                 dashed: None,
@@ -302,6 +365,7 @@ impl OntologySchema {
                     prop("description", PropertyType::String, false),
                 ]),
                 kind: None,
+                role: None,
                 base_importance: None,
                 actor: None,
                 dashed: None,
@@ -428,6 +492,58 @@ impl OntologySchema {
     }
 
     #[must_use]
+    pub fn composite_spec(&self) -> Option<CompositeSchema> {
+        if self.schemaless || self.metamodel {
+            return None;
+        }
+        let mut root_types = Vec::new();
+        let mut extractable_root_types = Vec::new();
+        let mut item_types = Vec::new();
+        for nt in self.node_types.values() {
+            match nt.role.as_deref() {
+                Some(NODE_ROLE_COMPOSITE) => {
+                    root_types.push(nt.name.clone());
+                    if nt.extract != Some(false) {
+                        extractable_root_types.push(nt.name.clone());
+                    }
+                }
+                Some(NODE_ROLE_COMPOSITE_ITEM) => {
+                    item_types.push(nt.name.clone());
+                }
+                _ => {}
+            }
+        }
+        if root_types.is_empty() {
+            return None;
+        }
+        let mut entry_edges = Vec::new();
+        let mut sequence_edges = Vec::new();
+        let mut guard_edges = Vec::new();
+        let mut dependency_edges = Vec::new();
+        let mut recovery_edges = Vec::new();
+        for et in self.edge_types.values() {
+            match et.role.as_deref() {
+                Some(EDGE_ROLE_ENTRY) => entry_edges.push(et.name.clone()),
+                Some(EDGE_ROLE_SEQUENCE) => sequence_edges.push(et.name.clone()),
+                Some(EDGE_ROLE_GUARD) => guard_edges.push(et.name.clone()),
+                Some(EDGE_ROLE_DEPENDENCY) => dependency_edges.push(et.name.clone()),
+                Some(EDGE_ROLE_RECOVERY) => recovery_edges.push(et.name.clone()),
+                _ => {}
+            }
+        }
+        Some(CompositeSchema {
+            root_types,
+            item_types,
+            entry_edges,
+            sequence_edges,
+            guard_edges,
+            dependency_edges,
+            recovery_edges,
+            extractable_root_types,
+        })
+    }
+
+    #[must_use]
     pub fn is_node_subtype(&self, sub: &str, sup: &str) -> bool {
         sub == sup
             || self
@@ -545,9 +661,15 @@ fn validate_metamodel_node(kind: &str, properties: &Map<String, Value>) -> Resul
             return Err(format!("unknown property value_type {vt:?}"));
         }
     }
+    if kind == META_NODE_TYPE
+        && let Some(role) = properties.get("role").and_then(Value::as_str)
+        && !is_valid_node_role(role)
+    {
+        return Err(format!("unknown node role {role:?}"));
+    }
     if kind == META_EDGE_TYPE
         && let Some(role) = properties.get("role").and_then(Value::as_str)
-        && parse_edge_role(role).is_none()
+        && !is_valid_edge_role(role)
     {
         return Err(format!("unknown edge role {role:?}"));
     }
@@ -629,6 +751,8 @@ pub struct NodeTypeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_importance: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<bool>,
@@ -681,6 +805,7 @@ impl OntologyDocument {
                 extends: nt.extends.clone(),
                 properties: nt.properties.values().cloned().collect(),
                 kind: nt.kind.clone(),
+                role: nt.role.clone(),
                 base_importance: nt.base_importance,
                 actor: nt.actor,
                 dashed: nt.dashed,
@@ -761,6 +886,7 @@ pub fn compile_ontology_with_limits(
                     extends: Vec::new(),
                     properties: BTreeMap::new(),
                     kind: prop_str(&node.properties, "kind"),
+                    role: prop_str(&node.properties, "role"),
                     base_importance: prop_f64(&node.properties, "base_importance"),
                     actor: prop_bool(&node.properties, "actor"),
                     dashed: prop_bool(&node.properties, "dashed"),
@@ -1264,6 +1390,24 @@ fn build_vocabulary(
         vocab = vocab.with_fallback_entity(fe)?;
     }
     Ok(vocab)
+}
+
+#[must_use]
+pub fn is_valid_node_role(raw: &str) -> bool {
+    matches!(raw, NODE_ROLE_COMPOSITE | NODE_ROLE_COMPOSITE_ITEM)
+}
+
+#[must_use]
+pub fn is_valid_edge_role(raw: &str) -> bool {
+    parse_edge_role(raw).is_some()
+        || matches!(
+            raw,
+            EDGE_ROLE_ENTRY
+                | EDGE_ROLE_SEQUENCE
+                | EDGE_ROLE_GUARD
+                | EDGE_ROLE_DEPENDENCY
+                | EDGE_ROLE_RECOVERY
+        )
 }
 
 #[must_use]

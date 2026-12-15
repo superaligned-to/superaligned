@@ -308,6 +308,59 @@ impl PostgresStorage {
         Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
     }
 
+    pub async fn nodes_by_types(&self, kinds: &[String]) -> Result<Vec<Node>, StoreError> {
+        if kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "select {NODE_COLUMNS} from nodes where revision_to is null and content is null and type = any($1) order by id collate \"C\""
+        );
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(&sql, &[&kinds])
+            .await
+            .map_err(store_error)?;
+        rows.iter().map(node_of).collect()
+    }
+
+    pub async fn nodes_by_ids(&self, ids: &[String]) -> Result<Vec<Node>, StoreError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "select {NODE_COLUMNS} from nodes where id = any($1) and revision_to is null order by id collate \"C\""
+        );
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(&sql, &[&ids])
+            .await
+            .map_err(store_error)?;
+        rows.iter().map(node_of).collect()
+    }
+
+    pub async fn latest_nodes_by_ids(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<(Node, bool)>, StoreError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "select distinct on (id) {NODE_COLUMNS}, (revision_to is not null) as closed from nodes where id = any($1) order by id, (revision_to is null) desc, revision_from desc"
+        );
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(&sql, &[&ids])
+            .await
+            .map_err(store_error)?;
+        rows.iter()
+            .map(|row| Ok((node_of(row)?, row.get::<_, bool>(7))))
+            .collect()
+    }
+
     pub async fn source_nodes(
         &self,
         ids: &[String],

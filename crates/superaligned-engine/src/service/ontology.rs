@@ -92,6 +92,9 @@ pub fn document_to_batch_ops(
         if let Some(kind) = &nt.kind {
             props.insert("kind".to_owned(), Value::String(kind.clone()));
         }
+        if let Some(role) = &nt.role {
+            props.insert("role".to_owned(), Value::String(role.clone()));
+        }
         if let Some(imp) = nt.base_importance {
             props.insert("base_importance".to_owned(), Value::from(imp));
         }
@@ -389,6 +392,7 @@ mod tests {
                     extends: Vec::new(),
                     properties: Vec::new(),
                     kind: None,
+                    role: None,
                     base_importance: None,
                     actor: None,
                     dashed: None,
@@ -414,6 +418,7 @@ mod tests {
                 },
                 properties: Vec::new(),
                 kind: None,
+                role: None,
                 base_importance: None,
                 actor: None,
                 dashed: None,
@@ -439,6 +444,7 @@ mod tests {
                 })
                 .collect(),
             kind: None,
+            role: None,
             base_importance: None,
             actor: None,
             dashed: None,
@@ -610,6 +616,7 @@ mod tests {
                 extends: Vec::new(),
                 properties: Vec::new(),
                 kind: Some("category".to_owned()),
+                role: None,
                 base_importance: None,
                 actor: None,
                 dashed: None,
@@ -622,6 +629,105 @@ mod tests {
         assert_eq!(
             compiled.vocab.base_importance("fact"),
             crate::core::vocab::DEFAULT_BASE_IMPORTANCE
+        );
+    }
+
+    #[test]
+    fn default_ontology_declares_playbook_and_step_composite_schema() {
+        let compiled = default_ontology();
+        let spec = compiled
+            .schema
+            .composite_spec()
+            .unwrap_or_else(|| panic!("default ontology must declare composite schema"));
+        assert_eq!(spec.root_types, vec!["playbook".to_owned()]);
+        assert_eq!(spec.item_types, vec!["step".to_owned()]);
+        assert_eq!(spec.entry_edges, vec!["starts_at".to_owned()]);
+        assert_eq!(spec.sequence_edges, vec!["next".to_owned()]);
+        assert_eq!(spec.guard_edges, vec!["guarded_by".to_owned()]);
+        assert_eq!(spec.dependency_edges, vec!["depends_on".to_owned()]);
+        assert_eq!(spec.recovery_edges, vec!["on_failure".to_owned()]);
+        assert_eq!(spec.extractable_root_types, vec!["playbook".to_owned()]);
+
+        let valid_pb = serde_json::json!({
+            "name": "Deploy API",
+            "intent": "Ship backend safely",
+            "workspace": "backend",
+            "lifecycle": "active",
+            "success_count": 2,
+            "failure_count": 0
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+        assert!(compiled.schema.validate_node("playbook", &valid_pb).is_ok());
+
+        let missing_name = serde_json::json!({"intent": "missing name"})
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            compiled
+                .schema
+                .validate_node("playbook", &missing_name)
+                .is_err()
+        );
+
+        let valid_step = serde_json::json!({
+            "title": "Run migrations",
+            "action": "sqlx migrate run",
+            "verify": "sqlx migrate info",
+            "order": 1
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+        assert!(compiled.schema.validate_node("step", &valid_step).is_ok());
+
+        let bad_order = serde_json::json!({
+            "title": "Run migrations",
+            "action": "sqlx migrate run",
+            "order": "first"
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+        assert!(compiled.schema.validate_node("step", &bad_order).is_err());
+
+        assert!(
+            compiled
+                .schema
+                .validate_edge("starts_at", "playbook", "step", &Map::new())
+                .is_ok()
+        );
+        assert!(
+            compiled
+                .schema
+                .validate_edge("starts_at", "step", "playbook", &Map::new())
+                .is_err()
+        );
+        assert!(
+            compiled
+                .schema
+                .validate_edge("next", "step", "step", &Map::new())
+                .is_ok()
+        );
+        assert!(
+            compiled
+                .schema
+                .validate_edge("guarded_by", "step", "principle", &Map::new())
+                .is_ok()
+        );
+        assert!(
+            compiled
+                .schema
+                .validate_edge("on_failure", "step", "fact", &Map::new())
+                .is_ok()
+        );
+        assert!(
+            compiled
+                .schema
+                .validate_edge("depends_on", "playbook", "tool", &Map::new())
+                .is_ok()
         );
     }
 }

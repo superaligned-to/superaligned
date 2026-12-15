@@ -77,6 +77,7 @@ pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
     Ok(RecallIn {
         workspace: opt_str_field(obj, "workspace")?,
         principal: opt_str_field(obj, "principal")?,
+        agent: opt_str_field(obj, "agent")?,
         prompt: obj.get("prompt").cloned(),
         session_key,
         overrides: RecallOverrides {
@@ -96,6 +97,7 @@ pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
             strict_workspace: opt_bool_field(obj, "strictWorkspace")?,
             include_source: opt_bool_field(obj, "includeSource")?,
             include_context: opt_bool_field(obj, "includeContext")?,
+            include_playbooks: opt_bool_field(obj, "includePlaybooks")?,
         },
         as_of: opt_str_field(obj, "asOf")?,
         with_memories: opt_bool_field(obj, "withMemories")?.unwrap_or(false),
@@ -449,6 +451,14 @@ mod tests {
         assert!(parsed.overrides.include_archived);
         assert_eq!(parsed.overrides.strict_workspace, Some(false));
         assert_eq!(parsed.principal.as_deref(), Some("person:alice"));
+
+        let agent_body: Value = serde_json::from_str(
+            r#"{"prompt":"deploy","agent":"cursor","includePlaybooks":false}"#,
+        )
+        .unwrap_or(Value::Null);
+        let parsed_agent = recall_in(&agent_body).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(parsed_agent.agent.as_deref(), Some("cursor"));
+        assert_eq!(parsed_agent.overrides.include_playbooks, Some(false));
     }
 
     #[test]

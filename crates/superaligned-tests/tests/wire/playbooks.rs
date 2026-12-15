@@ -1,0 +1,1157 @@
+#![recursion_limit = "256"]
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde_json::{Map, Value, json};
+use superaligned_engine::core::access::{Access, GraphName, Lifecycle, Write, token_hash};
+use superaligned_engine::core::compat::Env;
+use superaligned_engine::core::temporal::{iso_instant, parse_instant};
+use superaligned_engine::server::boot::{BootOpts, Booted, boot};
+use superaligned_engine::service::config::parse_config;
+use superaligned_engine::service::service::{
+    ApplyRequest, BatchAddNodeOp, BatchOp, Clock, ConsolidateOptions, MemoryService, ServiceDeps,
+};
+use superaligned_engine::store::port::{RecallEventRecord, StorageLike};
+use superaligned_engine::store::postgres::{PostgresOptions, open_postgres_storage};
+use superaligned_engine::store::schema::{
+    BASELINE_STATEMENTS, CREATE_SCHEMA_VERSION_TABLE, CURRENT_VERSION,
+};
+use superaligned_tests::http_bridge::{Parsed, exchange, parse, wire};
+use superaligned_tests::{TempDir, temp_dir};
+
+const ADMIN_TOK: &str = "adm-pb-111111111111111111111111111111111";
+const ALPHA_RW_TOK: &str = "arw-pb-222222222222222222222222222222222";
+const ALPHA_READ_TOK: &str = "ard-pb-333333333333333333333333333333333";
+const DEFAULT_READ_TOK: &str = "drd-pb-444444444444444444444444444444444";
+
+fn auth_extra() -> Value {
+    json!({
+        "auth_mode": "tokens",
+        "users": [
+            {"id": "ada", "kind": "user", "name": "Ada"},
+            {"id": "bob", "kind": "user", "name": "Bob"}
+        ],
+        "tokens": [
+            {
+                "id": "ada-admin",
+                "user": "ada",
+                "hash": token_hash(ADMIN_TOK),
+                "catalog": ["admin"],
+                "grants": {"*": ["read", "write", "lifecycle", "ontology-admin", "erase"]},
+                "revoked": false
+            },
+            {
+                "id": "bob-alpha-rw",
+                "user": "bob",
+                "hash": token_hash(ALPHA_RW_TOK),
+                "catalog": [],
+                "grants": {"alpha": ["read", "write", "ontology-admin"]},
+                "revoked": false
+            },
+            {
+                "id": "bob-alpha-read",
+                "user": "bob",
+                "hash": token_hash(ALPHA_READ_TOK),
+                "catalog": [],
+                "grants": {"alpha": ["read"]},
+                "revoked": false
+            },
+            {
+                "id": "bob-default-read",
+                "user": "bob",
+                "hash": token_hash(DEFAULT_READ_TOK),
+                "catalog": [],
+                "grants": {"default": ["read"]},
+                "revoked": false
+            }
+        ]
+    })
+}
+
+async fn start(extra: Value) -> (Booted, TempDir) {
+    let dir = temp_dir("wire-playbooks-");
+    let mut raw = json!({
+        "database_url": dir.database_url(),
+        "listen_address": "127.0.0.1",
+    });
+    for (k, v) in extra.as_object().into_iter().flatten() {
+        raw[k] = v.clone();
+    }
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
+    let live = boot(
+        cfg,
+        BootOpts {
+            port: Some(0),
+            ..BootOpts::default()
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    (live, dir)
+}
+
+async fn req(
+    port: u16,
+    token: Option<&str>,
+    method: &str,
+    target: &str,
+    body: Option<Value>,
+) -> Parsed {
+    let host = format!("127.0.0.1:{port}");
+    let mut headers = vec![json!(["Host", "{host}"])];
+    if let Some(tok) = token {
+        headers.push(json!(["Authorization", format!("Bearer {tok}")]));
+    }
+    let body_str = match body {
+        Some(v) => {
+            headers.push(json!(["Content-Type", "application/json"]));
+            v.to_string()
+        }
+        None => String::new(),
+    };
+    let spec = json!({
+        "method": method,
+        "target": target,
+        "headers": headers,
+        "body": body_str,
+    });
+    parse(&exchange(port, wire(&spec, &host)).await, &host)
+}
+
+async fn json_ok(
+    port: u16,
+    token: Option<&str>,
+    method: &str,
+    target: &str,
+    body: Option<Value>,
+) -> Value {
+    let res = req(port, token, method, target, body).await;
+    assert!(
+        (200..300).contains(&res.status),
+        "{method} {target} -> {}: {}",
+        res.status,
+        res.body
+    );
+    serde_json::from_str(&res.body).unwrap_or_else(|e| panic!("{e}: {}", res.body))
+}
+
+async fn mcp_call(port: u16, token: Option<&str>, name: &str, args: Value) -> Value {
+    let rpc = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": name, "arguments": args }
+    });
+    let res = json_ok(port, token, "POST", "/mcp", Some(rpc)).await;
+    assert!(res.get("error").is_none(), "mcp {name} failed: {res}");
+    let text = res["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing mcp text: {res}"));
+    serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned()))
+}
+
+#[tokio::test]
+async fn playbook_crud_cohesive_recall_staleness_report_mcp_and_delete() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let applied = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "operations": [
+                {
+                    "op": "write",
+                    "ref_id": "dep_mem",
+                    "category": "fact",
+                    "content": "Production database uses PostgreSQL 18 on port 5432.",
+                    "workspace": "billing"
+                },
+                {
+                    "op": "write",
+                    "ref_id": "guard_mem",
+                    "category": "principle",
+                    "content": "Always run migrations inside a maintenance window to avoid table locks.",
+                    "workspace": "billing"
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "pb1",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Deploy Production Migration",
+                        "intent": "Safely roll out PostgreSQL schema migrations in billing production",
+                        "workspace": "billing",
+                        "lifecycle": "active",
+                        "success_count": 2
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "s1",
+                    "type": "step",
+                    "properties": {
+                        "title": "Backup Database",
+                        "action": "pg_dump --format=custom billing_prod > backup.dump",
+                        "verify": "ls -lh backup.dump",
+                        "on_failure": "Abort deploy and check disk space",
+                        "order": 1
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "s2",
+                    "type": "step",
+                    "properties": {
+                        "title": "Apply Schema Migration",
+                        "action": "sqlx migrate run --database-url $PROD_DB_URL",
+                        "verify": "sqlx migrate info",
+                        "order": 2
+                    }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb1", "to": "s1" },
+                { "op": "add_edge", "type": "next", "from": "s1", "to": "s2" },
+                { "op": "add_edge", "type": "guarded_by", "from": "s2", "to": "guard_mem" },
+                { "op": "add_edge", "type": "depends_on", "from": "pb1", "to": "dep_mem" }
+            ]
+        })),
+    )
+    .await;
+
+    let dep_id = applied["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("dep_id"))
+        .to_owned();
+    let pb_id = applied["results"][2]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("pb_id"))
+        .to_owned();
+    let step1_id = applied["results"][3]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("step1_id"))
+        .to_owned();
+    let step2_id = applied["results"][4]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("step2_id"))
+        .to_owned();
+
+    let listed = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks?workspace=billing",
+        None,
+    )
+    .await;
+    assert_eq!(listed["enabled"], json!(true));
+    assert_eq!(listed["summary"]["total"], json!(1));
+    assert_eq!(listed["summary"]["active"], json!(1));
+    assert_eq!(listed["summary"]["stale"], json!(0));
+    assert_eq!(listed["summary"]["totalRuns"], json!(2));
+    let pb = &listed["playbooks"][0];
+    assert_eq!(pb["id"], json!(pb_id));
+    assert_eq!(pb["nodeType"], json!("playbook"));
+    assert_eq!(pb["name"], json!("Deploy Production Migration"));
+    assert_eq!(pb["steps"].as_array().map(Vec::len), Some(2));
+    assert_eq!(pb["steps"][0]["id"], json!(step1_id));
+    assert_eq!(pb["steps"][1]["id"], json!(step2_id));
+    assert_eq!(pb["steps"][1]["guards"].as_array().map(Vec::len), Some(1));
+    assert_eq!(pb["dependencies"][0]["id"], json!(dep_id));
+    assert_eq!(pb["dependencies"][0]["closed"], json!(false));
+
+    let recalled = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "how do I deploy a production migration in billing",
+            "workspace": "billing",
+            "agent": "cursor"
+        })),
+    )
+    .await;
+    let ctx = recalled["context"].as_str().unwrap_or_default();
+    assert!(
+        ctx.contains("[PLAYBOOK: Deploy Production Migration | VERIFIED 2× | workspace: billing]"),
+        "{ctx}"
+    );
+    assert!(ctx.contains("1. Backup Database: pg_dump"), "{ctx}");
+    assert!(
+        ctx.contains("2. Apply Schema Migration: sqlx migrate run"),
+        "{ctx}"
+    );
+    assert!(
+        ctx.contains("guard: Always run migrations inside a maintenance window"),
+        "{ctx}"
+    );
+    assert!(
+        ctx.contains("on_failure: Abort deploy and check disk space"),
+        "{ctx}"
+    );
+    assert_eq!(recalled["playbookIds"], json!([pb_id]));
+
+    let unrelated = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "favorite sourdough starter hydration ratio",
+            "workspace": "billing"
+        })),
+    )
+    .await;
+    assert!(unrelated.get("playbookIds").is_none(), "{unrelated}");
+    assert!(
+        !unrelated["context"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("[PLAYBOOK:"),
+        "{unrelated}"
+    );
+
+    let toggled_off = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "how do I deploy a production migration in billing",
+            "workspace": "billing",
+            "includePlaybooks": false
+        })),
+    )
+    .await;
+    assert!(toggled_off.get("playbookIds").is_none(), "{toggled_off}");
+    assert!(
+        !toggled_off["context"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("[PLAYBOOK:"),
+        "{toggled_off}"
+    );
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "operations": [
+                {
+                    "op": "retract",
+                    "target_id": dep_id,
+                    "cause": "direct",
+                    "reason": "migrated to PG 19"
+                }
+            ]
+        })),
+    )
+    .await;
+
+    let stale_list = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks?workspace=billing",
+        None,
+    )
+    .await;
+    assert_eq!(stale_list["summary"]["stale"], json!(1));
+    assert_eq!(stale_list["playbooks"][0]["lifecycle"], json!("stale"));
+    assert!(
+        stale_list["playbooks"][0]["staleReason"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("Dependency changed:"),
+        "{}",
+        stale_list["playbooks"][0]
+    );
+    assert_eq!(
+        stale_list["playbooks"][0]["dependencies"][0]["closed"],
+        json!(true)
+    );
+    assert!(
+        stale_list["playbooks"][0]["agents"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == "cursor")),
+        "{}",
+        stale_list["playbooks"][0]["agents"]
+    );
+
+    let stale_recall = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "deploy production migration",
+            "workspace": "billing"
+        })),
+    )
+    .await;
+    let stale_ctx = stale_recall["context"].as_str().unwrap_or_default();
+    assert!(stale_ctx.contains("| STALE |"), "{stale_ctx}");
+    assert!(stale_ctx.contains("⚠ Dependency changed:"), "{stale_ctx}");
+
+    let fail_report = json_ok(
+        port,
+        None,
+        "POST",
+        &format!("/v1/internal/graphs/default/playbooks/{pb_id}/report"),
+        Some(json!({
+            "outcome": "failed",
+            "agent": "codex",
+            "failedStepId": step2_id,
+            "note": "Lock timeout during alter table",
+            "guard": {
+                "content": "Set lock_timeout = '5s' before running DDL migrations.",
+                "recovery": "Run sqlx migrate revert and retry with lock_timeout"
+            }
+        })),
+    )
+    .await;
+    assert_eq!(fail_report["ok"], json!(true));
+    assert_eq!(fail_report["playbook"]["failureCount"], json!(1));
+    assert_eq!(fail_report["playbook"]["lifecycle"], json!("stale"));
+    assert_eq!(
+        fail_report["playbook"]["staleReason"],
+        json!("Lock timeout during alter table")
+    );
+    assert_eq!(
+        fail_report["playbook"]["steps"][1]["guards"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+    assert_eq!(
+        fail_report["playbook"]["steps"][1]["onFailure"],
+        json!("Run sqlx migrate revert and retry with lock_timeout")
+    );
+
+    let mcp_ok = mcp_call(
+        port,
+        None,
+        "playbook_report",
+        json!({
+            "id": pb_id,
+            "outcome": "succeeded",
+            "agent": "claude-code"
+        }),
+    )
+    .await;
+    assert_eq!(mcp_ok["ok"], json!(true));
+    assert_eq!(mcp_ok["playbook"]["lifecycle"], json!("active"));
+    assert_eq!(mcp_ok["playbook"]["successCount"], json!(3));
+    assert!(mcp_ok["playbook"]["staleReason"].is_null());
+    assert!(mcp_ok["playbook"]["lastVerifiedAt"].is_string());
+    assert_eq!(mcp_ok["playbook"]["lastAgent"], json!("claude-code"));
+
+    let pb2 = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "operations": [
+                {
+                    "op": "add_node",
+                    "ref_id": "pb2",
+                    "type": "playbook",
+                    "properties": { "name": "Shared Step Playbook", "workspace": "billing" }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb2", "to": step2_id }
+            ]
+        })),
+    )
+    .await;
+    let pb2_id = pb2["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("pb2_id"))
+        .to_owned();
+
+    let del = json_ok(
+        port,
+        None,
+        "DELETE",
+        &format!("/v1/internal/graphs/default/playbooks/{pb_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(del, json!({ "ok": true, "id": pb_id }));
+
+    let step1_gone = req(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{step1_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(step1_gone.status, 404);
+
+    let step2_kept = req(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{step2_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(step2_kept.status, 200);
+
+    let after_del = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks?workspace=billing",
+        None,
+    )
+    .await;
+    assert_eq!(after_del["playbooks"].as_array().map(Vec::len), Some(1));
+    assert_eq!(after_del["playbooks"][0]["id"], json!(pb2_id));
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn recall_events_cross_harness_reuse_ledger() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let wrote = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "operations": [
+                {
+                    "op": "write",
+                    "category": "decision",
+                    "content": "Always compile engine workspace with locked cargo dependencies.",
+                    "workspace": "superaligned"
+                }
+            ]
+        })),
+    )
+    .await;
+    let mem_id = wrote["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("mem_id"))
+        .to_owned();
+
+    let r1 = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "how should we compile engine workspace with cargo dependencies",
+            "workspace": "superaligned",
+            "agent": "cursor"
+        })),
+    )
+    .await;
+    assert!(
+        r1["includedMemories"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|m| m["id"] == mem_id)),
+        "{r1}"
+    );
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "how should we compile engine workspace with cargo dependencies",
+            "workspace": "superaligned",
+            "agent": "claude-code"
+        })),
+    )
+    .await;
+
+    let reuse = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7&workspace=superaligned&limit=10",
+        None,
+    )
+    .await;
+    assert_eq!(reuse["graph"], json!("default"));
+    assert_eq!(reuse["windowDays"], json!(7));
+    assert_eq!(reuse["totals"]["recalls"], json!(2));
+    assert!(
+        reuse["totals"]["memoriesDelivered"].as_u64().unwrap_or(0) >= 2,
+        "{reuse}"
+    );
+    assert!(
+        reuse["totals"]["uniqueMemoriesRecalled"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1,
+        "{reuse}"
+    );
+    assert_eq!(reuse["totals"]["crossHarnessReuses"], json!(1));
+    assert_eq!(
+        reuse["crossHarnessFlows"],
+        json!([
+            { "fromAgent": "claude-code", "toAgent": "cursor", "count": 1 }
+        ])
+    );
+    assert_eq!(reuse["recentTransfers"].as_array().map(Vec::len), Some(1));
+    assert_eq!(reuse["recentTransfers"][0]["memoryId"], json!(mem_id));
+    assert_eq!(
+        reuse["recentTransfers"][0]["fromAgent"],
+        json!("claude-code")
+    );
+    assert_eq!(reuse["recentTransfers"][0]["toAgent"], json!("cursor"));
+    assert_eq!(reuse["recentTransfers"][0]["nodeType"], json!("decision"));
+    assert!(
+        reuse["daily"]
+            .as_array()
+            .is_some_and(|d| d.len() == 1 && d[0]["crossHarnessReuses"] == 1),
+        "{reuse}"
+    );
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn internal_playbook_and_reuse_routes_enforce_graph_scopes() {
+    let (live, _dir) = start(auth_extra()).await;
+    let port = live.port();
+
+    let _ = json_ok(
+        port,
+        Some(ADMIN_TOK),
+        "POST",
+        "/v1/graphs",
+        Some(json!({ "name": "alpha", "ontology": "default" })),
+    )
+    .await;
+
+    let created = json_ok(
+        port,
+        Some(ALPHA_RW_TOK),
+        "POST",
+        "/v1/graphs/alpha/apply",
+        Some(json!({
+            "operations": [
+                {
+                    "op": "add_node",
+                    "type": "playbook",
+                    "properties": { "name": "Alpha Runbook" }
+                }
+            ]
+        })),
+    )
+    .await;
+    let pb_id = created["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("pb_id"))
+        .to_owned();
+
+    let ok_list = req(
+        port,
+        Some(ALPHA_READ_TOK),
+        "GET",
+        "/v1/internal/graphs/alpha/playbooks",
+        None,
+    )
+    .await;
+    assert_eq!(ok_list.status, 200);
+
+    let ok_reuse = req(
+        port,
+        Some(ALPHA_READ_TOK),
+        "GET",
+        "/v1/internal/graphs/alpha/reuse",
+        None,
+    )
+    .await;
+    assert_eq!(ok_reuse.status, 200);
+
+    let ro_report = req(
+        port,
+        Some(ALPHA_READ_TOK),
+        "POST",
+        &format!("/v1/internal/graphs/alpha/playbooks/{pb_id}/report"),
+        Some(json!({ "outcome": "succeeded" })),
+    )
+    .await;
+    assert_eq!(ro_report.status, 403);
+
+    let ro_delete = req(
+        port,
+        Some(ALPHA_READ_TOK),
+        "DELETE",
+        &format!("/v1/internal/graphs/alpha/playbooks/{pb_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(ro_delete.status, 403);
+
+    let wrong_list = req(
+        port,
+        Some(DEFAULT_READ_TOK),
+        "GET",
+        "/v1/internal/graphs/alpha/playbooks",
+        None,
+    )
+    .await;
+    assert_eq!(wrong_list.status, 403);
+
+    let wrong_reuse = req(
+        port,
+        Some(DEFAULT_READ_TOK),
+        "GET",
+        "/v1/internal/graphs/alpha/reuse",
+        None,
+    )
+    .await;
+    assert_eq!(wrong_reuse.status, 403);
+
+    let rw_report = req(
+        port,
+        Some(ALPHA_RW_TOK),
+        "POST",
+        &format!("/v1/internal/graphs/alpha/playbooks/{pb_id}/report"),
+        Some(json!({ "outcome": "succeeded" })),
+    )
+    .await;
+    assert_eq!(rw_report.status, 200);
+
+    let rw_delete = req(
+        port,
+        Some(ALPHA_RW_TOK),
+        "DELETE",
+        &format!("/v1/internal/graphs/alpha/playbooks/{pb_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(rw_delete.status, 200);
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn custom_agent_ontology_and_toggle_off() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({ "name": "onto_ops", "ontology": "metamodel" })),
+    )
+    .await;
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/onto_ops/ontology/import",
+        Some(json!({
+            "name": "ops_custom",
+            "node_types": [
+                { "name": "fact", "kind": "category", "fallback": true },
+                {
+                    "name": "service",
+                    "kind": "entity",
+                    "properties": [
+                        { "name": "name", "value_type": "string", "required": true }
+                    ]
+                },
+                {
+                    "name": "runbook",
+                    "role": "composite",
+                    "extract": true,
+                    "properties": [
+                        { "name": "name", "value_type": "string", "required": true },
+                        { "name": "intent", "value_type": "string" },
+                        { "name": "severity", "value_type": "string" }
+                    ]
+                },
+                {
+                    "name": "stage",
+                    "role": "composite_item",
+                    "extract": true,
+                    "properties": [
+                        { "name": "title", "value_type": "string", "required": true },
+                        { "name": "action", "value_type": "string", "required": true },
+                        { "name": "timeout_sec", "value_type": "integer" }
+                    ]
+                }
+            ],
+            "edge_types": [
+                { "name": "first_stage", "role": "entry", "domain": ["runbook"], "range": ["stage"] },
+                { "name": "then", "role": "sequence", "domain": ["stage"], "range": ["stage"] },
+                { "name": "requires", "role": "dependency" },
+                { "name": "blocked_by", "role": "guard" }
+            ]
+        })),
+    )
+    .await;
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({ "name": "ops", "ontology": "onto_ops" })),
+    )
+    .await;
+
+    let ont = json_ok(port, None, "GET", "/v1/graphs/ops/ontology", None).await;
+    let runbook_def = ont["node_types"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|n| n["name"] == "runbook"))
+        .unwrap_or_else(|| panic!("runbook missing from ontology: {ont}"));
+    assert_eq!(runbook_def["role"], json!("composite"));
+
+    let created = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/ops/apply",
+        Some(json!({
+            "operations": [
+                {
+                    "op": "add_node",
+                    "ref_id": "svc",
+                    "type": "service",
+                    "properties": { "name": "Redis Primary" }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "rb",
+                    "type": "runbook",
+                    "properties": {
+                        "name": "Failover Redis Cluster",
+                        "intent": "Promote replica during Redis Primary outage",
+                        "severity": "sev1"
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "st1",
+                    "type": "stage",
+                    "properties": {
+                        "title": "Check Replication Lag",
+                        "action": "redis-cli info replication",
+                        "timeout_sec": 30
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "st2",
+                    "type": "stage",
+                    "properties": {
+                        "title": "Promote Replica",
+                        "action": "redis-cli replicaof no one",
+                        "timeout_sec": 60
+                    }
+                },
+                { "op": "add_edge", "type": "first_stage", "from": "rb", "to": "st1" },
+                { "op": "add_edge", "type": "then", "from": "st1", "to": "st2" },
+                { "op": "add_edge", "type": "requires", "from": "rb", "to": "svc" }
+            ]
+        })),
+    )
+    .await;
+    let svc_id = created["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("svc_id"))
+        .to_owned();
+    let rb_id = created["results"][1]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("rb_id"))
+        .to_owned();
+
+    let list = json_ok(port, None, "GET", "/v1/internal/graphs/ops/playbooks", None).await;
+    assert_eq!(list["enabled"], json!(true));
+    assert_eq!(list["schema"]["rootTypes"], json!(["runbook"]));
+    assert_eq!(list["schema"]["itemTypes"], json!(["stage"]));
+    assert_eq!(list["playbooks"][0]["nodeType"], json!("runbook"));
+    assert_eq!(
+        list["playbooks"][0]["customProperties"]["severity"],
+        json!("sev1")
+    );
+    assert_eq!(list["playbooks"][0]["steps"][0]["nodeType"], json!("stage"));
+    assert_eq!(
+        list["playbooks"][0]["steps"][0]["customProperties"]["timeout_sec"],
+        json!(30)
+    );
+
+    let recalled = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/ops/recalls",
+        Some(json!({ "prompt": "failover redis cluster primary outage" })),
+    )
+    .await;
+    let ctx = recalled["context"].as_str().unwrap_or_default();
+    assert!(ctx.contains("[RUNBOOK: Failover Redis Cluster"), "{ctx}");
+    assert!(
+        ctx.contains("1. Check Replication Lag: redis-cli info replication"),
+        "{ctx}"
+    );
+    assert!(
+        ctx.contains("2. Promote Replica: redis-cli replicaof no one"),
+        "{ctx}"
+    );
+    assert_eq!(recalled["playbookIds"], json!([rb_id]));
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/ops/apply",
+        Some(json!({
+            "operations": [
+                { "op": "close_node", "id": svc_id }
+            ]
+        })),
+    )
+    .await;
+
+    let stale_list = json_ok(port, None, "GET", "/v1/internal/graphs/ops/playbooks", None).await;
+    assert_eq!(stale_list["playbooks"][0]["lifecycle"], json!("stale"));
+    assert!(
+        stale_list["playbooks"][0]["staleReason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Redis Primary"),
+        "{}",
+        stale_list["playbooks"][0]
+    );
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({ "name": "onto_plain", "ontology": "metamodel" })),
+    )
+    .await;
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/onto_plain/ontology/import",
+        Some(json!({
+            "name": "plain_only",
+            "node_types": [
+                { "name": "fact", "kind": "category", "fallback": true }
+            ],
+            "edge_types": []
+        })),
+    )
+    .await;
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({ "name": "plain", "ontology": "onto_plain" })),
+    )
+    .await;
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({ "name": "free", "ontology": "none" })),
+    )
+    .await;
+
+    for g in ["plain", "free"] {
+        let disabled = json_ok(
+            port,
+            None,
+            "GET",
+            &format!("/v1/internal/graphs/{g}/playbooks"),
+            None,
+        )
+        .await;
+        assert_eq!(disabled["enabled"], json!(false), "{g}: {disabled}");
+        assert!(disabled["schema"].is_null(), "{g}: {disabled}");
+        assert_eq!(disabled["playbooks"], json!([]), "{g}: {disabled}");
+    }
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn v14_to_v15_migration_and_consolidate_dormancy_and_pruning() {
+    let dir = temp_dir("pg-v14-migrate-");
+    let raw_url = std::env::var("SUPERALIGNED_TEST_DATABASE_URL")
+        .unwrap_or_else(|_| panic!("SUPERALIGNED_TEST_DATABASE_URL must be set"));
+    let schema = dir.schema();
+
+    let (client, conn) = tokio_postgres::connect(&raw_url, tokio_postgres::NoTls)
+        .await
+        .unwrap_or_else(|e| panic!("connect: {e}"));
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    client
+        .batch_execute(&format!(
+            "drop schema if exists \"{schema}\" cascade; create schema \"{schema}\"; set search_path to \"{schema}\";"
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("create schema: {e}"));
+    client
+        .batch_execute(CREATE_SCHEMA_VERSION_TABLE)
+        .await
+        .unwrap_or_else(|e| panic!("schema_version: {e}"));
+    for stmt in &BASELINE_STATEMENTS[..27] {
+        client
+            .batch_execute(stmt)
+            .await
+            .unwrap_or_else(|e| panic!("v14 stmt: {e}"));
+    }
+    let ident = "00000000-0000-4000-8000-000000000014";
+    client
+        .execute(
+            "insert into schema_version(singleton, version, identity) values (true, 14, $1::text::uuid)",
+            &[&ident],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("seed v14: {e}"));
+
+    let store = open_postgres_storage(PostgresOptions {
+        url: dir.database_url(),
+        schema: None,
+        pool_max: Some(4),
+    })
+    .await
+    .unwrap_or_else(|e| panic!("migrate 14->15: {e}"));
+
+    assert_eq!(
+        store.storage().schema_version().await.ok(),
+        Some(Some((
+            i64::from(CURRENT_VERSION),
+            i64::from(CURRENT_VERSION),
+        )))
+    );
+
+    let t0_ms = parse_instant("2026-01-01T00:00:00.000Z").unwrap_or(0.0);
+    let clock_ms = Arc::new(AtomicU64::new(t0_ms as u64));
+    let c1 = Arc::clone(&clock_ms);
+    let c2 = Arc::clone(&clock_ms);
+    let clock = Clock {
+        now: Arc::new(move || {
+            let ms = c1.load(Ordering::SeqCst) as f64;
+            iso_instant(ms).unwrap_or_else(|| "2026-01-01T00:00:00.000Z".to_owned())
+        }),
+        wall_ms: Arc::new(move || c2.load(Ordering::SeqCst) as f64),
+        mono_ms: Arc::new(|| 0.0),
+    };
+
+    let storage = Arc::new(store.storage());
+    let cfg = parse_config(&json!({ "database_url": dir.database_url() }), &Env::new())
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    let mut deps = ServiceDeps::new(cfg, Arc::clone(&storage));
+    deps.clock = clock;
+    let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+
+    let access = Access::full("tester");
+    let graph = GraphName::default();
+    let write_p = access
+        .permit::<Write>(&graph)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let lc_p = access
+        .permit::<Lifecycle>(&graph)
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let mut pb_props = Map::new();
+    pb_props.insert("name".to_owned(), json!("Dormant Candidate"));
+    pb_props.insert("lifecycle".to_owned(), json!("active"));
+    pb_props.insert("success_count".to_owned(), json!(1));
+
+    let applied = svc
+        .apply_batch(
+            Some(write_p),
+            Some(lc_p),
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: None,
+                agent: Some("claude-code".to_owned()),
+                operations: vec![BatchOp::AddNode(BatchAddNodeOp {
+                    ref_id: None,
+                    kind: "playbook".to_owned(),
+                    properties: pb_props,
+                    valid_at: None,
+                    invalid_at: None,
+                    provenance: Map::new(),
+                })],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let pb_id = match &applied.results[0] {
+        superaligned_engine::service::service::BatchOpResult::NodeAdded { id, .. } => id.clone(),
+        other => panic!("unexpected result: {other:?}"),
+    };
+
+    storage
+        .record_recall_event(&RecallEventRecord {
+            at_iso: "2026-01-01T00:00:00.000Z".to_owned(),
+            actor: "tester".to_owned(),
+            agent: Some("cursor".to_owned()),
+            session_key: None,
+            workspace: Some("billing".to_owned()),
+            memory_ids: vec!["m-old".to_owned()],
+            playbook_ids: vec![pb_id.clone()],
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let t1_ms = parse_instant("2026-04-10T00:00:00.000Z").unwrap_or(0.0);
+    clock_ms.store(t1_ms as u64, Ordering::SeqCst);
+
+    let report = svc
+        .consolidate(
+            access
+                .permit::<Write>(&graph)
+                .unwrap_or_else(|e| panic!("{e}")),
+            Some(
+                access
+                    .permit::<Lifecycle>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            ConsolidateOptions::default(),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(report.dormant_marked >= 1, "{report:?}");
+
+    let updated = storage
+        .node_by_id(&pb_id, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("playbook missing"));
+    assert_eq!(updated.properties["lifecycle"], json!("dormant"));
+
+    let remaining_events = storage
+        .recall_events_since("2025-01-01T00:00:00.000Z", None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(remaining_events.is_empty(), "{remaining_events:?}");
+
+    let _ = store.close().await;
+}

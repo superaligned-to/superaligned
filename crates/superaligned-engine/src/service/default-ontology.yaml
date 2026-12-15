@@ -100,6 +100,72 @@ node_types:
   - name: alias
     description: A decision that two entity names are, or are not, the same thing
     extract: false
+  - name: playbook
+    description: A structured multi-step operational playbook
+    role: composite
+    extract: true
+    properties:
+      - name: name
+        value_type: string
+        required: true
+        description: Playbook name
+      - name: intent
+        value_type: string
+        required: false
+        description: Goal or trigger intent of the playbook
+      - name: workspace
+        value_type: string
+        required: false
+        description: Optional workspace scope
+      - name: lifecycle
+        value_type: string
+        required: false
+        description: Lifecycle state such as active, stale, or dormant
+      - name: stale_reason
+        value_type: string
+        required: false
+        description: Reason the playbook was marked stale
+      - name: last_verified_at
+        value_type: string
+        required: false
+        description: ISO-8601 timestamp of last verified execution
+      - name: success_count
+        value_type: integer
+        required: false
+        description: Number of verified successful runs
+      - name: failure_count
+        value_type: integer
+        required: false
+        description: Number of failed runs
+      - name: last_agent
+        value_type: string
+        required: false
+        description: Last agent harness that executed or verified the playbook
+  - name: step
+    description: A single ordered step within a playbook
+    role: composite_item
+    extract: true
+    properties:
+      - name: title
+        value_type: string
+        required: true
+        description: Short step title
+      - name: action
+        value_type: string
+        required: true
+        description: Concrete command or action to run
+      - name: verify
+        value_type: string
+        required: false
+        description: Verification command or assertion
+      - name: on_failure
+        value_type: string
+        required: false
+        description: Recovery instruction when the step fails
+      - name: order
+        value_type: integer
+        required: false
+        description: 1-based step index
 edge_types:
   - name: about
     description: Connects a memory to its entity
@@ -146,7 +212,35 @@ edge_types:
     timeless: true
     role: label
   - name: depends_on
-    description: Records a dependency between two entities or work items
+    description: Records a dependency between two entities, playbooks, or work items
     weight: 0.75
     timeless: false
-    role: label
+    role: dependency
+  - name: starts_at
+    description: Connects a playbook to its entry step
+    domain:
+      - playbook
+    range:
+      - step
+    weight: 0.9
+    timeless: true
+    role: entry
+  - name: next
+    description: Connects a playbook step to the following step
+    domain:
+      - step
+    range:
+      - step
+    weight: 0.9
+    timeless: true
+    role: sequence
+  - name: on_failure
+    description: Connects a playbook step to a fallback step or recovery record
+    weight: 0.8
+    timeless: true
+    role: recovery
+  - name: guarded_by
+    description: Connects a playbook or step to a guard warning, rule, or invariant memory
+    weight: 0.85
+    timeless: false
+    role: guard

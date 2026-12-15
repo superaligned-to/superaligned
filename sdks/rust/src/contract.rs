@@ -211,10 +211,12 @@ fn recall_request_covers_all_openapi_properties() {
         .include_candidates(true)
         .include_source(true)
         .include_context(true)
+        .include_playbooks(true)
         .with_memories(true)
         .workspace("atlas")
         .strict_workspace(true)
-        .principal("entity:person:alice");
+        .principal("entity:person:alice")
+        .agent("claude-code");
     let serialized = serde_json::to_value(full).unwrap_or_else(|e| panic!("{e}"));
     let obj = serialized
         .as_object()

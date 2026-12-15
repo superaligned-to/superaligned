@@ -129,6 +129,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     }
 
     #[must_use]
+    pub fn ontology(&self) -> &CompiledOntology {
+        &self.ontology
+    }
+
+    #[must_use]
     pub fn storage(&self) -> &S {
         &self.storage
     }

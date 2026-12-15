@@ -4,13 +4,13 @@ use crate::core::source::MemorySource;
 use crate::core::temporal::{iso_instant, parse_as_of_timestamp};
 use crate::service::fault::Fault;
 use crate::service::service::{MemoryService, RankIn, RankOut, Stages, require_text};
-use crate::store::port::StorageLike;
+use crate::store::port::{RecallEventRecord, StorageLike};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::memory::recall::{
     PackDeps, RecallRequest, RecallResult, RecalledRelation, SOURCE_RADIUS, cap_of, mmr_depth,
-    pack, pack_without_context, seed_width, weights,
+    pack, pack_without_context, playbooks::attach_playbooks, seed_width, weights,
 };
 
 use super::recall_json::recall_json;
@@ -26,6 +26,7 @@ pub struct RecallIn {
     pub with_memories: bool,
     pub workspace: Option<String>,
     pub principal: Option<String>,
+    pub agent: Option<String>,
 }
 
 impl RecallIn {
@@ -40,6 +41,7 @@ impl RecallIn {
             with_memories: false,
             workspace: None,
             principal: None,
+            agent: None,
         }
     }
 }
@@ -200,29 +202,63 @@ pub async fn recall<S: StorageLike + 'static>(
         None
     };
     laps.lap("sources");
-    let pack_deps = PackDeps {
-        source: &proj.snap,
-        graph: Some(proj.graph()),
-        aliases: Some(&proj.aliases),
-        entities: include_context.then(|| proj.entity_index()),
-        scope_index: Some(proj.scope_index()),
-        vocab: svc.vocab(),
+    let mut result = {
+        let pack_deps = PackDeps {
+            source: &proj.snap,
+            graph: Some(proj.graph()),
+            aliases: Some(&proj.aliases),
+            entities: include_context.then(|| proj.entity_index()),
+            scope_index: Some(proj.scope_index()),
+            vocab: svc.vocab(),
+        };
+        if include_context {
+            pack(&pack_deps, &rreq, ranking, sources.as_deref())
+        } else {
+            pack_without_context(&pack_deps, &rreq, ranking)
+        }
     };
-    let result = if include_context {
-        pack(&pack_deps, &rreq, ranking, sources.as_deref())
-    } else {
-        pack_without_context(&pack_deps, &rreq, ranking)
-    };
+    attach_playbooks(
+        svc,
+        &rreq,
+        Some(&proj.aliases),
+        req.overrides.include_playbooks,
+        include_context,
+        &mut result,
+    )
+    .await?;
     laps.lap("assembly");
     let accessed = iso_instant((svc.clock().wall_ms)()).unwrap_or_default();
-    svc.record_recall(
-        accessed,
-        result
-            .included_memories
-            .iter()
-            .map(|m| m.id.clone())
-            .collect(),
-    );
+    let memory_ids: Vec<String> = result
+        .included_memories
+        .iter()
+        .map(|m| m.id.clone())
+        .collect();
+    let event = RecallEventRecord {
+        at_iso: accessed.clone(),
+        actor: p.actor().origin().principal.clone(),
+        agent: req
+            .agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        session_key: req
+            .session_key
+            .as_ref()
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        workspace: req
+            .workspace
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        memory_ids: memory_ids.clone(),
+        playbook_ids: result.playbook_ids.clone(),
+    };
+    svc.record_recall_event(accessed, memory_ids, event);
     laps.lap("queue");
     let memories = req.with_memories.then(|| {
         result

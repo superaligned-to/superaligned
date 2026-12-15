@@ -104,6 +104,12 @@ pub(super) fn recall_json(
             Value::Array(result.omitted.iter().map(|o| s(o.as_str())).collect()),
         ),
     ];
+    if !result.playbook_ids.is_empty() {
+        out.push((
+            "playbookIds",
+            Value::Array(result.playbook_ids.iter().map(|id| s(id)).collect()),
+        ));
+    }
     out.push(("seedCount", n(result.seed_count as f64)));
     out.push(("expandedCount", n(result.expanded_count as f64)));
     out.push(("telemetry", telemetry(&result.telemetry)));

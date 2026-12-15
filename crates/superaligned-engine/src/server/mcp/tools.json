@@ -44,6 +44,14 @@
           "type": "string",
           "description": "optional person entity reference (for example person:alice) anchoring first-person references (my, I, me) during recall"
         },
+        "agent": {
+          "type": "string",
+          "description": "optional calling harness or agent identifier recorded in recall reuse metrics"
+        },
+        "includePlaybooks": {
+          "type": "boolean",
+          "description": "include matched structured playbooks in recall context (defaults to true when defined by the graph ontology)"
+        },
         "strictWorkspace": {
           "type": "boolean",
           "description": "enforce hard workspace scoping when workspace is set (defaults to true); set false to fall back to soft same-workspace ranking boost"
@@ -1741,6 +1749,10 @@
                 "type": "string",
                 "enum": ["category", "entity"]
               },
+              "role": {
+                "type": "string",
+                "enum": ["composite", "composite_item"]
+              },
               "base_importance": {
                 "type": "number"
               },
@@ -1828,6 +1840,59 @@
               }
             }
           }
+        }
+      }
+    }
+  },
+  {
+    "name": "playbook_report",
+    "title": "Report Playbook Outcome",
+    "scope": "write",
+    "description": "Report the execution outcome of a structured playbook (succeeded, failed, stale, or dormant), optionally attaching a guard warning or recovery hint to a failed step.",
+    "annotations": {
+      "title": "Report Playbook Outcome",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "required": ["id", "outcome"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name (defaults to default)"
+        },
+        "id": {
+          "type": "string",
+          "description": "playbook node id"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["succeeded", "failed", "stale", "dormant"],
+          "description": "execution outcome to record"
+        },
+        "agent": {
+          "type": "string",
+          "description": "optional agent or harness identifier reporting the outcome"
+        },
+        "failed_step_id": {
+          "type": "string",
+          "description": "optional step node id that failed"
+        },
+        "note": {
+          "type": "string",
+          "description": "optional failure or staleness explanation"
+        },
+        "guard_content": {
+          "type": "string",
+          "description": "optional warning memory content to attach as a guard when outcome is failed"
+        },
+        "recovery": {
+          "type": "string",
+          "description": "optional on_failure recovery command or guidance to attach to failed_step_id"
         }
       }
     }

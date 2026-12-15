@@ -73,6 +73,7 @@ pub struct RecallOverrides {
     pub strict_workspace: Option<bool>,
     pub include_source: Option<bool>,
     pub include_context: Option<bool>,
+    pub include_playbooks: Option<bool>,
 }
 
 fn range_of(key: &str) -> (f64, f64) {

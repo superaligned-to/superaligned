@@ -485,10 +485,12 @@ class AsyncGraphs:
         include_candidates: bool | None = None,
         include_source: bool | None = None,
         include_context: bool | None = None,
+        include_playbooks: bool | None = None,
         with_memories: bool | None = None,
         workspace: str | None = None,
         strict_workspace: bool | None = None,
         principal: str | None = None,
+        agent: str | None = None,
         timeout: float | None = None,
         on_behalf_of: str | None = None,
     ) -> RecallResult:
@@ -512,10 +514,12 @@ class AsyncGraphs:
             include_candidates=include_candidates,
             include_source=include_source,
             include_context=include_context,
+            include_playbooks=include_playbooks,
             with_memories=with_memories,
             workspace=workspace,
             strict_workspace=strict_workspace,
             principal=principal,
+            agent=agent,
         )
         call = build_call(
             "POST",

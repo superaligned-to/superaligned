@@ -102,6 +102,29 @@ pub struct EntityVectorHit {
     pub cosine: f64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecallEventRecord {
+    pub at_iso: String,
+    pub actor: String,
+    pub agent: Option<String>,
+    pub session_key: Option<String>,
+    pub workspace: Option<String>,
+    pub memory_ids: Vec<String>,
+    pub playbook_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredRecallEvent {
+    pub id: i64,
+    pub at: String,
+    pub actor: String,
+    pub agent: Option<String>,
+    pub session_key: Option<String>,
+    pub workspace: Option<String>,
+    pub memory_ids: Vec<String>,
+    pub playbook_ids: Vec<String>,
+}
+
 pub trait StorageLike: Send + Sync {
     fn aliases(
         &self,
@@ -417,6 +440,126 @@ pub trait StorageLike: Send + Sync {
         ids: &[String],
     ) -> impl Future<Output = Result<Vec<Edge>, StoreError>> + Send {
         let _ = ids;
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    fn nodes_by_types(
+        &self,
+        kinds: &[String],
+    ) -> impl Future<Output = Result<Vec<Node>, StoreError>> + Send {
+        async move {
+            if kinds.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(self
+                .nodes_at(None)
+                .await?
+                .into_iter()
+                .filter(|n| n.content.is_none() && kinds.iter().any(|k| k == &n.kind))
+                .collect())
+        }
+    }
+
+    fn nodes_by_ids(
+        &self,
+        ids: &[String],
+    ) -> impl Future<Output = Result<Vec<Node>, StoreError>> + Send {
+        async move {
+            if ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(self
+                .nodes_at(None)
+                .await?
+                .into_iter()
+                .filter(|n| ids.iter().any(|id| id == &n.id))
+                .collect())
+        }
+    }
+
+    fn latest_nodes_by_ids(
+        &self,
+        ids: &[String],
+    ) -> impl Future<Output = Result<Vec<(Node, bool)>, StoreError>> + Send {
+        async move {
+            if ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(self
+                .nodes_by_ids(ids)
+                .await?
+                .into_iter()
+                .map(|n| (n, false))
+                .collect())
+        }
+    }
+
+    fn edges_from_types(
+        &self,
+        srcs: &[String],
+        kinds: &[String],
+    ) -> impl Future<Output = Result<Vec<Edge>, StoreError>> + Send {
+        async move {
+            if srcs.is_empty() || kinds.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(self
+                .edges_touching(srcs)
+                .await?
+                .into_iter()
+                .filter(|e| srcs.iter().any(|s| s == &e.from) && kinds.iter().any(|k| k == &e.kind))
+                .collect())
+        }
+    }
+
+    fn edges_to_types(
+        &self,
+        dsts: &[String],
+        kinds: &[String],
+    ) -> impl Future<Output = Result<Vec<Edge>, StoreError>> + Send {
+        async move {
+            if dsts.is_empty() || kinds.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(self
+                .edges_touching(dsts)
+                .await?
+                .into_iter()
+                .filter(|e| dsts.iter().any(|d| d == &e.to) && kinds.iter().any(|k| k == &e.kind))
+                .collect())
+        }
+    }
+
+    fn record_recall_event(
+        &self,
+        event: &RecallEventRecord,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        let _ = event;
+        std::future::ready(Ok(()))
+    }
+
+    fn prune_recall_events(
+        &self,
+        older_than_iso: &str,
+    ) -> impl Future<Output = Result<u64, StoreError>> + Send {
+        let _ = older_than_iso;
+        std::future::ready(Ok(0))
+    }
+
+    fn playbook_recall_agents(
+        &self,
+        playbook_ids: &[String],
+    ) -> impl Future<Output = Result<BTreeMap<String, Vec<String>>, StoreError>> + Send {
+        let _ = playbook_ids;
+        std::future::ready(Ok(BTreeMap::new()))
+    }
+
+    fn recall_events_since(
+        &self,
+        since_iso: &str,
+        workspace: Option<&str>,
+    ) -> impl Future<Output = Result<Vec<StoredRecallEvent>, StoreError>> + Send {
+        let _ = (since_iso, workspace);
         std::future::ready(Ok(Vec::new()))
     }
 

@@ -85,6 +85,7 @@ class RecallResult(WireModel):
     truncated: bool
     included_memories: list[IncludedMemory]
     omitted: list[JsonValue]
+    playbook_ids: list[str] | None = None
     settings: RecallSettings
     seed_count: int | None = None
     expanded_count: int | None = None

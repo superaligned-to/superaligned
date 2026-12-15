@@ -1,9 +1,12 @@
+use std::collections::HashSet;
+
 use crate::core::access::{Erase, Permit};
 use crate::core::graph::types::GraphGcReport;
 use crate::store::port::StorageLike;
 use serde_json::Value;
 
 use super::MemoryService;
+use super::playbooks::{StalenessTrigger, dependency_and_guard_edge_types, node_label};
 use crate::service::fault::Fault;
 
 impl<S: StorageLike + 'static> MemoryService<S> {
@@ -27,9 +30,45 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         {
             return Ok(false);
         }
+        let composite_spec = self.ontology.schema.composite_spec();
+        let pre_trigger = if let Some(spec) = &composite_spec {
+            let dep_guard_types = dependency_and_guard_edge_types(spec);
+            if dep_guard_types.is_empty() {
+                None
+            } else {
+                let incoming = self
+                    .storage
+                    .edges_to_types(&[id.to_owned()], &dep_guard_types)
+                    .await?;
+                if incoming.is_empty() {
+                    None
+                } else {
+                    let summary = self
+                        .storage
+                        .node_by_id(id, None)
+                        .await?
+                        .map(|n| node_label(&n))
+                        .unwrap_or_else(|| id.to_owned());
+                    Some(StalenessTrigger {
+                        incoming_edges: incoming,
+                        summary,
+                    })
+                }
+            }
+        } else {
+            None
+        };
         let erased = self.storage.erase_node(id).await?;
         if !erased {
             return Ok(false);
+        }
+        if let (Some(spec), Some(trig)) = (&composite_spec, pre_trigger) {
+            let mut closed_ids = HashSet::new();
+            closed_ids.insert(id.to_owned());
+            let now_iso = self.now();
+            let _ = self
+                .propagate_playbook_staleness_tx(spec, &[trig], &[], &closed_ids, &now_iso)
+                .await?;
         }
         self.projections.evict_namespace(&namespace).await;
         self.reindex(&namespace);

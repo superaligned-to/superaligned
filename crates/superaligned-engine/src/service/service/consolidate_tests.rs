@@ -172,6 +172,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -199,6 +200,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -254,6 +256,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -322,6 +325,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -358,6 +362,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             session_key: None,
             as_of: Some("2026-03-01T00:00:00.000Z".to_owned()),
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -516,6 +521,7 @@ async fn consolidation_merges_duplicates_promotes_candidates_links_contradiction
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -541,6 +547,7 @@ async fn consolidation_merges_duplicates_promotes_candidates_links_contradiction
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -565,6 +572,7 @@ async fn consolidation_merges_duplicates_promotes_candidates_links_contradiction
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -676,6 +684,7 @@ async fn graph_stored_principal_anchors_first_person_cofounder_recall_end_to_end
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await
@@ -708,6 +717,7 @@ async fn graph_stored_principal_anchors_first_person_cofounder_recall_end_to_end
             session_key: None,
             as_of: None,
             principal: None,
+            agent: None,
         },
     )
     .await

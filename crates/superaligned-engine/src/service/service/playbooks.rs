@@ -1,0 +1,1653 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::core::access::{Permit, Read, Write};
+use crate::core::content_hash::sha256_hex;
+use crate::core::graph::types::{Edge, Node};
+use crate::core::importance::score_importance_in;
+use crate::core::ontology::CompositeSchema;
+use crate::core::rank::canonical_workspace;
+use crate::core::temporal::{iso_instant, parse_instant};
+use crate::core::write_envelope::{
+    EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in, sealed_to_memory_write,
+};
+use crate::service::fault::Fault;
+use crate::store::port::{StorageLike, StoreError};
+
+use super::MemoryService;
+
+pub(crate) const MAX_PLAYBOOK_STEPS: usize = 16;
+pub(crate) const PLAYBOOK_DORMANCY_DAYS: f64 = 30.0;
+pub(crate) const RECALL_EVENTS_RETENTION_DAYS: f64 = 90.0;
+const MS_PER_DAY: f64 = 86_400_000.0;
+const DEFAULT_PLAYBOOK_LIMIT: usize = 100;
+const MAX_PLAYBOOK_LIMIT: usize = 200;
+const DEFAULT_REUSE_DAYS: usize = 7;
+const MAX_REUSE_DAYS: usize = 90;
+const DEFAULT_REUSE_LIMIT: usize = 25;
+const MAX_REUSE_LIMIT: usize = 100;
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+
+const STANDARD_ROOT_PROPS: [&str; 9] = [
+    "name",
+    "intent",
+    "workspace",
+    "lifecycle",
+    "stale_reason",
+    "last_verified_at",
+    "success_count",
+    "failure_count",
+    "last_agent",
+];
+
+const STANDARD_STEP_PROPS: [&str; 5] = ["title", "action", "verify", "on_failure", "order"];
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlaybookListQuery {
+    pub workspace: Option<String>,
+    pub lifecycle: Option<String>,
+    pub q: Option<String>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookGuardInput {
+    pub content: Option<String>,
+    pub recovery: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookReportRequest {
+    pub outcome: String,
+    pub agent: Option<String>,
+    pub failed_step_id: Option<String>,
+    pub note: Option<String>,
+    pub guard: Option<PlaybookGuardInput>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookSchemaView {
+    pub root_types: Vec<String>,
+    pub item_types: Vec<String>,
+    pub entry_edges: Vec<String>,
+    pub sequence_edges: Vec<String>,
+    pub guard_edges: Vec<String>,
+    pub dependency_edges: Vec<String>,
+    pub recovery_edges: Vec<String>,
+}
+
+impl From<&CompositeSchema> for PlaybookSchemaView {
+    fn from(spec: &CompositeSchema) -> Self {
+        Self {
+            root_types: spec.root_types.clone(),
+            item_types: spec.item_types.clone(),
+            entry_edges: spec.entry_edges.clone(),
+            sequence_edges: spec.sequence_edges.clone(),
+            guard_edges: spec.guard_edges.clone(),
+            dependency_edges: spec.dependency_edges.clone(),
+            recovery_edges: spec.recovery_edges.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybooksSummary {
+    pub total: usize,
+    pub active: usize,
+    pub stale: usize,
+    pub dormant: usize,
+    pub total_runs: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookDependencyView {
+    pub id: String,
+    pub label: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub closed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookGuardView {
+    pub id: String,
+    pub content: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub closed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookStepView {
+    pub id: String,
+    pub node_type: String,
+    pub order: i64,
+    pub title: String,
+    pub action: String,
+    pub verify: Option<String>,
+    pub on_failure: Option<String>,
+    pub guards: Vec<PlaybookGuardView>,
+    pub dependencies: Vec<PlaybookDependencyView>,
+    pub custom_properties: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookView {
+    pub id: String,
+    pub node_type: String,
+    pub name: String,
+    pub intent: Option<String>,
+    pub workspace: Option<String>,
+    pub lifecycle: String,
+    pub stale_reason: Option<String>,
+    pub last_verified_at: Option<String>,
+    pub last_agent: Option<String>,
+    pub success_count: i64,
+    pub failure_count: i64,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub agents: Vec<String>,
+    pub dependencies: Vec<PlaybookDependencyView>,
+    pub steps: Vec<PlaybookStepView>,
+    pub custom_properties: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybooksResponse {
+    pub graph: String,
+    pub enabled: bool,
+    pub schema: Option<PlaybookSchemaView>,
+    pub summary: PlaybooksSummary,
+    pub playbooks: Vec<PlaybookView>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReuseQuery {
+    pub days: Option<usize>,
+    pub workspace: Option<String>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReuseTotalsView {
+    pub recalls: usize,
+    pub memories_delivered: usize,
+    pub unique_memories_recalled: usize,
+    pub cross_harness_reuses: usize,
+    pub playbook_recalls: usize,
+    pub active_playbooks: usize,
+    pub stale_playbooks: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentReuseView {
+    pub agent: String,
+    pub recalls: usize,
+    pub memories_delivered: usize,
+    pub playbook_recalls: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrossHarnessFlowView {
+    pub from_agent: String,
+    pub to_agent: String,
+    pub count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyReuseView {
+    pub date: String,
+    pub recalls: usize,
+    pub cross_harness_reuses: usize,
+    pub playbook_recalls: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentTransferView {
+    pub at: String,
+    pub memory_id: String,
+    pub label: String,
+    pub node_type: String,
+    pub workspace: Option<String>,
+    pub from_agent: String,
+    pub to_agent: String,
+    pub actor: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReuseResponse {
+    pub graph: String,
+    pub window_days: usize,
+    pub totals: ReuseTotalsView,
+    pub by_agent: Vec<AgentReuseView>,
+    pub cross_harness_flows: Vec<CrossHarnessFlowView>,
+    pub daily: Vec<DailyReuseView>,
+    pub recent_transfers: Vec<RecentTransferView>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct StalenessTrigger {
+    pub incoming_edges: Vec<Edge>,
+    pub summary: String,
+}
+
+pub(crate) struct LoadedStepChains {
+    pub chains_by_root: HashMap<String, Vec<String>>,
+    pub step_nodes: HashMap<String, Node>,
+    pub sequence_edges_by_src: HashMap<String, Vec<Edge>>,
+}
+
+pub(crate) fn prop_str(props: &Map<String, Value>, key: &str) -> Option<String> {
+    props
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+pub(crate) fn prop_i64(props: &Map<String, Value>, key: &str) -> i64 {
+    props
+        .get(key)
+        .and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_u64().and_then(|n| i64::try_from(n).ok()))
+        })
+        .unwrap_or(0)
+}
+
+pub(crate) fn playbook_lifecycle(node: &Node) -> String {
+    prop_str(&node.properties, "lifecycle")
+        .map(|s| s.to_ascii_lowercase())
+        .filter(|s| matches!(s.as_str(), "active" | "stale" | "dormant"))
+        .unwrap_or_else(|| "active".to_owned())
+}
+
+pub(crate) fn node_label(node: &Node) -> String {
+    if let Some(content) = node
+        .content
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let first_line = content
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or(content);
+        return truncate_chars(first_line, 160);
+    }
+    prop_str(&node.properties, "name")
+        .or_else(|| prop_str(&node.properties, "title"))
+        .or_else(|| prop_str(&node.properties, "subject"))
+        .or_else(|| prop_str(&node.properties, "label"))
+        .unwrap_or_else(|| node.id.clone())
+}
+
+pub(crate) fn node_guard_content(node: &Node) -> String {
+    node.content
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| node_label(node))
+}
+
+pub(crate) fn is_node_closed(node: &Node, row_closed: bool) -> bool {
+    if row_closed {
+        return true;
+    }
+    if node
+        .invalid_at
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        return true;
+    }
+    if node
+        .properties
+        .get("retracted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    if let Some(status) = prop_str(&node.properties, "status") {
+        return matches!(
+            status.to_ascii_lowercase().as_str(),
+            "superseded" | "archived" | "forgotten" | "retired"
+        );
+    }
+    false
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn custom_props(props: &Map<String, Value>, standard: &[&str]) -> Map<String, Value> {
+    let mut out = Map::new();
+    for (k, v) in props {
+        if !standard.iter().any(|s| s == k) {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    out
+}
+
+fn node_agent_provenance(node: &Node) -> Option<String> {
+    prop_str(&node.properties, "agent")
+        .or_else(|| prop_str(&node.properties, "last_agent"))
+        .or_else(|| prop_str(&node.properties, "created_by"))
+        .or_else(|| prop_str(&node.properties, "createdBy"))
+        .or_else(|| prop_str(&node.provenance, "agent"))
+        .or_else(|| prop_str(&node.provenance, "created_by"))
+        .or_else(|| prop_str(&node.provenance, "createdBy"))
+}
+
+fn node_timestamp(node: &Node, key: &str) -> Option<String> {
+    prop_str(&node.provenance, key).or_else(|| prop_str(&node.properties, key))
+}
+
+fn workspace_matches_filter(node_ws: Option<&str>, filter: Option<&str>) -> bool {
+    let Some(target) = filter
+        .map(|w| canonical_workspace(w, None))
+        .filter(|s| !s.is_empty())
+    else {
+        return true;
+    };
+    node_ws
+        .map(|w| canonical_workspace(w, None))
+        .is_some_and(|w| !w.is_empty() && w == target)
+}
+
+pub(crate) fn dependency_and_guard_edge_types(spec: &CompositeSchema) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    for k in &spec.dependency_edges {
+        out.insert(k.clone());
+    }
+    for k in &spec.guard_edges {
+        out.insert(k.clone());
+    }
+    out.into_iter().collect()
+}
+
+fn back_edge_types(spec: &CompositeSchema) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    for k in &spec.entry_edges {
+        out.insert(k.clone());
+    }
+    for k in &spec.sequence_edges {
+        out.insert(k.clone());
+    }
+    out.into_iter().collect()
+}
+
+fn aux_edge_types(spec: &CompositeSchema) -> Vec<String> {
+    let mut out = BTreeSet::new();
+    for k in &spec.guard_edges {
+        out.insert(k.clone());
+    }
+    for k in &spec.dependency_edges {
+        out.insert(k.clone());
+    }
+    for k in &spec.recovery_edges {
+        out.insert(k.clone());
+    }
+    out.into_iter().collect()
+}
+
+fn step_sort_key<'a>(node: Option<&Node>, edge: &'a Edge) -> (i64, &'a str) {
+    let ord = node
+        .and_then(|n| n.properties.get("order"))
+        .and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_u64().and_then(|u| i64::try_from(u).ok()))
+        })
+        .unwrap_or(i64::MAX);
+    (ord, edge.id.as_str())
+}
+
+pub(crate) async fn load_step_chains_batched<S: StorageLike>(
+    storage: &S,
+    spec: &CompositeSchema,
+    root_ids: &[String],
+) -> Result<LoadedStepChains, StoreError> {
+    if root_ids.is_empty() || spec.entry_edges.is_empty() {
+        return Ok(LoadedStepChains {
+            chains_by_root: HashMap::new(),
+            step_nodes: HashMap::new(),
+            sequence_edges_by_src: HashMap::new(),
+        });
+    }
+
+    let entry_edges = storage
+        .edges_from_types(root_ids, &spec.entry_edges)
+        .await?;
+    let mut entry_by_root: HashMap<String, Vec<Edge>> = HashMap::new();
+    let mut discovered_steps: BTreeSet<String> = BTreeSet::new();
+    let mut frontier: Vec<String> = Vec::new();
+    for edge in entry_edges {
+        if discovered_steps.insert(edge.to.clone()) {
+            frontier.push(edge.to.clone());
+        }
+        entry_by_root
+            .entry(edge.from.clone())
+            .or_default()
+            .push(edge);
+    }
+
+    let mut sequence_edges_by_src: HashMap<String, Vec<Edge>> = HashMap::new();
+    if !spec.sequence_edges.is_empty() {
+        let mut hops = 0usize;
+        while !frontier.is_empty() && hops < MAX_PLAYBOOK_STEPS {
+            let seq_edges = storage
+                .edges_from_types(&frontier, &spec.sequence_edges)
+                .await?;
+            let mut next_frontier: Vec<String> = Vec::new();
+            for edge in seq_edges {
+                if discovered_steps.insert(edge.to.clone()) {
+                    next_frontier.push(edge.to.clone());
+                }
+                sequence_edges_by_src
+                    .entry(edge.from.clone())
+                    .or_default()
+                    .push(edge);
+            }
+            frontier = next_frontier;
+            hops += 1;
+        }
+    }
+
+    let step_ids: Vec<String> = discovered_steps.into_iter().collect();
+    let step_nodes: HashMap<String, Node> = storage
+        .nodes_by_ids(&step_ids)
+        .await?
+        .into_iter()
+        .map(|n| (n.id.clone(), n))
+        .collect();
+
+    let mut chains_by_root: HashMap<String, Vec<String>> = HashMap::with_capacity(root_ids.len());
+    for root_id in root_ids {
+        let mut chain: Vec<String> = Vec::new();
+        let mut visited: HashSet<String> = HashSet::new();
+        let mut entries = entry_by_root.remove(root_id).unwrap_or_default();
+        entries.sort_by(|a, b| {
+            step_sort_key(step_nodes.get(&a.to), a).cmp(&step_sort_key(step_nodes.get(&b.to), b))
+        });
+        for entry in entries {
+            if chain.len() >= MAX_PLAYBOOK_STEPS {
+                break;
+            }
+            let mut cur = entry.to;
+            while chain.len() < MAX_PLAYBOOK_STEPS {
+                if !step_nodes.contains_key(&cur) || !visited.insert(cur.clone()) {
+                    break;
+                }
+                chain.push(cur.clone());
+                let Some(next_edges) = sequence_edges_by_src.get(&cur) else {
+                    break;
+                };
+                let mut candidates: Vec<&Edge> = next_edges
+                    .iter()
+                    .filter(|e| step_nodes.contains_key(&e.to) && !visited.contains(&e.to))
+                    .collect();
+                if candidates.is_empty() {
+                    break;
+                }
+                candidates.sort_by(|a, b| {
+                    step_sort_key(step_nodes.get(&a.to), a)
+                        .cmp(&step_sort_key(step_nodes.get(&b.to), b))
+                });
+                cur = candidates[0].to.clone();
+            }
+        }
+        chains_by_root.insert(root_id.clone(), chain);
+    }
+
+    Ok(LoadedStepChains {
+        chains_by_root,
+        step_nodes,
+        sequence_edges_by_src,
+    })
+}
+
+pub(crate) fn playbook_dormancy_ref_ms(node: &Node) -> Option<f64> {
+    prop_str(&node.properties, "last_verified_at")
+        .or_else(|| node_timestamp(node, "updated_at"))
+        .or_else(|| node_timestamp(node, "created_at"))
+        .and_then(|ts| parse_instant(&ts))
+}
+
+impl<S: StorageLike + 'static> MemoryService<S> {
+    pub(crate) async fn propagate_playbook_staleness_tx(
+        &self,
+        spec: &CompositeSchema,
+        pre_captured: &[StalenessTrigger],
+        changed_dep_ids: &[String],
+        closed_ids: &HashSet<String>,
+        now_iso: &str,
+    ) -> Result<usize, Fault> {
+        let dep_guard_types = dependency_and_guard_edge_types(spec);
+        if dep_guard_types.is_empty() {
+            return Ok(0);
+        }
+
+        let mut affected_sources: BTreeMap<String, String> = BTreeMap::new();
+        for trig in pre_captured {
+            for edge in &trig.incoming_edges {
+                affected_sources
+                    .entry(edge.from.clone())
+                    .or_insert_with(|| trig.summary.clone());
+            }
+        }
+
+        let unique_deps: Vec<String> = changed_dep_ids
+            .iter()
+            .filter(|id| !id.is_empty())
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if !unique_deps.is_empty() {
+            let incoming = self
+                .storage
+                .edges_to_types(&unique_deps, &dep_guard_types)
+                .await?;
+            if !incoming.is_empty() {
+                let dep_nodes: HashMap<String, Node> = self
+                    .storage
+                    .latest_nodes_by_ids(&unique_deps)
+                    .await?
+                    .into_iter()
+                    .map(|(n, _)| (n.id.clone(), n))
+                    .collect();
+                for edge in incoming {
+                    let summary = dep_nodes
+                        .get(&edge.to)
+                        .map(node_label)
+                        .unwrap_or_else(|| edge.to.clone());
+                    affected_sources.entry(edge.from).or_insert(summary);
+                }
+            }
+        }
+
+        if affected_sources.is_empty() {
+            return Ok(0);
+        }
+
+        let back_types = back_edge_types(spec);
+        let mut reason_for: HashMap<String, String> = affected_sources
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let mut visited: HashSet<String> = affected_sources.keys().cloned().collect();
+        let mut frontier: Vec<String> = affected_sources.keys().cloned().collect();
+        let mut affected_roots: BTreeMap<String, String> = BTreeMap::new();
+
+        for _ in 0..=(MAX_PLAYBOOK_STEPS + 2) {
+            if frontier.is_empty() {
+                break;
+            }
+            let kinds = self.storage.node_kinds(&frontier).await?;
+            let mut non_roots: Vec<String> = Vec::new();
+            for id in &frontier {
+                if closed_ids.contains(id) {
+                    continue;
+                }
+                let Some(kind) = kinds.get(id) else {
+                    continue;
+                };
+                if spec.is_root_type(kind) {
+                    if let Some(summary) = reason_for.get(id) {
+                        affected_roots
+                            .entry(id.clone())
+                            .or_insert_with(|| summary.clone());
+                    }
+                } else {
+                    non_roots.push(id.clone());
+                }
+            }
+            if non_roots.is_empty() || back_types.is_empty() {
+                break;
+            }
+            let incoming = self.storage.edges_to_types(&non_roots, &back_types).await?;
+            let mut next_frontier: Vec<String> = Vec::new();
+            for edge in incoming {
+                if visited.insert(edge.from.clone()) {
+                    let summary = reason_for
+                        .get(&edge.to)
+                        .cloned()
+                        .unwrap_or_else(|| edge.to.clone());
+                    reason_for.insert(edge.from.clone(), summary);
+                    next_frontier.push(edge.from);
+                }
+            }
+            frontier = next_frontier;
+        }
+
+        if affected_roots.is_empty() {
+            return Ok(0);
+        }
+
+        let root_ids: Vec<String> = affected_roots.keys().cloned().collect();
+        let roots = self.storage.nodes_by_ids(&root_ids).await?;
+        let mut updated = 0usize;
+        for mut root in roots {
+            if closed_ids.contains(&root.id) || playbook_lifecycle(&root) == "dormant" {
+                continue;
+            }
+            let summary = affected_roots
+                .get(&root.id)
+                .cloned()
+                .unwrap_or_else(|| "unknown".to_owned());
+            root.properties
+                .insert("lifecycle".to_owned(), Value::String("stale".to_owned()));
+            root.properties.insert(
+                "stale_reason".to_owned(),
+                Value::String(format!("Dependency changed: {summary}")),
+            );
+            root.provenance
+                .insert("updated_at".to_owned(), Value::String(now_iso.to_owned()));
+            if self.storage.set_node(&root).await? {
+                updated += 1;
+            }
+        }
+        Ok(updated)
+    }
+
+    pub async fn list_playbooks(
+        &self,
+        permit: Permit<'_, Read>,
+        query: &PlaybookListQuery,
+    ) -> Result<PlaybooksResponse, Fault> {
+        self.check_graph(permit)?;
+        let graph = self.graph().as_str().to_owned();
+        let Some(spec) = self.ontology.schema.composite_spec() else {
+            return Ok(PlaybooksResponse {
+                graph,
+                enabled: false,
+                schema: None,
+                summary: PlaybooksSummary::default(),
+                playbooks: Vec::new(),
+            });
+        };
+
+        let lifecycle_filter = match query
+            .lifecycle
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            None => None,
+            Some("all") => Some("all"),
+            Some("active") => Some("active"),
+            Some("stale") => Some("stale"),
+            Some("dormant") => Some("dormant"),
+            Some(other) => {
+                return Err(Fault::bad_request(format!(
+                    "invalid lifecycle filter: {other}"
+                )));
+            }
+        };
+        let limit = query
+            .limit
+            .unwrap_or(DEFAULT_PLAYBOOK_LIMIT)
+            .clamp(1, MAX_PLAYBOOK_LIMIT);
+        let q_lower = query
+            .q
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_ascii_lowercase);
+
+        self.drain_records(DRAIN_TIMEOUT).await;
+
+        let all_roots = self.storage.nodes_by_types(&spec.root_types).await?;
+        let ws_roots: Vec<Node> = all_roots
+            .into_iter()
+            .filter(|root| {
+                workspace_matches_filter(
+                    prop_str(&root.properties, "workspace").as_deref(),
+                    query.workspace.as_deref(),
+                )
+            })
+            .collect();
+
+        let mut summary = PlaybooksSummary::default();
+        for root in &ws_roots {
+            summary.total += 1;
+            match playbook_lifecycle(root).as_str() {
+                "stale" => summary.stale += 1,
+                "dormant" => summary.dormant += 1,
+                _ => summary.active += 1,
+            }
+            let runs = prop_i64(&root.properties, "success_count")
+                .saturating_add(prop_i64(&root.properties, "failure_count"));
+            summary.total_runs = summary.total_runs.saturating_add(runs);
+        }
+
+        let candidate_roots: Vec<Node> = ws_roots
+            .into_iter()
+            .filter(|root| {
+                let lc = playbook_lifecycle(root);
+                match lifecycle_filter {
+                    None => lc != "dormant",
+                    Some("all") => true,
+                    Some(want) => lc == want,
+                }
+            })
+            .collect();
+
+        let mut views = self.assemble_playbook_views(&spec, candidate_roots).await?;
+        if let Some(needle) = q_lower.as_deref() {
+            views.retain(|pb| playbook_matches_query(pb, needle));
+        }
+
+        views.sort_by(|a, b| {
+            lifecycle_sort_rank(&a.lifecycle)
+                .cmp(&lifecycle_sort_rank(&b.lifecycle))
+                .then_with(|| b.success_count.cmp(&a.success_count))
+                .then_with(|| b.updated_at.cmp(&a.updated_at))
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        views.truncate(limit);
+
+        Ok(PlaybooksResponse {
+            graph,
+            enabled: true,
+            schema: Some(PlaybookSchemaView::from(&spec)),
+            summary,
+            playbooks: views,
+        })
+    }
+
+    pub async fn get_playbook_view(
+        &self,
+        permit: Permit<'_, Read>,
+        id: &str,
+    ) -> Result<Option<PlaybookView>, Fault> {
+        self.check_graph(permit)?;
+        let Some(spec) = self.ontology.schema.composite_spec() else {
+            return Ok(None);
+        };
+        let Some(root) = self.storage.node_by_id(id, None).await? else {
+            return Ok(None);
+        };
+        if !spec.is_root_type(&root.kind) {
+            return Ok(None);
+        }
+        let mut views = self.assemble_playbook_views(&spec, vec![root]).await?;
+        Ok(views.pop())
+    }
+
+    async fn assemble_playbook_views(
+        &self,
+        spec: &CompositeSchema,
+        roots: Vec<Node>,
+    ) -> Result<Vec<PlaybookView>, Fault> {
+        if roots.is_empty() {
+            return Ok(Vec::new());
+        }
+        let root_ids: Vec<String> = roots.iter().map(|n| n.id.clone()).collect();
+        let loaded = load_step_chains_batched(&*self.storage, spec, &root_ids).await?;
+
+        let mut aux_srcs: BTreeSet<String> = root_ids.iter().cloned().collect();
+        for id in loaded.step_nodes.keys() {
+            aux_srcs.insert(id.clone());
+        }
+        let aux_srcs_vec: Vec<String> = aux_srcs.into_iter().collect();
+        let aux_types = aux_edge_types(spec);
+        let aux_edges = if aux_types.is_empty() {
+            Vec::new()
+        } else {
+            self.storage
+                .edges_from_types(&aux_srcs_vec, &aux_types)
+                .await?
+        };
+
+        let target_ids: Vec<String> = aux_edges
+            .iter()
+            .map(|e| e.to.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let targets: HashMap<String, (Node, bool)> = self
+            .storage
+            .latest_nodes_by_ids(&target_ids)
+            .await?
+            .into_iter()
+            .map(|(n, closed)| (n.id.clone(), (n, closed)))
+            .collect();
+
+        let recall_agents = self.storage.playbook_recall_agents(&root_ids).await?;
+
+        let mut edges_by_src: HashMap<String, Vec<Edge>> = HashMap::new();
+        for edge in aux_edges {
+            edges_by_src
+                .entry(edge.from.clone())
+                .or_default()
+                .push(edge);
+        }
+
+        let mut out = Vec::with_capacity(roots.len());
+        for root in roots {
+            let root_edges = edges_by_src.get(&root.id);
+            let mut dependencies = Vec::new();
+            if let Some(edges) = root_edges {
+                for edge in edges {
+                    if spec.is_dependency_edge(&edge.kind) {
+                        dependencies.push(dependency_view(&edge.to, targets.get(&edge.to)));
+                    }
+                }
+            }
+            dependencies.sort_by(|a, b| a.id.cmp(&b.id));
+            dependencies.dedup_by(|a, b| a.id == b.id);
+
+            let chain = loaded
+                .chains_by_root
+                .get(&root.id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let mut steps = Vec::with_capacity(chain.len());
+            for (idx, step_id) in chain.iter().enumerate() {
+                let Some(step_node) = loaded.step_nodes.get(step_id) else {
+                    continue;
+                };
+                let step_edges = edges_by_src.get(step_id);
+                let mut guards = Vec::new();
+                let mut step_deps = Vec::new();
+                let mut recovery_from_edge: Option<String> = None;
+                if let Some(edges) = step_edges {
+                    for edge in edges {
+                        if spec.is_guard_edge(&edge.kind) {
+                            guards.push(guard_view(&edge.to, targets.get(&edge.to)));
+                        } else if spec.is_dependency_edge(&edge.kind) {
+                            step_deps.push(dependency_view(&edge.to, targets.get(&edge.to)));
+                        } else if spec.is_recovery_edge(&edge.kind) && recovery_from_edge.is_none()
+                        {
+                            recovery_from_edge = targets
+                                .get(&edge.to)
+                                .map(|(n, _)| node_guard_content(n))
+                                .or_else(|| Some(edge.to.clone()));
+                        }
+                    }
+                }
+                guards.sort_by(|a, b| a.id.cmp(&b.id));
+                guards.dedup_by(|a, b| a.id == b.id);
+                step_deps.sort_by(|a, b| a.id.cmp(&b.id));
+                step_deps.dedup_by(|a, b| a.id == b.id);
+
+                let fallback_order = i64::try_from(idx + 1).unwrap_or(i64::MAX);
+                let order = step_node
+                    .properties
+                    .get("order")
+                    .and_then(|v| {
+                        v.as_i64()
+                            .or_else(|| v.as_u64().and_then(|u| i64::try_from(u).ok()))
+                    })
+                    .unwrap_or(fallback_order);
+                let on_failure =
+                    prop_str(&step_node.properties, "on_failure").or(recovery_from_edge);
+                steps.push(PlaybookStepView {
+                    id: step_node.id.clone(),
+                    node_type: step_node.kind.clone(),
+                    order,
+                    title: prop_str(&step_node.properties, "title")
+                        .unwrap_or_else(|| node_label(step_node)),
+                    action: prop_str(&step_node.properties, "action").unwrap_or_default(),
+                    verify: prop_str(&step_node.properties, "verify"),
+                    on_failure,
+                    guards,
+                    dependencies: step_deps,
+                    custom_properties: custom_props(&step_node.properties, &STANDARD_STEP_PROPS),
+                });
+            }
+
+            let mut agents: BTreeSet<String> = BTreeSet::new();
+            for candidate in [
+                prop_str(&root.properties, "last_agent"),
+                prop_str(&root.properties, "agent"),
+                prop_str(&root.provenance, "agent"),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                agents.insert(candidate);
+            }
+            if let Some(recalled) = recall_agents.get(&root.id) {
+                for a in recalled {
+                    let trimmed = a.trim();
+                    if !trimmed.is_empty() {
+                        agents.insert(trimmed.to_owned());
+                    }
+                }
+            }
+
+            out.push(PlaybookView {
+                id: root.id.clone(),
+                node_type: root.kind.clone(),
+                name: prop_str(&root.properties, "name").unwrap_or_else(|| node_label(&root)),
+                intent: prop_str(&root.properties, "intent"),
+                workspace: prop_str(&root.properties, "workspace"),
+                lifecycle: playbook_lifecycle(&root),
+                stale_reason: prop_str(&root.properties, "stale_reason"),
+                last_verified_at: prop_str(&root.properties, "last_verified_at"),
+                last_agent: prop_str(&root.properties, "last_agent"),
+                success_count: prop_i64(&root.properties, "success_count"),
+                failure_count: prop_i64(&root.properties, "failure_count"),
+                created_at: node_timestamp(&root, "created_at"),
+                updated_at: node_timestamp(&root, "updated_at"),
+                agents: agents.into_iter().collect(),
+                dependencies,
+                steps,
+                custom_properties: custom_props(&root.properties, &STANDARD_ROOT_PROPS),
+            });
+        }
+
+        Ok(out)
+    }
+
+    pub async fn report_playbook_outcome(
+        &self,
+        permit: Permit<'_, Write>,
+        id: &str,
+        req: &PlaybookReportRequest,
+    ) -> Result<PlaybookView, Fault> {
+        self.check_graph(permit)?;
+        let Some(spec) = self.ontology.schema.composite_spec() else {
+            return Err(Fault::not_found(format!("playbook {id} not found")));
+        };
+        let outcome = req.outcome.trim().to_ascii_lowercase();
+        if !matches!(
+            outcome.as_str(),
+            "succeeded" | "failed" | "stale" | "dormant"
+        ) {
+            return Err(Fault::bad_request(format!(
+                "outcome must be one of succeeded, failed, stale, dormant; got {:?}",
+                req.outcome
+            )));
+        }
+
+        let agent = req
+            .agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let note = req
+            .note
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let failed_step_id = req
+            .failed_step_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let guard_content = req
+            .guard
+            .as_ref()
+            .and_then(|g| g.content.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let guard_recovery = req
+            .guard
+            .as_ref()
+            .and_then(|g| g.recovery.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+
+        let namespace = self.graph().as_str().to_owned();
+        let actor = permit.actor().clone();
+        let lock = format!("write:{}", sha256_hex(&namespace));
+        let held_fault: Mutex<Option<Fault>> = Mutex::new(None);
+        let spec_ref = &spec;
+
+        let res = self
+            .storage
+            .with_lock(
+                &lock,
+                Box::pin(async {
+                    match self
+                        .exec_playbook_report_tx(
+                            spec_ref,
+                            id,
+                            &outcome,
+                            agent.as_deref(),
+                            failed_step_id.as_deref(),
+                            note.as_deref(),
+                            guard_content.as_deref(),
+                            guard_recovery.as_deref(),
+                            &namespace,
+                            &actor,
+                        )
+                        .await
+                    {
+                        Ok(wrote_memory) => Ok(wrote_memory),
+                        Err(fault) => {
+                            let msg = fault.to_string();
+                            if let Ok(mut guard) = held_fault.lock() {
+                                *guard = Some(fault);
+                            }
+                            Err(StoreError::message(msg))
+                        }
+                    }
+                }),
+            )
+            .await;
+
+        let wrote_memory = match res {
+            Ok(flag) => flag,
+            Err(store_err) => {
+                if let Ok(mut guard) = held_fault.lock()
+                    && let Some(fault) = guard.take()
+                {
+                    return Err(fault);
+                }
+                return Err(Fault::from(store_err));
+            }
+        };
+
+        if wrote_memory {
+            self.reindex(&namespace);
+        }
+
+        let Some(root) = self.storage.node_by_id(id, None).await? else {
+            return Err(Fault::not_found(format!("playbook {id} not found")));
+        };
+        let mut views = self.assemble_playbook_views(&spec, vec![root]).await?;
+        views
+            .pop()
+            .ok_or_else(|| Fault::not_found(format!("playbook {id} not found")))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "atomic report transaction receives validated scalar parameters"
+    )]
+    async fn exec_playbook_report_tx(
+        &self,
+        spec: &CompositeSchema,
+        id: &str,
+        outcome: &str,
+        agent: Option<&str>,
+        failed_step_id: Option<&str>,
+        note: Option<&str>,
+        guard_content: Option<&str>,
+        guard_recovery: Option<&str>,
+        namespace: &str,
+        actor: &crate::core::access::Actor,
+    ) -> Result<bool, Fault> {
+        let Some(mut root) = self.storage.node_by_id(id, None).await? else {
+            return Err(Fault::not_found(format!("playbook {id} not found")));
+        };
+        if !spec.is_root_type(&root.kind) {
+            return Err(Fault::not_found(format!("playbook {id} not found")));
+        }
+
+        let now_iso = self.now();
+        let mut wrote_memory = false;
+
+        match outcome {
+            "succeeded" => {
+                let next_count = prop_i64(&root.properties, "success_count").saturating_add(1);
+                root.properties
+                    .insert("success_count".to_owned(), Value::from(next_count));
+                root.properties.insert(
+                    "last_verified_at".to_owned(),
+                    Value::String(now_iso.clone()),
+                );
+                if let Some(a) = agent {
+                    root.properties
+                        .insert("last_agent".to_owned(), Value::String(a.to_owned()));
+                }
+                root.properties.remove("stale_reason");
+                root.properties
+                    .insert("lifecycle".to_owned(), Value::String("active".to_owned()));
+            }
+            "failed" => {
+                let next_count = prop_i64(&root.properties, "failure_count").saturating_add(1);
+                root.properties
+                    .insert("failure_count".to_owned(), Value::from(next_count));
+                if let Some(a) = agent {
+                    root.properties
+                        .insert("last_agent".to_owned(), Value::String(a.to_owned()));
+                }
+                if let Some(n) = note {
+                    root.properties
+                        .insert("lifecycle".to_owned(), Value::String("stale".to_owned()));
+                    root.properties
+                        .insert("stale_reason".to_owned(), Value::String(n.to_owned()));
+                }
+
+                if guard_content.is_some() || guard_recovery.is_some() {
+                    let loaded = load_step_chains_batched(
+                        &*self.storage,
+                        spec,
+                        std::slice::from_ref(&root.id),
+                    )
+                    .await?;
+                    let chain = loaded
+                        .chains_by_root
+                        .get(&root.id)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+
+                    let step_node = if let Some(sid) = failed_step_id {
+                        if !chain.iter().any(|c| c == sid) {
+                            return Err(Fault::bad_request(format!(
+                                "failedStepId {sid} is not a step of playbook {id}"
+                            )));
+                        }
+                        loaded.step_nodes.get(sid).cloned()
+                    } else {
+                        None
+                    };
+
+                    if let Some(recovery) = guard_recovery {
+                        let Some(mut step) = step_node.clone() else {
+                            return Err(Fault::bad_request(
+                                "failedStepId is required to update step on_failure recovery",
+                            ));
+                        };
+                        step.properties
+                            .insert("on_failure".to_owned(), Value::String(recovery.to_owned()));
+                        step.provenance
+                            .insert("updated_at".to_owned(), Value::String(now_iso.clone()));
+                        self.ontology
+                            .schema
+                            .validate_node(&step.kind, &step.properties)
+                            .map_err(Fault::bad_request)?;
+                        self.storage.set_node(&step).await?;
+                    }
+
+                    if let Some(content) = guard_content {
+                        let category = if self.vocab.accepts_category("warning") {
+                            "warning".to_owned()
+                        } else {
+                            self.vocab.fallback().to_owned()
+                        };
+                        let importance = score_importance_in(content, &category, &self.vocab, &[]);
+                        let workspace = prop_str(&root.properties, "workspace");
+                        let mut envelope = compose_memory_envelope_in(
+                            &MemoryWriteInput {
+                                content: content.to_owned(),
+                                category: category.clone(),
+                                source: "playbook_report".to_owned(),
+                                namespace: namespace.to_owned(),
+                                workspace,
+                                importance: Some(importance),
+                                agent: agent.map(str::to_owned),
+                                actor: Some(actor.clone()),
+                                ..MemoryWriteInput::default()
+                            },
+                            &EnvelopeContext {
+                                now: now_iso.clone(),
+                                session_key: format!("playbook:{id}"),
+                            },
+                            &self.vocab,
+                        )
+                        .map_err(|e| Fault::bad_request(e.message))?;
+
+                        if let Some(pinned) = self.ontology_binding.pinned() {
+                            envelope
+                                .frontmatter
+                                .set("ontology_graph", Value::String(pinned.graph.clone()));
+                            envelope
+                                .frontmatter
+                                .set("ontology_revision", Value::from(pinned.revision));
+                        }
+
+                        self.storage
+                            .write_memory(sealed_to_memory_write(&envelope))
+                            .await?;
+                        wrote_memory = true;
+                        let mem_id = envelope.frontmatter.id().unwrap_or_default().to_owned();
+
+                        let (src_id, src_kind) = match &step_node {
+                            Some(step) => (step.id.as_str(), step.kind.as_str()),
+                            None => (root.id.as_str(), root.kind.as_str()),
+                        };
+                        let guard_edge_kind = spec
+                            .guard_edges
+                            .iter()
+                            .find(|ek| {
+                                self.ontology
+                                    .schema
+                                    .validate_edge(ek, src_kind, &category, &Map::new())
+                                    .is_ok()
+                            })
+                            .or_else(|| spec.guard_edges.first());
+                        if let Some(edge_kind) = guard_edge_kind {
+                            self.ontology
+                                .schema
+                                .validate_edge(edge_kind, src_kind, &category, &Map::new())
+                                .map_err(Fault::bad_request)?;
+                            let mut provenance = Map::new();
+                            if let Some(a) = agent {
+                                provenance.insert("agent".to_owned(), Value::String(a.to_owned()));
+                            }
+                            self.storage
+                                .add_edge(Edge {
+                                    id: String::new(),
+                                    kind: edge_kind.clone(),
+                                    from: src_id.to_owned(),
+                                    to: mem_id,
+                                    properties: Map::new(),
+                                    valid_at: None,
+                                    invalid_at: None,
+                                    provenance,
+                                })
+                                .await?;
+                        }
+                    }
+                }
+            }
+            "stale" => {
+                root.properties
+                    .insert("lifecycle".to_owned(), Value::String("stale".to_owned()));
+                if let Some(n) = note {
+                    root.properties
+                        .insert("stale_reason".to_owned(), Value::String(n.to_owned()));
+                }
+            }
+            "dormant" => {
+                root.properties
+                    .insert("lifecycle".to_owned(), Value::String("dormant".to_owned()));
+            }
+            _ => {}
+        }
+
+        root.provenance
+            .insert("updated_at".to_owned(), Value::String(now_iso));
+        self.ontology
+            .schema
+            .validate_node(&root.kind, &root.properties)
+            .map_err(Fault::bad_request)?;
+        self.storage.set_node(&root).await?;
+        Ok(wrote_memory)
+    }
+
+    pub async fn delete_playbook(
+        &self,
+        permit: Permit<'_, Write>,
+        id: &str,
+    ) -> Result<bool, Fault> {
+        self.check_graph(permit)?;
+        let Some(spec) = self.ontology.schema.composite_spec() else {
+            return Ok(false);
+        };
+        let namespace = self.graph().as_str().to_owned();
+        let lock = format!("write:{}", sha256_hex(&namespace));
+        let held_fault: Mutex<Option<Fault>> = Mutex::new(None);
+        let spec_ref = &spec;
+
+        let res = self
+            .storage
+            .with_lock(
+                &lock,
+                Box::pin(async {
+                    match self.exec_delete_playbook_tx(spec_ref, id).await {
+                        Ok(deleted) => Ok(deleted),
+                        Err(fault) => {
+                            let msg = fault.to_string();
+                            if let Ok(mut guard) = held_fault.lock() {
+                                *guard = Some(fault);
+                            }
+                            Err(StoreError::message(msg))
+                        }
+                    }
+                }),
+            )
+            .await;
+
+        match res {
+            Ok(deleted) => Ok(deleted),
+            Err(store_err) => {
+                if let Ok(mut guard) = held_fault.lock()
+                    && let Some(fault) = guard.take()
+                {
+                    return Err(fault);
+                }
+                Err(Fault::from(store_err))
+            }
+        }
+    }
+
+    async fn exec_delete_playbook_tx(
+        &self,
+        spec: &CompositeSchema,
+        id: &str,
+    ) -> Result<bool, Fault> {
+        let Some(root) = self.storage.node_by_id(id, None).await? else {
+            return Ok(false);
+        };
+        if !spec.is_root_type(&root.kind) {
+            return Ok(false);
+        }
+        let loaded =
+            load_step_chains_batched(&*self.storage, spec, std::slice::from_ref(&root.id)).await?;
+        let steps = loaded
+            .chains_by_root
+            .get(&root.id)
+            .cloned()
+            .unwrap_or_default();
+
+        let exclusive_steps = if steps.is_empty() {
+            Vec::new()
+        } else {
+            let back_types = back_edge_types(spec);
+            let incoming = self.storage.edges_to_types(&steps, &back_types).await?;
+            let step_set: HashSet<&str> = steps.iter().map(String::as_str).collect();
+            let mut shared: HashSet<String> = HashSet::new();
+            let mut queue: VecDeque<String> = VecDeque::new();
+            for edge in incoming {
+                if edge.from != root.id
+                    && !step_set.contains(edge.from.as_str())
+                    && shared.insert(edge.to.clone())
+                {
+                    queue.push_back(edge.to);
+                }
+            }
+            while let Some(cur) = queue.pop_front() {
+                if let Some(next_edges) = loaded.sequence_edges_by_src.get(&cur) {
+                    for edge in next_edges {
+                        if step_set.contains(edge.to.as_str()) && shared.insert(edge.to.clone()) {
+                            queue.push_back(edge.to.clone());
+                        }
+                    }
+                }
+            }
+            steps
+                .into_iter()
+                .filter(|sid| !shared.contains(sid))
+                .collect()
+        };
+
+        let closed = self.storage.close_node(&root.id).await?;
+        for sid in exclusive_steps {
+            let _ = self.storage.close_node(&sid).await?;
+        }
+        Ok(closed)
+    }
+
+    pub async fn query_reuse_metrics(
+        &self,
+        permit: Permit<'_, Read>,
+        query: &ReuseQuery,
+    ) -> Result<ReuseResponse, Fault> {
+        self.check_graph(permit)?;
+        let graph = self.graph().as_str().to_owned();
+        let window_days = query
+            .days
+            .unwrap_or(DEFAULT_REUSE_DAYS)
+            .clamp(1, MAX_REUSE_DAYS);
+        let limit = query
+            .limit
+            .unwrap_or(DEFAULT_REUSE_LIMIT)
+            .clamp(1, MAX_REUSE_LIMIT);
+        let ws_filter = query
+            .workspace
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        self.drain_records(DRAIN_TIMEOUT).await;
+
+        let now_ms = (self.clock.wall_ms)();
+        let since_ms = now_ms - (window_days as f64) * MS_PER_DAY;
+        let since_iso = iso_instant(since_ms).unwrap_or_else(|| self.now());
+
+        let events = self
+            .storage
+            .recall_events_since(&since_iso, ws_filter)
+            .await?;
+
+        let all_mem_ids: Vec<String> = events
+            .iter()
+            .flat_map(|e| e.memory_ids.iter().cloned())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let node_map: HashMap<String, Node> = self
+            .storage
+            .latest_nodes_by_ids(&all_mem_ids)
+            .await?
+            .into_iter()
+            .map(|(n, _)| (n.id.clone(), n))
+            .collect();
+
+        let (active_playbooks, stale_playbooks) =
+            if let Some(spec) = self.ontology.schema.composite_spec() {
+                let roots = self.storage.nodes_by_types(&spec.root_types).await?;
+                let mut active = 0usize;
+                let mut stale = 0usize;
+                for root in roots {
+                    if !workspace_matches_filter(
+                        prop_str(&root.properties, "workspace").as_deref(),
+                        ws_filter,
+                    ) {
+                        continue;
+                    }
+                    match playbook_lifecycle(&root).as_str() {
+                        "stale" => stale += 1,
+                        "dormant" => {}
+                        _ => active += 1,
+                    }
+                }
+                (active, stale)
+            } else {
+                (0, 0)
+            };
+
+        let mut totals = ReuseTotalsView {
+            recalls: events.len(),
+            active_playbooks,
+            stale_playbooks,
+            ..ReuseTotalsView::default()
+        };
+        let mut unique_memories: HashSet<String> = HashSet::new();
+        let mut by_agent_map: BTreeMap<String, AgentReuseView> = BTreeMap::new();
+        let mut flows_map: BTreeMap<(String, String), usize> = BTreeMap::new();
+        let mut daily_map: BTreeMap<String, DailyReuseView> = BTreeMap::new();
+        let mut recent_transfers: Vec<RecentTransferView> = Vec::new();
+
+        for ev in &events {
+            let to_agent = ev.agent.as_deref().map(str::trim).filter(|s| !s.is_empty());
+            let agent_key = to_agent.unwrap_or("unknown").to_owned();
+            let day_key = ev.at.get(..10).unwrap_or(ev.at.as_str()).to_owned();
+            let mem_count = ev.memory_ids.len();
+            let pb_count = ev.playbook_ids.len();
+
+            totals.memories_delivered = totals.memories_delivered.saturating_add(mem_count);
+            totals.playbook_recalls = totals.playbook_recalls.saturating_add(pb_count);
+
+            let agent_entry =
+                by_agent_map
+                    .entry(agent_key.clone())
+                    .or_insert_with(|| AgentReuseView {
+                        agent: agent_key,
+                        recalls: 0,
+                        memories_delivered: 0,
+                        playbook_recalls: 0,
+                    });
+            agent_entry.recalls += 1;
+            agent_entry.memories_delivered =
+                agent_entry.memories_delivered.saturating_add(mem_count);
+            agent_entry.playbook_recalls = agent_entry.playbook_recalls.saturating_add(pb_count);
+
+            let day_entry = daily_map
+                .entry(day_key.clone())
+                .or_insert_with(|| DailyReuseView {
+                    date: day_key,
+                    recalls: 0,
+                    cross_harness_reuses: 0,
+                    playbook_recalls: 0,
+                });
+            day_entry.recalls += 1;
+            day_entry.playbook_recalls = day_entry.playbook_recalls.saturating_add(pb_count);
+
+            for mem_id in &ev.memory_ids {
+                unique_memories.insert(mem_id.clone());
+                let Some(node) = node_map.get(mem_id) else {
+                    continue;
+                };
+                let Some(from_agent) = node_agent_provenance(node) else {
+                    continue;
+                };
+                let Some(to_a) = to_agent else {
+                    continue;
+                };
+                if from_agent.eq_ignore_ascii_case(to_a) {
+                    continue;
+                }
+                totals.cross_harness_reuses += 1;
+                day_entry.cross_harness_reuses += 1;
+                *flows_map
+                    .entry((from_agent.clone(), to_a.to_owned()))
+                    .or_insert(0) += 1;
+                if recent_transfers.len() < limit {
+                    recent_transfers.push(RecentTransferView {
+                        at: ev.at.clone(),
+                        memory_id: mem_id.clone(),
+                        label: node_label(node),
+                        node_type: node.kind.clone(),
+                        workspace: prop_str(&node.properties, "workspace")
+                            .or_else(|| ev.workspace.clone()),
+                        from_agent,
+                        to_agent: to_a.to_owned(),
+                        actor: ev.actor.clone(),
+                    });
+                }
+            }
+        }
+
+        totals.unique_memories_recalled = unique_memories.len();
+
+        let mut by_agent: Vec<AgentReuseView> = by_agent_map.into_values().collect();
+        by_agent.sort_by(|a, b| {
+            b.recalls
+                .cmp(&a.recalls)
+                .then_with(|| a.agent.cmp(&b.agent))
+        });
+
+        let mut cross_harness_flows: Vec<CrossHarnessFlowView> = flows_map
+            .into_iter()
+            .map(|((from_agent, to_agent), count)| CrossHarnessFlowView {
+                from_agent,
+                to_agent,
+                count,
+            })
+            .collect();
+        cross_harness_flows.sort_by(|a, b| {
+            b.count
+                .cmp(&a.count)
+                .then_with(|| a.from_agent.cmp(&b.from_agent))
+                .then_with(|| a.to_agent.cmp(&b.to_agent))
+        });
+
+        let daily: Vec<DailyReuseView> = daily_map.into_values().collect();
+
+        Ok(ReuseResponse {
+            graph,
+            window_days,
+            totals,
+            by_agent,
+            cross_harness_flows,
+            daily,
+            recent_transfers,
+        })
+    }
+}
+
+fn dependency_view(id: &str, target: Option<&(Node, bool)>) -> PlaybookDependencyView {
+    match target {
+        Some((node, closed)) => PlaybookDependencyView {
+            id: node.id.clone(),
+            label: node_label(node),
+            kind: node.kind.clone(),
+            closed: is_node_closed(node, *closed),
+        },
+        None => PlaybookDependencyView {
+            id: id.to_owned(),
+            label: id.to_owned(),
+            kind: "unknown".to_owned(),
+            closed: true,
+        },
+    }
+}
+
+fn guard_view(id: &str, target: Option<&(Node, bool)>) -> PlaybookGuardView {
+    match target {
+        Some((node, closed)) => PlaybookGuardView {
+            id: node.id.clone(),
+            content: node_guard_content(node),
+            kind: node.kind.clone(),
+            closed: is_node_closed(node, *closed),
+        },
+        None => PlaybookGuardView {
+            id: id.to_owned(),
+            content: id.to_owned(),
+            kind: "unknown".to_owned(),
+            closed: true,
+        },
+    }
+}
+
+fn playbook_matches_query(pb: &PlaybookView, needle: &str) -> bool {
+    if pb.name.to_ascii_lowercase().contains(needle) {
+        return true;
+    }
+    if pb
+        .intent
+        .as_deref()
+        .is_some_and(|s| s.to_ascii_lowercase().contains(needle))
+    {
+        return true;
+    }
+    pb.steps.iter().any(|s| {
+        s.title.to_ascii_lowercase().contains(needle)
+            || s.action.to_ascii_lowercase().contains(needle)
+            || s.verify
+                .as_deref()
+                .is_some_and(|v| v.to_ascii_lowercase().contains(needle))
+    })
+}
+
+fn lifecycle_sort_rank(lc: &str) -> u8 {
+    match lc {
+        "active" => 0,
+        "stale" => 1,
+        _ => 2,
+    }
+}

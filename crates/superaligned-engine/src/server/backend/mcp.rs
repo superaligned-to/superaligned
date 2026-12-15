@@ -84,6 +84,12 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Adapter<'_, S, P> {
             <ServiceBackend<S> as Backend<P>>::routes(self.b),
             &concrete_key,
         )
+        .or_else(|| {
+            match_route(
+                <ServiceBackend<S> as Backend<P>>::internal_routes(self.b),
+                &concrete_key,
+            )
+        })
         .ok_or_else(|| {
             McpError::new(
                 ErrKind::Service(ServiceCode::NotFound),

@@ -257,4 +257,65 @@ fn schemaless_accepts_arbitrary_valid_types() {
             .is_ok()
     );
     assert!(s.validate_node("Bad Name", &Map::new()).is_err());
+    assert!(s.composite_spec().is_none());
+}
+
+#[test]
+fn compiles_custom_composite_roles_and_rejects_unknown_node_roles() {
+    let nodes = vec![
+        meta_node(
+            "n_rb",
+            META_NODE_TYPE,
+            json!({"name": "runbook", "role": "composite", "extract": true}),
+        ),
+        meta_node(
+            "n_st",
+            META_NODE_TYPE,
+            json!({"name": "stage", "role": "composite_item", "extract": true}),
+        ),
+        meta_node(
+            "e_first",
+            META_EDGE_TYPE,
+            json!({"name": "first_stage", "role": "entry"}),
+        ),
+        meta_node(
+            "e_then",
+            META_EDGE_TYPE,
+            json!({"name": "then", "role": "sequence"}),
+        ),
+        meta_node(
+            "e_req",
+            META_EDGE_TYPE,
+            json!({"name": "requires", "role": "dependency"}),
+        ),
+        meta_node(
+            "e_blk",
+            META_EDGE_TYPE,
+            json!({"name": "blocked_by", "role": "guard"}),
+        ),
+        meta_node(
+            "e_fb",
+            META_EDGE_TYPE,
+            json!({"name": "fallback_to", "role": "recovery"}),
+        ),
+    ];
+    let compiled = compile_ontology(&nodes, &[], None, None).unwrap_or_else(|e| panic!("{e}"));
+    let spec = compiled
+        .schema
+        .composite_spec()
+        .unwrap_or_else(|| panic!("expected composite spec"));
+    assert_eq!(spec.root_types, vec!["runbook".to_owned()]);
+    assert_eq!(spec.item_types, vec!["stage".to_owned()]);
+    assert_eq!(spec.entry_edges, vec!["first_stage".to_owned()]);
+    assert_eq!(spec.sequence_edges, vec!["then".to_owned()]);
+    assert_eq!(spec.dependency_edges, vec!["requires".to_owned()]);
+    assert_eq!(spec.guard_edges, vec!["blocked_by".to_owned()]);
+    assert_eq!(spec.recovery_edges, vec!["fallback_to".to_owned()]);
+
+    let bad_nodes = vec![meta_node(
+        "n_bad",
+        META_NODE_TYPE,
+        json!({"name": "weird", "role": "bogus"}),
+    )];
+    assert!(compile_ontology(&bad_nodes, &[], None, None).is_err());
 }
