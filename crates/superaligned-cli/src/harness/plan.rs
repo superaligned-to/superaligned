@@ -4,13 +4,12 @@ use std::path::Path;
 use serde_json::Value;
 use superaligned_engine::core::compat::{Env, env_value};
 
-pub const HARNESS_IDS: [&str; 25] = [
+pub const HARNESS_IDS: [&str; 24] = [
     "claude-code",
     "openclaw",
     "codex",
     "cursor",
     "opencode",
-    "gemini-cli",
     "plasma",
     "antigravity",
     "droid",
@@ -401,7 +400,7 @@ pub fn mcp_entry(harness: &str, mcp_url: &str, token: Option<&str>) -> Value {
         "openclaw" | "openhands" => {
             vec![("transport", s("streamable-http")), ("url", s(mcp_url))]
         }
-        "gemini-cli" | "qwen-code" => vec![("httpUrl", s(mcp_url))],
+        "qwen-code" => vec![("httpUrl", s(mcp_url))],
         "antigravity" => vec![("disabled", Value::Bool(false)), ("serverUrl", s(mcp_url))],
         "windsurf" => vec![("serverUrl", s(mcp_url))],
         "cline-cli" => vec![("type", s("streamableHttp")), ("url", s(mcp_url))],
@@ -442,12 +441,6 @@ pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
     match harness {
         "openclaw" => path_join(&[home, ".openclaw", "openclaw.json"]),
         "cursor" => path_join(&[home, ".cursor", "mcp.json"]),
-        "gemini-cli" => {
-            let gemini_home = env_value(env, "GEMINI_CLI_HOME")
-                .filter(|v| is_absolute(v))
-                .unwrap_or_else(|| path_join(&[home, ".gemini"]));
-            path_join(&[&gemini_home, "settings.json"])
-        }
         "plasma" => path_join(&[home, ".plasma", "config.toml"]),
         "antigravity" => path_join(&[home, ".gemini", "config", "mcp_config.json"]),
         "codex" => {
@@ -608,11 +601,6 @@ mod tests {
                 "cursor",
                 "/home/test/.cursor/mcp.json",
                 serde_json::json!({"mcpServers": {"superaligned": {"url": "http://127.0.0.1:8787/mcp"}}}),
-            ),
-            (
-                "gemini-cli",
-                "/home/test/.gemini/settings.json",
-                serde_json::json!({"mcpServers": {"superaligned": {"httpUrl": "http://127.0.0.1:8787/mcp"}}}),
             ),
             (
                 "antigravity",
@@ -788,8 +776,8 @@ mod tests {
     }
 
     #[test]
-    fn all_25_mcp_targets_build_valid_plans_with_expected_paths_and_schemas() {
-        assert_eq!(HARNESS_IDS.len(), 25);
+    fn all_24_mcp_targets_build_valid_plans_with_expected_paths_and_schemas() {
+        assert_eq!(HARNESS_IDS.len(), 24);
         for (h, path, merge) in [
             (
                 "droid",

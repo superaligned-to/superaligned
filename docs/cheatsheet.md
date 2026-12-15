@@ -149,7 +149,6 @@
 | `antigravity` | `agy`                   | `agy`                                | Headless `agy -p --output-format stream-json --sandbox`                                |
 | `pi`          | `pi-coding-agent`       | `pi`                                 | Headless `pi -p --mode json --no-tools --no-extensions` with ephemeral MCP bridge      |
 | `plasma`      | `plasma`                | `plasma`                             | Headless `plasma run --archived --json -` with ephemeral `.plasma/config.toml`         |
-| `gemini`      | `gemini-cli`            | `gemini`                             | Headless `gemini --output-format stream-json --approval-mode yolo`                     |
 | `cursor`      | `cursor-agent`, `agent` | `agent`                              | Headless `agent -p --output-format stream-json --force`                                |
 | `amp`         | `amp`                   | `amp`                                | Headless `amp -x --stream-json --mcp-config`                                           |
 | `goose`       | `goose`                 | `goose`                              | Headless `goose run --no-session --output-format stream-json --with-remote-extension`  |

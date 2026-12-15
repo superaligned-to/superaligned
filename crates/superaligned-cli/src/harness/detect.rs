@@ -65,10 +65,6 @@ pub fn probe_of(harness: &str) -> Option<Probe> {
             apps: &[],
             bins: &["opencode"],
         },
-        "gemini-cli" => Probe {
-            apps: &[],
-            bins: &["gemini"],
-        },
         "plasma" => Probe {
             apps: &[],
             bins: &["plasma"],
@@ -177,7 +173,6 @@ pub fn display_name(harness: &str) -> Option<&'static str> {
         "codex" => "Codex",
         "cursor" => "Cursor",
         "opencode" => "OpenCode",
-        "gemini-cli" => "Gemini CLI",
         "plasma" => "Plasma",
         "antigravity" => "Antigravity",
         "droid" => "Factory Droid",
@@ -433,7 +428,7 @@ mod tests {
 
         let all = detect_all(&[apps], &bin.to_string_lossy(), true);
         assert_eq!(all.len(), all_connectable_harnesses().len());
-        assert_eq!(all.len(), 30);
+        assert_eq!(all.len(), 29);
         assert!(all.values().all(|d| !d.found && d.version.is_none()));
     }
 
@@ -495,7 +490,7 @@ mod tests {
             &bin.to_string_lossy(),
         );
         assert_eq!(statuses.len(), all_connectable_harnesses().len());
-        assert_eq!(statuses.len(), 30);
+        assert_eq!(statuses.len(), 29);
         let plasma = statuses
             .iter()
             .find(|s| s.id == "plasma")

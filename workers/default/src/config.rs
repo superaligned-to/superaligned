@@ -30,7 +30,6 @@ pub enum HarnessKind {
     Antigravity,
     Pi,
     Plasma,
-    Gemini,
     Cursor,
     Amp,
     Goose,
@@ -47,7 +46,6 @@ impl HarnessKind {
             "antigravity" | "agy" => Some(Self::Antigravity),
             "pi" | "pi-coding-agent" => Some(Self::Pi),
             "plasma" => Some(Self::Plasma),
-            "gemini" | "gemini-cli" => Some(Self::Gemini),
             "cursor" | "cursor-agent" | "agent" => Some(Self::Cursor),
             "amp" => Some(Self::Amp),
             "goose" => Some(Self::Goose),
@@ -65,7 +63,6 @@ impl HarnessKind {
             Self::Antigravity => "antigravity",
             Self::Pi => "pi",
             Self::Plasma => "plasma",
-            Self::Gemini => "gemini",
             Self::Cursor => "cursor",
             Self::Amp => "amp",
             Self::Goose => "goose",
@@ -82,7 +79,6 @@ impl HarnessKind {
             Self::Antigravity => "agy",
             Self::Pi => "pi",
             Self::Plasma => "plasma",
-            Self::Gemini => "gemini",
             Self::Cursor => "agent",
             Self::Amp => "amp",
             Self::Goose => "goose",
@@ -1361,7 +1357,7 @@ fn resolve_provider(
         Some(ref p) => {
             let kind = HarnessKind::parse(p).ok_or_else(|| {
                 format!(
-                    "unknown --provider {p:?}: expected passthrough, anthropic, openai, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, or copilot"
+                    "unknown --provider {p:?}: expected passthrough, anthropic, openai, claude-code, codex, opencode, antigravity, pi, plasma, cursor, amp, goose, or copilot"
                 )
             })?;
             Ok(InferenceProvider::Harness {
@@ -1395,7 +1391,7 @@ pub fn usage() -> &'static str {
        --state-dir <DIR>                Session spool directory (default: ~/.superaligned/worker)\n  \
        --idle-flush-ms <MS>             Extract a session after this much quiet (default: 30000)\n  \
        --concurrency <N>                Maximum concurrent extraction jobs (env: SUPERALIGNED_WORKER_MAX_CONCURRENCY, default: 4 harness, 8 api)\n  \
-       --provider <NAME>                passthrough|anthropic|openai|claude-code|codex|opencode|antigravity|pi|plasma|gemini|cursor|amp|goose|copilot (env: SUPERALIGNED_PROVIDER)\n  \
+       --provider <NAME>                passthrough|anthropic|openai|claude-code|codex|opencode|antigravity|pi|plasma|cursor|amp|goose|copilot (env: SUPERALIGNED_PROVIDER)\n  \
        --harness-bin <PATH>             Override path for the harness CLI binary\n  \
        --llm-base-url <URL>             Anthropic or OpenAI-compatible API base URL (env: SUPERALIGNED_LLM_BASE_URL)\n  \
        --llm-model <MODEL>              Model name for the anthropic, openai, or harness provider (env: SUPERALIGNED_LLM_MODEL)\n  \
@@ -1471,8 +1467,6 @@ mod tests {
             ("pi", HarnessKind::Pi),
             ("pi-coding-agent", HarnessKind::Pi),
             ("plasma", HarnessKind::Plasma),
-            ("gemini", HarnessKind::Gemini),
-            ("gemini-cli", HarnessKind::Gemini),
             ("cursor", HarnessKind::Cursor),
             ("cursor-agent", HarnessKind::Cursor),
             ("agent", HarnessKind::Cursor),

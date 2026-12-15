@@ -117,7 +117,7 @@ impl Adapter for HookAdapter {
 
     fn timeout_ms(&self, event: &str) -> Option<u64> {
         let unit_ms = match self.id {
-            HarnessId::GeminiCli | HarnessId::Auggie => 1,
+            HarnessId::Auggie => 1,
             _ => 1_000,
         };
         spec_timeout_ms(self.hooks, event, unit_ms)

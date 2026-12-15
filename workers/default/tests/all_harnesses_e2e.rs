@@ -528,47 +528,6 @@ fn harness_cases() -> Vec<HarnessCase> {
             end_event: Some(("sessionEnd", json!({"conversation_id": "s-cursor"}))),
         },
         HarnessCase {
-            id: HarnessId::GeminiCli,
-            graph: "g_gemini_cli",
-            workspace_path: "/work/gemini-cli",
-            workspace_name: "gemini-cli",
-            session_id: "s-gemini-cli",
-            session_start: None,
-            prompt: Some((
-                "BeforeAgent",
-                json!({
-                    "session_id": "s-gemini-cli",
-                    "prompt": "Where does gemini-cli deploy?",
-                    "cwd": "/work/gemini-cli"
-                }),
-                "Where does gemini-cli deploy?",
-            )),
-            prompt_check: Some(check_hook_specific_context),
-            tools: vec![(
-                "AfterTool",
-                json!({
-                    "session_id": "s-gemini-cli",
-                    "tool_name": "run_shell_command",
-                    "tool_input": {"command": "kubectl apply -f deploy.yaml"}
-                }),
-            )],
-            expected_tools: vec![
-                "tool: run_shell_command\ncommand: kubectl apply -f deploy.yaml\nstatus: success",
-            ],
-            replies: vec![
-                (
-                    "AfterAgent",
-                    json!({"session_id": "s-gemini-cli", "prompt_response": "Gemini reply."}),
-                ),
-                (
-                    "AfterAgent",
-                    json!({"session_id": "s-gemini-cli", "prompt_response": "Gemini reply."}),
-                ),
-            ],
-            expected_reply: "Gemini reply.",
-            end_event: Some(("SessionEnd", json!({"session_id": "s-gemini-cli"}))),
-        },
-        HarnessCase {
             id: HarnessId::CopilotCli,
             graph: "g_copilot_cli",
             workspace_path: "/work/copilot-cli",
@@ -1144,7 +1103,7 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
         .filter(|id| adapter_for(*id).support() != Support::Mcp)
         .collect();
     let tested: BTreeSet<HarnessId> = cases.iter().map(|c| c.id).collect();
-    assert_eq!(tested.len(), 23);
+    assert_eq!(tested.len(), 22);
     assert_eq!(tested, expected_non_mcp);
 
     let (engine_url, calls) = mock_engine().await;

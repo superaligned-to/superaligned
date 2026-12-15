@@ -254,21 +254,20 @@ The agent works the graph only through these MCP tools on `<server_url>/mcp`, wi
 
 Erase, delete, and admin tools are never offered. A run succeeds when it ends cleanly; its final text is ignored.
 
-| Provider      | How the tools are wired                                                                                                                                          |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `openai`      | The worker runs the loop: `tools/list` filtered to the allowlist becomes Chat Completions `tools`; each call goes to `tools/call`; up to 24 rounds.              |
-| `claude-code` | `claude -p` with a generated `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__superaligned__<tool>`, `--tools ""`, hooks disabled.                    |
-| `codex`       | `codex exec --ignore-user-config` with `-c mcp_servers.superaligned.url`, `enabled_tools`, auto-approval, and the token through `bearer_token_env_var`.          |
-| `opencode`    | `opencode run` with `OPENCODE_CONFIG_CONTENT` adding the `superaligned` server and permissions that deny everything but `superaligned_<tool>`.                   |
-| `antigravity` | `agy -p --sandbox --output-format stream-json` with a temporary `.agents/mcp_config.json` pointing to the `superaligned` HTTP MCP server.                        |
-| `pi`          | `pi -p --mode json --no-session --no-tools --no-extensions -e <dir>/superaligned-tools.mjs` bridging only the allowlisted graph tools over MCP.                  |
-| `plasma`      | `plasma run --dir <dir> --archived --json -` with a temporary `.plasma/config.toml` allowlisting `[mcp.superaligned]` tools and passing the token via env.       |
-| `gemini`      | `gemini --output-format stream-json --approval-mode yolo --allowed-mcp-server-names superaligned` with a temporary `.gemini/settings.json` disabling core tools. |
-| `cursor`      | `agent -p --output-format stream-json --force` with a temporary `.cursor/mcp.json` pointing to the `superaligned` HTTP MCP server.                               |
-| `amp`         | `amp -x --stream-json --dangerously-allow-all --mcp-config <dir>/mcp.json` pointing to the `superaligned` HTTP MCP server.                                       |
-| `goose`       | `goose run --no-session --output-format stream-json --with-remote-extension <url> -i -` connecting directly to the `superaligned` MCP endpoint.                  |
-| `copilot`     | `copilot --output-format json --disable-builtin-mcps --additional-mcp-config @<dir>/mcp.json --allow-tool superaligned` scoped to the allowlisted tools.         |
-| `passthrough` | No model: each turn is written as a `fact` memory through `/v1/graphs/{graph}/apply`.                                                                            |
+| Provider      | How the tools are wired                                                                                                                                    |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openai`      | The worker runs the loop: `tools/list` filtered to the allowlist becomes Chat Completions `tools`; each call goes to `tools/call`; up to 24 rounds.        |
+| `claude-code` | `claude -p` with a generated `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__superaligned__<tool>`, `--tools ""`, hooks disabled.              |
+| `codex`       | `codex exec --ignore-user-config` with `-c mcp_servers.superaligned.url`, `enabled_tools`, auto-approval, and the token through `bearer_token_env_var`.    |
+| `opencode`    | `opencode run` with `OPENCODE_CONFIG_CONTENT` adding the `superaligned` server and permissions that deny everything but `superaligned_<tool>`.             |
+| `antigravity` | `agy -p --sandbox --output-format stream-json` with a temporary `.agents/mcp_config.json` pointing to the `superaligned` HTTP MCP server.                  |
+| `pi`          | `pi -p --mode json --no-session --no-tools --no-extensions -e <dir>/superaligned-tools.mjs` bridging only the allowlisted graph tools over MCP.            |
+| `plasma`      | `plasma run --dir <dir> --archived --json -` with a temporary `.plasma/config.toml` allowlisting `[mcp.superaligned]` tools and passing the token via env. |
+| `cursor`      | `agent -p --output-format stream-json --force` with a temporary `.cursor/mcp.json` pointing to the `superaligned` HTTP MCP server.                         |
+| `amp`         | `amp -x --stream-json --dangerously-allow-all --mcp-config <dir>/mcp.json` pointing to the `superaligned` HTTP MCP server.                                 |
+| `goose`       | `goose run --no-session --output-format stream-json --with-remote-extension <url> -i -` connecting directly to the `superaligned` MCP endpoint.            |
+| `copilot`     | `copilot --output-format json --disable-builtin-mcps --additional-mcp-config @<dir>/mcp.json --allow-tool superaligned` scoped to the allowlisted tools.   |
+| `passthrough` | No model: each turn is written as a `fact` memory through `/v1/graphs/{graph}/apply`.                                                                      |
 
 A harness CLI runs headless, one process per run, in an empty temporary directory, with its built-in tools disabled and Superaligned secrets removed from its environment.
 

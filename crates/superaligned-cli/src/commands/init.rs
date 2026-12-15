@@ -29,14 +29,13 @@ pub const OLLAMA_DEFAULT_MODEL: &str = "qwen2.5:7b";
 pub const LM_STUDIO_BASE_URL: &str = "http://127.0.0.1:1234/v1";
 pub const LM_STUDIO_DEFAULT_MODEL: &str = "local-model";
 
-pub const WORKER_HARNESS_PROVIDERS: [(&str, &str); 11] = [
+pub const WORKER_HARNESS_PROVIDERS: [(&str, &str); 10] = [
     ("claude-code", "claude"),
     ("codex", "codex"),
     ("opencode", "opencode"),
     ("antigravity", "agy"),
     ("pi", "pi"),
     ("plasma", "plasma"),
-    ("gemini", "gemini"),
     ("cursor", "agent"),
     ("amp", "amp"),
     ("goose", "goose"),
@@ -52,7 +51,6 @@ pub fn parse_worker_harness_provider(raw: &str) -> Option<(&'static str, &'stati
         "antigravity" | "agy" => Some(("antigravity", "agy")),
         "pi" | "pi-coding-agent" => Some(("pi", "pi")),
         "plasma" => Some(("plasma", "plasma")),
-        "gemini" | "gemini-cli" => Some(("gemini", "gemini")),
         "cursor" | "cursor-agent" | "agent" => Some(("cursor", "agent")),
         "amp" => Some(("amp", "amp")),
         "goose" => Some(("goose", "goose")),
@@ -198,7 +196,7 @@ impl WorkerProviderChoice {
                         Ok(Some(Self::Harness(canonical.to_owned())))
                     }
                     None => Err(format!(
-                        "unknown --provider {other:?}: expected anthropic, openai, gemini-api, openrouter, ollama, lm-studio, chatgpt, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, gemini, cursor, amp, goose, or copilot"
+                        "unknown --provider {other:?}: expected anthropic, openai, gemini-api, openrouter, ollama, lm-studio, chatgpt, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, cursor, amp, goose, or copilot"
                     )),
                 },
             },
@@ -1737,8 +1735,6 @@ mod tests {
             ("pi", "pi", "pi"),
             ("pi-coding-agent", "pi", "pi"),
             ("plasma", "plasma", "plasma"),
-            ("gemini", "gemini", "gemini"),
-            ("gemini-cli", "gemini", "gemini"),
             ("cursor", "cursor", "agent"),
             ("agent", "cursor", "agent"),
             ("amp", "amp", "amp"),
@@ -2116,10 +2112,6 @@ mod tests {
                 model: GEMINI_API_DEFAULT_MODEL.to_owned(),
                 api_key: Some("g-key".to_owned()),
             }))
-        );
-        assert_eq!(
-            WorkerProviderChoice::from_flags(Some("gemini"), None, None, None),
-            Ok(Some(WorkerProviderChoice::Harness("gemini".to_owned())))
         );
         assert_eq!(
             WorkerProviderChoice::from_flags(Some("openrouter"), None, None, Some("or-key")),
