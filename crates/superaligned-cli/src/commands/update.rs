@@ -268,7 +268,10 @@ pub enum ServiceHook {
 trait ServiceRestartOps {
     fn detect_loaded(&self, sys: &Sys) -> (bool, bool, bool);
     fn installed_config(&self, sys: &Sys) -> Option<String>;
-    fn restart_worker_only(&self, sys: &Sys) -> Result<(), String>;
+    fn restart_worker_only(
+        &self,
+        sys: &Sys,
+    ) -> impl std::future::Future<Output = Result<(), String>>;
     fn install_cloud_worker(&self, sys: &Sys) -> impl std::future::Future<Output = CommandResult>;
     fn install_local_service(
         &self,
@@ -307,13 +310,13 @@ impl ServiceRestartOps for RealServiceRestartOps {
         }
     }
 
-    fn restart_worker_only(&self, sys: &Sys) -> Result<(), String> {
+    async fn restart_worker_only(&self, sys: &Sys) -> Result<(), String> {
         if cfg!(target_os = "macos") {
             service::restart_worker_only(&service::real_ctx(sys))
         } else if cfg!(target_os = "linux") {
             systemd::restart_worker_only(&systemd::real_ctx(sys))
         } else if cfg!(target_os = "windows") {
-            windows_service::restart_worker_only(&windows_service::real_ctx(sys))
+            windows_service::restart_worker_only(&windows_service::real_ctx(sys)).await
         } else {
             Err("background service management is not supported on this platform".to_owned())
         }
@@ -359,7 +362,7 @@ async fn restart_service_with<R: ServiceRestartOps>(
         return command_result_to_restart(ops.install_cloud_worker(sys).await);
     }
     if !server_loaded && !needs_migration {
-        return match ops.restart_worker_only(sys) {
+        return match ops.restart_worker_only(sys).await {
             Ok(()) => ServiceRestart::Restarted,
             Err(msg) => ServiceRestart::Failed(msg),
         };

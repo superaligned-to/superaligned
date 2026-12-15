@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use superaligned_engine::core::compat::{env_value, state_dir};
@@ -7,8 +6,9 @@ use superaligned_engine::service::config::Config;
 
 use super::init;
 use super::service::{
-    Exec, find_worker_binary, is_legacy_binary_path, unit_uses_legacy_home_config,
+    Exec, absolute, find_worker_binary, is_legacy_binary_path, res, unit_uses_legacy_home_config,
 };
+use super::systemd::exec;
 use crate::daemon::{Health, Ops, RealOps, await_answer, server_log_path, worker_log_path};
 use crate::harness::aclp::{
     read_worker_aclp_listen_address, read_worker_aclp_port, worker_config_path,
@@ -22,8 +22,6 @@ pub const SERVER_IMAGE: &str = "superaligned.exe";
 pub const WORKER_IMAGE: &str = "superaligned-worker.exe";
 pub const SERVER_TASK: &str = "Superaligned";
 pub const WORKER_TASK: &str = "SuperalignedWorker";
-pub const LEGACY_SERVER_TASK: &str = "Bfm";
-pub const LEGACY_WORKER_TASK: &str = "BfmWorker";
 pub const HKCU_RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 
 const POLL_MS: u64 = 100;
@@ -45,8 +43,10 @@ pub struct ServiceManifest {
     pub log: String,
     pub working_dir: String,
     pub path: String,
-    pub autostart: AutostartKind,
-    pub task_name: String,
+    #[serde(default)]
+    pub autostart: Option<AutostartKind>,
+    #[serde(default)]
+    pub task_name: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,16 +85,6 @@ pub fn worker_manifest_path(home: &str) -> PathBuf {
 }
 
 #[must_use]
-pub fn legacy_server_manifest_path(home: &str) -> PathBuf {
-    service_dir(home).join("bfm.json")
-}
-
-#[must_use]
-pub fn legacy_worker_manifest_path(home: &str) -> PathBuf {
-    service_dir(home).join("bfm-worker.json")
-}
-
-#[must_use]
 pub fn server_pid_path(home: &str) -> PathBuf {
     service_dir(home).join("server.pid")
 }
@@ -102,16 +92,6 @@ pub fn server_pid_path(home: &str) -> PathBuf {
 #[must_use]
 pub fn worker_pid_path(home: &str) -> PathBuf {
     service_dir(home).join("worker.pid")
-}
-
-#[must_use]
-pub fn legacy_server_pid_path(home: &str) -> PathBuf {
-    service_dir(home).join("bfm.pid")
-}
-
-#[must_use]
-pub fn legacy_worker_pid_path(home: &str) -> PathBuf {
-    service_dir(home).join("bfm-worker.pid")
 }
 
 #[must_use]
@@ -126,7 +106,41 @@ pub fn worker_task_xml_path(home: &str) -> PathBuf {
 
 #[must_use]
 pub fn worker_installed(home: &str) -> bool {
-    worker_manifest_path(home).exists() || legacy_worker_manifest_path(home).exists()
+    worker_manifest_path(home).exists()
+}
+
+struct ComponentSpec {
+    name: &'static str,
+    default_image: &'static str,
+    task_name: &'static str,
+    manifest_label: &'static str,
+    manifest_path: PathBuf,
+    pid_path: PathBuf,
+    xml_path: PathBuf,
+}
+
+fn server_component(home: &str) -> ComponentSpec {
+    ComponentSpec {
+        name: SERVER_NAME,
+        default_image: SERVER_IMAGE,
+        task_name: SERVER_TASK,
+        manifest_label: "manifest",
+        manifest_path: server_manifest_path(home),
+        pid_path: server_pid_path(home),
+        xml_path: server_task_xml_path(home),
+    }
+}
+
+fn worker_component(home: &str) -> ComponentSpec {
+    ComponentSpec {
+        name: WORKER_NAME,
+        default_image: WORKER_IMAGE,
+        task_name: WORKER_TASK,
+        manifest_label: "worker manifest",
+        manifest_path: worker_manifest_path(home),
+        pid_path: worker_pid_path(home),
+        xml_path: worker_task_xml_path(home),
+    }
 }
 
 #[must_use]
@@ -384,21 +398,6 @@ fn windows_parent_dir(path: &str) -> String {
     }
 }
 
-fn absolute(path: &str) -> String {
-    std::path::absolute(path)
-        .unwrap_or_else(|_| path.into())
-        .to_string_lossy()
-        .into_owned()
-}
-
-fn res(code: u32, out: Vec<String>, err: Vec<String>) -> CommandResult {
-    CommandResult {
-        exit_code: code,
-        out,
-        err,
-    }
-}
-
 fn err_detail(exec: &Exec) -> String {
     let stderr = exec.stderr.trim();
     if !stderr.is_empty() {
@@ -466,43 +465,23 @@ fn write_pid(path: &Path, pid: u32) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn active_server_manifest(home: &str) -> Option<(ServiceManifest, PathBuf, PathBuf)> {
-    let cur = server_manifest_path(home);
-    if let Some(m) = read_manifest(&cur) {
-        return Some((m, cur, server_pid_path(home)));
-    }
-    let leg = legacy_server_manifest_path(home);
-    read_manifest(&leg).map(|m| (m, leg, legacy_server_pid_path(home)))
-}
-
-fn active_worker_manifest(home: &str) -> Option<(ServiceManifest, PathBuf, PathBuf)> {
-    let cur = worker_manifest_path(home);
-    if let Some(m) = read_manifest(&cur) {
-        return Some((m, cur, worker_pid_path(home)));
-    }
-    let leg = legacy_worker_manifest_path(home);
-    read_manifest(&leg).map(|m| (m, leg, legacy_worker_pid_path(home)))
-}
-
 #[must_use]
 pub fn installed_config(home: &str) -> Option<String> {
-    active_server_manifest(home)
-        .map(|(m, _, _)| m.config)
+    read_manifest(&server_manifest_path(home))
+        .map(|m| m.config)
         .filter(|cfg| !cfg.trim().is_empty())
 }
 
 #[must_use]
 pub fn needs_server_migration(home: &str) -> bool {
-    legacy_server_manifest_path(home).exists()
-        || read_manifest(&server_manifest_path(home)).is_some_and(|m| {
-            is_legacy_binary_path(&m.exe) || unit_uses_legacy_home_config(&m.config, home)
-        })
+    read_manifest(&server_manifest_path(home)).is_some_and(|m| {
+        is_legacy_binary_path(&m.exe) || unit_uses_legacy_home_config(&m.config, home)
+    })
 }
 
 #[must_use]
 pub fn needs_worker_migration(home: &str) -> bool {
-    legacy_worker_manifest_path(home).exists()
-        || read_manifest(&worker_manifest_path(home)).is_some_and(|m| is_legacy_binary_path(&m.exe))
+    read_manifest(&worker_manifest_path(home)).is_some_and(|m| is_legacy_binary_path(&m.exe))
 }
 
 fn is_pid_running<O: Ops>(pid: u32, expected_image: &str, c: &WinCtx<'_, O>) -> bool {
@@ -518,13 +497,13 @@ fn running_pid<O: Ops>(pid_path: &Path, expected_image: &str, c: &WinCtx<'_, O>)
 
 #[must_use]
 pub fn detect_loaded<O: Ops>(c: &WinCtx<'_, O>) -> (bool, bool, bool) {
-    let srv_running = active_server_manifest(&c.home).is_some_and(|(m, _, pid_path)| {
+    let srv_running = read_manifest(&server_manifest_path(&c.home)).is_some_and(|m| {
         let image = expected_image_name(&m.exe, SERVER_IMAGE);
-        running_pid(&pid_path, &image, c).is_some()
+        running_pid(&server_pid_path(&c.home), &image, c).is_some()
     });
-    let worker_running = active_worker_manifest(&c.home).is_some_and(|(m, _, pid_path)| {
+    let worker_running = read_manifest(&worker_manifest_path(&c.home)).is_some_and(|m| {
         let image = expected_image_name(&m.exe, WORKER_IMAGE);
-        running_pid(&pid_path, &image, c).is_some()
+        running_pid(&worker_pid_path(&c.home), &image, c).is_some()
     });
     let legacy = needs_server_migration(&c.home) || needs_worker_migration(&c.home);
     (srv_running, worker_running, legacy)
@@ -558,41 +537,6 @@ async fn stop_process<O: Ops>(
             ));
         }
         c.ops.wait(POLL_MS).await;
-    }
-    let _ = std::fs::remove_file(pid_path);
-    Ok(true)
-}
-
-fn stop_process_sync<O: Ops>(
-    pid_path: &Path,
-    expected_image: &str,
-    c: &WinCtx<'_, O>,
-) -> Result<bool, String> {
-    let Some(pid) = read_pid(pid_path) else {
-        return Ok(false);
-    };
-    if !is_pid_running(pid, expected_image, c) {
-        let _ = std::fs::remove_file(pid_path);
-        return Ok(false);
-    }
-    let pid_str = pid.to_string();
-    let killed = (c.run)("taskkill", &["/PID", &pid_str, "/T", "/F"]);
-    let deadline = c.ops.now() + STOP_TIMEOUT_MS;
-    let mut attempts = 0u32;
-    while is_pid_running(pid, expected_image, c) {
-        if c.ops.now() >= deadline || attempts >= 50 {
-            if killed.status != Some(0) {
-                return Err(format!(
-                    "taskkill /PID {pid} failed: {}",
-                    err_detail(&killed)
-                ));
-            }
-            return Err(format!(
-                "process {expected_image} (pid {pid}) did not exit in time"
-            ));
-        }
-        attempts += 1;
-        std::thread::sleep(Duration::from_millis(50));
     }
     let _ = std::fs::remove_file(pid_path);
     Ok(true)
@@ -720,52 +664,6 @@ fn unregister_autostart<O: Ops>(
     Ok(())
 }
 
-async fn cleanup_legacy_server<O: Ops>(c: &WinCtx<'_, O>) -> Result<bool, String> {
-    let leg_path = legacy_server_manifest_path(&c.home);
-    let leg_pid = legacy_server_pid_path(&c.home);
-    let had_legacy = leg_path.exists() || leg_pid.exists();
-    if !had_legacy {
-        return Ok(false);
-    }
-    let old = read_manifest(&leg_path);
-    let image = old.as_ref().map_or_else(
-        || "bfm.exe".to_owned(),
-        |m| expected_image_name(&m.exe, "bfm.exe"),
-    );
-    stop_process(&leg_pid, &image, c).await?;
-    let task = old
-        .as_ref()
-        .map_or(LEGACY_SERVER_TASK, |m| m.task_name.as_str());
-    let _ = (c.run)("schtasks", &["/Delete", "/TN", task, "/F"]);
-    let _ = (c.run)("reg", &["delete", HKCU_RUN_KEY, "/v", task, "/f"]);
-    let _ = std::fs::remove_file(&leg_path);
-    let _ = std::fs::remove_file(&leg_pid);
-    Ok(true)
-}
-
-async fn cleanup_legacy_worker<O: Ops>(c: &WinCtx<'_, O>) -> Result<bool, String> {
-    let leg_path = legacy_worker_manifest_path(&c.home);
-    let leg_pid = legacy_worker_pid_path(&c.home);
-    let had_legacy = leg_path.exists() || leg_pid.exists();
-    if !had_legacy {
-        return Ok(false);
-    }
-    let old = read_manifest(&leg_path);
-    let image = old.as_ref().map_or_else(
-        || "bfm-worker.exe".to_owned(),
-        |m| expected_image_name(&m.exe, "bfm-worker.exe"),
-    );
-    stop_process(&leg_pid, &image, c).await?;
-    let task = old
-        .as_ref()
-        .map_or(LEGACY_WORKER_TASK, |m| m.task_name.as_str());
-    let _ = (c.run)("schtasks", &["/Delete", "/TN", task, "/F"]);
-    let _ = (c.run)("reg", &["delete", HKCU_RUN_KEY, "/v", task, "/f"]);
-    let _ = std::fs::remove_file(&leg_path);
-    let _ = std::fs::remove_file(&leg_pid);
-    Ok(true)
-}
-
 fn listening(cfg: &Config) -> String {
     format!(
         "Superaligned listening on {}:{}",
@@ -789,9 +687,6 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &WinCtx<'_, O>) -> 
         }
     }
 
-    if let Err(e) = cleanup_legacy_server(c).await {
-        return res(1, Vec::new(), vec![e]);
-    }
     let prev_image = read_manifest(&manifest_path).map_or_else(
         || expected_image_name(&c.exe, SERVER_IMAGE),
         |m| expected_image_name(&m.exe, SERVER_IMAGE),
@@ -822,8 +717,8 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &WinCtx<'_, O>) -> 
         log: log_path.clone(),
         working_dir,
         path: c.env_path.clone(),
-        autostart,
-        task_name: SERVER_TASK.to_owned(),
+        autostart: Some(autostart),
+        task_name: Some(SERVER_TASK.to_owned()),
     };
     if let Err(e) = write_manifest(&manifest_path, &manifest) {
         return res(1, Vec::new(), vec![e]);
@@ -862,21 +757,19 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &WinCtx<'_, O>) -> 
     }
     out.push(listening(cfg));
 
-    if let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path) {
-        if let Err(e) = install_worker_local(cfg, &worker_exe, autostart, c, &mut out).await {
-            return res(
-                1,
-                out,
-                vec![format!(
-                    "server is listening on {}:{}, but worker ({WORKER_NAME}) failed to start: {e}; check {}",
-                    cfg.listen_address,
-                    cfg.listen_port,
-                    worker_log_path(&c.home)
-                )],
-            );
-        }
-    } else if let Err(e) = cleanup_legacy_worker(c).await {
-        return res(1, out, vec![e]);
+    if let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path)
+        && let Err(e) = install_worker_local(cfg, &worker_exe, c, &mut out).await
+    {
+        return res(
+            1,
+            out,
+            vec![format!(
+                "server is listening on {}:{}, but worker ({WORKER_NAME}) failed to start: {e}; check {}",
+                cfg.listen_address,
+                cfg.listen_port,
+                worker_log_path(&c.home)
+            )],
+        );
     }
 
     res(0, out, Vec::new())
@@ -885,7 +778,6 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &WinCtx<'_, O>) -> 
 async fn install_worker_local<O: Ops>(
     cfg: &Config,
     worker_exe: &str,
-    autostart: AutostartKind,
     c: &WinCtx<'_, O>,
     out: &mut Vec<String>,
 ) -> Result<(), String> {
@@ -904,7 +796,6 @@ async fn install_worker_local<O: Ops>(
         }
     }
 
-    let _ = cleanup_legacy_worker(c).await?;
     let prev_image = read_manifest(&manifest_path).map_or_else(
         || expected_image_name(worker_exe, WORKER_IMAGE),
         |m| expected_image_name(&m.exe, WORKER_IMAGE),
@@ -919,8 +810,8 @@ async fn install_worker_local<O: Ops>(
         log: worker_log.clone(),
         working_dir: worker_dir,
         path: c.env_path.clone(),
-        autostart,
-        task_name: SERVER_TASK.to_owned(),
+        autostart: None,
+        task_name: None,
     };
     write_manifest(&manifest_path, &manifest)?;
     let pid = start_manifest(&manifest, &pid_path, WORKER_IMAGE, c)?;
@@ -935,11 +826,16 @@ async fn install_worker_local<O: Ops>(
     Ok(())
 }
 
-async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &WinCtx<'_, O>) -> CommandResult {
+async fn start_or_restart<O: Ops>(
+    cfg: &Config,
+    config_path: &str,
+    c: &WinCtx<'_, O>,
+    stop_first: bool,
+) -> CommandResult {
     if needs_server_migration(&c.home) || needs_worker_migration(&c.home) {
         return install(cfg, config_path, c).await;
     }
-    let Some((srv_manifest, _, srv_pid_path)) = active_server_manifest(&c.home) else {
+    let Some(srv_manifest) = read_manifest(&server_manifest_path(&c.home)) else {
         return res(
             1,
             Vec::new(),
@@ -948,6 +844,22 @@ async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &WinCtx<'_, O>) -> Co
             )],
         );
     };
+    let srv_pid_path = server_pid_path(&c.home);
+    let (action, past) = if stop_first {
+        ("restart", "restarted")
+    } else {
+        ("start", "started")
+    };
+    if stop_first {
+        let srv_image = expected_image_name(&srv_manifest.exe, SERVER_IMAGE);
+        if let Err(e) = stop_process(&srv_pid_path, &srv_image, c).await {
+            return res(
+                1,
+                Vec::new(),
+                vec![format!("failed to stop {SERVER_NAME}: {e}")],
+            );
+        }
+    }
     let pid = match start_manifest(&srv_manifest, &srv_pid_path, SERVER_IMAGE, c) {
         Ok(pid) => pid,
         Err(e) => {
@@ -955,7 +867,7 @@ async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &WinCtx<'_, O>) -> Co
                 1,
                 Vec::new(),
                 vec![format!(
-                    "server ({SERVER_NAME}) failed to start: {e}; check {}",
+                    "server ({SERVER_NAME}) failed to {action}: {e}; check {}",
                     server_log_path(&c.home)
                 )],
             );
@@ -964,9 +876,9 @@ async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &WinCtx<'_, O>) -> Co
     if await_answer(cfg, c.ops, START_TIMEOUT_MS).await != Health::Answering {
         return res(
             1,
-            vec![format!("started {SERVER_NAME}"), format!("pid: {pid}")],
+            vec![format!("{past} {SERVER_NAME}"), format!("pid: {pid}")],
             vec![format!(
-                "server ({SERVER_NAME}) started but nothing answered on {}:{}; check {}",
+                "server ({SERVER_NAME}) {past} but nothing answered on {}:{}; check {}",
                 cfg.listen_address,
                 cfg.listen_port,
                 server_log_path(&c.home)
@@ -974,14 +886,30 @@ async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &WinCtx<'_, O>) -> Co
         );
     }
     let mut out = vec![
-        format!("started {SERVER_NAME}"),
+        format!("{past} {SERVER_NAME}"),
         format!("pid: {pid}"),
         listening(cfg),
     ];
-    if let Some((wk_manifest, _, wk_pid_path)) = active_worker_manifest(&c.home) {
+    if let Some(wk_manifest) = read_manifest(&worker_manifest_path(&c.home)) {
+        let wk_pid_path = worker_pid_path(&c.home);
+        if stop_first {
+            let wk_image = expected_image_name(&wk_manifest.exe, WORKER_IMAGE);
+            if let Err(e) = stop_process(&wk_pid_path, &wk_image, c).await {
+                return res(
+                    1,
+                    out,
+                    vec![format!(
+                        "server is listening on {}:{}, but worker ({WORKER_NAME}) failed to {action}: {e}; check {}",
+                        cfg.listen_address,
+                        cfg.listen_port,
+                        worker_log_path(&c.home)
+                    )],
+                );
+            }
+        }
         match start_manifest(&wk_manifest, &wk_pid_path, WORKER_IMAGE, c) {
             Ok(w_pid) => {
-                out.push(format!("started {WORKER_NAME}"));
+                out.push(format!("{past} {WORKER_NAME}"));
                 out.push(format!("worker pid: {w_pid}"));
             }
             Err(e) => {
@@ -989,7 +917,7 @@ async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &WinCtx<'_, O>) -> Co
                     1,
                     out,
                     vec![format!(
-                        "server is listening on {}:{}, but worker ({WORKER_NAME}) failed to start: {e}; check {}",
+                        "server is listening on {}:{}, but worker ({WORKER_NAME}) failed to {action}: {e}; check {}",
                         cfg.listen_address,
                         cfg.listen_port,
                         worker_log_path(&c.home)
@@ -999,16 +927,43 @@ async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &WinCtx<'_, O>) -> Co
         }
     }
     res(0, out, Vec::new())
+}
+
+async fn stop_component<O: Ops>(
+    spec: &ComponentSpec,
+    report_already_stopped_without_manifest: bool,
+    c: &WinCtx<'_, O>,
+    out: &mut Vec<String>,
+    err: &mut Vec<String>,
+) -> bool {
+    let manifest = read_manifest(&spec.manifest_path);
+    if manifest.is_none() && !spec.pid_path.exists() {
+        return false;
+    }
+    let image = manifest.as_ref().map_or_else(
+        || spec.default_image.to_owned(),
+        |m| expected_image_name(&m.exe, spec.default_image),
+    );
+    match stop_process(&spec.pid_path, &image, c).await {
+        Ok(true) => out.push(format!("stopped {}", spec.name)),
+        Ok(false) => {
+            if manifest.is_some() || report_already_stopped_without_manifest {
+                out.push(format!("{} is already stopped", spec.name));
+            }
+        }
+        Err(e) => err.push(format!("failed to stop {}: {e}", spec.name)),
+    }
+    true
 }
 
 async fn stop<O: Ops>(c: &WinCtx<'_, O>) -> CommandResult {
-    let srv = active_server_manifest(&c.home);
-    let wk = active_worker_manifest(&c.home);
-    if srv.is_none()
-        && wk.is_none()
-        && !server_pid_path(&c.home).exists()
-        && !worker_pid_path(&c.home).exists()
-    {
+    let wk = worker_component(&c.home);
+    let srv = server_component(&c.home);
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let had_wk = stop_component(&wk, false, c, &mut out, &mut err).await;
+    let had_srv = stop_component(&srv, false, c, &mut out, &mut err).await;
+    if !had_wk && !had_srv {
         return res(
             1,
             Vec::new(),
@@ -1017,204 +972,49 @@ async fn stop<O: Ops>(c: &WinCtx<'_, O>) -> CommandResult {
             )],
         );
     }
-
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    if let Some((wk_manifest, _, wk_pid_path)) = wk {
-        let image = expected_image_name(&wk_manifest.exe, WORKER_IMAGE);
-        match stop_process(&wk_pid_path, &image, c).await {
-            Ok(true) => out.push(format!("stopped {WORKER_NAME}")),
-            Ok(false) => out.push(format!("{WORKER_NAME} is already stopped")),
-            Err(e) => err.push(format!("failed to stop {WORKER_NAME}: {e}")),
-        }
-    } else if worker_pid_path(&c.home).exists() {
-        match stop_process(&worker_pid_path(&c.home), WORKER_IMAGE, c).await {
-            Ok(true) => out.push(format!("stopped {WORKER_NAME}")),
-            Ok(false) => {}
-            Err(e) => err.push(format!("failed to stop {WORKER_NAME}: {e}")),
-        }
-    }
-
-    if let Some((srv_manifest, _, srv_pid_path)) = srv {
-        let image = expected_image_name(&srv_manifest.exe, SERVER_IMAGE);
-        match stop_process(&srv_pid_path, &image, c).await {
-            Ok(true) => out.push(format!("stopped {SERVER_NAME}")),
-            Ok(false) => out.push(format!("{SERVER_NAME} is already stopped")),
-            Err(e) => err.push(format!("failed to stop {SERVER_NAME}: {e}")),
-        }
-    } else if server_pid_path(&c.home).exists() {
-        match stop_process(&server_pid_path(&c.home), SERVER_IMAGE, c).await {
-            Ok(true) => out.push(format!("stopped {SERVER_NAME}")),
-            Ok(false) => {}
-            Err(e) => err.push(format!("failed to stop {SERVER_NAME}: {e}")),
-        }
-    }
-
     res(u32::from(!err.is_empty()), out, err)
 }
 
-async fn restart<O: Ops>(cfg: &Config, config_path: &str, c: &WinCtx<'_, O>) -> CommandResult {
-    if needs_server_migration(&c.home) || needs_worker_migration(&c.home) {
-        return install(cfg, config_path, c).await;
+async fn uninstall_component<O: Ops>(
+    spec: &ComponentSpec,
+    c: &WinCtx<'_, O>,
+    out: &mut Vec<String>,
+    err: &mut Vec<String>,
+) {
+    let manifest = read_manifest(&spec.manifest_path);
+    let present = spec.manifest_path.exists() || spec.pid_path.exists() || spec.xml_path.exists();
+    if !present {
+        return;
     }
-    let Some((srv_manifest, _, srv_pid_path)) = active_server_manifest(&c.home) else {
-        return res(
-            1,
-            Vec::new(),
-            vec![format!(
-                "{SERVER_NAME} is not installed. Run `superaligned service install` first."
-            )],
-        );
-    };
-    let srv_image = expected_image_name(&srv_manifest.exe, SERVER_IMAGE);
-    if let Err(e) = stop_process(&srv_pid_path, &srv_image, c).await {
-        return res(
-            1,
-            Vec::new(),
-            vec![format!("failed to stop {SERVER_NAME}: {e}")],
-        );
+    let image = manifest.as_ref().map_or_else(
+        || spec.default_image.to_owned(),
+        |m| expected_image_name(&m.exe, spec.default_image),
+    );
+    if let Err(e) = stop_process(&spec.pid_path, &image, c).await {
+        err.push(format!("failed to stop {}: {e}", spec.name));
     }
-    let pid = match start_manifest(&srv_manifest, &srv_pid_path, SERVER_IMAGE, c) {
-        Ok(pid) => pid,
-        Err(e) => {
-            return res(
-                1,
-                Vec::new(),
-                vec![format!(
-                    "server ({SERVER_NAME}) failed to restart: {e}; check {}",
-                    server_log_path(&c.home)
-                )],
-            );
-        }
-    };
-    if await_answer(cfg, c.ops, START_TIMEOUT_MS).await != Health::Answering {
-        return res(
-            1,
-            vec![format!("restarted {SERVER_NAME}"), format!("pid: {pid}")],
-            vec![format!(
-                "server ({SERVER_NAME}) restarted but nothing answered on {}:{}; check {}",
-                cfg.listen_address,
-                cfg.listen_port,
-                server_log_path(&c.home)
-            )],
-        );
+    let expected_autostart = manifest
+        .as_ref()
+        .filter(|m| m.task_name.as_deref() == Some(spec.task_name))
+        .and_then(|m| m.autostart);
+    if let Err(e) = unregister_autostart(spec.task_name, &spec.xml_path, expected_autostart, c) {
+        err.push(e);
     }
-    let mut out = vec![
-        format!("restarted {SERVER_NAME}"),
-        format!("pid: {pid}"),
-        listening(cfg),
-    ];
-    if let Some((wk_manifest, _, wk_pid_path)) = active_worker_manifest(&c.home) {
-        let wk_image = expected_image_name(&wk_manifest.exe, WORKER_IMAGE);
-        if let Err(e) = stop_process(&wk_pid_path, &wk_image, c).await {
-            return res(
-                1,
-                out,
-                vec![format!(
-                    "server is listening on {}:{}, but worker ({WORKER_NAME}) failed to restart: {e}; check {}",
-                    cfg.listen_address,
-                    cfg.listen_port,
-                    worker_log_path(&c.home)
-                )],
-            );
-        }
-        match start_manifest(&wk_manifest, &wk_pid_path, WORKER_IMAGE, c) {
-            Ok(w_pid) => {
-                out.push(format!("restarted {WORKER_NAME}"));
-                out.push(format!("worker pid: {w_pid}"));
-            }
-            Err(e) => {
-                return res(
-                    1,
-                    out,
-                    vec![format!(
-                        "server is listening on {}:{}, but worker ({WORKER_NAME}) failed to restart: {e}; check {}",
-                        cfg.listen_address,
-                        cfg.listen_port,
-                        worker_log_path(&c.home)
-                    )],
-                );
-            }
-        }
-    }
-    res(0, out, Vec::new())
+    let _ = std::fs::remove_file(&spec.manifest_path);
+    let _ = std::fs::remove_file(&spec.pid_path);
+    out.push(format!("removed {}", spec.name));
+    out.push(format!(
+        "{}: {} (deleted)",
+        spec.manifest_label,
+        spec.manifest_path.display()
+    ));
 }
 
 async fn uninstall<O: Ops>(c: &WinCtx<'_, O>) -> CommandResult {
     let mut out = Vec::new();
     let mut err = Vec::new();
-
-    match cleanup_legacy_worker(c).await {
-        Ok(true) => out.push("removed bfm-worker".to_owned()),
-        Ok(false) => {}
-        Err(e) => err.push(e),
-    }
-    match cleanup_legacy_server(c).await {
-        Ok(true) => out.push("removed bfm".to_owned()),
-        Ok(false) => {}
-        Err(e) => err.push(e),
-    }
-
-    let worker_manifest_file = worker_manifest_path(&c.home);
-    let worker_manifest = read_manifest(&worker_manifest_file);
-    let has_worker = worker_manifest_file.exists() || worker_pid_path(&c.home).exists();
-    if has_worker {
-        let wk_image = worker_manifest.as_ref().map_or_else(
-            || WORKER_IMAGE.to_owned(),
-            |m| expected_image_name(&m.exe, WORKER_IMAGE),
-        );
-        if let Err(e) = stop_process(&worker_pid_path(&c.home), &wk_image, c).await {
-            err.push(format!("failed to stop {WORKER_NAME}: {e}"));
-        }
-        let expected_wk = worker_manifest
-            .as_ref()
-            .filter(|m| m.task_name == WORKER_TASK)
-            .map(|m| m.autostart);
-        if let Err(e) =
-            unregister_autostart(WORKER_TASK, &worker_task_xml_path(&c.home), expected_wk, c)
-        {
-            err.push(e);
-        }
-        let _ = std::fs::remove_file(&worker_manifest_file);
-        let _ = std::fs::remove_file(worker_pid_path(&c.home));
-        out.push(format!("removed {WORKER_NAME}"));
-        out.push(format!(
-            "worker manifest: {} (deleted)",
-            worker_manifest_file.display()
-        ));
-    }
-
-    let server_manifest_file = server_manifest_path(&c.home);
-    let server_manifest = read_manifest(&server_manifest_file);
-    let has_server = server_manifest_file.exists()
-        || server_pid_path(&c.home).exists()
-        || server_task_xml_path(&c.home).exists();
-    if has_server {
-        let srv_image = server_manifest.as_ref().map_or_else(
-            || SERVER_IMAGE.to_owned(),
-            |m| expected_image_name(&m.exe, SERVER_IMAGE),
-        );
-        if let Err(e) = stop_process(&server_pid_path(&c.home), &srv_image, c).await {
-            err.push(format!("failed to stop {SERVER_NAME}: {e}"));
-        }
-        let expected_srv = server_manifest.as_ref().map(|m| m.autostart);
-        let task_name = server_manifest
-            .as_ref()
-            .map_or(SERVER_TASK, |m| m.task_name.as_str());
-        if let Err(e) =
-            unregister_autostart(task_name, &server_task_xml_path(&c.home), expected_srv, c)
-        {
-            err.push(e);
-        }
-        let _ = std::fs::remove_file(&server_manifest_file);
-        let _ = std::fs::remove_file(server_pid_path(&c.home));
-        out.push(format!("removed {SERVER_NAME}"));
-        out.push(format!(
-            "manifest: {} (deleted)",
-            server_manifest_file.display()
-        ));
-    }
-
+    uninstall_component(&worker_component(&c.home), c, &mut out, &mut err).await;
+    uninstall_component(&server_component(&c.home), c, &mut out, &mut err).await;
     if out.is_empty() && err.is_empty() {
         out.push(format!("{SERVER_NAME} is not installed"));
     }
@@ -1222,7 +1022,8 @@ async fn uninstall<O: Ops>(c: &WinCtx<'_, O>) -> CommandResult {
 }
 
 async fn append_worker_status<O: Ops>(c: &WinCtx<'_, O>, out: &mut Vec<String>) -> Option<bool> {
-    let (wk_manifest, _, wk_pid_path) = active_worker_manifest(&c.home)?;
+    let wk_manifest = read_manifest(&worker_manifest_path(&c.home))?;
+    let wk_pid_path = worker_pid_path(&c.home);
     let port = read_worker_aclp_port(&c.home);
     let addr = read_worker_aclp_listen_address(&c.home);
     let image = expected_image_name(&wk_manifest.exe, WORKER_IMAGE);
@@ -1246,7 +1047,7 @@ async fn append_worker_status<O: Ops>(c: &WinCtx<'_, O>, out: &mut Vec<String>) 
 }
 
 async fn status<O: Ops>(cfg: &Config, c: &WinCtx<'_, O>) -> CommandResult {
-    let Some((srv_manifest, _, srv_pid_path)) = active_server_manifest(&c.home) else {
+    let Some(srv_manifest) = read_manifest(&server_manifest_path(&c.home)) else {
         let mut out = vec![
             format!("{SERVER_NAME} is not installed"),
             format!("manifest: {}", server_manifest_path(&c.home).display()),
@@ -1254,6 +1055,7 @@ async fn status<O: Ops>(cfg: &Config, c: &WinCtx<'_, O>) -> CommandResult {
         let _ = append_worker_status(c, &mut out).await;
         return res(1, out, Vec::new());
     };
+    let srv_pid_path = server_pid_path(&c.home);
     let srv_image = expected_image_name(&srv_manifest.exe, SERVER_IMAGE);
     let pid = running_pid(&srv_pid_path, &srv_image, c);
     let up = u16::try_from(cfg.listen_port).is_ok_and(|p| p > 0)
@@ -1280,7 +1082,13 @@ async fn status<O: Ops>(cfg: &Config, c: &WinCtx<'_, O>) -> CommandResult {
         format!("pid: {}", pid.map_or("none".to_owned(), |p| p.to_string())),
         format!(
             "autostart: {}",
-            autostart_label(srv_manifest.autostart, &srv_manifest.task_name)
+            srv_manifest.autostart.map_or_else(
+                || "none".to_owned(),
+                |kind| autostart_label(
+                    kind,
+                    srv_manifest.task_name.as_deref().unwrap_or(SERVER_TASK),
+                ),
+            )
         ),
         format!("address: {}:{}", cfg.listen_address, cfg.listen_port),
         format!("log: {}", server_log_path(&c.home)),
@@ -1290,9 +1098,10 @@ async fn status<O: Ops>(cfg: &Config, c: &WinCtx<'_, O>) -> CommandResult {
 }
 
 pub async fn doctor_report<O: Ops>(cfg: &Config, c: &WinCtx<'_, O>) -> (Vec<String>, Vec<String>) {
-    let Some((srv_manifest, _, srv_pid_path)) = active_server_manifest(&c.home) else {
+    let Some(srv_manifest) = read_manifest(&server_manifest_path(&c.home)) else {
         return (Vec::new(), Vec::new());
     };
+    let srv_pid_path = server_pid_path(&c.home);
     let srv_image = expected_image_name(&srv_manifest.exe, SERVER_IMAGE);
     let Some(pid) = running_pid(&srv_pid_path, &srv_image, c) else {
         return (
@@ -1324,45 +1133,53 @@ pub async fn doctor_report<O: Ops>(cfg: &Config, c: &WinCtx<'_, O>) -> (Vec<Stri
             server_log_path(&c.home)
         ));
     }
-    if srv_manifest.autostart == AutostartKind::RegistryRun {
+    if srv_manifest.autostart == Some(AutostartKind::RegistryRun) {
         out.push(format!(
             "service: autostart registered via {HKCU_RUN_KEY}\\{}",
-            srv_manifest.task_name
+            srv_manifest.task_name.as_deref().unwrap_or(SERVER_TASK)
         ));
     }
     (out, err)
 }
 
-pub fn restart_server_only<O: Ops>(c: &WinCtx<'_, O>) -> Result<(), String> {
-    if needs_server_migration(&c.home) {
-        return Err(
-            "legacy server service requires migration; run `superaligned service install`"
-                .to_owned(),
-        );
+async fn restart_component_only<O: Ops>(
+    spec: &ComponentSpec,
+    needs_migration: bool,
+    kind: &str,
+    c: &WinCtx<'_, O>,
+) -> Result<(), String> {
+    if needs_migration {
+        return Err(format!(
+            "legacy {kind} service requires migration; run `superaligned service install`"
+        ));
     }
-    let Some((srv_manifest, _, srv_pid_path)) = active_server_manifest(&c.home) else {
-        return Err(format!("{SERVER_NAME} is not installed"));
+    let Some(manifest) = read_manifest(&spec.manifest_path) else {
+        return Err(format!("{} is not installed", spec.name));
     };
-    let image = expected_image_name(&srv_manifest.exe, SERVER_IMAGE);
-    stop_process_sync(&srv_pid_path, &image, c)?;
-    let _ = start_manifest(&srv_manifest, &srv_pid_path, SERVER_IMAGE, c)?;
+    let image = expected_image_name(&manifest.exe, spec.default_image);
+    stop_process(&spec.pid_path, &image, c).await?;
+    let _ = start_manifest(&manifest, &spec.pid_path, spec.default_image, c)?;
     Ok(())
 }
 
-pub fn restart_worker_only<O: Ops>(c: &WinCtx<'_, O>) -> Result<(), String> {
-    if needs_worker_migration(&c.home) {
-        return Err(
-            "legacy worker service requires migration; run `superaligned service install`"
-                .to_owned(),
-        );
-    }
-    let Some((wk_manifest, _, wk_pid_path)) = active_worker_manifest(&c.home) else {
-        return Err(format!("{WORKER_NAME} is not installed"));
-    };
-    let image = expected_image_name(&wk_manifest.exe, WORKER_IMAGE);
-    stop_process_sync(&wk_pid_path, &image, c)?;
-    let _ = start_manifest(&wk_manifest, &wk_pid_path, WORKER_IMAGE, c)?;
-    Ok(())
+pub async fn restart_server_only<O: Ops>(c: &WinCtx<'_, O>) -> Result<(), String> {
+    restart_component_only(
+        &server_component(&c.home),
+        needs_server_migration(&c.home),
+        "server",
+        c,
+    )
+    .await
+}
+
+pub async fn restart_worker_only<O: Ops>(c: &WinCtx<'_, O>) -> Result<(), String> {
+    restart_component_only(
+        &worker_component(&c.home),
+        needs_worker_migration(&c.home),
+        "worker",
+        c,
+    )
+    .await
 }
 
 async fn install_cloud_worker<O: Ops>(server_url: &str, c: &WinCtx<'_, O>) -> CommandResult {
@@ -1397,9 +1214,6 @@ async fn install_cloud_worker<O: Ops>(server_url: &str, c: &WinCtx<'_, O>) -> Co
         }
     }
 
-    if let Err(e) = cleanup_legacy_worker(c).await {
-        return res(1, Vec::new(), vec![e]);
-    }
     let prev_image = read_manifest(&manifest_path).map_or_else(
         || expected_image_name(&worker_exe, WORKER_IMAGE),
         |m| expected_image_name(&m.exe, WORKER_IMAGE),
@@ -1430,8 +1244,8 @@ async fn install_cloud_worker<O: Ops>(server_url: &str, c: &WinCtx<'_, O>) -> Co
         log: worker_log.clone(),
         working_dir: worker_dir,
         path: c.env_path.clone(),
-        autostart,
-        task_name: WORKER_TASK.to_owned(),
+        autostart: Some(autostart),
+        task_name: Some(WORKER_TASK.to_owned()),
     };
     if let Err(e) = write_manifest(&manifest_path, &manifest) {
         return res(1, Vec::new(), vec![e]);
@@ -1465,6 +1279,59 @@ async fn install_cloud_worker<O: Ops>(server_url: &str, c: &WinCtx<'_, O>) -> Co
     )
 }
 
+async fn start_or_restart_cloud_worker<O: Ops>(
+    server_url: &str,
+    c: &WinCtx<'_, O>,
+    stop_first: bool,
+) -> CommandResult {
+    if needs_worker_migration(&c.home) {
+        return install_cloud_worker(server_url, c).await;
+    }
+    let Some(wk_manifest) = read_manifest(&worker_manifest_path(&c.home)) else {
+        return res(
+            1,
+            Vec::new(),
+            vec![format!(
+                "{WORKER_NAME} is not installed. Run `superaligned service install` first."
+            )],
+        );
+    };
+    let wk_pid_path = worker_pid_path(&c.home);
+    let (action, past) = if stop_first {
+        ("restart", "restarted")
+    } else {
+        ("start", "started")
+    };
+    if stop_first {
+        let image = expected_image_name(&wk_manifest.exe, WORKER_IMAGE);
+        if let Err(e) = stop_process(&wk_pid_path, &image, c).await {
+            return res(
+                1,
+                Vec::new(),
+                vec![format!("failed to stop {WORKER_NAME}: {e}")],
+            );
+        }
+    }
+    match start_manifest(&wk_manifest, &wk_pid_path, WORKER_IMAGE, c) {
+        Ok(pid) => res(
+            0,
+            vec![
+                format!("{past} {WORKER_NAME}"),
+                format!("worker pid: {pid}"),
+            ],
+            Vec::new(),
+        ),
+        Err(e) => res(
+            1,
+            Vec::new(),
+            vec![format!(
+                "worker ({WORKER_NAME}) failed to {action}: {e}; check {}",
+                worker_log_path(&c.home)
+            )],
+        ),
+    }
+}
+
 pub async fn run_cloud_worker<O: Ops>(
     sub: Option<&str>,
     server_url: &str,
@@ -1472,41 +1339,12 @@ pub async fn run_cloud_worker<O: Ops>(
 ) -> CommandResult {
     match sub {
         Some("install") => install_cloud_worker(server_url, c).await,
-        Some("start") => {
-            if needs_worker_migration(&c.home) {
-                return install_cloud_worker(server_url, c).await;
-            }
-            let Some((wk_manifest, _, wk_pid_path)) = active_worker_manifest(&c.home) else {
-                return res(
-                    1,
-                    Vec::new(),
-                    vec![format!(
-                        "{WORKER_NAME} is not installed. Run `superaligned service install` first."
-                    )],
-                );
-            };
-            match start_manifest(&wk_manifest, &wk_pid_path, WORKER_IMAGE, c) {
-                Ok(pid) => res(
-                    0,
-                    vec![
-                        format!("started {WORKER_NAME}"),
-                        format!("worker pid: {pid}"),
-                    ],
-                    Vec::new(),
-                ),
-                Err(e) => res(
-                    1,
-                    Vec::new(),
-                    vec![format!(
-                        "worker ({WORKER_NAME}) failed to start: {e}; check {}",
-                        worker_log_path(&c.home)
-                    )],
-                ),
-            }
-        }
+        Some("start") => start_or_restart_cloud_worker(server_url, c, false).await,
         Some("stop") => {
-            let wk = active_worker_manifest(&c.home);
-            if wk.is_none() && !worker_pid_path(&c.home).exists() {
+            let wk = worker_component(&c.home);
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            if !stop_component(&wk, true, c, &mut out, &mut err).await {
                 return res(
                     1,
                     Vec::new(),
@@ -1515,64 +1353,9 @@ pub async fn run_cloud_worker<O: Ops>(
                     )],
                 );
             }
-            let (pid_path, image) = match wk {
-                Some((m, _, p)) => (p, expected_image_name(&m.exe, WORKER_IMAGE)),
-                None => (worker_pid_path(&c.home), WORKER_IMAGE.to_owned()),
-            };
-            match stop_process(&pid_path, &image, c).await {
-                Ok(true) => res(0, vec![format!("stopped {WORKER_NAME}")], Vec::new()),
-                Ok(false) => res(
-                    0,
-                    vec![format!("{WORKER_NAME} is already stopped")],
-                    Vec::new(),
-                ),
-                Err(e) => res(
-                    1,
-                    Vec::new(),
-                    vec![format!("failed to stop {WORKER_NAME}: {e}")],
-                ),
-            }
+            res(u32::from(!err.is_empty()), out, err)
         }
-        Some("restart") => {
-            if needs_worker_migration(&c.home) {
-                return install_cloud_worker(server_url, c).await;
-            }
-            let Some((wk_manifest, _, wk_pid_path)) = active_worker_manifest(&c.home) else {
-                return res(
-                    1,
-                    Vec::new(),
-                    vec![format!(
-                        "{WORKER_NAME} is not installed. Run `superaligned service install` first."
-                    )],
-                );
-            };
-            let image = expected_image_name(&wk_manifest.exe, WORKER_IMAGE);
-            if let Err(e) = stop_process(&wk_pid_path, &image, c).await {
-                return res(
-                    1,
-                    Vec::new(),
-                    vec![format!("failed to stop {WORKER_NAME}: {e}")],
-                );
-            }
-            match start_manifest(&wk_manifest, &wk_pid_path, WORKER_IMAGE, c) {
-                Ok(pid) => res(
-                    0,
-                    vec![
-                        format!("restarted {WORKER_NAME}"),
-                        format!("worker pid: {pid}"),
-                    ],
-                    Vec::new(),
-                ),
-                Err(e) => res(
-                    1,
-                    Vec::new(),
-                    vec![format!(
-                        "worker ({WORKER_NAME}) failed to restart: {e}; check {}",
-                        worker_log_path(&c.home)
-                    )],
-                ),
-            }
-        }
+        Some("restart") => start_or_restart_cloud_worker(server_url, c, true).await,
         Some("status") => {
             let mut out = vec![format!("mode: cloud ({server_url})")];
             let worker_ok = append_worker_status(c, &mut out).await.unwrap_or_else(|| {
@@ -1586,44 +1369,7 @@ pub async fn run_cloud_worker<O: Ops>(
         Some("uninstall") => {
             let mut out = Vec::new();
             let mut err = Vec::new();
-            match cleanup_legacy_worker(c).await {
-                Ok(true) => out.push("removed bfm-worker".to_owned()),
-                Ok(false) => {}
-                Err(e) => err.push(e),
-            }
-            let manifest_file = worker_manifest_path(&c.home);
-            let manifest = read_manifest(&manifest_file);
-            let has_worker = manifest_file.exists()
-                || worker_pid_path(&c.home).exists()
-                || worker_task_xml_path(&c.home).exists();
-            if has_worker {
-                let image = manifest.as_ref().map_or_else(
-                    || WORKER_IMAGE.to_owned(),
-                    |m| expected_image_name(&m.exe, WORKER_IMAGE),
-                );
-                if let Err(e) = stop_process(&worker_pid_path(&c.home), &image, c).await {
-                    err.push(format!("failed to stop {WORKER_NAME}: {e}"));
-                }
-                let expected_autostart = manifest.as_ref().map(|m| m.autostart);
-                let task_name = manifest
-                    .as_ref()
-                    .map_or(WORKER_TASK, |m| m.task_name.as_str());
-                if let Err(e) = unregister_autostart(
-                    task_name,
-                    &worker_task_xml_path(&c.home),
-                    expected_autostart,
-                    c,
-                ) {
-                    err.push(e);
-                }
-                let _ = std::fs::remove_file(&manifest_file);
-                let _ = std::fs::remove_file(worker_pid_path(&c.home));
-                out.push(format!("removed {WORKER_NAME}"));
-                out.push(format!(
-                    "worker manifest: {} (deleted)",
-                    manifest_file.display()
-                ));
-            }
+            uninstall_component(&worker_component(&c.home), c, &mut out, &mut err).await;
             if out.is_empty() && err.is_empty() {
                 out.push(format!("{WORKER_NAME} is not installed"));
             }
@@ -1646,30 +1392,12 @@ pub async fn run<O: Ops>(
     Some(match sub {
         Some("install") => install(cfg, config_path, c).await,
         Some("uninstall") => uninstall(c).await,
-        Some("start") => start(cfg, config_path, c).await,
+        Some("start") => start_or_restart(cfg, config_path, c, false).await,
         Some("stop") => stop(c).await,
-        Some("restart") => restart(cfg, config_path, c).await,
+        Some("restart") => start_or_restart(cfg, config_path, c, true).await,
         Some("status") => status(cfg, c).await,
         _ => return None,
     })
-}
-
-pub fn exec_hidden(program: &str, args: &[&str]) -> Exec {
-    let mut cmd = std::process::Command::new(program);
-    cmd.args(args).stdin(std::process::Stdio::null());
-    crate::platform::configure_no_window(&mut cmd);
-    match cmd.output() {
-        Ok(o) => Exec {
-            status: o.status.code(),
-            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
-        },
-        Err(e) => Exec {
-            status: None,
-            stdout: String::new(),
-            stderr: e.to_string(),
-        },
-    }
 }
 
 pub fn spawn_detached(spec: &SpawnSpec) -> Result<u32, String> {
@@ -1716,7 +1444,7 @@ fn current_user(sys: &Sys) -> String {
     if !user.is_empty() {
         return user;
     }
-    let out = exec_hidden("whoami", &[]);
+    let out = exec("whoami", &[]);
     if out.status == Some(0) {
         let who = out.stdout.trim();
         if !who.is_empty() {
@@ -1737,7 +1465,7 @@ pub fn real_ctx_for(sys: &Sys, exe: String) -> WinCtx<'static, RealOps> {
         user: current_user(sys),
         exe,
         env_path,
-        run: &exec_hidden,
+        run: &exec,
         spawn: &spawn_detached,
         ops: &RealOps,
     }
@@ -2276,8 +2004,8 @@ mod tests {
         assert_ne!(read_pid(&worker_pid_path(&home)), wk_pid_before);
         assert_eq!(detect_loaded(&c), (true, true, false));
 
-        assert!(restart_server_only(&c).is_ok());
-        assert!(restart_worker_only(&c).is_ok());
+        assert!(restart_server_only(&c).await.is_ok());
+        assert!(restart_worker_only(&c).await.is_ok());
 
         let uninst = run(&cfg, Some("uninstall"), &cfg_path, &c)
             .await
@@ -2509,8 +2237,8 @@ mod tests {
                 log: server_log_path(&home),
                 working_dir: home.clone(),
                 path: String::new(),
-                autostart: AutostartKind::TaskScheduler,
-                task_name: SERVER_TASK.to_owned(),
+                autostart: Some(AutostartKind::TaskScheduler),
+                task_name: Some(SERVER_TASK.to_owned()),
             },
         )
         .unwrap_or_else(|e| panic!("{e}"));
@@ -2523,16 +2251,16 @@ mod tests {
                 log: worker_log_path(&home),
                 working_dir: home.clone(),
                 path: String::new(),
-                autostart: AutostartKind::TaskScheduler,
-                task_name: SERVER_TASK.to_owned(),
+                autostart: None,
+                task_name: None,
             },
         )
         .unwrap_or_else(|e| panic!("{e}"));
 
         assert!(needs_server_migration(&home));
         assert!(needs_worker_migration(&home));
-        assert!(restart_server_only(&c).is_err());
-        assert!(restart_worker_only(&c).is_err());
+        assert!(restart_server_only(&c).await.is_err());
+        assert!(restart_worker_only(&c).await.is_err());
 
         let (out_down, err_down) = doctor_report(&cfg, &c).await;
         assert!(out_down.is_empty());
@@ -2623,12 +2351,186 @@ mod tests {
         assert!(wk_err.contains(WORKER_NAME), "{wk_err}");
         assert!(wk_err.contains(&worker_log_path(&home)), "{wk_err}");
 
-        let rst_fail = restart(&cfg, &cfg_path, &c_wk_fail).await;
+        let rst_fail = start_or_restart(&cfg, &cfg_path, &c_wk_fail, true).await;
         assert_eq!(rst_fail.exit_code, 1);
         let rst_err = rst_fail.err.join("\n");
         assert!(rst_err.contains("server is listening"), "{rst_err}");
         assert!(rst_err.contains(WORKER_NAME), "{rst_err}");
         assert!(rst_err.contains(&worker_log_path(&home)), "{rst_err}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn cloud_worker_uninstall_preserves_local_server_autostart_and_local_manifest_omits_autostart()
+     {
+        let (root, home, exe) = temp_home("autostart-owner");
+        let cfg_path = superaligned_engine::core::compat::home_config(&home);
+        if let Some(p) = Path::new(&cfg_path).parent() {
+            std::fs::create_dir_all(p).unwrap_or_else(|e| panic!("{e}"));
+        }
+        std::fs::write(&cfg_path, "database_url = \"postgres://u@127.0.0.1:1/x\"\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = test_cfg();
+
+        let fake = FakeWin::new();
+        let ops = FakeOps::live();
+        let run_fn = |p: &str, a: &[&str]| fake.run(p, a);
+        let spawn_fn = |s: &SpawnSpec| fake.spawn(s);
+        let c = WinCtx {
+            home: home.clone(),
+            user: "WIN\\dev".to_owned(),
+            exe,
+            env_path: root.join("bin").to_string_lossy().into_owned(),
+            run: &run_fn,
+            spawn: &spawn_fn,
+            ops: &ops,
+        };
+
+        let inst = run(&cfg, Some("install"), &cfg_path, &c)
+            .await
+            .unwrap_or_else(|| panic!("install"));
+        assert_eq!(inst.exit_code, 0, "{:?}", inst.err);
+
+        let srv_manifest = read_manifest(&server_manifest_path(&home))
+            .unwrap_or_else(|| panic!("server manifest"));
+        assert_eq!(srv_manifest.autostart, Some(AutostartKind::TaskScheduler));
+        assert_eq!(srv_manifest.task_name.as_deref(), Some(SERVER_TASK));
+
+        let wk_manifest = read_manifest(&worker_manifest_path(&home))
+            .unwrap_or_else(|| panic!("worker manifest"));
+        assert_eq!(wk_manifest.autostart, None);
+        assert_eq!(wk_manifest.task_name, None);
+
+        let cloud_un = run_cloud_worker(Some("uninstall"), "https://app.superaligned.to", &c).await;
+        assert_eq!(cloud_un.exit_code, 0, "{:?}", cloud_un.err);
+        assert!(fake.has_task(SERVER_TASK));
+        assert!(server_task_xml_path(&home).exists());
+        assert!(!worker_manifest_path(&home).exists());
+
+        let stale_manifest = ServiceManifest {
+            autostart: Some(AutostartKind::TaskScheduler),
+            task_name: Some(SERVER_TASK.to_owned()),
+            ..wk_manifest
+        };
+        write_manifest(&worker_manifest_path(&home), &stale_manifest)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let cloud_un_stale =
+            run_cloud_worker(Some("uninstall"), "https://app.superaligned.to", &c).await;
+        assert_eq!(cloud_un_stale.exit_code, 0, "{:?}", cloud_un_stale.err);
+        assert!(fake.has_task(SERVER_TASK));
+        assert!(!worker_manifest_path(&home).exists());
+
+        let minimal_json = r#"{"exe":"superaligned-worker.exe","args":[],"config":"","log":"","working_dir":"","path":""}"#;
+        let parsed: ServiceManifest =
+            serde_json::from_str(minimal_json).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(parsed.autostart, None);
+        assert_eq!(parsed.task_name, None);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn async_restart_only_awaits_ops_wait_while_process_exits() {
+        struct CountingOps {
+            clock: AtomicU64,
+            waits: AtomicU32,
+        }
+
+        impl Ops for CountingOps {
+            async fn probe(&self, _a: &str, _p: u16) -> Health {
+                Health::Answering
+            }
+
+            async fn free(&self, _a: &str, _p: u16) -> bool {
+                false
+            }
+
+            fn now(&self) -> f64 {
+                self.clock.fetch_add(100, Ordering::SeqCst) as f64
+            }
+
+            async fn wait(&self, _ms: u64) {
+                self.waits.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let (root, home, exe) = temp_home("async-restart");
+        let cfg_path = superaligned_engine::core::compat::home_config(&home);
+        if let Some(p) = Path::new(&cfg_path).parent() {
+            std::fs::create_dir_all(p).unwrap_or_else(|e| panic!("{e}"));
+        }
+        std::fs::write(&cfg_path, "database_url = \"postgres://u@127.0.0.1:1/x\"\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = test_cfg();
+
+        let fake = FakeWin::new();
+        let kill_seen = AtomicBool::new(false);
+        let lingering_polls = AtomicU32::new(0);
+        let run_fn = |p: &str, a: &[&str]| {
+            if p == "taskkill" {
+                let remaining = lingering_polls.load(Ordering::SeqCst);
+                if remaining > 0 {
+                    kill_seen.store(true, Ordering::SeqCst);
+                    return Exec {
+                        status: Some(0),
+                        stdout: "SUCCESS".to_owned(),
+                        stderr: String::new(),
+                    };
+                }
+            }
+            if p == "tasklist" && kill_seen.load(Ordering::SeqCst) {
+                let remaining = lingering_polls.load(Ordering::SeqCst);
+                if remaining > 0 {
+                    let prev = lingering_polls.fetch_sub(1, Ordering::SeqCst);
+                    if prev == 1 {
+                        kill_seen.store(false, Ordering::SeqCst);
+                        let pid = a
+                            .windows(2)
+                            .find(|w| w[0] == "/FI")
+                            .and_then(|w| w[1].strip_prefix("PID eq "))
+                            .and_then(|s| s.parse::<u32>().ok());
+                        if let Some(pid) = pid
+                            && let Ok(mut procs) = fake.procs.lock()
+                        {
+                            procs.remove(&pid);
+                        }
+                    }
+                }
+            }
+            fake.run(p, a)
+        };
+        let spawn_fn = |s: &SpawnSpec| fake.spawn(s);
+        let ops = CountingOps {
+            clock: AtomicU64::new(0),
+            waits: AtomicU32::new(0),
+        };
+        let c = WinCtx {
+            home: home.clone(),
+            user: "WIN\\dev".to_owned(),
+            exe,
+            env_path: root.join("bin").to_string_lossy().into_owned(),
+            run: &run_fn,
+            spawn: &spawn_fn,
+            ops: &ops,
+        };
+
+        let inst = run(&cfg, Some("install"), &cfg_path, &c)
+            .await
+            .unwrap_or_else(|| panic!("install"));
+        assert_eq!(inst.exit_code, 0, "{:?}", inst.err);
+
+        lingering_polls.store(3, Ordering::SeqCst);
+        let srv_before = read_pid(&server_pid_path(&home));
+        assert!(restart_server_only(&c).await.is_ok());
+        assert_ne!(read_pid(&server_pid_path(&home)), srv_before);
+        assert_eq!(ops.waits.load(Ordering::SeqCst), 2);
+
+        lingering_polls.store(3, Ordering::SeqCst);
+        let wk_before = read_pid(&worker_pid_path(&home));
+        assert!(restart_worker_only(&c).await.is_ok());
+        assert_ne!(read_pid(&worker_pid_path(&home)), wk_before);
+        assert_eq!(ops.waits.load(Ordering::SeqCst), 4);
 
         let _ = std::fs::remove_dir_all(&root);
     }

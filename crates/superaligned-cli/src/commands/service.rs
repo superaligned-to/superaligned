@@ -204,7 +204,7 @@ pub fn render_worker_plist(u: &Unit<'_>) -> String {
     render_plist_for(WORKER_LABEL, &[u.exe, "--config", u.config], u)
 }
 
-fn res(code: u32, out: Vec<String>, err: Vec<String>) -> CommandResult {
+pub(crate) fn res(code: u32, out: Vec<String>, err: Vec<String>) -> CommandResult {
     CommandResult {
         exit_code: code,
         out,
@@ -439,7 +439,7 @@ async fn bootout_agents<O: Ops>(c: &SvcCtx<'_, O>) -> bool {
     gone
 }
 
-fn absolute(config_path: &str) -> String {
+pub(crate) fn absolute(config_path: &str) -> String {
     std::path::absolute(config_path)
         .unwrap_or_else(|_| config_path.into())
         .to_string_lossy()
@@ -648,7 +648,20 @@ async fn uninstall<O: Ops>(c: &SvcCtx<'_, O>) -> CommandResult {
     res(u32::from(!err.is_empty()), out, err)
 }
 
-async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> CommandResult {
+fn kickstart_args(target: String, kill_existing: bool) -> Vec<String> {
+    if kill_existing {
+        vec!["kickstart".to_owned(), "-k".to_owned(), target]
+    } else {
+        vec!["kickstart".to_owned(), target]
+    }
+}
+
+async fn start_or_restart<O: Ops>(
+    cfg: &Config,
+    config_path: &str,
+    c: &SvcCtx<'_, O>,
+    kill_existing: bool,
+) -> CommandResult {
     let srv = find(c);
     let worker = locate_worker(&c.uid, c.run);
     let worker_plist = worker_plist_path(&c.home);
@@ -660,9 +673,14 @@ async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> Co
         return install(cfg, config_path, c).await;
     }
     let plist = plist_path(&c.home);
-    let (domain, label) = match srv {
+    let (action, past) = if kill_existing {
+        ("restart", "restarted")
+    } else {
+        ("start", "started")
+    };
+    let (domain, label, srv_past) = match srv {
         Some((d, label)) => {
-            let kicked = (c.run)(&["kickstart".to_owned(), format!("{d}/{label}")]);
+            let kicked = (c.run)(&kickstart_args(format!("{d}/{label}"), kill_existing));
             if !ok(&kicked) {
                 return res(
                     1,
@@ -673,7 +691,7 @@ async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> Co
                     )],
                 );
             }
-            (d, label)
+            (d, label, past)
         }
         None if Path::new(&plist).exists() => {
             let d = agent_domain(c);
@@ -688,7 +706,7 @@ async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> Co
                     )],
                 );
             }
-            (d, LABEL)
+            (d, LABEL, "started")
         }
         None => {
             return res(
@@ -703,7 +721,7 @@ async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> Co
     if await_answer(cfg, c.ops, START_TIMEOUT_MS).await != Health::Answering {
         return res(
             1,
-            vec![format!("started {label}")],
+            vec![format!("{srv_past} {label}")],
             vec![format!(
                 "nothing answered on {}:{}; check {}",
                 cfg.listen_address,
@@ -713,20 +731,23 @@ async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> Co
         );
     }
     let mut out = vec![
-        format!("started {label}"),
+        format!("{srv_past} {label}"),
         format!(
             "Superaligned listening on {}:{}",
             cfg.listen_address, cfg.listen_port
         ),
     ];
     if let Some((w_domain, w_label)) = locate_worker(&c.uid, c.run) {
-        let w_kicked = (c.run)(&["kickstart".to_owned(), format!("{w_domain}/{w_label}")]);
+        let w_kicked = (c.run)(&kickstart_args(
+            format!("{w_domain}/{w_label}"),
+            kill_existing,
+        ));
         if !ok(&w_kicked) {
             return res(
                 1,
                 out,
                 vec![format!(
-                    "server is listening on {}:{}, but worker ({w_label}) failed to start: {}; check {}",
+                    "server is listening on {}:{}, but worker ({w_label}) failed to {action}: {}; check {}",
                     cfg.listen_address,
                     cfg.listen_port,
                     w_kicked.stderr.trim(),
@@ -734,7 +755,7 @@ async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> Co
                 )],
             );
         }
-        out.push(format!("started {w_label}"));
+        out.push(format!("{past} {w_label}"));
     } else if Path::new(&worker_plist).exists() {
         let w_boot = (c.run)(&["bootstrap".to_owned(), domain, worker_plist]);
         if !ok(&w_boot) {
@@ -793,102 +814,6 @@ async fn stop<O: Ops>(c: &SvcCtx<'_, O>) -> CommandResult {
         }
     }
     res(u32::from(!err.is_empty()), out, err)
-}
-
-async fn restart<O: Ops>(cfg: &Config, config_path: &str, c: &SvcCtx<'_, O>) -> CommandResult {
-    let srv = find(c);
-    let worker = locate_worker(&c.uid, c.run);
-    let worker_plist = worker_plist_path(&c.home);
-    let pending_worker_legacy = srv.is_some()
-        && worker.is_none()
-        && Path::new(&worker_plist).exists()
-        && plist_uses_legacy_binary(&worker_plist);
-    if needs_server_migration(c) || needs_worker_migration(c) || pending_worker_legacy {
-        return install(cfg, config_path, c).await;
-    }
-    let Some((domain, label)) = srv else {
-        return res(
-            1,
-            Vec::new(),
-            vec![format!(
-                "{LABEL} is not loaded. Run `superaligned service install` first."
-            )],
-        );
-    };
-    let kicked = (c.run)(&[
-        "kickstart".to_owned(),
-        "-k".to_owned(),
-        format!("{domain}/{label}"),
-    ]);
-    if !ok(&kicked) {
-        return res(
-            1,
-            Vec::new(),
-            vec![format!(
-                "launchctl kickstart failed: {}",
-                kicked.stderr.trim()
-            )],
-        );
-    }
-    let health = await_answer(cfg, c.ops, START_TIMEOUT_MS).await;
-    if health != Health::Answering {
-        return res(
-            1,
-            vec![format!("restarted {label}")],
-            vec![format!(
-                "nothing answered on {}:{}; check {}",
-                cfg.listen_address,
-                cfg.listen_port,
-                server_log_path(&c.home)
-            )],
-        );
-    }
-    let mut out = vec![
-        format!("restarted {label}"),
-        format!(
-            "Superaligned listening on {}:{}",
-            cfg.listen_address, cfg.listen_port
-        ),
-    ];
-    let worker_plist = worker_plist_path(&c.home);
-    if let Some((w_domain, w_label)) = locate_worker(&c.uid, c.run) {
-        let w_kicked = (c.run)(&[
-            "kickstart".to_owned(),
-            "-k".to_owned(),
-            format!("{w_domain}/{w_label}"),
-        ]);
-        if !ok(&w_kicked) {
-            return res(
-                1,
-                out,
-                vec![format!(
-                    "server is listening on {}:{}, but worker ({w_label}) failed to restart: {}; check {}",
-                    cfg.listen_address,
-                    cfg.listen_port,
-                    w_kicked.stderr.trim(),
-                    worker_log_path(&c.home)
-                )],
-            );
-        }
-        out.push(format!("restarted {w_label}"));
-    } else if Path::new(&worker_plist).exists() {
-        let w_boot = (c.run)(&["bootstrap".to_owned(), domain, worker_plist]);
-        if !ok(&w_boot) {
-            return res(
-                1,
-                out,
-                vec![format!(
-                    "server is listening on {}:{}, but worker ({WORKER_LABEL}) failed to start: {}; check {}",
-                    cfg.listen_address,
-                    cfg.listen_port,
-                    w_boot.stderr.trim(),
-                    worker_log_path(&c.home)
-                )],
-            );
-        }
-        out.push(format!("started {WORKER_LABEL}"));
-    }
-    res(0, out, Vec::new())
 }
 
 pub fn parse_print(stdout: &str) -> (Option<String>, Option<u64>) {
@@ -1055,9 +980,9 @@ pub async fn run_service_with<O: Ops>(
     match argv.first().map(String::as_str) {
         Some("install") => install(cfg, config_path, c).await,
         Some("uninstall") => uninstall(c).await,
-        Some("start") => start(cfg, config_path, c).await,
+        Some("start") => start_or_restart(cfg, config_path, c, false).await,
         Some("stop") => stop(c).await,
-        Some("restart") => restart(cfg, config_path, c).await,
+        Some("restart") => start_or_restart(cfg, config_path, c, true).await,
         Some("status") => status(cfg, c).await,
         other => {
             let mut e = vec![format!("unknown service command: {}", other.unwrap_or(""))];
@@ -1212,6 +1137,65 @@ async fn install_cloud_worker<O: Ops>(server_url: &str, c: &SvcCtx<'_, O>) -> Co
     )
 }
 
+async fn start_or_restart_cloud_worker<O: Ops>(
+    server_url: &str,
+    c: &SvcCtx<'_, O>,
+    kill_existing: bool,
+) -> CommandResult {
+    let worker_plist = worker_plist_path(&c.home);
+    let legacy_worker_plist = plist_of(&c.home, LEGACY_WORKER_LABEL);
+    if needs_worker_migration(c)
+        || Path::new(&legacy_worker_plist).exists()
+        || (Path::new(&worker_plist).exists() && plist_uses_legacy_binary(&worker_plist))
+    {
+        return install_cloud_worker(server_url, c).await;
+    }
+    if let Some((w_domain, w_label)) = locate_label(&c.uid, WORKER_LABEL, c.run) {
+        let kicked = (c.run)(&kickstart_args(
+            format!("{w_domain}/{w_label}"),
+            kill_existing,
+        ));
+        if !ok(&kicked) {
+            return res(
+                1,
+                Vec::new(),
+                vec![format!(
+                    "launchctl kickstart ({w_label}) failed: {}",
+                    kicked.stderr.trim()
+                )],
+            );
+        }
+        let past = if kill_existing {
+            "restarted"
+        } else {
+            "started"
+        };
+        return res(0, vec![format!("{past} {w_label}")], Vec::new());
+    }
+    if Path::new(&worker_plist).exists() {
+        let domain = agent_domain(c);
+        let boot = (c.run)(&["bootstrap".to_owned(), domain, worker_plist]);
+        if !ok(&boot) {
+            return res(
+                1,
+                Vec::new(),
+                vec![format!(
+                    "launchctl bootstrap ({WORKER_LABEL}) failed: {}",
+                    boot.stderr.trim()
+                )],
+            );
+        }
+        return res(0, vec![format!("started {WORKER_LABEL}")], Vec::new());
+    }
+    res(
+        1,
+        Vec::new(),
+        vec![format!(
+            "{WORKER_LABEL} is not installed. Run `superaligned service install` first."
+        )],
+    )
+}
+
 pub async fn run_cloud_worker_service_with<O: Ops>(
     argv: &[String],
     server_url: &str,
@@ -1247,52 +1231,7 @@ pub async fn run_cloud_worker_service_with<O: Ops>(
             out.push(format!("worker agent: {worker_plist} (deleted)"));
             res(u32::from(!err.is_empty()), out, err)
         }
-        "start" => {
-            let worker_plist = worker_plist_path(&c.home);
-            let legacy_worker_plist = plist_of(&c.home, LEGACY_WORKER_LABEL);
-            if needs_worker_migration(c)
-                || Path::new(&legacy_worker_plist).exists()
-                || (Path::new(&worker_plist).exists() && plist_uses_legacy_binary(&worker_plist))
-            {
-                return install_cloud_worker(server_url, c).await;
-            }
-            if let Some((w_domain, w_label)) = locate_label(&c.uid, WORKER_LABEL, c.run) {
-                let kicked = (c.run)(&["kickstart".to_owned(), format!("{w_domain}/{w_label}")]);
-                if !ok(&kicked) {
-                    return res(
-                        1,
-                        Vec::new(),
-                        vec![format!(
-                            "launchctl kickstart ({w_label}) failed: {}",
-                            kicked.stderr.trim()
-                        )],
-                    );
-                }
-                return res(0, vec![format!("started {w_label}")], Vec::new());
-            }
-            if Path::new(&worker_plist).exists() {
-                let domain = agent_domain(c);
-                let boot = (c.run)(&["bootstrap".to_owned(), domain, worker_plist]);
-                if !ok(&boot) {
-                    return res(
-                        1,
-                        Vec::new(),
-                        vec![format!(
-                            "launchctl bootstrap ({WORKER_LABEL}) failed: {}",
-                            boot.stderr.trim()
-                        )],
-                    );
-                }
-                return res(0, vec![format!("started {WORKER_LABEL}")], Vec::new());
-            }
-            res(
-                1,
-                Vec::new(),
-                vec![format!(
-                    "{WORKER_LABEL} is not installed. Run `superaligned service install` first."
-                )],
-            )
-        }
+        "start" => start_or_restart_cloud_worker(server_url, c, false).await,
         "stop" => {
             let worker_plist = worker_plist_path(&c.home);
             let legacy_worker_plist = plist_of(&c.home, LEGACY_WORKER_LABEL);
@@ -1320,56 +1259,7 @@ pub async fn run_cloud_worker_service_with<O: Ops>(
                 )
             }
         }
-        "restart" => {
-            let worker_plist = worker_plist_path(&c.home);
-            let legacy_worker_plist = plist_of(&c.home, LEGACY_WORKER_LABEL);
-            if needs_worker_migration(c)
-                || Path::new(&legacy_worker_plist).exists()
-                || (Path::new(&worker_plist).exists() && plist_uses_legacy_binary(&worker_plist))
-            {
-                return install_cloud_worker(server_url, c).await;
-            }
-            if let Some((w_domain, w_label)) = locate_label(&c.uid, WORKER_LABEL, c.run) {
-                let kicked = (c.run)(&[
-                    "kickstart".to_owned(),
-                    "-k".to_owned(),
-                    format!("{w_domain}/{w_label}"),
-                ]);
-                if !ok(&kicked) {
-                    return res(
-                        1,
-                        Vec::new(),
-                        vec![format!(
-                            "launchctl kickstart ({w_label}) failed: {}",
-                            kicked.stderr.trim()
-                        )],
-                    );
-                }
-                return res(0, vec![format!("restarted {w_label}")], Vec::new());
-            }
-            if Path::new(&worker_plist).exists() {
-                let domain = agent_domain(c);
-                let boot = (c.run)(&["bootstrap".to_owned(), domain, worker_plist]);
-                if !ok(&boot) {
-                    return res(
-                        1,
-                        Vec::new(),
-                        vec![format!(
-                            "launchctl bootstrap ({WORKER_LABEL}) failed: {}",
-                            boot.stderr.trim()
-                        )],
-                    );
-                }
-                return res(0, vec![format!("started {WORKER_LABEL}")], Vec::new());
-            }
-            res(
-                1,
-                Vec::new(),
-                vec![format!(
-                    "{WORKER_LABEL} is not installed. Run `superaligned service install` first."
-                )],
-            )
-        }
+        "restart" => start_or_restart_cloud_worker(server_url, c, true).await,
         "status" => {
             let mut out = vec![format!("mode: cloud ({server_url})")];
             let worker_ok = append_worker_status(c, &mut out).await.unwrap_or_else(|| {
@@ -1547,7 +1437,7 @@ pub async fn restart_server_or_migrate(
     } else if cfg!(target_os = "linux") {
         super::systemd::restart_server_only(&super::systemd::real_ctx(sys))
     } else if cfg!(target_os = "windows") {
-        super::windows_service::restart_server_only(&super::windows_service::real_ctx(sys))
+        super::windows_service::restart_server_only(&super::windows_service::real_ctx(sys)).await
     } else {
         Err(
             "background service management is not supported on this platform; restart `superaligned serve` manually"
@@ -1577,7 +1467,7 @@ pub async fn restart_worker_or_migrate(
     } else if cfg!(target_os = "linux") {
         super::systemd::restart_worker_only(&super::systemd::real_ctx(sys))
     } else if cfg!(target_os = "windows") {
-        super::windows_service::restart_worker_only(&super::windows_service::real_ctx(sys))
+        super::windows_service::restart_worker_only(&super::windows_service::real_ctx(sys)).await
     } else {
         Err(
             "background service management is not supported on this platform; restart `superaligned-worker` manually"
@@ -2410,7 +2300,7 @@ mod tests {
             run: &fail_kick_run,
             ops: &ans_ops,
         };
-        let rst_fail = restart(&c_cfg, &config_path, &rst_ctx).await;
+        let rst_fail = start_or_restart(&c_cfg, &config_path, &rst_ctx, true).await;
         assert_eq!(rst_fail.exit_code, 1);
         let rst_err = rst_fail.err.join("\n");
         assert!(rst_err.contains("server is listening"), "{rst_err}");
@@ -2486,8 +2376,47 @@ mod tests {
                 .any(|l| l == &format!("started {WORKER_LABEL}"))
         );
 
+        let stopped_again = run_service_with(&config, &argv(&["stop"]), "/x.toml", &c).await;
+        assert_eq!(stopped_again.exit_code, 0, "{:?}", stopped_again.err);
+        assert!(!fake.has(&format!("gui/501/{LABEL}")));
+        assert!(!fake.has(&format!("gui/501/{WORKER_LABEL}")));
+
+        let restarted_from_stopped =
+            run_service_with(&config, &argv(&["restart"]), "/x.toml", &c).await;
+        assert_eq!(
+            restarted_from_stopped.exit_code, 0,
+            "{:?}",
+            restarted_from_stopped.err
+        );
+        assert!(fake.has(&format!("gui/501/{LABEL}")));
+        assert!(fake.has(&format!("gui/501/{WORKER_LABEL}")));
+        assert!(
+            restarted_from_stopped
+                .out
+                .iter()
+                .any(|l| l == &format!("started {LABEL}"))
+        );
+        assert!(
+            restarted_from_stopped
+                .out
+                .iter()
+                .any(|l| l == &format!("started {WORKER_LABEL}"))
+        );
+
         let un = run_service_with(&config, &argv(&["uninstall"]), "/x.toml", &c).await;
         assert_eq!(un.exit_code, 0, "{:?}", un.err);
+
+        let restart_uninstalled =
+            run_service_with(&config, &argv(&["restart"]), "/x.toml", &c).await;
+        assert_eq!(restart_uninstalled.exit_code, 1);
+        assert!(
+            restart_uninstalled
+                .err
+                .join("\n")
+                .contains("is not installed"),
+            "{:?}",
+            restart_uninstalled.err
+        );
 
         let cw_inst =
             run_cloud_worker_service_with(&argv(&["install"]), "https://app.superaligned.to", &c)

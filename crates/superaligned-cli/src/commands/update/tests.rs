@@ -969,7 +969,7 @@ impl ServiceRestartOps for FakeRestartOps {
         self.installed.clone()
     }
 
-    fn restart_worker_only(&self, _sys: &Sys) -> Result<(), String> {
+    async fn restart_worker_only(&self, _sys: &Sys) -> Result<(), String> {
         self.record("restart_worker_only");
         Ok(())
     }
