@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use serde_json::Value;
 use superaligned_cli::harness::HARNESS_IDS;
@@ -56,7 +56,7 @@ impl TempHome {
 
     fn run_with_env(&self, bin: &str, args: &[&str], extra: &[(&str, &str)]) -> Output {
         self.prepare();
-        let mut cmd = Command::new(bin);
+        let mut cmd = superaligned_cli::platform::command(bin);
         cmd.args(args)
             .current_dir(self.cwd())
             .env("HOME", self.home())
@@ -652,7 +652,7 @@ fn native_hook_binary_reads_stdin_and_dispatches_to_aclp_server_with_zero_node()
     );
     assert!(connected.status.success(), "{}", stderr_str(&connected));
 
-    let mut child = Command::new(sa)
+    let mut child = superaligned_cli::platform::command(sa)
         .args(["hook", "claude-code", "UserPromptSubmit"])
         .current_dir(t.cwd())
         .env("HOME", t.home())

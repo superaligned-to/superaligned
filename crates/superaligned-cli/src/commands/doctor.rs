@@ -40,10 +40,7 @@ pub fn real_harness_probe(home: &str, env: &Env) -> HarnessProbe {
         env: env.clone(),
         read_text: Box::new(|p| std::fs::read_to_string(p).ok()),
         hook_version: Box::new(|p| {
-            let out = std::process::Command::new(p)
-                .arg("--version")
-                .output()
-                .ok()?;
+            let out = crate::platform::command(p).arg("--version").output().ok()?;
             out.status
                 .success()
                 .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())

@@ -65,7 +65,7 @@ pub struct SvcCtx<'a, O: Ops> {
 }
 
 pub fn launchctl(args: &[String]) -> Exec {
-    match std::process::Command::new("launchctl").args(args).output() {
+    match crate::platform::command("launchctl").args(args).output() {
         Ok(o) => Exec {
             status: o.status.code(),
             stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -80,7 +80,7 @@ pub fn launchctl(args: &[String]) -> Exec {
 }
 
 pub fn current_uid() -> String {
-    std::process::Command::new("id")
+    crate::platform::command("id")
         .arg("-u")
         .output()
         .ok()

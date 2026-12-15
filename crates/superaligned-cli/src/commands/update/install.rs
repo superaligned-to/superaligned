@@ -107,7 +107,7 @@ pub fn swap_binary(src: &Path, dst: &Path, windows_rename_dance: bool) -> Result
 }
 
 pub(crate) async fn extract_archive(archive: &Path, dir: &Path) -> Result<(), String> {
-    let out = tokio::process::Command::new(crate::platform::tar_program())
+    let out = crate::platform::tokio_command(crate::platform::tar_program())
         .args(["--no-same-owner", "-xzf"])
         .arg(archive)
         .arg("-C")
@@ -164,7 +164,7 @@ fn is_regular_non_symlink(path: &Path) -> bool {
 async fn smoke_test_binary(bin: &Path) -> Result<(), String> {
     let mut attempt = 0u8;
     let out = loop {
-        match tokio::process::Command::new(bin)
+        match crate::platform::tokio_command(bin)
             .arg("--version")
             .stdin(Stdio::null())
             .output()

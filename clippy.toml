@@ -1,3 +1,7 @@
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-print-in-tests = true
+disallowed-methods = [
+  { path = "std::process::Command::new", reason = "use aclp_hooks::process::command or crate::platform::command so Windows sets CREATE_NO_WINDOW" },
+  { path = "tokio::process::Command::new", reason = "use aclp_hooks::process::tokio_command or crate::platform::tokio_command so Windows sets CREATE_NO_WINDOW" },
+]

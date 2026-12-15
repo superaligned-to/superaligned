@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::Output;
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -64,15 +64,17 @@ fn home(tag: &str) -> R<PathBuf> {
 }
 
 fn run_cli(home: &PathBuf, args: &[&str]) -> R<Output> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_superaligned"))
-        .args(args)
-        .env("HOME", home)
-        .env("USERPROFILE", home)
-        .env("XDG_CONFIG_HOME", home.join("config"))
-        .env("XDG_DATA_HOME", home.join("data"))
-        .env("SUPERALIGNED_NO_UPDATE_CHECK", "1")
-        .env_remove("NO_COLOR")
-        .output()?)
+    Ok(
+        superaligned_cli::platform::command(env!("CARGO_BIN_EXE_superaligned"))
+            .args(args)
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("XDG_DATA_HOME", home.join("data"))
+            .env("SUPERALIGNED_NO_UPDATE_CHECK", "1")
+            .env_remove("NO_COLOR")
+            .output()?,
+    )
 }
 
 fn text(home: &PathBuf, args: &[&str]) -> R<String> {

@@ -968,7 +968,7 @@ fn openclaw_native_upgrade_removes_stale_aclp_entry_and_extension_dir() {
 
 #[test]
 fn openclaw_generated_plugin_executes_tools_and_enforces_group_isolation_in_node() {
-    let node_ok = std::process::Command::new("node")
+    let node_ok = aclp_hooks::process::command("node")
         .arg("--version")
         .output()
         .is_ok_and(|o| o.status.success());
@@ -1241,7 +1241,7 @@ abortCtrl.abort();
 await assert.rejects(() => recallTool.execute("call-abort", { prompt: "aborted" }, abortCtrl.signal));
 "#;
     fs::write(&test_path, smoke).unwrap_or_else(|e| panic!("{e}"));
-    let out = std::process::Command::new("node")
+    let out = aclp_hooks::process::command("node")
         .arg(&test_path)
         .output()
         .unwrap_or_else(|e| panic!("failed to run node: {e}"));

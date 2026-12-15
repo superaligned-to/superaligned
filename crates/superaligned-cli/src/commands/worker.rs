@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 use superaligned_engine::core::access::GraphName;
 use superaligned_engine::core::compat::{Env, state_dir};
 use superaligned_engine::service::config::read_config_path;
-use tokio::process::Command;
 
 use crate::args::{has, last_of, parse_long};
 use crate::commands::config::{
@@ -1602,7 +1601,7 @@ async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
     if let Some(bin) = worker_bin
         && (cfg.exists || env_configured)
     {
-        let mut cmd = Command::new(&bin);
+        let mut cmd = platform::tokio_command(&bin);
         if cfg.exists {
             cmd.args(["--check", "--config", &cfg.path.to_string_lossy()]);
         } else {

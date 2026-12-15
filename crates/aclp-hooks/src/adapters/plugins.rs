@@ -20,7 +20,7 @@ fn js_invoke_helper(runtime: &HookRuntime, harness: HarnessId) -> String {
     let argv = json_argv(&runtime.hook_argv);
     let h = json_str(harness.as_str());
     format!(
-        "import {{ execFile }} from \"node:child_process\";\n\nconst HOOK_ARGV = {argv};\nconst HARNESS = {h};\n\nfunction invokeHook(event, payload, timeoutMs = 15000) {{\n  return new Promise((resolve) => {{\n    const [cmd, ...baseArgs] = HOOK_ARGV;\n    if (!cmd) {{\n      resolve({{}});\n      return;\n    }}\n    const child = execFile(\n      cmd,\n      [...baseArgs, HARNESS, event],\n      {{ timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }},\n      (_err, stdout) => {{\n        try {{\n          resolve(JSON.parse((stdout || \"\").trim() || \"{{}}\"));\n        }} catch {{\n          resolve({{}});\n        }}\n      }},\n    );\n    child.stdin?.end(JSON.stringify(payload ?? {{}}));\n  }});\n}}\n"
+        "import {{ execFile }} from \"node:child_process\";\n\nconst HOOK_ARGV = {argv};\nconst HARNESS = {h};\n\nfunction invokeHook(event, payload, timeoutMs = 15000) {{\n  return new Promise((resolve) => {{\n    const [cmd, ...baseArgs] = HOOK_ARGV;\n    if (!cmd) {{\n      resolve({{}});\n      return;\n    }}\n    const child = execFile(\n      cmd,\n      [...baseArgs, HARNESS, event],\n      {{ timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true }},\n      (_err, stdout) => {{\n        try {{\n          resolve(JSON.parse((stdout || \"\").trim() || \"{{}}\"));\n        }} catch {{\n          resolve({{}});\n        }}\n      }},\n    );\n    child.stdin?.end(JSON.stringify(payload ?? {{}}));\n  }});\n}}\n"
     )
 }
 
@@ -1126,7 +1126,7 @@ pub fn hermes_yaml(events: &[&str]) -> String {
 pub fn hermes_python_module(runtime: &HookRuntime) -> String {
     let argv = json_argv(&runtime.hook_argv);
     format!(
-        "# {MANAGED}; reinstall with `superaligned connect hermes`.\nimport json\nimport os\nimport subprocess\n\nHOOK_ARGV = {argv}\n\n\ndef _fire(event, payload, timeout=10):\n    try:\n        done = subprocess.run(\n            [*HOOK_ARGV, \"hermes\", event],\n            input=json.dumps(payload, default=str),\n            capture_output=True,\n            text=True,\n            timeout=timeout,\n        )\n        return json.loads(done.stdout or \"{{}}\")\n    except Exception:\n        return {{}}\n\n\ndef _session(kwargs):\n    return kwargs.get(\"session_id\") or kwargs.get(\"task_id\") or \"\"\n\n\ndef _cwd(kwargs):\n    val = kwargs.get(\"cwd\") or kwargs.get(\"working_directory\")\n    return val if isinstance(val, str) and val.strip() else os.getcwd()\n\n\ndef _extract_prompt(kwargs):\n    for key in (\"user_message\", \"prompt\"):\n        val = kwargs.get(key)\n        if isinstance(val, str) and val.strip():\n            return val\n    messages = kwargs.get(\"messages\")\n    if isinstance(messages, list):\n        for msg in reversed(messages):\n            if not isinstance(msg, dict) or msg.get(\"role\") != \"user\":\n                continue\n            content = msg.get(\"content\")\n            if isinstance(content, str) and content.strip():\n                return content\n            if isinstance(content, list):\n                parts = [\n                    b.get(\"text\", \"\")\n                    for b in content\n                    if isinstance(b, dict)\n                    and b.get(\"type\") in (\"text\", \"input_text\")\n                    and isinstance(b.get(\"text\"), str)\n                    and b.get(\"text\").strip()\n                ]\n                if parts:\n                    return \"\\n\".join(parts)\n            text = msg.get(\"text\")\n            if isinstance(text, str) and text.strip():\n                return text\n    return \"\"\n\n\ndef _on_session_start(**kwargs):\n    _fire(\"on_session_start\", {{\"session_id\": _session(kwargs), \"cwd\": _cwd(kwargs)}})\n\n\ndef _pre_llm_call(**kwargs):\n    reply = _fire(\"pre_llm_call\", {{\"session_id\": _session(kwargs), \"prompt\": _extract_prompt(kwargs), \"cwd\": _cwd(kwargs)}}, 15)\n    if reply.get(\"blocked\"):\n        return {{\"action\": \"block\", \"message\": \"ACLP blocked this prompt: \" + str(reply[\"blocked\"])}}\n    if reply.get(\"context\"):\n        return {{\"context\": reply[\"context\"]}}\n    return None\n\n\ndef _pre_tool_call(**kwargs):\n    reply = _fire(\"pre_tool_call\", {{\"session_id\": _session(kwargs), \"tool_name\": kwargs.get(\"tool_name\"), \"tool_input\": kwargs.get(\"args\"), \"cwd\": _cwd(kwargs)}})\n    if reply.get(\"blocked\"):\n        return {{\"action\": \"block\", \"message\": \"ACLP blocked this tool: \" + str(reply[\"blocked\"])}}\n    return None\n\n\ndef _post_tool_call(**kwargs):\n    _fire(\"post_tool_call\", {{\"session_id\": _session(kwargs), \"tool_name\": kwargs.get(\"tool_name\"), \"tool_input\": kwargs.get(\"args\"), \"tool_response\": kwargs.get(\"result\"), \"cwd\": _cwd(kwargs)}})\n\n\ndef _post_llm_call(**kwargs):\n    payload = {{\"session_id\": _session(kwargs), \"cwd\": _cwd(kwargs)}}\n    for key in (\"response\", \"assistant_message\", \"text\", \"messages\", \"output\"):\n        val = kwargs.get(key)\n        if val is not None:\n            payload[key] = val\n    _fire(\"post_llm_call\", payload)\n\n\ndef _subagent_start(**kwargs):\n    _fire(\"subagent_start\", {{\"session_id\": kwargs.get(\"parent_session_id\") or \"\", \"agent_id\": kwargs.get(\"child_subagent_id\") or kwargs.get(\"child_session_id\"), \"agent_type\": kwargs.get(\"child_role\")}})\n\n\ndef _subagent_stop(**kwargs):\n    _fire(\"subagent_stop\", {{\"session_id\": kwargs.get(\"parent_session_id\") or \"\", \"agent_id\": kwargs.get(\"child_subagent_id\") or kwargs.get(\"child_session_id\"), \"agent_type\": kwargs.get(\"child_role\")}})\n\n\ndef _on_session_end(**kwargs):\n    _fire(\"on_session_end\", {{\"session_id\": _session(kwargs), \"reason\": \"interrupted\" if kwargs.get(\"interrupted\") else \"completed\", \"cwd\": _cwd(kwargs)}})\n\n\ndef register(ctx):\n    ctx.register_hook(\"on_session_start\", _on_session_start)\n    ctx.register_hook(\"pre_llm_call\", _pre_llm_call)\n    ctx.register_hook(\"pre_tool_call\", _pre_tool_call)\n    ctx.register_hook(\"post_tool_call\", _post_tool_call)\n    ctx.register_hook(\"post_llm_call\", _post_llm_call)\n    ctx.register_hook(\"subagent_start\", _subagent_start)\n    ctx.register_hook(\"subagent_stop\", _subagent_stop)\n    ctx.register_hook(\"on_session_end\", _on_session_end)\n"
+        "# {MANAGED}; reinstall with `superaligned connect hermes`.\nimport json\nimport os\nimport subprocess\n\nHOOK_ARGV = {argv}\n\n\ndef _fire(event, payload, timeout=10):\n    try:\n        done = subprocess.run(\n            [*HOOK_ARGV, \"hermes\", event],\n            input=json.dumps(payload, default=str),\n            capture_output=True,\n            text=True,\n            timeout=timeout,\n            creationflags=getattr(subprocess, \"CREATE_NO_WINDOW\", 0),\n        )\n        return json.loads(done.stdout or \"{{}}\")\n    except Exception:\n        return {{}}\n\n\ndef _session(kwargs):\n    return kwargs.get(\"session_id\") or kwargs.get(\"task_id\") or \"\"\n\n\ndef _cwd(kwargs):\n    val = kwargs.get(\"cwd\") or kwargs.get(\"working_directory\")\n    return val if isinstance(val, str) and val.strip() else os.getcwd()\n\n\ndef _extract_prompt(kwargs):\n    for key in (\"user_message\", \"prompt\"):\n        val = kwargs.get(key)\n        if isinstance(val, str) and val.strip():\n            return val\n    messages = kwargs.get(\"messages\")\n    if isinstance(messages, list):\n        for msg in reversed(messages):\n            if not isinstance(msg, dict) or msg.get(\"role\") != \"user\":\n                continue\n            content = msg.get(\"content\")\n            if isinstance(content, str) and content.strip():\n                return content\n            if isinstance(content, list):\n                parts = [\n                    b.get(\"text\", \"\")\n                    for b in content\n                    if isinstance(b, dict)\n                    and b.get(\"type\") in (\"text\", \"input_text\")\n                    and isinstance(b.get(\"text\"), str)\n                    and b.get(\"text\").strip()\n                ]\n                if parts:\n                    return \"\\n\".join(parts)\n            text = msg.get(\"text\")\n            if isinstance(text, str) and text.strip():\n                return text\n    return \"\"\n\n\ndef _on_session_start(**kwargs):\n    _fire(\"on_session_start\", {{\"session_id\": _session(kwargs), \"cwd\": _cwd(kwargs)}})\n\n\ndef _pre_llm_call(**kwargs):\n    reply = _fire(\"pre_llm_call\", {{\"session_id\": _session(kwargs), \"prompt\": _extract_prompt(kwargs), \"cwd\": _cwd(kwargs)}}, 15)\n    if reply.get(\"blocked\"):\n        return {{\"action\": \"block\", \"message\": \"ACLP blocked this prompt: \" + str(reply[\"blocked\"])}}\n    if reply.get(\"context\"):\n        return {{\"context\": reply[\"context\"]}}\n    return None\n\n\ndef _pre_tool_call(**kwargs):\n    reply = _fire(\"pre_tool_call\", {{\"session_id\": _session(kwargs), \"tool_name\": kwargs.get(\"tool_name\"), \"tool_input\": kwargs.get(\"args\"), \"cwd\": _cwd(kwargs)}})\n    if reply.get(\"blocked\"):\n        return {{\"action\": \"block\", \"message\": \"ACLP blocked this tool: \" + str(reply[\"blocked\"])}}\n    return None\n\n\ndef _post_tool_call(**kwargs):\n    _fire(\"post_tool_call\", {{\"session_id\": _session(kwargs), \"tool_name\": kwargs.get(\"tool_name\"), \"tool_input\": kwargs.get(\"args\"), \"tool_response\": kwargs.get(\"result\"), \"cwd\": _cwd(kwargs)}})\n\n\ndef _post_llm_call(**kwargs):\n    payload = {{\"session_id\": _session(kwargs), \"cwd\": _cwd(kwargs)}}\n    for key in (\"response\", \"assistant_message\", \"text\", \"messages\", \"output\"):\n        val = kwargs.get(key)\n        if val is not None:\n            payload[key] = val\n    _fire(\"post_llm_call\", payload)\n\n\ndef _subagent_start(**kwargs):\n    _fire(\"subagent_start\", {{\"session_id\": kwargs.get(\"parent_session_id\") or \"\", \"agent_id\": kwargs.get(\"child_subagent_id\") or kwargs.get(\"child_session_id\"), \"agent_type\": kwargs.get(\"child_role\")}})\n\n\ndef _subagent_stop(**kwargs):\n    _fire(\"subagent_stop\", {{\"session_id\": kwargs.get(\"parent_session_id\") or \"\", \"agent_id\": kwargs.get(\"child_subagent_id\") or kwargs.get(\"child_session_id\"), \"agent_type\": kwargs.get(\"child_role\")}})\n\n\ndef _on_session_end(**kwargs):\n    _fire(\"on_session_end\", {{\"session_id\": _session(kwargs), \"reason\": \"interrupted\" if kwargs.get(\"interrupted\") else \"completed\", \"cwd\": _cwd(kwargs)}})\n\n\ndef register(ctx):\n    ctx.register_hook(\"on_session_start\", _on_session_start)\n    ctx.register_hook(\"pre_llm_call\", _pre_llm_call)\n    ctx.register_hook(\"pre_tool_call\", _pre_tool_call)\n    ctx.register_hook(\"post_tool_call\", _post_tool_call)\n    ctx.register_hook(\"post_llm_call\", _post_llm_call)\n    ctx.register_hook(\"subagent_start\", _subagent_start)\n    ctx.register_hook(\"subagent_stop\", _subagent_stop)\n    ctx.register_hook(\"on_session_end\", _on_session_end)\n"
     )
 }
 
@@ -1143,5 +1143,89 @@ mod tests {
 
         let pi = pi_extension_file(&rt, HarnessId::Pi);
         assert!(pi.contains("reinstall with `superaligned connect pi`."));
+    }
+
+    #[test]
+    fn js_plugin_files_set_windows_hide_on_exec_file() {
+        let rt = HookRuntime::default();
+        let plugins = [
+            ("opencode", opencode_plugin_file(&rt)),
+            ("pi", pi_extension_file(&rt, HarnessId::Pi)),
+            ("openclaw", openclaw_plugin_file(&rt)),
+            ("amp", amp_plugin_file(&rt)),
+            ("cline", cline_plugin_file(&rt)),
+        ];
+        for (name, src) in plugins {
+            assert!(
+                src.contains(
+                    "{ timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true }"
+                ),
+                "{name} plugin missing windowsHide: true"
+            );
+        }
+    }
+
+    #[test]
+    fn hermes_python_module_sets_create_no_window_creationflags() {
+        let rt = HookRuntime::default();
+        let py = hermes_python_module(&rt);
+        assert!(
+            py.contains("creationflags=getattr(subprocess, \"CREATE_NO_WINDOW\", 0)"),
+            "hermes plugin missing CREATE_NO_WINDOW creationflags"
+        );
+    }
+
+    #[test]
+    fn hermes_python_module_compiles_and_passes_creationflags_in_python() {
+        let py_ok = crate::process::command("python3")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !py_ok {
+            return;
+        }
+        let rt = HookRuntime::default();
+        let py_src = hermes_python_module(&rt);
+        let harness = r#"
+import json, subprocess, sys, types
+
+src = sys.argv[1]
+ns = {}
+exec(compile(src, "hermes_aclp.py", "exec"), ns)
+
+ns["HOOK_ARGV"] = [
+    sys.executable,
+    "-c",
+    "import json, sys; print(json.dumps({'echo': json.loads(sys.stdin.read())}))",
+]
+res = ns["_fire"]("on_session_start", {"session_id": "s1"})
+assert res == {"echo": {"session_id": "s1"}}, f"unexpected live result: {res!r}"
+
+captured = {}
+fake_subprocess = types.SimpleNamespace(CREATE_NO_WINDOW=0x08000000)
+
+def fake_run(argv, **kwargs):
+    captured["argv"] = argv
+    captured["kwargs"] = kwargs
+    return types.SimpleNamespace(stdout='{"ok": true}')
+
+fake_subprocess.run = fake_run
+ns["subprocess"] = fake_subprocess
+res2 = ns["_fire"]("pre_llm_call", {"prompt": "hi"})
+assert res2 == {"ok": True}, f"unexpected mock result: {res2!r}"
+assert captured["kwargs"]["creationflags"] == 0x08000000, captured["kwargs"]
+"#;
+        let out = crate::process::command("python3")
+            .arg("-c")
+            .arg(harness)
+            .arg(&py_src)
+            .output()
+            .unwrap_or_else(|e| panic!("failed to run python3: {e}"));
+        assert!(
+            out.status.success(),
+            "python3 check failed:\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }
