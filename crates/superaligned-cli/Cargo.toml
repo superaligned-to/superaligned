@@ -42,3 +42,6 @@ webpki-roots = { workspace = true }
 rprompts = { workspace = true }
 rusqlite = { workspace = true }
 ruzstd = { workspace = true }
+
+[build-dependencies]
+winresource = { workspace = true }
