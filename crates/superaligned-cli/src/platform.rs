@@ -14,7 +14,6 @@ use std::os::unix::fs::{
 
 pub(crate) const UNIX_SOCKETS: bool = cfg!(unix);
 
-pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 pub fn configure_no_window(cmd: &mut std::process::Command) {
@@ -336,10 +335,10 @@ mod tests {
     fn windows_creation_flag_constants_and_command_helpers_are_callable() {
         assert_eq!(CREATE_NO_WINDOW, 0x0800_0000);
         assert_eq!(CREATE_NEW_PROCESS_GROUP, 0x0000_0200);
-        let mut std_cmd = std::process::Command::new("superaligned");
+        let mut std_cmd = command("superaligned");
         configure_no_window(&mut std_cmd);
         configure_background_process(&mut std_cmd);
-        let mut tokio_cmd = tokio::process::Command::new("superaligned");
+        let mut tokio_cmd = tokio_command("superaligned");
         configure_tokio_no_window(&mut tokio_cmd);
     }
 }

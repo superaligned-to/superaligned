@@ -1412,7 +1412,7 @@ pub fn spawn_detached(spec: &SpawnSpec) -> Result<u32, String> {
     let stderr_file = stdout_file
         .try_clone()
         .map_err(|e| format!("{}: {e}", spec.log_path))?;
-    let mut cmd = std::process::Command::new(&spec.exe);
+    let mut cmd = crate::platform::command(&spec.exe);
     cmd.args(&spec.args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::from(stdout_file))
