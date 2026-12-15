@@ -101,6 +101,42 @@ describe('documented examples', () => {
     })
   })
 
+  it('RecalledPlaybook decodes active and stale payloads', () => {
+    const decode = Schema.decodeUnknownSync(S.RecalledPlaybook)
+    expect(
+      decode({
+        id: 'pb-1',
+        nodeType: 'playbook',
+        name: 'Deploy Prod',
+        lifecycle: 'active',
+        context: '[PLAYBOOK: Deploy Prod | ACTIVE]',
+      }),
+    ).toEqual({
+      id: 'pb-1',
+      nodeType: 'playbook',
+      name: 'Deploy Prod',
+      lifecycle: 'active',
+      context: '[PLAYBOOK: Deploy Prod | ACTIVE]',
+    })
+    expect(
+      decode({
+        id: 'pb-2',
+        nodeType: 'runbook',
+        name: 'Failover',
+        lifecycle: 'stale',
+        staleReason: 'Dependency changed',
+        context: '[RUNBOOK: Failover | STALE]',
+      }),
+    ).toEqual({
+      id: 'pb-2',
+      nodeType: 'runbook',
+      name: 'Failover',
+      lifecycle: 'stale',
+      staleReason: 'Dependency changed',
+      context: '[RUNBOOK: Failover | STALE]',
+    })
+  })
+
   it('RecallRequest matches OpenAPI properties and preserves principal and includeCandidates', () => {
     const openapiProps = Object.keys(
       spec.components?.schemas?.RecallRequest?.properties ?? {},

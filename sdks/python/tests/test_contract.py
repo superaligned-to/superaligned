@@ -301,6 +301,25 @@ def test_recalled_memory_decodes_minimal_and_enriched_fields():
     ]
 
 
+def test_recalled_playbook_decodes_active_and_stale_fields():
+    pb = superaligned.RecalledPlaybook.model_validate(
+        {
+            "id": "pb-1",
+            "nodeType": "playbook",
+            "name": "Deploy Prod",
+            "lifecycle": "stale",
+            "staleReason": "Dependency changed",
+            "context": "[PLAYBOOK: Deploy Prod | STALE]",
+        }
+    )
+    assert pb.id == "pb-1"
+    assert pb.node_type == "playbook"
+    assert pb.name == "Deploy Prod"
+    assert pb.lifecycle == "stale"
+    assert pb.stale_reason == "Dependency changed"
+    assert pb.context == "[PLAYBOOK: Deploy Prod | STALE]"
+
+
 def test_recall_request_covers_all_openapi_properties(openapi):
     props = openapi["components"]["schemas"]["RecallRequest"]["properties"]
     expected_snake = {re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key).lower() for key in props}

@@ -8,9 +8,10 @@ use crate::store::port::{RecallEventRecord, StorageLike};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::memory::ctxpack::estimate_tokens;
 use crate::memory::recall::{
     PackDeps, RecallRequest, RecallResult, RecalledRelation, SOURCE_RADIUS, cap_of, mmr_depth,
-    pack, pack_without_context, playbooks::attach_playbooks, seed_width, weights,
+    pack, pack_without_context, playbooks::plan_playbooks, seed_width, weights,
 };
 
 use super::recall_json::recall_json;
@@ -98,6 +99,31 @@ fn recalled_memory_json(mem: &RecalledMemory) -> Value {
     Value::Object(fields)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecalledPlaybook {
+    pub id: String,
+    pub node_type: String,
+    pub name: String,
+    pub lifecycle: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_reason: Option<String>,
+    pub context: String,
+}
+
+fn recalled_playbook_json(pb: &RecalledPlaybook) -> Value {
+    let mut fields = Map::new();
+    fields.insert("id".to_owned(), Value::String(pb.id.clone()));
+    fields.insert("nodeType".to_owned(), Value::String(pb.node_type.clone()));
+    fields.insert("name".to_owned(), Value::String(pb.name.clone()));
+    fields.insert("lifecycle".to_owned(), Value::String(pb.lifecycle.clone()));
+    if let Some(reason) = &pb.stale_reason {
+        fields.insert("staleReason".to_owned(), Value::String(reason.clone()));
+    }
+    fields.insert("context".to_owned(), Value::String(pb.context.clone()));
+    Value::Object(fields)
+}
+
 #[derive(Clone, Debug)]
 pub struct RecallOut {
     pub result: RecallResult,
@@ -105,6 +131,7 @@ pub struct RecallOut {
     pub trace: bool,
     pub stages: Stages,
     pub memories: Option<Vec<RecalledMemory>>,
+    pub playbooks: Option<Vec<RecalledPlaybook>>,
 }
 
 impl RecallOut {
@@ -114,6 +141,12 @@ impl RecallOut {
         if let (Some(list), Value::Object(fields)) = (&self.memories, &mut out) {
             let items = list.iter().map(recalled_memory_json).collect();
             fields.insert("memories".to_owned(), Value::Array(items));
+        }
+        if let (Some(list), Value::Object(fields)) = (&self.playbooks, &mut out)
+            && !list.is_empty()
+        {
+            let items = list.iter().map(recalled_playbook_json).collect();
+            fields.insert("playbooks".to_owned(), Value::Array(items));
         }
         if let (true, Value::Object(fields)) = (self.trace, &mut out) {
             let stages = self
@@ -202,6 +235,25 @@ pub async fn recall<S: StorageLike + 'static>(
         None
     };
     laps.lap("sources");
+    let has_flat_memories = !ranking.picked.is_empty();
+    let planned_playbooks = plan_playbooks(
+        proj.composite(),
+        &rreq,
+        Some(&proj.aliases),
+        req.overrides.include_playbooks,
+        has_flat_memories,
+    );
+    let mut pack_req = rreq.clone();
+    if !planned_playbooks.selected.is_empty() {
+        pack_req.budget_chars = rreq
+            .budget_chars
+            .saturating_sub(i64::try_from(planned_playbooks.reserved_chars).unwrap_or(i64::MAX))
+            .max(0);
+        pack_req.budget_tokens = rreq
+            .budget_tokens
+            .saturating_sub(i64::try_from(planned_playbooks.reserved_tokens).unwrap_or(i64::MAX))
+            .max(0);
+    }
     let mut result = {
         let pack_deps = PackDeps {
             source: &proj.snap,
@@ -212,20 +264,37 @@ pub async fn recall<S: StorageLike + 'static>(
             vocab: svc.vocab(),
         };
         if include_context {
-            pack(&pack_deps, &rreq, ranking, sources.as_deref())
+            pack(&pack_deps, &pack_req, ranking, sources.as_deref())
         } else {
-            pack_without_context(&pack_deps, &rreq, ranking)
+            pack_without_context(&pack_deps, &pack_req, ranking)
         }
     };
-    attach_playbooks(
-        svc,
-        &rreq,
-        Some(&proj.aliases),
-        req.overrides.include_playbooks,
-        include_context,
-        &mut result,
-    )
-    .await?;
+    if planned_playbooks.truncated {
+        result.truncated = true;
+    }
+    if !planned_playbooks.selected.is_empty() {
+        result.playbook_ids = planned_playbooks
+            .selected
+            .iter()
+            .map(|pb| pb.root.id.clone())
+            .collect();
+        if include_context {
+            result.context = if result.context.is_empty() {
+                planned_playbooks.context_block.clone()
+            } else {
+                format!(
+                    "{}\n\n---\n\n{}",
+                    planned_playbooks.context_block, result.context
+                )
+            };
+            result.telemetry.tokens_injected = estimate_tokens(&result.context);
+        } else {
+            result.telemetry.tokens_injected = result
+                .telemetry
+                .tokens_injected
+                .saturating_add(estimate_tokens(&planned_playbooks.context_block));
+        }
+    }
     laps.lap("assembly");
     let accessed = iso_instant((svc.clock().wall_ms)()).unwrap_or_default();
     let memory_ids: Vec<String> = result
@@ -291,12 +360,27 @@ pub async fn recall<S: StorageLike + 'static>(
             })
             .collect()
     });
+    let playbooks = (req.with_memories && !planned_playbooks.selected.is_empty()).then(|| {
+        planned_playbooks
+            .selected
+            .iter()
+            .map(|pb| RecalledPlaybook {
+                id: pb.root.id.clone(),
+                node_type: pb.root.kind.clone(),
+                name: pb.name.clone(),
+                lifecycle: pb.lifecycle.clone(),
+                stale_reason: pb.stale_reason.clone(),
+                context: pb.rendered_block.clone(),
+            })
+            .collect()
+    });
     Ok(RecallOut {
         result,
         settings,
         trace: req.overrides.trace,
         stages: laps.stages,
         memories,
+        playbooks,
     })
 }
 

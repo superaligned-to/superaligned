@@ -125,6 +125,55 @@ pub struct StoredRecallEvent {
     pub playbook_ids: Vec<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentReuseRow {
+    pub agent: String,
+    pub recalls: usize,
+    pub memories_delivered: usize,
+    pub playbook_recalls: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CrossHarnessFlowRow {
+    pub from_agent: String,
+    pub to_agent: String,
+    pub count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DailyReuseRow {
+    pub date: String,
+    pub recalls: usize,
+    pub cross_harness_reuses: usize,
+    pub playbook_recalls: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecentTransferRow {
+    pub at: String,
+    pub memory_id: String,
+    pub content_snippet: Option<String>,
+    pub fallback_label: String,
+    pub node_type: String,
+    pub workspace: Option<String>,
+    pub from_agent: String,
+    pub to_agent: String,
+    pub actor: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReuseMetricsAggregate {
+    pub recalls: usize,
+    pub memories_delivered: usize,
+    pub unique_memories_recalled: usize,
+    pub cross_harness_reuses: usize,
+    pub playbook_recalls: usize,
+    pub by_agent: Vec<AgentReuseRow>,
+    pub cross_harness_flows: Vec<CrossHarnessFlowRow>,
+    pub daily: Vec<DailyReuseRow>,
+    pub recent_transfers: Vec<RecentTransferRow>,
+}
+
 pub trait StorageLike: Send + Sync {
     fn aliases(
         &self,
@@ -300,6 +349,16 @@ pub trait StorageLike: Send + Sync {
 
     fn graph_revision(&self) -> impl Future<Output = Result<Option<i64>, StoreError>> + Send {
         std::future::ready(Ok(None))
+    }
+
+    fn revisions(
+        &self,
+    ) -> impl Future<Output = Result<(Option<String>, Option<i64>), StoreError>> + Send {
+        async move {
+            let mem = self.memory_revision().await?;
+            let graph = self.graph_revision().await?;
+            Ok((mem, graph))
+        }
     }
 
     fn nodes_at(
@@ -530,6 +589,51 @@ pub trait StorageLike: Send + Sync {
         }
     }
 
+    fn composite_step_edges(
+        &self,
+        root_ids: &[String],
+        entry_edges: &[String],
+        sequence_edges: &[String],
+        max_depth: usize,
+    ) -> impl Future<Output = Result<Vec<Edge>, StoreError>> + Send {
+        async move {
+            if root_ids.is_empty() || entry_edges.is_empty() || max_depth == 0 {
+                return Ok(Vec::new());
+            }
+            let mut out = self.edges_from_types(root_ids, entry_edges).await?;
+            if sequence_edges.is_empty() || out.is_empty() || max_depth <= 1 {
+                return Ok(out);
+            }
+            let mut seen_edges: std::collections::HashSet<String> =
+                out.iter().map(|e| e.id.clone()).collect();
+            let mut discovered: std::collections::BTreeSet<String> =
+                std::collections::BTreeSet::new();
+            let mut frontier: Vec<String> = Vec::new();
+            for edge in &out {
+                if discovered.insert(edge.to.clone()) {
+                    frontier.push(edge.to.clone());
+                }
+            }
+            let mut depth = 1usize;
+            while !frontier.is_empty() && depth < max_depth {
+                let next_edges = self.edges_from_types(&frontier, sequence_edges).await?;
+                let mut next_frontier = Vec::new();
+                for edge in next_edges {
+                    if discovered.insert(edge.to.clone()) {
+                        next_frontier.push(edge.to.clone());
+                    }
+                    if seen_edges.insert(edge.id.clone()) {
+                        out.push(edge);
+                    }
+                }
+                frontier = next_frontier;
+                depth += 1;
+            }
+            out.sort_by(|a, b| a.id.cmp(&b.id));
+            Ok(out)
+        }
+    }
+
     fn record_recall_event(
         &self,
         event: &RecallEventRecord,
@@ -549,9 +653,20 @@ pub trait StorageLike: Send + Sync {
     fn playbook_recall_agents(
         &self,
         playbook_ids: &[String],
+        since_iso: &str,
     ) -> impl Future<Output = Result<BTreeMap<String, Vec<String>>, StoreError>> + Send {
-        let _ = playbook_ids;
+        let _ = (playbook_ids, since_iso);
         std::future::ready(Ok(BTreeMap::new()))
+    }
+
+    fn reuse_metrics(
+        &self,
+        since_iso: &str,
+        workspace: Option<&str>,
+        limit: usize,
+    ) -> impl Future<Output = Result<Option<ReuseMetricsAggregate>, StoreError>> + Send {
+        let _ = (since_iso, workspace, limit);
+        std::future::ready(Ok(None))
     }
 
     fn recall_events_since(
@@ -584,6 +699,21 @@ pub trait StorageLike: Send + Sync {
         std::future::ready(Err(StoreError::message(
             "graph nodes are not supported by this backend",
         )))
+    }
+
+    fn set_nodes_batch(
+        &self,
+        nodes: &[Node],
+    ) -> impl Future<Output = Result<usize, StoreError>> + Send {
+        async move {
+            let mut updated = 0usize;
+            for node in nodes {
+                if self.set_node(node).await? {
+                    updated += 1;
+                }
+            }
+            Ok(updated)
+        }
     }
 
     fn close_node(&self, id: &str) -> impl Future<Output = Result<bool, StoreError>> + Send {

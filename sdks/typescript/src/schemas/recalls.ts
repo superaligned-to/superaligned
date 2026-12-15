@@ -60,6 +60,16 @@ export const RecalledMemory = Schema.Struct({
 })
 export type RecalledMemory = typeof RecalledMemory.Type
 
+export const RecalledPlaybook = Schema.Struct({
+  id: Schema.String,
+  nodeType: Schema.String,
+  name: Schema.String,
+  lifecycle: Schema.String,
+  staleReason: Schema.optionalKey(Schema.String),
+  context: Schema.String,
+})
+export type RecalledPlaybook = typeof RecalledPlaybook.Type
+
 export const RecallTelemetry = Schema.Struct({
   tokensInjected: nonNegative,
   filteredByThreshold: nonNegative,
@@ -107,5 +117,6 @@ export const RecallResult = Schema.Struct({
     strictWorkspace: Schema.optionalKey(Schema.Boolean),
   }),
   memories: Schema.optionalKey(Schema.Array(RecalledMemory)),
+  playbooks: Schema.optionalKey(Schema.Array(RecalledPlaybook)),
 })
 export type RecallResult = typeof RecallResult.Type

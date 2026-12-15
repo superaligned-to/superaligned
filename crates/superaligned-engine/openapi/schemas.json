@@ -190,6 +190,31 @@
     },
     "additionalProperties": false
   },
+  "RecalledPlaybook": {
+    "type": "object",
+    "required": ["id", "nodeType", "name", "lifecycle", "context"],
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "nodeType": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "lifecycle": {
+        "type": "string"
+      },
+      "staleReason": {
+        "type": "string"
+      },
+      "context": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": true
+  },
   "RecallTelemetry": {
     "type": "object",
     "required": [
@@ -387,6 +412,13 @@
             }
           },
           "additionalProperties": true
+        }
+      },
+      "playbooks": {
+        "type": "array",
+        "description": "Present when the request set withMemories and one or more structured playbooks matched.",
+        "items": {
+          "$ref": "#/components/schemas/RecalledPlaybook"
         }
       }
     },

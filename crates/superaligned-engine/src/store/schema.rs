@@ -85,12 +85,16 @@ pub const MEMORY_EMBEDDINGS_STATEMENTS: [&str; 2] = [
     "create index if not exists memory_embeddings_model on memory_embeddings(model_id)",
 ];
 
-pub const RECALL_EVENTS_STATEMENTS: [&str; 2] = [
+pub const RECALL_EVENTS_STATEMENTS: [&str; 6] = [
     "create table if not exists recall_events (id bigserial primary key, at timestamptz not null default now(), actor text not null, agent text, session_key text, workspace text, memory_ids text[] not null, playbook_ids text[] not null default '{}')",
-    "create index if not exists recall_events_at_idx on recall_events(at desc)",
+    "create index if not exists recall_events_at_id_idx on recall_events(at desc, id desc)",
+    "create index if not exists recall_events_ws_at_id_idx on recall_events(lower(btrim(coalesce(workspace, ''))), at desc, id desc)",
+    "create index if not exists recall_events_playbook_ids_gin on recall_events using gin (playbook_ids) where cardinality(playbook_ids) > 0",
+    "create index if not exists edges_src_type_open on edges(src, type) where revision_to is null",
+    "create index if not exists edges_dst_type_open on edges(dst, type) where revision_to is null",
 ];
 
-pub const BASELINE_STATEMENTS: [&str; 29] = [
+pub const BASELINE_STATEMENTS: [&str; 33] = [
     IDEMPOTENCY,
     "create table node_ids (id text primary key)",
     "create table node_tombstones (id text primary key, erased_at_revision bigint not null)",
@@ -120,6 +124,10 @@ pub const BASELINE_STATEMENTS: [&str; 29] = [
     MEMORY_EMBEDDINGS_STATEMENTS[1],
     RECALL_EVENTS_STATEMENTS[0],
     RECALL_EVENTS_STATEMENTS[1],
+    RECALL_EVENTS_STATEMENTS[2],
+    RECALL_EVENTS_STATEMENTS[3],
+    RECALL_EVENTS_STATEMENTS[4],
+    RECALL_EVENTS_STATEMENTS[5],
 ];
 
 const IDEMPOTENCY: &str = "create table idempotency (key text primary key, body text not null, created_at timestamptz not null default now())";

@@ -1155,3 +1155,561 @@ async fn v14_to_v15_migration_and_consolidate_dormancy_and_pruning() {
 
     let _ = store.close().await;
 }
+
+#[tokio::test]
+async fn budget_starvation_reserves_playbook_budget_and_renders_stale_warning_first() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let mut ops: Vec<Value> = (0..35)
+        .map(|i| {
+            json!({
+                "op": "write",
+                "category": "procedure",
+                "content": format!("Legacy dev environment bootstrap step variant {i}: configure local env vars, export legacy dev flags, verify bootstrap scripts, and inspect docker socket permissions for legacy dev setup."),
+                "workspace": "superaligned"
+            })
+        })
+        .collect();
+    ops.push(json!({
+        "op": "add_node",
+        "ref_id": "pb_legacy",
+        "type": "playbook",
+        "properties": {
+            "name": "Legacy Dev Setup",
+            "intent": "Bootstrap the legacy dev environment cleanly",
+            "workspace": "superaligned",
+            "lifecycle": "stale",
+            "stale_reason": "Docker compose moved to infra/compose.yml"
+        }
+    }));
+    ops.push(json!({
+        "op": "add_node",
+        "ref_id": "ls1",
+        "type": "step",
+        "properties": {
+            "title": "Start Legacy Compose",
+            "action": "docker compose -f infra/compose.yml up -d",
+            "verify": "docker compose ps",
+            "order": 1
+        }
+    }));
+    ops.push(json!({
+        "op": "add_node",
+        "ref_id": "ls2",
+        "type": "step",
+        "properties": {
+            "title": "Seed Legacy Fixtures",
+            "action": "cargo run --bin seed-legacy-dev",
+            "order": 2
+        }
+    }));
+    ops.push(json!({ "op": "add_edge", "type": "starts_at", "from": "pb_legacy", "to": "ls1" }));
+    ops.push(json!({ "op": "add_edge", "type": "next", "from": "ls1", "to": "ls2" }));
+
+    let applied = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({ "agent": "claude-code", "operations": ops })),
+    )
+    .await;
+    let pb_id = applied["results"][35]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("pb_id"))
+        .to_owned();
+
+    let recalled = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "how do I bootstrap the legacy dev environment",
+            "workspace": "superaligned",
+            "budgetTokens": 800,
+            "withMemories": true
+        })),
+    )
+    .await;
+    assert_eq!(recalled["playbookIds"], json!([pb_id]), "{recalled}");
+    let ctx = recalled["context"].as_str().unwrap_or_default();
+    assert!(
+        ctx.starts_with("[PLAYBOOK: Legacy Dev Setup | STALE | workspace: superaligned]"),
+        "expected playbook first at byte 0, got:\n{ctx}"
+    );
+    assert!(
+        ctx.contains("⚠ Docker compose moved to infra/compose.yml — verify before running"),
+        "{ctx}"
+    );
+    let pb_pos = ctx.find("[PLAYBOOK:").unwrap_or(usize::MAX);
+    let mem_pos = ctx.find("## Relevant memories").unwrap_or(usize::MAX);
+    assert!(pb_pos < mem_pos, "playbook must precede memories:\n{ctx}");
+    assert!(
+        recalled["includedMemories"]
+            .as_array()
+            .is_some_and(|arr| !arr.is_empty()),
+        "{recalled}"
+    );
+    assert!(
+        recalled["telemetry"]["tokensInjected"]
+            .as_u64()
+            .unwrap_or(u64::MAX)
+            <= 800,
+        "{recalled}"
+    );
+    let inline_pbs = recalled["playbooks"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected inline playbooks: {recalled}"));
+    assert_eq!(inline_pbs.len(), 1);
+    assert_eq!(inline_pbs[0]["id"], json!(pb_id));
+    assert_eq!(inline_pbs[0]["nodeType"], json!("playbook"));
+    assert_eq!(inline_pbs[0]["name"], json!("Legacy Dev Setup"));
+    assert_eq!(inline_pbs[0]["lifecycle"], json!("stale"));
+    assert_eq!(
+        inline_pbs[0]["staleReason"],
+        json!("Docker compose moved to infra/compose.yml")
+    );
+    assert!(
+        inline_pbs[0]["context"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("⚠ Docker compose moved to infra/compose.yml"),
+        "{}",
+        inline_pbs[0]
+    );
+
+    let no_ctx = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "how do I bootstrap the legacy dev environment",
+            "workspace": "superaligned",
+            "budgetTokens": 800,
+            "includeContext": false,
+            "withMemories": true
+        })),
+    )
+    .await;
+    assert_eq!(no_ctx["context"], json!(""));
+    assert_eq!(no_ctx["playbookIds"], json!([pb_id]));
+    assert_eq!(no_ctx["playbooks"][0]["id"], json!(pb_id));
+
+    let tiny = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "how do I bootstrap the legacy dev environment",
+            "workspace": "superaligned",
+            "budgetTokens": 150
+        })),
+    )
+    .await;
+    assert!(tiny.get("playbookIds").is_none(), "{tiny}");
+    assert!(
+        !tiny["context"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("[PLAYBOOK:"),
+        "{tiny}"
+    );
+    assert_eq!(tiny["truncated"], json!(true));
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn precision_gate_blocks_false_positives_single_words_step_only_and_second_slot_pollution() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let applied = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "operations": [
+                {
+                    "op": "add_node",
+                    "ref_id": "pb_mig",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Deploy Production Migration",
+                        "intent": "Roll out PostgreSQL schema migrations in superaligned production",
+                        "workspace": "superaligned",
+                        "lifecycle": "active",
+                        "success_count": 4
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "m1",
+                    "type": "step",
+                    "properties": {
+                        "title": "Run Migration Container",
+                        "action": "docker run --rm migrate-image sqlx migrate run",
+                        "order": 1
+                    }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb_mig", "to": "m1" },
+                {
+                    "op": "add_node",
+                    "ref_id": "pb_int",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Integration Harness Suite",
+                        "intent": "Verify superaligned end to end workflows against staging",
+                        "workspace": "superaligned",
+                        "lifecycle": "active",
+                        "success_count": 2
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "i1",
+                    "type": "step",
+                    "properties": {
+                        "title": "Start Ephemeral Container",
+                        "action": "docker container run -d postgres:18-alpine",
+                        "order": 1
+                    }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb_int", "to": "i1" },
+                {
+                    "op": "add_node",
+                    "ref_id": "pb_pg",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Reset Local Postgres",
+                        "intent": "Recreate disposable postgres container for superaligned benchmarks",
+                        "workspace": "superaligned",
+                        "lifecycle": "active",
+                        "success_count": 1
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "p1",
+                    "type": "step",
+                    "properties": {
+                        "title": "Drop And Recreate",
+                        "action": "docker rm -f bench-pg && docker run -d postgres:18-alpine",
+                        "order": 1
+                    }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb_pg", "to": "p1" },
+                {
+                    "op": "add_node",
+                    "ref_id": "pb_deploy_other",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Deploy Marketing Static Site",
+                        "intent": "Build and upload superaligned docs bundle to CDN",
+                        "workspace": "superaligned",
+                        "lifecycle": "active",
+                        "success_count": 1
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "d1",
+                    "type": "step",
+                    "properties": {
+                        "title": "Upload Assets",
+                        "action": "aws s3 sync dist s3://marketing",
+                        "order": 1
+                    }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb_deploy_other", "to": "d1" }
+            ]
+        })),
+    )
+    .await;
+    let pb_mig_id = applied["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("pb_mig_id"))
+        .to_owned();
+
+    for fp_prompt in [
+        "add unit test for pagination helper",
+        "why is postgres query slow on user table",
+        "debug docker container network timeout",
+        "test",
+        "setup",
+        "postgres",
+        "deploy",
+        "refactor superaligned error handling",
+    ] {
+        let res = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/recalls",
+            Some(json!({
+                "prompt": fp_prompt,
+                "workspace": "superaligned"
+            })),
+        )
+        .await;
+        assert!(
+            res.get("playbookIds").is_none(),
+            "expected 0 playbooks for {fp_prompt:?}, got: {res}"
+        );
+    }
+
+    let focused = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "deploy production schema migration",
+            "workspace": "superaligned"
+        })),
+    )
+    .await;
+    assert_eq!(focused["playbookIds"], json!([pb_mig_id]), "{focused}");
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn guard_dedup_deep_chain_delete_and_batch_staleness() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let guard_setup = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "operations": [
+                {
+                    "op": "write",
+                    "ref_id": "g_shared",
+                    "category": "principle",
+                    "content": "Never run cluster failover during snapshot compaction.",
+                    "workspace": "infra"
+                },
+                {
+                    "op": "write",
+                    "ref_id": "g_step_only",
+                    "category": "principle",
+                    "content": "Confirm quorum health before draining primary shard.",
+                    "workspace": "infra"
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "pb_g",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Cluster Failover Protocol",
+                        "intent": "Execute cluster failover across infra shards",
+                        "workspace": "infra",
+                        "lifecycle": "active"
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "gs1",
+                    "type": "step",
+                    "properties": {
+                        "title": "Drain Primary Shard",
+                        "action": "clusterctl drain --primary",
+                        "order": 1
+                    }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb_g", "to": "gs1" },
+                { "op": "add_edge", "type": "guarded_by", "from": "pb_g", "to": "g_shared" },
+                { "op": "add_edge", "type": "guarded_by", "from": "gs1", "to": "g_shared" },
+                { "op": "add_edge", "type": "guarded_by", "from": "gs1", "to": "g_step_only" }
+            ]
+        })),
+    )
+    .await;
+    assert!(guard_setup["results"][2]["id"].is_string());
+
+    let recalled = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "execute cluster failover protocol",
+            "workspace": "infra"
+        })),
+    )
+    .await;
+    let ctx = recalled["context"].as_str().unwrap_or_default();
+    let pb_block = ctx.split("\n\n---\n\n").next().unwrap_or(ctx);
+    assert_eq!(
+        pb_block
+            .matches("Never run cluster failover during snapshot compaction.")
+            .count(),
+        1,
+        "root guard should not repeat on child step:\n{pb_block}"
+    );
+    assert_eq!(
+        pb_block
+            .matches("Confirm quorum health before draining primary shard.")
+            .count(),
+        1,
+        "step-specific guard should appear once:\n{pb_block}"
+    );
+
+    let mut deep_ops: Vec<Value> = vec![json!({
+        "op": "add_node",
+        "ref_id": "pb_deep",
+        "type": "playbook",
+        "properties": {
+            "name": "Twenty Step Deep Chain",
+            "workspace": "deepws"
+        }
+    })];
+    for i in 1..=20 {
+        deep_ops.push(json!({
+            "op": "add_node",
+            "ref_id": format!("ds{i}"),
+            "type": "step",
+            "properties": {
+                "title": format!("Step {i}"),
+                "action": format!("echo step-{i}"),
+                "order": i
+            }
+        }));
+    }
+    deep_ops.push(json!({ "op": "add_edge", "type": "starts_at", "from": "pb_deep", "to": "ds1" }));
+    for i in 1..20 {
+        deep_ops.push(json!({
+            "op": "add_edge",
+            "type": "next",
+            "from": format!("ds{i}"),
+            "to": format!("ds{}", i + 1)
+        }));
+    }
+    let deep_res = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({ "operations": deep_ops })),
+    )
+    .await;
+    let deep_pb_id = deep_res["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("deep_pb_id"))
+        .to_owned();
+    let deep_step_ids: Vec<String> = (1..=20)
+        .map(|i| {
+            deep_res["results"][i]["id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("step {i}"))
+                .to_owned()
+        })
+        .collect();
+
+    let del = json_ok(
+        port,
+        None,
+        "DELETE",
+        &format!("/v1/internal/graphs/default/playbooks/{deep_pb_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(del, json!({ "ok": true, "id": deep_pb_id }));
+
+    for (idx, sid) in deep_step_ids.iter().enumerate() {
+        let step_resp = req(
+            port,
+            None,
+            "GET",
+            &format!("/v1/graphs/default/nodes/{sid}"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            step_resp.status,
+            404,
+            "step {} ({sid}) leaked as orphan",
+            idx + 1
+        );
+    }
+
+    let mut batch_stale_ops: Vec<Value> = vec![json!({
+        "op": "write",
+        "ref_id": "shared_dep",
+        "category": "fact",
+        "content": "Shared auth service listens on port 9090.",
+        "workspace": "batchws"
+    })];
+    for i in 0..5 {
+        batch_stale_ops.push(json!({
+            "op": "add_node",
+            "ref_id": format!("pb_s{i}"),
+            "type": "playbook",
+            "properties": {
+                "name": format!("Auth Dependent Playbook {i}"),
+                "workspace": "batchws",
+                "lifecycle": "active"
+            }
+        }));
+        batch_stale_ops.push(json!({
+            "op": "add_edge",
+            "type": "depends_on",
+            "from": format!("pb_s{i}"),
+            "to": "shared_dep"
+        }));
+    }
+    let batch_res = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({ "operations": batch_stale_ops })),
+    )
+    .await;
+    let dep_id = batch_res["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("shared_dep"))
+        .to_owned();
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "operations": [
+                {
+                    "op": "retract",
+                    "target_id": dep_id,
+                    "cause": "direct",
+                    "reason": "auth port moved to 9091"
+                }
+            ]
+        })),
+    )
+    .await;
+
+    let stale_list = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks?workspace=batchws",
+        None,
+    )
+    .await;
+    assert_eq!(stale_list["summary"]["total"], json!(5));
+    assert_eq!(stale_list["summary"]["stale"], json!(5));
+    assert_eq!(stale_list["summary"]["active"], json!(0));
+
+    live.stop().await;
+}

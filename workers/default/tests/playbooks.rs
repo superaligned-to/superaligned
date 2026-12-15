@@ -763,3 +763,152 @@ async fn live_hooks_stamp_agent_harness_capture_playbook_ids_and_honor_toggle() 
     let _ = t2.await;
     let _ = std::fs::remove_dir_all(&dir_off);
 }
+
+#[tokio::test]
+async fn live_hooks_consume_inline_recalled_playbooks_without_extra_http_call() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let list_calls_route = Arc::clone(&list_calls);
+    let inline_block = "[PLAYBOOK: Inline Deploy | STALE | workspace: billing]\n⚠ Env changed — verify before running\n1. Verify Env: echo ok";
+    let inline_block_route = inline_block.to_owned();
+
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(_body): Json<Value>| {
+                let block = inline_block_route.clone();
+                async move {
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [{"id": "mem-1", "locator": "default/mem-1.md"}],
+                        "omitted": [],
+                        "playbookIds": ["pb-inline-1"],
+                        "settings": {},
+                        "memories": [{
+                            "id": "mem-1",
+                            "content": "Run migrations inside a maintenance window.",
+                            "category": "principle",
+                            "workspace": "billing"
+                        }],
+                        "playbooks": [{
+                            "id": "pb-inline-1",
+                            "nodeType": "playbook",
+                            "name": "Inline Deploy",
+                            "lifecycle": "stale",
+                            "staleReason": "Env changed",
+                            "context": block
+                        }]
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/v1/internal/graphs/{graph}/playbooks",
+            get(move || {
+                let counter = Arc::clone(&list_calls_route);
+                async move {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    Json(json!({
+                        "graph": "default",
+                        "enabled": true,
+                        "summary": { "total": 0, "active": 0, "stale": 0, "dormant": 0, "totalRuns": 0 },
+                        "playbooks": []
+                    }))
+                }
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+    let eng_url = format!("http://{eng_addr}");
+
+    let dir = tmp_dir("hooks-inline");
+    let worker_cfg = WorkerConfig {
+        server_url: eng_url,
+        token: None,
+        provider: InferenceProvider::Passthrough,
+        default_graph: DEFAULT_GRAPH.to_owned(),
+        workspace_graphs: BTreeMap::new(),
+        agent_graphs: BTreeMap::new(),
+        graph_instructions: BTreeMap::new(),
+        aclp_listen_address: DEFAULT_LISTEN_ADDRESS.to_owned(),
+        aclp_port: 0,
+        aclp_token: None,
+        allow_dm_in_groups: false,
+        capture_tools: Vec::new(),
+        state_dir: dir.clone(),
+        idle_flush: Duration::from_secs(600),
+        max_concurrency: None,
+        inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
+        inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        mid_turn_injection: true,
+        session_dedup: true,
+        session_instructions: false,
+        strict_workspace: true,
+        include_playbooks: true,
+        min_relevance: None,
+        curator: CuratorConfig::default(),
+        learning: LearningConfig::default(),
+        telemetry: WorkerTelemetryConfig::default(),
+    };
+
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(
+        worker_cfg,
+        aclp_listener,
+        async {
+            let _ = stop_rx.await;
+        },
+    ));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let claude_resp: Value = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit"
+        ))
+        .json(&json!({
+            "session_id": "s-inline-1",
+            "prompt": "Deploy billing schema migration now",
+            "cwd": "/work/billing"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("claude hook: {e}"))
+        .json()
+        .await
+        .unwrap_or_else(|e| panic!("claude json: {e}"));
+    let claude_str = claude_resp.to_string();
+    assert!(
+        claude_str.contains("[PLAYBOOK: Inline Deploy | STALE | workspace: billing]"),
+        "expected inline playbook injected: {claude_str}"
+    );
+    assert!(
+        claude_str.contains("⚠ Env changed — verify before running"),
+        "expected stale warning injected: {claude_str}"
+    );
+    assert_eq!(
+        list_calls.load(Ordering::SeqCst),
+        0,
+        "worker must not call GET /playbooks when recall returns inline playbooks"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

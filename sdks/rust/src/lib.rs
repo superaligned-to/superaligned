@@ -28,6 +28,6 @@ pub use graphs::{
 pub use health::Health;
 pub use recalls::{
     IncludedMemory, Recall, RecallResult, RecallSettings, RecallTelemetry, RecalledMemory,
-    RecalledRelation, ScoredId, Trace,
+    RecalledPlaybook, RecalledRelation, ScoredId, Trace,
 };
 pub use verbs::{Correct, Entity, LinkEdge, Remember, Retract, Update};

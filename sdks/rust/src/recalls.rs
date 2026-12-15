@@ -283,6 +283,8 @@ pub struct RecallResult {
     pub settings: RecallSettings,
     #[serde(default)]
     pub memories: Option<Vec<RecalledMemory>>,
+    #[serde(default)]
+    pub playbooks: Vec<RecalledPlaybook>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -319,6 +321,19 @@ pub struct RecalledMemory {
     pub agent: Option<String>,
     #[serde(default)]
     pub relations: Vec<RecalledRelation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct RecalledPlaybook {
+    pub id: String,
+    pub node_type: String,
+    pub name: String,
+    pub lifecycle: String,
+    #[serde(default)]
+    pub stale_reason: Option<String>,
+    pub context: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -407,5 +422,21 @@ mod tests {
             enriched.relations[0].target_label.as_deref(),
             Some("storage layer")
         );
+
+        let pb: RecalledPlaybook = serde_json::from_value(serde_json::json!({
+            "id": "pb-1",
+            "nodeType": "playbook",
+            "name": "Deploy Prod",
+            "lifecycle": "stale",
+            "staleReason": "Dependency changed",
+            "context": "[PLAYBOOK: Deploy Prod | STALE]"
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(pb.id, "pb-1");
+        assert_eq!(pb.node_type, "playbook");
+        assert_eq!(pb.name, "Deploy Prod");
+        assert_eq!(pb.lifecycle, "stale");
+        assert_eq!(pb.stale_reason.as_deref(), Some("Dependency changed"));
+        assert_eq!(pb.context, "[PLAYBOOK: Deploy Prod | STALE]");
     }
 }

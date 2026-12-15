@@ -2943,13 +2943,25 @@ impl Hooks {
             if let Err(e) = self.buf.record_playbooks(session, &res.playbook_ids) {
                 eprintln!("superaligned-worker: aclp: {e}");
             }
-            self.fetch_rendered_playbooks(
-                &scope.graph,
-                scope.workspace.as_deref(),
-                &res.playbook_ids,
-                already_injected,
-            )
-            .await
+            if !res.playbooks.is_empty() {
+                res.playbooks
+                    .iter()
+                    .filter(|pb| {
+                        let id = pb.id.trim();
+                        let ctx = pb.context.trim();
+                        !id.is_empty() && !ctx.is_empty() && !already_injected.contains(id)
+                    })
+                    .map(|pb| ContextItem::with_id(pb.id.clone(), pb.context.clone()))
+                    .collect()
+            } else {
+                self.fetch_rendered_playbooks(
+                    &scope.graph,
+                    scope.workspace.as_deref(),
+                    &res.playbook_ids,
+                    already_injected,
+                )
+                .await
+            }
         } else {
             Vec::new()
         };

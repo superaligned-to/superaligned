@@ -12,6 +12,7 @@ __all__ = [
     "RecallTelemetry",
     "RecallTrace",
     "RecalledMemory",
+    "RecalledPlaybook",
     "RecalledRelation",
     "ScoredId",
 ]
@@ -57,6 +58,15 @@ class RecalledMemory(WireModel):
     relations: list[RecalledRelation] = []
 
 
+class RecalledPlaybook(WireModel):
+    id: str
+    node_type: str
+    name: str
+    lifecycle: str
+    stale_reason: str | None = None
+    context: str
+
+
 class RecallSettings(WireModel):
     budget_tokens: int | None = None
     limit: int | None = None
@@ -92,3 +102,4 @@ class RecallResult(WireModel):
     telemetry: RecallTelemetry | None = None
     trace: RecallTrace | None = None
     memories: list[RecalledMemory] | None = None
+    playbooks: list[RecalledPlaybook] | None = None
