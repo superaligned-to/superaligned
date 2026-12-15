@@ -46,40 +46,54 @@ order by at desc, id desc";
 
 const REUSE_METRICS_TAIL: &str = ", \
 mem_pairs as (\
-select unnest(ev.memory_ids) as mem_id, ev.day_key, ev.to_agent, ev.to_agent_l from ev\
+select unnest(ev.memory_ids) as item_id, ev.day_key, ev.to_agent, ev.to_agent_l from ev\
+), \
+pb_pairs as (\
+select item_id, day_key, to_agent, to_agent_l from (\
+select unnest(ev.playbook_ids) as item_id, ev.memory_ids, ev.day_key, ev.to_agent, ev.to_agent_l \
+from ev where ev.pb_cnt > 0 and ev.to_agent is not null\
+) p where not (p.item_id = any(p.memory_ids))\
 ), \
 uniq_mems as (\
-select mem_id, bool_or(to_agent is not null) as has_agent from mem_pairs group by mem_id\
+select item_id, bool_or(to_agent is not null) as has_agent from mem_pairs group by item_id\
+), \
+uniq_pbs as (\
+select item_id from pb_pairs group by item_id\
+), \
+uniq_transfer_nodes as (\
+select item_id from uniq_mems where has_agent \
+union \
+select item_id from uniq_pbs\
 ), \
 open_agents as (\
 select n.id, coalesce(\
+nullif(btrim(n.provenance->>'agent'), ''), \
 nullif(btrim(n.properties->>'agent'), ''), \
 nullif(btrim(n.properties->>'last_agent'), ''), \
 nullif(btrim(n.properties->>'created_by'), ''), \
 nullif(btrim(n.properties->>'createdBy'), ''), \
-nullif(btrim(n.provenance->>'agent'), ''), \
 nullif(btrim(n.provenance->>'created_by'), ''), \
 nullif(btrim(n.provenance->>'createdBy'), '')\
 ) as from_agent \
-from nodes n join uniq_mems u on u.mem_id = n.id and u.has_agent where n.revision_to is null\
+from nodes n join uniq_transfer_nodes u on u.item_id = n.id where n.revision_to is null\
 ), \
 missing_open as (\
-select u.mem_id from uniq_mems u \
-where u.has_agent and not exists (select 1 from open_agents oa where oa.id = u.mem_id)\
+select u.item_id from uniq_transfer_nodes u \
+where not exists (select 1 from open_agents oa where oa.id = u.item_id)\
 ), \
 closed_agents as (\
-select mo.mem_id as id, nd.from_agent from missing_open mo \
+select mo.item_id as id, nd.from_agent from missing_open mo \
 join lateral (\
 select coalesce(\
+nullif(btrim(n.provenance->>'agent'), ''), \
 nullif(btrim(n.properties->>'agent'), ''), \
 nullif(btrim(n.properties->>'last_agent'), ''), \
 nullif(btrim(n.properties->>'created_by'), ''), \
 nullif(btrim(n.properties->>'createdBy'), ''), \
-nullif(btrim(n.provenance->>'agent'), ''), \
 nullif(btrim(n.provenance->>'created_by'), ''), \
 nullif(btrim(n.provenance->>'createdBy'), '')\
 ) as from_agent \
-from nodes n where n.id = mo.mem_id order by n.revision_from desc limit 1\
+from nodes n where n.id = mo.item_id order by n.revision_from desc limit 1\
 ) nd on nd.from_agent is not null\
 ), \
 node_agents as (\
@@ -88,10 +102,17 @@ union all \
 select id, from_agent, lower(from_agent) as from_agent_l from closed_agents\
 ), \
 flow_day as (\
+select from_agent, to_agent, day_key, sum(cnt)::bigint as cnt from (\
 select na.from_agent, mp.to_agent, mp.day_key, count(*)::bigint as cnt \
-from mem_pairs mp join node_agents na on na.id = mp.mem_id \
+from mem_pairs mp join node_agents na on na.id = mp.item_id \
 where mp.to_agent_l is not null and na.from_agent_l <> mp.to_agent_l \
+group by 1, 2, 3 \
+union all \
+select na.from_agent, pp.to_agent, pp.day_key, count(*)::bigint as cnt \
+from pb_pairs pp join node_agents na on na.id = pp.item_id \
+where na.from_agent_l <> pp.to_agent_l \
 group by 1, 2, 3\
+) f group by 1, 2, 3\
 ), \
 by_agent_rows as (\
 select coalesce(to_agent, 'unknown') as agent, count(*)::bigint as recalls, \
@@ -117,11 +138,15 @@ coalesce(x.cross_harness_reuses, 0)::bigint as cross_harness_reuses, d.playbook_
 from daily_ev d left join daily_xh x on x.day_key = d.day_key\
 ), \
 top_transfers as (\
-select re.at, re.id as ev_id, m.ord, m.mem_id, re.workspace as ev_workspace, \
+select re.at, re.id as ev_id, m.ord, m.item_id as mem_id, re.workspace as ev_workspace, \
 na.from_agent, btrim(re.agent) as to_agent, re.actor \
 from recall_events re \
-cross join lateral unnest(re.memory_ids) with ordinality as m(mem_id, ord) \
-join node_agents na on na.id = m.mem_id \
+cross join lateral (\
+select u.item_id, min(u.ord) as ord \
+from unnest(re.playbook_ids || re.memory_ids) with ordinality as u(item_id, ord) \
+group by u.item_id\
+) m \
+join node_agents na on na.id = m.item_id \
 where re.at >= $1::text::timestamptz $WS_PRED$ \
 and re.agent is not null and btrim(re.agent) <> '' \
 and na.from_agent_l <> lower(btrim(re.agent)) \
@@ -209,6 +234,7 @@ fn reuse_sql(with_ws: bool) -> String {
         select nullif(btrim(re.agent), '') as to_agent, \
         lower(nullif(btrim(re.agent), '')) as to_agent_l, \
         re.memory_ids, \
+        re.playbook_ids, \
         cardinality(re.memory_ids) as mem_cnt, \
         cardinality(re.playbook_ids) as pb_cnt, \
         (re.at at time zone 'UTC')::date as day_key \

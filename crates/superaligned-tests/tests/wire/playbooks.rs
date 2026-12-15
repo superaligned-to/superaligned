@@ -1306,7 +1306,7 @@ async fn budget_starvation_reserves_playbook_budget_and_renders_stale_warning_fi
         Some(json!({
             "prompt": "how do I bootstrap the legacy dev environment",
             "workspace": "superaligned",
-            "budgetTokens": 150
+            "budgetTokens": 80
         })),
     )
     .await;
@@ -1710,6 +1710,496 @@ async fn guard_dedup_deep_chain_delete_and_batch_staleness() {
     assert_eq!(stale_list["summary"]["total"], json!(5));
     assert_eq!(stale_list["summary"]["stale"], json!(5));
     assert_eq!(stale_list["summary"]["active"], json!(0));
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn default_hook_budget_600_fits_four_step_playbook_while_tiny_budgets_drop_atomically() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let applied = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "operations": [
+                {
+                    "op": "write",
+                    "ref_id": "guard_sign",
+                    "category": "principle",
+                    "content": "Never skip ad-hoc codesign on macOS Apple Silicon after overwriting local binaries or launchd sends SIGKILL.",
+                    "workspace": "superaligned"
+                },
+                {
+                    "op": "write",
+                    "ref_id": "dep_port",
+                    "category": "fact",
+                    "content": "Local superaligned engine listens on port 7433 and superaligned-worker listens on port 7434 on macOS.",
+                    "workspace": "superaligned"
+                },
+                {
+                    "op": "write",
+                    "ref_id": "flat_tip",
+                    "category": "procedure",
+                    "content": "Verify local superaligned reinstall health endpoints before restarting editor hooks on macOS.",
+                    "workspace": "superaligned"
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "pb_reinstall",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Reinstall Local Superaligned Binaries on macOS",
+                        "intent": "Rebuild, codesign, and restart local superaligned binaries cleanly on macOS Apple Silicon",
+                        "workspace": "superaligned",
+                        "lifecycle": "active",
+                        "success_count": 3
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "rs1",
+                    "type": "step",
+                    "properties": {
+                        "title": "Build Release Workspace And Worker",
+                        "action": "cargo build --release --locked --bin superaligned --bin superaligned-engine && cargo build --release --manifest-path workers/default/Cargo.toml",
+                        "verify": "ls -lh target/release/superaligned* workers/default/target/release/superaligned-worker",
+                        "on_failure": "Run cargo check --workspace --locked to fix compile errors first",
+                        "order": 1
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "rs2",
+                    "type": "step",
+                    "properties": {
+                        "title": "Stop Launchd Services",
+                        "action": "launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/ai.superaligned.*.plist",
+                        "verify": "pgrep -fl superaligned || true",
+                        "on_failure": "Wait 2s and verify ports 7433 and 7434 are closed via lsof",
+                        "order": 2
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "rs3",
+                    "type": "step",
+                    "properties": {
+                        "title": "Install And Codesign Binaries",
+                        "action": "install -m 755 target/release/superaligned target/release/superaligned-engine workers/default/target/release/superaligned-worker ~/.local/bin/ && codesign --force --sign - ~/.local/bin/superaligned*",
+                        "verify": "codesign --verify ~/.local/bin/superaligned-worker && superaligned --version",
+                        "on_failure": "Remove stale ~/.local/bin/superaligned* files first then re-copy and re-sign",
+                        "order": 3
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "rs4",
+                    "type": "step",
+                    "properties": {
+                        "title": "Bootstrap Services And Verify Health",
+                        "action": "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.superaligned.engine.plist ~/Library/LaunchAgents/ai.superaligned.worker.plist",
+                        "verify": "curl -sf http://127.0.0.1:7433/v1/health && curl -sf http://127.0.0.1:7434/healthz",
+                        "on_failure": "Inspect ~/Library/Logs/superaligned-worker.err.log for startup errors",
+                        "order": 4
+                    }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb_reinstall", "to": "rs1" },
+                { "op": "add_edge", "type": "next", "from": "rs1", "to": "rs2" },
+                { "op": "add_edge", "type": "next", "from": "rs2", "to": "rs3" },
+                { "op": "add_edge", "type": "next", "from": "rs3", "to": "rs4" },
+                { "op": "add_edge", "type": "guarded_by", "from": "rs3", "to": "guard_sign" },
+                { "op": "add_edge", "type": "depends_on", "from": "pb_reinstall", "to": "dep_port" }
+            ]
+        })),
+    )
+    .await;
+    let pb_id = applied["results"][3]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("pb_id"))
+        .to_owned();
+
+    let recalled_600 = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "how do I reinstall local superaligned binaries on macos",
+            "workspace": "superaligned",
+            "budgetTokens": 600,
+            "withMemories": true
+        })),
+    )
+    .await;
+    assert_eq!(
+        recalled_600["playbookIds"],
+        json!([pb_id]),
+        "4-step playbook must fit in 600-token hook budget: {recalled_600}"
+    );
+    let pb_ctx = recalled_600["playbooks"][0]["context"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        pb_ctx.chars().count() >= 1_400 && pb_ctx.chars().count() <= 1_920,
+        "expected realistic 1,400..=1,920 char 4-step playbook, got {} chars:\n{pb_ctx}",
+        pb_ctx.chars().count()
+    );
+    assert!(pb_ctx.contains("1. Build Release Workspace"), "{pb_ctx}");
+    assert!(
+        pb_ctx.contains("4. Bootstrap Services And Verify Health"),
+        "{pb_ctx}"
+    );
+    assert!(
+        pb_ctx.contains("guard: Never skip ad-hoc codesign"),
+        "{pb_ctx}"
+    );
+    assert!(
+        recalled_600["includedMemories"]
+            .as_array()
+            .is_some_and(|arr| !arr.is_empty()),
+        "top flat memory should still fit alongside playbook at budgetTokens=600: {recalled_600}"
+    );
+    let full_ctx = recalled_600["context"].as_str().unwrap_or_default();
+    assert!(
+        full_ctx.starts_with("[PLAYBOOK: Reinstall Local Superaligned Binaries on macOS"),
+        "{full_ctx}"
+    );
+    assert!(full_ctx.contains("## Relevant memories"), "{full_ctx}");
+    assert!(
+        recalled_600["telemetry"]["tokensInjected"]
+            .as_u64()
+            .unwrap_or(u64::MAX)
+            <= 600,
+        "{recalled_600}"
+    );
+
+    for tiny_budget in [150, 250] {
+        let tiny = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/recalls",
+            Some(json!({
+                "prompt": "how do I reinstall local superaligned binaries on macos",
+                "workspace": "superaligned",
+                "budgetTokens": tiny_budget,
+                "withMemories": true
+            })),
+        )
+        .await;
+        assert!(
+            tiny.get("playbookIds").is_none(),
+            "expected atomic drop at budgetTokens={tiny_budget}: {tiny}"
+        );
+        let tiny_ctx = tiny["context"].as_str().unwrap_or_default();
+        assert!(
+            !tiny_ctx.contains("[PLAYBOOK:") && !tiny_ctx.contains("1. Build Release Workspace"),
+            "no partial playbook steps allowed at budgetTokens={tiny_budget}: {tiny_ctx}"
+        );
+        assert_eq!(tiny["truncated"], json!(true), "budgetTokens={tiny_budget}");
+    }
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn reuse_ledger_attributes_playbook_and_custom_runbook_cross_harness_transfers() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let created_pb = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "operations": [
+                {
+                    "op": "add_node",
+                    "ref_id": "pb_mac",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Reinstall Local Superaligned Binaries on macOS",
+                        "intent": "Rebuild and reinstall local superaligned binaries cleanly on macOS",
+                        "workspace": "mac-local",
+                        "lifecycle": "active"
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "ms1",
+                    "type": "step",
+                    "properties": {
+                        "title": "Build Binaries",
+                        "action": "cargo build --release --locked",
+                        "order": 1
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "ms2",
+                    "type": "step",
+                    "properties": {
+                        "title": "Codesign And Restart",
+                        "action": "codesign --force --sign - ~/.local/bin/superaligned*",
+                        "order": 2
+                    }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb_mac", "to": "ms1" },
+                { "op": "add_edge", "type": "next", "from": "ms1", "to": "ms2" }
+            ]
+        })),
+    )
+    .await;
+    let pb_id = created_pb["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("pb_id"))
+        .to_owned();
+
+    for agent in ["codex", "antigravity", "claude-code"] {
+        let rec = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/recalls",
+            Some(json!({
+                "prompt": "reinstall local superaligned binaries on macos",
+                "workspace": "mac-local",
+                "agent": agent
+            })),
+        )
+        .await;
+        assert_eq!(rec["playbookIds"], json!([pb_id]), "agent={agent}: {rec}");
+        assert_eq!(
+            rec["includedMemories"].as_array().map(Vec::len),
+            Some(0),
+            "expected zero flat memories in mac-local: {rec}"
+        );
+    }
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        &format!("/v1/internal/graphs/default/playbooks/{pb_id}/report"),
+        Some(json!({
+            "outcome": "succeeded",
+            "agent": "codex"
+        })),
+    )
+    .await;
+
+    let reuse = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7&workspace=mac-local&limit=10",
+        None,
+    )
+    .await;
+    assert_eq!(reuse["totals"]["recalls"], json!(3), "{reuse}");
+    assert_eq!(reuse["totals"]["memoriesDelivered"], json!(0), "{reuse}");
+    assert_eq!(
+        reuse["totals"]["uniqueMemoriesRecalled"],
+        json!(0),
+        "{reuse}"
+    );
+    assert_eq!(reuse["totals"]["playbookRecalls"], json!(3), "{reuse}");
+    assert_eq!(reuse["totals"]["crossHarnessReuses"], json!(2), "{reuse}");
+    assert_eq!(
+        reuse["crossHarnessFlows"],
+        json!([
+            { "fromAgent": "claude-code", "toAgent": "antigravity", "count": 1 },
+            { "fromAgent": "claude-code", "toAgent": "codex", "count": 1 }
+        ]),
+        "{reuse}"
+    );
+    let transfers = reuse["recentTransfers"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing recentTransfers: {reuse}"));
+    assert_eq!(transfers.len(), 2, "{reuse}");
+    for tr in transfers {
+        assert_eq!(tr["memoryId"], json!(pb_id), "{tr}");
+        assert_eq!(tr["nodeType"], json!("playbook"), "{tr}");
+        assert_eq!(
+            tr["label"],
+            json!("Reinstall Local Superaligned Binaries on macOS"),
+            "{tr}"
+        );
+        assert_eq!(tr["fromAgent"], json!("claude-code"), "{tr}");
+        assert_eq!(tr["workspace"], json!("mac-local"), "{tr}");
+    }
+    let to_agents: Vec<&str> = transfers
+        .iter()
+        .filter_map(|t| t["toAgent"].as_str())
+        .collect();
+    assert_eq!(to_agents, vec!["antigravity", "codex"], "{reuse}");
+    assert!(
+        reuse["daily"].as_array().is_some_and(|d| d.len() == 1
+            && d[0]["crossHarnessReuses"] == 2
+            && d[0]["playbookRecalls"] == 3),
+        "{reuse}"
+    );
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({ "name": "onto_ops_reuse", "ontology": "metamodel" })),
+    )
+    .await;
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/onto_ops_reuse/ontology/import",
+        Some(json!({
+            "name": "ops_reuse_custom",
+            "node_types": [
+                { "name": "fact", "kind": "category", "fallback": true },
+                {
+                    "name": "runbook",
+                    "role": "composite",
+                    "extract": true,
+                    "properties": [
+                        { "name": "name", "value_type": "string", "required": true },
+                        { "name": "intent", "value_type": "string" }
+                    ]
+                },
+                {
+                    "name": "stage",
+                    "role": "composite_item",
+                    "extract": true,
+                    "properties": [
+                        { "name": "title", "value_type": "string", "required": true },
+                        { "name": "action", "value_type": "string", "required": true }
+                    ]
+                }
+            ],
+            "edge_types": [
+                { "name": "first_stage", "role": "entry", "domain": ["runbook"], "range": ["stage"] },
+                { "name": "then", "role": "sequence", "domain": ["stage"], "range": ["stage"] }
+            ]
+        })),
+    )
+    .await;
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({ "name": "ops_reuse", "ontology": "onto_ops_reuse" })),
+    )
+    .await;
+
+    let created_rb = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/ops_reuse/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "operations": [
+                {
+                    "op": "add_node",
+                    "ref_id": "rb1",
+                    "type": "runbook",
+                    "properties": {
+                        "name": "Failover Redis Primary Cluster",
+                        "intent": "Promote standby replica during Redis primary outage"
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "st1",
+                    "type": "stage",
+                    "properties": {
+                        "title": "Promote Replica",
+                        "action": "redis-cli replicaof no one"
+                    }
+                },
+                { "op": "add_edge", "type": "first_stage", "from": "rb1", "to": "st1" }
+            ]
+        })),
+    )
+    .await;
+    let rb_id = created_rb["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("rb_id"))
+        .to_owned();
+
+    let rb_recall = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/ops_reuse/recalls",
+        Some(json!({
+            "prompt": "failover redis primary cluster outage",
+            "agent": "codex"
+        })),
+    )
+    .await;
+    assert_eq!(rb_recall["playbookIds"], json!([rb_id]), "{rb_recall}");
+
+    let ops_reuse = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/ops_reuse/reuse?days=7&limit=10",
+        None,
+    )
+    .await;
+    assert_eq!(
+        ops_reuse["totals"]["playbookRecalls"],
+        json!(1),
+        "{ops_reuse}"
+    );
+    assert_eq!(
+        ops_reuse["totals"]["memoriesDelivered"],
+        json!(0),
+        "{ops_reuse}"
+    );
+    assert_eq!(
+        ops_reuse["totals"]["uniqueMemoriesRecalled"],
+        json!(0),
+        "{ops_reuse}"
+    );
+    assert_eq!(
+        ops_reuse["totals"]["crossHarnessReuses"],
+        json!(1),
+        "{ops_reuse}"
+    );
+    assert_eq!(
+        ops_reuse["crossHarnessFlows"],
+        json!([{ "fromAgent": "claude-code", "toAgent": "codex", "count": 1 }]),
+        "{ops_reuse}"
+    );
+    assert_eq!(
+        ops_reuse["recentTransfers"].as_array().map(Vec::len),
+        Some(1),
+        "{ops_reuse}"
+    );
+    assert_eq!(ops_reuse["recentTransfers"][0]["memoryId"], json!(rb_id));
+    assert_eq!(
+        ops_reuse["recentTransfers"][0]["nodeType"],
+        json!("runbook")
+    );
+    assert_eq!(
+        ops_reuse["recentTransfers"][0]["label"],
+        json!("Failover Redis Primary Cluster")
+    );
+    assert_eq!(
+        ops_reuse["recentTransfers"][0]["fromAgent"],
+        json!("claude-code")
+    );
+    assert_eq!(ops_reuse["recentTransfers"][0]["toAgent"], json!("codex"));
 
     live.stop().await;
 }

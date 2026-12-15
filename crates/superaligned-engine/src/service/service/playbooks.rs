@@ -978,11 +978,11 @@ fn custom_props(props: &Map<String, Value>, standard: &[&str]) -> Map<String, Va
 }
 
 fn node_agent_provenance(node: &Node) -> Option<String> {
-    prop_str(&node.properties, "agent")
+    prop_str(&node.provenance, "agent")
+        .or_else(|| prop_str(&node.properties, "agent"))
         .or_else(|| prop_str(&node.properties, "last_agent"))
         .or_else(|| prop_str(&node.properties, "created_by"))
         .or_else(|| prop_str(&node.properties, "createdBy"))
-        .or_else(|| prop_str(&node.provenance, "agent"))
         .or_else(|| prop_str(&node.provenance, "created_by"))
         .or_else(|| prop_str(&node.provenance, "createdBy"))
 }
@@ -2026,15 +2026,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .recall_events_since(&since_iso, ws_filter)
             .await?;
 
-        let all_mem_ids: Vec<String> = events
+        let all_node_ids: Vec<String> = events
             .iter()
-            .flat_map(|e| e.memory_ids.iter().cloned())
+            .flat_map(|e| e.playbook_ids.iter().chain(e.memory_ids.iter()).cloned())
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
         let node_map: HashMap<String, Node> = self
             .storage
-            .latest_nodes_by_ids(&all_mem_ids)
+            .latest_nodes_by_ids(&all_node_ids)
             .await?
             .into_iter()
             .map(|(n, _)| (n.id.clone(), n))
@@ -2089,7 +2089,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
             for mem_id in &ev.memory_ids {
                 unique_memories.insert(mem_id.clone());
-                let Some(node) = node_map.get(mem_id) else {
+            }
+
+            let mut seen_event_ids: HashSet<&str> = HashSet::new();
+            for item_id in ev.playbook_ids.iter().chain(ev.memory_ids.iter()) {
+                if !seen_event_ids.insert(item_id.as_str()) {
+                    continue;
+                }
+                let Some(node) = node_map.get(item_id) else {
                     continue;
                 };
                 let Some(from_agent) = node_agent_provenance(node) else {
@@ -2109,7 +2116,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 if recent_transfers.len() < limit {
                     recent_transfers.push(RecentTransferView {
                         at: ev.at.clone(),
-                        memory_id: mem_id.clone(),
+                        memory_id: item_id.clone(),
                         label: node_label(node),
                         node_type: node.kind.clone(),
                         workspace: prop_str(&node.properties, "workspace")
@@ -2203,7 +2210,7 @@ fn first_line_label(content: Option<&str>, fallback: &str) -> String {
             .unwrap_or(text);
         return truncate_chars(first_line, 160);
     }
-    fallback.to_owned()
+    truncate_chars(fallback, 160)
 }
 
 fn indexed_playbook_matches_query(pb: &IndexedPlaybook, needle: &str) -> bool {

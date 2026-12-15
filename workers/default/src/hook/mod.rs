@@ -2689,6 +2689,22 @@ fn render_session_orientation(workspace: Option<&str>) -> String {
     )
 }
 
+fn remaining_budget(
+    context: &[ContextItem],
+    max_items: usize,
+    max_tokens: usize,
+    max_bytes: usize,
+) -> (usize, usize, usize) {
+    let used_tokens: usize = context.iter().map(|c| estimate_tokens(&c.content)).sum();
+    let used_bytes: usize = serde_json::to_vec(context).map_or(2, |b| b.len());
+    let rem_items = max_items.saturating_sub(context.len());
+    let rem_tokens = max_tokens.saturating_sub(used_tokens);
+    let rem_bytes = max_bytes
+        .saturating_sub(used_bytes.saturating_sub(2))
+        .saturating_sub(usize::from(!context.is_empty()));
+    (rem_items, rem_tokens, rem_bytes)
+}
+
 struct RecallScope {
     graph: String,
     workspace: Option<String>,
@@ -2891,23 +2907,21 @@ impl Hooks {
         items
     }
 
-    async fn recall_with_budget(
+    async fn recall_candidates(
         &self,
         session: &str,
         query: &str,
-        max_items: usize,
         max_tokens: usize,
-        max_bytes: usize,
         already_injected: &HashSet<String>,
-    ) -> Result<Vec<ContextItem>, String> {
-        if max_items == 0 || max_tokens == 0 || max_bytes < 2 {
-            return Ok(Vec::new());
+    ) -> Result<(Vec<ContextItem>, Vec<ContextItem>), String> {
+        if max_tokens == 0 {
+            return Ok((Vec::new(), Vec::new()));
         }
         let scope = self.resolve_recall_scope(session);
         let allow_group_dm = scope.is_group && self.meta.allow_dm_in_groups;
         let fetch_limit =
             u32::try_from(self.meta.inject_max_items.saturating_mul(2).max(8)).unwrap_or(u32::MAX);
-        let budget_tokens = u32::try_from(self.meta.inject_max_tokens).unwrap_or(u32::MAX);
+        let budget_tokens = u32::try_from(max_tokens).unwrap_or(u32::MAX);
         let mut req = Recall::new(query)
             .limit(fetch_limit)
             .budget_tokens(budget_tokens)
@@ -2938,11 +2952,6 @@ impl Hooks {
             .await
             .map_err(|e| format!("recall: {e}"))?;
         let playbook_items = if !res.playbook_ids.is_empty() {
-            self.sessions
-                .mark_delivered_playbooks(session, res.playbook_ids.iter().cloned());
-            if let Err(e) = self.buf.record_playbooks(session, &res.playbook_ids) {
-                eprintln!("superaligned-worker: aclp: {e}");
-            }
             if !res.playbooks.is_empty() {
                 res.playbooks
                     .iter()
@@ -2971,20 +2980,18 @@ impl Hooks {
         } else if allow_group_dm {
             memories = filter_other_group_memories(memories, scope.workspace.as_deref());
         }
-        let mut items = playbook_items;
-        items.extend(
-            memories
-                .into_iter()
-                .filter(|m| {
-                    let id = m.id.trim();
-                    !id.is_empty() && !already_injected.contains(id)
-                })
-                .map(|m| {
-                    let content = format_recalled_memory(&m);
-                    ContextItem::with_id(m.id, content)
-                }),
-        );
-        Ok(pack_context_items(items, max_items, max_tokens, max_bytes))
+        let memory_items = memories
+            .into_iter()
+            .filter(|m| {
+                let id = m.id.trim();
+                !id.is_empty() && !already_injected.contains(id)
+            })
+            .map(|m| {
+                let content = format_recalled_memory(&m);
+                ContextItem::with_id(m.id, content)
+            })
+            .collect();
+        Ok((playbook_items, memory_items))
     }
 
     fn record_session_metadata(
@@ -3137,29 +3144,93 @@ impl Hooks {
             return Ok(ContextReply { context });
         }
 
-        let (mut context, _) = self.drain_outbox_for(
-            id,
-            self.meta.inject_max_items,
-            self.meta.inject_max_tokens,
-            MAX_BYTES,
-        );
-        let used_tokens: usize = context.iter().map(|c| estimate_tokens(&c.content)).sum();
-        let used_bytes: usize = serde_json::to_vec(&context).map_or(2, |b| b.len());
-        let rem_items = self.meta.inject_max_items.saturating_sub(context.len());
-        let rem_tokens = self.meta.inject_max_tokens.saturating_sub(used_tokens);
-        let rem_bytes = MAX_BYTES
-            .saturating_sub(used_bytes.saturating_sub(2))
-            .saturating_sub(usize::from(!context.is_empty()));
         let query = self.sessions.query(id, &scrubbed_prompt);
+        let mut context = Vec::new();
 
-        if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
-            let already = self.effective_injected_ids(id);
-            let recalled = self
-                .recall_with_budget(id, &query, rem_items, rem_tokens, rem_bytes, &already)
-                .await?;
-            let recalled_ids: Vec<String> = recalled.iter().filter_map(|c| c.id.clone()).collect();
-            self.mark_delivered_ids(id, recalled_ids);
-            context.extend(recalled);
+        if self.meta.include_playbooks {
+            if self.meta.inject_max_items > 0 && self.meta.inject_max_tokens > 0 && MAX_BYTES >= 2 {
+                let already = self.effective_injected_ids(id);
+                let (playbook_items, memory_items) = self
+                    .recall_candidates(id, &query, self.meta.inject_max_tokens, &already)
+                    .await?;
+                let packed_pbs = pack_context_items(
+                    playbook_items,
+                    self.meta.inject_max_items,
+                    self.meta.inject_max_tokens,
+                    MAX_BYTES,
+                );
+                let pb_ids: Vec<String> = packed_pbs.iter().filter_map(|c| c.id.clone()).collect();
+                if !pb_ids.is_empty() {
+                    self.sessions
+                        .mark_delivered_playbooks(id, pb_ids.iter().cloned());
+                    if let Err(e) = self.buf.record_playbooks(id, &pb_ids) {
+                        eprintln!("superaligned-worker: aclp: {e}");
+                    }
+                    self.mark_delivered_ids(id, pb_ids);
+                }
+                context.extend(packed_pbs);
+
+                let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
+                    &context,
+                    self.meta.inject_max_items,
+                    self.meta.inject_max_tokens,
+                    MAX_BYTES,
+                );
+                if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
+                    let (curated, _) = self.drain_outbox_for(id, rem_items, rem_tokens, rem_bytes);
+                    context.extend(curated);
+                }
+
+                let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
+                    &context,
+                    self.meta.inject_max_items,
+                    self.meta.inject_max_tokens,
+                    MAX_BYTES,
+                );
+                if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
+                    let already_after = self.effective_injected_ids(id);
+                    let filtered_mems: Vec<ContextItem> = memory_items
+                        .into_iter()
+                        .filter(|item| {
+                            item.id
+                                .as_deref()
+                                .is_some_and(|mid| !already_after.contains(mid))
+                        })
+                        .collect();
+                    let packed_mems =
+                        pack_context_items(filtered_mems, rem_items, rem_tokens, rem_bytes);
+                    let mem_ids: Vec<String> =
+                        packed_mems.iter().filter_map(|c| c.id.clone()).collect();
+                    self.mark_delivered_ids(id, mem_ids);
+                    context.extend(packed_mems);
+                }
+            }
+        } else {
+            let (curated, _) = self.drain_outbox_for(
+                id,
+                self.meta.inject_max_items,
+                self.meta.inject_max_tokens,
+                MAX_BYTES,
+            );
+            context.extend(curated);
+            let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
+                &context,
+                self.meta.inject_max_items,
+                self.meta.inject_max_tokens,
+                MAX_BYTES,
+            );
+            if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
+                let already = self.effective_injected_ids(id);
+                let (_, memory_items) = self
+                    .recall_candidates(id, &query, rem_tokens, &already)
+                    .await?;
+                let packed_mems =
+                    pack_context_items(memory_items, rem_items, rem_tokens, rem_bytes);
+                let mem_ids: Vec<String> =
+                    packed_mems.iter().filter_map(|c| c.id.clone()).collect();
+                self.mark_delivered_ids(id, mem_ids);
+                context.extend(packed_mems);
+            }
         }
 
         if allow_curate {
@@ -3392,9 +3463,10 @@ fn callbacks(
                 hooks.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
                 let scope = client_scope(&ctx);
                 let allow_curate = aclp_client_supports_prompt_context(&ctx);
+                let capture_only = !allow_curate;
                 async move {
                     hooks
-                        .on_input_submitted(&params, None, scope, false, allow_curate)
+                        .on_input_submitted(&params, None, scope, capture_only, allow_curate)
                         .await
                 }
             },

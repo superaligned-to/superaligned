@@ -1185,6 +1185,8 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
         if let Some((ev, payload, _expected_prompt)) = &case.prompt {
             let body = post_hook(&http, &base_url, case.id, ev, payload).await;
             let expected_ctx = format!("Graph {}:", case.graph);
+            let recall_path = format!("/v1/graphs/{}/recalls", case.graph);
+            let recalls = seen(&calls, &recall_path);
             if adapter_for(case.id).support() == Support::Lifecycle {
                 let checker = case.prompt_check.unwrap_or_else(|| {
                     panic!(
@@ -1201,27 +1203,32 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
                     "Lifecycle harness {} did not return framed recall context {expected_ctx:?} in {body}",
                     case.id.as_str()
                 );
-            } else if let Some(checker) = case.prompt_check {
+                assert_eq!(
+                    recalls.len(),
+                    1,
+                    "expected recall on {recall_path} for {}",
+                    case.id.as_str()
+                );
+                assert_eq!(
+                    recalls[0]["includeSource"],
+                    false,
+                    "expected includeSource=false on {recall_path} for {}",
+                    case.id.as_str()
+                );
+            } else {
+                if let Some(checker) = case.prompt_check {
+                    assert!(
+                        checker(&body, &expected_ctx),
+                        "Observe harness {} returned unexpected prompt body {body}",
+                        case.id.as_str()
+                    );
+                }
                 assert!(
-                    checker(&body, &expected_ctx),
-                    "Observe harness {} returned unexpected prompt body {body}",
+                    recalls.is_empty(),
+                    "Observe harness {} must not issue wasted recall on {recall_path}, got {recalls:?}",
                     case.id.as_str()
                 );
             }
-            let recall_path = format!("/v1/graphs/{}/recalls", case.graph);
-            let recalls = seen(&calls, &recall_path);
-            assert_eq!(
-                recalls.len(),
-                1,
-                "expected recall on {recall_path} for {}",
-                case.id.as_str()
-            );
-            assert_eq!(
-                recalls[0]["includeSource"],
-                false,
-                "expected includeSource=false on {recall_path} for {}",
-                case.id.as_str()
-            );
         }
         for (ev, payload) in &case.tools {
             let _ = post_hook(&http, &base_url, case.id, ev, payload).await;

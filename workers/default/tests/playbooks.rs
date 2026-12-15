@@ -681,12 +681,42 @@ async fn live_hooks_stamp_agent_harness_capture_playbook_ids_and_honor_toggle() 
         aclp_reply.context
     );
 
+    let cursor_aclp_client = Client::new(
+        ClientOptions::new(format!("http://{aclp_addr}/aclp")).client(ClientInfo {
+            name: "cursor".to_owned(),
+            version: Some("1.0.0".to_owned()),
+            harness: Some(SoftwareRef {
+                name: "cursor".to_owned(),
+                version: Some("1.0.0".to_owned()),
+            }),
+        }),
+    )
+    .unwrap_or_else(|e| panic!("cursor aclp client: {e}"));
+    let cursor_aclp_input: InputSubmittedParams = serde_json::from_value(json!({
+        "sessionId": "s-cursor-aclp-1",
+        "content": [{"type": "text", "text": "Deploy billing schema migration from cursor rpc"}],
+        "structuredContent": {"cwd": "/work/billing", "repo": "billing"}
+    }))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let cursor_aclp_reply = cursor_aclp_client
+        .request(&cursor_aclp_input, &schema)
+        .await
+        .unwrap_or_else(|e| panic!("cursor aclp req: {e}"));
+    assert!(
+        cursor_aclp_reply.context.is_empty(),
+        "observe-only cursor ACLP RPC must not inject context: {:?}",
+        cursor_aclp_reply.context
+    );
+
     let captured = recalls.lock().map(|g| g.clone()).unwrap_or_default();
-    assert_eq!(captured.len(), 4, "{captured:?}");
-    assert_eq!(captured[0]["agent"], json!("cursor"));
+    assert_eq!(captured.len(), 3, "{captured:?}");
+    assert_eq!(captured[0]["agent"], json!("claude-code"));
     assert_eq!(captured[1]["agent"], json!("claude-code"));
-    assert_eq!(captured[2]["agent"], json!("claude-code"));
-    assert_eq!(captured[3]["agent"], json!("codex"));
+    assert_eq!(captured[2]["agent"], json!("codex"));
+    assert!(
+        !captured.iter().any(|r| r["agent"] == json!("cursor")),
+        "observe-only cursor hook must not trigger recall: {captured:?}"
+    );
 
     let spool = std::fs::read_to_string(dir.join(SPOOL)).unwrap_or_default();
     assert!(
@@ -741,22 +771,22 @@ async fn live_hooks_stamp_agent_harness_capture_playbook_ids_and_honor_toggle() 
 
     let _ = http
         .post(format!(
-            "http://{addr2}/aclp/hooks/cursor?event=beforeSubmitPrompt"
+            "http://{addr2}/aclp/hooks/claude-code?event=UserPromptSubmit"
         ))
         .json(&json!({
-            "conversation_id": "s-cursor-off",
+            "session_id": "s-claude-off",
             "prompt": "Deploy billing schema migration with playbooks disabled",
-            "workspace_roots": ["/work/billing"]
+            "cwd": "/work/billing"
         }))
         .send()
         .await
-        .unwrap_or_else(|e| panic!("cursor off hook: {e}"));
+        .unwrap_or_else(|e| panic!("claude off hook: {e}"));
 
     let captured_all = recalls.lock().map(|g| g.clone()).unwrap_or_default();
     let last = captured_all
         .last()
         .unwrap_or_else(|| panic!("missing recall"));
-    assert_eq!(last["agent"], json!("cursor"));
+    assert_eq!(last["agent"], json!("claude-code"));
     assert_eq!(last["includePlaybooks"], json!(false));
 
     let _ = stop2_tx.send(());
@@ -907,6 +937,215 @@ async fn live_hooks_consume_inline_recalled_playbooks_without_extra_http_call() 
         0,
         "worker must not call GET /playbooks when recall returns inline playbooks"
     );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn default_600_token_budget_injects_complete_four_step_playbook_first_across_hooks() {
+    let four_step_block = [
+        "[PLAYBOOK: Reinstall Local Superaligned Binaries on macOS | VERIFIED 3× | workspace: superaligned]",
+        "Intent: Rebuild, codesign, and restart local superaligned binaries cleanly on macOS Apple Silicon",
+        "1. Build Release Workspace And Worker: cargo build --release --locked --bin superaligned --bin superaligned-engine && cargo build --release --manifest-path workers/default/Cargo.toml",
+        "   verify: ls -lh target/release/superaligned* workers/default/target/release/superaligned-worker",
+        "   on_failure: Run cargo check --workspace --locked to fix compile errors first",
+        "2. Stop Launchd Services: launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/ai.superaligned.*.plist",
+        "   verify: pgrep -fl superaligned || true",
+        "   on_failure: Wait 2s and verify ports 7433 and 7434 are closed via lsof",
+        "3. Install And Codesign Binaries: install -m 755 target/release/superaligned target/release/superaligned-engine workers/default/target/release/superaligned-worker ~/.local/bin/ && codesign --force --sign - ~/.local/bin/superaligned*",
+        "   verify: codesign --verify ~/.local/bin/superaligned-worker && superaligned --version",
+        "   guard: Never skip ad-hoc codesign on macOS Apple Silicon after overwriting local binaries or launchd sends SIGKILL.",
+        "   on_failure: Remove stale ~/.local/bin/superaligned* files first then re-copy and re-sign",
+        "4. Bootstrap Services And Verify Health: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.superaligned.engine.plist ~/Library/LaunchAgents/ai.superaligned.worker.plist",
+        "   verify: curl -sf http://127.0.0.1:7433/v1/health && curl -sf http://127.0.0.1:7434/healthz",
+        "   on_failure: Inspect ~/Library/Logs/superaligned-worker.err.log for startup errors",
+    ]
+    .join("\n");
+    assert!(
+        four_step_block.chars().count() >= 1_600 && four_step_block.chars().count() <= 1_900,
+        "unexpected realistic block size: {} chars",
+        four_step_block.chars().count()
+    );
+
+    let recall_bodies: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let block_route = four_step_block.clone();
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(
+                move |State(log): State<Arc<Mutex<Vec<Value>>>>, Json(body): Json<Value>| {
+                    let block = block_route.clone();
+                    async move {
+                        if let Ok(mut g) = log.lock() {
+                            g.push(body);
+                        }
+                        Json(json!({
+                            "context": "",
+                            "truncated": false,
+                            "includedMemories": [{"id": "mem-port", "locator": "default/mem-port.md"}],
+                            "omitted": [],
+                            "playbookIds": ["pb-mac-reinstall"],
+                            "settings": {},
+                            "memories": [
+                                {
+                                    "id": "mem-port",
+                                    "content": "Local engine uses port 7433 and worker uses port 7434.",
+                                    "category": "fact",
+                                    "workspace": "superaligned"
+                                },
+                                {
+                                    "id": "mem-huge-overflow",
+                                    "content": "X".repeat(1200),
+                                    "category": "procedure",
+                                    "workspace": "superaligned"
+                                }
+                            ],
+                            "playbooks": [{
+                                "id": "pb-mac-reinstall",
+                                "nodeType": "playbook",
+                                "name": "Reinstall Local Superaligned Binaries on macOS",
+                                "lifecycle": "active",
+                                "context": block
+                            }]
+                        }))
+                    }
+                },
+            ),
+        )
+        .with_state(Arc::clone(&recall_bodies));
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("hooks-default-600");
+    let worker_cfg = WorkerConfig {
+        server_url: format!("http://{eng_addr}"),
+        token: None,
+        provider: InferenceProvider::Passthrough,
+        default_graph: DEFAULT_GRAPH.to_owned(),
+        workspace_graphs: BTreeMap::new(),
+        agent_graphs: BTreeMap::new(),
+        graph_instructions: BTreeMap::new(),
+        aclp_listen_address: DEFAULT_LISTEN_ADDRESS.to_owned(),
+        aclp_port: 0,
+        aclp_token: None,
+        allow_dm_in_groups: false,
+        capture_tools: Vec::new(),
+        state_dir: dir.clone(),
+        idle_flush: Duration::from_secs(600),
+        max_concurrency: None,
+        inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
+        inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        mid_turn_injection: true,
+        session_dedup: true,
+        session_instructions: false,
+        strict_workspace: true,
+        include_playbooks: true,
+        min_relevance: None,
+        curator: CuratorConfig::default(),
+        learning: LearningConfig::default(),
+        telemetry: WorkerTelemetryConfig::default(),
+    };
+    assert_eq!(worker_cfg.inject_max_tokens, 600);
+
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(
+        worker_cfg,
+        aclp_listener,
+        async {
+            let _ = stop_rx.await;
+        },
+    ));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let cases = [
+        (
+            "claude-code",
+            "UserPromptSubmit",
+            json!({
+                "session_id": "s-cc-600",
+                "prompt": "Reinstall local superaligned binaries on macOS",
+                "cwd": "/work/superaligned"
+            }),
+            "/hookSpecificOutput/additionalContext",
+        ),
+        (
+            "codex",
+            "UserPromptSubmit",
+            json!({
+                "session_id": "s-cx-600",
+                "prompt": "Reinstall local superaligned binaries on macOS",
+                "cwd": "/work/superaligned"
+            }),
+            "/hookSpecificOutput/additionalContext",
+        ),
+        (
+            "antigravity",
+            "PreInvocation",
+            json!({
+                "conversationId": "s-ag-600",
+                "lastUserInput": "Reinstall local superaligned binaries on macOS",
+                "cwd": "/work/superaligned"
+            }),
+            "/injectSteps/0/systemMessage/systemMessage",
+        ),
+    ];
+
+    for (harness, event, payload, pointer) in cases {
+        let resp: Value = http
+            .post(format!(
+                "http://{aclp_addr}/aclp/hooks/{harness}?event={event}"
+            ))
+            .json(&payload)
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{harness} hook: {e}"))
+            .json()
+            .await
+            .unwrap_or_else(|e| panic!("{harness} json: {e}"));
+        let injected = resp
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| panic!("{harness} missing context at {pointer}: {resp}"));
+        let pb_pos = injected.find(&four_step_block).unwrap_or_else(|| {
+            panic!("{harness} dropped or truncated 4-step playbook:\n{injected}")
+        });
+        let mem_pos = injected
+            .find("Local engine uses port 7433")
+            .unwrap_or_else(|| {
+                panic!("{harness} missing flat memory alongside playbook:\n{injected}")
+            });
+        assert!(
+            pb_pos < mem_pos,
+            "{harness} must inject playbook before flat memory:\n{injected}"
+        );
+        assert!(
+            !injected.contains("XXXXXXXX"),
+            "{harness} must drop overflowing flat memory beyond 600-token budget:\n{injected}"
+        );
+    }
+
+    let logged = recall_bodies.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(logged.len(), 3, "{logged:?}");
+    for body in &logged {
+        assert_eq!(body["budgetTokens"], json!(600), "{body}");
+    }
 
     let _ = stop_tx.send(());
     let _ = serve_task.await;

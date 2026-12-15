@@ -643,9 +643,10 @@ async fn handle_native_hook(
             let workspace = Workspace::from_hook_payload(&payload);
             let fallback_sid = session_id_from_payload(&payload);
             let scope = scope_for_harness(harness_id, &payload, fallback_sid.as_deref());
-            let capture_only = is_capture_only_request(query.as_deref(), &payload);
             let (adapter, mut effective_payload) =
                 select_adapter_and_payload(harness_id, &event, &payload);
+            let capture_only = is_capture_only_request(query.as_deref(), &payload)
+                || adapter.support() != Support::Lifecycle;
             strip_transcript_paths(&mut effective_payload);
             let messages = adapter.map_event(&event, &effective_payload, None);
 
@@ -653,7 +654,7 @@ async fn handle_native_hook(
             let mut captured_model_output = false;
             let mut run_finished_session: Option<String> = None;
 
-            let allow_curate = !capture_only && adapter.support() == Support::Lifecycle;
+            let allow_curate = !capture_only;
             let allow_session_drain = allow_curate && harness_supports_session_context(harness_id);
             let allow_tool_drain = allow_curate && harness_supports_tool_context(harness_id);
             let harness = Some(harness_id.as_str());

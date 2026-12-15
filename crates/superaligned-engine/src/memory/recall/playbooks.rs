@@ -213,7 +213,14 @@ pub(crate) fn plan_playbooks<'a>(
     let total_budget_chars = usize::try_from(rreq.budget_chars.max(0)).unwrap_or(0);
     let total_budget_tokens = usize::try_from(rreq.budget_tokens.max(0)).unwrap_or(0);
     let (cap_chars, cap_tokens) = if has_flat_memories {
-        (total_budget_chars / 2, total_budget_tokens / 2)
+        let half_chars = total_budget_chars / 2;
+        let small_floor_chars = total_budget_chars.saturating_mul(4) / 5;
+        let half_tokens = total_budget_tokens / 2;
+        let small_floor_tokens = total_budget_tokens.saturating_mul(4) / 5;
+        (
+            half_chars.max(small_floor_chars.min(2_000)),
+            half_tokens.max(small_floor_tokens.min(500)),
+        )
     } else {
         (total_budget_chars, total_budget_tokens)
     };
