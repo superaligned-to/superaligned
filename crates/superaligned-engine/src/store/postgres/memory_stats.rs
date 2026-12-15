@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+use tokio_postgres::types::ToSql;
 
 use super::*;
 use crate::store::port::{
-    AgentReuseRow, CrossHarnessFlowRow, DailyReuseRow, RecallEventRecord, RecentTransferRow,
-    ReuseMetricsAggregate, StoredRecallEvent,
+    AgentReuseRow, CrossHarnessFlowRow, DailyReuseRow, GraphEventQuery, GraphEventRecord,
+    GraphEventWrite, RecallEventRecord, RecentTransferRow, ReuseMetricsAggregate,
+    StoredRecallEvent,
 };
 
 const LOCK_RECORDS: &str = "select id from nodes \
@@ -26,6 +28,13 @@ const INSERT_RECALL_EVENT: &str = "insert into recall_events(at, actor, agent, s
 values (coalesce(nullif($1, '')::timestamptz, now()), $2, $3, $4, $5, $6, $7)";
 
 const PRUNE_RECALL_EVENTS: &str = "delete from recall_events where at < $1::text::timestamptz";
+
+const INSERT_GRAPH_EVENT: &str = "insert into graph_events(at, kind, actor, agent, session_key, workspace, targets, payload) \
+values (coalesce(nullif($1, '')::timestamptz, now()), $2, $3, $4, $5, $6, $7, $8::text::jsonb) \
+returning id, to_char(at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+kind, actor, agent, session_key, workspace, targets, payload::text";
+
+const PRUNE_GRAPH_EVENTS: &str = "delete from graph_events where at < $1::text::timestamptz";
 
 const PLAYBOOK_RECALL_AGENTS: &str = "select pb_id, array_agg(distinct btrim(re.agent) order by btrim(re.agent)) \
 from recall_events re \
@@ -472,5 +481,124 @@ impl Backend {
                 playbook_ids: row.get(7),
             })
             .collect())
+    }
+
+    pub(super) async fn record_graph_event(
+        &self,
+        event: &GraphEventWrite,
+    ) -> Result<GraphEventRecord, StoreError> {
+        let payload_str = serde_json::to_string(&event.payload)
+            .map_err(|e| StoreError::message(e.to_string()))?;
+        self.transaction_result(|| async {
+            let row = self
+                .active_client()?
+                .query_one(
+                    INSERT_GRAPH_EVENT,
+                    &[
+                        &event.at_iso,
+                        &event.kind,
+                        &event.actor,
+                        &event.agent,
+                        &event.session_key,
+                        &event.workspace,
+                        &event.targets,
+                        &payload_str,
+                    ],
+                )
+                .await
+                .map_err(store_error)?;
+            let raw_payload: String = row.get(8);
+            let payload: Value =
+                serde_json::from_str(&raw_payload).unwrap_or_else(|_| serde_json::json!({}));
+            Ok(GraphEventRecord {
+                id: row.get(0),
+                at: row.get(1),
+                kind: row.get(2),
+                actor: row.get(3),
+                agent: row.get(4),
+                session_key: row.get(5),
+                workspace: row.get(6),
+                targets: row.get(7),
+                payload,
+            })
+        })
+        .await
+    }
+
+    pub(super) async fn list_graph_events(
+        &self,
+        query: &GraphEventQuery,
+    ) -> Result<Vec<GraphEventRecord>, StoreError> {
+        let client = self.work_client().await?;
+        let mut sql = String::from(
+            "select id, to_char(at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+             kind, actor, agent, session_key, workspace, targets, payload::text \
+             from graph_events where id > $1",
+        );
+        let mut params: Vec<&(dyn ToSql + Sync)> = vec![&query.after_id];
+        let kinds = &query.kinds;
+        if !kinds.is_empty() {
+            params.push(kinds);
+            sql.push_str(&format!(" and kind = any(${}::text[])", params.len()));
+        }
+        let ws_trimmed = query
+            .workspace
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(ref ws) = ws_trimmed {
+            params.push(ws);
+            sql.push_str(&format!(
+                " and lower(btrim(coalesce(workspace, ''))) = lower(btrim(${}))",
+                params.len()
+            ));
+        }
+        let target_trimmed = query
+            .target_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(ref target) = target_trimmed {
+            params.push(target);
+            sql.push_str(&format!(" and ${} = any(targets)", params.len()));
+        }
+        let limit_i64 = i64::try_from(query.limit.clamp(1, 200)).unwrap_or(100);
+        params.push(&limit_i64);
+        sql.push_str(&format!(" order by id asc limit ${}", params.len()));
+
+        let rows = client
+            .client()
+            .query(&sql, &params)
+            .await
+            .map_err(store_error)?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                let raw_payload: String = row.get(8);
+                let payload: Value =
+                    serde_json::from_str(&raw_payload).unwrap_or_else(|_| serde_json::json!({}));
+                GraphEventRecord {
+                    id: row.get(0),
+                    at: row.get(1),
+                    kind: row.get(2),
+                    actor: row.get(3),
+                    agent: row.get(4),
+                    session_key: row.get(5),
+                    workspace: row.get(6),
+                    targets: row.get(7),
+                    payload,
+                }
+            })
+            .collect())
+    }
+
+    pub(super) async fn prune_graph_events(&self, older_than_iso: &str) -> Result<u64, StoreError> {
+        self.transaction_result(|| async {
+            self.active_client()?
+                .execute(PRUNE_GRAPH_EVENTS, &[&older_than_iso])
+                .await
+                .map_err(store_error)
+        })
+        .await
     }
 }

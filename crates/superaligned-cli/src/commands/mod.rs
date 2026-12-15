@@ -4,6 +4,7 @@ pub mod consolidate;
 pub mod doctor;
 pub mod embeddings;
 pub mod entity;
+pub mod events;
 pub mod export;
 pub mod gc;
 pub mod hook;

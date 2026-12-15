@@ -1348,6 +1348,199 @@
         },
         "x-coverage": "full"
       }
+    },
+    "/v1/graphs/{graph}/events": {
+      "post": {
+        "operationId": "graphs.events.emit",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Append a durable graph event and atomically fold matching ontology signals",
+        "description": "Appends an immutable event row to the graph event log and applies any matching declarative ontology signals onto the target nodes in the same transaction.",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmitEventRequest"
+              },
+              "example": {
+                "kind": "playbook.succeeded",
+                "targets": [
+                  "n_pb_1"
+                ],
+                "agent": "codex",
+                "workspace": "superaligned",
+                "payload": {
+                  "note": "deploy succeeded cleanly"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmitEventResponse"
+                },
+                "example": {
+                  "event": {
+                    "id": 1,
+                    "at": "2026-12-15T12:00:00.000Z",
+                    "kind": "playbook.succeeded",
+                    "actor": "local",
+                    "agent": "codex",
+                    "workspace": "superaligned",
+                    "targets": [
+                      "n_pb_1"
+                    ],
+                    "payload": {
+                      "note": "deploy succeeded cleanly"
+                    }
+                  },
+                  "updatedNodes": [
+                    "n_pb_1"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "413": {
+            "$ref": "#/components/responses/TooLarge"
+          }
+        },
+        "x-coverage": "full"
+      },
+      "get": {
+        "operationId": "graphs.events.list",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Stream durable graph events with resumable cursor pagination",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Return events with id strictly greater than this cursor (default 0)."
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional comma-separated event kind filter."
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional workspace scope filter."
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional target node id filter."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "description": "Maximum events to return (default 100, max 200)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListEventsResponse"
+                },
+                "example": {
+                  "graph": "default",
+                  "events": [
+                    {
+                      "id": 1,
+                      "at": "2026-12-15T12:00:00.000Z",
+                      "kind": "playbook.succeeded",
+                      "actor": "local",
+                      "agent": "codex",
+                      "workspace": "superaligned",
+                      "targets": [
+                        "n_pb_1"
+                      ],
+                      "payload": {
+                        "note": "deploy succeeded cleanly"
+                      }
+                    }
+                  ],
+                  "nextCursor": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "x-coverage": "full"
+      }
     }
   },
   "components": {
@@ -1625,6 +1818,20 @@
           "agent": {
             "type": "string",
             "description": "Optional calling harness or agent identifier recorded in durable recall reuse metrics."
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional list of declared ontology channel names to evaluate during recall."
+          },
+          "contextTags": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Optional key-value context tags (for example {\"surface\": \"ui\"}) matched against pinned ontology channels."
           }
         }
       },
@@ -2547,6 +2754,34 @@
               "type": "object",
               "additionalProperties": true
             }
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "lifecycle_rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
           }
         },
         "additionalProperties": true
@@ -2769,6 +3004,139 @@
           },
           "telemetry": {
             "$ref": "#/components/schemas/GraphTraversalTelemetry"
+          }
+        },
+        "additionalProperties": false
+      },
+      "GraphEventRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "kind",
+          "actor",
+          "targets",
+          "payload"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "at": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "sessionKey": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "EmitEventRequest": {
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "Event kind identifier (for example playbook.succeeded or style.approved)."
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Target node IDs affected by this event."
+          },
+          "targetId": {
+            "type": "string",
+            "description": "Convenience single target node ID merged into targets."
+          },
+          "itemId": {
+            "type": "string",
+            "description": "Optional child item node ID targeted by item-scoped fold operations."
+          },
+          "agent": {
+            "type": "string",
+            "description": "Optional agent or harness identifier emitting this event."
+          },
+          "sessionKey": {
+            "type": "string",
+            "description": "Optional session key associated with this event."
+          },
+          "workspace": {
+            "type": "string",
+            "description": "Optional workspace scope for this event."
+          },
+          "payload": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Arbitrary JSON payload fields available to signal fold operations."
+          }
+        }
+      },
+      "EmitEventResponse": {
+        "type": "object",
+        "required": [
+          "event",
+          "updatedNodes"
+        ],
+        "properties": {
+          "event": {
+            "$ref": "#/components/schemas/GraphEventRecord"
+          },
+          "updatedNodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ListEventsResponse": {
+        "type": "object",
+        "required": [
+          "graph",
+          "events",
+          "nextCursor"
+        ],
+        "properties": {
+          "graph": {
+            "type": "string"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphEventRecord"
+            }
+          },
+          "nextCursor": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false

@@ -56,7 +56,10 @@ fn entries<'a>(
                 return bad(format!("{field}[{i}] must be an object"));
             };
             match o.keys().find(|k| !keys.contains(&k.as_str())) {
-                Some(k) => bad(format!("{field}[{i}].{k} is not a known field")),
+                Some(k) => bad(format!(
+                    "{field}[{i}].{k} is not a known field (valid fields: {})",
+                    keys.join(", ")
+                )),
                 None => Ok(o),
             }
         })
@@ -291,7 +294,7 @@ mod tests {
         );
         assert_eq!(
             no(json!([{"quote": "q", "page": 3}])),
-            "sources[0].page is not a known field"
+            "sources[0].page is not a known field (valid fields: kind, id, url, title, author, channel, observedAt, quote, turnId)"
         );
         assert_eq!(no(json!({"quote": "q"})), "sources must be an array");
         let many: Vec<Value> = (0..=SOURCES_MAX).map(|_| json!({"quote": "q"})).collect();

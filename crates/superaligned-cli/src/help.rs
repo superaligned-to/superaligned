@@ -86,6 +86,10 @@ const TOP: &[(&str, Rows)] = &[
                 "Inspect, verify, and manage structured playbooks and reuse",
             ),
             (
+                "events <action>",
+                "Emit graph signal events and stream the resumable event log",
+            ),
+            (
                 "consolidate",
                 "Run async memory consolidation, dedup, and dormancy pass",
             ),
@@ -2107,6 +2111,82 @@ pub fn page(topic: &str) -> Option<Page> {
             example: Some("superaligned use cloud"),
             footer: None,
         },
+        "events" => Page {
+            usage: &["events emit <kind> [options]", "events list [options]"],
+            about: "Append durable graph events that atomically fold ontology signals, or stream the resumable event log.",
+            sections: &[
+                (
+                    "Commands",
+                    &[
+                        ("emit <kind>", "Append an event and fold matching signals"),
+                        ("list", "List events after a cursor with filters"),
+                    ],
+                ),
+                (
+                    "Options",
+                    &[
+                        ("--graph <name>", "Target graph (default: default)"),
+                        URL_ROW,
+                        JSON_ROW,
+                        CONFIG_ROW,
+                        HELP_ROW,
+                    ],
+                ),
+            ],
+            note: None,
+            example: Some("superaligned events emit playbook.succeeded --target n_1"),
+            footer: Some("Run `superaligned events <action> --help` for options."),
+        },
+        "events emit" => Page {
+            usage: &["events emit <kind> [options]"],
+            about: "Append an immutable event to the graph event log and fold matching ontology signals onto target nodes.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--target <id>", "Target node id (repeatable)"),
+                    ("--item <id>", "Optional child item node id"),
+                    ("--agent <name>", "Optional agent or harness identifier"),
+                    ("--session-key <key>", "Optional session key"),
+                    ("--workspace <name>", "Optional workspace scope"),
+                    ("--payload <json>", "Optional JSON object payload"),
+                    ("--graph <name>", "Target graph (default: default)"),
+                    ("--token <token>", "Optional bearer token override"),
+                    URL_ROW,
+                    JSON_ROW,
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: None,
+            example: Some("superaligned events emit style.approved --target n_1"),
+            footer: None,
+        },
+        "events list" => Page {
+            usage: &["events list [options]"],
+            about: "Stream durable graph events ordered by id using a resumable cursor.",
+            sections: &[(
+                "Options",
+                &[
+                    (
+                        "--after <cursor>",
+                        "Return events with id > cursor (default 0)",
+                    ),
+                    ("--kind <csv>", "Optional comma-separated event kind filter"),
+                    ("--workspace <name>", "Optional workspace scope filter"),
+                    ("--target <id>", "Optional target node id filter"),
+                    ("--limit <n>", "Maximum events to return (1-200)"),
+                    ("--graph <name>", "Target graph (default: default)"),
+                    ("--token <token>", "Optional bearer token override"),
+                    URL_ROW,
+                    JSON_ROW,
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: None,
+            example: Some("superaligned events list --after 0 --limit 50 --json"),
+            footer: None,
+        },
         _ => return None,
     })
 }
@@ -2179,6 +2259,9 @@ mod tests {
         "playbooks stale",
         "playbooks remove",
         "playbooks reuse",
+        "events",
+        "events emit",
+        "events list",
         "login",
         "logout",
         "status",

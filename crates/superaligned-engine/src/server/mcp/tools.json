@@ -52,6 +52,20 @@
           "type": "boolean",
           "description": "include matched structured playbooks in recall context (defaults to true when defined by the graph ontology)"
         },
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "optional list of declared ontology channel names to evaluate during recall"
+        },
+        "contextTags": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "optional key-value context tags (for example {\"surface\": \"ui\"}) matched against pinned ontology channels"
+        },
         "strictWorkspace": {
           "type": "boolean",
           "description": "enforce hard workspace scoping when workspace is set (defaults to true); set false to fall back to soft same-workspace ranking boost"
@@ -183,7 +197,8 @@
         },
         "subject": {
           "type": "string",
-          "description": "optional subject label"
+          "enum": ["user", "agent", "world"],
+          "description": "who the memory is about: user, agent, or world"
         },
         "tags": {
           "type": "array",
@@ -227,8 +242,49 @@
         },
         "sources": {
           "type": "array",
-          "items": {},
-          "description": "optional provenance source references"
+          "description": "optional provenance source references (each entry requires at least one of quote, id, or url)",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "origin kind such as slack, github, doc, or terminal"
+              },
+              "id": {
+                "type": "string",
+                "description": "external source identifier"
+              },
+              "url": {
+                "type": "string",
+                "description": "http or https source URL"
+              },
+              "title": {
+                "type": "string",
+                "description": "source title"
+              },
+              "author": {
+                "type": "string",
+                "description": "source author"
+              },
+              "channel": {
+                "type": "string",
+                "description": "source channel or location"
+              },
+              "observedAt": {
+                "type": "string",
+                "description": "ISO-8601 observation timestamp"
+              },
+              "quote": {
+                "type": "string",
+                "description": "verbatim excerpt from the source"
+              },
+              "turnId": {
+                "type": "string",
+                "description": "conversation turn identifier"
+              }
+            }
+          }
         },
         "links": {
           "type": "array",
@@ -1016,7 +1072,9 @@
                     "description": "symbolic id reference usable by later ops in the same batch as $ref_id"
                   },
                   "subject": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": ["user", "agent", "world"],
+                    "description": "who the memory is about: user, agent, or world"
                   },
                   "session_key": {
                     "type": "string"
@@ -1127,7 +1185,49 @@
                   },
                   "sources": {
                     "type": "array",
-                    "items": {}
+                    "description": "optional provenance source references (each entry requires at least one of quote, id, or url)",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "description": "origin kind such as slack, github, doc, or terminal"
+                        },
+                        "id": {
+                          "type": "string",
+                          "description": "external source identifier"
+                        },
+                        "url": {
+                          "type": "string",
+                          "description": "http or https source URL"
+                        },
+                        "title": {
+                          "type": "string",
+                          "description": "source title"
+                        },
+                        "author": {
+                          "type": "string",
+                          "description": "source author"
+                        },
+                        "channel": {
+                          "type": "string",
+                          "description": "source channel or location"
+                        },
+                        "observedAt": {
+                          "type": "string",
+                          "description": "ISO-8601 observation timestamp"
+                        },
+                        "quote": {
+                          "type": "string",
+                          "description": "verbatim excerpt from the source"
+                        },
+                        "turnId": {
+                          "type": "string",
+                          "description": "conversation turn identifier"
+                        }
+                      }
+                    }
                   },
                   "links": {
                     "type": "array",
@@ -1767,6 +1867,17 @@
               },
               "fallback": {
                 "type": "boolean"
+              },
+              "extract_guidance": {
+                "type": "string",
+                "description": "optional worker or agent extraction directive for this node type"
+              },
+              "upsert_by": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "optional dedup or upsert key property names"
               }
             }
           }
@@ -1840,6 +1951,34 @@
               }
             }
           }
+        },
+        "channels": {
+          "type": "array",
+          "description": "optional declarative recall channel specifications",
+          "items": {
+            "type": "object"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "description": "optional declarative reactive maintenance rules",
+          "items": {
+            "type": "object"
+          }
+        },
+        "lifecycle_rules": {
+          "type": "array",
+          "description": "optional declarative consolidation lifecycle rules",
+          "items": {
+            "type": "object"
+          }
+        },
+        "signals": {
+          "type": "array",
+          "description": "optional declarative event signal folding specifications",
+          "items": {
+            "type": "object"
+          }
         }
       }
     }
@@ -1848,7 +1987,7 @@
     "name": "playbook_report",
     "title": "Report Playbook Outcome",
     "scope": "write",
-    "description": "Report the execution outcome of a structured playbook (succeeded, failed, stale, or dormant), optionally attaching a guard warning or recovery hint to a failed step.",
+    "description": "Report the execution outcome of a structured playbook (succeeded, failed, recovered, stale, or dormant), optionally attaching a guard warning or recovery hint to a failed step.",
     "annotations": {
       "title": "Report Playbook Outcome",
       "readOnlyHint": false,
@@ -1871,8 +2010,8 @@
         },
         "outcome": {
           "type": "string",
-          "enum": ["succeeded", "failed", "stale", "dormant"],
-          "description": "execution outcome to record"
+          "enum": ["succeeded", "failed", "recovered", "stale", "dormant"],
+          "description": "execution outcome to record (use recovered when a step failed, a guard or recovery was added, and the playbook remains active)"
         },
         "agent": {
           "type": "string",
@@ -1888,11 +2027,74 @@
         },
         "guard_content": {
           "type": "string",
-          "description": "optional warning memory content to attach as a guard when outcome is failed"
+          "description": "optional warning memory content to attach as a guard when outcome is failed or recovered"
         },
         "recovery": {
           "type": "string",
           "description": "optional on_failure recovery command or guidance to attach to failed_step_id"
+        },
+        "mark_stale": {
+          "type": "boolean",
+          "description": "optional override for whether outcome=failed marks the playbook stale (set false to keep active while recording failure and guard)"
+        }
+      }
+    }
+  },
+  {
+    "name": "emit_event",
+    "title": "Emit Graph Event",
+    "scope": "write",
+    "description": "Append a durable event to the graph event log and atomically fold any matching declarative ontology signals onto target nodes.",
+    "annotations": {
+      "title": "Emit Graph Event",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "graph name (defaults to default)"
+        },
+        "kind": {
+          "type": "string",
+          "description": "event kind identifier (for example playbook.succeeded or style.approved)"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "optional target node ids affected by this event"
+        },
+        "target_id": {
+          "type": "string",
+          "description": "optional single target node id merged into targets"
+        },
+        "item_id": {
+          "type": "string",
+          "description": "optional child item node id targeted by item-scoped fold operations"
+        },
+        "agent": {
+          "type": "string",
+          "description": "optional agent or harness identifier emitting this event"
+        },
+        "session_key": {
+          "type": "string",
+          "description": "optional session key associated with this event"
+        },
+        "workspace": {
+          "type": "string",
+          "description": "optional workspace scope for this event"
+        },
+        "payload": {
+          "type": "object",
+          "description": "optional JSON payload fields available to ontology signal fold operations"
         }
       }
     }

@@ -13,10 +13,11 @@ pub use apply::{
 };
 pub use links::{Link, LinkKind, Source};
 pub use types::{
-    BindGraphOntology, CreateGraph, EdgeList, EdgeListQuery, GraphDeleted, GraphEdgeRecord,
-    GraphGc, GraphGcResponse, GraphInfo, GraphList, GraphNodeRecord, GraphOntologyBinding,
-    GraphOntologyInit, GraphOntologyTarget, GraphSearchHit, GraphSearchResponse, GraphStats,
-    GraphView, LexicalSearch, NodeErased, NodeList, NodeListQuery, NodeQuery, OntologyDocument,
+    BindGraphOntology, CreateGraph, EdgeList, EdgeListQuery, EmitEvent, EmitEventResponse,
+    GraphDeleted, GraphEdgeRecord, GraphEventRecord, GraphGc, GraphGcResponse, GraphInfo,
+    GraphList, GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit, GraphOntologyTarget,
+    GraphSearchHit, GraphSearchResponse, GraphStats, GraphView, LexicalSearch, ListEventsQuery,
+    ListEventsResponse, NodeErased, NodeList, NodeListQuery, NodeQuery, OntologyDocument,
     OntologyImportOutcome, QueryOrder,
 };
 
@@ -256,6 +257,44 @@ impl Graphs<'_> {
     pub async fn recall(&self, graph: &str, recall: &Recall) -> Result<RecallResult, Error> {
         self.client
             .send(Call::new(ops::GRAPHS_RECALL).param(graph).json(recall)?)
+            .await
+    }
+
+    pub async fn emit_event(
+        &self,
+        graph: &str,
+        req: &EmitEvent,
+    ) -> Result<EmitEventResponse, Error> {
+        self.client
+            .send(Call::new(ops::GRAPHS_EVENTS_EMIT).param(graph).json(req)?)
+            .await
+    }
+
+    pub async fn list_events(
+        &self,
+        graph: &str,
+        filter: &ListEventsQuery,
+    ) -> Result<ListEventsResponse, Error> {
+        let mut query = Vec::new();
+        if let Some(after) = filter.after {
+            query.push(("after", after.to_string()));
+        }
+        if let Some(kinds) = &filter.kinds
+            && !kinds.is_empty()
+        {
+            query.push(("kind", kinds.join(",")));
+        }
+        if let Some(workspace) = &filter.workspace {
+            query.push(("workspace", workspace.clone()));
+        }
+        if let Some(target) = &filter.target {
+            query.push(("target", target.clone()));
+        }
+        if let Some(limit) = filter.limit {
+            query.push(("limit", limit.to_string()));
+        }
+        self.client
+            .send(Call::new(ops::GRAPHS_EVENTS_LIST).param(graph).query(query))
             .await
     }
 }

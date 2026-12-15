@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -51,6 +53,10 @@ pub struct Recall {
     principal: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channels: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_tags: Option<BTreeMap<String, String>>,
 }
 
 impl Recall {
@@ -80,6 +86,8 @@ impl Recall {
             strict_workspace: None,
             principal: None,
             agent: None,
+            channels: None,
+            context_tags: None,
         }
     }
 
@@ -218,6 +226,26 @@ impl Recall {
     #[must_use]
     pub fn agent(mut self, agent: impl Into<String>) -> Self {
         self.agent = Some(agent.into());
+        self
+    }
+
+    #[must_use]
+    pub fn channels(mut self, channels: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.channels = Some(channels.into_iter().map(Into::into).collect());
+        self
+    }
+
+    #[must_use]
+    pub fn context_tags(mut self, tags: BTreeMap<String, String>) -> Self {
+        self.context_tags = Some(tags);
+        self
+    }
+
+    #[must_use]
+    pub fn context_tag(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.context_tags
+            .get_or_insert_with(BTreeMap::new)
+            .insert(key.into(), value.into());
         self
     }
 }

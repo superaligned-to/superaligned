@@ -35,6 +35,8 @@ class RecallRequest(WireModel):
     strict_workspace: bool | None = None
     principal: str | None = None
     agent: str | None = None
+    channels: list[str] | None = None
+    context_tags: dict[str, str] | None = None
 
 
 def body(model: type[M], **fields: object) -> M:

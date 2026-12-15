@@ -1324,7 +1324,7 @@ pub fn pack_without_context(
     }
 }
 
-pub(crate) mod playbooks;
+pub(crate) mod channels;
 mod sources;
 pub use sources::SOURCE_RADIUS;
 

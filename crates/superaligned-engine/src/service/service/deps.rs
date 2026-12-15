@@ -86,13 +86,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .unwrap_or_else(|| Arc::new(EmbeddingRuntime::new(deps.cfg.embeddings.clone())));
         let learning = deps.cfg.learning.clone();
         let composite_spec = ontology.schema.composite_spec();
+        let channel_specs = ontology.schema.channels().to_vec();
         Ok(Self {
             graph: name,
             storage: deps.storage,
             clock: deps.clock,
-            projections: projection::Projections::with_composite(
+            projections: projection::Projections::with_channels(
                 Arc::clone(&vocab),
                 budget,
+                channel_specs,
                 composite_spec,
             ),
             node_bm25: std::sync::Mutex::new(None),

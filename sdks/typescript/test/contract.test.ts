@@ -50,6 +50,8 @@ const bodies: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, Schema.De
   ['graphs.gc', S.GraphGcRequest, S.GraphGcResponse],
   ['graphs.ontology.bind', S.BindGraphOntologyRequest, S.GraphInfo],
   ['graphs.traverse', S.GraphTraverseRequest, S.GraphTraverseResponse],
+  ['graphs.events.emit', S.EmitEventRequest, S.EmitEventResponse],
+  ['graphs.events.list', S.ListEventsResponse, S.ListEventsResponse],
 ]
 
 const examples = (id: string) => {

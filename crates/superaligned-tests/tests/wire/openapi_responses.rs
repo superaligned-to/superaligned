@@ -429,6 +429,33 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
     run(
+        "POST /v1/graphs/{graph}/events",
+        call(
+            port,
+            "POST",
+            "/v1/graphs/data_oapi/events",
+            Some(&json!({
+                "kind": "audit.checked",
+                "targets": [node_id],
+                "agent": "oapi-test",
+                "payload": {"ok": true}
+            })),
+        )
+        .await,
+        &d,
+    );
+    run(
+        "GET /v1/graphs/{graph}/events",
+        call(
+            port,
+            "GET",
+            "/v1/graphs/data_oapi/events?after=0&limit=10",
+            None,
+        )
+        .await,
+        &d,
+    );
+    run(
         "DELETE /v1/graphs/{graph}/nodes/{id}",
         call(
             port,

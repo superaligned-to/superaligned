@@ -1328,6 +1328,24 @@ impl StorageLike for PostgresStorage {
         self.backend.recall_events_since(since_iso, workspace).await
     }
 
+    async fn record_graph_event(
+        &self,
+        event: &crate::store::port::GraphEventWrite,
+    ) -> Result<crate::store::port::GraphEventRecord, StoreError> {
+        self.backend.record_graph_event(event).await
+    }
+
+    async fn list_graph_events(
+        &self,
+        query: &crate::store::port::GraphEventQuery,
+    ) -> Result<Vec<crate::store::port::GraphEventRecord>, StoreError> {
+        self.backend.list_graph_events(query).await
+    }
+
+    async fn prune_graph_events(&self, older_than_iso: &str) -> Result<u64, StoreError> {
+        self.backend.prune_graph_events(older_than_iso).await
+    }
+
     async fn source_nodes(
         &self,
         ids: &[String],

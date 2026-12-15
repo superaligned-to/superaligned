@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use crate::core::access::{Read, Write};
 use crate::service::fault::Fault;
 use crate::service::service::{
-    PlaybookGuardInput, PlaybookListQuery, PlaybookReportRequest, ReuseQuery,
+    PlaybookGuardInput, PlaybookListQuery, PlaybookReportRequest, ReuseQuery, StructureListQuery,
 };
 use crate::store::port::StorageLike;
 
@@ -48,6 +48,20 @@ fn opt_str_prop(
     Ok(None)
 }
 
+fn opt_bool_prop(
+    obj: &serde_json::Map<String, Value>,
+    keys: &[&str],
+) -> Result<Option<bool>, Fail> {
+    for key in keys {
+        match obj.get(*key) {
+            None | Some(Value::Null) => continue,
+            Some(Value::Bool(b)) => return Ok(Some(*b)),
+            Some(_) => return Err(Fail::range(format!("{key} must be a boolean"))),
+        }
+    }
+    Ok(None)
+}
+
 fn parse_report_request(body: &Value) -> Result<PlaybookReportRequest, Fail> {
     let obj = body
         .as_object()
@@ -59,6 +73,7 @@ fn parse_report_request(body: &Value) -> Result<PlaybookReportRequest, Fail> {
     let agent = opt_str_prop(obj, &["agent"])?;
     let failed_step_id = opt_str_prop(obj, &["failedStepId", "failed_step_id"])?;
     let note = opt_str_prop(obj, &["note"])?;
+    let mark_stale = opt_bool_prop(obj, &["markStale", "mark_stale"])?;
     let guard = match obj.get("guard") {
         None | Some(Value::Null) => None,
         Some(Value::Object(g)) => Some(PlaybookGuardInput {
@@ -73,6 +88,7 @@ fn parse_report_request(body: &Value) -> Result<PlaybookReportRequest, Fail> {
         failed_step_id,
         note,
         guard,
+        mark_stale,
     })
 }
 
@@ -191,6 +207,40 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let resp = svc.query_reuse_metrics(read, &query).await.map_err(fault)?;
                 let val = serde_json::to_value(&resp)
                     .map_err(|e| Fail::other(format!("serialize reuse metrics: {e}")))?;
+                Ok(Out::Json(val))
+            }
+            .await
+        }
+        "GET /v1/internal/graphs/{graph}/structures" => {
+            async {
+                let read = c.permit::<Read>()?;
+                let query = StructureListQuery {
+                    channel: c
+                        .url
+                        .get("channel")
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                    workspace: c
+                        .url
+                        .get("workspace")
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                    q: c.url
+                        .get("q")
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                    limit: parse_usize_param(c.url.get("limit"), "limit", 1, 200)?,
+                };
+                if graph_name == b.svc.graph().as_str() {
+                    b.svc.drain_records(DRAIN_TIMEOUT).await;
+                }
+                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let resp = svc.list_structures(read, &query).await.map_err(fault)?;
+                let val = serde_json::to_value(&resp)
+                    .map_err(|e| Fail::other(format!("serialize structures: {e}")))?;
                 Ok(Out::Json(val))
             }
             .await

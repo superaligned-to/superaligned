@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::core::graph::traverse::TraversalOptions;
 use crate::core::json::num;
 use crate::core::rank::DEFAULT_MIN_RELEVANCE;
@@ -74,6 +76,8 @@ pub struct RecallOverrides {
     pub include_source: Option<bool>,
     pub include_context: Option<bool>,
     pub include_playbooks: Option<bool>,
+    pub channels: Option<Vec<String>>,
+    pub context_tags: Option<BTreeMap<String, String>>,
 }
 
 fn range_of(key: &str) -> (f64, f64) {

@@ -273,7 +273,7 @@ const fn opt_graph_route(
     }
 }
 
-const ROUTE_TOOLS: [RouteTool; 12] = [
+const ROUTE_TOOLS: [RouteTool; 13] = [
     opt_graph_route(
         "recall",
         "POST /v1/graphs/{graph}/recalls",
@@ -295,6 +295,8 @@ const ROUTE_TOOLS: [RouteTool; 12] = [
             "includeSource",
             "includeContext",
             "includePlaybooks",
+            "channels",
+            "contextTags",
             "trace",
         ],
     ),
@@ -355,7 +357,31 @@ const ROUTE_TOOLS: [RouteTool; 12] = [
         "POST /v1/graphs/{graph}/ontology/import",
         None,
         &[],
-        &["name", "node_types", "edge_types"],
+        &[
+            "name",
+            "node_types",
+            "edge_types",
+            "channels",
+            "rules",
+            "lifecycle_rules",
+            "signals",
+        ],
+    ),
+    opt_graph_route(
+        "emit_event",
+        "POST /v1/graphs/{graph}/events",
+        None,
+        &[],
+        &[
+            "kind",
+            "targets",
+            "target_id",
+            "item_id",
+            "agent",
+            "session_key",
+            "workspace",
+            "payload",
+        ],
     ),
 ];
 
@@ -1208,6 +1234,12 @@ async fn run_playbook_report<B: McpBackend>(
     }
     if let Some(note) = opt_non_empty_str(a, "note")? {
         body.insert("note".to_owned(), Value::String(note));
+    }
+    if let Some(mark_stale) = a.raw("mark_stale").filter(|v| !v.is_null()) {
+        let Some(flag) = mark_stale.as_bool() else {
+            return Err(McpError::bad_request("mark_stale must be a boolean"));
+        };
+        body.insert("markStale".to_owned(), Value::Bool(flag));
     }
     let guard_content = opt_non_empty_str(a, "guard_content")?;
     let recovery = opt_non_empty_str(a, "recovery")?;

@@ -628,3 +628,172 @@ pub struct OntologyImportOutcome {
     pub node_types: u64,
     pub edge_types: u64,
 }
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct GraphEventRecord {
+    pub id: i64,
+    pub at: String,
+    pub kind: String,
+    pub actor: String,
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub session_key: Option<String>,
+    #[serde(default)]
+    pub workspace: Option<String>,
+    #[serde(default)]
+    pub targets: Vec<String>,
+    #[serde(default)]
+    pub payload: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmitEvent {
+    kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    targets: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    payload: Option<BTreeMap<String, Value>>,
+}
+
+impl EmitEvent {
+    pub fn new(kind: impl Into<String>) -> Self {
+        Self {
+            kind: kind.into(),
+            targets: None,
+            target_id: None,
+            item_id: None,
+            agent: None,
+            session_key: None,
+            workspace: None,
+            payload: None,
+        }
+    }
+
+    #[must_use]
+    pub fn targets(mut self, targets: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.targets = Some(targets.into_iter().map(Into::into).collect());
+        self
+    }
+
+    #[must_use]
+    pub fn target_id(mut self, id: impl Into<String>) -> Self {
+        self.target_id = Some(id.into());
+        self
+    }
+
+    #[must_use]
+    pub fn item_id(mut self, id: impl Into<String>) -> Self {
+        self.item_id = Some(id.into());
+        self
+    }
+
+    #[must_use]
+    pub fn agent(mut self, agent: impl Into<String>) -> Self {
+        self.agent = Some(agent.into());
+        self
+    }
+
+    #[must_use]
+    pub fn session_key(mut self, session_key: impl Into<String>) -> Self {
+        self.session_key = Some(session_key.into());
+        self
+    }
+
+    #[must_use]
+    pub fn workspace(mut self, workspace: impl Into<String>) -> Self {
+        self.workspace = Some(workspace.into());
+        self
+    }
+
+    #[must_use]
+    pub fn payload(mut self, payload: BTreeMap<String, Value>) -> Self {
+        self.payload = Some(payload);
+        self
+    }
+
+    #[must_use]
+    pub fn payload_field(mut self, key: impl Into<String>, value: Value) -> Self {
+        self.payload
+            .get_or_insert_with(BTreeMap::new)
+            .insert(key.into(), value);
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct EmitEventResponse {
+    pub event: GraphEventRecord,
+    #[serde(default)]
+    pub updated_nodes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListEventsQuery {
+    pub(crate) after: Option<i64>,
+    pub(crate) kinds: Option<Vec<String>>,
+    pub(crate) workspace: Option<String>,
+    pub(crate) target: Option<String>,
+    pub(crate) limit: Option<u64>,
+}
+
+impl ListEventsQuery {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn after(mut self, cursor: i64) -> Self {
+        self.after = Some(cursor);
+        self
+    }
+
+    #[must_use]
+    pub fn kinds(mut self, kinds: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.kinds = Some(kinds.into_iter().map(Into::into).collect());
+        self
+    }
+
+    #[must_use]
+    pub fn workspace(mut self, workspace: impl Into<String>) -> Self {
+        self.workspace = Some(workspace.into());
+        self
+    }
+
+    #[must_use]
+    pub fn target(mut self, target: impl Into<String>) -> Self {
+        self.target = Some(target.into());
+        self
+    }
+
+    #[must_use]
+    pub fn limit(mut self, limit: u64) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct ListEventsResponse {
+    pub graph: String,
+    #[serde(default)]
+    pub events: Vec<GraphEventRecord>,
+    pub next_cursor: i64,
+}

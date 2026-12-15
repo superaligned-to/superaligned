@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod agent_conv;
+mod events;
 mod graph_algo;
 mod graphs;
 mod graphs_search;
@@ -128,6 +129,9 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceB
                 return r;
             }
             if let Some(r) = playbooks::handle(self, call).await {
+                return r;
+            }
+            if let Some(r) = events::handle(self, call).await {
                 return r;
             }
             if let Some(r) = agent::handle(self, call).await {

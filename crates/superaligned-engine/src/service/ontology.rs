@@ -4,9 +4,10 @@ use std::sync::LazyLock;
 use crate::core::access::GraphName;
 use crate::core::graph::types::{Edge, Node};
 use crate::core::ontology::{
-    CompiledOntology, CreateGraphOntology, MAX_EDGE_TYPES, MAX_NODE_TYPES, MAX_PROPERTIES,
-    META_DOMAIN, META_EDGE_TYPE, META_EXTENDS, META_HAS_PROPERTY, META_NODE_TYPE,
-    META_PROPERTY_DEF, META_RANGE, OntologyDocument, compile_ontology,
+    CompiledOntology, CreateGraphOntology, MAX_CHANNELS, MAX_EDGE_TYPES, MAX_LIFECYCLE_RULES,
+    MAX_NODE_TYPES, MAX_PROPERTIES, MAX_RULES, MAX_SIGNALS, META_CHANNEL, META_DOMAIN,
+    META_EDGE_TYPE, META_EXTENDS, META_HAS_PROPERTY, META_LIFECYCLE_RULE, META_NODE_TYPE,
+    META_PROPERTY_DEF, META_RANGE, META_RULE, META_SIGNAL, OntologyDocument, compile_ontology,
 };
 use serde_json::{Map, Value};
 
@@ -106,6 +107,23 @@ pub fn document_to_batch_ops(
         }
         if let Some(extract) = nt.extract {
             props.insert("extract".to_owned(), Value::Bool(extract));
+        }
+        if let Some(guidance) = &nt.extract_guidance {
+            props.insert(
+                "extract_guidance".to_owned(),
+                Value::String(guidance.clone()),
+            );
+        }
+        if !nt.upsert_by.is_empty() {
+            props.insert(
+                "upsert_by".to_owned(),
+                Value::Array(
+                    nt.upsert_by
+                        .iter()
+                        .map(|s| Value::String(s.clone()))
+                        .collect(),
+                ),
+            );
         }
         if nt.fallback {
             props.insert("fallback".to_owned(), Value::Bool(true));
@@ -266,6 +284,78 @@ pub fn document_to_batch_ops(
         }
     }
 
+    for (idx, ch) in doc.channels.iter().enumerate() {
+        let mut props = Map::new();
+        props.insert("name".to_owned(), Value::String(ch.name.clone()));
+        props.insert("ord".to_owned(), Value::from(idx as i64));
+        if let Ok(spec) = serde_json::to_value(ch) {
+            props.insert("spec".to_owned(), spec);
+        }
+        ops.push(BatchOp::AddNode(BatchAddNodeOp {
+            ref_id: Some(format!("ch:{idx}:{}", ch.name)),
+            kind: META_CHANNEL.to_owned(),
+            properties: props,
+            valid_at: None,
+            invalid_at: None,
+            provenance: Map::new(),
+        }));
+    }
+
+    for (idx, rule) in doc.rules.iter().enumerate() {
+        let mut props = Map::new();
+        props.insert("name".to_owned(), Value::String(rule.name.clone()));
+        props.insert("ord".to_owned(), Value::from(idx as i64));
+        if let Ok(spec) = serde_json::to_value(rule) {
+            props.insert("spec".to_owned(), spec);
+        }
+        ops.push(BatchOp::AddNode(BatchAddNodeOp {
+            ref_id: Some(format!("rule:{idx}:{}", rule.name)),
+            kind: META_RULE.to_owned(),
+            properties: props,
+            valid_at: None,
+            invalid_at: None,
+            provenance: Map::new(),
+        }));
+    }
+
+    for (idx, lr) in doc.lifecycle_rules.iter().enumerate() {
+        let name = lr
+            .name
+            .clone()
+            .unwrap_or_else(|| format!("lifecycle_rule_{idx}"));
+        let mut props = Map::new();
+        props.insert("name".to_owned(), Value::String(name.clone()));
+        props.insert("ord".to_owned(), Value::from(idx as i64));
+        if let Ok(spec) = serde_json::to_value(lr) {
+            props.insert("spec".to_owned(), spec);
+        }
+        ops.push(BatchOp::AddNode(BatchAddNodeOp {
+            ref_id: Some(format!("lr:{idx}:{name}")),
+            kind: META_LIFECYCLE_RULE.to_owned(),
+            properties: props,
+            valid_at: None,
+            invalid_at: None,
+            provenance: Map::new(),
+        }));
+    }
+
+    for (idx, sig) in doc.signals.iter().enumerate() {
+        let mut props = Map::new();
+        props.insert("name".to_owned(), Value::String(sig.kind.clone()));
+        props.insert("ord".to_owned(), Value::from(idx as i64));
+        if let Ok(spec) = serde_json::to_value(sig) {
+            props.insert("spec".to_owned(), spec);
+        }
+        ops.push(BatchOp::AddNode(BatchAddNodeOp {
+            ref_id: Some(format!("sig:{idx}:{}", sig.kind)),
+            kind: META_SIGNAL.to_owned(),
+            properties: props,
+            valid_at: None,
+            invalid_at: None,
+            provenance: Map::new(),
+        }));
+    }
+
     ops
 }
 
@@ -279,6 +369,20 @@ pub fn compile_document(doc: &OntologyDocument) -> Result<CompiledOntology, Stri
         return Err(format!(
             "ontology exceeds max edge types ({MAX_EDGE_TYPES})"
         ));
+    }
+    if doc.channels.len() > MAX_CHANNELS {
+        return Err(format!("ontology exceeds max channels ({MAX_CHANNELS})"));
+    }
+    if doc.rules.len() > MAX_RULES {
+        return Err(format!("ontology exceeds max rules ({MAX_RULES})"));
+    }
+    if doc.lifecycle_rules.len() > MAX_LIFECYCLE_RULES {
+        return Err(format!(
+            "ontology exceeds max lifecycle_rules ({MAX_LIFECYCLE_RULES})"
+        ));
+    }
+    if doc.signals.len() > MAX_SIGNALS {
+        return Err(format!("ontology exceeds max signals ({MAX_SIGNALS})"));
     }
     let prop_count: usize = doc
         .node_types
@@ -397,10 +501,13 @@ mod tests {
                     actor: None,
                     dashed: None,
                     extract: None,
+                    extract_guidance: None,
+                    upsert_by: Vec::new(),
                     fallback: false,
                 })
                 .collect(),
             edge_types: Vec::new(),
+            ..OntologyDocument::default()
         };
         let err = compile_document(&doc)
             .err()
@@ -423,6 +530,8 @@ mod tests {
                 actor: None,
                 dashed: None,
                 extract: None,
+                extract_guidance: None,
+                upsert_by: Vec::new(),
                 fallback: false,
             })
             .collect();
@@ -449,6 +558,8 @@ mod tests {
             actor: None,
             dashed: None,
             extract: None,
+            extract_guidance: None,
+            upsert_by: Vec::new(),
             fallback: false,
         }];
         let err = compile_document(&doc)
@@ -621,9 +732,12 @@ mod tests {
                 actor: None,
                 dashed: None,
                 extract: Some(true),
+                extract_guidance: None,
+                upsert_by: Vec::new(),
                 fallback: true,
             }],
             edge_types: Vec::new(),
+            ..OntologyDocument::default()
         };
         let compiled = compile_document(&doc).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(

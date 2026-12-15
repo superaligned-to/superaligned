@@ -1026,8 +1026,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     }
                     GraphOntology::None | GraphOntology::Unset => OntologyDocument {
                         name: Some(graph_name.to_owned()),
-                        node_types: Vec::new(),
-                        edge_types: Vec::new(),
+                        ..OntologyDocument::default()
                     },
                 };
                 let val = serde_json::to_value(&doc)

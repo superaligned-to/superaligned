@@ -9,6 +9,7 @@ use crate::core::graph::types::{Edge, GraphGcReport, GraphStats, Node};
 use crate::core::search::vector::VectorHit;
 use crate::core::types::{MemoryFile, MemoryWrite, SourceNode};
 use crate::core::vocab::Vocabulary;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Debug)]
@@ -123,6 +124,44 @@ pub struct StoredRecallEvent {
     pub workspace: Option<String>,
     pub memory_ids: Vec<String>,
     pub playbook_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphEventWrite {
+    pub at_iso: String,
+    pub kind: String,
+    pub actor: String,
+    pub agent: Option<String>,
+    pub session_key: Option<String>,
+    pub workspace: Option<String>,
+    pub targets: Vec<String>,
+    pub payload: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphEventRecord {
+    pub id: i64,
+    pub at: String,
+    pub kind: String,
+    pub actor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    pub targets: Vec<String>,
+    pub payload: Value,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GraphEventQuery {
+    pub after_id: i64,
+    pub kinds: Vec<String>,
+    pub workspace: Option<String>,
+    pub target_id: Option<String>,
+    pub limit: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -676,6 +715,40 @@ pub trait StorageLike: Send + Sync {
     ) -> impl Future<Output = Result<Vec<StoredRecallEvent>, StoreError>> + Send {
         let _ = (since_iso, workspace);
         std::future::ready(Ok(Vec::new()))
+    }
+
+    fn record_graph_event(
+        &self,
+        event: &GraphEventWrite,
+    ) -> impl Future<Output = Result<GraphEventRecord, StoreError>> + Send {
+        let out = GraphEventRecord {
+            id: 0,
+            at: event.at_iso.clone(),
+            kind: event.kind.clone(),
+            actor: event.actor.clone(),
+            agent: event.agent.clone(),
+            session_key: event.session_key.clone(),
+            workspace: event.workspace.clone(),
+            targets: event.targets.clone(),
+            payload: event.payload.clone(),
+        };
+        std::future::ready(Ok(out))
+    }
+
+    fn list_graph_events(
+        &self,
+        query: &GraphEventQuery,
+    ) -> impl Future<Output = Result<Vec<GraphEventRecord>, StoreError>> + Send {
+        let _ = query;
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    fn prune_graph_events(
+        &self,
+        older_than_iso: &str,
+    ) -> impl Future<Output = Result<u64, StoreError>> + Send {
+        let _ = older_than_iso;
+        std::future::ready(Ok(0))
     }
 
     fn source_nodes(

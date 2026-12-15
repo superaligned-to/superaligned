@@ -85,16 +85,20 @@ pub const MEMORY_EMBEDDINGS_STATEMENTS: [&str; 2] = [
     "create index if not exists memory_embeddings_model on memory_embeddings(model_id)",
 ];
 
-pub const RECALL_EVENTS_STATEMENTS: [&str; 6] = [
+pub const RECALL_EVENTS_STATEMENTS: [&str; 10] = [
     "create table if not exists recall_events (id bigserial primary key, at timestamptz not null default now(), actor text not null, agent text, session_key text, workspace text, memory_ids text[] not null, playbook_ids text[] not null default '{}')",
     "create index if not exists recall_events_at_id_idx on recall_events(at desc, id desc)",
     "create index if not exists recall_events_ws_at_id_idx on recall_events(lower(btrim(coalesce(workspace, ''))), at desc, id desc)",
     "create index if not exists recall_events_playbook_ids_gin on recall_events using gin (playbook_ids) where cardinality(playbook_ids) > 0",
     "create index if not exists edges_src_type_open on edges(src, type) where revision_to is null",
     "create index if not exists edges_dst_type_open on edges(dst, type) where revision_to is null",
+    "create table if not exists graph_events (id bigserial primary key, at timestamptz not null default now(), kind text not null, actor text not null, agent text, session_key text, workspace text, targets text[] not null default '{}', payload jsonb not null default '{}')",
+    "create index if not exists graph_events_kind_id_idx on graph_events(kind, id)",
+    "create index if not exists graph_events_at_id_idx on graph_events(at desc, id desc)",
+    "create index if not exists graph_events_targets_gin on graph_events using gin (targets) where cardinality(targets) > 0",
 ];
 
-pub const BASELINE_STATEMENTS: [&str; 33] = [
+pub const BASELINE_STATEMENTS: [&str; 37] = [
     IDEMPOTENCY,
     "create table node_ids (id text primary key)",
     "create table node_tombstones (id text primary key, erased_at_revision bigint not null)",
@@ -128,6 +132,10 @@ pub const BASELINE_STATEMENTS: [&str; 33] = [
     RECALL_EVENTS_STATEMENTS[3],
     RECALL_EVENTS_STATEMENTS[4],
     RECALL_EVENTS_STATEMENTS[5],
+    RECALL_EVENTS_STATEMENTS[6],
+    RECALL_EVENTS_STATEMENTS[7],
+    RECALL_EVENTS_STATEMENTS[8],
+    RECALL_EVENTS_STATEMENTS[9],
 ];
 
 const IDEMPOTENCY: &str = "create table idempotency (key text primary key, body text not null, created_at timestamptz not null default now())";

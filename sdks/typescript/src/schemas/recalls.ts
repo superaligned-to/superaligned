@@ -32,6 +32,8 @@ export const RecallRequest = Schema.Struct({
   strictWorkspace: Schema.optionalKey(Schema.Boolean),
   principal: Schema.optionalKey(Schema.String),
   agent: Schema.optionalKey(Schema.String),
+  channels: Schema.optionalKey(Schema.Array(Schema.String)),
+  contextTags: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 })
 export type RecallRequest = typeof RecallRequest.Type
 

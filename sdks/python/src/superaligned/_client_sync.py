@@ -259,6 +259,8 @@ class Client:
         strict_workspace: bool | None = None,
         principal: str | None = None,
         agent: str | None = None,
+        channels: Sequence[str] | None = None,
+        context_tags: Mapping[str, str] | None = None,
         timeout: float | None = None,
         on_behalf_of: str | None = None,
     ) -> RecallResult:
@@ -290,6 +292,8 @@ class Client:
                 strict_workspace=strict_workspace,
                 principal=principal,
                 agent=agent,
+                channels=channels,
+                context_tags=context_tags,
                 timeout=timeout,
                 on_behalf_of=on_behalf_of,
             )
@@ -319,6 +323,8 @@ class Client:
             strict_workspace=strict_workspace,
             principal=principal,
             agent=agent,
+            channels=None if channels is None else list(channels),
+            context_tags=None if context_tags is None else dict(context_tags),
         )
         call = build_call(
             "POST",

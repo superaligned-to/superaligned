@@ -142,6 +142,16 @@ fn request_examples_are_what_the_builders_produce() {
         serde_json::to_value(gc).ok(),
         Some(request_example("graphs.gc"))
     );
+
+    let emit = crate::EmitEvent::new("playbook.succeeded")
+        .targets(["n_pb_1"])
+        .agent("codex")
+        .workspace("superaligned")
+        .payload_field("note", serde_json::json!("deploy succeeded cleanly"));
+    assert_eq!(
+        serde_json::to_value(emit).ok(),
+        Some(request_example("graphs.events.emit"))
+    );
 }
 
 #[test]
@@ -183,6 +193,18 @@ fn response_examples_decode_into_the_result_types() {
     assert_eq!(gc.edges_deduplicated, 2);
     assert_eq!(gc.memories_promoted, 4);
     assert_eq!(gc.empty_memories_closed, 9);
+
+    let emitted: crate::EmitEventResponse =
+        serde_json::from_value(response_example("graphs.events.emit", "200")).unwrap();
+    assert_eq!(emitted.event.id, 1);
+    assert_eq!(emitted.event.kind, "playbook.succeeded");
+    assert_eq!(emitted.updated_nodes, vec!["n_pb_1"]);
+
+    let listed: crate::ListEventsResponse =
+        serde_json::from_value(response_example("graphs.events.list", "200")).unwrap();
+    assert_eq!(listed.graph, "default");
+    assert_eq!(listed.events.len(), 1);
+    assert_eq!(listed.next_cursor, 1);
 }
 
 #[test]
@@ -216,7 +238,9 @@ fn recall_request_covers_all_openapi_properties() {
         .workspace("atlas")
         .strict_workspace(true)
         .principal("entity:person:alice")
-        .agent("claude-code");
+        .agent("claude-code")
+        .channels(["playbooks"])
+        .context_tag("surface", "ui");
     let serialized = serde_json::to_value(full).unwrap_or_else(|e| panic!("{e}"));
     let obj = serialized
         .as_object()

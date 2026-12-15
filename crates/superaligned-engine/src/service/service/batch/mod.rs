@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
 
 use crate::core::access::{Actor, Lifecycle, Permit, Write};
@@ -7,7 +7,9 @@ use crate::core::entity_alias::normalize_entity;
 use crate::core::entity_type::{classify_entity_subtype_in, normalize_entity_name_for_type};
 use crate::core::graph::types::{Edge, Node, SUPERSEDES};
 use crate::core::importance::score_importance_in;
-use crate::core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologySchema, compile_ontology};
+use crate::core::ontology::{
+    GraphOntology, METAMODEL_GRAPH, MutationTrigger, OntologySchema, compile_ontology,
+};
 use crate::core::supersession::{
     plan_contradictions, plan_supersession, retraction_patch, supersession_key, supersession_patch,
 };
@@ -27,7 +29,8 @@ use crate::service::fault::{Fault, ServiceCode};
 use crate::service::provenance::{parse_attribute_patch, parse_links, parse_sources};
 
 use super::ids::memory_id_shape;
-use super::playbooks::{StalenessTrigger, dependency_and_guard_edge_types, node_label};
+use super::playbooks::node_label;
+use super::rules::{CapturedMutation, close_rule_edge_types};
 use super::{MemoryService, WritePolicy};
 use corpus::Corpus;
 
@@ -482,12 +485,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let mut ref_map: BTreeMap<String, String> = BTreeMap::new();
         let mut touched_node_kinds: Vec<String> = Vec::new();
         let composite_spec = self.ontology.schema.composite_spec();
-        let dep_guard_edge_types = composite_spec
-            .as_ref()
-            .map(dependency_and_guard_edge_types)
-            .unwrap_or_default();
-        let mut pre_captured_triggers: Vec<StalenessTrigger> = Vec::new();
-        let mut changed_dep_ids: Vec<String> = Vec::new();
+        let reactive_rules = self.ontology.schema.rules();
+        let has_rules = !reactive_rules.is_empty();
+        let has_edge_added_rule = reactive_rules
+            .iter()
+            .any(|r| r.on.contains(&MutationTrigger::EdgeAdded));
+        let close_edge_types = close_rule_edge_types(reactive_rules);
+        let mut pre_captured_by_dst: HashMap<String, Vec<Edge>> = HashMap::new();
+        let mut captured_mutations: Vec<CapturedMutation> = Vec::new();
         let mut closed_ids: HashSet<String> = HashSet::new();
 
         let mut results = Vec::with_capacity(req.operations.len());
@@ -512,8 +517,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         BatchOpResult::Written { id, superseded_ids } => {
                             any_changed = true;
                             live_nodes.insert(id.clone(), write_op.category.clone());
-                            if composite_spec.is_some() && !superseded_ids.is_empty() {
-                                changed_dep_ids.extend(superseded_ids.iter().cloned());
+                            if has_rules {
+                                for sup_id in superseded_ids {
+                                    captured_mutations.push(CapturedMutation {
+                                        trigger: MutationTrigger::NodeSuperseded,
+                                        node_id: sup_id.clone(),
+                                        label: None,
+                                    });
+                                }
                             }
                             Some(id)
                         }
@@ -534,8 +545,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         .await?;
                     if let BatchOpResult::Retracted { id, replay: false } = &res {
                         any_changed = true;
-                        if composite_spec.is_some() {
-                            changed_dep_ids.push(id.clone());
+                        if has_rules {
+                            captured_mutations.push(CapturedMutation {
+                                trigger: MutationTrigger::NodeRetracted,
+                                node_id: id.clone(),
+                                label: None,
+                            });
                         }
                     }
                     results.push(res);
@@ -552,13 +567,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     } = &res
                     {
                         any_changed = true;
-                        if composite_spec.is_some()
-                            && matches!(
-                                status.as_str(),
-                                "superseded" | "archived" | "forgotten" | "retired"
-                            )
-                        {
-                            changed_dep_ids.push(id.clone());
+                        if has_rules {
+                            let trig = match status.as_str() {
+                                "superseded" => Some(MutationTrigger::NodeSuperseded),
+                                "archived" | "forgotten" | "retired" => {
+                                    Some(MutationTrigger::NodeRetracted)
+                                }
+                                _ => None,
+                            };
+                            if let Some(trigger) = trig {
+                                captured_mutations.push(CapturedMutation {
+                                    trigger,
+                                    node_id: id.clone(),
+                                    label: None,
+                                });
+                            }
                         }
                     }
                     results.push(res);
@@ -633,6 +656,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     let is_composite_root = composite_spec
                         .as_ref()
                         .is_some_and(|spec| spec.is_root_type(&node_op.kind));
+                    let is_channel_root = self
+                        .ontology
+                        .schema
+                        .channels()
+                        .iter()
+                        .any(|c| c.root_types.iter().any(|t| t == &node_op.kind));
                     if is_composite_root
                         && !properties.contains_key("last_agent")
                         && let Some(agent) = req
@@ -649,7 +678,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         .map_err(Fault::bad_request)?;
                     let mut provenance = node_op.provenance.clone();
                     stamp_provenance(&self.ontology_binding, actor, &mut provenance);
-                    if is_composite_root {
+                    if is_composite_root || is_channel_root {
                         provenance
                             .entry("created_at".to_owned())
                             .or_insert_with(|| Value::String(now_iso.clone()));
@@ -713,6 +742,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     if composite_spec
                         .as_ref()
                         .is_some_and(|spec| spec.is_root_type(&node_op.kind))
+                        || self
+                            .ontology
+                            .schema
+                            .channels()
+                            .iter()
+                            .any(|c| c.root_types.iter().any(|t| t == &node_op.kind))
                     {
                         provenance
                             .entry("updated_at".to_owned())
@@ -748,28 +783,20 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     if has_memory_ops {
                         corpus.pin_id(&*self.storage, &resolved_id).await?;
                     }
-                    let pre_trigger = if !dep_guard_edge_types.is_empty() {
+                    let pre_close = if !close_edge_types.is_empty() {
                         let incoming = self
                             .storage
-                            .edges_to_types(
-                                std::slice::from_ref(&resolved_id),
-                                &dep_guard_edge_types,
-                            )
+                            .edges_to_types(std::slice::from_ref(&resolved_id), &close_edge_types)
                             .await?;
-                        if incoming.is_empty() {
+                        let label = if incoming.is_empty() {
                             None
                         } else {
-                            let summary = self
-                                .storage
+                            self.storage
                                 .node_by_id(&resolved_id, None)
                                 .await?
                                 .map(|n| node_label(&n))
-                                .unwrap_or_else(|| resolved_id.clone());
-                            Some(StalenessTrigger {
-                                incoming_edges: incoming,
-                                summary,
-                            })
-                        }
+                        };
+                        Some((incoming, label))
                     } else {
                         None
                     };
@@ -777,8 +804,18 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     if closed {
                         live_nodes.remove(&resolved_id);
                         closed_ids.insert(resolved_id.clone());
-                        if let Some(trig) = pre_trigger {
-                            pre_captured_triggers.push(trig);
+                        if let Some((incoming, label)) = pre_close {
+                            if !incoming.is_empty() {
+                                pre_captured_by_dst
+                                    .entry(resolved_id.clone())
+                                    .or_default()
+                                    .extend(incoming);
+                            }
+                            captured_mutations.push(CapturedMutation {
+                                trigger: MutationTrigger::NodeClosed,
+                                node_id: resolved_id.clone(),
+                                label,
+                            });
                         }
                         any_changed = true;
                     }
@@ -809,7 +846,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     let mut provenance = edge_op.provenance.clone();
                     stamp_provenance(&self.ontology_binding, actor, &mut provenance);
                     let is_supersedes = edge_op.kind == SUPERSEDES;
-                    let superseded_target = is_supersedes.then(|| to_id.clone());
+                    let target_for_rule = to_id.clone();
                     let added = self
                         .storage
                         .add_edge(Edge {
@@ -823,10 +860,19 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             provenance,
                         })
                         .await?;
-                    if composite_spec.is_some()
-                        && let Some(target) = superseded_target
-                    {
-                        changed_dep_ids.push(target);
+                    if has_rules && is_supersedes {
+                        captured_mutations.push(CapturedMutation {
+                            trigger: MutationTrigger::NodeSuperseded,
+                            node_id: target_for_rule.clone(),
+                            label: None,
+                        });
+                    }
+                    if has_edge_added_rule {
+                        captured_mutations.push(CapturedMutation {
+                            trigger: MutationTrigger::EdgeAdded,
+                            node_id: target_for_rule,
+                            label: None,
+                        });
                     }
                     any_changed = true;
                     results.push(BatchOpResult::EdgeAdded { id: added.id });
@@ -886,19 +932,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
         }
 
-        if let Some(spec) = &composite_spec
-            && (!pre_captured_triggers.is_empty() || !changed_dep_ids.is_empty())
-        {
-            let stale_marked = self
-                .propagate_playbook_staleness_tx(
-                    spec,
-                    &pre_captured_triggers,
-                    &changed_dep_ids,
+        if has_rules && !captured_mutations.is_empty() {
+            let updated_by_rules = self
+                .execute_reactive_rules_tx(
+                    reactive_rules,
+                    &captured_mutations,
+                    &pre_captured_by_dst,
                     &closed_ids,
                     &now_iso,
                 )
                 .await?;
-            if stale_marked > 0 {
+            if updated_by_rules > 0 {
                 any_changed = true;
             }
         }

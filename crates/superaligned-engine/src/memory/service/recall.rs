@@ -10,8 +10,8 @@ use serde_json::{Map, Value};
 
 use crate::memory::ctxpack::estimate_tokens;
 use crate::memory::recall::{
-    PackDeps, RecallRequest, RecallResult, RecalledRelation, SOURCE_RADIUS, cap_of, mmr_depth,
-    pack, pack_without_context, playbooks::plan_playbooks, seed_width, weights,
+    PackDeps, RecallRequest, RecallResult, RecalledRelation, SOURCE_RADIUS, cap_of,
+    channels::plan_channels, mmr_depth, pack, pack_without_context, seed_width, weights,
 };
 
 use super::recall_json::recall_json;
@@ -236,22 +236,24 @@ pub async fn recall<S: StorageLike + 'static>(
     };
     laps.lap("sources");
     let has_flat_memories = !ranking.picked.is_empty();
-    let planned_playbooks = plan_playbooks(
-        proj.composite(),
+    let planned_channels = plan_channels(
+        proj.channels(),
         &rreq,
         Some(&proj.aliases),
         req.overrides.include_playbooks,
+        req.overrides.channels.as_deref(),
+        req.overrides.context_tags.as_ref(),
         has_flat_memories,
     );
     let mut pack_req = rreq.clone();
-    if !planned_playbooks.selected.is_empty() {
+    if !planned_channels.selected.is_empty() {
         pack_req.budget_chars = rreq
             .budget_chars
-            .saturating_sub(i64::try_from(planned_playbooks.reserved_chars).unwrap_or(i64::MAX))
+            .saturating_sub(i64::try_from(planned_channels.reserved_chars).unwrap_or(i64::MAX))
             .max(0);
         pack_req.budget_tokens = rreq
             .budget_tokens
-            .saturating_sub(i64::try_from(planned_playbooks.reserved_tokens).unwrap_or(i64::MAX))
+            .saturating_sub(i64::try_from(planned_channels.reserved_tokens).unwrap_or(i64::MAX))
             .max(0);
     }
     let mut result = {
@@ -269,22 +271,23 @@ pub async fn recall<S: StorageLike + 'static>(
             pack_without_context(&pack_deps, &pack_req, ranking)
         }
     };
-    if planned_playbooks.truncated {
+    if planned_channels.truncated {
         result.truncated = true;
     }
-    if !planned_playbooks.selected.is_empty() {
-        result.playbook_ids = planned_playbooks
+    if !planned_channels.selected.is_empty() {
+        result.playbook_ids = planned_channels
             .selected
             .iter()
-            .map(|pb| pb.root.id.clone())
+            .filter(|sel| sel.is_composite)
+            .map(|sel| sel.item.root.id.clone())
             .collect();
         if include_context {
             result.context = if result.context.is_empty() {
-                planned_playbooks.context_block.clone()
+                planned_channels.context_block.clone()
             } else {
                 format!(
                     "{}\n\n---\n\n{}",
-                    planned_playbooks.context_block, result.context
+                    planned_channels.context_block, result.context
                 )
             };
             result.telemetry.tokens_injected = estimate_tokens(&result.context);
@@ -292,7 +295,7 @@ pub async fn recall<S: StorageLike + 'static>(
             result.telemetry.tokens_injected = result
                 .telemetry
                 .tokens_injected
-                .saturating_add(estimate_tokens(&planned_playbooks.context_block));
+                .saturating_add(estimate_tokens(&planned_channels.context_block));
         }
     }
     laps.lap("assembly");
@@ -360,17 +363,21 @@ pub async fn recall<S: StorageLike + 'static>(
             })
             .collect()
     });
-    let playbooks = (req.with_memories && !planned_playbooks.selected.is_empty()).then(|| {
-        planned_playbooks
-            .selected
+    let composite_selected: Vec<_> = planned_channels
+        .selected
+        .iter()
+        .filter(|sel| sel.is_composite)
+        .collect();
+    let playbooks = (req.with_memories && !composite_selected.is_empty()).then(|| {
+        composite_selected
             .iter()
-            .map(|pb| RecalledPlaybook {
-                id: pb.root.id.clone(),
-                node_type: pb.root.kind.clone(),
-                name: pb.name.clone(),
-                lifecycle: pb.lifecycle.clone(),
-                stale_reason: pb.stale_reason.clone(),
-                context: pb.rendered_block.clone(),
+            .map(|sel| RecalledPlaybook {
+                id: sel.item.root.id.clone(),
+                node_type: sel.item.root.kind.clone(),
+                name: sel.item.name.clone(),
+                lifecycle: sel.item.lifecycle.clone(),
+                stale_reason: sel.item.stale_reason.clone(),
+                context: sel.item.rendered_block.clone(),
             })
             .collect()
     });

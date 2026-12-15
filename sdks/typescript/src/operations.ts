@@ -32,4 +32,6 @@ export const OPERATIONS = {
   graphsOntologyImport: op('graphs.ontology.import', 'POST', '/v1/graphs/{graph}/ontology/import'),
   graphsTraverse: op('graphs.traverse', 'POST', '/v1/graphs/{graph}/traverse'),
   graphsRecall: op('graphs.recall', 'POST', '/v1/graphs/{graph}/recalls'),
+  graphsEventsEmit: op('graphs.events.emit', 'POST', '/v1/graphs/{graph}/events'),
+  graphsEventsList: op('graphs.events.list', 'GET', '/v1/graphs/{graph}/events'),
 } as const satisfies Record<string, Operation>

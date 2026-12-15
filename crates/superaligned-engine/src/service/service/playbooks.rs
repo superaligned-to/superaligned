@@ -8,23 +8,19 @@ use serde_json::{Map, Value};
 use crate::core::access::{Permit, Read, Write};
 use crate::core::content_hash::sha256_hex;
 use crate::core::graph::types::{Edge, Node};
-use crate::core::importance::score_importance_in;
-use crate::core::ontology::CompositeSchema;
+use crate::core::ontology::{CompositeSchema, synthesize_composite_signals};
 use crate::core::rank::canonical_workspace;
 use crate::core::search::bm25::query_terms;
 use crate::core::temporal::{iso_instant, parse_instant};
-use crate::core::write_envelope::{
-    EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in, sealed_to_memory_write,
-};
 use crate::memory::ctxpack::estimate_tokens;
 use crate::service::fault::Fault;
 use crate::store::port::{StorageLike, StoreError};
 
 use super::MemoryService;
+use super::events::EmitEventRequest;
 
 pub(crate) const MAX_PLAYBOOK_STEPS: usize = 16;
 const MAX_DELETE_PLAYBOOK_STEPS: usize = 256;
-pub(crate) const PLAYBOOK_DORMANCY_DAYS: f64 = 30.0;
 pub(crate) const RECALL_EVENTS_RETENTION_DAYS: f64 = 90.0;
 const MS_PER_DAY: f64 = 86_400_000.0;
 const DEFAULT_PLAYBOOK_LIMIT: usize = 100;
@@ -72,6 +68,8 @@ pub struct PlaybookReportRequest {
     pub failed_step_id: Option<String>,
     pub note: Option<String>,
     pub guard: Option<PlaybookGuardInput>,
+    #[serde(default)]
+    pub mark_stale: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +160,8 @@ pub struct PlaybookView {
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
     pub agents: Vec<String>,
+    #[serde(default)]
+    pub guards: Vec<PlaybookGuardView>,
     pub dependencies: Vec<PlaybookDependencyView>,
     pub steps: Vec<PlaybookStepView>,
     pub custom_properties: Map<String, Value>,
@@ -247,15 +247,8 @@ pub struct ReuseResponse {
     pub recent_transfers: Vec<RecentTransferView>,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct StalenessTrigger {
-    pub incoming_edges: Vec<Edge>,
-    pub summary: String,
-}
-
 pub(crate) struct LoadedStepChains {
     pub chains_by_root: HashMap<String, Vec<String>>,
-    pub step_nodes: HashMap<String, Node>,
 }
 
 #[derive(Clone, Debug)]
@@ -274,6 +267,7 @@ pub struct IndexedPlaybook {
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
     pub base_agents: Vec<String>,
+    pub guards: Vec<PlaybookGuardView>,
     pub dependencies: Vec<PlaybookDependencyView>,
     pub steps: Vec<PlaybookStepView>,
     pub custom_properties: Map<String, Value>,
@@ -411,6 +405,55 @@ struct RenderBlockArgs<'a> {
     targets: &'a HashMap<String, (Node, bool)>,
 }
 
+pub(crate) fn format_prop_inline(val: &Value) -> Option<String> {
+    match val {
+        Value::Null => None,
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            }
+        }
+        Value::Bool(b) => Some(b.to_string()),
+        Value::Number(n) => Some(n.to_string()),
+        other => Some(other.to_string()),
+    }
+}
+
+pub(crate) fn format_custom_pairs(props: &Map<String, Value>) -> Vec<String> {
+    let mut keys: Vec<&str> = props.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    keys.into_iter()
+        .filter_map(|k| {
+            props
+                .get(k)
+                .and_then(format_prop_inline)
+                .map(|v| format!("{k}={v}"))
+        })
+        .collect()
+}
+
+pub(crate) fn node_recovery_text(node: &Node) -> String {
+    if let Some(content) = node
+        .content
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return content.to_owned();
+    }
+    let title = prop_str(&node.properties, "title").or_else(|| prop_str(&node.properties, "name"));
+    let action = prop_str(&node.properties, "action");
+    match (title, action) {
+        (Some(t), Some(a)) if !t.eq_ignore_ascii_case(&a) => format!("{t}: {a}"),
+        (_, Some(a)) => a,
+        (Some(t), None) => t,
+        (None, None) => node_guard_content(node),
+    }
+}
+
 fn render_indexed_block(args: &RenderBlockArgs<'_>) -> String {
     let kind_upper = args.root.kind.to_ascii_uppercase();
     let status = if args.lifecycle == "stale" {
@@ -424,10 +467,17 @@ fn render_indexed_block(args: &RenderBlockArgs<'_>) -> String {
         .workspace
         .map(|ws| format!(" | workspace: {ws}"))
         .unwrap_or_default();
+    let root_custom = custom_props(&args.root.properties, &STANDARD_ROOT_PROPS);
+    let custom_pairs = format_custom_pairs(&root_custom);
+    let custom_suffix = if custom_pairs.is_empty() {
+        String::new()
+    } else {
+        format!(" | {}", custom_pairs.join(" | "))
+    };
 
     let mut lines = Vec::new();
     lines.push(format!(
-        "[{kind_upper}: {} | {status}{ws_suffix}]",
+        "[{kind_upper}: {} | {status}{ws_suffix}{custom_suffix}]",
         args.name
     ));
 
@@ -466,6 +516,11 @@ fn render_indexed_block(args: &RenderBlockArgs<'_>) -> String {
         if let Some(verify) = prop_str(&step.properties, "verify") {
             lines.push(format!("   verify: {verify}"));
         }
+        let step_custom = custom_props(&step.properties, &STANDARD_STEP_PROPS);
+        let step_custom_pairs = format_custom_pairs(&step_custom);
+        if !step_custom_pairs.is_empty() {
+            lines.push(format!("   {}", step_custom_pairs.join(", ")));
+        }
         let step_edges = args.edges_by_src.get(step_id);
         let mut recovery_from_edge: Option<String> = None;
         if let Some(edges) = step_edges {
@@ -484,7 +539,7 @@ fn render_indexed_block(args: &RenderBlockArgs<'_>) -> String {
                     && let Some((target_node, closed)) = args.targets.get(&edge.to)
                     && !is_node_closed(target_node, *closed)
                 {
-                    recovery_from_edge = Some(node_guard_content(target_node));
+                    recovery_from_edge = Some(node_recovery_text(target_node));
                 }
             }
         }
@@ -641,14 +696,19 @@ impl CompositeIndex {
             }
 
             let root_edges = edges_by_src.get(&root.id);
+            let mut root_guards = Vec::new();
             let mut dependencies = Vec::new();
             if let Some(edges) = root_edges {
                 for edge in edges {
-                    if spec.is_dependency_edge(&edge.kind) {
+                    if spec.is_guard_edge(&edge.kind) {
+                        root_guards.push(guard_view(&edge.to, targets.get(&edge.to)));
+                    } else if spec.is_dependency_edge(&edge.kind) {
                         dependencies.push(dependency_view(&edge.to, targets.get(&edge.to)));
                     }
                 }
             }
+            root_guards.sort_by(|a, b| a.id.cmp(&b.id));
+            root_guards.dedup_by(|a, b| a.id == b.id);
             dependencies.sort_by(|a, b| a.id.cmp(&b.id));
             dependencies.dedup_by(|a, b| a.id == b.id);
 
@@ -682,7 +742,7 @@ impl CompositeIndex {
                         {
                             recovery_from_edge = targets
                                 .get(&edge.to)
-                                .map(|(n, _)| node_guard_content(n))
+                                .map(|(n, _)| node_recovery_text(n))
                                 .or_else(|| Some(edge.to.clone()));
                         }
                     }
@@ -815,6 +875,7 @@ impl CompositeIndex {
                 created_at,
                 updated_at,
                 base_agents: base_agents_set.into_iter().collect(),
+                guards: root_guards,
                 dependencies,
                 steps,
                 custom_properties,
@@ -867,6 +928,7 @@ impl CompositeIndex {
             created_at: pb.created_at.clone(),
             updated_at: pb.updated_at.clone(),
             agents: agents.into_iter().collect(),
+            guards: pb.guards.clone(),
             dependencies: pb.dependencies.clone(),
             steps: pb.steps.clone(),
             custom_properties: pb.custom_properties.clone(),
@@ -1003,17 +1065,6 @@ fn workspace_matches_filter(node_ws: Option<&str>, filter: Option<&str>) -> bool
         .is_some_and(|w| !w.is_empty() && w == target)
 }
 
-pub(crate) fn dependency_and_guard_edge_types(spec: &CompositeSchema) -> Vec<String> {
-    let mut out = BTreeSet::new();
-    for k in &spec.dependency_edges {
-        out.insert(k.clone());
-    }
-    for k in &spec.guard_edges {
-        out.insert(k.clone());
-    }
-    out.into_iter().collect()
-}
-
 fn back_edge_types(spec: &CompositeSchema) -> Vec<String> {
     let mut out = BTreeSet::new();
     for k in &spec.entry_edges {
@@ -1058,7 +1109,6 @@ pub(crate) async fn load_step_chains_batched<S: StorageLike>(
     if root_ids.is_empty() || spec.entry_edges.is_empty() {
         return Ok(LoadedStepChains {
             chains_by_root: HashMap::new(),
-            step_nodes: HashMap::new(),
         });
     }
 
@@ -1137,10 +1187,7 @@ pub(crate) async fn load_step_chains_batched<S: StorageLike>(
         chains_by_root.insert(root_id.clone(), chain);
     }
 
-    Ok(LoadedStepChains {
-        chains_by_root,
-        step_nodes,
-    })
+    Ok(LoadedStepChains { chains_by_root })
 }
 
 pub(crate) fn playbook_dormancy_ref_ms(node: &Node) -> Option<f64> {
@@ -1151,143 +1198,6 @@ pub(crate) fn playbook_dormancy_ref_ms(node: &Node) -> Option<f64> {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
-    pub(crate) async fn propagate_playbook_staleness_tx(
-        &self,
-        spec: &CompositeSchema,
-        pre_captured: &[StalenessTrigger],
-        changed_dep_ids: &[String],
-        closed_ids: &HashSet<String>,
-        now_iso: &str,
-    ) -> Result<usize, Fault> {
-        let dep_guard_types = dependency_and_guard_edge_types(spec);
-        if dep_guard_types.is_empty() {
-            return Ok(0);
-        }
-
-        let mut affected_sources: BTreeMap<String, String> = BTreeMap::new();
-        for trig in pre_captured {
-            for edge in &trig.incoming_edges {
-                affected_sources
-                    .entry(edge.from.clone())
-                    .or_insert_with(|| trig.summary.clone());
-            }
-        }
-
-        let unique_deps: Vec<String> = changed_dep_ids
-            .iter()
-            .filter(|id| !id.is_empty())
-            .cloned()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        if !unique_deps.is_empty() {
-            let incoming = self
-                .storage
-                .edges_to_types(&unique_deps, &dep_guard_types)
-                .await?;
-            if !incoming.is_empty() {
-                let dep_nodes: HashMap<String, Node> = self
-                    .storage
-                    .latest_nodes_by_ids(&unique_deps)
-                    .await?
-                    .into_iter()
-                    .map(|(n, _)| (n.id.clone(), n))
-                    .collect();
-                for edge in incoming {
-                    let summary = dep_nodes
-                        .get(&edge.to)
-                        .map(node_label)
-                        .unwrap_or_else(|| edge.to.clone());
-                    affected_sources.entry(edge.from).or_insert(summary);
-                }
-            }
-        }
-
-        if affected_sources.is_empty() {
-            return Ok(0);
-        }
-
-        let back_types = back_edge_types(spec);
-        let mut reason_for: HashMap<String, String> = affected_sources
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        let mut visited: HashSet<String> = affected_sources.keys().cloned().collect();
-        let mut frontier: Vec<String> = affected_sources.keys().cloned().collect();
-        let mut affected_roots: BTreeMap<String, String> = BTreeMap::new();
-
-        for _ in 0..=(MAX_PLAYBOOK_STEPS + 2) {
-            if frontier.is_empty() {
-                break;
-            }
-            let kinds = self.storage.node_kinds(&frontier).await?;
-            let mut non_roots: Vec<String> = Vec::new();
-            for id in &frontier {
-                if closed_ids.contains(id) {
-                    continue;
-                }
-                let Some(kind) = kinds.get(id) else {
-                    continue;
-                };
-                if spec.is_root_type(kind) {
-                    if let Some(summary) = reason_for.get(id) {
-                        affected_roots
-                            .entry(id.clone())
-                            .or_insert_with(|| summary.clone());
-                    }
-                } else {
-                    non_roots.push(id.clone());
-                }
-            }
-            if non_roots.is_empty() || back_types.is_empty() {
-                break;
-            }
-            let incoming = self.storage.edges_to_types(&non_roots, &back_types).await?;
-            let mut next_frontier: Vec<String> = Vec::new();
-            for edge in incoming {
-                if visited.insert(edge.from.clone()) {
-                    let summary = reason_for
-                        .get(&edge.to)
-                        .cloned()
-                        .unwrap_or_else(|| edge.to.clone());
-                    reason_for.insert(edge.from.clone(), summary);
-                    next_frontier.push(edge.from);
-                }
-            }
-            frontier = next_frontier;
-        }
-
-        if affected_roots.is_empty() {
-            return Ok(0);
-        }
-
-        let root_ids: Vec<String> = affected_roots.keys().cloned().collect();
-        let roots = self.storage.nodes_by_ids(&root_ids).await?;
-        let mut to_update: Vec<Node> = Vec::with_capacity(roots.len());
-        for mut root in roots {
-            if closed_ids.contains(&root.id) || playbook_lifecycle(&root) == "dormant" {
-                continue;
-            }
-            let summary = affected_roots
-                .get(&root.id)
-                .cloned()
-                .unwrap_or_else(|| "unknown".to_owned());
-            root.properties
-                .insert("lifecycle".to_owned(), Value::String("stale".to_owned()));
-            root.properties.insert(
-                "stale_reason".to_owned(),
-                Value::String(format!("Dependency changed: {summary}")),
-            );
-            root.provenance
-                .insert("updated_at".to_owned(), Value::String(now_iso.to_owned()));
-            to_update.push(root);
-        }
-        if to_update.is_empty() {
-            return Ok(0);
-        }
-        Ok(self.storage.set_nodes_batch(&to_update).await?)
-    }
-
     fn recall_agents_since_iso(&self) -> String {
         let now_ms = (self.clock.wall_ms)();
         let since_ms = now_ms - RECALL_EVENTS_RETENTION_DAYS * MS_PER_DAY;
@@ -1444,10 +1354,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let outcome = req.outcome.trim().to_ascii_lowercase();
         if !matches!(
             outcome.as_str(),
-            "succeeded" | "failed" | "stale" | "dormant"
+            "succeeded" | "failed" | "recovered" | "stale" | "dormant"
         ) {
             return Err(Fault::bad_request(format!(
-                "outcome must be one of succeeded, failed, stale, dormant; got {:?}",
+                "outcome must be one of succeeded, failed, recovered, stale, dormant; got {:?}",
                 req.outcome
             )));
         }
@@ -1484,6 +1394,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
+        let mark_stale = req.mark_stale;
 
         let namespace = self.graph().as_str().to_owned();
         let actor = permit.actor().clone();
@@ -1506,6 +1417,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             note.as_deref(),
                             guard_content.as_deref(),
                             guard_recovery.as_deref(),
+                            mark_stale,
                             &namespace,
                             &actor,
                         )
@@ -1569,196 +1481,78 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         note: Option<&str>,
         guard_content: Option<&str>,
         guard_recovery: Option<&str>,
+        mark_stale: Option<bool>,
         namespace: &str,
         actor: &crate::core::access::Actor,
     ) -> Result<bool, Fault> {
-        let Some(mut root) = self.storage.node_by_id(id, None).await? else {
+        let Some(root) = self.storage.node_by_id(id, None).await? else {
             return Err(Fault::not_found(format!("playbook {id} not found")));
         };
         if !spec.is_root_type(&root.kind) {
             return Err(Fault::not_found(format!("playbook {id} not found")));
         }
 
-        let now_iso = self.now();
-        let mut wrote_memory = false;
-
-        match outcome {
-            "succeeded" => {
-                let next_count = prop_i64(&root.properties, "success_count").saturating_add(1);
-                root.properties
-                    .insert("success_count".to_owned(), Value::from(next_count));
-                root.properties.insert(
-                    "last_verified_at".to_owned(),
-                    Value::String(now_iso.clone()),
-                );
-                if let Some(a) = agent {
-                    root.properties
-                        .insert("last_agent".to_owned(), Value::String(a.to_owned()));
-                }
-                root.properties.remove("stale_reason");
-                root.properties
-                    .insert("lifecycle".to_owned(), Value::String("active".to_owned()));
+        if matches!(outcome, "failed" | "recovered")
+            && (guard_content.is_some() || guard_recovery.is_some())
+        {
+            if guard_recovery.is_some() && failed_step_id.is_none() {
+                return Err(Fault::bad_request(
+                    "failedStepId is required to update step on_failure recovery",
+                ));
             }
-            "failed" => {
-                let next_count = prop_i64(&root.properties, "failure_count").saturating_add(1);
-                root.properties
-                    .insert("failure_count".to_owned(), Value::from(next_count));
-                if let Some(a) = agent {
-                    root.properties
-                        .insert("last_agent".to_owned(), Value::String(a.to_owned()));
-                }
-                if let Some(n) = note {
-                    root.properties
-                        .insert("lifecycle".to_owned(), Value::String("stale".to_owned()));
-                    root.properties
-                        .insert("stale_reason".to_owned(), Value::String(n.to_owned()));
-                }
-
-                if guard_content.is_some() || guard_recovery.is_some() {
-                    let loaded = load_step_chains_batched(
-                        &*self.storage,
-                        spec,
-                        std::slice::from_ref(&root.id),
-                    )
-                    .await?;
-                    let chain = loaded
-                        .chains_by_root
-                        .get(&root.id)
-                        .map(Vec::as_slice)
-                        .unwrap_or(&[]);
-
-                    let step_node = if let Some(sid) = failed_step_id {
-                        if !chain.iter().any(|c| c == sid) {
-                            return Err(Fault::bad_request(format!(
-                                "failedStepId {sid} is not a step of playbook {id}"
-                            )));
-                        }
-                        loaded.step_nodes.get(sid).cloned()
-                    } else {
-                        None
-                    };
-
-                    if let Some(recovery) = guard_recovery {
-                        let Some(mut step) = step_node.clone() else {
-                            return Err(Fault::bad_request(
-                                "failedStepId is required to update step on_failure recovery",
-                            ));
-                        };
-                        step.properties
-                            .insert("on_failure".to_owned(), Value::String(recovery.to_owned()));
-                        step.provenance
-                            .insert("updated_at".to_owned(), Value::String(now_iso.clone()));
-                        self.ontology
-                            .schema
-                            .validate_node(&step.kind, &step.properties)
-                            .map_err(Fault::bad_request)?;
-                        self.storage.set_node(&step).await?;
-                    }
-
-                    if let Some(content) = guard_content {
-                        let category = if self.vocab.accepts_category("warning") {
-                            "warning".to_owned()
-                        } else {
-                            self.vocab.fallback().to_owned()
-                        };
-                        let importance = score_importance_in(content, &category, &self.vocab, &[]);
-                        let workspace = prop_str(&root.properties, "workspace");
-                        let mut envelope = compose_memory_envelope_in(
-                            &MemoryWriteInput {
-                                content: content.to_owned(),
-                                category: category.clone(),
-                                source: "playbook_report".to_owned(),
-                                namespace: namespace.to_owned(),
-                                workspace,
-                                importance: Some(importance),
-                                agent: agent.map(str::to_owned),
-                                actor: Some(actor.clone()),
-                                ..MemoryWriteInput::default()
-                            },
-                            &EnvelopeContext {
-                                now: now_iso.clone(),
-                                session_key: format!("playbook:{id}"),
-                            },
-                            &self.vocab,
-                        )
-                        .map_err(|e| Fault::bad_request(e.message))?;
-
-                        if let Some(pinned) = self.ontology_binding.pinned() {
-                            envelope
-                                .frontmatter
-                                .set("ontology_graph", Value::String(pinned.graph.clone()));
-                            envelope
-                                .frontmatter
-                                .set("ontology_revision", Value::from(pinned.revision));
-                        }
-
-                        self.storage
-                            .write_memory(sealed_to_memory_write(&envelope))
-                            .await?;
-                        wrote_memory = true;
-                        let mem_id = envelope.frontmatter.id().unwrap_or_default().to_owned();
-
-                        let (src_id, src_kind) = match &step_node {
-                            Some(step) => (step.id.as_str(), step.kind.as_str()),
-                            None => (root.id.as_str(), root.kind.as_str()),
-                        };
-                        let guard_edge_kind = spec
-                            .guard_edges
-                            .iter()
-                            .find(|ek| {
-                                self.ontology
-                                    .schema
-                                    .validate_edge(ek, src_kind, &category, &Map::new())
-                                    .is_ok()
-                            })
-                            .or_else(|| spec.guard_edges.first());
-                        if let Some(edge_kind) = guard_edge_kind {
-                            self.ontology
-                                .schema
-                                .validate_edge(edge_kind, src_kind, &category, &Map::new())
-                                .map_err(Fault::bad_request)?;
-                            let mut provenance = Map::new();
-                            if let Some(a) = agent {
-                                provenance.insert("agent".to_owned(), Value::String(a.to_owned()));
-                            }
-                            self.storage
-                                .add_edge(Edge {
-                                    id: String::new(),
-                                    kind: edge_kind.clone(),
-                                    from: src_id.to_owned(),
-                                    to: mem_id,
-                                    properties: Map::new(),
-                                    valid_at: None,
-                                    invalid_at: None,
-                                    provenance,
-                                })
-                                .await?;
-                        }
-                    }
+            if let Some(sid) = failed_step_id {
+                let loaded =
+                    load_step_chains_batched(&*self.storage, spec, std::slice::from_ref(&root.id))
+                        .await?;
+                let chain = loaded
+                    .chains_by_root
+                    .get(&root.id)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                if !chain.iter().any(|c| c == sid) {
+                    return Err(Fault::bad_request(format!(
+                        "failedStepId {sid} is not a step of playbook {id}"
+                    )));
                 }
             }
-            "stale" => {
-                root.properties
-                    .insert("lifecycle".to_owned(), Value::String("stale".to_owned()));
-                if let Some(n) = note {
-                    root.properties
-                        .insert("stale_reason".to_owned(), Value::String(n.to_owned()));
-                }
-            }
-            "dormant" => {
-                root.properties
-                    .insert("lifecycle".to_owned(), Value::String("dormant".to_owned()));
-            }
-            _ => {}
         }
 
-        root.provenance
-            .insert("updated_at".to_owned(), Value::String(now_iso));
-        self.ontology
-            .schema
-            .validate_node(&root.kind, &root.properties)
-            .map_err(Fault::bad_request)?;
-        self.storage.set_node(&root).await?;
+        let mut payload = Map::new();
+        payload.insert("outcome".to_owned(), Value::String(outcome.to_owned()));
+        if let Some(n) = note {
+            payload.insert("note".to_owned(), Value::String(n.to_owned()));
+        } else if outcome == "failed" && mark_stale == Some(true) {
+            payload.insert("note".to_owned(), Value::String("Marked stale".to_owned()));
+        }
+        if let Some(ms) = mark_stale {
+            payload.insert("markStale".to_owned(), Value::Bool(ms));
+        }
+        if let Some(content) = guard_content {
+            payload.insert(
+                "guard_content".to_owned(),
+                Value::String(content.to_owned()),
+            );
+        }
+        if let Some(recovery) = guard_recovery {
+            payload.insert("recovery".to_owned(), Value::String(recovery.to_owned()));
+        }
+
+        let event_kind = format!("playbook.{outcome}");
+        let synthesized = synthesize_composite_signals(spec);
+        let fallback_signal = synthesized.iter().find(|s| s.kind == event_kind);
+
+        let emit_req = EmitEventRequest {
+            kind: event_kind,
+            targets: vec![root.id.clone()],
+            item_id: failed_step_id.map(str::to_owned),
+            agent: agent.map(str::to_owned),
+            session_key: Some(format!("playbook:{id}")),
+            workspace: prop_str(&root.properties, "workspace"),
+            payload: Value::Object(payload),
+        };
+        let (_, wrote_memory) = self
+            .emit_event_tx(&emit_req, namespace, actor, fallback_signal)
+            .await?;
         Ok(wrote_memory)
     }
 
