@@ -129,7 +129,7 @@ pub fn unpack(archive: &Path, staging: &Path, dst: &Path) -> Result<(), String> 
         std::fs::remove_dir_all(staging).map_err(|e| format!("{}: {e}", staging.display()))?;
     }
     private_dir(staging)?;
-    let out = std::process::Command::new(crate::platform::tar_program())
+    let out = crate::platform::command(crate::platform::tar_program())
         .arg("-xzf")
         .arg(archive)
         .arg("-C")
@@ -188,7 +188,7 @@ mod tests {
             let _ = std::fs::write(top.join("bin").join(name), "#!/bin/sh\n");
         }
         let out = d.join("pg.tar.gz");
-        let ok = std::process::Command::new(crate::platform::tar_program())
+        let ok = crate::platform::command(crate::platform::tar_program())
             .arg("-czf")
             .arg(&out)
             .arg("-C")

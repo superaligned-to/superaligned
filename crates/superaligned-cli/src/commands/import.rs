@@ -7,7 +7,6 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use superaligned_engine::core::compat::{env_value, state_dir};
-use tokio::process::Command;
 
 use crate::args::has;
 use crate::commands::service::find_worker_binary;
@@ -1277,7 +1276,7 @@ async fn apply_via_worker(
         return Err(werr(e));
     }
 
-    let mut cmd = Command::new(bin);
+    let mut cmd = crate::platform::tokio_command(bin);
     cmd.arg("import")
         .arg("--config")
         .arg(worker_config)

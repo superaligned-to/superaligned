@@ -9,6 +9,7 @@ pub mod hook_binary;
 pub mod hook_log;
 pub mod install;
 pub mod paths;
+pub mod process;
 pub mod registry;
 pub mod run;
 pub mod toml_ops;

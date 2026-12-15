@@ -14,7 +14,7 @@ pub const MIN_MACOS: u32 = 15;
 pub fn host() -> Host {
     let os = std::env::consts::OS.to_owned();
     let macos = if os == "macos" {
-        std::process::Command::new("sw_vers")
+        crate::platform::command("sw_vers")
             .arg("-productVersion")
             .output()
             .ok()

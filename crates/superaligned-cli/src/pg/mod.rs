@@ -384,7 +384,7 @@ fn is_root_user() -> bool {
     {
         return root;
     }
-    std::process::Command::new("id")
+    crate::platform::command("id")
         .arg("-u")
         .output()
         .ok()

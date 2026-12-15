@@ -978,7 +978,7 @@ pub async fn run<O: Ops>(
 }
 
 pub fn exec(program: &str, args: &[&str]) -> Exec {
-    match std::process::Command::new(program).args(args).output() {
+    match crate::platform::command(program).args(args).output() {
         Ok(o) => Exec {
             status: o.status.code(),
             stdout: String::from_utf8_lossy(&o.stdout).into_owned(),

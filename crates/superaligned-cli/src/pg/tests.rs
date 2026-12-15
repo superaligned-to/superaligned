@@ -325,7 +325,7 @@ fn mock_tarball(d: &Path) -> Vec<u8> {
         std::fs::write(top.join("bin").join(name), "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
     }
     let out = d.join("pg.tar.gz");
-    let ok = std::process::Command::new(crate::platform::tar_program())
+    let ok = crate::platform::command(crate::platform::tar_program())
         .arg("-czf")
         .arg(&out)
         .arg("-C")

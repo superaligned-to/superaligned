@@ -134,7 +134,7 @@ fn open_browser(url: &str) -> bool {
     } else {
         ("xdg-open", vec![url])
     };
-    std::process::Command::new(cmd.0)
+    crate::platform::command(cmd.0)
         .args(cmd.1)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

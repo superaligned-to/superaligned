@@ -107,7 +107,7 @@ pub fn bin(dist: &Path, name: &str) -> PathBuf {
 }
 
 pub fn tool(dist: &Path, name: &str) -> Command {
-    let mut c = Command::new(bin(dist, name));
+    let mut c = crate::platform::tokio_command(bin(dist, name));
     c.env("LC_ALL", "C");
     c
 }

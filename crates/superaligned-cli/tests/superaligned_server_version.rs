@@ -1,8 +1,6 @@
-use std::process::Command;
-
 #[test]
 fn version_flag_prints_the_crate_version() {
-    let out = Command::new(env!("CARGO_BIN_EXE_superaligned-server"))
+    let out = superaligned_cli::platform::command(env!("CARGO_BIN_EXE_superaligned-server"))
         .arg("--version")
         .output()
         .map_err(|e| e.to_string());

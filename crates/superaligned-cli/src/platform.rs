@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use superaligned_engine::core::compat::{Env, env_value};
 
+pub use aclp_hooks::process::{CREATE_NO_WINDOW, command, tokio_command};
+
 #[cfg(unix)]
 use std::os::unix::fs::{
     DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _,

@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use aclp_hooks::OpenclawPluginConfig;
 use aclp_hooks::adapters::openclaw_hermes::openclaw_plugin_entry;
@@ -8,7 +8,7 @@ use aclp_hooks::files::read_json_object;
 use serde_json::{Map, Value, json};
 use superaligned_engine::core::compat::env_value;
 
-use crate::platform::find_bin;
+use crate::platform::{command, find_bin};
 use crate::sys::Sys;
 
 pub const PLUGIN_ID: &str = "superaligned";
@@ -173,7 +173,7 @@ pub fn remove_legacy(sys: &Sys) -> Result<Vec<PathBuf>, String> {
 }
 
 pub fn run(bin: &Path, step: &Step) -> Result<(), String> {
-    let mut cmd = Command::new(bin);
+    let mut cmd = command(bin);
     let input = match step {
         Step::Run(args) => {
             cmd.args(args);

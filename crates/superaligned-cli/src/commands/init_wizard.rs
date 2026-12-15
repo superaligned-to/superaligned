@@ -229,7 +229,7 @@ fn probe_docker_in(home: &str, env: &Env, search_path: &str) -> DockerStatus {
         return DockerStatus::NotInstalled;
     };
     let run_info = |docker_host: Option<&str>| -> bool {
-        let mut cmd = Command::new(&bin);
+        let mut cmd = platform::command(&bin);
         cmd.arg("info");
         if let Some(host) = docker_host {
             cmd.env("DOCKER_HOST", host);
@@ -274,7 +274,7 @@ fn codex_auth_file_signed_in(home: &str, env: &Env) -> bool {
 }
 
 fn probe_codex_auth(bin: &Path, home: &str, env: &Env) -> CliAuthState {
-    let mut cmd = Command::new(bin);
+    let mut cmd = platform::command(bin);
     cmd.args(["login", "status"]);
     if !home.is_empty() {
         cmd.env("HOME", home);
@@ -302,7 +302,7 @@ fn probe_codex_auth(bin: &Path, home: &str, env: &Env) -> CliAuthState {
 }
 
 fn probe_claude_auth(bin: &Path, home: &str, env: &Env) -> CliAuthState {
-    let mut cmd = Command::new(bin);
+    let mut cmd = platform::command(bin);
     cmd.args(["auth", "status"]);
     if !home.is_empty() {
         cmd.env("HOME", home);
@@ -584,6 +584,10 @@ pub(crate) fn run_live_cli_login(
         return Ok(false);
     };
     session.with_cooked_tty(|| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "interactive cooked-TTY CLI login inherits the user terminal on Unix"
+        )]
         let mut cmd = Command::new(&bin);
         cmd.args(args)
             .stdin(Stdio::inherit())
