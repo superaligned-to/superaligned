@@ -4,11 +4,18 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      allow_unsigned_windows:
+        description: "Allow unsigned Windows release artifacts when Azure signing secrets are unavailable"
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 
 jobs:
   build:
+    environment: release
     strategy:
       fail-fast: false
       matrix:
@@ -65,6 +72,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      id-token: write
     defaults:
       run:
         shell: bash
@@ -116,6 +124,186 @@ jobs:
           channel="$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' rust-toolchain.toml)"
           rustup toolchain install "$channel" --profile minimal --target "$TRIPLE" --no-self-update
 
+      - name: Check Azure Artifact Signing secrets
+        id: win_sign_cfg
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned_windows == true }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $required = @(
+            'AZURE_CLIENT_ID',
+            'AZURE_TENANT_ID',
+            'AZURE_SUBSCRIPTION_ID',
+            'AZURE_SIGNING_ENDPOINT',
+            'AZURE_SIGNING_ACCOUNT',
+            'AZURE_SIGNING_PROFILE'
+          )
+          $missing = @($required | Where-Object { [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_)) })
+          if ($missing.Count -eq 0) {
+            Add-Content -Path $env:GITHUB_OUTPUT -Value 'enabled=true'
+            Write-Host 'Azure Artifact Signing secrets configured; Windows signing enabled.'
+            exit 0
+          }
+          $allowUnsigned = ($env:REF_TYPE -ne 'tag') -and ($env:ALLOW_UNSIGNED -eq 'true')
+          if ($allowUnsigned) {
+            Write-Host "::warning::Windows signing disabled via allow_unsigned_windows; missing secrets: $($missing -join ', ')"
+            Add-Content -Path $env:GITHUB_OUTPUT -Value 'enabled=false'
+            exit 0
+          }
+          throw "Missing required Azure Artifact Signing secrets in release environment: $($missing -join ', ')"
+
+      - name: Log in to Azure for Artifact Signing
+        if: runner.os == 'Windows' && steps.win_sign_cfg.outputs.enabled == 'true'
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Prepare Windows Artifact Signing
+        id: win_sign
+        if: runner.os == 'Windows' && steps.win_sign_cfg.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          TRIPLE: ${{ matrix.triple }}
+          WIX_ARCH: ${{ matrix.wix_arch }}
+          AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $signingDir = Join-Path $env:RUNNER_TEMP 'azure-signing'
+          $clientDir = Join-Path $signingDir 'client'
+          New-Item -ItemType Directory -Path $signingDir -Force | Out-Null
+
+          $nupkgVersion = '1.0.95'
+          $expectedSha256 = '3bfcf1e0a3cb42af1692f0a8ed45c15de070c2de86f28a59b2795d904d8a920f'
+          $nupkgUrl = "https://api.nuget.org/v3-flatcontainer/microsoft.trusted.signing.client/$nupkgVersion/microsoft.trusted.signing.client.$nupkgVersion.nupkg"
+          $nupkgPath = Join-Path $signingDir "microsoft.trusted.signing.client.$nupkgVersion.nupkg"
+
+          Invoke-WebRequest -Uri $nupkgUrl -OutFile $nupkgPath
+          $actualSha256 = (Get-FileHash -LiteralPath $nupkgPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "Microsoft.Trusted.Signing.Client SHA-256 mismatch: expected $expectedSha256, got $actualSha256"
+          }
+
+          if (Test-Path -LiteralPath $clientDir) {
+            Remove-Item -LiteralPath $clientDir -Recurse -Force
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($nupkgPath, $clientDir)
+
+          $desiredArch = if ($env:WIX_ARCH -eq 'arm64') { 'arm64' } else { 'x64' }
+          $dlibArch = $desiredArch
+          $dlibPath = Join-Path $clientDir "bin\$dlibArch\Azure.CodeSigning.Dlib.dll"
+          if (-not (Test-Path -LiteralPath $dlibPath)) {
+            if ($desiredArch -eq 'arm64') {
+              $dlibArch = 'x64'
+              $dlibPath = Join-Path $clientDir 'bin\x64\Azure.CodeSigning.Dlib.dll'
+            }
+          }
+          if (-not (Test-Path -LiteralPath $dlibPath)) {
+            throw "Azure.CodeSigning.Dlib.dll not found in extracted package for arch $dlibArch"
+          }
+
+          $x64DotnetRoot = ''
+          if ($dlibArch -eq 'x64') {
+            $existingX64Root = if ($env:WIX_ARCH -eq 'arm64') {
+              Join-Path $env:ProgramFiles 'dotnet\x64'
+            } else {
+              Join-Path $env:ProgramFiles 'dotnet'
+            }
+            $hasNet8X64 = @(
+              Get-ChildItem -Path (Join-Path $existingX64Root 'shared\Microsoft.NETCore.App') -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like '8.*' }
+            ).Count -gt 0
+            if ($hasNet8X64) {
+              if ($env:WIX_ARCH -eq 'arm64') {
+                $x64DotnetRoot = $existingX64Root
+              }
+            } else {
+              $x64DotnetRoot = Join-Path $signingDir 'dotnet-x64'
+              $dotnetInstallScript = Join-Path $signingDir 'dotnet-install.ps1'
+              Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile $dotnetInstallScript
+              & $dotnetInstallScript -Channel 8.0 -Runtime dotnet -Architecture x64 -InstallDir $x64DotnetRoot
+              $installedNet8X64 = @(
+                Get-ChildItem -Path (Join-Path $x64DotnetRoot 'shared\Microsoft.NETCore.App') -Directory -ErrorAction SilentlyContinue |
+                  Where-Object { $_.Name -like '8.*' }
+              ).Count -gt 0
+              if (-not $installedNet8X64) {
+                throw "Failed to install x64 .NET 8 runtime into $x64DotnetRoot"
+              }
+            }
+          }
+
+          $kitsBin = 'C:\Program Files (x86)\Windows Kits\10\bin'
+          $signtool = Get-ChildItem -Path $kitsBin -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Join-Path $_.FullName "$dlibArch\signtool.exe" } |
+            Where-Object { Test-Path -LiteralPath $_ } |
+            Select-Object -First 1
+          if (-not $signtool) {
+            $fallbackSigntool = Join-Path $kitsBin "$dlibArch\signtool.exe"
+            if (Test-Path -LiteralPath $fallbackSigntool) { $signtool = $fallbackSigntool }
+          }
+          if (-not $signtool) {
+            throw "signtool.exe ($dlibArch) not found under $kitsBin"
+          }
+
+          $tokenRaw = (& az account get-access-token --scope 'https://codesigning.azure.net/.default' --query accessToken -o tsv)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $token = ($tokenRaw | Out-String).Trim()
+          if ([string]::IsNullOrWhiteSpace($token)) {
+            throw 'Failed to acquire Azure Artifact Signing access token.'
+          }
+          Write-Host "::add-mask::$token"
+
+          $metadataPath = Join-Path $signingDir 'metadata.json'
+          @{
+            Endpoint               = $env:AZURE_SIGNING_ENDPOINT.Trim()
+            CodeSigningAccountName = $env:AZURE_SIGNING_ACCOUNT.Trim()
+            CertificateProfileName = $env:AZURE_SIGNING_PROFILE.Trim()
+            AccessToken            = $token
+          } | ConvertTo-Json -Compress | Set-Content -Path $metadataPath -Encoding utf8NoBOM
+
+          $signHelper = Join-Path $signingDir 'sign-file.cmd'
+          $cmdLines = @(
+            '@echo off',
+            'setlocal',
+            'if "%~1"=="" exit /b 2'
+          )
+          if (-not [string]::IsNullOrWhiteSpace($x64DotnetRoot)) {
+            $cmdLines += "set `"DOTNET_ROOT_X64=$x64DotnetRoot`""
+            $cmdLines += "set `"DOTNET_ROOT=$x64DotnetRoot`""
+          }
+          $cmdLines += "`"$signtool`" sign /v /fd SHA256 /tr `"http://timestamp.acs.microsoft.com`" /td SHA256 /dlib `"$dlibPath`" /dmdf `"$metadataPath`" `"%~1`""
+          $cmdLines += 'exit /b %ERRORLEVEL%'
+          Set-Content -Path $signHelper -Value ($cmdLines -join "`r`n") -Encoding ascii
+
+          $probeRs = Join-Path $signingDir 'probe.rs'
+          $probeExe = Join-Path $signingDir 'probe.exe'
+          Set-Content -Path $probeRs -Value 'fn main() {}' -Encoding ascii
+          & rustc --target $env:TRIPLE $probeRs -o $probeExe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $signHelper $probeExe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $signtool verify /pa /v $probeExe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Path $probeRs, $probeExe -Force -ErrorAction SilentlyContinue
+
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "helper=$signHelper"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "signtool=$signtool"
+
       - name: Build
         env:
           TRIPLE: ${{ matrix.triple }}
@@ -136,9 +324,8 @@ jobs:
           "workers/default/target/${TRIPLE}/release/superaligned-worker${EXE}" --help
           "workers/default/target/${TRIPLE}/release/superaligned-worker${EXE}" --version
 
-      - name: Stage binaries and tar.gz archive
+      - name: Stage binaries
         env:
-          NAME: ${{ matrix.name }}
           TRIPLE: ${{ matrix.triple }}
           EXE: ${{ matrix.exe }}
         run: |
@@ -146,7 +333,56 @@ jobs:
           cp "target/${TRIPLE}/release/superaligned${EXE}" "stage/superaligned${EXE}"
           cp "target/${TRIPLE}/release/aclp-hook${EXE}" "stage/aclp-hook${EXE}"
           cp "workers/default/target/${TRIPLE}/release/superaligned-worker${EXE}" "stage/superaligned-worker${EXE}"
-          tar -czf "out/superaligned-${NAME}.tar.gz" -C stage "superaligned${EXE}" "aclp-hook${EXE}" "superaligned-worker${EXE}"
+
+      - name: Verify Windows binary PE VersionInfo
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TRIPLE: ${{ matrix.triple }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $binaries = @(
+            'stage\superaligned.exe',
+            'stage\aclp-hook.exe',
+            'stage\superaligned-worker.exe',
+            "target\$($env:TRIPLE)\release\superaligned-server.exe"
+          )
+          foreach ($bin in $binaries) {
+            if (-not (Test-Path -LiteralPath $bin)) {
+              throw "Expected Windows binary missing: $bin"
+            }
+            $vi = (Get-Item -LiteralPath $bin).VersionInfo
+            if ($vi.CompanyName -ne 'Superaligned S.r.l.') {
+              throw "Unexpected CompanyName on ${bin}: got '$($vi.CompanyName)', expected 'Superaligned S.r.l.'"
+            }
+            if ($vi.ProductName -ne 'Superaligned CLI') {
+              throw "Unexpected ProductName on ${bin}: got '$($vi.ProductName)', expected 'Superaligned CLI'"
+            }
+            Write-Host "VersionInfo ok: $bin (CompanyName=$($vi.CompanyName), ProductName=$($vi.ProductName), FileVersion=$($vi.FileVersion))"
+          }
+
+      - name: Sign and verify staged Windows binaries
+        if: runner.os == 'Windows' && steps.win_sign_cfg.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          SIGN_HELPER: ${{ steps.win_sign.outputs.helper }}
+          SIGNTOOL_PATH: ${{ steps.win_sign.outputs.signtool }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stageAbs = (Resolve-Path 'stage').Path
+          foreach ($name in @('superaligned.exe', 'aclp-hook.exe', 'superaligned-worker.exe')) {
+            $target = Join-Path $stageAbs $name
+            & $env:SIGN_HELPER $target
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $env:SIGNTOOL_PATH verify /pa /v $target
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Create tar.gz archive
+        env:
+          NAME: ${{ matrix.name }}
+          EXE: ${{ matrix.exe }}
+        run: tar -czf "out/superaligned-${NAME}.tar.gz" -C stage "superaligned${EXE}" "aclp-hook${EXE}" "superaligned-worker${EXE}"
 
       - name: Package macOS installer (.pkg)
         if: runner.os == 'macOS'
@@ -172,18 +408,35 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
           MSI_VERSION: ${{ steps.ver.outputs.msi_version }}
           WIX_ARCH: ${{ matrix.wix_arch }}
+          SIGNING_ENABLED: ${{ steps.win_sign_cfg.outputs.enabled }}
+          SIGN_HELPER: ${{ steps.win_sign.outputs.helper }}
         run: |
           $ErrorActionPreference = 'Stop'
           $stageAbs = (Resolve-Path 'stage').Path
           $outAbs = (Resolve-Path 'out').Path
           $iconAbs = (Resolve-Path 'packaging\windows\icon.ico').Path
+          $headerBmpAbs = (Resolve-Path 'packaging\windows\installer-header.bmp').Path
+          $sidebarBmpAbs = (Resolve-Path 'packaging\windows\installer-sidebar.bmp').Path
           $outZip = Join-Path $outAbs "superaligned-$($env:NAME).zip"
           $outExe = Join-Path $outAbs "superaligned-$($env:NAME)-setup.exe"
           $outMsi = Join-Path $outAbs "superaligned-$($env:NAME).msi"
 
           Compress-Archive -Path (Join-Path $stageAbs 'superaligned.exe'), (Join-Path $stageAbs 'aclp-hook.exe'), (Join-Path $stageAbs 'superaligned-worker.exe') -DestinationPath $outZip -Force
 
-          makensis "/DVERSION=$($env:VERSION)" "/DSTAGE_DIR=$stageAbs" "/DICON_PATH=$iconAbs" "/DOUTPUT_FILE=$outExe" packaging\windows\superaligned.nsi
+          $nsisArgs = @(
+            "/DVERSION=$($env:VERSION)",
+            "/DMSI_VERSION=$($env:MSI_VERSION)",
+            "/DSTAGE_DIR=$stageAbs",
+            "/DICON_PATH=$iconAbs",
+            "/DHEADER_BMP=$headerBmpAbs",
+            "/DSIDEBAR_BMP=$sidebarBmpAbs",
+            "/DOUTPUT_FILE=$outExe"
+          )
+          if ($env:SIGNING_ENABLED -eq 'true') {
+            $nsisArgs += "/DSIGN_UNINSTALLER_HELPER=$($env:SIGN_HELPER)"
+          }
+          $nsisArgs += 'packaging\windows\superaligned.nsi'
+          & makensis @nsisArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           wix build -arch $env:WIX_ARCH -pdbtype none -d "Version=$($env:MSI_VERSION)" -d "StageDir=$stageAbs" -d "IconPath=$iconAbs" -o $outMsi packaging\windows\superaligned.wxs
@@ -194,6 +447,54 @@ jobs:
             if (-not (Test-Path -LiteralPath $artifact)) {
               throw "expected Windows artifact missing: $artifact"
             }
+          }
+
+      - name: Verify Windows installer PE VersionInfo
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outExe = (Resolve-Path "out\superaligned-$($env:NAME)-setup.exe").Path
+          $vi = (Get-Item -LiteralPath $outExe).VersionInfo
+          if ($vi.CompanyName -ne 'Superaligned S.r.l.') {
+            throw "Unexpected CompanyName on ${outExe}: got '$($vi.CompanyName)', expected 'Superaligned S.r.l.'"
+          }
+          if ($vi.ProductName -ne 'Superaligned CLI') {
+            throw "Unexpected ProductName on ${outExe}: got '$($vi.ProductName)', expected 'Superaligned CLI'"
+          }
+          Write-Host "VersionInfo ok: $outExe (CompanyName=$($vi.CompanyName), ProductName=$($vi.ProductName), FileVersion=$($vi.FileVersion))"
+
+      - name: Sign and verify Windows installers
+        if: runner.os == 'Windows' && steps.win_sign_cfg.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          NAME: ${{ matrix.name }}
+          SIGN_HELPER: ${{ steps.win_sign.outputs.helper }}
+          SIGNTOOL_PATH: ${{ steps.win_sign.outputs.signtool }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stageAbs = (Resolve-Path 'stage').Path
+          $outAbs = (Resolve-Path 'out').Path
+          $outExe = Join-Path $outAbs "superaligned-$($env:NAME)-setup.exe"
+          $outMsi = Join-Path $outAbs "superaligned-$($env:NAME).msi"
+
+          foreach ($installer in @($outExe, $outMsi)) {
+            & $env:SIGN_HELPER $installer
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+          $toVerify = @(
+            (Join-Path $stageAbs 'superaligned.exe'),
+            (Join-Path $stageAbs 'aclp-hook.exe'),
+            (Join-Path $stageAbs 'superaligned-worker.exe'),
+            $outExe,
+            $outMsi
+          )
+          foreach ($file in $toVerify) {
+            & $env:SIGNTOOL_PATH verify /pa /v $file
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
       - name: Write per-target checksums
@@ -208,6 +509,11 @@ jobs:
             fi
           done
           cat "${NAME}.sha256"
+
+      - name: Clean up temporary Windows signing files
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: Remove-Item -Path (Join-Path $env:RUNNER_TEMP 'azure-signing') -Recurse -Force -ErrorAction SilentlyContinue
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

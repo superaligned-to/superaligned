@@ -1,6 +1,6 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
-    Name="Superaligned"
+    Name="Superaligned CLI"
     Manufacturer="Superaligned S.r.l."
     Version="$(var.Version)"
     UpgradeCode="7A9F4D21-8E3B-4C5A-9B12-4F6D8E2C1A90"
@@ -13,7 +13,7 @@
     <Property Id="ARPURLINFOABOUT" Value="https://superaligned.to" />
 
     <StandardDirectory Id="LocalAppDataFolder">
-      <Directory Id="INSTALLFOLDER" Name="Superaligned">
+      <Directory Id="INSTALLFOLDER" Name="Superaligned CLI">
         <Directory Id="BINDIR" Name="bin" />
       </Directory>
     </StandardDirectory>
