@@ -1178,6 +1178,7 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
         min_relevance: None,
         curator: superaligned_worker::config::CuratorConfig::default(),
         learning: superaligned_worker::config::LearningConfig::default(),
+        telemetry: superaligned_worker::telemetry::WorkerTelemetryConfig::default(),
     };
 
     let listener = TcpListener::bind("127.0.0.1:0")

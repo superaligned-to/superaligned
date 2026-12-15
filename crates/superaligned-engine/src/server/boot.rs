@@ -15,8 +15,10 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::core::log;
+use crate::core::telemetry::{SHUTDOWN_FLUSH_TIMEOUT, Telemetry};
 use crate::server::backend::ServiceBackend;
 use crate::server::local::LocalAuth;
+use crate::server::metrics_server;
 use crate::server::pipeline::{Server, ServerCfg};
 use crate::server::seam::Auth;
 use crate::server::serve::{listen, serve};
@@ -63,6 +65,7 @@ fn fail<E: std::fmt::Display>(e: E) -> BootError {
 
 pub struct Booted {
     pub addr: SocketAddr,
+    metrics_addr: Option<SocketAddr>,
     stop: watch::Sender<bool>,
     tasks: Vec<JoinHandle<()>>,
     closer: Option<Box<dyn FnOnce() -> JoinHandle<()> + Send>>,
@@ -72,6 +75,11 @@ impl Booted {
     #[must_use]
     pub fn port(&self) -> u16 {
         self.addr.port()
+    }
+
+    #[must_use]
+    pub fn metrics_addr(&self) -> Option<SocketAddr> {
+        self.metrics_addr
     }
 
     pub async fn stop(mut self) {
@@ -187,8 +195,9 @@ fn open_network(key: &str, addr: &str) -> BootError {
 
 fn spawn_listeners<S, G>(
     auth: G,
-    backend: ServiceBackend<S>,
+    backend: Arc<ServiceBackend<S>>,
     http: TcpListener,
+    telemetry: Arc<Telemetry>,
     cfg: &Config,
     rx: &watch::Receiver<bool>,
 ) -> Vec<JoinHandle<()>>
@@ -196,13 +205,16 @@ where
     S: StorageLike + 'static,
     G: Auth,
 {
-    let server = Arc::new(Server::new(
-        auth,
-        Arc::new(backend),
-        ServerCfg {
-            policy: guard_policy_for(cfg),
-        },
-    ));
+    let server = Arc::new(
+        Server::new(
+            auth,
+            backend,
+            ServerCfg {
+                policy: guard_policy_for(cfg),
+            },
+        )
+        .with_telemetry(telemetry),
+    );
     let mut stop = rx.clone();
     vec![tokio::spawn(serve(
         http,
@@ -234,18 +246,64 @@ async fn assemble(
     let port = opts
         .port
         .unwrap_or(u16::try_from(cfg.listen_port).map_err(fail)?);
+    let telemetry_settings = cfg.telemetry.to_settings().map_err(BootError)?;
+    let telemetry = Telemetry::start(telemetry_settings).map_err(BootError)?;
+    let metrics_target = cfg.telemetry.metrics_socket_addr().map_err(BootError)?;
     let listener = listen(&cfg.listen_address, port).await.map_err(fail)?;
     let addr = listener.local_addr().map_err(fail)?;
+    let metrics_listener = match metrics_target {
+        Some(sock) => {
+            let l = TcpListener::bind(sock).await.map_err(fail)?;
+            let bound = l.local_addr().map_err(fail)?;
+            log::info(
+                "metrics",
+                "listening",
+                &[
+                    ("address", Value::String(bound.ip().to_string())),
+                    ("port", num(f64::from(bound.port()))),
+                ],
+            );
+            Some((l, bound))
+        }
+        None => None,
+    };
+    let metrics_addr = metrics_listener.as_ref().map(|(_, bound)| *bound);
     phase("listen", &mut at);
-    let backend = ServiceBackend {
+    let backend = Arc::new(ServiceBackend {
         svc: Arc::clone(&svc),
         graphs: Arc::clone(&graphs),
-    };
+    });
     let (stop, rx) = watch::channel(false);
     let mut tasks = match accounts {
-        None => spawn_listeners(LocalAuth::new(), backend, listener, &cfg, &rx),
-        Some(accounts) => spawn_listeners(TokenAuth::new(accounts), backend, listener, &cfg, &rx),
+        None => spawn_listeners(
+            LocalAuth::new(),
+            Arc::clone(&backend),
+            listener,
+            Arc::clone(&telemetry),
+            &cfg,
+            &rx,
+        ),
+        Some(accounts) => spawn_listeners(
+            TokenAuth::new(accounts),
+            Arc::clone(&backend),
+            listener,
+            Arc::clone(&telemetry),
+            &cfg,
+            &rx,
+        ),
     };
+    if let Some((ml, _)) = metrics_listener {
+        let mut stop_rx = rx.clone();
+        let metrics_backend: Arc<dyn crate::server::seam::Backend<()>> = backend;
+        tasks.push(tokio::spawn(metrics_server::serve(
+            ml,
+            Arc::clone(&telemetry),
+            metrics_backend,
+            async move {
+                stopped(&mut stop_rx).await;
+            },
+        )));
+    }
     if graphs.embeddings().is_enabled() {
         let handle =
             Arc::clone(graphs.embeddings()).spawn_background_loop(Arc::clone(&graphs), rx.clone());
@@ -277,11 +335,13 @@ async fn assemble(
                     &[],
                 );
             }
+            telemetry.shutdown(SHUTDOWN_FLUSH_TIMEOUT).await;
             let _ = closer().await;
         })
     });
     Ok(Booted {
         addr,
+        metrics_addr,
         stop,
         tasks,
         closer: Some(closer),

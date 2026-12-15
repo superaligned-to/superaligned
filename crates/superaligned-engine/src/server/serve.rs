@@ -20,6 +20,8 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use crate::core::log;
+use crate::core::telemetry::otlp::{AttrValue, SpanKind, SpanRecord, SpanStatus, now_unix_nanos};
+use crate::core::telemetry::{self, metrics::normalize_method};
 use crate::server::pipeline::{Head, Server, panic_reply};
 use crate::server::reply::{Reply, err_reply};
 use crate::server::routes::match_route;
@@ -129,8 +131,11 @@ fn route_label<G: Auth>(server: &Server<G>, method: &str, path: &str) -> String 
     if let Some((route, _)) = match_route(server.backend.routes(), &key) {
         return route.key.to_owned();
     }
+    if let Some((route, _)) = match_route(server.backend.internal_routes(), &key) {
+        return route.key.to_owned();
+    }
     match key.as_str() {
-        "POST /mcp" | "GET /healthz" => key,
+        "POST /mcp" | "GET /healthz" | "GET /readyz" => key,
         _ => "other".to_owned(),
     }
 }
@@ -155,17 +160,89 @@ async fn observed<G: Auth>(
     let route = route_label(&server, req.method().as_str(), req.uri().path());
     let id = request_id(req.headers().get("x-request-id"));
     let method = req.method().as_str().to_owned();
-    let mut scope = Some(log::Scope { id: id.clone() });
+    let traceparent = req
+        .headers()
+        .get("traceparent")
+        .and_then(|v| v.to_str().ok());
+    let tracestate = req
+        .headers()
+        .get("tracestate")
+        .and_then(|v| v.to_str().ok());
+    let tel = Arc::clone(&server.telemetry);
+    let trace = tel.extract_trace(traceparent, tracestate);
+    let mut scope = Some(log::Scope::with_trace(
+        id.clone(),
+        trace.trace_id.clone(),
+        trace.span_id.clone(),
+    ));
+    let _in_flight = tel.metrics().track_in_flight();
     let started = Instant::now();
+    let start_ns = if trace.sampled && tel.has_exporter() {
+        now_unix_nanos()
+    } else {
+        0
+    };
     let mut res = {
-        let fut = respond(server, req, &route, limit);
+        let fut = telemetry::scope(
+            Arc::clone(&tel),
+            trace.clone(),
+            respond(server, req, &route, limit),
+        );
         tokio::pin!(fut);
         std::future::poll_fn(|cx| log::scoped(&mut scope, || fut.as_mut().poll(cx))).await
     };
-    if let (Ok(r), Ok(v)) = (res.as_mut(), HeaderValue::from_str(&id)) {
-        r.headers_mut().insert("x-request-id", v);
+    if let Ok(r) = res.as_mut() {
+        if let Ok(v) = HeaderValue::from_str(&id) {
+            r.headers_mut().insert("x-request-id", v);
+        }
+        if let Ok(v) = HeaderValue::from_str(&trace.to_traceparent()) {
+            r.headers_mut().insert("traceparent", v);
+        }
+        if let Some(ts) = &trace.tracestate
+            && let Ok(v) = HeaderValue::from_str(ts)
+        {
+            r.headers_mut().insert("tracestate", v);
+        }
     }
+    let elapsed_secs = started.elapsed().as_secs_f64();
     let status = res.as_ref().map_or(500, |r| r.status().as_u16());
+    tel.metrics()
+        .record_http(&method, &route, status, elapsed_secs);
+    let is_probe = matches!(
+        route.as_str(),
+        "GET /healthz" | "GET /readyz" | "GET /v1/metrics"
+    );
+    if trace.sampled && tel.has_exporter() && (!is_probe || trace.parent_span_id.is_some()) {
+        let end_ns = now_unix_nanos();
+        let span_status = if status >= 500 {
+            SpanStatus::Error
+        } else {
+            SpanStatus::Ok
+        };
+        tel.emit_span(SpanRecord {
+            trace_id: trace.trace_id,
+            span_id: trace.span_id,
+            parent_span_id: trace.parent_span_id,
+            name: route.clone(),
+            kind: SpanKind::Server,
+            start_ns,
+            end_ns,
+            attributes: vec![
+                (
+                    "http.request.method".to_owned(),
+                    AttrValue::Str(normalize_method(&method).to_owned()),
+                ),
+                ("http.route".to_owned(), AttrValue::Str(route.clone())),
+                (
+                    "http.response.status_code".to_owned(),
+                    AttrValue::Int(i64::from(status)),
+                ),
+                ("request.id".to_owned(), AttrValue::Str(id)),
+            ],
+            status: span_status,
+            status_message: None,
+        });
+    }
     log::scoped(&mut scope, || {
         log::info(
             "server",
@@ -174,7 +251,7 @@ async fn observed<G: Auth>(
                 ("method", Value::String(method)),
                 ("route", Value::String(route)),
                 ("status", num(f64::from(status))),
-                ("latency_ms", num(started.elapsed().as_secs_f64() * 1000.0)),
+                ("latency_ms", num(elapsed_secs * 1000.0)),
             ],
         );
     });

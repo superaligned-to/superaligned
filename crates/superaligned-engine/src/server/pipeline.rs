@@ -1,7 +1,11 @@
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::core::access::GraphName;
 use crate::core::json::num;
+use crate::core::telemetry::metrics::PROMETHEUS_CONTENT_TYPE;
+use crate::core::telemetry::otlp::{AttrValue, SpanKind};
+use crate::core::telemetry::{self, Telemetry};
 use crate::server::transport::{
     BrowserGuardInput, GuardPolicy, ParsedUrl, absolute_form_host, browser_guard_refusal,
     host_refusal, hostname_of, is_api_path, is_json_content_type,
@@ -25,6 +29,7 @@ pub struct Server<G: Auth> {
     pub(crate) auth: G,
     pub(crate) backend: Arc<dyn Backend<G::Principal>>,
     pub(crate) policy: GuardPolicy,
+    pub(crate) telemetry: Arc<Telemetry>,
 }
 
 pub struct Head {
@@ -169,7 +174,14 @@ impl<G: Auth> Server<G> {
             auth,
             backend,
             policy: cfg.policy,
+            telemetry: Telemetry::disabled(),
         }
+    }
+
+    #[must_use]
+    pub fn with_telemetry(mut self, telemetry: Arc<Telemetry>) -> Self {
+        self.telemetry = telemetry;
+        self
     }
 
     pub(crate) fn check_head(&self, head: &Head) -> Result<ParsedUrl, Reply> {
@@ -313,16 +325,48 @@ impl<G: Auth> Server<G> {
         graph: &GraphName,
         body: &Value,
     ) -> Result<Value, Fail> {
-        if let Some(tool) = tool_of(body) {
-            let need = need_of(tool).ok_or_else(|| Fail::new(403, "the tool declares no scope"))?;
-            match requested_tool_graph(tool, body) {
-                Some(Some(target)) => need.check(&admitted.access, &target)?,
+        let started = Instant::now();
+        let rpc_method = body
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        let known_tool = tool_of(body);
+        let metric_tool = if rpc_method == "tools/call" {
+            known_tool
+                .and_then(|t| t.get("name").and_then(Value::as_str))
+                .unwrap_or("other")
+        } else {
+            match rpc_method {
+                "initialize" | "tools/list" | "ping" => rpc_method,
+                _ => "other",
+            }
+        };
+        if let Some(tool) = known_tool {
+            let need = match need_of(tool) {
+                Some(need) => need,
+                None => {
+                    telemetry::record_mcp_call(
+                        metric_tool,
+                        "denied",
+                        started.elapsed().as_secs_f64(),
+                    );
+                    return Err(Fail::new(403, "the tool declares no scope"));
+                }
+            };
+            let check_res = match requested_tool_graph(tool, body) {
+                Some(Some(target)) => need.check(&admitted.access, &target),
                 Some(None) => {
-                    if !matches!(need, Need::Graph(_)) {
-                        need.check(&admitted.access, graph)?;
+                    if matches!(need, Need::Graph(_)) {
+                        Ok(())
+                    } else {
+                        need.check(&admitted.access, graph)
                     }
                 }
-                None => need.check(&admitted.access, graph)?,
+                None => need.check(&admitted.access, graph),
+            };
+            if let Err(denied) = check_res {
+                telemetry::record_mcp_call(metric_tool, "denied", started.elapsed().as_secs_f64());
+                return Err(denied.into());
             }
         }
         let call = McpCall {
@@ -331,7 +375,54 @@ impl<G: Auth> Server<G> {
             graph,
             rpc: body,
         };
-        self.backend.mcp(&call).await
+        let mut attrs = vec![
+            (
+                "mcp.method".to_owned(),
+                AttrValue::Str(rpc_method.to_owned()),
+            ),
+            (
+                "mcp.tool".to_owned(),
+                AttrValue::Str(metric_tool.to_owned()),
+            ),
+            (
+                "superaligned.graph".to_owned(),
+                AttrValue::Str(graph.as_str().to_owned()),
+            ),
+        ];
+        if let Some(meta_tp) = body
+            .pointer("/params/_meta/traceparent")
+            .and_then(Value::as_str)
+            .and_then(telemetry::trace_context::parse_traceparent)
+        {
+            attrs.push(("mcp.meta_trace_id".to_owned(), AttrValue::Str(meta_tp.0)));
+        }
+        let result = telemetry::in_span_with_outcome(
+            "mcp.call",
+            SpanKind::Server,
+            attrs,
+            |out| {
+                let is_err = out.get("error").is_some()
+                    || out.pointer("/result/isError").and_then(Value::as_bool) == Some(true);
+                vec![("mcp.is_error".to_owned(), AttrValue::Bool(is_err))]
+            },
+            self.backend.mcp(&call),
+        )
+        .await;
+        let outcome = match &result {
+            Ok(out) => {
+                if out.get("error").is_some()
+                    || out.pointer("/result/isError").and_then(Value::as_bool) == Some(true)
+                {
+                    "error"
+                } else {
+                    "ok"
+                }
+            }
+            Err(fail) if fail.status == 403 => "denied",
+            Err(_) => "error",
+        };
+        telemetry::record_mcp_call(metric_tool, outcome, started.elapsed().as_secs_f64());
+        result
     }
 
     async fn protected(&self, head: &Head, url: &ParsedUrl, body: Incoming) -> Reply {
@@ -452,6 +543,13 @@ impl<G: Auth> Server<G> {
         let Some((route, params)) = hit else {
             return Err(Fail::new(404, format!("no such route: {key}")));
         };
+        if route.key == "GET /v1/metrics" {
+            return Ok(Reply::text(
+                200,
+                PROMETHEUS_CONTENT_TYPE,
+                self.telemetry.render_metrics(),
+            ));
+        }
         let call = Call {
             key: route.key,
             id: params.id(),

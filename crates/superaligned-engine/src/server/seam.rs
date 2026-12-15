@@ -69,6 +69,12 @@ impl From<Denied> for Fail {
     }
 }
 
+impl std::fmt::Display for Fail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+
 pub enum Out {
     Json(Value),
     Coded(u16, Value),

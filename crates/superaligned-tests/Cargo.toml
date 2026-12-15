@@ -60,6 +60,10 @@ name = "wire_access_log"
 path = "tests/wire/access_log.rs"
 
 [[test]]
+name = "wire_telemetry"
+path = "tests/wire/telemetry.rs"
+
+[[test]]
 name = "wire_http_transport"
 path = "tests/wire/http_transport.rs"
 

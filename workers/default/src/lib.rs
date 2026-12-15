@@ -11,6 +11,7 @@ pub mod hook;
 pub mod install;
 pub mod mcp;
 pub mod scrub;
+pub mod telemetry;
 
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
@@ -64,11 +65,20 @@ pub struct Worker {
     pub client: Client,
     pub agent: Agent,
     pub routes: GraphRouter,
+    pub telemetry: Arc<telemetry::WorkerTelemetry>,
     max_concurrency: usize,
 }
 
 impl Worker {
     pub fn new(cfg: &WorkerConfig) -> Result<Self, String> {
+        let telemetry = telemetry::WorkerTelemetry::start(&cfg.telemetry)?;
+        Self::new_with_telemetry(cfg, telemetry)
+    }
+
+    pub fn new_with_telemetry(
+        cfg: &WorkerConfig,
+        telemetry: Arc<telemetry::WorkerTelemetry>,
+    ) -> Result<Self, String> {
         let mcp = Mcp::new(&cfg.server_url, cfg.token.clone())?;
         Ok(Self {
             client: client(cfg)?,
@@ -79,6 +89,7 @@ impl Worker {
                 cfg.learning.clone(),
             )?,
             routes: cfg.graph_router(),
+            telemetry,
             max_concurrency: cfg.effective_max_concurrency(),
         })
     }
@@ -92,36 +103,110 @@ impl Worker {
         self.agent.provider == InferenceProvider::Passthrough
     }
 
+    fn provider_label(&self) -> &'static str {
+        match &self.agent.provider {
+            InferenceProvider::Passthrough => "passthrough",
+            InferenceProvider::OpenAi { .. } => "openai",
+            InferenceProvider::Anthropic { .. } => "anthropic",
+            InferenceProvider::Harness { kind, .. } => kind.as_str(),
+        }
+    }
+
     pub async fn session(&self, graph: &str, key: &str, turns: &[Turn]) -> Result<(), String> {
-        let group_ws = session_group_workspace(turns);
-        let resolved_ws = session_workspace(turns);
-        let harness = session_harness(turns);
-        if self.passthrough() {
-            let ops = turns.iter().map(|t| {
-                let mut w = BatchWrite::new(&t.content, "fact")
-                    .session_key(key)
-                    .observed_at(&t.at)
-                    .condition(BatchWriteCondition::IfAbsentByHash);
-                if let Some(ws) = passthrough_turn_workspace(t, group_ws, resolved_ws) {
-                    w = w.workspace(ws);
-                }
-                BatchOp::write(w)
+        let provider_label = self.provider_label();
+        let started = std::time::Instant::now();
+        let trace = self.telemetry.start_root_trace();
+        let start_ns = if trace.sampled && self.telemetry.has_exporter() {
+            telemetry::now_unix_nanos()
+        } else {
+            0
+        };
+        let res = telemetry::scope(Arc::clone(&self.telemetry), trace.clone(), async {
+            let group_ws = session_group_workspace(turns);
+            let resolved_ws = session_workspace(turns);
+            let harness = session_harness(turns);
+            if self.passthrough() {
+                let ops = turns.iter().map(|t| {
+                    let mut w = BatchWrite::new(&t.content, "fact")
+                        .session_key(key)
+                        .observed_at(&t.at)
+                        .condition(BatchWriteCondition::IfAbsentByHash);
+                    if let Some(ws) = passthrough_turn_workspace(t, group_ws, resolved_ws) {
+                        w = w.workspace(ws);
+                    }
+                    BatchOp::write(w)
+                });
+                let ids = turns
+                    .first()
+                    .zip(turns.last())
+                    .map(|(a, b)| format!("{}:{}", a.id, b.id));
+                return self
+                    .store(graph, key, harness, ops.collect(), &ids.unwrap_or_default())
+                    .await;
+            }
+            let parts = transcript(turns, MAX_CHARS);
+            let n = parts.len();
+            for (i, part) in parts.iter().enumerate() {
+                let src = session_prompt_source(key, i + 1, n, resolved_ws, harness);
+                telemetry::in_span_result(
+                    "worker.llm",
+                    telemetry::SpanKind::Client,
+                    vec![
+                        (
+                            "superaligned.provider".to_owned(),
+                            telemetry::AttrValue::Str(provider_label.to_owned()),
+                        ),
+                        (
+                            "superaligned.part".to_owned(),
+                            telemetry::AttrValue::Int((i + 1) as i64),
+                        ),
+                    ],
+                    self.agent.run(graph, &src, part),
+                )
+                .await?;
+            }
+            Ok(())
+        })
+        .await;
+        let outcome = if res.is_ok() { "ok" } else { "error" };
+        self.telemetry.metrics().record_extraction(
+            provider_label,
+            outcome,
+            started.elapsed().as_secs_f64(),
+        );
+        if trace.sampled && self.telemetry.has_exporter() {
+            let end_ns = telemetry::now_unix_nanos();
+            let (status, status_message) = match &res {
+                Ok(()) => (telemetry::SpanStatus::Ok, None),
+                Err(e) => (telemetry::SpanStatus::Error, Some(e.clone())),
+            };
+            self.telemetry.emit_span(telemetry::SpanRecord {
+                trace_id: trace.trace_id,
+                span_id: trace.span_id,
+                parent_span_id: trace.parent_span_id,
+                name: "worker.extract".to_owned(),
+                kind: telemetry::SpanKind::Internal,
+                start_ns,
+                end_ns,
+                attributes: vec![
+                    (
+                        "superaligned.graph".to_owned(),
+                        telemetry::AttrValue::Str(graph.to_owned()),
+                    ),
+                    (
+                        "superaligned.provider".to_owned(),
+                        telemetry::AttrValue::Str(provider_label.to_owned()),
+                    ),
+                    (
+                        "superaligned.turn_count".to_owned(),
+                        telemetry::AttrValue::Int(turns.len() as i64),
+                    ),
+                ],
+                status,
+                status_message,
             });
-            let ids = turns
-                .first()
-                .zip(turns.last())
-                .map(|(a, b)| format!("{}:{}", a.id, b.id));
-            return self
-                .store(graph, key, harness, ops.collect(), &ids.unwrap_or_default())
-                .await;
         }
-        let parts = transcript(turns, MAX_CHARS);
-        let n = parts.len();
-        for (i, part) in parts.iter().enumerate() {
-            let src = session_prompt_source(key, i + 1, n, resolved_ws, harness);
-            self.agent.run(graph, &src, part).await?;
-        }
-        Ok(())
+        res
     }
 
     pub async fn document_with(
@@ -177,18 +262,37 @@ impl Worker {
         if ops.is_empty() {
             return Ok(());
         }
+        let op_count = ops.len() as i64;
         let mut batch = ApplyBatch::new(ops)
             .idempotency_key(format!("worker:{graph}:{key}:{id}"))
             .session_key(key);
         if let Some(a) = agent {
             batch = batch.agent(a);
         }
-        self.client
-            .graphs()
-            .apply(graph, &batch)
-            .await
-            .map(|_| ())
-            .map_err(|e| format!("apply: {e}"))
+        let client = telemetry::attach_traceparent(&self.client);
+        telemetry::in_span_result(
+            "worker.engine_write",
+            telemetry::SpanKind::Client,
+            vec![
+                (
+                    "superaligned.graph".to_owned(),
+                    telemetry::AttrValue::Str(graph.to_owned()),
+                ),
+                (
+                    "superaligned.op_count".to_owned(),
+                    telemetry::AttrValue::Int(op_count),
+                ),
+            ],
+            async {
+                client
+                    .graphs()
+                    .apply(graph, &batch)
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| format!("apply: {e}"))
+            },
+        )
+        .await
     }
 }
 
@@ -426,7 +530,7 @@ pub async fn probe_health(url: &str) -> Result<(), String> {
     }
 }
 
-fn serve_meta(cfg: &WorkerConfig) -> hook::ServeMeta {
+fn serve_meta(cfg: &WorkerConfig, telemetry: Arc<telemetry::WorkerTelemetry>) -> hook::ServeMeta {
     let (provider, model) = match &cfg.provider {
         InferenceProvider::Passthrough => ("passthrough".to_owned(), None),
         InferenceProvider::OpenAi { model, .. } => ("openai".to_owned(), Some(model.clone())),
@@ -449,6 +553,7 @@ fn serve_meta(cfg: &WorkerConfig) -> hook::ServeMeta {
         min_relevance: cfg.min_relevance,
         curator: cfg.curator.clone(),
         learning: cfg.learning.clone(),
+        telemetry,
     }
 }
 
@@ -644,7 +749,22 @@ pub async fn serve(
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
     let buf = Arc::new(Buffer::open(&cfg.state_dir)?);
-    let w = Worker::new(&cfg)?;
+    let telemetry = telemetry::WorkerTelemetry::start(&cfg.telemetry)?;
+    let metrics_listener = match cfg.telemetry.metrics_address.as_deref() {
+        Some(raw) => {
+            let sock =
+                telemetry::parse_metrics_address(raw, telemetry::DEFAULT_WORKER_METRICS_PORT)?;
+            let ml = TcpListener::bind(sock)
+                .await
+                .map_err(|e| format!("bind metrics listener {sock}: {e}"))?;
+            if let Ok(bound) = ml.local_addr() {
+                eprintln!("superaligned-worker: metrics listening on {bound}");
+            }
+            Some(ml)
+        }
+        None => None,
+    };
+    let w = Worker::new_with_telemetry(&cfg, Arc::clone(&telemetry))?;
     let wake = Arc::new(Notify::new());
     let tick = (cfg.idle_flush / 4).clamp(Duration::from_millis(50), Duration::from_secs(1));
     let flusher = {
@@ -694,9 +814,12 @@ pub async fn serve(
     } else {
         None
     };
-    let meta = serve_meta(&cfg);
+    let meta = serve_meta(&cfg, Arc::clone(&telemetry));
     let res = hook::serve(
-        listener,
+        hook::ServeListeners {
+            aclp: listener,
+            metrics: metrics_listener,
+        },
         client(&cfg)?,
         cfg.graph_router(),
         buf,
@@ -709,6 +832,7 @@ pub async fn serve(
     if let Some(c) = consolidator {
         c.abort();
     }
+    telemetry.shutdown(telemetry::SHUTDOWN_FLUSH_TIMEOUT).await;
     res
 }
 
@@ -1135,6 +1259,7 @@ mod workspace_hint_tests {
             min_relevance: None,
             curator: crate::config::CuratorConfig::default(),
             learning: crate::config::LearningConfig::default(),
+            telemetry: crate::telemetry::WorkerTelemetryConfig::default(),
         };
         let mut graphs = super::initial_consolidation_graphs(&cfg);
         assert_eq!(graphs, vec!["default".to_owned(), "extra".to_owned()]);

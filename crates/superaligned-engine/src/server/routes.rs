@@ -128,7 +128,8 @@ pub const ROUTES: [Route; 21] = [
     read("POST /v1/graphs/{graph}/recalls"),
 ];
 
-pub const INTERNAL_ROUTES: [Route; 4] = [
+pub const INTERNAL_ROUTES: [Route; 5] = [
+    admin("GET /v1/metrics"),
     read("GET /v1/internal/embeddings/status"),
     write("POST /v1/internal/embeddings/backfill"),
     erase("POST /v1/internal/embeddings/clear"),

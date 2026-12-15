@@ -59,6 +59,9 @@ impl Mcp {
         if let Some(t) = &self.token {
             req = req.bearer_auth(t);
         }
+        if let Some(tp) = crate::telemetry::current_traceparent() {
+            req = req.header("traceparent", tp);
+        }
         let res = req.send().await.map_err(|e| {
             let safe = crate::agent::redact_secrets(&e.to_string(), self.token.as_deref());
             format!("mcp {method}: {safe}")

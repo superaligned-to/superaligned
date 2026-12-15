@@ -37,6 +37,28 @@ impl Level {
 
 pub struct Scope {
     pub id: String,
+    pub trace_id: Option<String>,
+    pub span_id: Option<String>,
+}
+
+impl Scope {
+    #[must_use]
+    pub fn new(id: String) -> Self {
+        Self {
+            id,
+            trace_id: None,
+            span_id: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_trace(id: String, trace_id: String, span_id: String) -> Self {
+        Self {
+            id,
+            trace_id: Some(trace_id),
+            span_id: Some(span_id),
+        }
+    }
 }
 
 thread_local! {
@@ -92,8 +114,19 @@ fn emit(level: Level, component: &str, msg: &str, fields: &[(&str, Value)]) {
         };
         entries.insert((*k).to_owned(), v);
     }
-    if let Some(id) = SCOPE.with(|c| c.borrow().as_ref().map(|sc| sc.id.clone())) {
+    let scoped_ids = SCOPE.with(|c| {
+        c.borrow()
+            .as_ref()
+            .map(|sc| (sc.id.clone(), sc.trace_id.clone(), sc.span_id.clone()))
+    });
+    if let Some((id, trace_id, span_id)) = scoped_ids {
         entries.insert("request_id".to_owned(), Value::String(id));
+        if let Some(tid) = trace_id {
+            entries.insert("trace_id".to_owned(), Value::String(tid));
+        }
+        if let Some(sid) = span_id {
+            entries.insert("span_id".to_owned(), Value::String(sid));
+        }
     }
     let line = Value::Object(entries).to_string();
     let sink = match SINK.lock() {
@@ -129,6 +162,7 @@ mod tests {
     use super::*;
 
     static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static LOCK: Mutex<()> = Mutex::new(());
 
     fn collect(line: &str) {
         LINES
@@ -143,6 +177,7 @@ mod tests {
 
     #[test]
     fn level_filters_and_scrubs_lines() {
+        let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
         set_sink(Some(collect));
 
         set_level(Level::Info);
@@ -188,9 +223,32 @@ mod tests {
 
     #[test]
     fn scope_tags_lines_and_restores_on_exit() {
-        let mut slot = Some(Scope {
-            id: "r1".to_owned(),
+        let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut slot = Some(Scope::with_trace(
+            "r1".to_owned(),
+            "4bf92f3577b34da6a3ce929d0e0e4736".to_owned(),
+            "00f067aa0ba902b7".to_owned(),
+        ));
+        set_sink(Some(collect));
+        set_level(Level::Info);
+        scoped(&mut slot, || {
+            info("core", "traced", &[]);
         });
+        let lines = take();
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("\"request_id\":\"r1\""), "{}", lines[0]);
+        assert!(
+            lines[0].contains("\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\""),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines[0].contains("\"span_id\":\"00f067aa0ba902b7\""),
+            "{}",
+            lines[0]
+        );
+        set_sink(None);
+
         let tagged = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             scoped(&mut slot, || {
                 assert!(SCOPE.with(|c| c.borrow().is_some()));

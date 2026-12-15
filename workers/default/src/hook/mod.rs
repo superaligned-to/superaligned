@@ -188,6 +188,7 @@ pub struct ServeMeta {
     pub min_relevance: Option<f64>,
     pub curator: CuratorConfig,
     pub learning: crate::config::LearningConfig,
+    pub telemetry: Arc<crate::telemetry::WorkerTelemetry>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2855,8 +2856,8 @@ impl Hooks {
             allow_group_dm,
             self.meta.strict_workspace,
         );
-        let res = self
-            .client
+        let client = crate::telemetry::attach_traceparent(&self.client);
+        let res = client
             .graphs()
             .recall(&scope.graph, &req)
             .await
@@ -3341,8 +3342,13 @@ fn callbacks(
         })
 }
 
+pub struct ServeListeners {
+    pub aclp: TcpListener,
+    pub metrics: Option<TcpListener>,
+}
+
 pub async fn serve(
-    listener: TcpListener,
+    listeners: ServeListeners,
     client: Client,
     routes: GraphRouter,
     buf: Arc<Buffer>,
@@ -3350,6 +3356,10 @@ pub async fn serve(
     meta: ServeMeta,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
+    let ServeListeners {
+        aclp: listener,
+        metrics: metrics_listener,
+    } = listeners;
     let public_addr = listener.local_addr().ok();
     let internal_listener = TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -3393,7 +3403,7 @@ pub async fn serve(
             .await;
     });
 
-    http_hooks::serve_front(listener, internal_addr, hooks, shutdown).await;
+    http_hooks::serve_front(listener, internal_addr, hooks, metrics_listener, shutdown).await;
 
     let _ = internal_stop.send(());
     let _ = internal_task.await;
@@ -3980,6 +3990,7 @@ mod tests {
                 min_relevance: None,
                 curator: CuratorConfig::default(),
                 learning: crate::config::LearningConfig::default(),
+                telemetry: crate::telemetry::WorkerTelemetry::disabled(),
             },
         };
         (hooks, buf)

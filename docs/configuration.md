@@ -51,7 +51,7 @@ No built-in type is locked: import a replacement or extension into `ontology_def
 
 ## Logging
 
-`log_level` is `error`, `warn`, or `info` (default `info`); `SUPERALIGNED_LOG_LEVEL` overrides it. Output is one JSON object per line with `ts`, `level`, `component`, and `msg`. Each HTTP request logs a `request` line with `method`, `route` (template, never raw URL), `status`, `latency_ms`, and `request_id` (taken from `x-request-id` if valid, otherwise generated and echoed back).
+`log_level` is `error`, `warn`, or `info` (default `info`); `SUPERALIGNED_LOG_LEVEL` overrides it. Output is one JSON object per line with `ts`, `level`, `component`, and `msg`. Each HTTP request logs a `request` line with `method`, `route` (template, never raw URL), `status`, `latency_ms`, `request_id` (taken from `x-request-id` if valid, otherwise generated and echoed back), `trace_id`, and `span_id` (from W3C `traceparent`, generated when absent or invalid, and echoed back on the response).
 
 ## Storage
 
@@ -68,22 +68,30 @@ Both local setups use role `memory` and database `superaligned`. A local cluster
 
 `superaligned-server` (the Docker image binary) reads environment variables instead of a config file. Secrets are `SUPERALIGNED_DATABASE_URL` and `SUPERALIGNED_ADMIN_TOKEN`. See [self-hosting.md](self-hosting.md) for the container deployment guide.
 
-| Variable                            | Key                    | Default   |
-| ----------------------------------- | ---------------------- | --------- |
-| `SUPERALIGNED_LOG_LEVEL`            | `log_level`            | `info`    |
-| `SUPERALIGNED_LISTEN_ADDRESS`       | `listen_address`       | `0.0.0.0` |
-| `SUPERALIGNED_LISTEN_PORT`          | `listen_port`          | `8787`    |
-| `SUPERALIGNED_AUTH_MODE`            | `auth_mode`            | `none`    |
-| `SUPERALIGNED_PUBLIC_URL`           | `public_url`           | none      |
-| `SUPERALIGNED_ALLOWED_HOSTS`        | `allowed_hosts`        | none      |
-| `SUPERALIGNED_PG_POOL_MAX`          | `pg_pool_max`          | `10`      |
-| `SUPERALIGNED_HTTP_MAX_CONNECTIONS` | `http_max_connections` | `64`      |
-| `SUPERALIGNED_PROJECTION_MEMORY_MB` | `projection_memory_mb` | `4096`    |
-| `SUPERALIGNED_EMBEDDINGS_MODE`      | `embeddings.mode`      | `off`     |
-| `SUPERALIGNED_EMBEDDINGS_BASE_URL`  | `embeddings.base_url`  | by mode   |
-| `SUPERALIGNED_EMBEDDINGS_MODEL`     | `embeddings.model`     | none      |
+| Variable                             | Key                         | Default               |
+| ------------------------------------ | --------------------------- | --------------------- |
+| `SUPERALIGNED_LOG_LEVEL`             | `log_level`                 | `info`                |
+| `SUPERALIGNED_LISTEN_ADDRESS`        | `listen_address`            | `0.0.0.0`             |
+| `SUPERALIGNED_LISTEN_PORT`           | `listen_port`               | `8787`                |
+| `SUPERALIGNED_AUTH_MODE`             | `auth_mode`                 | `none`                |
+| `SUPERALIGNED_PUBLIC_URL`            | `public_url`                | none                  |
+| `SUPERALIGNED_ALLOWED_HOSTS`         | `allowed_hosts`             | none                  |
+| `SUPERALIGNED_PG_POOL_MAX`           | `pg_pool_max`               | `10`                  |
+| `SUPERALIGNED_HTTP_MAX_CONNECTIONS`  | `http_max_connections`      | `64`                  |
+| `SUPERALIGNED_PROJECTION_MEMORY_MB`  | `projection_memory_mb`      | `4096`                |
+| `SUPERALIGNED_EMBEDDINGS_MODE`       | `embeddings.mode`           | `off`                 |
+| `SUPERALIGNED_EMBEDDINGS_BASE_URL`   | `embeddings.base_url`       | by mode               |
+| `SUPERALIGNED_EMBEDDINGS_MODEL`      | `embeddings.model`          | none                  |
+| `SUPERALIGNED_METRICS_ADDRESS`       | `telemetry.metrics_address` | none                  |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`        | `telemetry.otlp_endpoint`   | none                  |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | —                           | none                  |
+| `OTEL_EXPORTER_OTLP_HEADERS`         | —                           | none                  |
+| `OTEL_SERVICE_NAME`                  | `telemetry.service_name`    | `superaligned-server` |
+| `OTEL_RESOURCE_ATTRIBUTES`           | —                           | none                  |
+| `OTEL_TRACES_SAMPLER_ARG`            | `telemetry.sample_ratio`    | `1.0`                 |
+| `OTEL_SDK_DISABLED`                  | —                           | `false`               |
 
-Only `SUPERALIGNED_LOG_LEVEL` overrides a `config.toml` file; the rest apply when `superaligned-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.
+`SUPERALIGNED_LOG_LEVEL`, `SUPERALIGNED_METRICS_ADDRESS`, and the `OTEL_*` variables override `config.toml`; the remaining `SUPERALIGNED_*` variables apply when `superaligned-server` builds its configuration from the environment. An empty or whitespace-only value counts as unset.
 
 Superaligned keeps its engine catalog tables in schema `memory` (override with `?schema=<name>` in `database_url`) and creates an isolated PostgreSQL schema per named graph, `memory_g_<name>`, so a graph name is at most 54 bytes. On first start with the default schema, a database still on the pre-0.6 layout has schema `bfm` and its `bfm_g_<name>` graph schemas renamed to `memory` and `memory_g_<name>` in one transaction; other schemas in the database, such as Superaligned Desktop's `superaligned`, are left untouched. The rename refuses, changing nothing, if schema `memory` or a `memory_g_<name>` schema already exists or a graph name would exceed PostgreSQL's 63-byte schema name limit. The database role must own schema `bfm` and every `bfm_g_<name>` schema and hold `CREATE` on the database; otherwise the server refuses to start and names the schema: transfer ownership with `alter schema bfm owner to <role>`, or keep the old layout with `?schema=bfm`. Stop every pre-0.6 server, worker and `bfm` service before you start 0.6 or run `superaligned doctor`, because either one performs the rename and an old server left running fails its queries and can recreate an empty `bfm` schema.
 
@@ -137,6 +145,25 @@ dormancy_days_ephemeral = 14.0
 ```
 
 Toggle the full subsystem with `superaligned config disable learning --restart` / `superaligned config enable learning --restart` (or set `SUPERALIGNED_LEARNING_ENABLED=false`), or toggle individual pieces (`learning-corrections`, `learning-corroboration`, `learning-consolidation`, `learning-decay`). Run consolidation on demand with `superaligned consolidate [--dry-run]`.
+
+## Observability (`[telemetry]`)
+
+Prometheus metrics and OpenTelemetry OTLP/HTTP JSON trace export are configurable in `config.toml` under `[telemetry]` or via standard environment variables (`SUPERALIGNED_METRICS_ADDRESS` and `OTEL_*`):
+
+```toml
+[telemetry]
+metrics_address = "127.0.0.1:9464"
+otlp_endpoint = "http://127.0.0.1:4318"
+service_name = "superaligned-server"
+sample_ratio = 1.0
+```
+
+- `metrics_address`: optional dedicated Prometheus scrape listener (`ip` or `ip:port`, default port `9464`). Serves only `/metrics`, `/healthz`, and `/readyz`. `GET /v1/metrics` on the main port is always available (admin-scoped in `tokens` mode, open on loopback in `none` mode).
+- `otlp_endpoint`: optional OTLP/HTTP base URL for trace export (appends `/v1/traces`). Override with `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`. Pass collector authentication headers via `OTEL_EXPORTER_OTLP_HEADERS` (never written to config files or logs).
+- `service_name`: OpenTelemetry `service.name` resource attribute (default `"superaligned-server"`).
+- `sample_ratio`: parent-based root trace sampling ratio in `[0.0, 1.0]` (default `1.0` when an OTLP endpoint is configured).
+
+Worker telemetry uses `[telemetry]` in `worker.toml` (`metrics_address`, `otlp_endpoint`, `service_name`, `sample_ratio`), `--metrics-listen <addr>`, or `SUPERALIGNED_WORKER_METRICS_ADDRESS` (default port `9465`) alongside standard `OTEL_*` variables. See [self-hosting.md](self-hosting.md#observability) for Docker Compose and Prometheus/Jaeger setup.
 
 ## Authentication
 

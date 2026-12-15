@@ -144,6 +144,7 @@ mod tests {
             min_relevance: None,
             curator: crate::config::CuratorConfig::default(),
             learning: crate::config::LearningConfig::default(),
+            telemetry: crate::telemetry::WorkerTelemetryConfig::default(),
         }
     }
 
