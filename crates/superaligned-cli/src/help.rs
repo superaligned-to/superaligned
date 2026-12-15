@@ -929,14 +929,16 @@ pub fn page(topic: &str) -> Option<Page> {
             footer: None,
         },
         "service" => Page {
-            usage: &["service <install|uninstall|restart|status> [options]"],
-            about: "Install, restart, inspect, or remove the background server and worker services (launchd on macOS, systemd on Linux).",
+            usage: &["service <install|uninstall|start|stop|restart|status> [options]"],
+            about: "Install, start, stop, restart, inspect, or remove the background server and worker services (launchd on macOS, systemd on Linux, Task Scheduler on Windows).",
             sections: &[
                 (
                     "Commands",
                     &[
                         ("install", "Install and start the background services"),
                         ("uninstall", "Stop and remove the background services"),
+                        ("start", "Start the installed background services"),
+                        ("stop", "Stop the running background services"),
                         ("restart", "Restart the background services"),
                         ("status", "Show background service status"),
                     ],

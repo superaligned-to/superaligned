@@ -14,6 +14,36 @@ use std::os::unix::fs::{
 
 pub(crate) const UNIX_SOCKETS: bool = cfg!(unix);
 
+pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+pub fn configure_no_window(cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
+pub fn configure_background_process(cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
+pub fn configure_tokio_no_window(cmd: &mut tokio::process::Command) {
+    configure_no_window(cmd.as_std_mut());
+}
+
 pub const EXTRA_BIN_DIRS: &[&str] = if cfg!(target_os = "macos") {
     &["/opt/homebrew/bin", "/usr/local/bin"]
 } else {
@@ -299,5 +329,16 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn windows_creation_flag_constants_and_command_helpers_are_callable() {
+        assert_eq!(CREATE_NO_WINDOW, 0x0800_0000);
+        assert_eq!(CREATE_NEW_PROCESS_GROUP, 0x0000_0200);
+        let mut std_cmd = command("superaligned");
+        configure_no_window(&mut std_cmd);
+        configure_background_process(&mut std_cmd);
+        let mut tokio_cmd = tokio_command("superaligned");
+        configure_tokio_no_window(&mut tokio_cmd);
     }
 }

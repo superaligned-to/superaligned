@@ -156,6 +156,15 @@ pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> Command
             res.err.extend(err);
             res.exit_code = 1;
         }
+    } else if cfg!(target_os = "windows") {
+        let (out, err) =
+            super::windows_service::doctor_report(cfg, &super::windows_service::real_ctx(sys))
+                .await;
+        res.out.extend(out);
+        if !err.is_empty() {
+            res.err.extend(err);
+            res.exit_code = 1;
+        }
     }
     res.out
         .extend(super::worker::doctor_report_in(&sys.home, &sys.env).await);
