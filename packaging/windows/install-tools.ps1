@@ -36,6 +36,22 @@ function Invoke-DownloadWithRetry {
   }
 }
 
+function Invoke-VerifiedDownload {
+  param(
+    [Parameter(Mandatory = $true)][string]$Url,
+    [Parameter(Mandatory = $true)][string]$ExpectedSha256,
+    [Parameter(Mandatory = $true)][string]$OutFile,
+    [Parameter(Mandatory = $true)][string]$Label,
+    [string]$UserAgent = ''
+  )
+  Invoke-DownloadWithRetry -Url $Url -OutFile $OutFile -UserAgent $UserAgent
+  $actualSha256 = (Get-FileHash -LiteralPath $OutFile -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($actualSha256 -ne $ExpectedSha256.ToLowerInvariant()) {
+    Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+    throw "$Label SHA-256 mismatch: expected $ExpectedSha256, got $actualSha256"
+  }
+}
+
 function Expand-VerifiedZip {
   param(
     [Parameter(Mandatory = $true)][string]$Url,
@@ -45,11 +61,7 @@ function Expand-VerifiedZip {
     [Parameter(Mandatory = $true)][string]$Label,
     [string]$UserAgent = ''
   )
-  Invoke-DownloadWithRetry -Url $Url -OutFile $ArchivePath -UserAgent $UserAgent
-  $actualSha256 = (Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-  if ($actualSha256 -ne $ExpectedSha256) {
-    throw "$Label SHA-256 mismatch: expected $ExpectedSha256, got $actualSha256"
-  }
+  Invoke-VerifiedDownload -Url $Url -ExpectedSha256 $ExpectedSha256 -OutFile $ArchivePath -Label $Label -UserAgent $UserAgent
   if (Test-Path -LiteralPath $DestinationDir) {
     Remove-Item -LiteralPath $DestinationDir -Recurse -Force
   }
@@ -70,11 +82,54 @@ if (-not (Test-Path -LiteralPath (Join-Path $nsisBinDir 'makensis.exe'))) {
 }
 Add-Content -Path $env:GITHUB_PATH -Value $nsisBinDir
 
-if (-not (Get-Command wix -ErrorAction SilentlyContinue)) {
-  dotnet tool install --global wix --version 5.0.2
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$wixVersion = '5.0.2'
+$wixSha256 = 'f30ef0c74e2a986126539c5780be93ac24e8136eaf723b1937b26272703ae173'
+$wixUrl = "https://api.nuget.org/v3-flatcontainer/wix/$wixVersion/wix.$wixVersion.nupkg"
+$wixFeedDir = Join-Path $toolsDir 'wix-feed'
+$wixToolDir = Join-Path $toolsDir 'wix'
+$wixNugetConfig = Join-Path $toolsDir 'wix-nuget.config'
+if (Test-Path -LiteralPath $wixFeedDir) {
+  Remove-Item -LiteralPath $wixFeedDir -Recurse -Force
 }
-Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE '.dotnet\tools')
+if (Test-Path -LiteralPath $wixToolDir) {
+  Remove-Item -LiteralPath $wixToolDir -Recurse -Force
+}
+New-Item -ItemType Directory -Path $wixFeedDir -Force | Out-Null
+$wixNupkgPath = Join-Path $wixFeedDir "wix.$wixVersion.nupkg"
+$wixInstallExitCode = 0
+try {
+  Invoke-VerifiedDownload -Url $wixUrl -ExpectedSha256 $wixSha256 -OutFile $wixNupkgPath -Label "WiX $wixVersion"
+  $wixFeedDirAbs = (Resolve-Path -LiteralPath $wixFeedDir).Path
+  $escapedWixFeedDir = [System.Security.SecurityElement]::Escape($wixFeedDirAbs)
+  $wixNugetConfigXml = @(
+    '<?xml version="1.0" encoding="utf-8"?>',
+    '<configuration>',
+    '  <packageSources>',
+    '    <clear />',
+    "    <add key=`"wix-local`" value=`"$escapedWixFeedDir`" />",
+    '  </packageSources>',
+    '  <disabledPackageSources>',
+    '    <clear />',
+    '  </disabledPackageSources>',
+    '  <fallbackPackageFolders>',
+    '    <clear />',
+    '  </fallbackPackageFolders>',
+    '</configuration>'
+  ) -join "`n"
+  Set-Content -LiteralPath $wixNugetConfig -Value $wixNugetConfigXml -Encoding utf8NoBOM
+  & dotnet tool install --tool-path $wixToolDir --configfile $wixNugetConfig --no-cache wix --version $wixVersion
+  $wixInstallExitCode = $LASTEXITCODE
+} finally {
+  Remove-Item -LiteralPath $wixFeedDir -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $wixNugetConfig -Force -ErrorAction SilentlyContinue
+}
+if ($wixInstallExitCode -ne 0) {
+  exit $wixInstallExitCode
+}
+if (-not (Test-Path -LiteralPath (Join-Path $wixToolDir 'wix.exe'))) {
+  throw "wix.exe not found under $wixToolDir"
+}
+Add-Content -Path $env:GITHUB_PATH -Value $wixToolDir
 
 if (-not $WithSigning) {
   exit 0

@@ -11,7 +11,7 @@ InstallDirRegKey HKCU "Software\Superaligned\CLI" "InstallDir"
 RequestExecutionLevel user
 
 !ifdef SIGN_UNINSTALLER_HELPER
-  !uninstfinalize '""${SIGN_UNINSTALLER_HELPER}" "%1""' = 0
+  !uninstfinalize '"${SIGN_UNINSTALLER_HELPER}" "%1"' = 0
 !endif
 
 !define MUI_ICON "${ICON_PATH}"
