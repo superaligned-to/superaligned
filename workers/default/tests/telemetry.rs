@@ -161,6 +161,7 @@ async fn worker_propagates_traceparent_exports_otlp_and_serves_metrics() {
         session_dedup: true,
         session_instructions: false,
         strict_workspace: true,
+        include_playbooks: true,
         min_relevance: None,
         curator: CuratorConfig::default(),
         learning: LearningConfig {

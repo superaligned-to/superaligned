@@ -1,7 +1,7 @@
 use crate::Worker;
 use crate::agent::{CHECK, called, extract_harness_output_hint, redact_secrets};
 use crate::config::{InferenceProvider, WorkerConfig};
-use crate::mcp::TOOLS;
+use crate::mcp::REQUIRED_TOOLS;
 
 #[must_use]
 pub fn describe(provider: &InferenceProvider) -> String {
@@ -43,12 +43,16 @@ pub async fn probe(cfg: &WorkerConfig) -> Result<String, String> {
 async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
     let w = Worker::new(cfg)?;
     let graph = cfg.default_graph.as_str();
-    let n = w.agent.mcp.tools_for(graph).await?.len();
-    if n < TOOLS.len() {
+    let listed = w.agent.mcp.tools_for(graph).await?;
+    let n = REQUIRED_TOOLS
+        .iter()
+        .filter(|req| listed.iter().any(|t| t["name"].as_str() == Some(**req)))
+        .count();
+    if n < REQUIRED_TOOLS.len() {
         return Err(format!(
             "{} lists {n} of the {} graph tools the agent needs",
             w.agent.mcp.url,
-            TOOLS.len()
+            REQUIRED_TOOLS.len()
         ));
     }
     if w.agent.provider == InferenceProvider::Passthrough {
@@ -87,6 +91,7 @@ mod tests {
 
     use super::*;
     use crate::config::{DEFAULT_GRAPH, DEFAULT_LISTEN_ADDRESS, HarnessKind};
+    use crate::mcp::TOOLS;
 
     async fn mock_mcp_server() -> String {
         let router = Router::new().route(
@@ -141,6 +146,7 @@ mod tests {
             session_dedup: true,
             session_instructions: true,
             strict_workspace: true,
+            include_playbooks: true,
             min_relevance: None,
             curator: crate::config::CuratorConfig::default(),
             learning: crate::config::LearningConfig::default(),

@@ -36,6 +36,12 @@ curl -fsS http://127.0.0.1:8787/v1/graphs/backend
 
 Each graph has its own versioned ontology defining node types, edge types, properties, and constraints. You can export a graph's ontology at any revision and import a replacement or extension as a JSON document. No built-in type is locked: a graph can start with `ontology: "none"` or replace any type in `default`.
 
+Ontologies also drive structured multi-step procedures ("living playbooks") without hardcoding type names:
+
+- **Composite node roles**: set `role: "composite"` on a root procedure node type (default `playbook`) and `role: "composite_item"` on ordered step node types (default `step`). Custom properties declared on either type are validated on writes and exposed in `customProperties`.
+- **Composite edge roles**: declare `role: "entry"` (default `starts_at`), `role: "sequence"` (default `next`), `role: "guard"` (default `guarded_by`), `role: "dependency"` (default `depends_on`), and `role: "recovery"` (default `on_failure`).
+- **Toggling**: set `extract: false` on a `role: "composite"` node type to keep manual storage/recall while disabling worker auto-extraction, or omit `role: "composite"` (or bind `ontology: "none"`) to disable structured playbooks completely for that graph.
+
 | Method & Path                             | Scope            | Query params   | Purpose                                                          |
 | ----------------------------------------- | ---------------- | -------------- | ---------------------------------------------------------------- |
 | `GET /v1/graphs/{graph}/ontology`         | `read`           | `revision=<n>` | Export the graph's ontology document                             |
@@ -169,12 +175,36 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/backend/traverse \
 
 ### Prompt-ready recall
 
-`POST /v1/recalls` (default graph) and `POST /v1/graphs/{graph}/recalls` (named graph) pack relevant context under a token budget into Markdown (`context`) ready for a prompt. Supported request options include `workspace`, `strictWorkspace` (defaults to `true`; enforces hard workspace scoping while keeping global memories, or `false` for soft same-workspace ranking boost), `minRelevance` (minimum relevance threshold in `[0, 1]`, defaults to `0.42`; `0` disables threshold filtering), `includeArchived` (defaults to `false`; includes retired memories, dormant memories, and `archived: true` flags while keeping administratively removed records excluded), `includeCandidates` (defaults to `false`; includes uncorroborated inferred candidate memories), `includeSource` (packs cited `source` nodes and same-session neighbors), `includeContext` (defaults to `true`; set `false` with `withMemories: true` to return structured memories only), `limit`, `maxHops`, `asOf`, `budgetTokens`, `withMemories`, and `trace`. Responses include `telemetry` (`tokensInjected`, `filteredByThreshold`, `filteredByWorkspace`, `filteredByArchived`, `filteredByBudget`, `filteredBySimilarity`, `vectorUsed`, `vectorDegraded`) and resolved `settings`. From a shell: `superaligned recall "<prompt>" --trace` ([agents.md](agents.md#from-the-command-line)).
+`POST /v1/recalls` (default graph) and `POST /v1/graphs/{graph}/recalls` (named graph) pack relevant context under a token budget into Markdown (`context`) ready for a prompt. Supported request options include `workspace`, `strictWorkspace` (defaults to `true`; enforces hard workspace scoping while keeping global memories, or `false` for soft same-workspace ranking boost), `minRelevance` (minimum relevance threshold in `[0, 1]`, defaults to `0.42`; `0` disables threshold filtering), `includeArchived` (defaults to `false`; includes retired memories, dormant memories, and `archived: true` flags while keeping administratively removed records excluded), `includeCandidates` (defaults to `false`; includes uncorroborated inferred candidate memories), `includeSource` (packs cited `source` nodes and same-session neighbors), `includeContext` (defaults to `true`; set `false` with `withMemories: true` to return structured memories only), `includePlaybooks` (defaults to `true` when the graph ontology declares `role: "composite"`; set `false` to skip attaching matched playbooks for a call), `agent` (optional harness identifier recorded for cross-harness reuse attribution), `limit`, `maxHops`, `asOf`, `budgetTokens`, `withMemories`, and `trace`. Responses include `telemetry` (`tokensInjected`, `filteredByThreshold`, `filteredByWorkspace`, `filteredByArchived`, `filteredByBudget`, `filteredBySimilarity`, `vectorUsed`, `vectorDegraded`), optional `playbookIds` when matched composite procedures were attached, and resolved `settings`. From a shell: `superaligned recall "<prompt>" --trace` ([agents.md](agents.md#from-the-command-line)).
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/recalls \
   -H 'Content-Type: application/json' \
-  -d '{"prompt": "How do we deploy services?", "workspace": "backend", "strictWorkspace": true, "minRelevance": 0.42, "maxHops": 2, "trace": true}'
+  -d '{"prompt": "How do we deploy services?", "workspace": "backend", "agent": "cursor", "strictWorkspace": true, "includePlaybooks": true, "minRelevance": 0.42, "maxHops": 2, "trace": true}'
+```
+
+## Living playbooks and cross-harness reuse
+
+When a graph's ontology declares a `role: "composite"` node type, the engine assembles structured multi-step workflows, automatically propagates staleness when a linked dependency node changes or is retracted, and tracks cross-harness recall reuse across agents.
+
+| Method & Path                                            | Scope   | Query / Body                                                                                  | Purpose                                                                                |
+| -------------------------------------------------------- | ------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `GET /v1/internal/graphs/{graph}/playbooks`              | `read`  | `workspace`, `lifecycle` (`active\|stale\|dormant\|all`), `q`, `limit`                        | List assembled composite playbooks, steps, guards, dependencies, and summary           |
+| `POST /v1/internal/graphs/{graph}/playbooks/{id}/report` | `write` | `outcome` (`succeeded\|failed\|stale\|dormant`), `agent?`, `failedStepId?`, `note?`, `guard?` | Record execution outcome, self-heal `stale` to `active`, or attach step guard/recovery |
+| `DELETE /v1/internal/graphs/{graph}/playbooks/{id}`      | `write` | None                                                                                          | Close a playbook and any unshared steps owned exclusively by it                        |
+| `GET /v1/internal/graphs/{graph}/reuse`                  | `read`  | `days` (`1..90`), `workspace`, `limit` (`1..100`)                                             | Summarize recall totals, per-agent activity, cross-harness flows, and transfers        |
+
+The MCP server exposes `playbook_report` (`write` scope) with arguments `id`, `outcome`, and optional `graph`, `agent`, `failed_step_id`, `note`, `guard_content`, and `recovery` so agents and the extraction worker can verify runs or attach failure guards directly.
+
+From the CLI, inspect and manage structured playbooks and cross-harness reuse with `superaligned playbooks`:
+
+```bash
+superaligned playbooks list --workspace billing
+superaligned playbooks show pb_1 --agent-format
+superaligned playbooks verify pb_1 --agent claude-code
+superaligned playbooks stale pb_1 "Migrated to PostgreSQL 19"
+superaligned playbooks remove pb_1
+superaligned playbooks reuse --days 14 --workspace billing
 ```
 
 ## Extraction helpers and operations

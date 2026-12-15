@@ -4,13 +4,23 @@ use serde_json::{Value, json};
 
 pub const SERVER: &str = "superaligned";
 
-pub const TOOLS: [&str; 6] = [
+pub const REQUIRED_TOOLS: [&str; 6] = [
     "ontology_get",
     "search",
     "list",
     "get",
     "neighbors",
     "batch",
+];
+
+pub const TOOLS: [&str; 7] = [
+    "ontology_get",
+    "search",
+    "list",
+    "get",
+    "neighbors",
+    "batch",
+    "playbook_report",
 ];
 
 #[derive(Clone, Debug)]
@@ -153,6 +163,30 @@ impl Mcp {
 
     pub async fn call(&self, name: &str, args: Value) -> Result<String, String> {
         self.call_checked(name, args).await.map(|(out, _)| out)
+    }
+
+    pub async fn fetch_ontology(&self, graph: &str) -> Result<Value, String> {
+        let base = self.url.strip_suffix("/mcp").unwrap_or(&self.url);
+        let url = format!("{base}/v1/graphs/{graph}/ontology");
+        let mut req = self.http.get(&url).timeout(Duration::from_secs(5));
+        if let Some(t) = &self.token {
+            req = req.bearer_auth(t);
+        }
+        if let Some(tp) = crate::telemetry::current_traceparent() {
+            req = req.header("traceparent", tp);
+        }
+        let res = req.send().await.map_err(|e| {
+            let safe = crate::agent::redact_secrets(&e.to_string(), self.token.as_deref());
+            format!("fetch ontology {graph}: {safe}")
+        })?;
+        let status = res.status();
+        if !status.is_success() {
+            return Err(format!("fetch ontology {graph}: HTTP {status}"));
+        }
+        res.json::<Value>().await.map_err(|e| {
+            let safe = crate::agent::redact_secrets(&e.to_string(), self.token.as_deref());
+            format!("decode ontology {graph}: {safe}")
+        })
     }
 }
 

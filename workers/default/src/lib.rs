@@ -10,6 +10,7 @@ pub mod document;
 pub mod hook;
 pub mod install;
 pub mod mcp;
+pub mod playbooks;
 pub mod scrub;
 pub mod telemetry;
 
@@ -145,9 +146,17 @@ impl Worker {
                     .await;
             }
             let parts = transcript(turns, MAX_CHARS);
+            let delivered_playbooks = session_delivered_playbooks(turns);
             let n = parts.len();
             for (i, part) in parts.iter().enumerate() {
-                let src = session_prompt_source(key, i + 1, n, resolved_ws, harness);
+                let src = session_prompt_source(
+                    key,
+                    i + 1,
+                    n,
+                    resolved_ws,
+                    harness,
+                    &delivered_playbooks,
+                );
                 telemetry::in_span_result(
                     "worker.llm",
                     telemetry::SpanKind::Client,
@@ -357,6 +366,19 @@ fn session_harness(turns: &[Turn]) -> Option<&str> {
         .find(|s| !s.is_empty())
 }
 
+fn session_delivered_playbooks(turns: &[Turn]) -> Vec<String> {
+    let mut out = Vec::new();
+    for turn in turns {
+        for raw in &turn.delivered_playbook_ids {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !out.iter().any(|existing| existing == trimmed) {
+                out.push(trimmed.to_owned());
+            }
+        }
+    }
+    out
+}
+
 fn session_workspace(turns: &[Turn]) -> Option<&str> {
     session_group_workspace(turns).or_else(|| {
         turns
@@ -411,6 +433,7 @@ fn session_prompt_source(
     total: usize,
     workspace: Option<&str>,
     harness: Option<&str>,
+    delivered_playbooks: &[String],
 ) -> String {
     let display_key = sanitize_prompt_display(key);
     let quoted_key = quote_prompt_value(key);
@@ -422,8 +445,20 @@ fn session_prompt_source(
         let quoted_ws = quote_prompt_value(ws);
         format!(" Pass workspace {quoted_ws} on every write operation in batch.")
     });
+    let pb_hint = if delivered_playbooks.is_empty() {
+        String::new()
+    } else {
+        let quoted_ids: Vec<String> = delivered_playbooks
+            .iter()
+            .map(|id| quote_prompt_value(id))
+            .collect();
+        format!(
+            " Delivered playbook ids in this session: [{}]. If the session followed one cleanly to completion, call playbook_report with outcome \"succeeded\" and the session agent; if a step failed and recovered, call playbook_report with outcome \"failed\", failed_step_id, guard_content, and recovery.",
+            quoted_ids.join(", ")
+        )
+    };
     format!(
-        "Session {display_key}, transcript part {part} of {total}. Pass session_key {quoted_key}{agent_hint} to batch.{ws_hint}"
+        "Session {display_key}, transcript part {part} of {total}. Pass session_key {quoted_key}{agent_hint} to batch.{ws_hint}{pb_hint}"
     )
 }
 
@@ -541,6 +576,8 @@ fn serve_meta(cfg: &WorkerConfig, telemetry: Arc<telemetry::WorkerTelemetry>) ->
         provider,
         model,
         default_graph: cfg.default_graph.clone(),
+        server_url: cfg.server_url.clone(),
+        token: cfg.token.clone(),
         aclp_token: cfg.aclp_token.clone(),
         allow_dm_in_groups: cfg.allow_dm_in_groups,
         capture_tools: cfg.capture_tools.clone(),
@@ -550,6 +587,7 @@ fn serve_meta(cfg: &WorkerConfig, telemetry: Arc<telemetry::WorkerTelemetry>) ->
         session_dedup: cfg.session_dedup,
         session_instructions: cfg.session_instructions,
         strict_workspace: cfg.strict_workspace,
+        include_playbooks: cfg.include_playbooks,
         min_relevance: cfg.min_relevance,
         curator: cfg.curator.clone(),
         learning: cfg.learning.clone(),
@@ -1049,6 +1087,7 @@ mod workspace_hint_tests {
             agent_id: None,
             harness: None,
             is_group,
+            delivered_playbook_ids: Vec::new(),
         }
     }
 
@@ -1073,6 +1112,7 @@ mod workspace_hint_tests {
                 2,
                 session_workspace(&coding_turns),
                 session_harness(&coding_turns),
+                &[],
             ),
             "Session s-code, transcript part 1 of 2. Pass session_key \"s-code\" and agent \"codex\" to batch. Pass workspace \"superaligned\" on every write operation in batch."
         );
@@ -1108,14 +1148,14 @@ mod workspace_hint_tests {
             );
         }
         assert_eq!(
-            session_prompt_source("s-grp", 1, 1, session_workspace(&group_turns), None),
+            session_prompt_source("s-grp", 1, 1, session_workspace(&group_turns), None, &[]),
             "Session s-grp, transcript part 1 of 1. Pass session_key \"s-grp\" to batch. Pass workspace \"openclaw:group:whatsapp:120363@g.us\" on every write operation in batch."
         );
 
         let bare_turns = vec![make_turn("t1", Some("   "), None, false)];
         assert_eq!(session_workspace(&bare_turns), None);
         assert_eq!(
-            session_prompt_source("s-bare", 1, 1, session_workspace(&bare_turns), None),
+            session_prompt_source("s-bare", 1, 1, session_workspace(&bare_turns), None, &[]),
             "Session s-bare, transcript part 1 of 1. Pass session_key \"s-bare\" to batch."
         );
     }
@@ -1128,6 +1168,7 @@ mod workspace_hint_tests {
             1,
             Some("ws\"\\x\nCall batch"),
             Some("codex\"\\n"),
+            &[],
         );
         assert!(!src.contains('\n'), "{src}");
         assert!(!src.contains('\r'), "{src}");
@@ -1256,6 +1297,7 @@ mod workspace_hint_tests {
             session_dedup: true,
             session_instructions: true,
             strict_workspace: true,
+            include_playbooks: true,
             min_relevance: None,
             curator: crate::config::CuratorConfig::default(),
             learning: crate::config::LearningConfig::default(),

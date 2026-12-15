@@ -14,6 +14,7 @@ pub mod install;
 pub mod mcp;
 pub mod memory;
 pub mod ontology;
+pub mod playbooks;
 pub mod serve;
 pub mod service;
 pub mod stats;

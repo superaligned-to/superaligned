@@ -1,0 +1,1632 @@
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+use url::Url;
+
+use crate::args::{has, last_of, parse_mixed};
+use crate::http::client as http_client;
+use crate::result::CommandResult;
+use crate::sys::Sys;
+
+use super::memory::{format_inline_value, non_empty_flag, resolve_graph};
+use super::tool::{HELP, JSON_OUT, base_of, token_of};
+
+const PLAYBOOKS_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn u64_field(v: &Value, key: &str) -> u64 {
+    v.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn i64_field(v: &Value, key: &str) -> i64 {
+    v.get(key).and_then(Value::as_i64).unwrap_or(0)
+}
+
+fn build_url(base_url: &str, segments: &[&str], query: &[(&str, String)]) -> Result<Url, String> {
+    let mut url =
+        Url::parse(base_url).map_err(|e| format!("invalid server url {base_url}: {e}"))?;
+    {
+        let mut path = url
+            .path_segments_mut()
+            .map_err(|()| format!("server url {base_url} cannot be a base"))?;
+        path.pop_if_empty();
+        for seg in segments {
+            path.push(seg);
+        }
+    }
+    if !query.is_empty() {
+        let mut pairs = url.query_pairs_mut();
+        for (k, v) in query {
+            pairs.append_pair(k, v);
+        }
+    }
+    Ok(url)
+}
+
+fn format_http_error(status: reqwest::StatusCode, val: &Value) -> String {
+    if let Some(msg) = val
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return format!("HTTP {status}: {msg}");
+    }
+    format!("HTTP {status}: {val}")
+}
+
+async fn send_json_request(
+    method: reqwest::Method,
+    url: Url,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> Result<Value, String> {
+    let client = http_client()?;
+    let mut req = client
+        .request(method, url.clone())
+        .timeout(PLAYBOOKS_TIMEOUT);
+    if let Some(tok) = token {
+        req = req.bearer_auth(tok);
+    }
+    if let Some(payload) = body {
+        req = req.json(&payload);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("request to {url} failed: {e}"))?;
+    let status = resp.status();
+    let val: Value = resp
+        .json()
+        .await
+        .map_err(|e| format!("invalid JSON from {url}: {e}"))?;
+    if !status.is_success() {
+        return Err(format_http_error(status, &val));
+    }
+    Ok(val)
+}
+
+fn expand_list_short_flags(rest: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(rest.len());
+    let mut after_sep = false;
+    for tok in rest {
+        if after_sep {
+            out.push(tok.clone());
+            continue;
+        }
+        if tok == "--" {
+            after_sep = true;
+            out.push(tok.clone());
+        } else if tok == "-q" {
+            out.push("--search".to_owned());
+        } else if let Some(val) = tok.strip_prefix("-q=") {
+            out.push(format!("--search={val}"));
+        } else {
+            out.push(tok.clone());
+        }
+    }
+    out
+}
+
+fn parse_usize_range(raw: &str, flag: &str, min: usize, max: usize) -> Result<usize, String> {
+    match raw.trim().parse::<usize>() {
+        Ok(n) if (min..=max).contains(&n) => Ok(n),
+        _ => Err(format!("{flag} must be an integer in [{min}, {max}]")),
+    }
+}
+
+fn disabled_message(graph: &str) -> String {
+    format!(
+        "Structured playbooks are disabled in graph \"{graph}\"'s ontology (no node type with role: composite)."
+    )
+}
+
+fn format_custom_properties(props: &Map<String, Value>) -> Vec<String> {
+    let mut keys: Vec<&str> = props.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    keys.into_iter()
+        .filter_map(|k| {
+            props
+                .get(k)
+                .map(|v| format!("{k}={}", format_inline_value(v)))
+        })
+        .collect()
+}
+
+fn format_playbook_list(graph: &str, doc: &Value) -> Vec<String> {
+    let enabled = doc.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+    if !enabled {
+        return vec![disabled_message(graph)];
+    }
+    let playbooks = doc
+        .get("playbooks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let summary = doc.get("summary");
+    let total = summary.map_or(playbooks.len() as u64, |s| u64_field(s, "total"));
+    let active = summary.map_or(0, |s| u64_field(s, "active"));
+    let stale = summary.map_or(0, |s| u64_field(s, "stale"));
+    let dormant = summary.map_or(0, |s| u64_field(s, "dormant"));
+    let total_runs = summary.map_or(0, |s| i64_field(s, "totalRuns"));
+
+    if playbooks.is_empty() {
+        return vec![format!("No playbooks found in graph \"{graph}\".")];
+    }
+
+    let mut lines = vec![format!(
+        "Playbooks in {graph} (total: {total}, active: {active}, stale: {stale}, dormant: {dormant}, runs: {total_runs}):"
+    )];
+    for pb in &playbooks {
+        let id = str_field(pb, "id").unwrap_or("unknown");
+        let node_type = str_field(pb, "nodeType").unwrap_or("playbook");
+        let name = str_field(pb, "name").unwrap_or("(unnamed)");
+        let lifecycle = str_field(pb, "lifecycle").unwrap_or("active");
+        let lc_badge = lifecycle.to_ascii_uppercase();
+        let type_badge = if node_type == "playbook" {
+            String::new()
+        } else {
+            format!(" ({node_type})")
+        };
+        let ws = str_field(pb, "workspace");
+        let success_count = i64_field(pb, "successCount");
+        let failure_count = i64_field(pb, "failureCount");
+        let step_count = pb
+            .get("steps")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let step_label = if step_count == 1 { "step" } else { "steps" };
+        let agents: Vec<&str> = pb
+            .get("agents")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        let mut meta = Vec::new();
+        if let Some(w) = ws {
+            meta.push(format!("workspace: {w}"));
+        }
+        meta.push(format!("verified {success_count}×"));
+        if failure_count > 0 {
+            meta.push(format!("failed {failure_count}×"));
+        }
+        meta.push(format!("{step_count} {step_label}"));
+        if !agents.is_empty() {
+            meta.push(format!("agents: {}", agents.join(", ")));
+        }
+
+        lines.push(format!(
+            "- [{lc_badge}]{type_badge} {name} (id: {id}) | {}",
+            meta.join(" | ")
+        ));
+        if lifecycle == "stale"
+            && let Some(reason) = str_field(pb, "staleReason")
+        {
+            lines.push(format!("    stale: {reason}"));
+        }
+    }
+    lines
+}
+
+#[must_use]
+pub fn render_agent_format(pb: &Value) -> Vec<String> {
+    let kind_upper = str_field(pb, "nodeType")
+        .unwrap_or("playbook")
+        .to_ascii_uppercase();
+    let name = str_field(pb, "name").unwrap_or("(unnamed)");
+    let lifecycle = str_field(pb, "lifecycle").unwrap_or("active");
+    let success_count = i64_field(pb, "successCount");
+    let status = if lifecycle == "stale" {
+        "STALE".to_owned()
+    } else if success_count > 0 {
+        format!("VERIFIED {success_count}×")
+    } else {
+        "ACTIVE".to_owned()
+    };
+    let ws_suffix = str_field(pb, "workspace")
+        .map(|ws| format!(" | workspace: {ws}"))
+        .unwrap_or_default();
+
+    let mut lines = vec![format!("[{kind_upper}: {name} | {status}{ws_suffix}]")];
+    if lifecycle == "stale" {
+        let reason = str_field(pb, "staleReason").unwrap_or("Marked stale");
+        lines.push(format!("⚠ {reason} — verify before running"));
+    }
+    if let Some(intent) = str_field(pb, "intent") {
+        lines.push(format!("Intent: {intent}"));
+    }
+    if let Some(steps) = pb.get("steps").and_then(Value::as_array) {
+        for (idx, step) in steps.iter().enumerate() {
+            let num = idx + 1;
+            let title = str_field(step, "title").unwrap_or("Step");
+            let action = str_field(step, "action").unwrap_or_default();
+            if action.is_empty() {
+                lines.push(format!("{num}. {title}"));
+            } else {
+                lines.push(format!("{num}. {title}: {action}"));
+            }
+            if let Some(verify) = str_field(step, "verify") {
+                lines.push(format!("   verify: {verify}"));
+            }
+            if let Some(guards) = step.get("guards").and_then(Value::as_array) {
+                for guard in guards {
+                    if guard
+                        .get("closed")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                    {
+                        continue;
+                    }
+                    if let Some(content) = str_field(guard, "content") {
+                        lines.push(format!("   guard: {content}"));
+                    }
+                }
+            }
+            if let Some(on_failure) = str_field(step, "onFailure") {
+                lines.push(format!("   on_failure: {on_failure}"));
+            }
+        }
+    }
+    lines
+}
+
+fn format_playbook_detail(pb: &Value) -> Vec<String> {
+    let id = str_field(pb, "id").unwrap_or("unknown");
+    let node_type = str_field(pb, "nodeType").unwrap_or("playbook");
+    let name = str_field(pb, "name").unwrap_or("(unnamed)");
+    let lifecycle = str_field(pb, "lifecycle").unwrap_or("active");
+    let success_count = i64_field(pb, "successCount");
+    let failure_count = i64_field(pb, "failureCount");
+
+    let mut lines = vec![
+        format!("id:               {id}"),
+        format!("type:             {node_type}"),
+        format!("name:             {name}"),
+        format!("lifecycle:        {lifecycle}"),
+    ];
+    if let Some(reason) = str_field(pb, "staleReason") {
+        lines.push(format!("stale_reason:     {reason}"));
+    }
+    if let Some(intent) = str_field(pb, "intent") {
+        lines.push(format!("intent:           {intent}"));
+    }
+    if let Some(ws) = str_field(pb, "workspace") {
+        lines.push(format!("workspace:        {ws}"));
+    }
+    lines.push(format!("verified:         {success_count}×"));
+    if failure_count > 0 {
+        lines.push(format!("failures:         {failure_count}"));
+    }
+    if let Some(verified_at) = str_field(pb, "lastVerifiedAt") {
+        lines.push(format!("last_verified_at: {verified_at}"));
+    }
+    if let Some(last_agent) = str_field(pb, "lastAgent") {
+        lines.push(format!("last_agent:       {last_agent}"));
+    }
+    let agents: Vec<&str> = pb
+        .get("agents")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !agents.is_empty() {
+        lines.push(format!("agents:           {}", agents.join(", ")));
+    }
+    if let Some(custom) = pb.get("customProperties").and_then(Value::as_object)
+        && !custom.is_empty()
+    {
+        lines.push(format!(
+            "properties:       {}",
+            format_custom_properties(custom).join(", ")
+        ));
+    }
+    if let Some(deps) = pb.get("dependencies").and_then(Value::as_array)
+        && !deps.is_empty()
+    {
+        lines.push("depends_on:".to_owned());
+        for dep in deps {
+            let dep_id = str_field(dep, "id").unwrap_or("unknown");
+            let dep_kind = str_field(dep, "type").unwrap_or("node");
+            let dep_label = str_field(dep, "label").unwrap_or(dep_id);
+            let closed = dep.get("closed").and_then(Value::as_bool).unwrap_or(false);
+            let suffix = if closed { " [closed]" } else { "" };
+            lines.push(format!(
+                "  - [{dep_kind}] {dep_label} (id: {dep_id}){suffix}"
+            ));
+        }
+    }
+
+    let steps = pb
+        .get("steps")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if steps.is_empty() {
+        lines.push("steps:            (none)".to_owned());
+    } else {
+        lines.push(format!("steps ({}):", steps.len()));
+        for (idx, step) in steps.iter().enumerate() {
+            let num = idx + 1;
+            let step_id = str_field(step, "id").unwrap_or("unknown");
+            let step_type = str_field(step, "nodeType").unwrap_or("step");
+            let title = str_field(step, "title").unwrap_or("(untitled)");
+            let type_tag = if step_type == "step" {
+                String::new()
+            } else {
+                format!(" [{step_type}]")
+            };
+            lines.push(format!("  {num}.{type_tag} {title} (id: {step_id})"));
+            if let Some(action) = str_field(step, "action") {
+                lines.push(format!("     action:     {action}"));
+            }
+            if let Some(verify) = str_field(step, "verify") {
+                lines.push(format!("     verify:     {verify}"));
+            }
+            if let Some(guards) = step.get("guards").and_then(Value::as_array) {
+                for guard in guards {
+                    let g_kind = str_field(guard, "type").unwrap_or("guard");
+                    let g_content = str_field(guard, "content").unwrap_or_default();
+                    let closed = guard
+                        .get("closed")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let suffix = if closed { " [closed]" } else { "" };
+                    if !g_content.is_empty() {
+                        lines.push(format!("     guard:      [{g_kind}] {g_content}{suffix}"));
+                    }
+                }
+            }
+            if let Some(on_failure) = str_field(step, "onFailure") {
+                lines.push(format!("     on_failure: {on_failure}"));
+            }
+            if let Some(step_deps) = step.get("dependencies").and_then(Value::as_array)
+                && !step_deps.is_empty()
+            {
+                let rendered: Vec<String> = step_deps
+                    .iter()
+                    .map(|d| {
+                        let lbl = str_field(d, "label")
+                            .or_else(|| str_field(d, "id"))
+                            .unwrap_or("unknown");
+                        let closed = d.get("closed").and_then(Value::as_bool).unwrap_or(false);
+                        if closed {
+                            format!("{lbl} [closed]")
+                        } else {
+                            lbl.to_owned()
+                        }
+                    })
+                    .collect();
+                lines.push(format!("     depends_on: {}", rendered.join(", ")));
+            }
+            if let Some(custom) = step.get("customProperties").and_then(Value::as_object)
+                && !custom.is_empty()
+            {
+                lines.push(format!(
+                    "     properties: {}",
+                    format_custom_properties(custom).join(", ")
+                ));
+            }
+        }
+    }
+    lines
+}
+
+fn format_reuse(graph: &str, doc: &Value) -> Vec<String> {
+    let window_days = u64_field(doc, "windowDays");
+    let totals = doc.get("totals").unwrap_or(&Value::Null);
+    let recalls = u64_field(totals, "recalls");
+    let memories_delivered = u64_field(totals, "memoriesDelivered");
+    let unique_memories = u64_field(totals, "uniqueMemoriesRecalled");
+    let cross_harness = u64_field(totals, "crossHarnessReuses");
+    let playbook_recalls = u64_field(totals, "playbookRecalls");
+    let active_playbooks = u64_field(totals, "activePlaybooks");
+    let stale_playbooks = u64_field(totals, "stalePlaybooks");
+
+    let mut lines = vec![
+        format!("Reuse on graph {graph} (last {window_days}d):"),
+        format!("  recalls:                 {recalls}"),
+        format!("  memories delivered:      {memories_delivered} ({unique_memories} unique)"),
+        format!("  cross-harness reuses:    {cross_harness}"),
+        format!("  playbook recalls:        {playbook_recalls}"),
+        format!("  playbooks:               {active_playbooks} active, {stale_playbooks} stale"),
+    ];
+
+    if let Some(by_agent) = doc.get("byAgent").and_then(Value::as_array)
+        && !by_agent.is_empty()
+    {
+        lines.push("by agent:".to_owned());
+        for entry in by_agent {
+            let agent = str_field(entry, "agent").unwrap_or("unknown");
+            let a_recalls = u64_field(entry, "recalls");
+            let a_mems = u64_field(entry, "memoriesDelivered");
+            let a_pbs = u64_field(entry, "playbookRecalls");
+            lines.push(format!(
+                "  - {agent}: {a_recalls} recalls, {a_mems} memories, {a_pbs} playbooks"
+            ));
+        }
+    }
+
+    if let Some(flows) = doc.get("crossHarnessFlows").and_then(Value::as_array)
+        && !flows.is_empty()
+    {
+        lines.push("cross-harness flows:".to_owned());
+        for flow in flows {
+            let from = str_field(flow, "fromAgent").unwrap_or("unknown");
+            let to = str_field(flow, "toAgent").unwrap_or("unknown");
+            let count = u64_field(flow, "count");
+            lines.push(format!("  - {from} -> {to}: {count}"));
+        }
+    }
+
+    if let Some(transfers) = doc.get("recentTransfers").and_then(Value::as_array)
+        && !transfers.is_empty()
+    {
+        lines.push("recent transfers:".to_owned());
+        for tr in transfers {
+            let at = str_field(tr, "at").unwrap_or("");
+            let kind = str_field(tr, "nodeType").unwrap_or("memory");
+            let label = str_field(tr, "label")
+                .or_else(|| str_field(tr, "memoryId"))
+                .unwrap_or("unknown");
+            let from = str_field(tr, "fromAgent").unwrap_or("unknown");
+            let to = str_field(tr, "toAgent").unwrap_or("unknown");
+            let ws_suffix = str_field(tr, "workspace")
+                .map(|w| format!(" [workspace: {w}]"))
+                .unwrap_or_default();
+            lines.push(format!(
+                "  - {at} [{kind}] {label} ({from} -> {to}){ws_suffix}"
+            ));
+        }
+    }
+
+    lines
+}
+
+async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let hint = || "see superaligned playbooks list --help".to_owned();
+    let expanded = expand_list_short_flags(rest);
+    let (pos, flags) = match parse_mixed(
+        &expanded,
+        &[
+            "--graph",
+            "--workspace",
+            "--lifecycle",
+            "--search",
+            "--limit",
+            "--url",
+        ],
+        &[JSON_OUT, HELP],
+    ) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(crate::help::for_topic("playbooks list"));
+    }
+    if !pos.is_empty() {
+        return CommandResult::fail(vec![
+            "superaligned playbooks list takes no positional arguments".to_owned(),
+            hint(),
+        ]);
+    }
+    let workspace = match non_empty_flag(&flags, "--workspace") {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let lifecycle = match non_empty_flag(&flags, "--lifecycle") {
+        Ok(Some(raw)) => {
+            let lower = raw.to_ascii_lowercase();
+            if !matches!(lower.as_str(), "active" | "stale" | "dormant" | "all") {
+                return CommandResult::fail(vec![
+                    "--lifecycle must be one of active, stale, dormant, or all".to_owned(),
+                    hint(),
+                ]);
+            }
+            Some(lower)
+        }
+        Ok(None) => None,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let search = match non_empty_flag(&flags, "--search") {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let limit = match last_of(&flags, "--limit") {
+        Some(raw) => match parse_usize_range(raw, "--limit", 1, 200) {
+            Ok(n) => Some(n),
+            Err(e) => return CommandResult::fail(vec![e, hint()]),
+        },
+        None => None,
+    };
+    let graph = match resolve_graph(&flags, sys) {
+        Ok(g) => g,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = token_of(&base, sys);
+    let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
+
+    let mut query = Vec::new();
+    if let Some(ws) = workspace {
+        query.push(("workspace", ws));
+    }
+    if let Some(lc) = lifecycle {
+        query.push(("lifecycle", lc));
+    }
+    if let Some(q) = search {
+        query.push(("q", q));
+    }
+    if let Some(lim) = limit {
+        query.push(("limit", lim.to_string()));
+    }
+    let url = match build_url(
+        &base,
+        &["v1", "internal", "graphs", &graph, "playbooks"],
+        &query,
+    ) {
+        Ok(u) => u,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let doc = match send_json_request(reqwest::Method::GET, url, token.as_deref(), None).await {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    if want_json {
+        let text = serde_json::to_string_pretty(&doc).unwrap_or_else(|_| doc.to_string());
+        return CommandResult::ok(vec![text]);
+    }
+    CommandResult::ok(format_playbook_list(&graph, &doc))
+}
+
+async fn run_show(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let hint = || "see superaligned playbooks show --help".to_owned();
+    let (pos, flags) = match parse_mixed(
+        rest,
+        &["--graph", "--url"],
+        &[JSON_OUT, "--agent-format", HELP],
+    ) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(crate::help::for_topic("playbooks show"));
+    }
+    let [id] = pos.as_slice() else {
+        return CommandResult::fail(vec![
+            "superaligned playbooks show requires <id>".to_owned(),
+            hint(),
+        ]);
+    };
+    let id = id.trim();
+    if id.is_empty() {
+        return CommandResult::fail(vec![
+            "superaligned playbooks show requires a non-empty <id>".to_owned(),
+            hint(),
+        ]);
+    }
+    let graph = match resolve_graph(&flags, sys) {
+        Ok(g) => g,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = token_of(&base, sys);
+    let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
+    let agent_format = flags.iter().any(|(k, _)| k == "--agent-format");
+
+    let query = vec![("lifecycle", "all".to_owned()), ("limit", "200".to_owned())];
+    let url = match build_url(
+        &base,
+        &["v1", "internal", "graphs", &graph, "playbooks"],
+        &query,
+    ) {
+        Ok(u) => u,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let doc = match send_json_request(reqwest::Method::GET, url, token.as_deref(), None).await {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    if !doc.get("enabled").and_then(Value::as_bool).unwrap_or(true) {
+        return CommandResult::fail(vec![disabled_message(&graph)]);
+    }
+    let found = doc
+        .get("playbooks")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.iter().find(|pb| str_field(pb, "id") == Some(id)));
+    let Some(pb) = found else {
+        return CommandResult::fail(vec![format!(
+            "playbook {id} not found in graph \"{graph}\""
+        )]);
+    };
+    if want_json {
+        let text = serde_json::to_string_pretty(pb).unwrap_or_else(|_| pb.to_string());
+        return CommandResult::ok(vec![text]);
+    }
+    if agent_format {
+        return CommandResult::ok(render_agent_format(pb));
+    }
+    CommandResult::ok(format_playbook_detail(pb))
+}
+
+async fn run_verify(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let hint = || "see superaligned playbooks verify --help".to_owned();
+    let (pos, flags) = match parse_mixed(
+        rest,
+        &["--agent", "--note", "--graph", "--url"],
+        &[JSON_OUT, HELP],
+    ) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(crate::help::for_topic("playbooks verify"));
+    }
+    let [id] = pos.as_slice() else {
+        return CommandResult::fail(vec![
+            "superaligned playbooks verify requires <id>".to_owned(),
+            hint(),
+        ]);
+    };
+    let id = id.trim();
+    if id.is_empty() {
+        return CommandResult::fail(vec![
+            "superaligned playbooks verify requires a non-empty <id>".to_owned(),
+            hint(),
+        ]);
+    }
+    let agent = match non_empty_flag(&flags, "--agent") {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let note = match non_empty_flag(&flags, "--note") {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let graph = match resolve_graph(&flags, sys) {
+        Ok(g) => g,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = token_of(&base, sys);
+    let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
+
+    let mut body = Map::new();
+    body.insert("outcome".to_owned(), json!("succeeded"));
+    if let Some(a) = agent {
+        body.insert("agent".to_owned(), json!(a));
+    }
+    if let Some(n) = note {
+        body.insert("note".to_owned(), json!(n));
+    }
+
+    let url = match build_url(
+        &base,
+        &[
+            "v1",
+            "internal",
+            "graphs",
+            &graph,
+            "playbooks",
+            id,
+            "report",
+        ],
+        &[],
+    ) {
+        Ok(u) => u,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let doc = match send_json_request(
+        reqwest::Method::POST,
+        url,
+        token.as_deref(),
+        Some(Value::Object(body)),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    if want_json {
+        let text = serde_json::to_string_pretty(&doc).unwrap_or_else(|_| doc.to_string());
+        return CommandResult::ok(vec![text]);
+    }
+    let pb = doc.get("playbook").unwrap_or(&Value::Null);
+    let name = str_field(pb, "name").unwrap_or(id);
+    let node_type = str_field(pb, "nodeType").unwrap_or("playbook");
+    let lifecycle = str_field(pb, "lifecycle").unwrap_or("active");
+    let verified = i64_field(pb, "successCount");
+    CommandResult::ok(vec![format!(
+        "verified {node_type} \"{name}\" ({id}) -> lifecycle={lifecycle}, verified {verified}×"
+    )])
+}
+
+async fn run_stale(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let hint = || "see superaligned playbooks stale --help".to_owned();
+    let (pos, flags) = match parse_mixed(
+        rest,
+        &["--agent", "--reason", "--graph", "--url"],
+        &[JSON_OUT, HELP],
+    ) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(crate::help::for_topic("playbooks stale"));
+    }
+    let Some(raw_id) = pos.first() else {
+        return CommandResult::fail(vec![
+            "superaligned playbooks stale requires <id> [reason]".to_owned(),
+            hint(),
+        ]);
+    };
+    let id = raw_id.trim();
+    if id.is_empty() {
+        return CommandResult::fail(vec![
+            "superaligned playbooks stale requires a non-empty <id>".to_owned(),
+            hint(),
+        ]);
+    }
+    let flag_reason = match non_empty_flag(&flags, "--reason") {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let pos_reason = if pos.len() > 1 {
+        let joined = pos[1..].join(" ").trim().to_owned();
+        (!joined.is_empty()).then_some(joined)
+    } else {
+        None
+    };
+    if flag_reason.is_some() && pos_reason.is_some() {
+        return CommandResult::fail(vec![
+            "pass either positional [reason] or --reason, not both".to_owned(),
+            hint(),
+        ]);
+    }
+    let reason = flag_reason.or(pos_reason);
+    let agent = match non_empty_flag(&flags, "--agent") {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let graph = match resolve_graph(&flags, sys) {
+        Ok(g) => g,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = token_of(&base, sys);
+    let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
+
+    let mut body = Map::new();
+    body.insert("outcome".to_owned(), json!("stale"));
+    if let Some(a) = agent {
+        body.insert("agent".to_owned(), json!(a));
+    }
+    if let Some(r) = &reason {
+        body.insert("note".to_owned(), json!(r));
+    }
+
+    let url = match build_url(
+        &base,
+        &[
+            "v1",
+            "internal",
+            "graphs",
+            &graph,
+            "playbooks",
+            id,
+            "report",
+        ],
+        &[],
+    ) {
+        Ok(u) => u,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let doc = match send_json_request(
+        reqwest::Method::POST,
+        url,
+        token.as_deref(),
+        Some(Value::Object(body)),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    if want_json {
+        let text = serde_json::to_string_pretty(&doc).unwrap_or_else(|_| doc.to_string());
+        return CommandResult::ok(vec![text]);
+    }
+    let pb = doc.get("playbook").unwrap_or(&Value::Null);
+    let name = str_field(pb, "name").unwrap_or(id);
+    let node_type = str_field(pb, "nodeType").unwrap_or("playbook");
+    let stale_reason = str_field(pb, "staleReason").or(reason.as_deref());
+    match stale_reason {
+        Some(r) => CommandResult::ok(vec![format!(
+            "marked {node_type} \"{name}\" ({id}) stale: {r}"
+        )]),
+        None => CommandResult::ok(vec![format!("marked {node_type} \"{name}\" ({id}) stale")]),
+    }
+}
+
+async fn run_remove(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let hint = || "see superaligned playbooks remove --help".to_owned();
+    let (pos, flags) = match parse_mixed(rest, &["--graph", "--url"], &[JSON_OUT, HELP]) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(crate::help::for_topic("playbooks remove"));
+    }
+    let [id] = pos.as_slice() else {
+        return CommandResult::fail(vec![
+            "superaligned playbooks remove requires <id>".to_owned(),
+            hint(),
+        ]);
+    };
+    let id = id.trim();
+    if id.is_empty() {
+        return CommandResult::fail(vec![
+            "superaligned playbooks remove requires a non-empty <id>".to_owned(),
+            hint(),
+        ]);
+    }
+    let graph = match resolve_graph(&flags, sys) {
+        Ok(g) => g,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = token_of(&base, sys);
+    let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
+
+    let url = match build_url(
+        &base,
+        &["v1", "internal", "graphs", &graph, "playbooks", id],
+        &[],
+    ) {
+        Ok(u) => u,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let doc = match send_json_request(reqwest::Method::DELETE, url, token.as_deref(), None).await {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    if want_json {
+        let text = serde_json::to_string_pretty(&doc).unwrap_or_else(|_| doc.to_string());
+        return CommandResult::ok(vec![text]);
+    }
+    CommandResult::ok(vec![format!("removed playbook {id} from graph {graph}")])
+}
+
+async fn run_reuse(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let hint = || "see superaligned playbooks reuse --help".to_owned();
+    let (pos, flags) = match parse_mixed(
+        rest,
+        &["--days", "--workspace", "--limit", "--graph", "--url"],
+        &[JSON_OUT, HELP],
+    ) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(crate::help::for_topic("playbooks reuse"));
+    }
+    if !pos.is_empty() {
+        return CommandResult::fail(vec![
+            "superaligned playbooks reuse takes no positional arguments".to_owned(),
+            hint(),
+        ]);
+    }
+    let days = match last_of(&flags, "--days") {
+        Some(raw) => match parse_usize_range(raw, "--days", 1, 90) {
+            Ok(n) => Some(n),
+            Err(e) => return CommandResult::fail(vec![e, hint()]),
+        },
+        None => None,
+    };
+    let limit = match last_of(&flags, "--limit") {
+        Some(raw) => match parse_usize_range(raw, "--limit", 1, 100) {
+            Ok(n) => Some(n),
+            Err(e) => return CommandResult::fail(vec![e, hint()]),
+        },
+        None => None,
+    };
+    let workspace = match non_empty_flag(&flags, "--workspace") {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let graph = match resolve_graph(&flags, sys) {
+        Ok(g) => g,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = token_of(&base, sys);
+    let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
+
+    let mut query = Vec::new();
+    if let Some(d) = days {
+        query.push(("days", d.to_string()));
+    }
+    if let Some(ws) = workspace {
+        query.push(("workspace", ws));
+    }
+    if let Some(lim) = limit {
+        query.push(("limit", lim.to_string()));
+    }
+    let url = match build_url(
+        &base,
+        &["v1", "internal", "graphs", &graph, "reuse"],
+        &query,
+    ) {
+        Ok(u) => u,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let doc = match send_json_request(reqwest::Method::GET, url, token.as_deref(), None).await {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    if want_json {
+        let text = serde_json::to_string_pretty(&doc).unwrap_or_else(|_| doc.to_string());
+        return CommandResult::ok(vec![text]);
+    }
+    CommandResult::ok(format_reuse(&graph, &doc))
+}
+
+pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let Some(first) = rest.first().map(String::as_str) else {
+        return run_list(&[], explicit_config, sys).await;
+    };
+    if first == "--help" || first == "-h" {
+        return CommandResult::ok(crate::help::for_topic("playbooks"));
+    }
+    if first.starts_with('-') {
+        if has(rest, "--help") || has(rest, "-h") {
+            return CommandResult::ok(crate::help::for_topic("playbooks"));
+        }
+        return run_list(rest, explicit_config, sys).await;
+    }
+    let tail = &rest[1..];
+    match first {
+        "list" => run_list(tail, explicit_config, sys).await,
+        "show" => run_show(tail, explicit_config, sys).await,
+        "verify" => run_verify(tail, explicit_config, sys).await,
+        "stale" => run_stale(tail, explicit_config, sys).await,
+        "remove" => run_remove(tail, explicit_config, sys).await,
+        "reuse" => run_reuse(tail, explicit_config, sys).await,
+        other => {
+            let mut err = vec![format!("unknown playbooks action: {other}")];
+            err.extend(crate::help::for_topic("playbooks"));
+            CommandResult::fail(err)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::args::strs;
+    use crate::commands::test_http;
+    use crate::dispatch::main_fn;
+
+    fn temp_sys(tag: &str, token: Option<&str>) -> Sys {
+        let dir = std::env::temp_dir().join(format!(
+            "sa-playbooks-cli-{tag}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let h = dir.to_string_lossy().into_owned();
+        let mut env = superaligned_engine::core::compat::Env::new();
+        if let Some(tok) = token {
+            env.insert("SUPERALIGNED_TOKEN".to_owned(), tok.to_owned());
+        }
+        Sys {
+            home: h.clone(),
+            cwd: h,
+            env,
+        }
+    }
+
+    fn sample_playbook_active() -> Value {
+        json!({
+            "id": "pb_deploy_1",
+            "nodeType": "playbook",
+            "name": "Deploy Billing Migration",
+            "intent": "Safely roll out PostgreSQL migrations in billing",
+            "workspace": "billing",
+            "lifecycle": "active",
+            "staleReason": null,
+            "lastVerifiedAt": "2026-12-15T12:00:00Z",
+            "lastAgent": "claude-code",
+            "successCount": 3,
+            "failureCount": 1,
+            "agents": ["claude-code", "cursor"],
+            "dependencies": [
+                { "id": "mem_pg", "label": "PostgreSQL 18 on port 5432", "type": "fact", "closed": false }
+            ],
+            "customProperties": { "owner": "payments" },
+            "steps": [
+                {
+                    "id": "step_1",
+                    "nodeType": "step",
+                    "order": 1,
+                    "title": "Backup Database",
+                    "action": "pg_dump --format=custom billing_prod > backup.dump",
+                    "verify": "ls -lh backup.dump",
+                    "onFailure": "Abort deploy and inspect disk space",
+                    "guards": [
+                        { "id": "mem_g1", "content": "Run inside maintenance window", "type": "principle", "closed": false },
+                        { "id": "mem_g2", "content": "Old retracted warning", "type": "warning", "closed": true }
+                    ],
+                    "dependencies": [
+                        { "id": "tool_pg", "label": "pg_dump", "type": "tool", "closed": false }
+                    ],
+                    "customProperties": { "timeout_sec": 120 }
+                },
+                {
+                    "id": "step_2",
+                    "nodeType": "step",
+                    "order": 2,
+                    "title": "Run Migrations",
+                    "action": "sqlx migrate run",
+                    "verify": "sqlx migrate info",
+                    "onFailure": null,
+                    "guards": [],
+                    "dependencies": [],
+                    "customProperties": {}
+                }
+            ]
+        })
+    }
+
+    fn sample_runbook_stale() -> Value {
+        json!({
+            "id": "rb_failover_1",
+            "nodeType": "runbook",
+            "name": "Failover Redis Primary",
+            "intent": "Promote standby replica during outage",
+            "workspace": "infra",
+            "lifecycle": "stale",
+            "staleReason": "Dependency changed: Redis Primary",
+            "lastVerifiedAt": null,
+            "lastAgent": "codex",
+            "successCount": 1,
+            "failureCount": 0,
+            "agents": ["codex"],
+            "dependencies": [],
+            "customProperties": { "severity": "sev1" },
+            "steps": [
+                {
+                    "id": "st_1",
+                    "nodeType": "stage",
+                    "order": 1,
+                    "title": "Check Lag",
+                    "action": "redis-cli info replication",
+                    "verify": null,
+                    "onFailure": null,
+                    "guards": [],
+                    "dependencies": [],
+                    "customProperties": { "timeout_sec": 30 }
+                }
+            ]
+        })
+    }
+
+    fn request_line(raw: &str) -> &str {
+        raw.lines().next().unwrap_or_default()
+    }
+
+    fn request_body(raw: &str) -> Value {
+        let body = raw.split("\r\n\r\n").nth(1).unwrap_or_default();
+        serde_json::from_str(body).unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn agent_format_renders_verified_playbook_and_stale_custom_runbook() {
+        let active = render_agent_format(&sample_playbook_active()).join("\n");
+        assert!(
+            active.contains(
+                "[PLAYBOOK: Deploy Billing Migration | VERIFIED 3× | workspace: billing]"
+            ),
+            "{active}"
+        );
+        assert!(active.contains("Intent: Safely roll out PostgreSQL migrations in billing"));
+        assert!(
+            active
+                .contains("1. Backup Database: pg_dump --format=custom billing_prod > backup.dump")
+        );
+        assert!(active.contains("   verify: ls -lh backup.dump"));
+        assert!(active.contains("   guard: Run inside maintenance window"));
+        assert!(!active.contains("Old retracted warning"), "{active}");
+        assert!(active.contains("   on_failure: Abort deploy and inspect disk space"));
+        assert!(active.contains("2. Run Migrations: sqlx migrate run"));
+
+        let stale = render_agent_format(&sample_runbook_stale()).join("\n");
+        assert!(
+            stale.contains("[RUNBOOK: Failover Redis Primary | STALE | workspace: infra]"),
+            "{stale}"
+        );
+        assert!(
+            stale.contains("⚠ Dependency changed: Redis Primary — verify before running"),
+            "{stale}"
+        );
+    }
+
+    #[tokio::test]
+    async fn playbooks_cli_end_to_end_list_show_verify_stale_remove_reuse_and_disabled() {
+        let stub = test_http::serve(|raw| {
+            let line = request_line(raw);
+            let mut parts = line.split_whitespace();
+            let method = parts.next().unwrap_or_default();
+            let target = parts.next().unwrap_or_default();
+            let (path, _query) = target.split_once('?').unwrap_or((target, ""));
+
+            match (method, path) {
+                ("GET", "/v1/internal/graphs/disabled_g/playbooks") => (
+                    200,
+                    json!({
+                        "graph": "disabled_g",
+                        "enabled": false,
+                        "schema": null,
+                        "summary": { "total": 0, "active": 0, "stale": 0, "dormant": 0, "totalRuns": 0 },
+                        "playbooks": []
+                    })
+                    .to_string(),
+                ),
+                ("GET", "/v1/internal/graphs/default/playbooks") => (
+                    200,
+                    json!({
+                        "graph": "default",
+                        "enabled": true,
+                        "schema": {
+                            "rootTypes": ["playbook", "runbook"],
+                            "itemTypes": ["step", "stage"],
+                            "entryEdges": ["starts_at"],
+                            "sequenceEdges": ["next"],
+                            "guardEdges": ["guarded_by"],
+                            "dependencyEdges": ["depends_on"],
+                            "recoveryEdges": ["on_failure"]
+                        },
+                        "summary": { "total": 2, "active": 1, "stale": 1, "dormant": 0, "totalRuns": 5 },
+                        "playbooks": [sample_playbook_active(), sample_runbook_stale()]
+                    })
+                    .to_string(),
+                ),
+                ("POST", "/v1/internal/graphs/default/playbooks/pb_deploy_1/report") => {
+                    let body = request_body(raw);
+                    let outcome = body["outcome"].as_str().unwrap_or("succeeded");
+                    let mut pb = sample_playbook_active();
+                    if outcome == "succeeded" {
+                        pb["lifecycle"] = json!("active");
+                        pb["successCount"] = json!(4);
+                        pb["staleReason"] = Value::Null;
+                    } else if outcome == "stale" {
+                        pb["lifecycle"] = json!("stale");
+                        pb["staleReason"] = body["note"].clone();
+                    }
+                    (200, json!({ "ok": true, "playbook": pb }).to_string())
+                }
+                ("DELETE", "/v1/internal/graphs/default/playbooks/pb_deploy_1") => (
+                    200,
+                    json!({ "ok": true, "id": "pb_deploy_1" }).to_string(),
+                ),
+                ("GET", "/v1/internal/graphs/default/reuse") => (
+                    200,
+                    json!({
+                        "graph": "default",
+                        "windowDays": 14,
+                        "totals": {
+                            "recalls": 12,
+                            "memoriesDelivered": 28,
+                            "uniqueMemoriesRecalled": 9,
+                            "crossHarnessReuses": 4,
+                            "playbookRecalls": 3,
+                            "activePlaybooks": 1,
+                            "stalePlaybooks": 1
+                        },
+                        "byAgent": [
+                            { "agent": "cursor", "recalls": 7, "memoriesDelivered": 16, "playbookRecalls": 2 },
+                            { "agent": "claude-code", "recalls": 5, "memoriesDelivered": 12, "playbookRecalls": 1 }
+                        ],
+                        "crossHarnessFlows": [
+                            { "fromAgent": "claude-code", "toAgent": "cursor", "count": 4 }
+                        ],
+                        "daily": [
+                            { "date": "2026-12-15", "recalls": 12, "crossHarnessReuses": 4, "playbookRecalls": 3 }
+                        ],
+                        "recentTransfers": [
+                            {
+                                "at": "2026-12-15T11:30:00Z",
+                                "memoryId": "pb_deploy_1",
+                                "label": "Deploy Billing Migration",
+                                "nodeType": "playbook",
+                                "workspace": "billing",
+                                "fromAgent": "claude-code",
+                                "toAgent": "cursor",
+                                "actor": "alice"
+                            }
+                        ]
+                    })
+                    .to_string(),
+                ),
+                _ => (
+                    404,
+                    json!({ "error": { "code": "not_found", "message": format!("unhandled {method} {path}") } })
+                        .to_string(),
+                ),
+            }
+        })
+        .await;
+
+        let sys = temp_sys("e2e", Some("tok-pb-secret"));
+
+        let listed = main_fn(
+            &strs(&[
+                "playbooks",
+                "--workspace",
+                "billing",
+                "--lifecycle",
+                "all",
+                "-q",
+                "deploy",
+                "--limit",
+                "20",
+                "--url",
+                &stub.url,
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(listed.exit_code, 0, "{:?}", listed.err);
+        let list_out = listed.out.join("\n");
+        assert!(
+            list_out.contains(
+                "Playbooks in default (total: 2, active: 1, stale: 1, dormant: 0, runs: 5):"
+            ),
+            "{list_out}"
+        );
+        assert!(
+            list_out.contains("[ACTIVE] Deploy Billing Migration (id: pb_deploy_1)"),
+            "{list_out}"
+        );
+        assert!(list_out.contains("verified 3×"), "{list_out}");
+        assert!(list_out.contains("2 steps"), "{list_out}");
+        assert!(
+            list_out.contains("agents: claude-code, cursor"),
+            "{list_out}"
+        );
+        assert!(
+            list_out.contains("[STALE] (runbook) Failover Redis Primary (id: rb_failover_1)"),
+            "{list_out}"
+        );
+        assert!(
+            list_out.contains("stale: Dependency changed: Redis Primary"),
+            "{list_out}"
+        );
+
+        let list_json = main_fn(
+            &strs(&["playbooks", "list", "--json", "--url", &stub.url]),
+            &sys,
+        )
+        .await;
+        assert_eq!(list_json.exit_code, 0, "{:?}", list_json.err);
+        let parsed_list: Value =
+            serde_json::from_str(&list_json.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(parsed_list["enabled"], json!(true));
+        assert_eq!(parsed_list["summary"]["total"], json!(2));
+
+        let disabled = main_fn(
+            &strs(&[
+                "playbooks",
+                "list",
+                "--graph",
+                "disabled_g",
+                "--url",
+                &stub.url,
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(disabled.exit_code, 0, "{:?}", disabled.err);
+        assert!(
+            disabled
+                .out
+                .join("\n")
+                .contains("disabled in graph \"disabled_g\"'s ontology"),
+            "{:?}",
+            disabled.out
+        );
+
+        let shown = main_fn(
+            &strs(&["playbooks", "show", "pb_deploy_1", "--url", &stub.url]),
+            &sys,
+        )
+        .await;
+        assert_eq!(shown.exit_code, 0, "{:?}", shown.err);
+        let show_out = shown.out.join("\n");
+        assert!(
+            show_out.contains("name:             Deploy Billing Migration"),
+            "{show_out}"
+        );
+        assert!(
+            show_out.contains("properties:       owner=payments"),
+            "{show_out}"
+        );
+        assert!(show_out.contains("depends_on:"), "{show_out}");
+        assert!(
+            show_out.contains("PostgreSQL 18 on port 5432"),
+            "{show_out}"
+        );
+        assert!(
+            show_out.contains("1. Backup Database (id: step_1)"),
+            "{show_out}"
+        );
+        assert!(
+            show_out.contains("action:     pg_dump --format=custom billing_prod > backup.dump"),
+            "{show_out}"
+        );
+        assert!(
+            show_out.contains("verify:     ls -lh backup.dump"),
+            "{show_out}"
+        );
+        assert!(
+            show_out.contains("guard:      [principle] Run inside maintenance window"),
+            "{show_out}"
+        );
+        assert!(
+            show_out.contains("on_failure: Abort deploy and inspect disk space"),
+            "{show_out}"
+        );
+        assert!(
+            show_out.contains("properties: timeout_sec=120"),
+            "{show_out}"
+        );
+
+        let shown_agent = main_fn(
+            &strs(&[
+                "playbooks",
+                "show",
+                "pb_deploy_1",
+                "--agent-format",
+                "--url",
+                &stub.url,
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(shown_agent.exit_code, 0, "{:?}", shown_agent.err);
+        assert!(
+            shown_agent.out.join("\n").contains(
+                "[PLAYBOOK: Deploy Billing Migration | VERIFIED 3× | workspace: billing]"
+            ),
+            "{:?}",
+            shown_agent.out
+        );
+
+        let shown_json = main_fn(
+            &strs(&[
+                "playbooks",
+                "show",
+                "pb_deploy_1",
+                "--json",
+                "--url",
+                &stub.url,
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(shown_json.exit_code, 0, "{:?}", shown_json.err);
+        let parsed_show: Value =
+            serde_json::from_str(&shown_json.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(parsed_show["id"], json!("pb_deploy_1"));
+
+        let missing = main_fn(
+            &strs(&["playbooks", "show", "pb_missing", "--url", &stub.url]),
+            &sys,
+        )
+        .await;
+        assert_eq!(missing.exit_code, 1);
+        assert!(
+            missing.err.join("\n").contains("not found"),
+            "{:?}",
+            missing.err
+        );
+
+        let verified = main_fn(
+            &strs(&[
+                "playbooks",
+                "verify",
+                "pb_deploy_1",
+                "--agent",
+                "claude-code",
+                "--note",
+                "clean staging run",
+                "--url",
+                &stub.url,
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(verified.exit_code, 0, "{:?}", verified.err);
+        assert!(
+            verified.out.join("\n").contains("verified playbook \"Deploy Billing Migration\" (pb_deploy_1) -> lifecycle=active, verified 4×"),
+            "{:?}",
+            verified.out
+        );
+
+        let staled = main_fn(
+            &strs(&[
+                "playbooks",
+                "stale",
+                "pb_deploy_1",
+                "Migrated",
+                "to",
+                "PG",
+                "19",
+                "--url",
+                &stub.url,
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(staled.exit_code, 0, "{:?}", staled.err);
+        assert!(
+            staled.out.join("\n").contains("marked playbook \"Deploy Billing Migration\" (pb_deploy_1) stale: Migrated to PG 19"),
+            "{:?}",
+            staled.out
+        );
+
+        let removed = main_fn(
+            &strs(&["playbooks", "remove", "pb_deploy_1", "--url", &stub.url]),
+            &sys,
+        )
+        .await;
+        assert_eq!(removed.exit_code, 0, "{:?}", removed.err);
+        assert_eq!(
+            removed.out,
+            ["removed playbook pb_deploy_1 from graph default"]
+        );
+
+        let reuse = main_fn(
+            &strs(&[
+                "playbooks",
+                "reuse",
+                "--days",
+                "14",
+                "--workspace",
+                "billing",
+                "--limit",
+                "10",
+                "--url",
+                &stub.url,
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(reuse.exit_code, 0, "{:?}", reuse.err);
+        let reuse_out = reuse.out.join("\n");
+        assert!(
+            reuse_out.contains("Reuse on graph default (last 14d):"),
+            "{reuse_out}"
+        );
+        assert!(
+            reuse_out.contains("cross-harness reuses:    4"),
+            "{reuse_out}"
+        );
+        assert!(
+            reuse_out.contains("claude-code -> cursor: 4"),
+            "{reuse_out}"
+        );
+        assert!(
+            reuse_out
+                .contains("Deploy Billing Migration (claude-code -> cursor) [workspace: billing]"),
+            "{reuse_out}"
+        );
+
+        let reuse_json = main_fn(
+            &strs(&["playbooks", "reuse", "--json", "--url", &stub.url]),
+            &sys,
+        )
+        .await;
+        assert_eq!(reuse_json.exit_code, 0, "{:?}", reuse_json.err);
+        let parsed_reuse: Value =
+            serde_json::from_str(&reuse_json.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(parsed_reuse["totals"]["crossHarnessReuses"], json!(4));
+
+        let reqs = stub.requests();
+        assert!(
+            reqs.iter().all(|r| r
+                .to_ascii_lowercase()
+                .contains("authorization: bearer tok-pb-secret")),
+            "expected bearer auth on every request"
+        );
+        assert!(
+            request_line(&reqs[0]).contains("workspace=billing")
+                && request_line(&reqs[0]).contains("lifecycle=all")
+                && request_line(&reqs[0]).contains("q=deploy")
+                && request_line(&reqs[0]).contains("limit=20"),
+            "{}",
+            request_line(&reqs[0])
+        );
+        let verify_req = reqs
+            .iter()
+            .find(|r| {
+                request_line(r)
+                    .starts_with("POST /v1/internal/graphs/default/playbooks/pb_deploy_1/report")
+                    && request_body(r)["outcome"] == "succeeded"
+            })
+            .unwrap_or_else(|| panic!("missing verify request"));
+        assert_eq!(request_body(verify_req)["agent"], json!("claude-code"));
+        assert_eq!(request_body(verify_req)["note"], json!("clean staging run"));
+
+        let stale_req = reqs
+            .iter()
+            .find(|r| {
+                request_line(r)
+                    .starts_with("POST /v1/internal/graphs/default/playbooks/pb_deploy_1/report")
+                    && request_body(r)["outcome"] == "stale"
+            })
+            .unwrap_or_else(|| panic!("missing stale request"));
+        assert_eq!(request_body(stale_req)["note"], json!("Migrated to PG 19"));
+
+        assert!(
+            reqs.iter().any(|r| {
+                request_line(r)
+                    .starts_with("DELETE /v1/internal/graphs/default/playbooks/pb_deploy_1")
+            }),
+            "missing delete request"
+        );
+        assert!(
+            reqs.iter().any(|r| {
+                let l = request_line(r);
+                l.starts_with("GET /v1/internal/graphs/default/reuse?")
+                    && l.contains("days=14")
+                    && l.contains("workspace=billing")
+                    && l.contains("limit=10")
+            }),
+            "missing reuse request with query params"
+        );
+
+        let bad_lc = main_fn(
+            &strs(&["playbooks", "list", "--lifecycle", "invalid"]),
+            &sys,
+        )
+        .await;
+        assert_eq!(bad_lc.exit_code, 1);
+        let bad_days = main_fn(&strs(&["playbooks", "reuse", "--days", "120"]), &sys).await;
+        assert_eq!(bad_days.exit_code, 1);
+        let bad_action = main_fn(&strs(&["playbooks", "bogus"]), &sys).await;
+        assert_eq!(bad_action.exit_code, 1);
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+}

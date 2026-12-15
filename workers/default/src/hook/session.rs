@@ -5,6 +5,7 @@ use serde_json::Value;
 
 const SESSIONS: usize = 1024;
 const MAX_INJECTED_IDS: usize = 512;
+const MAX_DELIVERED_PLAYBOOKS: usize = 64;
 const MAX_RECENT_CONTEXT: usize = 6;
 const MAX_RECENT_CONTEXT_CHARS: usize = 400;
 
@@ -493,6 +494,7 @@ struct Session {
     last_turn: Option<(String, String)>,
     injected_ids: HashSet<String>,
     injected_order: VecDeque<String>,
+    delivered_playbook_ids: Vec<String>,
     recent_context: VecDeque<(String, String)>,
     oriented: bool,
 }
@@ -664,6 +666,37 @@ impl Sessions {
                 s.injected_order.push_back(owned);
             }
         });
+    }
+
+    pub(super) fn mark_delivered_playbooks(
+        &self,
+        session: &str,
+        ids: impl IntoIterator<Item = String>,
+    ) {
+        self.with(session, |s| {
+            for raw in ids {
+                let id = raw.trim();
+                if id.is_empty()
+                    || s.delivered_playbook_ids
+                        .iter()
+                        .any(|existing| existing == id)
+                {
+                    continue;
+                }
+                if s.delivered_playbook_ids.len() >= MAX_DELIVERED_PLAYBOOKS {
+                    s.delivered_playbook_ids.remove(0);
+                }
+                s.delivered_playbook_ids.push(id.to_owned());
+            }
+        });
+    }
+
+    pub(super) fn delivered_playbook_ids(&self, session: &str) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session)
+            .map_or_else(Vec::new, |s| s.delivered_playbook_ids.clone())
     }
 
     pub(super) fn clear_injected(&self, session: &str) {

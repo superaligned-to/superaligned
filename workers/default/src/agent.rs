@@ -1,8 +1,8 @@
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -13,6 +13,9 @@ use tokio::time::Instant;
 use crate::buffer::Turn;
 use crate::config::{HarnessKind, InferenceProvider, LearningConfig};
 use crate::mcp::{Mcp, SERVER, TOOLS};
+use crate::playbooks::{
+    CompositeOntology, parse_composite_ontology, render_composite_prompt_section,
+};
 
 pub const PROMPT: &str = "You keep a knowledge graph up to date from what an agent session or document says. You work only through the Superaligned graph tools; every call names the graph you are given. Default to writing nothing unless the session contains durable knowledge worth recalling in future sessions.
 
@@ -42,6 +45,8 @@ const RATE_LIMIT_TRIES: u32 = 10;
 const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(300);
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const ANTHROPIC_MAX_TOKENS: u32 = 4096;
+const ONTOLOGY_CACHE_TTL: Duration = Duration::from_secs(60);
+const MAX_ONTOLOGY_CACHE_ENTRIES: usize = 128;
 
 static PAUSES: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 
@@ -75,6 +80,22 @@ pub fn prompt_for_learning(cfg: &LearningConfig) -> String {
 - Implicit behavioral patterns, inferred coding preferences, or recurring habits that the user did not state directly MUST be written with origin=\"inferred\" and status=\"candidate\".\n\
 - Before creating a new inferred candidate, search existing memories. If a matching candidate already exists from an earlier session, do NOT duplicate it; emit {{\"op\":\"update_lifecycle\",\"target_id\":\"<existing_id>\",\"corroborate_session\":\"<session_key>\"}} so it promotes to active after {} distinct sessions.\n\
 - Org-scoped knowledge (scope=\"org\") MUST record shared team principles, architectural decisions, and patterns only; never score, rank, or evaluate individual workers (AI Act AI-05).", cfg.corroboration_threshold));
+    }
+    out
+}
+
+#[must_use]
+pub fn prompt_for_extraction(
+    cfg: &LearningConfig,
+    composite: Option<&CompositeOntology>,
+) -> String {
+    let mut out = prompt_for_learning(cfg);
+    if cfg.enabled
+        && cfg.playbooks
+        && let Some(spec) = composite
+    {
+        out.push_str("\n\n");
+        out.push_str(&render_composite_prompt_section(spec));
     }
     out
 }
@@ -1978,6 +1999,8 @@ pub async fn anthropic_with_prompt(
     ))
 }
 
+type OntologyCache = Arc<Mutex<HashMap<String, (Instant, Option<CompositeOntology>)>>>;
+
 #[derive(Clone)]
 pub struct Agent {
     pub provider: InferenceProvider,
@@ -1985,6 +2008,7 @@ pub struct Agent {
     pub instructions: BTreeMap<String, String>,
     pub learning: LearningConfig,
     http: reqwest::Client,
+    ontology_cache: OntologyCache,
 }
 
 impl Agent {
@@ -2013,7 +2037,38 @@ impl Agent {
             instructions,
             learning,
             http,
+            ontology_cache: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    pub async fn composite_for_graph(&self, graph: &str) -> Option<CompositeOntology> {
+        if !self.learning.enabled || !self.learning.playbooks {
+            return None;
+        }
+        {
+            let cache = self
+                .ontology_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some((fetched_at, cached)) = cache.get(graph)
+                && fetched_at.elapsed() < ONTOLOGY_CACHE_TTL
+            {
+                return cached.clone();
+            }
+        }
+        let resolved = match self.mcp.fetch_ontology(graph).await {
+            Ok(doc) => parse_composite_ontology(&doc),
+            Err(_) => Some(CompositeOntology::default_composite()),
+        };
+        let mut cache = self
+            .ontology_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if cache.len() >= MAX_ONTOLOGY_CACHE_ENTRIES && !cache.contains_key(graph) {
+            cache.clear();
+        }
+        cache.insert(graph.to_owned(), (Instant::now(), resolved.clone()));
+        resolved
     }
 
     pub async fn run(&self, graph: &str, source: &str, body: &str) -> Result<String, String> {
@@ -2023,7 +2078,8 @@ impl Agent {
             source,
             body,
         );
-        let sys_prompt = prompt_for_learning(&self.learning);
+        let composite = self.composite_for_graph(graph).await;
+        let sys_prompt = prompt_for_extraction(&self.learning, composite.as_ref());
         match &self.provider {
             InferenceProvider::Passthrough => Ok(String::new()),
             InferenceProvider::OpenAi {
@@ -2278,6 +2334,7 @@ mod tests {
             agent_id: None,
             harness: None,
             is_group: false,
+            delivered_playbook_ids: Vec::new(),
         };
         let turns = [
             t("a", "x".repeat(60)),
@@ -2623,6 +2680,7 @@ mod tests {
                 agent_id: None,
                 harness: None,
                 is_group: false,
+                delivered_playbook_ids: Vec::new(),
             },
             Turn {
                 id: "t2".to_owned(),
@@ -2634,6 +2692,7 @@ mod tests {
                 agent_id: None,
                 harness: None,
                 is_group: false,
+                delivered_playbook_ids: Vec::new(),
             },
         ];
         let parts = transcript(&turns, MAX_CHARS);

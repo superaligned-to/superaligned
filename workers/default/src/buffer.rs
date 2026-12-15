@@ -27,6 +27,8 @@ pub struct Turn {
     pub harness: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_group: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delivered_playbook_ids: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -234,6 +236,35 @@ impl Buffer {
         Ok(())
     }
 
+    pub fn record_playbooks(&self, session: &str, ids: &[String]) -> Result<(), String> {
+        let mut clean = Vec::new();
+        for raw in ids {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !clean.iter().any(|existing| existing == trimmed) {
+                clean.push(trimmed.to_owned());
+            }
+        }
+        if clean.is_empty() {
+            return Ok(());
+        }
+        let mut st = self.lock();
+        let mut changed = false;
+        if let Some(p) = st.sessions.get_mut(session)
+            && let Some(last) = p.turns.last_mut()
+        {
+            for id in clean {
+                if !last.delivered_playbook_ids.iter().any(|e| e == &id) {
+                    last.delivered_playbook_ids.push(id);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.rewrite(&mut st)?;
+        }
+        Ok(())
+    }
+
     pub fn end(&self, session: &str) {
         if let Some(p) = self.lock().sessions.get_mut(session) {
             p.ended = true;
@@ -395,6 +426,7 @@ mod tests {
             agent_id: None,
             harness: None,
             is_group: false,
+            delivered_playbook_ids: Vec::new(),
         }
     }
 

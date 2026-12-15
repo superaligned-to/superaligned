@@ -176,6 +176,8 @@ pub struct ServeMeta {
     pub provider: String,
     pub model: Option<String>,
     pub default_graph: String,
+    pub server_url: String,
+    pub token: Option<String>,
     pub aclp_token: Option<String>,
     pub allow_dm_in_groups: bool,
     pub capture_tools: Vec<String>,
@@ -185,6 +187,7 @@ pub struct ServeMeta {
     pub session_dedup: bool,
     pub session_instructions: bool,
     pub strict_workspace: bool,
+    pub include_playbooks: bool,
     pub min_relevance: Option<f64>,
     pub curator: CuratorConfig,
     pub learning: crate::config::LearningConfig,
@@ -2530,6 +2533,7 @@ pub fn format_recalled_memory(mem: &superaligned::RecalledMemory) -> String {
 
 struct Hooks {
     client: Client,
+    playbook_http: Option<reqwest::Client>,
     routes: GraphRouter,
     buf: Arc<Buffer>,
     sessions: Sessions,
@@ -2718,6 +2722,7 @@ impl Hooks {
             agent_id: self.sessions.agent_id(session),
             harness: self.sessions.harness(session),
             is_group: self.sessions.is_group(session),
+            delivered_playbook_ids: self.sessions.delivered_playbook_ids(session),
         };
         if let Err(e) = self.buf.push(session, turn) {
             eprintln!("superaligned-worker: aclp: {e}");
@@ -2814,10 +2819,76 @@ impl Hooks {
             graph: scope.graph,
             workspace: scope.workspace,
             isolated_group_ws: scope.isolated_group_ws,
+            agent: self.sessions.harness(session),
             query,
             recent_context: self.sessions.recent_context_snapshot(session),
             already_injected: self.effective_injected_ids(session),
         }
+    }
+
+    async fn fetch_rendered_playbooks(
+        &self,
+        graph: &str,
+        workspace: Option<&str>,
+        playbook_ids: &[String],
+        already_injected: &HashSet<String>,
+    ) -> Vec<ContextItem> {
+        let wanted: Vec<&str> = playbook_ids
+            .iter()
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && !already_injected.contains(*id))
+            .collect();
+        if wanted.is_empty() {
+            return Vec::new();
+        }
+        let Some(http) = self.playbook_http.as_ref() else {
+            return Vec::new();
+        };
+        let base = self.meta.server_url.trim_end_matches('/');
+        if base.is_empty() {
+            return Vec::new();
+        }
+        let mut url = match url::Url::parse(&format!("{base}/v1/internal/graphs/{graph}/playbooks"))
+        {
+            Ok(u) => u,
+            Err(_) => return Vec::new(),
+        };
+        if let Some(ws) = workspace.map(str::trim).filter(|s| !s.is_empty()) {
+            url.query_pairs_mut().append_pair("workspace", ws);
+        }
+        let mut req = http.get(url).timeout(std::time::Duration::from_secs(2));
+        if let Some(tok) = self.meta.token.as_deref() {
+            req = req.bearer_auth(tok);
+        }
+        if let Some(tp) = crate::telemetry::current_traceparent() {
+            req = req.header("traceparent", tp);
+        }
+        let Ok(resp) = req.send().await else {
+            return Vec::new();
+        };
+        if !resp.status().is_success() {
+            return Vec::new();
+        }
+        let Ok(doc) = resp.json::<Value>().await else {
+            return Vec::new();
+        };
+        let Some(playbooks) = doc.get("playbooks").and_then(Value::as_array) else {
+            return Vec::new();
+        };
+        let mut items = Vec::new();
+        for pb_id in wanted {
+            let Some(pb) = playbooks
+                .iter()
+                .find(|entry| entry.get("id").and_then(Value::as_str) == Some(pb_id))
+            else {
+                continue;
+            };
+            if let Some(block) = crate::playbooks::render_playbook_block_from_view(pb) {
+                items.push(ContextItem::with_id(pb_id.to_owned(), block));
+            }
+        }
+        items
     }
 
     async fn recall_with_budget(
@@ -2844,6 +2915,12 @@ impl Hooks {
             .include_source(false)
             .include_context(false)
             .with_memories(true);
+        if !self.meta.include_playbooks {
+            req = req.include_playbooks(false);
+        }
+        if let Some(harness) = self.sessions.harness(session) {
+            req = req.agent(harness);
+        }
         if let Some(mr) = self.meta.min_relevance {
             req = req.min_relevance(mr);
         }
@@ -2860,23 +2937,41 @@ impl Hooks {
             .recall(&scope.graph, &req)
             .await
             .map_err(|e| format!("recall: {e}"))?;
+        let playbook_items = if !res.playbook_ids.is_empty() {
+            self.sessions
+                .mark_delivered_playbooks(session, res.playbook_ids.iter().cloned());
+            if let Err(e) = self.buf.record_playbooks(session, &res.playbook_ids) {
+                eprintln!("superaligned-worker: aclp: {e}");
+            }
+            self.fetch_rendered_playbooks(
+                &scope.graph,
+                scope.workspace.as_deref(),
+                &res.playbook_ids,
+                already_injected,
+            )
+            .await
+        } else {
+            Vec::new()
+        };
         let mut memories = res.memories.unwrap_or_default();
         if let Some(group_ws) = scope.isolated_group_ws.as_deref() {
             memories = filter_group_memories(&self.client, &scope.graph, group_ws, memories).await;
         } else if allow_group_dm {
             memories = filter_other_group_memories(memories, scope.workspace.as_deref());
         }
-        let items = memories
-            .into_iter()
-            .filter(|m| {
-                let id = m.id.trim();
-                !id.is_empty() && !already_injected.contains(id)
-            })
-            .map(|m| {
-                let content = format_recalled_memory(&m);
-                ContextItem::with_id(m.id, content)
-            })
-            .collect();
+        let mut items = playbook_items;
+        items.extend(
+            memories
+                .into_iter()
+                .filter(|m| {
+                    let id = m.id.trim();
+                    !id.is_empty() && !already_injected.contains(id)
+                })
+                .map(|m| {
+                    let content = format_recalled_memory(&m);
+                    ContextItem::with_id(m.id, content)
+                }),
+        );
         Ok(pack_context_items(items, max_items, max_tokens, max_bytes))
     }
 
@@ -3381,8 +3476,14 @@ pub async fn serve(
         meta.min_relevance,
         meta.allow_dm_in_groups,
     )?;
+    let playbook_http = reqwest::Client::builder()
+        .tls_backend_preconfigured(crate::tls_config())
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+        .ok();
     let hooks = Arc::new(Hooks {
         client,
+        playbook_http,
         routes,
         buf,
         sessions: Sessions::default(),
@@ -3963,6 +4064,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         let hooks = Hooks {
             client,
+            playbook_http: None,
             routes: GraphRouter {
                 default_graph: "default".to_owned(),
                 workspace_graphs: std::collections::BTreeMap::new(),
@@ -3976,6 +4078,8 @@ mod tests {
                 provider: "passthrough".to_owned(),
                 model: None,
                 default_graph: "default".to_owned(),
+                server_url: String::new(),
+                token: None,
                 aclp_token: None,
                 allow_dm_in_groups: false,
                 capture_tools: Vec::new(),
@@ -3985,6 +4089,7 @@ mod tests {
                 session_dedup: true,
                 session_instructions: true,
                 strict_workspace: true,
+                include_playbooks: true,
                 min_relevance: None,
                 curator: CuratorConfig::default(),
                 learning: crate::config::LearningConfig::default(),
