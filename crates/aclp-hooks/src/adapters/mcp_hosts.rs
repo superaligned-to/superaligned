@@ -181,6 +181,13 @@ pub struct ZedAdapter;
 
 pub static ZED: ZedAdapter = ZedAdapter;
 
+fn zed_config_dir(env: &HookEnv) -> PathBuf {
+    match env.platform {
+        Platform::Windows => env.appdata_dir().join("Zed"),
+        _ => env.xdg_config_dir().join("zed"),
+    }
+}
+
 impl Adapter for ZedAdapter {
     fn id(&self) -> HarnessId {
         HarnessId::Zed
@@ -199,13 +206,13 @@ impl Adapter for ZedAdapter {
     }
 
     fn detect(&self, env: &HookEnv) -> bool {
-        env.xdg_config_dir().join("zed").exists()
+        zed_config_dir(env).exists()
     }
 
     fn plan(&self, env: &HookEnv, opts: &PlanOptions) -> Plan {
         let path = match opts.scope {
             Scope::Project => env.cwd.join(".zed").join("settings.json"),
-            Scope::User => env.xdg_config_dir().join("zed").join("settings.json"),
+            Scope::User => zed_config_dir(env).join("settings.json"),
         };
         Plan {
             harness: HarnessId::Zed,
@@ -229,5 +236,86 @@ impl Adapter for ZedAdapter {
 
     fn render(&self, _event: &str, _outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
         HookOutput::ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::types::HookRuntime;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "aclp-mcp-hosts-{tag}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap_or_else(|e| panic!("{e}"));
+        root
+    }
+
+    #[test]
+    fn zed_uses_appdata_on_windows_and_xdg_on_unix() {
+        let root = temp_root("zed");
+        let home = root.join("home");
+        let cwd = root.join("cwd");
+        let appdata = root.join("appdata");
+        let xdg = root.join("xdg");
+        for dir in [&home, &cwd, &appdata, &xdg] {
+            fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{e}"));
+        }
+
+        let user_opts = PlanOptions {
+            scope: Scope::User,
+            runtime: HookRuntime::superaligned("/bin/superaligned"),
+        };
+        let project_opts = PlanOptions {
+            scope: Scope::Project,
+            runtime: HookRuntime::superaligned("/bin/superaligned"),
+        };
+
+        let win_env = HookEnv::with_paths(&home, &cwd)
+            .with_platform(Platform::Windows)
+            .with_var("AppData", appdata.to_string_lossy().into_owned())
+            .with_var("XDG_CONFIG_HOME", xdg.to_string_lossy().into_owned());
+        let win_plan = ZED.plan(&win_env, &user_opts);
+        assert_eq!(
+            win_plan.edits[0].path(),
+            appdata.join("Zed").join("settings.json")
+        );
+        assert_eq!(
+            ZED.plan(&win_env, &project_opts).edits[0].path(),
+            cwd.join(".zed").join("settings.json")
+        );
+
+        let win_fallback = HookEnv::with_paths(&home, &cwd).with_platform(Platform::Windows);
+        assert_eq!(
+            ZED.plan(&win_fallback, &user_opts).edits[0].path(),
+            home.join("AppData")
+                .join("Roaming")
+                .join("Zed")
+                .join("settings.json")
+        );
+
+        let unix_env = HookEnv::with_paths(&home, &cwd)
+            .with_platform(Platform::Linux)
+            .with_var("APPDATA", appdata.to_string_lossy().into_owned())
+            .with_var("XDG_CONFIG_HOME", xdg.to_string_lossy().into_owned());
+        assert_eq!(
+            ZED.plan(&unix_env, &user_opts).edits[0].path(),
+            xdg.join("zed").join("settings.json")
+        );
+
+        fs::create_dir_all(xdg.join("zed")).unwrap_or_else(|e| panic!("{e}"));
+        assert!(ZED.detect(&unix_env));
+        assert!(!ZED.detect(&win_env));
+
+        fs::create_dir_all(appdata.join("Zed")).unwrap_or_else(|e| panic!("{e}"));
+        assert!(ZED.detect(&win_env));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -686,3 +686,114 @@ fn native_hook_binary_reads_stdin_and_dispatches_to_aclp_server_with_zero_node()
     assert!(ctx.contains("remember"), "{ctx}");
     assert!(ctx.ends_with("</superaligned-memory>"), "{ctx}");
 }
+
+#[test]
+fn running_aclp_hook_binary_can_be_replaced_in_place_and_stale_backups_cleaned() {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    let t = TempHome::new("hook-replace");
+    t.prepare();
+    let hook_env = aclp_hooks::HookEnv::with_paths(t.home(), t.cwd())
+        .with_var(
+            "XDG_CONFIG_HOME",
+            t.xdg_config_home().to_string_lossy().into_owned(),
+        )
+        .with_var("APPDATA", t.appdata().to_string_lossy().into_owned());
+
+    let hook_bin = Path::new(env!("CARGO_BIN_EXE_aclp-hook"));
+    let cli_bin = Path::new(env!("CARGO_BIN_EXE_superaligned"));
+    let stable = aclp_hooks::install_hook_binary(hook_bin, &hook_env)
+        .unwrap_or_else(|e| panic!("initial hook install failed: {e}"));
+    assert_eq!(stable, hook_env.hook_binary_path());
+
+    let mut running = superaligned_cli::platform::command(&stable)
+        .args(["claude-code", "UserPromptSubmit"])
+        .current_dir(t.cwd())
+        .env("HOME", t.home())
+        .env("USERPROFILE", t.home())
+        .env("XDG_CONFIG_HOME", t.xdg_config_home())
+        .env("APPDATA", t.appdata())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|e| panic!("spawn running aclp-hook: {e}"));
+
+    assert!(
+        running
+            .try_wait()
+            .unwrap_or_else(|e| panic!("try_wait: {e}"))
+            .is_none(),
+        "aclp-hook should stay running while stdin is open"
+    );
+
+    let swap_to_cli = aclp_hooks::install_hook_binary(cli_bin, &hook_env);
+    let cli_ver = swap_to_cli.as_ref().ok().and_then(|p| {
+        superaligned_cli::platform::command(p)
+            .arg("--version")
+            .output()
+            .ok()
+    });
+    let swap_back = aclp_hooks::install_hook_binary(hook_bin, &hook_env);
+    let hook_ver = swap_back.as_ref().ok().and_then(|p| {
+        superaligned_cli::platform::command(p)
+            .arg("--version")
+            .output()
+            .ok()
+    });
+    let still_running = running
+        .try_wait()
+        .unwrap_or_else(|e| panic!("try_wait after replace: {e}"))
+        .is_none();
+
+    if let Some(mut stdin) = running.stdin.take() {
+        let _ = stdin.write_all(br#"{"session_id":"replace-1","prompt":"hello"}"#);
+    }
+    let finished = running
+        .wait_with_output()
+        .unwrap_or_else(|e| panic!("wait running aclp-hook: {e}"));
+
+    assert!(
+        swap_to_cli.is_ok(),
+        "replace running binary with cli failed: {swap_to_cli:?}"
+    );
+    let cli_ver = cli_ver.unwrap_or_else(|| panic!("failed to run replaced cli binary"));
+    assert!(cli_ver.status.success(), "{}", stderr_str(&cli_ver));
+    assert!(
+        stdout_str(&cli_ver).starts_with("superaligned "),
+        "{}",
+        stdout_str(&cli_ver)
+    );
+
+    assert!(
+        swap_back.is_ok(),
+        "replace running binary back with aclp-hook failed: {swap_back:?}"
+    );
+    let hook_ver = hook_ver.unwrap_or_else(|| panic!("failed to run restored aclp-hook binary"));
+    assert!(hook_ver.status.success(), "{}", stderr_str(&hook_ver));
+    assert!(
+        stdout_str(&hook_ver).starts_with("aclp-hook "),
+        "{}",
+        stdout_str(&hook_ver)
+    );
+    assert!(
+        still_running,
+        "original aclp-hook process exited before stdin closed"
+    );
+    assert!(finished.status.success(), "{}", stderr_str(&finished));
+
+    aclp_hooks::install_hook_binary(cli_bin, &hook_env)
+        .unwrap_or_else(|e| panic!("post-exit swap failed: {e}"));
+    aclp_hooks::install_hook_binary(hook_bin, &hook_env)
+        .unwrap_or_else(|e| panic!("post-exit restore failed: {e}"));
+    let bin_dir = stable
+        .parent()
+        .unwrap_or_else(|| panic!("missing hook binary parent"));
+    let leftovers: Vec<_> = fs::read_dir(bin_dir)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .filter_map(Result::ok)
+        .collect();
+    assert_eq!(leftovers.len(), 1, "{leftovers:?}");
+    assert_eq!(leftovers[0].path(), stable);
+}

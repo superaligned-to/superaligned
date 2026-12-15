@@ -2,7 +2,7 @@ use std::fmt;
 use std::path::Path;
 
 use serde_json::Value;
-use superaligned_engine::core::compat::{Env, env_value};
+use superaligned_engine::core::compat::{Env, env_value_for};
 
 pub const HARNESS_IDS: [&str; 24] = [
     "claude-code",
@@ -424,33 +424,60 @@ pub fn mcp_entry(harness: &str, mcp_url: &str, token: Option<&str>) -> Value {
     obj(entries)
 }
 
-fn xdg_config_home(home: &str, env: &Env) -> String {
-    env_value(env, "XDG_CONFIG_HOME")
+fn xdg_config_home_for(home: &str, env: &Env, windows: bool) -> String {
+    env_value_for(env, "XDG_CONFIG_HOME", windows)
         .filter(|v| is_absolute(v))
         .unwrap_or_else(|| path_join(&[home, ".config"]))
 }
 
-fn opencode_config_dir(home: &str, env: &Env) -> String {
-    env_value(env, "OPENCODE_CONFIG_DIR")
+fn appdata_dir(home: &str, env: &Env, windows: bool) -> String {
+    env_value_for(env, "APPDATA", windows)
         .filter(|v| is_absolute(v))
-        .unwrap_or_else(|| path_join(&[&xdg_config_home(home, env), "opencode"]))
+        .unwrap_or_else(|| path_join(&[home, "AppData", "Roaming"]))
+}
+
+fn opencode_config_dir_for(home: &str, env: &Env, windows: bool) -> String {
+    env_value_for(env, "OPENCODE_CONFIG_DIR", windows)
+        .filter(|v| is_absolute(v))
+        .unwrap_or_else(|| path_join(&[&xdg_config_home_for(home, env, windows), "opencode"]))
 }
 
 #[must_use]
-pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
+pub(crate) fn goose_config_dir_for(home: &str, env: &Env, windows: bool) -> String {
+    if windows {
+        path_join(&[&appdata_dir(home, env, true), "Block", "goose", "config"])
+    } else {
+        path_join(&[&xdg_config_home_for(home, env, false), "goose"])
+    }
+}
+
+#[must_use]
+fn zed_config_dir_for(home: &str, env: &Env, windows: bool) -> String {
+    if windows {
+        path_join(&[&appdata_dir(home, env, true), "Zed"])
+    } else {
+        path_join(&[&xdg_config_home_for(home, env, false), "zed"])
+    }
+}
+
+#[must_use]
+pub fn mcp_config_path_for(harness: &str, home: &str, env: &Env, windows: bool) -> String {
     match harness {
         "openclaw" => path_join(&[home, ".openclaw", "openclaw.json"]),
         "cursor" => path_join(&[home, ".cursor", "mcp.json"]),
         "plasma" => path_join(&[home, ".plasma", "config.toml"]),
         "antigravity" => path_join(&[home, ".gemini", "config", "mcp_config.json"]),
         "codex" => {
-            let codex_home =
-                env_value(env, "CODEX_HOME").unwrap_or_else(|| path_join(&[home, ".codex"]));
+            let codex_home = env_value_for(env, "CODEX_HOME", windows)
+                .unwrap_or_else(|| path_join(&[home, ".codex"]));
             path_join(&[&codex_home, "config.toml"])
         }
-        "opencode" => path_join(&[&opencode_config_dir(home, env), "opencode.json"]),
+        "opencode" => path_join(&[
+            &opencode_config_dir_for(home, env, windows),
+            "opencode.json",
+        ]),
         "droid" => path_join(&[home, ".factory", "mcp.json"]),
-        "goose" => path_join(&[&xdg_config_home(home, env), "goose", "config.yaml"]),
+        "goose" => path_join(&[&goose_config_dir_for(home, env, windows), "config.yaml"]),
         "cline-cli" => path_join(&[
             home,
             ".cline",
@@ -460,9 +487,9 @@ pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
         ]),
         "roo-code" => path_join(&[home, ".roo", "mcp.json"]),
         "windsurf" => path_join(&[home, ".codeium", "windsurf", "mcp_config.json"]),
-        "zed" => path_join(&[&xdg_config_home(home, env), "zed", "settings.json"]),
+        "zed" => path_join(&[&zed_config_dir_for(home, env, windows), "settings.json"]),
         "copilot-cli" => {
-            let copilot_home = env_value(env, "COPILOT_HOME")
+            let copilot_home = env_value_for(env, "COPILOT_HOME", windows)
                 .filter(|v| is_absolute(v))
                 .unwrap_or_else(|| path_join(&[home, ".copilot"]));
             path_join(&[&copilot_home, "mcp-config.json"])
@@ -472,18 +499,27 @@ pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
         "zeroclaw" => path_join(&[home, ".zeroclaw", "config.toml"]),
         "picoclaw" => path_join(&[home, ".picoclaw", "config.json"]),
         "hermes" => {
-            let hermes_home = env_value(env, "HERMES_HOME")
+            let hermes_home = env_value_for(env, "HERMES_HOME", windows)
                 .filter(|v| is_absolute(v))
                 .unwrap_or_else(|| path_join(&[home, ".hermes"]));
             path_join(&[&hermes_home, "config.yaml"])
         }
-        "amp" => path_join(&[&xdg_config_home(home, env), "amp", "settings.json"]),
+        "amp" => path_join(&[
+            &xdg_config_home_for(home, env, windows),
+            "amp",
+            "settings.json",
+        ]),
         "kiro-cli" => path_join(&[home, ".kiro", "settings", "mcp.json"]),
-        "devin-cli" => path_join(&[&xdg_config_home(home, env), "devin", "mcp_config.json"]),
+        "devin-cli" => path_join(&[
+            &xdg_config_home_for(home, env, windows),
+            "devin",
+            "mcp_config.json",
+        ]),
         "qwen-code" => path_join(&[home, ".qwen", "settings.json"]),
         "omp" => path_join(&[home, ".omp", "agent", "mcp.json"]),
         _ => {
-            if let Some(claude_dir) = env_value(env, "CLAUDE_CONFIG_DIR").filter(|v| is_absolute(v))
+            if let Some(claude_dir) =
+                env_value_for(env, "CLAUDE_CONFIG_DIR", windows).filter(|v| is_absolute(v))
             {
                 path_join(&[&claude_dir, ".claude.json"])
             } else {
@@ -491,6 +527,11 @@ pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
             }
         }
     }
+}
+
+#[must_use]
+pub fn mcp_config_path_in(harness: &str, home: &str, env: &Env) -> String {
+    mcp_config_path_for(harness, home, env, cfg!(windows))
 }
 
 fn nest(key: &[&str], v: Value) -> Value {
@@ -778,17 +819,23 @@ mod tests {
     #[test]
     fn all_24_mcp_targets_build_valid_plans_with_expected_paths_and_schemas() {
         assert_eq!(HARNESS_IDS.len(), 24);
+        let goose_path = if cfg!(windows) {
+            "/home/test/AppData/Roaming/Block/goose/config/config.yaml"
+        } else {
+            "/home/test/.config/goose/config.yaml"
+        };
+        let zed_path = if cfg!(windows) {
+            "/home/test/AppData/Roaming/Zed/settings.json"
+        } else {
+            "/home/test/.config/zed/settings.json"
+        };
         for (h, path, merge) in [
             (
                 "droid",
                 "/home/test/.factory/mcp.json",
                 Merge::Json(&["mcpServers"]),
             ),
-            (
-                "goose",
-                "/home/test/.config/goose/config.yaml",
-                Merge::Yaml(&["extensions"]),
-            ),
+            ("goose", goose_path, Merge::Yaml(&["extensions"])),
             (
                 "cline-cli",
                 "/home/test/.cline/data/settings/cline_mcp_settings.json",
@@ -804,11 +851,7 @@ mod tests {
                 "/home/test/.codeium/windsurf/mcp_config.json",
                 Merge::Json(&["mcpServers"]),
             ),
-            (
-                "zed",
-                "/home/test/.config/zed/settings.json",
-                Merge::Json(&["context_servers"]),
-            ),
+            ("zed", zed_path, Merge::Json(&["context_servers"])),
             (
                 "copilot-cli",
                 "/home/test/.copilot/mcp-config.json",
@@ -992,5 +1035,95 @@ mod tests {
                 }
             })
         );
+    }
+
+    #[test]
+    fn zed_and_goose_use_appdata_on_windows_and_xdg_on_unix() {
+        let win_env = env_of([
+            ("AppData", r"C:\Users\alice\AppData\Roaming"),
+            ("XDG_CONFIG_HOME", r"C:\Users\alice\xdg"),
+        ]);
+        assert_eq!(
+            mcp_config_path_for("zed", r"C:\Users\alice", &win_env, true),
+            r"C:\Users\alice\AppData\Roaming\Zed\settings.json"
+        );
+        assert_eq!(
+            mcp_config_path_for("goose", r"C:\Users\alice", &win_env, true),
+            r"C:\Users\alice\AppData\Roaming\Block\goose\config\config.yaml"
+        );
+
+        let rel_appdata = env_of([("APPDATA", "relative\\appdata")]);
+        assert_eq!(
+            mcp_config_path_for("zed", r"C:\Users\alice", &rel_appdata, true),
+            r"C:\Users\alice\AppData\Roaming\Zed\settings.json"
+        );
+        assert_eq!(
+            mcp_config_path_for("goose", r"C:\Users\alice", &rel_appdata, true),
+            r"C:\Users\alice\AppData\Roaming\Block\goose\config\config.yaml"
+        );
+
+        let unix_env = env_of([
+            ("APPDATA", "/ignored/appdata"),
+            ("XDG_CONFIG_HOME", "/custom/xdg"),
+        ]);
+        assert_eq!(
+            mcp_config_path_for("zed", "/home/alice", &unix_env, false),
+            "/custom/xdg/zed/settings.json"
+        );
+        assert_eq!(
+            mcp_config_path_for("goose", "/home/alice", &unix_env, false),
+            "/custom/xdg/goose/config.yaml"
+        );
+        assert_eq!(
+            mcp_config_path_for("zed", "/home/alice", &Env::default(), false),
+            "/home/alice/.config/zed/settings.json"
+        );
+        assert_eq!(
+            mcp_config_path_for("goose", "/home/alice", &Env::default(), false),
+            "/home/alice/.config/goose/config.yaml"
+        );
+    }
+
+    #[test]
+    fn compat_and_aclp_hooks_agree_on_home_dir_across_windows_and_unix() {
+        use std::path::PathBuf;
+
+        use aclp_hooks::Platform;
+        use aclp_hooks::paths::home_dir_from_vars;
+        use superaligned_engine::core::compat::home_dir_for;
+
+        let cases = [
+            env_of([
+                ("HOME", "/msys/home/dev"),
+                ("USERPROFILE", r"C:\Users\dev"),
+                ("HOMEDRIVE", "D:"),
+                ("HOMEPATH", r"\Users\alt"),
+            ]),
+            env_of([
+                ("USERPROFILE", "   "),
+                ("HomeDrive", "C:"),
+                ("homepath", r"\Users\dev"),
+                ("HOME", "/msys/home/dev"),
+            ]),
+            env_of([("HOMEDRIVE", "C:"), ("Home", r"C:\Users\fallback")]),
+            env_of([("USERPROFILE", ""), ("UserProfile", r"C:\Users\mixed")]),
+            env_of([("HOME", "/home/unix")]),
+            env_of([("USERPROFILE", r"C:\Users\only-profile")]),
+            env_of([("HOME", "  "), ("USERPROFILE", "")]),
+            Env::default(),
+        ];
+
+        for vars in &cases {
+            assert_eq!(
+                home_dir_for(vars, true).map(PathBuf::from),
+                home_dir_from_vars(vars, Platform::Windows),
+                "windows mismatch for {vars:?}"
+            );
+            assert_eq!(
+                home_dir_for(vars, false).map(PathBuf::from),
+                home_dir_from_vars(vars, Platform::Linux),
+                "unix mismatch for {vars:?}"
+            );
+        }
     }
 }

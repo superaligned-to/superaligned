@@ -492,26 +492,25 @@ fn env_first(env: &BTreeMap<String, String>, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|k| non_empty(env.get(*k).cloned()))
 }
 
-fn home_dir(env: &BTreeMap<String, String>) -> Option<String> {
-    if let Some(home) = env_first(env, &["HOME", "USERPROFILE"]) {
-        return Some(home);
-    }
-    let drive = env_first(env, &["HOMEDRIVE"])?;
-    let path = env_first(env, &["HOMEPATH"])?;
-    Some(format!("{drive}{path}"))
-}
-
-fn expand(raw: &str, env: &BTreeMap<String, String>) -> PathBuf {
-    let Some(home) = home_dir(env) else {
+fn expand_for(
+    raw: &str,
+    env: &BTreeMap<String, String>,
+    platform: aclp_hooks::Platform,
+) -> PathBuf {
+    let Some(home) = aclp_hooks::paths::home_dir_from_vars(env, platform) else {
         return PathBuf::from(raw);
     };
     if raw == "~" {
-        return PathBuf::from(home);
+        return home;
     }
     if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
-        return Path::new(&home).join(rest);
+        return home.join(rest);
     }
     PathBuf::from(raw)
+}
+
+fn expand(raw: &str, env: &BTreeMap<String, String>) -> PathBuf {
+    expand_for(raw, env, aclp_hooks::Platform::current())
 }
 
 fn positive<T: std::str::FromStr + PartialEq + Default>(
@@ -1998,12 +1997,62 @@ main = "personal_main"
 
         let homedrive_env = BTreeMap::from([
             ("HOME".to_owned(), "   ".to_owned()),
-            ("HOMEDRIVE".to_owned(), "C:".to_owned()),
-            ("HOMEPATH".to_owned(), r"\Users\bob".to_owned()),
+            ("HomeDrive".to_owned(), "C:".to_owned()),
+            ("homepath".to_owned(), r"\Users\bob".to_owned()),
         ]);
         assert_eq!(
-            expand(r"~\spool", &homedrive_env),
+            expand_for(r"~\spool", &homedrive_env, aclp_hooks::Platform::Windows),
             Path::new(r"C:\Users\bob").join("spool")
+        );
+        assert_eq!(
+            expand_for(r"~\spool", &homedrive_env, aclp_hooks::Platform::Linux),
+            PathBuf::from(r"~\spool")
+        );
+
+        let precedence_env = BTreeMap::from([
+            ("HOME".to_owned(), "/msys/home/alice".to_owned()),
+            ("USERPROFILE".to_owned(), r"C:\Users\alice".to_owned()),
+            ("HOMEDRIVE".to_owned(), "D:".to_owned()),
+            ("HOMEPATH".to_owned(), r"\Users\alt".to_owned()),
+        ]);
+        assert_eq!(
+            expand_for("~/spool", &precedence_env, aclp_hooks::Platform::Windows),
+            Path::new(r"C:\Users\alice").join("spool")
+        );
+        assert_eq!(
+            expand_for("~/spool", &precedence_env, aclp_hooks::Platform::Linux),
+            Path::new("/msys/home/alice").join("spool")
+        );
+        assert_eq!(
+            expand("~/spool", &precedence_env),
+            expand_for("~/spool", &precedence_env, aclp_hooks::Platform::current())
+        );
+
+        let blank_shadow_env = BTreeMap::from([
+            ("USERPROFILE".to_owned(), "  ".to_owned()),
+            ("UserProfile".to_owned(), r"C:\Users\mixed".to_owned()),
+            ("HOME".to_owned(), "/msys/home/alice".to_owned()),
+        ]);
+        assert_eq!(
+            expand_for("~", &blank_shadow_env, aclp_hooks::Platform::Windows),
+            PathBuf::from(r"C:\Users\mixed")
+        );
+        assert_eq!(
+            expand_for("~", &blank_shadow_env, aclp_hooks::Platform::MacOs),
+            PathBuf::from("/msys/home/alice")
+        );
+
+        let partial_drive_env = BTreeMap::from([
+            ("HOMEDRIVE".to_owned(), "C:".to_owned()),
+            ("Home".to_owned(), r"C:\Users\fallback".to_owned()),
+        ]);
+        assert_eq!(
+            expand_for("~", &partial_drive_env, aclp_hooks::Platform::Windows),
+            PathBuf::from(r"C:\Users\fallback")
+        );
+        assert_eq!(
+            expand_for("~", &partial_drive_env, aclp_hooks::Platform::Linux),
+            PathBuf::from("~")
         );
 
         let (dir, args) =
