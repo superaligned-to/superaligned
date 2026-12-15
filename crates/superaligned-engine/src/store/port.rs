@@ -9,6 +9,7 @@ use crate::core::graph::types::{Edge, GraphGcReport, GraphStats, Node};
 use crate::core::search::vector::VectorHit;
 use crate::core::types::{MemoryFile, MemoryWrite, SourceNode};
 use crate::core::vocab::Vocabulary;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Debug)]
@@ -100,6 +101,116 @@ pub struct EntityVectorHit {
     pub kind: String,
     pub label: String,
     pub cosine: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecallEventRecord {
+    pub at_iso: String,
+    pub actor: String,
+    pub agent: Option<String>,
+    pub session_key: Option<String>,
+    pub workspace: Option<String>,
+    pub memory_ids: Vec<String>,
+    pub playbook_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredRecallEvent {
+    pub id: i64,
+    pub at: String,
+    pub actor: String,
+    pub agent: Option<String>,
+    pub session_key: Option<String>,
+    pub workspace: Option<String>,
+    pub memory_ids: Vec<String>,
+    pub playbook_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphEventWrite {
+    pub at_iso: String,
+    pub kind: String,
+    pub actor: String,
+    pub agent: Option<String>,
+    pub session_key: Option<String>,
+    pub workspace: Option<String>,
+    pub targets: Vec<String>,
+    pub payload: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphEventRecord {
+    pub id: i64,
+    pub at: String,
+    pub kind: String,
+    pub actor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    pub targets: Vec<String>,
+    pub payload: Value,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GraphEventQuery {
+    pub after_id: i64,
+    pub kinds: Vec<String>,
+    pub workspace: Option<String>,
+    pub target_id: Option<String>,
+    pub limit: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentReuseRow {
+    pub agent: String,
+    pub recalls: usize,
+    pub memories_delivered: usize,
+    pub playbook_recalls: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CrossHarnessFlowRow {
+    pub from_agent: String,
+    pub to_agent: String,
+    pub count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DailyReuseRow {
+    pub date: String,
+    pub recalls: usize,
+    pub cross_harness_reuses: usize,
+    pub playbook_recalls: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecentTransferRow {
+    pub at: String,
+    pub memory_id: String,
+    pub content_snippet: Option<String>,
+    pub fallback_label: String,
+    pub node_type: String,
+    pub workspace: Option<String>,
+    pub from_agent: String,
+    pub to_agent: String,
+    pub actor: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReuseMetricsAggregate {
+    pub recalls: usize,
+    pub memories_delivered: usize,
+    pub unique_memories_recalled: usize,
+    pub cross_harness_reuses: usize,
+    pub playbook_recalls: usize,
+    pub by_agent: Vec<AgentReuseRow>,
+    pub cross_harness_flows: Vec<CrossHarnessFlowRow>,
+    pub daily: Vec<DailyReuseRow>,
+    pub recent_transfers: Vec<RecentTransferRow>,
 }
 
 pub trait StorageLike: Send + Sync {
@@ -279,6 +390,16 @@ pub trait StorageLike: Send + Sync {
         std::future::ready(Ok(None))
     }
 
+    fn revisions(
+        &self,
+    ) -> impl Future<Output = Result<(Option<String>, Option<i64>), StoreError>> + Send {
+        async move {
+            let mem = self.memory_revision().await?;
+            let graph = self.graph_revision().await?;
+            Ok((mem, graph))
+        }
+    }
+
     fn nodes_at(
         &self,
         rev: Option<i64>,
@@ -420,6 +541,216 @@ pub trait StorageLike: Send + Sync {
         std::future::ready(Ok(Vec::new()))
     }
 
+    fn nodes_by_types(
+        &self,
+        kinds: &[String],
+    ) -> impl Future<Output = Result<Vec<Node>, StoreError>> + Send {
+        async move {
+            if kinds.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(self
+                .nodes_at(None)
+                .await?
+                .into_iter()
+                .filter(|n| n.content.is_none() && kinds.iter().any(|k| k == &n.kind))
+                .collect())
+        }
+    }
+
+    fn nodes_by_ids(
+        &self,
+        ids: &[String],
+    ) -> impl Future<Output = Result<Vec<Node>, StoreError>> + Send {
+        async move {
+            if ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(self
+                .nodes_at(None)
+                .await?
+                .into_iter()
+                .filter(|n| ids.iter().any(|id| id == &n.id))
+                .collect())
+        }
+    }
+
+    fn latest_nodes_by_ids(
+        &self,
+        ids: &[String],
+    ) -> impl Future<Output = Result<Vec<(Node, bool)>, StoreError>> + Send {
+        async move {
+            if ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(self
+                .nodes_by_ids(ids)
+                .await?
+                .into_iter()
+                .map(|n| (n, false))
+                .collect())
+        }
+    }
+
+    fn edges_from_types(
+        &self,
+        srcs: &[String],
+        kinds: &[String],
+    ) -> impl Future<Output = Result<Vec<Edge>, StoreError>> + Send {
+        async move {
+            if srcs.is_empty() || kinds.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(self
+                .edges_touching(srcs)
+                .await?
+                .into_iter()
+                .filter(|e| srcs.iter().any(|s| s == &e.from) && kinds.iter().any(|k| k == &e.kind))
+                .collect())
+        }
+    }
+
+    fn edges_to_types(
+        &self,
+        dsts: &[String],
+        kinds: &[String],
+    ) -> impl Future<Output = Result<Vec<Edge>, StoreError>> + Send {
+        async move {
+            if dsts.is_empty() || kinds.is_empty() {
+                return Ok(Vec::new());
+            }
+            Ok(self
+                .edges_touching(dsts)
+                .await?
+                .into_iter()
+                .filter(|e| dsts.iter().any(|d| d == &e.to) && kinds.iter().any(|k| k == &e.kind))
+                .collect())
+        }
+    }
+
+    fn composite_step_edges(
+        &self,
+        root_ids: &[String],
+        entry_edges: &[String],
+        sequence_edges: &[String],
+        max_depth: usize,
+    ) -> impl Future<Output = Result<Vec<Edge>, StoreError>> + Send {
+        async move {
+            if root_ids.is_empty() || entry_edges.is_empty() || max_depth == 0 {
+                return Ok(Vec::new());
+            }
+            let mut out = self.edges_from_types(root_ids, entry_edges).await?;
+            if sequence_edges.is_empty() || out.is_empty() || max_depth <= 1 {
+                return Ok(out);
+            }
+            let mut seen_edges: std::collections::HashSet<String> =
+                out.iter().map(|e| e.id.clone()).collect();
+            let mut discovered: std::collections::BTreeSet<String> =
+                std::collections::BTreeSet::new();
+            let mut frontier: Vec<String> = Vec::new();
+            for edge in &out {
+                if discovered.insert(edge.to.clone()) {
+                    frontier.push(edge.to.clone());
+                }
+            }
+            let mut depth = 1usize;
+            while !frontier.is_empty() && depth < max_depth {
+                let next_edges = self.edges_from_types(&frontier, sequence_edges).await?;
+                let mut next_frontier = Vec::new();
+                for edge in next_edges {
+                    if discovered.insert(edge.to.clone()) {
+                        next_frontier.push(edge.to.clone());
+                    }
+                    if seen_edges.insert(edge.id.clone()) {
+                        out.push(edge);
+                    }
+                }
+                frontier = next_frontier;
+                depth += 1;
+            }
+            out.sort_by(|a, b| a.id.cmp(&b.id));
+            Ok(out)
+        }
+    }
+
+    fn record_recall_event(
+        &self,
+        event: &RecallEventRecord,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        let _ = event;
+        std::future::ready(Ok(()))
+    }
+
+    fn prune_recall_events(
+        &self,
+        older_than_iso: &str,
+    ) -> impl Future<Output = Result<u64, StoreError>> + Send {
+        let _ = older_than_iso;
+        std::future::ready(Ok(0))
+    }
+
+    fn playbook_recall_agents(
+        &self,
+        playbook_ids: &[String],
+        since_iso: &str,
+    ) -> impl Future<Output = Result<BTreeMap<String, Vec<String>>, StoreError>> + Send {
+        let _ = (playbook_ids, since_iso);
+        std::future::ready(Ok(BTreeMap::new()))
+    }
+
+    fn reuse_metrics(
+        &self,
+        since_iso: &str,
+        workspace: Option<&str>,
+        limit: usize,
+    ) -> impl Future<Output = Result<Option<ReuseMetricsAggregate>, StoreError>> + Send {
+        let _ = (since_iso, workspace, limit);
+        std::future::ready(Ok(None))
+    }
+
+    fn recall_events_since(
+        &self,
+        since_iso: &str,
+        workspace: Option<&str>,
+    ) -> impl Future<Output = Result<Vec<StoredRecallEvent>, StoreError>> + Send {
+        let _ = (since_iso, workspace);
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    fn record_graph_event(
+        &self,
+        event: &GraphEventWrite,
+    ) -> impl Future<Output = Result<GraphEventRecord, StoreError>> + Send {
+        let out = GraphEventRecord {
+            id: 0,
+            at: event.at_iso.clone(),
+            kind: event.kind.clone(),
+            actor: event.actor.clone(),
+            agent: event.agent.clone(),
+            session_key: event.session_key.clone(),
+            workspace: event.workspace.clone(),
+            targets: event.targets.clone(),
+            payload: event.payload.clone(),
+        };
+        std::future::ready(Ok(out))
+    }
+
+    fn list_graph_events(
+        &self,
+        query: &GraphEventQuery,
+    ) -> impl Future<Output = Result<Vec<GraphEventRecord>, StoreError>> + Send {
+        let _ = query;
+        std::future::ready(Ok(Vec::new()))
+    }
+
+    fn prune_graph_events(
+        &self,
+        older_than_iso: &str,
+    ) -> impl Future<Output = Result<u64, StoreError>> + Send {
+        let _ = older_than_iso;
+        std::future::ready(Ok(0))
+    }
+
     fn source_nodes(
         &self,
         ids: &[String],
@@ -441,6 +772,21 @@ pub trait StorageLike: Send + Sync {
         std::future::ready(Err(StoreError::message(
             "graph nodes are not supported by this backend",
         )))
+    }
+
+    fn set_nodes_batch(
+        &self,
+        nodes: &[Node],
+    ) -> impl Future<Output = Result<usize, StoreError>> + Send {
+        async move {
+            let mut updated = 0usize;
+            for node in nodes {
+                if self.set_node(node).await? {
+                    updated += 1;
+                }
+            }
+            Ok(updated)
+        }
     }
 
     fn close_node(&self, id: &str) -> impl Future<Output = Result<bool, StoreError>> + Send {

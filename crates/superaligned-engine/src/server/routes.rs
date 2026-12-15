@@ -104,7 +104,7 @@ const fn ontology_admin(key: &'static str) -> Route {
     }
 }
 
-pub const ROUTES: [Route; 21] = [
+pub const ROUTES: [Route; 23] = [
     open("GET /v1/health"),
     read("POST /v1/recalls"),
     admin("GET /v1/graphs"),
@@ -126,14 +126,21 @@ pub const ROUTES: [Route; 21] = [
     ontology_admin("POST /v1/graphs/{graph}/ontology/import"),
     read("POST /v1/graphs/{graph}/traverse"),
     read("POST /v1/graphs/{graph}/recalls"),
+    write("POST /v1/graphs/{graph}/events"),
+    read("GET /v1/graphs/{graph}/events"),
 ];
 
-pub const INTERNAL_ROUTES: [Route; 5] = [
+pub const INTERNAL_ROUTES: [Route; 10] = [
     admin("GET /v1/metrics"),
     read("GET /v1/internal/embeddings/status"),
     write("POST /v1/internal/embeddings/backfill"),
     erase("POST /v1/internal/embeddings/clear"),
     write("POST /v1/internal/graphs/{graph}/consolidate"),
+    read("GET /v1/internal/graphs/{graph}/playbooks"),
+    write("POST /v1/internal/graphs/{graph}/playbooks/{id}/report"),
+    write("DELETE /v1/internal/graphs/{graph}/playbooks/{id}"),
+    read("GET /v1/internal/graphs/{graph}/reuse"),
+    read("GET /v1/internal/graphs/{graph}/structures"),
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

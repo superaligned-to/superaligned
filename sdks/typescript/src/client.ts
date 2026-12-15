@@ -9,6 +9,7 @@ import {
 import { ConfigError } from './errors.ts'
 import {
   type GraphEdgeListOptions,
+  type GraphEventListOptions,
   type GraphNodeListOptions,
   type GraphViewOptions,
   graphs,
@@ -40,6 +41,8 @@ import type {
   BindGraphOntologyRequest,
   CreateGraphRequest,
   EdgeList,
+  EmitEventRequest,
+  EmitEventResponse,
   GraphDeleted,
   GraphEdgeRecord,
   GraphGcRequest,
@@ -53,6 +56,7 @@ import type {
   GraphTraverseResponse,
   Health,
   LexicalSearchRequest,
+  ListEventsResponse,
   NodeErased,
   NodeList,
   NodeQueryRequest,
@@ -125,6 +129,10 @@ export interface SuperalignedPromiseGraphs {
       input: OntologyDocument,
       opts?: RequestOptions,
     ): Promise<OntologyImportOutcome>
+  }
+  readonly events: {
+    emit(graph: string, input: EmitEventRequest, opts?: RequestOptions): Promise<EmitEventResponse>
+    list(graph: string, opts?: GraphEventListOptions): Promise<ListEventsResponse>
   }
 }
 
@@ -205,6 +213,10 @@ const wrapPromiseClient = (client: SuperalignedClient): SuperalignedPromiseClien
       export: (graph, opts) => run(client.graphs.ontology.export(graph, opts), opts),
       bind: (graph, input, opts) => run(client.graphs.ontology.bind(graph, input, opts), opts),
       import: (graph, input, opts) => run(client.graphs.ontology.import(graph, input, opts), opts),
+    },
+    events: {
+      emit: (graph, input, opts) => run(client.graphs.events.emit(graph, input, opts), opts),
+      list: (graph, opts) => run(client.graphs.events.list(graph, opts), opts),
     },
   },
 })

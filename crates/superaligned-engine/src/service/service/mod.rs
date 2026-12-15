@@ -4,17 +4,21 @@ use crate::core::vocab::Vocabulary;
 
 mod agent;
 mod batch;
+pub(crate) mod channels;
 mod clock;
 mod consolidate;
 mod deps;
+mod events;
 pub mod graph_ops;
 mod graphs;
 mod ids;
 mod ops;
+pub(crate) mod playbooks;
 pub mod projection;
 mod rank;
 mod read;
 mod recorder;
+mod rules;
 mod search;
 mod warm;
 mod write;
@@ -31,12 +35,23 @@ pub use batch::{
     BatchCloseNodeOp, BatchOp, BatchOpResult, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp,
     BatchUpdateAttributesOp, BatchUpdateLifecycleOp, BatchWriteOp, WriteCondition,
 };
+pub use channels::{
+    ChannelStructuresView, StructureEdgeItemView, StructureEdgeSectionView, StructureListQuery,
+    StructureView, StructuresResponse,
+};
 pub use clock::{Clock, MsFn};
 pub use consolidate::{ConsolidateOptions, ConsolidateReport};
 pub use deps::{MemoryService, ServiceDeps};
+pub use events::{EmitEventRequest, EmitEventResponse, ListEventsQuery, ListEventsResponse};
 pub use graph_ops::{GraphTraverseOutcome, GraphTraverseRequest};
 pub use graphs::{GraphServices, OntologyImportOutcome};
 pub use ids::{memory_id_shape, require_text};
+pub use playbooks::{
+    AgentReuseView, CrossHarnessFlowView, DailyReuseView, PlaybookDependencyView,
+    PlaybookGuardInput, PlaybookGuardView, PlaybookListQuery, PlaybookReportRequest,
+    PlaybookSchemaView, PlaybookStepView, PlaybookView, PlaybooksResponse, PlaybooksSummary,
+    RecentTransferView, ReuseQuery, ReuseResponse, ReuseTotalsView,
+};
 pub use rank::{RankIn, RankOut, Stages};
 pub use read::{NodeQuery, NodeView};
 pub use search::{ArmedSearch, Ranked, Ranking, snapshot};

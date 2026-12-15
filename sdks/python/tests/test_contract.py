@@ -33,6 +33,8 @@ OPERATIONS: dict[str, str] = {
     "graphs.import_ontology": "graphs.ontology.import",
     "graphs.traverse": "graphs.traverse",
     "graphs.recall": "graphs.recall",
+    "graphs.emit_event": "graphs.events.emit",
+    "graphs.list_events": "graphs.events.list",
 }
 
 CALLS = {
@@ -63,6 +65,12 @@ CALLS = {
     ),
     "graphs.traverse": lambda c: c.graphs.traverse("team", ["n1"], max_hops=2),
     "graphs.recall": lambda c: c.graphs.recall("team", "p", trace=True, with_memories=True),
+    "graphs.emit_event": lambda c: c.graphs.emit_event(
+        "team", "playbook.succeeded", targets=["n1"], agent="codex"
+    ),
+    "graphs.list_events": lambda c: c.graphs.list_events(
+        "team", after=0, kind=["playbook.succeeded"], limit=10
+    ),
 }
 
 MODELS = {
@@ -87,6 +95,8 @@ MODELS = {
     "graphs.import_ontology": superaligned.OntologyImportOutcome,
     "graphs.traverse": superaligned.GraphTraverseResponse,
     "graphs.recall": superaligned.RecallResult,
+    "graphs.emit_event": superaligned.EmitEventResponse,
+    "graphs.list_events": superaligned.ListEventsResponse,
 }
 
 
@@ -206,6 +216,31 @@ REPLIES = {
         "omitted": [],
         "settings": {},
     },
+    "graphs.emit_event": {
+        "event": {
+            "id": 1,
+            "at": "2026-12-15T12:00:00Z",
+            "kind": "playbook.succeeded",
+            "actor": "local",
+            "targets": ["n1"],
+            "payload": {},
+        },
+        "updatedNodes": ["n1"],
+    },
+    "graphs.list_events": {
+        "graph": "team",
+        "events": [
+            {
+                "id": 1,
+                "at": "2026-12-15T12:00:00Z",
+                "kind": "playbook.succeeded",
+                "actor": "local",
+                "targets": ["n1"],
+                "payload": {},
+            }
+        ],
+        "nextCursor": 1,
+    },
 }
 
 
@@ -299,6 +334,25 @@ def test_recalled_memory_decodes_minimal_and_enriched_fields():
     assert enriched.relations == [
         superaligned.RecalledRelation(edge="depends_on", target="m1", target_label="storage layer")
     ]
+
+
+def test_recalled_playbook_decodes_active_and_stale_fields():
+    pb = superaligned.RecalledPlaybook.model_validate(
+        {
+            "id": "pb-1",
+            "nodeType": "playbook",
+            "name": "Deploy Prod",
+            "lifecycle": "stale",
+            "staleReason": "Dependency changed",
+            "context": "[PLAYBOOK: Deploy Prod | STALE]",
+        }
+    )
+    assert pb.id == "pb-1"
+    assert pb.node_type == "playbook"
+    assert pb.name == "Deploy Prod"
+    assert pb.lifecycle == "stale"
+    assert pb.stale_reason == "Dependency changed"
+    assert pb.context == "[PLAYBOOK: Deploy Prod | STALE]"
 
 
 def test_recall_request_covers_all_openapi_properties(openapi):

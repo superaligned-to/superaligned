@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, JsonValue, field_validator
 
-from ._base import GraphModel
+from ._base import GraphModel, WireModel
 from ._models_graphs import (
     GraphOntologyRef,
     GraphSeedWeighted,
@@ -78,3 +78,14 @@ class GraphTraverseRequest(GraphModel):
     max_edges: int | None = Field(default=None, ge=1)
     revision: int | None = Field(default=None, ge=0)
     as_of: str | None = None
+
+
+class EmitEventRequest(WireModel):
+    kind: str
+    targets: list[str] | None = None
+    target_id: str | None = None
+    item_id: str | None = None
+    agent: str | None = None
+    session_key: str | None = None
+    workspace: str | None = None
+    payload: dict[str, JsonValue] | None = None

@@ -93,9 +93,11 @@ async fn every_option_reaches_the_wire_in_camel_case() {
                 .include_candidates(true)
                 .include_source(true)
                 .include_context(false)
+                .include_playbooks(false)
                 .with_memories(false)
                 .strict_workspace(false)
-                .principal("entity:person:alice"),
+                .principal("entity:person:alice")
+                .agent("cursor"),
         )
         .await
         .unwrap();
@@ -106,8 +108,9 @@ async fn every_option_reaches_the_wire_in_camel_case() {
             "budgetTokens": 2000, "maxHops": 2, "beamWidth": 8, "maxNodes": 100, "minScore": 0.1,
             "hopDecay": 0.5, "mmrLambda": 0.6, "minRelevance": 0.35, "trace": false,
             "includeDerived": true, "includeArchived": true, "includeCandidates": true,
-            "includeSource": true, "includeContext": false, "withMemories": false,
-            "strictWorkspace": false, "principal": "entity:person:alice"
+            "includeSource": true, "includeContext": false, "includePlaybooks": false,
+            "withMemories": false, "strictWorkspace": false, "principal": "entity:person:alice",
+            "agent": "cursor"
         })
     );
 }

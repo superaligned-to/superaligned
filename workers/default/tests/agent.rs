@@ -164,6 +164,7 @@ fn cfg(url: &str, provider: InferenceProvider, dir: PathBuf) -> WorkerConfig {
         session_instructions: true,
         session_dedup: true,
         strict_workspace: true,
+        include_playbooks: true,
         min_relevance: None,
         curator: superaligned_worker::config::CuratorConfig::default(),
         learning: superaligned_worker::config::LearningConfig::default(),
@@ -197,6 +198,8 @@ fn turn(id: &str, role: &str, content: &str) -> Turn {
         agent_id: None,
         harness: None,
         is_group: false,
+        delivered_playbook_ids: Vec::new(),
+        delivered_playbook_summaries: Vec::new(),
     }
 }
 
@@ -376,6 +379,8 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
             agent_id: None,
             harness: None,
             is_group: false,
+            delivered_playbook_ids: Vec::new(),
+            delivered_playbook_summaries: Vec::new(),
         },
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -391,6 +396,8 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
             agent_id: None,
             harness: None,
             is_group: false,
+            delivered_playbook_ids: Vec::new(),
+            delivered_playbook_summaries: Vec::new(),
         },
     )
     .unwrap_or_else(|e| panic!("{e}"));

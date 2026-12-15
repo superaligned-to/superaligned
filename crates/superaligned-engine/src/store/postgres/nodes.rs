@@ -34,6 +34,33 @@ where id = $1 and revision_to is null returning 1) \
 insert into nodes(id, revision_from, revision_to, type, properties, content, valid_at, invalid_at, provenance) \
 select id, revision_from, -1, type, properties, content, valid_at, invalid_at, provenance from old where exists (select 1 from new)";
 
+const REPLACE_NODES_BATCH: &str = "with want as (\
+select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[]) \
+as w(id, kind, props, content, valid_at, invalid_at, provenance)\
+), \
+locked as (\
+select n.id from nodes n join want w on w.id = n.id \
+where n.revision_to is null and n.content is null order by n.id collate \"C\" for update\
+), \
+old as (\
+select n.* from nodes n join locked l on l.id = n.id \
+where n.revision_to is null and n.revision_from >= 0\
+), \
+updated as (\
+update nodes n \
+set revision_from = -1, type = w.kind, properties = w.props::jsonb, content = w.content, \
+valid_at = w.valid_at, invalid_at = w.invalid_at, provenance = w.provenance::jsonb \
+from want w join locked l on l.id = w.id \
+where n.id = l.id and n.revision_to is null \
+returning n.id\
+), \
+archived as (\
+insert into nodes(id, revision_from, revision_to, type, properties, content, valid_at, invalid_at, provenance) \
+select id, revision_from, -1, type, properties, content, valid_at, invalid_at, provenance \
+from old where id in (select id from updated)\
+) \
+select count(*)::bigint from updated";
+
 const LOCK_ENTITY: &str = "select revision_from from nodes where id = $1 and revision_to is null and content is null for update";
 
 const CLOSE_NODE: &str = "update nodes set revision_to = -1 where id = $1 and revision_to is null";
@@ -308,6 +335,59 @@ impl PostgresStorage {
         Ok(rows.iter().map(|r| (r.get(0), r.get(1))).collect())
     }
 
+    pub async fn nodes_by_types(&self, kinds: &[String]) -> Result<Vec<Node>, StoreError> {
+        if kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "select {NODE_COLUMNS} from nodes where revision_to is null and content is null and type = any($1) order by id collate \"C\""
+        );
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(&sql, &[&kinds])
+            .await
+            .map_err(store_error)?;
+        rows.iter().map(node_of).collect()
+    }
+
+    pub async fn nodes_by_ids(&self, ids: &[String]) -> Result<Vec<Node>, StoreError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "select {NODE_COLUMNS} from nodes where id = any($1) and revision_to is null order by id collate \"C\""
+        );
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(&sql, &[&ids])
+            .await
+            .map_err(store_error)?;
+        rows.iter().map(node_of).collect()
+    }
+
+    pub async fn latest_nodes_by_ids(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<(Node, bool)>, StoreError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "select distinct on (id) {NODE_COLUMNS}, (revision_to is not null) as closed from nodes where id = any($1) order by id, (revision_to is null) desc, revision_from desc"
+        );
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(&sql, &[&ids])
+            .await
+            .map_err(store_error)?;
+        rows.iter()
+            .map(|row| Ok((node_of(row)?, row.get::<_, bool>(7))))
+            .collect()
+    }
+
     pub async fn source_nodes(
         &self,
         ids: &[String],
@@ -381,6 +461,72 @@ impl PostgresStorage {
                     backend.derive(Scope::All).await?;
                 }
                 Ok(true)
+            })
+            .await
+    }
+
+    pub async fn set_nodes_batch(&self, nodes: &[Node]) -> Result<usize, StoreError> {
+        if nodes.is_empty() {
+            return Ok(0);
+        }
+        if nodes.len() == 1 {
+            return Ok(usize::from(self.set_node(&nodes[0]).await?));
+        }
+        if nodes.iter().any(|node| node.content.is_some()) {
+            return Err(record_refused());
+        }
+        let mut deduped: Vec<&Node> = Vec::with_capacity(nodes.len());
+        let mut seen: std::collections::HashSet<&str> =
+            std::collections::HashSet::with_capacity(nodes.len());
+        for node in nodes.iter().rev() {
+            if seen.insert(node.id.as_str()) {
+                deduped.push(node);
+            }
+        }
+        deduped.reverse();
+        let ids: Vec<&str> = deduped.iter().map(|n| n.id.as_str()).collect();
+        let kinds: Vec<&str> = deduped.iter().map(|n| n.kind.as_str()).collect();
+        let props: Vec<String> = deduped
+            .iter()
+            .map(|n| json(&n.properties))
+            .collect::<Result<Vec<_>, _>>()?;
+        let contents: Vec<Option<&str>> = deduped.iter().map(|n| n.content.as_deref()).collect();
+        let valid_ats: Vec<Option<&str>> = deduped.iter().map(|n| n.valid_at.as_deref()).collect();
+        let invalid_ats: Vec<Option<&str>> =
+            deduped.iter().map(|n| n.invalid_at.as_deref()).collect();
+        let provs: Vec<String> = deduped
+            .iter()
+            .map(|n| json(&n.provenance))
+            .collect::<Result<Vec<_>, _>>()?;
+        let has_alias = deduped.iter().any(|n| n.kind == ALIAS);
+        let backend = &self.backend;
+        backend
+            .transaction_result(|| async {
+                let row = backend
+                    .active_client()?
+                    .query_one(
+                        REPLACE_NODES_BATCH,
+                        &[
+                            &ids,
+                            &kinds,
+                            &props,
+                            &contents,
+                            &valid_ats,
+                            &invalid_ats,
+                            &provs,
+                        ],
+                    )
+                    .await
+                    .map_err(store_error)?;
+                let count = usize::try_from(row.get::<_, i64>(0)).unwrap_or(0);
+                if count > 0 {
+                    backend.mark_versions();
+                    backend.mark_dirty(has_alias);
+                    if has_alias {
+                        backend.derive(Scope::All).await?;
+                    }
+                }
+                Ok(count)
             })
             .await
     }

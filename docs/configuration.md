@@ -14,6 +14,8 @@ superaligned init
 superaligned config show
 superaligned embeddings status
 superaligned consolidate
+superaligned playbooks list
+superaligned events list
 superaligned serve
 superaligned doctor
 ```
@@ -22,6 +24,8 @@ superaligned doctor
 - `superaligned config show`: inspect effective engine and worker feature toggles.
 - `superaligned embeddings status`: check optional semantic embeddings coverage.
 - `superaligned consolidate`: run an idempotent memory consolidation and dormancy pass.
+- `superaligned playbooks [list|show|verify|stale|remove|reuse]`: inspect, verify, stale, remove, and measure cross-harness reuse for structured playbooks.
+- `superaligned events [emit|list]`: emit durable graph events that fold ontology signals, or stream the resumable event log.
 - `superaligned serve`: run the local server.
 - `superaligned doctor`: check the local setup.
 
@@ -44,10 +48,19 @@ At startup Superaligned imports the bundled `default` ontology into the `ontolog
 
 - **10 categories:** `fact`, `decision`, `preference`, `commitment`, `relationship`, `principle`, `moment`, `skill`, `procedure`, `correction`.
 - **7 entity prefixes:** `person`, `project`, `company`, `agent`, `tool`, `topic`, `resource`.
+- **2 composite structure types:** `playbook` (`role: composite`) and `step` (`role: composite_item`).
 - **2 auxiliary node types:** `turn`, `alias`.
-- **10 edge types:** `about`, `co_occurs`, `supports`, `contradicts`, `elaborates`, `corrects`, `relation`, `source`, `part_of`, `depends_on`. The engine manages `supersedes` internally to track replacements.
+- **14 edge types:** `about`, `co_occurs`, `supports`, `contradicts`, `elaborates`, `corrects`, `relation`, `source`, `part_of`, `depends_on` (`role: dependency`), `starts_at` (`role: entry`), `next` (`role: sequence`), `on_failure` (`role: recovery`), and `guarded_by` (`role: guard`). The engine manages `supersedes` internally to track replacements.
 
-No built-in type is locked: import a replacement or extension into `ontology_default` or any other ontology graph at runtime.
+No built-in type is locked: import a replacement or extension into `ontology_default` or any other ontology graph at runtime. In addition to node and edge types, an ontology document can declare programmable kernel mechanisms:
+
+- **`channels`:** recall channels in `subgraph_chain`, `subgraph_bag`, `pinned`, or `alerts` mode (selectable at recall time via `channels` and matched via `contextTags` against declared `context_fields`, and inspectable via `GET /v1/internal/graphs/{graph}/structures`).
+- **`rules`:** transitive reactive propagation rules firing on `node_closed`, `node_retracted`, `node_superseded`, and `edge_added`.
+- **`lifecycle_rules`:** consolidation rules transitioning idle nodes based on property conditions and `idle_days_gt`.
+- **`signals`:** atomic event-folding handlers (`inc`, `set`, `clear`, `ewma`, `attach_edge`, `patch_item`) triggered by `POST /v1/graphs/{graph}/events`, MCP `emit_event`, or `superaligned events emit`.
+- **Extraction metadata:** per-type `extract_guidance` and `upsert_by` keys on `node_types` steer workers and agents during extraction and deduplication.
+
+The composite shorthand (`role: composite`, `role: composite_item`, and composite edge roles) remains fully backward-compatible: whenever an ontology omits explicit `channels`, `rules`, `lifecycle_rules`, or `signals`, the engine synthesizes the default playbook channel, staleness rule, dormancy rule, and `playbook.*` signals automatically. Set `extract: false` on all `role: composite` root types to disable worker auto-extraction while keeping manual storage/recall, or omit `role: composite` and `channels` (or use `ontology: "none"`) to disable structured channels on that graph. Individual recall requests and the worker can also opt out via `includePlaybooks: false` / `include_playbooks = false`.
 
 ## Logging
 

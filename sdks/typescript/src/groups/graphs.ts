@@ -8,6 +8,8 @@ import {
   BindGraphOntologyRequest,
   CreateGraphRequest,
   EdgeList,
+  EmitEventRequest,
+  EmitEventResponse,
   GraphDeleted,
   GraphEdgeRecord,
   GraphGcRequest,
@@ -20,6 +22,7 @@ import {
   GraphTraverseRequest,
   GraphTraverseResponse,
   LexicalSearchRequest,
+  ListEventsResponse,
   NodeErased,
   NodeList,
   NodeQueryRequest,
@@ -51,6 +54,14 @@ export interface GraphEdgeListOptions extends GraphViewOptions {
 
 export interface OntologyExportOptions extends RequestOptions {
   readonly revision?: number
+}
+
+export interface GraphEventListOptions extends RequestOptions {
+  readonly after?: number
+  readonly kind?: string | readonly string[]
+  readonly workspace?: string
+  readonly target?: string
+  readonly limit?: number
 }
 
 export interface OntologyGroup {
@@ -392,5 +403,48 @@ export const graphs = (settings: Settings) => {
     },
 
     ontology,
+
+    events: {
+      emit: (
+        graph: string,
+        input: EmitEventRequest,
+        opts?: RequestOptions,
+      ): Effect.Effect<EmitEventResponse, SuperalignedError> =>
+        validated(EmitEventRequest, input, 'emit event').pipe(
+          Effect.flatMap((body) =>
+            call(
+              settings,
+              {
+                op: OPERATIONS.graphsEventsEmit,
+                path: graphPathOf(OPERATIONS.graphsEventsEmit, graph),
+                body,
+                response: EmitEventResponse,
+              },
+              opts,
+            ),
+          ),
+        ),
+
+      list: (
+        graph: string,
+        opts?: GraphEventListOptions,
+      ): Effect.Effect<ListEventsResponse, SuperalignedError> =>
+        call(
+          settings,
+          {
+            op: OPERATIONS.graphsEventsList,
+            path: graphPathOf(OPERATIONS.graphsEventsList, graph),
+            query: {
+              after: opts?.after,
+              kind: typeof opts?.kind === 'string' ? opts.kind : opts?.kind?.join(','),
+              workspace: opts?.workspace,
+              target: opts?.target,
+              limit: opts?.limit,
+            },
+            response: ListEventsResponse,
+          },
+          opts,
+        ),
+    },
   }
 }

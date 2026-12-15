@@ -132,6 +132,10 @@
         "type": "boolean",
         "description": "Assemble the Markdown context string (defaults to true). Set false with withMemories to skip context packing and return structured memories only."
       },
+      "includePlaybooks": {
+        "type": "boolean",
+        "description": "Include matched structured playbooks in recall context (defaults to true when defined by the graph ontology)."
+      },
       "withMemories": {
         "type": "boolean",
         "description": "Also return each packed memory's id and content, in packed order."
@@ -147,6 +151,24 @@
       "principal": {
         "type": "string",
         "description": "Entity ID or name of the caller/user (for example entity:person:alice or alice). Anchors first-person references (I, me, my, we, our) to this node and traverses typed role relations; falls back to an entity node with properties.principal = true."
+      },
+      "agent": {
+        "type": "string",
+        "description": "Optional calling harness or agent identifier recorded in durable recall reuse metrics."
+      },
+      "channels": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Optional list of declared ontology channel names to evaluate during recall."
+      },
+      "contextTags": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string"
+        },
+        "description": "Optional key-value context tags (for example {\"surface\": \"ui\"}) matched against pinned ontology channels."
       }
     }
   },
@@ -181,6 +203,31 @@
       }
     },
     "additionalProperties": false
+  },
+  "RecalledPlaybook": {
+    "type": "object",
+    "required": ["id", "nodeType", "name", "lifecycle", "context"],
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "nodeType": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "lifecycle": {
+        "type": "string"
+      },
+      "staleReason": {
+        "type": "string"
+      },
+      "context": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": true
   },
   "RecallTelemetry": {
     "type": "object",
@@ -255,6 +302,13 @@
       "omitted": {
         "type": "array",
         "items": {}
+      },
+      "playbookIds": {
+        "type": "array",
+        "description": "Present when one or more structured playbooks were matched and attached to the recall.",
+        "items": {
+          "type": "string"
+        }
       },
       "seedCount": {
         "type": "integer"
@@ -372,6 +426,13 @@
             }
           },
           "additionalProperties": true
+        }
+      },
+      "playbooks": {
+        "type": "array",
+        "description": "Present when the request set withMemories and one or more structured playbooks matched.",
+        "items": {
+          "$ref": "#/components/schemas/RecalledPlaybook"
         }
       }
     },
@@ -926,6 +987,34 @@
           "type": "object",
           "additionalProperties": true
         }
+      },
+      "channels": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "rules": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "lifecycle_rules": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "signals": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": true
+        }
       }
     },
     "additionalProperties": true
@@ -1125,6 +1214,123 @@
       },
       "telemetry": {
         "$ref": "#/components/schemas/GraphTraversalTelemetry"
+      }
+    },
+    "additionalProperties": false
+  },
+  "GraphEventRecord": {
+    "type": "object",
+    "required": ["id", "at", "kind", "actor", "targets", "payload"],
+    "properties": {
+      "id": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "at": {
+        "type": "string"
+      },
+      "kind": {
+        "type": "string"
+      },
+      "actor": {
+        "type": "string"
+      },
+      "agent": {
+        "type": "string"
+      },
+      "sessionKey": {
+        "type": "string"
+      },
+      "workspace": {
+        "type": "string"
+      },
+      "targets": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "payload": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "additionalProperties": false
+  },
+  "EmitEventRequest": {
+    "type": "object",
+    "required": ["kind"],
+    "properties": {
+      "kind": {
+        "type": "string",
+        "description": "Event kind identifier (for example playbook.succeeded or style.approved)."
+      },
+      "targets": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Target node IDs affected by this event."
+      },
+      "targetId": {
+        "type": "string",
+        "description": "Convenience single target node ID merged into targets."
+      },
+      "itemId": {
+        "type": "string",
+        "description": "Optional child item node ID targeted by item-scoped fold operations."
+      },
+      "agent": {
+        "type": "string",
+        "description": "Optional agent or harness identifier emitting this event."
+      },
+      "sessionKey": {
+        "type": "string",
+        "description": "Optional session key associated with this event."
+      },
+      "workspace": {
+        "type": "string",
+        "description": "Optional workspace scope for this event."
+      },
+      "payload": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Arbitrary JSON payload fields available to signal fold operations."
+      }
+    }
+  },
+  "EmitEventResponse": {
+    "type": "object",
+    "required": ["event", "updatedNodes"],
+    "properties": {
+      "event": {
+        "$ref": "#/components/schemas/GraphEventRecord"
+      },
+      "updatedNodes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "additionalProperties": false
+  },
+  "ListEventsResponse": {
+    "type": "object",
+    "required": ["graph", "events", "nextCursor"],
+    "properties": {
+      "graph": {
+        "type": "string"
+      },
+      "events": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/GraphEventRecord"
+        }
+      },
+      "nextCursor": {
+        "type": "integer",
+        "minimum": 0
       }
     },
     "additionalProperties": false

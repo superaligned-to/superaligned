@@ -4,13 +4,15 @@ from typing import Literal
 
 from pydantic import AliasChoices, Field, JsonValue
 
-from ._base import GraphModel
+from ._base import GraphModel, WireModel
 
 __all__ = [
     "ApplyBatchResponse",
     "EdgeList",
+    "EmitEventResponse",
     "GraphDeleted",
     "GraphEdgeRecord",
+    "GraphEventRecord",
     "GraphGcResponse",
     "GraphInfo",
     "GraphList",
@@ -24,6 +26,7 @@ __all__ = [
     "GraphTraversalHit",
     "GraphTraversalTelemetry",
     "GraphTraverseResponse",
+    "ListEventsResponse",
     "NodeErased",
     "NodeList",
     "OntologyDocument",
@@ -158,6 +161,10 @@ class OntologyDocument(GraphModel):
     name: str | None = None
     node_types: list[dict[str, JsonValue]] = Field(default_factory=_empty_dict_list)
     edge_types: list[dict[str, JsonValue]] = Field(default_factory=_empty_dict_list)
+    channels: list[dict[str, JsonValue]] | None = None
+    rules: list[dict[str, JsonValue]] | None = None
+    lifecycle_rules: list[dict[str, JsonValue]] | None = None
+    signals: list[dict[str, JsonValue]] | None = None
 
 
 class OntologyImportOutcome(GraphModel):
@@ -202,3 +209,30 @@ class GraphTraverseResponse(GraphModel):
     as_of: str
     hits: list[GraphTraversalHit]
     telemetry: GraphTraversalTelemetry
+
+
+class GraphEventRecord(WireModel):
+    id: int = Field(ge=1)
+    at: str
+    kind: str
+    actor: str
+    agent: str | None = None
+    session_key: str | None = None
+    workspace: str | None = None
+    targets: list[str] = Field(default_factory=list)
+    payload: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class EmitEventResponse(WireModel):
+    event: GraphEventRecord
+    updated_nodes: list[str] = Field(default_factory=list)
+
+
+def _empty_events_list() -> list[GraphEventRecord]:
+    return []
+
+
+class ListEventsResponse(WireModel):
+    graph: str
+    events: list[GraphEventRecord] = Field(default_factory=_empty_events_list)
+    next_cursor: int = Field(ge=0)

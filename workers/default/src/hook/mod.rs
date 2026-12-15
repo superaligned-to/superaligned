@@ -151,6 +151,7 @@ const SHELL_TOOLS: &[&str] = &[
 const COMMAND_KEYS: &[&str] = &["command", "cmd", "command_line", "CommandLine"];
 const MAX_COMMAND_SUMMARY_CHARS: usize = 200;
 const MAX_ARG_SUMMARY_CHARS: usize = 300;
+const MAX_ERROR_SUMMARY_CHARS: usize = 300;
 
 const SYNTHETIC_XML_TAGS: &[&str] = &[
     "<task-notification",
@@ -176,6 +177,8 @@ pub struct ServeMeta {
     pub provider: String,
     pub model: Option<String>,
     pub default_graph: String,
+    pub server_url: String,
+    pub token: Option<String>,
     pub aclp_token: Option<String>,
     pub allow_dm_in_groups: bool,
     pub capture_tools: Vec<String>,
@@ -185,6 +188,7 @@ pub struct ServeMeta {
     pub session_dedup: bool,
     pub session_instructions: bool,
     pub strict_workspace: bool,
+    pub include_playbooks: bool,
     pub min_relevance: Option<f64>,
     pub curator: CuratorConfig,
     pub learning: crate::config::LearningConfig,
@@ -451,6 +455,11 @@ fn bound_command_summary(raw: &str, max_chars: usize) -> String {
 fn bound_single_line(raw: &str, max_chars: usize) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     truncate_chars(&collapsed, max_chars)
+}
+
+fn format_tool_error(raw: &str) -> String {
+    let scrubbed = crate::scrub::scrub_text(raw);
+    bound_single_line(&scrubbed, MAX_ERROR_SUMMARY_CHARS)
 }
 
 fn format_summary_value(key: &str, raw: &str) -> String {
@@ -1596,13 +1605,32 @@ fn is_noisy_go(args: &[ShellWord]) -> bool {
     })
 }
 
-fn is_noisy_python(args: &[ShellWord]) -> bool {
+fn is_always_noisy_python(args: &[ShellWord]) -> bool {
     if args.is_empty() {
         return false;
     }
     if args.len() == 1 && matches!(args[0].text.as_str(), "-V" | "--version") {
         return true;
     }
+    let mut idx = 0;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if s == "-m" {
+            return false;
+        }
+        if s.starts_with('-') {
+            if matches!(s, "-c" | "-W" | "-X") {
+                return false;
+            }
+            idx += 1;
+            continue;
+        }
+        return is_temp_path(s);
+    }
+    false
+}
+
+fn is_build_or_test_python(args: &[ShellWord]) -> bool {
     let mut idx = 0;
     while let Some(arg) = args.get(idx) {
         let s = arg.text.as_str();
@@ -1621,12 +1649,12 @@ fn is_noisy_python(args: &[ShellWord]) -> bool {
             idx += 1;
             continue;
         }
-        return is_temp_path(s);
+        return false;
     }
     false
 }
 
-fn is_noisy_script_runner(cmd: &str, args: &[ShellWord]) -> bool {
+fn is_always_noisy_script_runner(cmd: &str, args: &[ShellWord]) -> bool {
     if args.len() == 1 {
         let single = args[0].text.as_str();
         if single == "--version"
@@ -1639,7 +1667,7 @@ fn is_noisy_script_runner(cmd: &str, args: &[ShellWord]) -> bool {
     while let Some(arg) = args.get(idx) {
         let s = arg.text.as_str();
         if cmd == "node" && s == "--test" {
-            return true;
+            return false;
         }
         if s.starts_with('-') {
             if matches!(s, "-c" | "-e" | "--eval" | "-p") {
@@ -1649,6 +1677,25 @@ fn is_noisy_script_runner(cmd: &str, args: &[ShellWord]) -> bool {
             continue;
         }
         return is_temp_path(s);
+    }
+    false
+}
+
+fn is_build_or_test_node(args: &[ShellWord]) -> bool {
+    let mut idx = 0;
+    while let Some(arg) = args.get(idx) {
+        let s = arg.text.as_str();
+        if s == "--test" {
+            return true;
+        }
+        if s.starts_with('-') {
+            if matches!(s, "-c" | "-e" | "--eval" | "-p") {
+                return false;
+            }
+            idx += 1;
+            continue;
+        }
+        return false;
     }
     false
 }
@@ -1752,10 +1799,27 @@ fn is_noisy_temp_file_op(cmd: &str, args: &[ShellWord]) -> bool {
     }
 }
 
-fn is_noisy_segment(words: &[ShellWord]) -> bool {
+fn is_always_noisy_segment(words: &[ShellWord]) -> bool {
     if is_read_only_segment(words) {
         return true;
     }
+    let Some((cmd, args, _)) = unwrap_segment_with_rtk(words) else {
+        return false;
+    };
+    match cmd {
+        "git" => git_subcommand(args).is_some_and(|(sub, _)| sub == "fetch"),
+        "python" | "python3" => is_always_noisy_python(args),
+        "bash" | "sh" | "zsh" | "node" | "ruby" | "perl" => {
+            is_always_noisy_script_runner(cmd, args)
+        }
+        "tee" | "rm" | "mkdir" | "touch" | "chmod" | "mktemp" | "cp" | "mv" => {
+            is_noisy_temp_file_op(cmd, args)
+        }
+        _ => false,
+    }
+}
+
+fn is_build_or_test_segment(words: &[ShellWord]) -> bool {
     let Some((cmd, args, via_rtk)) = unwrap_segment_with_rtk(words) else {
         return false;
     };
@@ -1768,7 +1832,6 @@ fn is_noisy_segment(words: &[ShellWord]) -> bool {
         return true;
     }
     match cmd {
-        "git" => git_subcommand(args).is_some_and(|(sub, _)| sub == "fetch"),
         "cargo" => is_noisy_cargo(args),
         "pnpm" | "npm" | "yarn" | "bun" => is_noisy_pkg_manager(args),
         "npx" => is_noisy_npx(args),
@@ -1785,13 +1848,14 @@ fn is_noisy_segment(words: &[ShellWord]) -> bool {
                     .get(1..)
                     .is_some_and(|rest| !rest.is_empty() && is_noisy_segment(rest))
         }
-        "python" | "python3" => is_noisy_python(args),
-        "bash" | "sh" | "zsh" | "node" | "ruby" | "perl" => is_noisy_script_runner(cmd, args),
-        "tee" | "rm" | "mkdir" | "touch" | "chmod" | "mktemp" | "cp" | "mv" => {
-            is_noisy_temp_file_op(cmd, args)
-        }
+        "python" | "python3" => is_build_or_test_python(args),
+        "node" => is_build_or_test_node(args),
         _ => false,
     }
+}
+
+fn is_noisy_segment(words: &[ShellWord]) -> bool {
+    is_always_noisy_segment(words) || is_build_or_test_segment(words)
 }
 
 fn is_db_url_key(ident: &str) -> bool {
@@ -2368,7 +2432,7 @@ pub fn is_sensitive_shell_command(command: &str) -> bool {
 }
 
 #[must_use]
-pub fn is_noisy_shell_command(command: &str) -> bool {
+pub fn is_noisy_shell_command_with_context(command: &str, preserve_build_test: bool) -> bool {
     if is_sensitive_shell_command(command) || is_read_only_shell_command(command) {
         return true;
     }
@@ -2376,10 +2440,26 @@ pub fn is_noisy_shell_command(command: &str) -> bool {
     let Some(segments) = tokenize_shell_segments_with(&cleaned, true) else {
         return false;
     };
-    !segments.is_empty() && segments.iter().all(|seg| is_noisy_segment(seg))
+    if segments.is_empty() {
+        return false;
+    }
+    if preserve_build_test {
+        segments.iter().all(|seg| is_always_noisy_segment(seg))
+    } else {
+        segments.iter().all(|seg| is_noisy_segment(seg))
+    }
 }
 
-fn is_skipped_shell_call(name: &str, args: Option<&Value>) -> bool {
+#[must_use]
+pub fn is_noisy_shell_command(command: &str) -> bool {
+    is_noisy_shell_command_with_context(command, false)
+}
+
+fn is_skipped_shell_call_in_context(
+    name: &str,
+    args: Option<&Value>,
+    preserve_build_test: bool,
+) -> bool {
     if !is_shell_tool(name) {
         return false;
     }
@@ -2391,7 +2471,7 @@ fn is_skipped_shell_call(name: &str, args: Option<&Value>) -> bool {
             if is_sensitive_shell_command(cmd) {
                 return true;
             }
-            if !is_noisy_shell_command(cmd) {
+            if !is_noisy_shell_command_with_context(cmd, preserve_build_test) {
                 all_noisy = false;
             }
         }
@@ -2407,21 +2487,42 @@ fn tool_text(params: &ToolFinishedParams) -> Option<String> {
 
 #[must_use]
 pub fn tool_text_with(params: &ToolFinishedParams, extra_tools: &[String]) -> Option<String> {
+    tool_text_in_context(params, extra_tools, false)
+}
+
+#[must_use]
+pub(crate) fn tool_text_in_context(
+    params: &ToolFinishedParams,
+    extra_tools: &[String],
+    preserve_build_test: bool,
+) -> Option<String> {
     let name = params.call.name.as_str();
     if !is_captured_tool(name, extra_tools) {
         return None;
     }
-    let status = match &params.outcome {
-        ToolCompletion::Succeeded { .. } => Some("success"),
-        ToolCompletion::Failed { .. } => Some("failure"),
-        ToolCompletion::Cancelled { .. } => Some("cancelled"),
-        ToolCompletion::Unknown { .. } => None,
+    let (status, error_msg) = match &params.outcome {
+        ToolCompletion::Succeeded { .. } => (Some("success"), None),
+        ToolCompletion::Failed { error, .. } => (
+            Some("failure"),
+            error
+                .as_ref()
+                .map(|e| format_tool_error(&e.message))
+                .filter(|s| !s.is_empty()),
+        ),
+        ToolCompletion::Cancelled { .. } => (Some("cancelled"), None),
+        ToolCompletion::Unknown { .. } => (None, None),
         ToolCompletion::Denied { .. } => return None,
     };
-    if is_skipped_shell_call(name, params.call.arguments.as_ref()) {
+    let preserve = preserve_build_test || matches!(params.outcome, ToolCompletion::Failed { .. });
+    if is_skipped_shell_call_in_context(name, params.call.arguments.as_ref(), preserve) {
         return None;
     }
-    Some(summary(name, params.call.arguments.as_ref(), status))
+    let mut out = summary(name, params.call.arguments.as_ref(), status);
+    if let Some(err) = error_msg {
+        out.push_str("\nerror: ");
+        out.push_str(&err);
+    }
+    Some(out)
 }
 
 #[must_use]
@@ -2530,6 +2631,7 @@ pub fn format_recalled_memory(mem: &superaligned::RecalledMemory) -> String {
 
 struct Hooks {
     client: Client,
+    playbook_http: Option<reqwest::Client>,
     routes: GraphRouter,
     buf: Arc<Buffer>,
     sessions: Sessions,
@@ -2685,6 +2787,22 @@ fn render_session_orientation(workspace: Option<&str>) -> String {
     )
 }
 
+fn remaining_budget(
+    context: &[ContextItem],
+    max_items: usize,
+    max_tokens: usize,
+    max_bytes: usize,
+) -> (usize, usize, usize) {
+    let used_tokens: usize = context.iter().map(|c| estimate_tokens(&c.content)).sum();
+    let used_bytes: usize = serde_json::to_vec(context).map_or(2, |b| b.len());
+    let rem_items = max_items.saturating_sub(context.len());
+    let rem_tokens = max_tokens.saturating_sub(used_tokens);
+    let rem_bytes = max_bytes
+        .saturating_sub(used_bytes.saturating_sub(2))
+        .saturating_sub(usize::from(!context.is_empty()));
+    (rem_items, rem_tokens, rem_bytes)
+}
+
 struct RecallScope {
     graph: String,
     workspace: Option<String>,
@@ -2718,6 +2836,8 @@ impl Hooks {
             agent_id: self.sessions.agent_id(session),
             harness: self.sessions.harness(session),
             is_group: self.sessions.is_group(session),
+            delivered_playbook_ids: self.sessions.delivered_playbook_ids(session),
+            delivered_playbook_summaries: self.sessions.delivered_playbook_summaries(session),
         };
         if let Err(e) = self.buf.push(session, turn) {
             eprintln!("superaligned-worker: aclp: {e}");
@@ -2814,29 +2934,95 @@ impl Hooks {
             graph: scope.graph,
             workspace: scope.workspace,
             isolated_group_ws: scope.isolated_group_ws,
+            agent: self.sessions.harness(session),
             query,
             recent_context: self.sessions.recent_context_snapshot(session),
             already_injected: self.effective_injected_ids(session),
         }
     }
 
-    async fn recall_with_budget(
+    async fn fetch_rendered_playbooks(
+        &self,
+        graph: &str,
+        workspace: Option<&str>,
+        playbook_ids: &[String],
+        already_injected: &HashSet<String>,
+    ) -> Vec<(ContextItem, String)> {
+        let wanted: Vec<&str> = playbook_ids
+            .iter()
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && !already_injected.contains(*id))
+            .collect();
+        if wanted.is_empty() {
+            return Vec::new();
+        }
+        let Some(http) = self.playbook_http.as_ref() else {
+            return Vec::new();
+        };
+        let base = self.meta.server_url.trim_end_matches('/');
+        if base.is_empty() {
+            return Vec::new();
+        }
+        let mut url = match url::Url::parse(&format!("{base}/v1/internal/graphs/{graph}/playbooks"))
+        {
+            Ok(u) => u,
+            Err(_) => return Vec::new(),
+        };
+        if let Some(ws) = workspace.map(str::trim).filter(|s| !s.is_empty()) {
+            url.query_pairs_mut().append_pair("workspace", ws);
+        }
+        let mut req = http.get(url).timeout(std::time::Duration::from_secs(2));
+        if let Some(tok) = self.meta.token.as_deref() {
+            req = req.bearer_auth(tok);
+        }
+        if let Some(tp) = crate::telemetry::current_traceparent() {
+            req = req.header("traceparent", tp);
+        }
+        let Ok(resp) = req.send().await else {
+            return Vec::new();
+        };
+        if !resp.status().is_success() {
+            return Vec::new();
+        }
+        let Ok(doc) = resp.json::<Value>().await else {
+            return Vec::new();
+        };
+        let Some(playbooks) = doc.get("playbooks").and_then(Value::as_array) else {
+            return Vec::new();
+        };
+        let mut items = Vec::new();
+        for pb_id in wanted {
+            let Some(pb) = playbooks
+                .iter()
+                .find(|entry| entry.get("id").and_then(Value::as_str) == Some(pb_id))
+            else {
+                continue;
+            };
+            if let Some(block) = crate::playbooks::render_playbook_block_from_view(pb) {
+                let summary = crate::playbooks::summarize_playbook_view(pb)
+                    .unwrap_or_else(|| pb_id.to_owned());
+                items.push((ContextItem::with_id(pb_id.to_owned(), block), summary));
+            }
+        }
+        items
+    }
+
+    async fn recall_candidates(
         &self,
         session: &str,
         query: &str,
-        max_items: usize,
         max_tokens: usize,
-        max_bytes: usize,
         already_injected: &HashSet<String>,
-    ) -> Result<Vec<ContextItem>, String> {
-        if max_items == 0 || max_tokens == 0 || max_bytes < 2 {
-            return Ok(Vec::new());
+    ) -> Result<(Vec<(ContextItem, String)>, Vec<ContextItem>), String> {
+        if max_tokens == 0 {
+            return Ok((Vec::new(), Vec::new()));
         }
         let scope = self.resolve_recall_scope(session);
         let allow_group_dm = scope.is_group && self.meta.allow_dm_in_groups;
         let fetch_limit =
             u32::try_from(self.meta.inject_max_items.saturating_mul(2).max(8)).unwrap_or(u32::MAX);
-        let budget_tokens = u32::try_from(self.meta.inject_max_tokens).unwrap_or(u32::MAX);
+        let budget_tokens = u32::try_from(max_tokens).unwrap_or(u32::MAX);
         let mut req = Recall::new(query)
             .limit(fetch_limit)
             .budget_tokens(budget_tokens)
@@ -2844,6 +3030,12 @@ impl Hooks {
             .include_source(false)
             .include_context(false)
             .with_memories(true);
+        if !self.meta.include_playbooks {
+            req = req.include_playbooks(false);
+        }
+        if let Some(harness) = self.sessions.harness(session) {
+            req = req.agent(harness);
+        }
         if let Some(mr) = self.meta.min_relevance {
             req = req.min_relevance(mr);
         }
@@ -2860,13 +3052,46 @@ impl Hooks {
             .recall(&scope.graph, &req)
             .await
             .map_err(|e| format!("recall: {e}"))?;
+        let playbook_items = if !res.playbook_ids.is_empty() {
+            if !res.playbooks.is_empty() {
+                res.playbooks
+                    .iter()
+                    .filter(|pb| {
+                        let id = pb.id.trim();
+                        let ctx = pb.context.trim();
+                        !id.is_empty() && !ctx.is_empty() && !already_injected.contains(id)
+                    })
+                    .map(|pb| {
+                        let summary = crate::playbooks::summarize_recalled_playbook(
+                            &pb.id,
+                            &pb.name,
+                            &pb.context,
+                        );
+                        (
+                            ContextItem::with_id(pb.id.clone(), pb.context.clone()),
+                            summary,
+                        )
+                    })
+                    .collect()
+            } else {
+                self.fetch_rendered_playbooks(
+                    &scope.graph,
+                    scope.workspace.as_deref(),
+                    &res.playbook_ids,
+                    already_injected,
+                )
+                .await
+            }
+        } else {
+            Vec::new()
+        };
         let mut memories = res.memories.unwrap_or_default();
         if let Some(group_ws) = scope.isolated_group_ws.as_deref() {
             memories = filter_group_memories(&self.client, &scope.graph, group_ws, memories).await;
         } else if allow_group_dm {
             memories = filter_other_group_memories(memories, scope.workspace.as_deref());
         }
-        let items = memories
+        let memory_items = memories
             .into_iter()
             .filter(|m| {
                 let id = m.id.trim();
@@ -2877,7 +3102,7 @@ impl Hooks {
                 ContextItem::with_id(m.id, content)
             })
             .collect();
-        Ok(pack_context_items(items, max_items, max_tokens, max_bytes))
+        Ok((playbook_items, memory_items))
     }
 
     fn record_session_metadata(
@@ -3030,29 +3255,111 @@ impl Hooks {
             return Ok(ContextReply { context });
         }
 
-        let (mut context, _) = self.drain_outbox_for(
-            id,
-            self.meta.inject_max_items,
-            self.meta.inject_max_tokens,
-            MAX_BYTES,
-        );
-        let used_tokens: usize = context.iter().map(|c| estimate_tokens(&c.content)).sum();
-        let used_bytes: usize = serde_json::to_vec(&context).map_or(2, |b| b.len());
-        let rem_items = self.meta.inject_max_items.saturating_sub(context.len());
-        let rem_tokens = self.meta.inject_max_tokens.saturating_sub(used_tokens);
-        let rem_bytes = MAX_BYTES
-            .saturating_sub(used_bytes.saturating_sub(2))
-            .saturating_sub(usize::from(!context.is_empty()));
         let query = self.sessions.query(id, &scrubbed_prompt);
+        let mut context = Vec::new();
 
-        if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
-            let already = self.effective_injected_ids(id);
-            let recalled = self
-                .recall_with_budget(id, &query, rem_items, rem_tokens, rem_bytes, &already)
-                .await?;
-            let recalled_ids: Vec<String> = recalled.iter().filter_map(|c| c.id.clone()).collect();
-            self.mark_delivered_ids(id, recalled_ids);
-            context.extend(recalled);
+        if self.meta.include_playbooks {
+            if self.meta.inject_max_items > 0 && self.meta.inject_max_tokens > 0 && MAX_BYTES >= 2 {
+                let already = self.effective_injected_ids(id);
+                let (playbook_entries, memory_items) = self
+                    .recall_candidates(id, &query, self.meta.inject_max_tokens, &already)
+                    .await?;
+                let mut summary_by_id: std::collections::HashMap<String, String> =
+                    std::collections::HashMap::new();
+                let mut playbook_items = Vec::with_capacity(playbook_entries.len());
+                for (item, summary) in playbook_entries {
+                    if let Some(pid) = &item.id {
+                        summary_by_id.insert(pid.clone(), summary);
+                    }
+                    playbook_items.push(item);
+                }
+                let packed_pbs = pack_context_items(
+                    playbook_items,
+                    self.meta.inject_max_items,
+                    self.meta.inject_max_tokens,
+                    MAX_BYTES,
+                );
+                let pb_ids: Vec<String> = packed_pbs.iter().filter_map(|c| c.id.clone()).collect();
+                let pb_summaries: Vec<String> = pb_ids
+                    .iter()
+                    .filter_map(|pid| summary_by_id.get(pid).cloned())
+                    .collect();
+                if !pb_ids.is_empty() {
+                    self.sessions
+                        .mark_delivered_playbooks(id, pb_ids.iter().cloned());
+                    self.sessions
+                        .mark_delivered_playbook_summaries(id, pb_summaries.iter().cloned());
+                    if let Err(e) =
+                        self.buf
+                            .record_playbooks_with_summaries(id, &pb_ids, &pb_summaries)
+                    {
+                        eprintln!("superaligned-worker: aclp: {e}");
+                    }
+                    self.mark_delivered_ids(id, pb_ids);
+                }
+                context.extend(packed_pbs);
+
+                let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
+                    &context,
+                    self.meta.inject_max_items,
+                    self.meta.inject_max_tokens,
+                    MAX_BYTES,
+                );
+                if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
+                    let (curated, _) = self.drain_outbox_for(id, rem_items, rem_tokens, rem_bytes);
+                    context.extend(curated);
+                }
+
+                let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
+                    &context,
+                    self.meta.inject_max_items,
+                    self.meta.inject_max_tokens,
+                    MAX_BYTES,
+                );
+                if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
+                    let already_after = self.effective_injected_ids(id);
+                    let filtered_mems: Vec<ContextItem> = memory_items
+                        .into_iter()
+                        .filter(|item| {
+                            item.id
+                                .as_deref()
+                                .is_some_and(|mid| !already_after.contains(mid))
+                        })
+                        .collect();
+                    let packed_mems =
+                        pack_context_items(filtered_mems, rem_items, rem_tokens, rem_bytes);
+                    let mem_ids: Vec<String> =
+                        packed_mems.iter().filter_map(|c| c.id.clone()).collect();
+                    self.mark_delivered_ids(id, mem_ids);
+                    context.extend(packed_mems);
+                }
+            }
+        } else {
+            let (curated, _) = self.drain_outbox_for(
+                id,
+                self.meta.inject_max_items,
+                self.meta.inject_max_tokens,
+                MAX_BYTES,
+            );
+            context.extend(curated);
+            let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
+                &context,
+                self.meta.inject_max_items,
+                self.meta.inject_max_tokens,
+                MAX_BYTES,
+            );
+            if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
+                let already = self.effective_injected_ids(id);
+                let (_, memory_items) = self
+                    .recall_candidates(id, &query, rem_tokens, &already)
+                    .await?;
+                let packed_mems =
+                    pack_context_items(memory_items, rem_items, rem_tokens, rem_bytes);
+                let mem_ids: Vec<String> =
+                    packed_mems.iter().filter_map(|c| c.id.clone()).collect();
+                self.mark_delivered_ids(id, mem_ids);
+                context.extend(packed_mems);
+            }
         }
 
         if allow_curate {
@@ -3110,7 +3417,15 @@ impl Hooks {
             resolved_ws,
             scope_with_agent(merged_scope, params.agent_id.as_deref()),
         );
-        let captured_text = tool_text_with(params, &self.meta.capture_tools);
+        let is_failure = matches!(params.outcome, ToolCompletion::Failed { .. });
+        let preserve_build_test = is_failure
+            || self.sessions.has_delivered_playbooks(id)
+            || self.sessions.has_recent_tool_failure(id);
+        if is_failure {
+            self.sessions.record_tool_failure(id);
+        }
+        let captured_text =
+            tool_text_in_context(params, &self.meta.capture_tools, preserve_build_test);
         if let Some(t) = &captured_text {
             self.capture(id, "assistant", t.clone());
         }
@@ -3121,7 +3436,13 @@ impl Hooks {
             _ => None,
         };
         let signal_text = match (&captured_text, failed_error) {
-            (Some(t), Some(err)) => Some(format!("{t}\nerror: {}", crate::scrub::scrub_text(err))),
+            (Some(t), Some(err)) => {
+                if t.contains("\nerror: ") {
+                    Some(t.clone())
+                } else {
+                    Some(format!("{t}\nerror: {}", crate::scrub::scrub_text(err)))
+                }
+            }
             (Some(t), None) => Some(t.clone()),
             (None, Some(err)) => Some(format!(
                 "tool: {}\nstatus: failure\nerror: {}",
@@ -3285,9 +3606,10 @@ fn callbacks(
                 hooks.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
                 let scope = client_scope(&ctx);
                 let allow_curate = aclp_client_supports_prompt_context(&ctx);
+                let capture_only = !allow_curate;
                 async move {
                     hooks
-                        .on_input_submitted(&params, None, scope, false, allow_curate)
+                        .on_input_submitted(&params, None, scope, capture_only, allow_curate)
                         .await
                 }
             },
@@ -3381,8 +3703,14 @@ pub async fn serve(
         meta.min_relevance,
         meta.allow_dm_in_groups,
     )?;
+    let playbook_http = reqwest::Client::builder()
+        .tls_backend_preconfigured(crate::tls_config())
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+        .ok();
     let hooks = Arc::new(Hooks {
         client,
+        playbook_http,
         routes,
         buf,
         sessions: Sessions::default(),
@@ -3963,6 +4291,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         let hooks = Hooks {
             client,
+            playbook_http: None,
             routes: GraphRouter {
                 default_graph: "default".to_owned(),
                 workspace_graphs: std::collections::BTreeMap::new(),
@@ -3976,6 +4305,8 @@ mod tests {
                 provider: "passthrough".to_owned(),
                 model: None,
                 default_graph: "default".to_owned(),
+                server_url: String::new(),
+                token: None,
                 aclp_token: None,
                 allow_dm_in_groups: false,
                 capture_tools: Vec::new(),
@@ -3985,6 +4316,7 @@ mod tests {
                 session_dedup: true,
                 session_instructions: true,
                 strict_workspace: true,
+                include_playbooks: true,
                 min_relevance: None,
                 curator: CuratorConfig::default(),
                 learning: crate::config::LearningConfig::default(),

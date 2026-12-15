@@ -8,6 +8,7 @@ use crate::core::graph::build::{GraphFacts, graph_facts};
 use crate::core::graph::live::LiveGraph;
 use crate::core::graph::store::{live_facts, source_facts};
 use crate::core::graph::traverse::GraphView;
+use crate::core::ontology::{ChannelSpec, CompositeSchema};
 use crate::core::rank::ScopeIndex;
 use crate::core::search::bm25::Bm25Index;
 use crate::core::source::{MapSource, MemorySource};
@@ -22,6 +23,8 @@ use crate::service::fault::Fault;
 
 use crate::core::temporal::is_indexable;
 
+use super::channels::ChannelIndex;
+use super::playbooks::CompositeIndex;
 use super::search::{bm25_of, snapshot};
 
 const HELD_MAX: usize = 8;
@@ -32,6 +35,7 @@ const EDGE_BYTES: usize = 384;
 
 pub struct Projection {
     pub rev: Option<String>,
+    pub channel_rev: Option<i64>,
     pub ns: String,
     pub snap: MapSource,
     pub versions: Option<HashMap<String, String>>,
@@ -40,6 +44,7 @@ pub struct Projection {
     pub bm25: Arc<Bm25Index>,
     pub facts: Vec<GraphFacts>,
     pub live: LiveGraph,
+    pub channels: Option<Arc<ChannelIndex>>,
     pub bytes: u64,
     entities: OnceLock<EntityIndex>,
     scope: OnceLock<ScopeIndex>,
@@ -49,6 +54,18 @@ impl Projection {
     #[must_use]
     pub fn graph(&self) -> &GraphView {
         self.live.view()
+    }
+
+    #[must_use]
+    pub fn channels(&self) -> Option<&ChannelIndex> {
+        self.channels.as_deref()
+    }
+
+    #[must_use]
+    pub fn composite(&self) -> Option<&CompositeIndex> {
+        self.channels
+            .as_deref()
+            .and_then(|c| c.composite.as_deref())
     }
 
     #[must_use]
@@ -126,6 +143,9 @@ impl Budget {
                 continue;
             };
             held.sets.clear();
+            if let Ok(mut cached) = g.channel_cache.try_lock() {
+                *cached = None;
+            }
             total = total.saturating_sub(g.bytes.swap(0, Ordering::AcqRel));
             if total <= self.max {
                 return;
@@ -136,6 +156,9 @@ impl Budget {
 
 pub struct Projections {
     held: Mutex<Held>,
+    channel_cache: Mutex<Option<(i64, Arc<ChannelIndex>)>>,
+    channel_specs: Vec<ChannelSpec>,
+    composite_spec: Option<CompositeSchema>,
     busy: AtomicBool,
     bytes: AtomicU64,
     used: AtomicU64,
@@ -146,8 +169,34 @@ pub struct Projections {
 impl Projections {
     #[must_use]
     pub fn new(vocab: Arc<Vocabulary>, budget: Arc<Budget>) -> Arc<Self> {
+        Self::with_channels(vocab, budget, Vec::new(), None)
+    }
+
+    #[must_use]
+    pub fn with_composite(
+        vocab: Arc<Vocabulary>,
+        budget: Arc<Budget>,
+        composite_spec: Option<CompositeSchema>,
+    ) -> Arc<Self> {
+        let channel_specs = composite_spec
+            .as_ref()
+            .map(|cs| vec![crate::core::ontology::synthesize_composite_channel(cs)])
+            .unwrap_or_default();
+        Self::with_channels(vocab, budget, channel_specs, composite_spec)
+    }
+
+    #[must_use]
+    pub fn with_channels(
+        vocab: Arc<Vocabulary>,
+        budget: Arc<Budget>,
+        channel_specs: Vec<ChannelSpec>,
+        composite_spec: Option<CompositeSchema>,
+    ) -> Arc<Self> {
         let own = Arc::new(Self {
             held: Mutex::default(),
+            channel_cache: Mutex::new(None),
+            channel_specs,
+            composite_spec,
             busy: AtomicBool::new(false),
             bytes: AtomicU64::new(0),
             used: AtomicU64::new(0),
@@ -156,6 +205,60 @@ impl Projections {
         });
         own.budget.join(&own);
         own
+    }
+
+    fn has_channel_work(&self) -> bool {
+        !self.channel_specs.is_empty() || self.composite_spec.is_some()
+    }
+
+    pub async fn channels<S: StorageLike>(
+        &self,
+        storage: &S,
+    ) -> Result<Option<Arc<ChannelIndex>>, Fault> {
+        if !self.has_channel_work() {
+            return Ok(None);
+        }
+        let graph_rev = storage.graph_revision().await?;
+        self.channels_at(storage, graph_rev).await
+    }
+
+    pub async fn composite<S: StorageLike>(
+        &self,
+        storage: &S,
+    ) -> Result<Option<Arc<CompositeIndex>>, Fault> {
+        if self.composite_spec.is_none() {
+            return Ok(None);
+        }
+        let idx = self.channels(storage).await?;
+        Ok(idx.and_then(|c| c.composite.clone()))
+    }
+
+    async fn channels_at<S: StorageLike>(
+        &self,
+        storage: &S,
+        graph_rev: Option<i64>,
+    ) -> Result<Option<Arc<ChannelIndex>>, Fault> {
+        if !self.has_channel_work() {
+            return Ok(None);
+        }
+        if let Some(rev) = graph_rev {
+            let mut cache = self.channel_cache.lock().await;
+            if let Some((cached_rev, idx)) = cache.as_ref()
+                && *cached_rev == rev
+            {
+                return Ok(Some(Arc::clone(idx)));
+            }
+            let built = Arc::new(
+                ChannelIndex::build(storage, &self.channel_specs, self.composite_spec.as_ref())
+                    .await?,
+            );
+            *cache = Some((rev, Arc::clone(&built)));
+            return Ok(Some(built));
+        }
+        let built = Arc::new(
+            ChannelIndex::build(storage, &self.channel_specs, self.composite_spec.as_ref()).await?,
+        );
+        Ok(Some(built))
     }
 
     pub async fn get<S: StorageLike>(
@@ -188,19 +291,55 @@ impl Projections {
     ) -> Result<Arc<Projection>, Fault> {
         held.tick += 1;
         let tick = held.tick;
-        let (rev, aliases, principal) = tokio::try_join!(
-            storage.memory_revision(),
+        let ((rev, graph_rev), aliases, principal) = tokio::try_join!(
+            storage.revisions(),
             read_alias_table(storage, ns),
             storage.principal_entity(),
         )?;
+        let channels_fresh = |p: &Projection| {
+            !self.has_channel_work() || (graph_rev.is_some() && p.channel_rev == graph_rev)
+        };
         if let Some((used, p)) = held.sets.get_mut(ns)
             && rev.is_some()
             && p.rev == rev
             && p.aliases == aliases
             && p.principal == principal
+            && channels_fresh(p)
         {
             *used = tick;
             return Ok(p.clone());
+        }
+        if let Some((_, existing)) = held.sets.get(ns)
+            && rev.is_some()
+            && existing.rev == rev
+            && existing.aliases == aliases
+            && existing.principal == principal
+        {
+            let channels = self.channels_at(storage, graph_rev).await?;
+            if let Some((_, prev)) = held.sets.remove(ns) {
+                let mut updated = Arc::try_unwrap(prev).unwrap_or_else(|shared| Projection {
+                    rev: shared.rev.clone(),
+                    channel_rev: shared.channel_rev,
+                    ns: shared.ns.clone(),
+                    snap: shared.snap.clone(),
+                    versions: shared.versions.clone(),
+                    aliases: shared.aliases.clone(),
+                    principal: shared.principal.clone(),
+                    bm25: Arc::clone(&shared.bm25),
+                    facts: shared.facts.clone(),
+                    live: shared.live.clone(),
+                    channels: shared.channels.clone(),
+                    bytes: shared.bytes,
+                    entities: OnceLock::new(),
+                    scope: OnceLock::new(),
+                });
+                updated.channel_rev = graph_rev;
+                updated.channels = channels;
+                updated.bytes = weigh(&updated);
+                let p = Arc::new(updated);
+                held.sets.insert(ns.to_owned(), (tick, p.clone()));
+                return Ok(p);
+            }
         }
         let prev = held.sets.remove(ns).map(|(_, p)| p);
         let changes = prev.as_ref().and_then(|p| {
@@ -209,15 +348,21 @@ impl Projections {
                 .then(|| storage.memory_changes(from, to))
                 .flatten()
         });
-        let mut p = match (prev, changes) {
+        let (mut p, channels) = match (prev, changes) {
             (Some(prev), Some(ids)) => {
-                let mut p = patched(storage, ns, prev, &ids, self.vocab.clone()).await?;
+                let (mut p, channels) = tokio::try_join!(
+                    patched(storage, ns, prev, &ids, self.vocab.clone()),
+                    self.channels_at(storage, graph_rev),
+                )?;
                 p.rev = rev;
                 p.principal = principal;
-                p
+                (p, channels)
             }
             (prev, _) => {
-                let (snap, versions, facts) = refreshed(storage, ns, prev).await?;
+                let ((snap, versions, facts), channels) = tokio::try_join!(
+                    refreshed(storage, ns, prev),
+                    self.channels_at(storage, graph_rev),
+                )?;
                 let vocab = self.vocab.clone();
                 let owned = ns.to_owned();
                 let (snap, aliases, bm25, facts, live) = tokio::task::spawn_blocking(move || {
@@ -225,22 +370,29 @@ impl Projections {
                 })
                 .await
                 .map_err(|e| Fault::internal(e.to_string()))?;
-                Projection {
-                    rev,
-                    ns: ns.to_owned(),
-                    snap,
-                    versions,
-                    aliases,
-                    principal,
-                    bm25: Arc::new(bm25),
-                    facts,
-                    live,
-                    bytes: 0,
-                    entities: OnceLock::new(),
-                    scope: OnceLock::new(),
-                }
+                (
+                    Projection {
+                        rev,
+                        channel_rev: graph_rev,
+                        ns: ns.to_owned(),
+                        snap,
+                        versions,
+                        aliases,
+                        principal,
+                        bm25: Arc::new(bm25),
+                        facts,
+                        live,
+                        channels: None,
+                        bytes: 0,
+                        entities: OnceLock::new(),
+                        scope: OnceLock::new(),
+                    },
+                    channels,
+                )
             }
         };
+        p.channel_rev = graph_rev;
+        p.channels = channels;
         p.bytes = weigh(&p);
         let p = Arc::new(p);
         let warm = p.clone();
@@ -293,6 +445,7 @@ impl Projections {
 
     pub(crate) async fn evict_namespace(&self, namespace: &str) {
         self.held.lock().await.sets.remove(namespace);
+        *self.channel_cache.lock().await = None;
     }
 }
 
@@ -302,7 +455,8 @@ fn weigh(p: &Projection) -> u64 {
     let records = held.len() * RECORD_BYTES + content * CONTENT_FACTOR;
     let view = p.graph();
     let edges: usize = view.adjacency.values().map(Vec::len).sum();
-    (records + view.nodes.len() * NODE_BYTES + edges * EDGE_BYTES) as u64
+    let channels = p.channels.as_ref().map_or(0, |c| c.approx_bytes);
+    (records + view.nodes.len() * NODE_BYTES + edges * EDGE_BYTES) as u64 + channels
 }
 
 fn namespace_of(file: &MemoryFile) -> &str {
@@ -388,6 +542,7 @@ async fn patched<S: StorageLike>(
 ) -> Result<Projection, Fault> {
     let mut p = Arc::try_unwrap(prev).unwrap_or_else(|shared| Projection {
         rev: shared.rev.clone(),
+        channel_rev: shared.channel_rev,
         ns: shared.ns.clone(),
         snap: shared.snap.clone(),
         versions: shared.versions.clone(),
@@ -396,6 +551,7 @@ async fn patched<S: StorageLike>(
         bm25: Arc::new((*shared.bm25).clone()),
         facts: shared.facts.clone(),
         live: shared.live.clone(),
+        channels: shared.channels.clone(),
         bytes: shared.bytes,
         entities: OnceLock::new(),
         scope: OnceLock::new(),

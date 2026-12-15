@@ -27,6 +27,10 @@ pub struct Turn {
     pub harness: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_group: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delivered_playbook_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delivered_playbook_summaries: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -96,6 +100,9 @@ fn replay(path: &Path) -> Result<BTreeMap<String, Pending>, String> {
             continue;
         };
         line.turn.content = crate::scrub::scrub_text(&line.turn.content);
+        for summary in &mut line.turn.delivered_playbook_summaries {
+            *summary = crate::scrub::scrub_text(summary);
+        }
         out.entry(line.session)
             .or_insert_with(|| Pending {
                 turns: Vec::new(),
@@ -216,6 +223,9 @@ impl Buffer {
 
     pub fn push(&self, session: &str, mut turn: Turn) -> Result<(), String> {
         turn.content = crate::scrub::scrub_text(&turn.content);
+        for summary in &mut turn.delivered_playbook_summaries {
+            *summary = crate::scrub::scrub_text(summary);
+        }
         let line = encode(session, &turn)?;
         let mut st = self.lock();
         let file = self.ensure_file(&mut st)?;
@@ -231,6 +241,62 @@ impl Buffer {
         });
         p.turns.push(turn);
         p.seen = Instant::now();
+        Ok(())
+    }
+
+    pub fn record_playbooks(&self, session: &str, ids: &[String]) -> Result<(), String> {
+        self.record_playbooks_with_summaries(session, ids, &[])
+    }
+
+    pub fn record_playbooks_with_summaries(
+        &self,
+        session: &str,
+        ids: &[String],
+        summaries: &[String],
+    ) -> Result<(), String> {
+        let mut clean_ids = Vec::new();
+        for raw in ids {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !clean_ids.iter().any(|existing| existing == trimmed) {
+                clean_ids.push(trimmed.to_owned());
+            }
+        }
+        let mut clean_summaries = Vec::new();
+        for raw in summaries {
+            let scrubbed = crate::scrub::scrub_text(raw);
+            let trimmed = scrubbed.trim();
+            if !trimmed.is_empty() && !clean_summaries.iter().any(|existing| existing == trimmed) {
+                clean_summaries.push(trimmed.to_owned());
+            }
+        }
+        if clean_ids.is_empty() && clean_summaries.is_empty() {
+            return Ok(());
+        }
+        let mut st = self.lock();
+        let mut changed = false;
+        if let Some(p) = st.sessions.get_mut(session)
+            && let Some(last) = p.turns.last_mut()
+        {
+            for id in clean_ids {
+                if !last.delivered_playbook_ids.iter().any(|e| e == &id) {
+                    last.delivered_playbook_ids.push(id);
+                    changed = true;
+                }
+            }
+            for summary in clean_summaries {
+                if !last
+                    .delivered_playbook_summaries
+                    .iter()
+                    .any(|e| e == &summary)
+                {
+                    last.delivered_playbook_summaries.push(summary);
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.rewrite(&mut st)?;
+        }
         Ok(())
     }
 
@@ -395,6 +461,8 @@ mod tests {
             agent_id: None,
             harness: None,
             is_group: false,
+            delivered_playbook_ids: Vec::new(),
+            delivered_playbook_summaries: Vec::new(),
         }
     }
 

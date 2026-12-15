@@ -9,6 +9,7 @@ export type { RequestOptions, SuperalignedOptions } from './config.ts'
 export type { SuperalignedError } from './errors.ts'
 export type {
   GraphEdgeListOptions,
+  GraphEventListOptions,
   GraphNodeListOptions,
   GraphViewOptions,
   OntologyExportOptions,

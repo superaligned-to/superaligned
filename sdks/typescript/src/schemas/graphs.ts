@@ -211,6 +211,10 @@ export const OntologyDocument = Schema.Struct({
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   node_types: Schema.Array(jsonObject),
   edge_types: Schema.Array(jsonObject),
+  channels: Schema.optionalKey(Schema.Array(jsonObject)),
+  rules: Schema.optionalKey(Schema.Array(jsonObject)),
+  lifecycle_rules: Schema.optionalKey(Schema.Array(jsonObject)),
+  signals: Schema.optionalKey(Schema.Array(jsonObject)),
 })
 export type OntologyDocument = typeof OntologyDocument.Type
 
@@ -221,3 +225,41 @@ export const OntologyImportOutcome = Schema.Struct({
   edge_types: Schema.Int,
 })
 export type OntologyImportOutcome = typeof OntologyImportOutcome.Type
+
+export const GraphEventRecord = Schema.Struct({
+  id: positive,
+  at: Schema.String,
+  kind: Schema.String,
+  actor: Schema.String,
+  agent: Schema.optionalKey(Schema.String),
+  sessionKey: Schema.optionalKey(Schema.String),
+  workspace: Schema.optionalKey(Schema.String),
+  targets: Schema.Array(Schema.String),
+  payload: jsonObject,
+})
+export type GraphEventRecord = typeof GraphEventRecord.Type
+
+export const EmitEventRequest = Schema.Struct({
+  kind: Schema.String,
+  targets: Schema.optionalKey(Schema.Array(Schema.String)),
+  targetId: Schema.optionalKey(Schema.String),
+  itemId: Schema.optionalKey(Schema.String),
+  agent: Schema.optionalKey(Schema.String),
+  sessionKey: Schema.optionalKey(Schema.String),
+  workspace: Schema.optionalKey(Schema.String),
+  payload: Schema.optionalKey(jsonObject),
+})
+export type EmitEventRequest = typeof EmitEventRequest.Type
+
+export const EmitEventResponse = Schema.Struct({
+  event: GraphEventRecord,
+  updatedNodes: Schema.Array(Schema.String),
+})
+export type EmitEventResponse = typeof EmitEventResponse.Type
+
+export const ListEventsResponse = Schema.Struct({
+  graph: Schema.String,
+  events: Schema.Array(GraphEventRecord),
+  nextCursor: nonNegative,
+})
+export type ListEventsResponse = typeof ListEventsResponse.Type

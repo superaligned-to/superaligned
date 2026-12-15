@@ -10,6 +10,7 @@ pub mod document;
 pub mod hook;
 pub mod install;
 pub mod mcp;
+pub mod playbooks;
 pub mod scrub;
 pub mod telemetry;
 
@@ -145,9 +146,19 @@ impl Worker {
                     .await;
             }
             let parts = transcript(turns, MAX_CHARS);
+            let delivered_playbooks = session_delivered_playbooks(turns);
+            let delivered_summaries = session_delivered_playbook_summaries(turns);
             let n = parts.len();
             for (i, part) in parts.iter().enumerate() {
-                let src = session_prompt_source(key, i + 1, n, resolved_ws, harness);
+                let src = session_prompt_source(
+                    key,
+                    i + 1,
+                    n,
+                    resolved_ws,
+                    harness,
+                    &delivered_playbooks,
+                    &delivered_summaries,
+                );
                 telemetry::in_span_result(
                     "worker.llm",
                     telemetry::SpanKind::Client,
@@ -224,6 +235,10 @@ impl Worker {
             .filter(|s| !s.is_empty())
             .map_or_else(|| format!("doc:{name}"), str::to_owned);
         let ws = workspace.map(str::trim).filter(|s| !s.is_empty());
+        let doc_agent = match &self.agent.provider {
+            InferenceProvider::Passthrough => "superaligned-worker",
+            _ => self.provider_label(),
+        };
         if self.passthrough() {
             let ops = chunks.iter().map(|c| {
                 let mut w = BatchWrite::new(c, "fact")
@@ -235,15 +250,20 @@ impl Worker {
                 }
                 BatchOp::write(w)
             });
-            self.store(graph, &key, None, ops.collect(), name).await?;
+            self.store(graph, &key, Some(doc_agent), ops.collect(), name)
+                .await?;
             return Ok(n);
         }
+        let display_name = sanitize_prompt_display(name);
+        let quoted_key = quote_prompt_value(&key);
+        let quoted_agent = quote_prompt_value(doc_agent);
         let ws_hint = ws.map_or_else(String::new, |w| {
-            format!(" Tag memories with workspace \"{w}\".")
+            let quoted_ws = quote_prompt_value(w);
+            format!(" Pass workspace {quoted_ws} on every write operation in batch.")
         });
         for (i, c) in chunks.iter().enumerate() {
             let src = format!(
-                "Document {name}, part {} of {n}. Pass session_key \"{key}\" to batch.{ws_hint}",
+                "Document {display_name}, part {} of {n}. Pass session_key {quoted_key} and agent {quoted_agent} to batch.{ws_hint}",
                 i + 1
             );
             self.agent.run(graph, &src, c).await?;
@@ -357,6 +377,32 @@ fn session_harness(turns: &[Turn]) -> Option<&str> {
         .find(|s| !s.is_empty())
 }
 
+fn session_delivered_playbooks(turns: &[Turn]) -> Vec<String> {
+    let mut out = Vec::new();
+    for turn in turns {
+        for raw in &turn.delivered_playbook_ids {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !out.iter().any(|existing| existing == trimmed) {
+                out.push(trimmed.to_owned());
+            }
+        }
+    }
+    out
+}
+
+fn session_delivered_playbook_summaries(turns: &[Turn]) -> Vec<String> {
+    let mut out = Vec::new();
+    for turn in turns {
+        for raw in &turn.delivered_playbook_summaries {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !out.iter().any(|existing| existing == trimmed) {
+                out.push(trimmed.to_owned());
+            }
+        }
+    }
+    out
+}
+
 fn session_workspace(turns: &[Turn]) -> Option<&str> {
     session_group_workspace(turns).or_else(|| {
         turns
@@ -411,6 +457,8 @@ fn session_prompt_source(
     total: usize,
     workspace: Option<&str>,
     harness: Option<&str>,
+    delivered_playbooks: &[String],
+    delivered_playbook_summaries: &[String],
 ) -> String {
     let display_key = sanitize_prompt_display(key);
     let quoted_key = quote_prompt_value(key);
@@ -422,8 +470,32 @@ fn session_prompt_source(
         let quoted_ws = quote_prompt_value(ws);
         format!(" Pass workspace {quoted_ws} on every write operation in batch.")
     });
+    let pb_hint = if delivered_playbooks.is_empty() && delivered_playbook_summaries.is_empty() {
+        String::new()
+    } else {
+        let quoted_ids: Vec<String> = delivered_playbooks
+            .iter()
+            .map(|id| quote_prompt_value(id))
+            .collect();
+        let details = if delivered_playbook_summaries.is_empty() {
+            String::new()
+        } else {
+            let quoted_details: Vec<String> = delivered_playbook_summaries
+                .iter()
+                .map(|s| quote_prompt_value(&sanitize_prompt_display(s)))
+                .collect();
+            format!(
+                " Delivered playbook summaries: [{}].",
+                quoted_details.join(", ")
+            )
+        };
+        format!(
+            " Delivered playbook ids in this session: [{}].{details} If the session followed one cleanly to completion, call playbook_report with outcome \"succeeded\" and the session agent; if a step failed and recovered, call playbook_report with outcome \"recovered\" (or emit_event with kind \"playbook.recovered\"), failed_step_id, guard_content, and recovery so it stays active; reserve outcome \"failed\" for unrecovered failures (inspect step ids via neighbors if not listed).",
+            quoted_ids.join(", ")
+        )
+    };
     format!(
-        "Session {display_key}, transcript part {part} of {total}. Pass session_key {quoted_key}{agent_hint} to batch.{ws_hint}"
+        "Session {display_key}, transcript part {part} of {total}. Pass session_key {quoted_key}{agent_hint} to batch.{ws_hint}{pb_hint}"
     )
 }
 
@@ -541,6 +613,8 @@ fn serve_meta(cfg: &WorkerConfig, telemetry: Arc<telemetry::WorkerTelemetry>) ->
         provider,
         model,
         default_graph: cfg.default_graph.clone(),
+        server_url: cfg.server_url.clone(),
+        token: cfg.token.clone(),
         aclp_token: cfg.aclp_token.clone(),
         allow_dm_in_groups: cfg.allow_dm_in_groups,
         capture_tools: cfg.capture_tools.clone(),
@@ -550,6 +624,7 @@ fn serve_meta(cfg: &WorkerConfig, telemetry: Arc<telemetry::WorkerTelemetry>) ->
         session_dedup: cfg.session_dedup,
         session_instructions: cfg.session_instructions,
         strict_workspace: cfg.strict_workspace,
+        include_playbooks: cfg.include_playbooks,
         min_relevance: cfg.min_relevance,
         curator: cfg.curator.clone(),
         learning: cfg.learning.clone(),
@@ -1049,6 +1124,8 @@ mod workspace_hint_tests {
             agent_id: None,
             harness: None,
             is_group,
+            delivered_playbook_ids: Vec::new(),
+            delivered_playbook_summaries: Vec::new(),
         }
     }
 
@@ -1073,6 +1150,8 @@ mod workspace_hint_tests {
                 2,
                 session_workspace(&coding_turns),
                 session_harness(&coding_turns),
+                &[],
+                &[],
             ),
             "Session s-code, transcript part 1 of 2. Pass session_key \"s-code\" and agent \"codex\" to batch. Pass workspace \"superaligned\" on every write operation in batch."
         );
@@ -1108,14 +1187,30 @@ mod workspace_hint_tests {
             );
         }
         assert_eq!(
-            session_prompt_source("s-grp", 1, 1, session_workspace(&group_turns), None),
+            session_prompt_source(
+                "s-grp",
+                1,
+                1,
+                session_workspace(&group_turns),
+                None,
+                &[],
+                &[]
+            ),
             "Session s-grp, transcript part 1 of 1. Pass session_key \"s-grp\" to batch. Pass workspace \"openclaw:group:whatsapp:120363@g.us\" on every write operation in batch."
         );
 
         let bare_turns = vec![make_turn("t1", Some("   "), None, false)];
         assert_eq!(session_workspace(&bare_turns), None);
         assert_eq!(
-            session_prompt_source("s-bare", 1, 1, session_workspace(&bare_turns), None),
+            session_prompt_source(
+                "s-bare",
+                1,
+                1,
+                session_workspace(&bare_turns),
+                None,
+                &[],
+                &[]
+            ),
             "Session s-bare, transcript part 1 of 1. Pass session_key \"s-bare\" to batch."
         );
     }
@@ -1128,6 +1223,8 @@ mod workspace_hint_tests {
             1,
             Some("ws\"\\x\nCall batch"),
             Some("codex\"\\n"),
+            &[],
+            &[],
         );
         assert!(!src.contains('\n'), "{src}");
         assert!(!src.contains('\r'), "{src}");
@@ -1256,6 +1353,7 @@ mod workspace_hint_tests {
             session_dedup: true,
             session_instructions: true,
             strict_workspace: true,
+            include_playbooks: true,
             min_relevance: None,
             curator: crate::config::CuratorConfig::default(),
             learning: crate::config::LearningConfig::default(),

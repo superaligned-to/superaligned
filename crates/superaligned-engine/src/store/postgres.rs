@@ -89,6 +89,8 @@ const SELECT_SCHEMA_REVISION: &str =
     "select revision::text as revision from schema_version where singleton";
 const SELECT_PROJECTION_REVISION: &str =
     "select projection_revision::text as revision from schema_version where singleton";
+const SELECT_REVISION_PAIR: &str =
+    "select projection_revision::text, revision from schema_version where singleton";
 
 fn closed_error() -> StoreError {
     StoreError::Persistence(Box::new(StoreError::message(
@@ -820,6 +822,26 @@ impl Backend {
         .await
     }
 
+    async fn read_revision_pair(&self) -> Result<(String, i64), StoreError> {
+        telemetry::timed_store("read_revision", async {
+            let rows = self
+                .work_client()
+                .await?
+                .client()
+                .query(SELECT_REVISION_PAIR, &[])
+                .await
+                .map_err(store_error)?;
+            let Some(row) = rows.first() else {
+                return Err(StoreError::message(schema::METADATA_MISSING));
+            };
+            Ok((
+                format!("{}:{}", self.identity, row.get::<_, String>(0)),
+                row.get::<_, i64>(1),
+            ))
+        })
+        .await
+    }
+
     async fn close(&self) -> Result<(), StoreError> {
         self.closed.store(true, Ordering::SeqCst);
         if self.owns_pool {
@@ -1132,6 +1154,11 @@ impl StorageLike for PostgresStorage {
         self.revision().await.map(Some)
     }
 
+    async fn revisions(&self) -> Result<(Option<String>, Option<i64>), StoreError> {
+        let (mem, graph) = self.backend.read_revision_pair().await?;
+        Ok((Some(mem), Some(graph)))
+    }
+
     async fn nodes_at(
         &self,
         rev: Option<i64>,
@@ -1212,6 +1239,113 @@ impl StorageLike for PostgresStorage {
         self.edges_touching(ids).await
     }
 
+    async fn nodes_by_types(
+        &self,
+        kinds: &[String],
+    ) -> Result<Vec<crate::core::graph::types::Node>, StoreError> {
+        self.nodes_by_types(kinds).await
+    }
+
+    async fn nodes_by_ids(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<crate::core::graph::types::Node>, StoreError> {
+        self.nodes_by_ids(ids).await
+    }
+
+    async fn latest_nodes_by_ids(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<(crate::core::graph::types::Node, bool)>, StoreError> {
+        self.latest_nodes_by_ids(ids).await
+    }
+
+    async fn edges_from_types(
+        &self,
+        srcs: &[String],
+        kinds: &[String],
+    ) -> Result<Vec<crate::core::graph::types::Edge>, StoreError> {
+        self.edges_from_types(srcs, kinds).await
+    }
+
+    async fn edges_to_types(
+        &self,
+        dsts: &[String],
+        kinds: &[String],
+    ) -> Result<Vec<crate::core::graph::types::Edge>, StoreError> {
+        self.edges_to_types(dsts, kinds).await
+    }
+
+    async fn composite_step_edges(
+        &self,
+        root_ids: &[String],
+        entry_edges: &[String],
+        sequence_edges: &[String],
+        max_depth: usize,
+    ) -> Result<Vec<crate::core::graph::types::Edge>, StoreError> {
+        self.composite_step_edges(root_ids, entry_edges, sequence_edges, max_depth)
+            .await
+    }
+
+    async fn record_recall_event(
+        &self,
+        event: &crate::store::port::RecallEventRecord,
+    ) -> Result<(), StoreError> {
+        self.backend.record_recall_event(event).await
+    }
+
+    async fn prune_recall_events(&self, older_than_iso: &str) -> Result<u64, StoreError> {
+        self.backend.prune_recall_events(older_than_iso).await
+    }
+
+    async fn playbook_recall_agents(
+        &self,
+        playbook_ids: &[String],
+        since_iso: &str,
+    ) -> Result<std::collections::BTreeMap<String, Vec<String>>, StoreError> {
+        self.backend
+            .playbook_recall_agents(playbook_ids, since_iso)
+            .await
+    }
+
+    async fn reuse_metrics(
+        &self,
+        since_iso: &str,
+        workspace: Option<&str>,
+        limit: usize,
+    ) -> Result<Option<crate::store::port::ReuseMetricsAggregate>, StoreError> {
+        self.backend
+            .reuse_metrics(since_iso, workspace, limit)
+            .await
+            .map(Some)
+    }
+
+    async fn recall_events_since(
+        &self,
+        since_iso: &str,
+        workspace: Option<&str>,
+    ) -> Result<Vec<crate::store::port::StoredRecallEvent>, StoreError> {
+        self.backend.recall_events_since(since_iso, workspace).await
+    }
+
+    async fn record_graph_event(
+        &self,
+        event: &crate::store::port::GraphEventWrite,
+    ) -> Result<crate::store::port::GraphEventRecord, StoreError> {
+        self.backend.record_graph_event(event).await
+    }
+
+    async fn list_graph_events(
+        &self,
+        query: &crate::store::port::GraphEventQuery,
+    ) -> Result<Vec<crate::store::port::GraphEventRecord>, StoreError> {
+        self.backend.list_graph_events(query).await
+    }
+
+    async fn prune_graph_events(&self, older_than_iso: &str) -> Result<u64, StoreError> {
+        self.backend.prune_graph_events(older_than_iso).await
+    }
+
     async fn source_nodes(
         &self,
         ids: &[String],
@@ -1229,6 +1363,13 @@ impl StorageLike for PostgresStorage {
 
     async fn set_node(&self, node: &crate::core::graph::types::Node) -> Result<bool, StoreError> {
         self.set_node(node).await
+    }
+
+    async fn set_nodes_batch(
+        &self,
+        nodes: &[crate::core::graph::types::Node],
+    ) -> Result<usize, StoreError> {
+        self.set_nodes_batch(nodes).await
     }
 
     async fn close_node(&self, id: &str) -> Result<bool, StoreError> {

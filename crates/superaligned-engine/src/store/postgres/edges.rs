@@ -325,6 +325,79 @@ impl PostgresStorage {
         rows.iter().map(edge_of).collect()
     }
 
+    pub async fn edges_from_types(
+        &self,
+        srcs: &[String],
+        kinds: &[String],
+    ) -> Result<Vec<Edge>, StoreError> {
+        if srcs.is_empty() || kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "select {EDGE_COLUMNS} from edges where src = any($1) and type = any($2) and revision_to is null order by id collate \"C\""
+        );
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(&sql, &[&srcs, &kinds])
+            .await
+            .map_err(store_error)?;
+        rows.iter().map(edge_of).collect()
+    }
+
+    pub async fn edges_to_types(
+        &self,
+        dsts: &[String],
+        kinds: &[String],
+    ) -> Result<Vec<Edge>, StoreError> {
+        if dsts.is_empty() || kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "select {EDGE_COLUMNS} from edges where dst = any($1) and type = any($2) and revision_to is null order by id collate \"C\""
+        );
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(&sql, &[&dsts, &kinds])
+            .await
+            .map_err(store_error)?;
+        rows.iter().map(edge_of).collect()
+    }
+
+    pub async fn composite_step_edges(
+        &self,
+        root_ids: &[String],
+        entry_edges: &[String],
+        sequence_edges: &[String],
+        max_depth: usize,
+    ) -> Result<Vec<Edge>, StoreError> {
+        if root_ids.is_empty() || entry_edges.is_empty() || max_depth == 0 {
+            return Ok(Vec::new());
+        }
+        let depth_cap = i32::try_from(max_depth).unwrap_or(i32::MAX);
+        let sql = "with recursive walk(src, dst, id, type, properties, valid_at, invalid_at, provenance, depth, path) as (\
+            select e.src, e.dst, e.id, e.type, e.properties::text, e.valid_at, e.invalid_at, e.provenance::text, 1, array[e.src, e.dst] \
+            from edges e \
+            where e.revision_to is null and e.src = any($1) and e.type = any($2) \
+            union all \
+            select e.src, e.dst, e.id, e.type, e.properties::text, e.valid_at, e.invalid_at, e.provenance::text, w.depth + 1, w.path || e.dst \
+            from edges e \
+            join walk w on e.src = w.dst \
+            where e.revision_to is null and e.type = any($3) and w.depth < $4 and not (e.dst = any(w.path))\
+        ) \
+        select id, type, src, dst, properties, valid_at, invalid_at, provenance \
+        from (select distinct on (id) id, type, src, dst, properties, valid_at, invalid_at, provenance from walk order by id) dedup \
+        order by id collate \"C\"";
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(sql, &[&root_ids, &entry_edges, &sequence_edges, &depth_cap])
+            .await
+            .map_err(store_error)?;
+        rows.iter().map(edge_of).collect()
+    }
+
     pub async fn add_edge(&self, mut edge: Edge) -> Result<Edge, StoreError> {
         edge.id = uuid::Uuid::new_v4().to_string();
         let backend = &self.backend;

@@ -273,7 +273,7 @@ const fn opt_graph_route(
     }
 }
 
-const ROUTE_TOOLS: [RouteTool; 12] = [
+const ROUTE_TOOLS: [RouteTool; 13] = [
     opt_graph_route(
         "recall",
         "POST /v1/graphs/{graph}/recalls",
@@ -287,12 +287,16 @@ const ROUTE_TOOLS: [RouteTool; 12] = [
             "withMemories",
             "workspace",
             "principal",
+            "agent",
             "strictWorkspace",
             "minRelevance",
             "includeArchived",
             "includeCandidates",
             "includeSource",
             "includeContext",
+            "includePlaybooks",
+            "channels",
+            "contextTags",
             "trace",
         ],
     ),
@@ -353,12 +357,36 @@ const ROUTE_TOOLS: [RouteTool; 12] = [
         "POST /v1/graphs/{graph}/ontology/import",
         None,
         &[],
-        &["name", "node_types", "edge_types"],
+        &[
+            "name",
+            "node_types",
+            "edge_types",
+            "channels",
+            "rules",
+            "lifecycle_rules",
+            "signals",
+        ],
+    ),
+    opt_graph_route(
+        "emit_event",
+        "POST /v1/graphs/{graph}/events",
+        None,
+        &[],
+        &[
+            "kind",
+            "targets",
+            "target_id",
+            "item_id",
+            "agent",
+            "session_key",
+            "workspace",
+            "payload",
+        ],
     ),
 ];
 
 #[cfg(test)]
-const COMPOSITE_TOOLS: [&str; 11] = [
+const COMPOSITE_TOOLS: [&str; 12] = [
     "search",
     "remember",
     "get",
@@ -370,6 +398,7 @@ const COMPOSITE_TOOLS: [&str; 11] = [
     "neighbors",
     "entity_create",
     "entity_close",
+    "playbook_report",
 ];
 
 fn opt_graph_key(a: &Args<'_>, key: &str) -> Result<Option<String>, McpError> {
@@ -1187,6 +1216,57 @@ async fn run_entity_close<B: McpBackend>(
     .await
 }
 
+async fn run_playbook_report<B: McpBackend>(
+    backend: &B,
+    principal: &Ctx<'_>,
+    a: &Args<'_>,
+) -> McpResult {
+    let graph = opt_graph(a)?;
+    let id = req_non_empty_str(a, "id")?;
+    let outcome = req_non_empty_str(a, "outcome")?;
+    let mut body = Map::new();
+    body.insert("outcome".to_owned(), Value::String(outcome));
+    if let Some(agent) = opt_non_empty_str(a, "agent")? {
+        body.insert("agent".to_owned(), Value::String(agent));
+    }
+    if let Some(failed_step_id) = opt_non_empty_str(a, "failed_step_id")? {
+        body.insert("failedStepId".to_owned(), Value::String(failed_step_id));
+    }
+    if let Some(note) = opt_non_empty_str(a, "note")? {
+        body.insert("note".to_owned(), Value::String(note));
+    }
+    if let Some(mark_stale) = a.raw("mark_stale").filter(|v| !v.is_null()) {
+        let Some(flag) = mark_stale.as_bool() else {
+            return Err(McpError::bad_request("mark_stale must be a boolean"));
+        };
+        body.insert("markStale".to_owned(), Value::Bool(flag));
+    }
+    let guard_content = opt_non_empty_str(a, "guard_content")?;
+    let recovery = opt_non_empty_str(a, "recovery")?;
+    if guard_content.is_some() || recovery.is_some() {
+        let mut guard = Map::new();
+        if let Some(content) = guard_content {
+            guard.insert("content".to_owned(), Value::String(content));
+        }
+        if let Some(rec) = recovery {
+            guard.insert("recovery".to_owned(), Value::String(rec));
+        }
+        body.insert("guard".to_owned(), Value::Object(guard));
+    }
+    backend
+        .route(
+            principal,
+            &RouteCall {
+                key: "POST /v1/internal/graphs/{graph}/playbooks/{id}/report",
+                graph: graph.as_deref(),
+                id: Some(&id),
+                query: Vec::new(),
+                body: Value::Object(body),
+            },
+        )
+        .await
+}
+
 fn shown(err: &McpError) -> String {
     if err.kind != ErrKind::Internal {
         return err.msg.clone();
@@ -1462,6 +1542,7 @@ async fn run_tool<B: McpBackend>(
         "neighbors" => run_neighbors(backend, principal, a).await,
         "entity_create" => run_entity_create(backend, principal, a).await,
         "entity_close" => run_entity_close(backend, principal, a).await,
+        "playbook_report" => run_playbook_report(backend, principal, a).await,
         _ => match ROUTE_TOOLS.iter().find(|t| t.name == name) {
             Some(tool) => run_route(backend, principal, tool, a).await,
             None => Err(McpError::bad_request(format!("unknown tool: {name}"))),

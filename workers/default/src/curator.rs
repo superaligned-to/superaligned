@@ -397,6 +397,7 @@ pub struct CuratorTrigger {
     pub graph: String,
     pub workspace: Option<String>,
     pub isolated_group_ws: Option<String>,
+    pub agent: Option<String>,
     pub query: String,
     pub recent_context: Vec<(String, String)>,
     pub already_injected: HashSet<String>,
@@ -1056,6 +1057,14 @@ impl CuratorInner {
             .include_source(false)
             .include_context(false)
             .with_memories(true);
+        if let Some(agent) = trigger
+            .agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            req = req.agent(agent);
+        }
         if let Some(mr) = self.min_relevance {
             req = req.min_relevance(mr);
         }
@@ -1507,6 +1516,7 @@ mod tests {
             graph: "default".to_owned(),
             workspace: Some("repo".to_owned()),
             isolated_group_ws: None,
+            agent: None,
             query: "check status".to_owned(),
             recent_context: Vec::new(),
             already_injected: HashSet::new(),

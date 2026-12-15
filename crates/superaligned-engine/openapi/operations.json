@@ -546,5 +546,106 @@
       }
     },
     "errors": [400, 401, 403, 404, 413]
+  },
+  "POST /v1/graphs/{graph}/events": {
+    "operationId": "graphs.events.emit",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Append a durable graph event and atomically fold matching ontology signals",
+    "description": "Appends an immutable event row to the graph event log and applies any matching declarative ontology signals onto the target nodes in the same transaction.",
+    "body": {
+      "ref": "EmitEventRequest",
+      "required": true,
+      "example": {
+        "kind": "playbook.succeeded",
+        "targets": ["n_pb_1"],
+        "agent": "codex",
+        "workspace": "superaligned",
+        "payload": {
+          "note": "deploy succeeded cleanly"
+        }
+      }
+    },
+    "responses": {
+      "200": {
+        "ref": "EmitEventResponse",
+        "example": {
+          "event": {
+            "id": 1,
+            "at": "2026-12-15T12:00:00.000Z",
+            "kind": "playbook.succeeded",
+            "actor": "local",
+            "agent": "codex",
+            "workspace": "superaligned",
+            "targets": ["n_pb_1"],
+            "payload": {
+              "note": "deploy succeeded cleanly"
+            }
+          },
+          "updatedNodes": ["n_pb_1"]
+        }
+      }
+    },
+    "errors": [400, 401, 403, 404, 413]
+  },
+  "GET /v1/graphs/{graph}/events": {
+    "operationId": "graphs.events.list",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Stream durable graph events with resumable cursor pagination",
+    "query": [
+      {
+        "name": "after",
+        "type": "integer",
+        "minimum": 0,
+        "description": "Return events with id strictly greater than this cursor (default 0)."
+      },
+      {
+        "name": "kind",
+        "type": "string",
+        "description": "Optional comma-separated event kind filter."
+      },
+      {
+        "name": "workspace",
+        "type": "string",
+        "description": "Optional workspace scope filter."
+      },
+      {
+        "name": "target",
+        "type": "string",
+        "description": "Optional target node id filter."
+      },
+      {
+        "name": "limit",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 200,
+        "description": "Maximum events to return (default 100, max 200)."
+      }
+    ],
+    "responses": {
+      "200": {
+        "ref": "ListEventsResponse",
+        "example": {
+          "graph": "default",
+          "events": [
+            {
+              "id": 1,
+              "at": "2026-12-15T12:00:00.000Z",
+              "kind": "playbook.succeeded",
+              "actor": "local",
+              "agent": "codex",
+              "workspace": "superaligned",
+              "targets": ["n_pb_1"],
+              "payload": {
+                "note": "deploy succeeded cleanly"
+              }
+            }
+          ],
+          "nextCursor": 1
+        }
+      }
+    },
+    "errors": [400, 401, 403, 404]
   }
 }

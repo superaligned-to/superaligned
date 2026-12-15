@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use crate::core::telemetry;
@@ -56,6 +57,55 @@ fn opt_finite_num(obj: &Map<String, Value>, field: &str) -> Result<Option<f64>, 
     }
 }
 
+fn opt_str_list_field(obj: &Map<String, Value>, field: &str) -> Result<Option<Vec<String>>, Fail> {
+    match obj.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(arr)) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                    return Err(Fail::range(format!(
+                        "{field} must be an array of non-empty strings"
+                    )));
+                };
+                out.push(s.to_owned());
+            }
+            Ok(Some(out))
+        }
+        Some(_) => Err(Fail::range(format!("{field} must be an array of strings"))),
+    }
+}
+
+fn opt_str_map_field(
+    obj: &Map<String, Value>,
+    field: &str,
+) -> Result<Option<BTreeMap<String, String>>, Fail> {
+    match obj.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(map)) => {
+            let mut out = BTreeMap::new();
+            for (k, v) in map {
+                let key = k.trim();
+                let Some(val) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                    return Err(Fail::range(format!(
+                        "{field} must be an object mapping strings to non-empty strings"
+                    )));
+                };
+                if key.is_empty() {
+                    return Err(Fail::range(format!(
+                        "{field} keys must be non-empty strings"
+                    )));
+                }
+                out.insert(key.to_owned(), val.to_owned());
+            }
+            Ok(Some(out))
+        }
+        Some(_) => Err(Fail::range(format!(
+            "{field} must be an object mapping strings to strings"
+        ))),
+    }
+}
+
 pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
     let obj = body
         .as_object()
@@ -77,6 +127,7 @@ pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
     Ok(RecallIn {
         workspace: opt_str_field(obj, "workspace")?,
         principal: opt_str_field(obj, "principal")?,
+        agent: opt_str_field(obj, "agent")?,
         prompt: obj.get("prompt").cloned(),
         session_key,
         overrides: RecallOverrides {
@@ -96,6 +147,9 @@ pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
             strict_workspace: opt_bool_field(obj, "strictWorkspace")?,
             include_source: opt_bool_field(obj, "includeSource")?,
             include_context: opt_bool_field(obj, "includeContext")?,
+            include_playbooks: opt_bool_field(obj, "includePlaybooks")?,
+            channels: opt_str_list_field(obj, "channels")?,
+            context_tags: opt_str_map_field(obj, "contextTags")?,
         },
         as_of: opt_str_field(obj, "asOf")?,
         with_memories: opt_bool_field(obj, "withMemories")?.unwrap_or(false),
@@ -449,6 +503,27 @@ mod tests {
         assert!(parsed.overrides.include_archived);
         assert_eq!(parsed.overrides.strict_workspace, Some(false));
         assert_eq!(parsed.principal.as_deref(), Some("person:alice"));
+
+        let agent_body: Value = serde_json::from_str(
+            r#"{"prompt":"deploy","agent":"cursor","includePlaybooks":false,"channels":["style"],"contextTags":{"surface":"ui"}}"#,
+        )
+        .unwrap_or(Value::Null);
+        let parsed_agent = recall_in(&agent_body).unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(parsed_agent.agent.as_deref(), Some("cursor"));
+        assert_eq!(parsed_agent.overrides.include_playbooks, Some(false));
+        assert_eq!(
+            parsed_agent.overrides.channels,
+            Some(vec!["style".to_owned()])
+        );
+        assert_eq!(
+            parsed_agent
+                .overrides
+                .context_tags
+                .as_ref()
+                .and_then(|m| m.get("surface"))
+                .map(String::as_str),
+            Some("ui")
+        );
     }
 
     #[test]
@@ -470,6 +545,10 @@ mod tests {
             serde_json::json!({"prompt": "hi", "includeArchived": "true"}),
             serde_json::json!({"prompt": "hi", "budgetTokens": 0}),
             serde_json::json!({"prompt": "hi", "maxNodes": 0}),
+            serde_json::json!({"prompt": "hi", "channels": "style"}),
+            serde_json::json!({"prompt": "hi", "channels": [123]}),
+            serde_json::json!({"prompt": "hi", "contextTags": ["ui"]}),
+            serde_json::json!({"prompt": "hi", "contextTags": {"surface": 42}}),
         ] {
             let err = recall_in(&bad)
                 .err()

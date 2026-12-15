@@ -9,7 +9,7 @@ use crate::core::search::bm25::is_acknowledgement_prompt;
 use crate::core::search::vector::VectorHit;
 use crate::core::source::MemorySource;
 
-use crate::store::port::StorageLike;
+use crate::store::port::{RecallEventRecord, StorageLike};
 
 use crate::service::fault::Fault;
 
@@ -257,6 +257,23 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     }
 
     pub fn record_recall(&self, accessed: String, ids: Vec<String>) {
-        self.recorder.record(Served { ids, at: accessed });
+        self.recorder.record(Served {
+            ids,
+            at: accessed,
+            event: None,
+        });
+    }
+
+    pub fn record_recall_event(
+        &self,
+        accessed: String,
+        ids: Vec<String>,
+        event: RecallEventRecord,
+    ) {
+        self.recorder.record(Served {
+            ids,
+            at: accessed,
+            event: Some(event),
+        });
     }
 }

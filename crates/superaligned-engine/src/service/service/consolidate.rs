@@ -2,14 +2,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::core::access::{Lifecycle, Permit, Write};
 use crate::core::entity_alias::normalize_entity;
 use crate::core::entity_type::classify_entity_subtype_in;
+use crate::core::ontology::{PropMatch, prop_matches};
 use crate::core::search::bm25::words;
 use crate::core::search::vector::Vectors;
-use crate::core::temporal::{is_valid_as_of, parse_instant};
+use crate::core::temporal::{is_valid_as_of, iso_instant, parse_instant};
 use crate::core::types::{MemoryFile, MemoryOrigin, MemoryStatus, SupersessionCause};
 use crate::core::vocab::{Vocabulary, default_dormancy_days};
 use crate::service::fault::Fault;
@@ -17,8 +18,10 @@ use crate::store::port::StorageLike;
 
 use super::MemoryService;
 use super::batch::{
-    ApplyRequest, BatchAddLinksOp, BatchOp, BatchUpdateLifecycleOp, BatchWriteOp, WriteCondition,
+    ApplyRequest, BatchAddLinksOp, BatchOp, BatchSetNodeOp, BatchUpdateLifecycleOp, BatchWriteOp,
+    WriteCondition,
 };
+use super::playbooks::{RECALL_EVENTS_RETENTION_DAYS, playbook_dormancy_ref_ms, prop_i64};
 use super::projection::Projection;
 
 const DEFAULT_CONSOLIDATE_LIMIT: usize = 100;
@@ -710,9 +713,74 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             graph: namespace,
             dry_run: opts.dry_run,
         };
-        let (mut report, ops) = tokio::task::spawn_blocking(move || plan_consolidation(plan_input))
-            .await
-            .map_err(|e| Fault::internal(format!("consolidation task failed: {e}")))?;
+        let (mut report, mut ops) =
+            tokio::task::spawn_blocking(move || plan_consolidation(plan_input))
+                .await
+                .map_err(|e| Fault::internal(format!("consolidation task failed: {e}")))?;
+
+        let lifecycle_rules = self.ontology.schema.lifecycle_rules();
+        if !lifecycle_rules.is_empty() && ops.len() < budget {
+            let target_types: Vec<String> = lifecycle_rules
+                .iter()
+                .flat_map(|r| r.target_types.iter().cloned())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let candidates = self.storage.nodes_by_types(&target_types).await?;
+            let now_iso = self.now();
+            let mut touched_ids: HashSet<String> = HashSet::new();
+            for node in candidates {
+                if ops.len() >= budget {
+                    break;
+                }
+                if touched_ids.contains(&node.id) {
+                    continue;
+                }
+                let mut matched_set: Option<&BTreeMap<String, Value>> = None;
+                for rule in lifecycle_rules {
+                    if !rule.target_types.iter().any(|t| t == &node.kind) {
+                        continue;
+                    }
+                    if let Some(cond) = &rule.when_prop_equals
+                        && !lifecycle_prop_matches(&node.properties, cond)
+                    {
+                        continue;
+                    }
+                    if let Some((counter_prop, max_val)) = &rule.max_counter_prop
+                        && prop_i64(&node.properties, counter_prop) > *max_val
+                    {
+                        continue;
+                    }
+                    let expired = playbook_dormancy_ref_ms(&node).is_some_and(|ms| {
+                        ((now_ms - ms) / MS_PER_DAY) > f64::from(rule.idle_days_gt)
+                    });
+                    if !expired {
+                        continue;
+                    }
+                    matched_set = Some(&rule.set);
+                    break;
+                }
+                let Some(to_set) = matched_set else {
+                    continue;
+                };
+                let mut properties = node.properties.clone();
+                for (k, v) in to_set {
+                    properties.insert(k.clone(), v.clone());
+                }
+                let mut provenance = node.provenance.clone();
+                provenance.insert("updated_at".to_owned(), Value::String(now_iso.clone()));
+                touched_ids.insert(node.id.clone());
+                ops.push(BatchOp::SetNode(BatchSetNodeOp {
+                    id: node.id,
+                    kind: node.kind,
+                    properties,
+                    valid_at: node.valid_at,
+                    invalid_at: node.invalid_at,
+                    provenance,
+                }));
+                report.dormant_marked += 1;
+            }
+        }
 
         if !opts.dry_run && !ops.is_empty() {
             let applied = ops.len();
@@ -730,8 +798,25 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             report.ops_applied = applied;
         }
 
+        if !opts.dry_run {
+            let cutoff_ms = now_ms - RECALL_EVENTS_RETENTION_DAYS * MS_PER_DAY;
+            if let Some(cutoff_iso) = iso_instant(cutoff_ms) {
+                let _ = self.storage.prune_recall_events(&cutoff_iso).await?;
+                let _ = self.storage.prune_graph_events(&cutoff_iso).await?;
+            }
+        }
+
         Ok(report)
     }
+}
+
+fn lifecycle_prop_matches(props: &Map<String, Value>, cond: &PropMatch) -> bool {
+    if prop_matches(props, cond) {
+        return true;
+    }
+    cond.prop == "lifecycle"
+        && cond.equals.as_str() == Some("active")
+        && !props.contains_key("lifecycle")
 }
 
 #[cfg(test)]

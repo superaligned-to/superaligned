@@ -26,10 +26,14 @@ export const RecallRequest = Schema.Struct({
   includeCandidates: Schema.optionalKey(Schema.Boolean),
   includeSource: Schema.optionalKey(Schema.Boolean),
   includeContext: Schema.optionalKey(Schema.Boolean),
+  includePlaybooks: Schema.optionalKey(Schema.Boolean),
   withMemories: Schema.optionalKey(Schema.Boolean),
   workspace: Schema.optionalKey(Schema.String),
   strictWorkspace: Schema.optionalKey(Schema.Boolean),
   principal: Schema.optionalKey(Schema.String),
+  agent: Schema.optionalKey(Schema.String),
+  channels: Schema.optionalKey(Schema.Array(Schema.String)),
+  contextTags: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 })
 export type RecallRequest = typeof RecallRequest.Type
 
@@ -58,6 +62,16 @@ export const RecalledMemory = Schema.Struct({
 })
 export type RecalledMemory = typeof RecalledMemory.Type
 
+export const RecalledPlaybook = Schema.Struct({
+  id: Schema.String,
+  nodeType: Schema.String,
+  name: Schema.String,
+  lifecycle: Schema.String,
+  staleReason: Schema.optionalKey(Schema.String),
+  context: Schema.String,
+})
+export type RecalledPlaybook = typeof RecalledPlaybook.Type
+
 export const RecallTelemetry = Schema.Struct({
   tokensInjected: nonNegative,
   filteredByThreshold: nonNegative,
@@ -79,6 +93,7 @@ export const RecallResult = Schema.Struct({
     Schema.Struct({ id: Schema.String, locator: Schema.optionalKey(Schema.String) }),
   ),
   omitted: Schema.Array(Schema.Unknown),
+  playbookIds: Schema.optionalKey(Schema.Array(Schema.String)),
   seedCount: Schema.optionalKey(Schema.Int),
   expandedCount: Schema.optionalKey(Schema.Int),
   telemetry: Schema.optionalKey(RecallTelemetry),
@@ -104,5 +119,6 @@ export const RecallResult = Schema.Struct({
     strictWorkspace: Schema.optionalKey(Schema.Boolean),
   }),
   memories: Schema.optionalKey(Schema.Array(RecalledMemory)),
+  playbooks: Schema.optionalKey(Schema.Array(RecalledPlaybook)),
 })
 export type RecallResult = typeof RecallResult.Type

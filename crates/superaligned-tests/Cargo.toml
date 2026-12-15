@@ -100,6 +100,14 @@ name = "wire_mcp_graph"
 path = "tests/wire/mcp_graph.rs"
 
 [[test]]
+name = "wire_playbooks"
+path = "tests/wire/playbooks.rs"
+
+[[test]]
+name = "wire_kernel"
+path = "tests/wire/kernel.rs"
+
+[[test]]
 name = "wire_acceptance_isolation"
 path = "tests/wire/acceptance_isolation/mod.rs"
 

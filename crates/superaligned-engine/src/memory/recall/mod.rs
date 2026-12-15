@@ -207,6 +207,7 @@ pub struct RecallResult {
     pub trace: Option<RecallTrace>,
     pub relations: BTreeMap<String, Vec<RecalledRelation>>,
     pub telemetry: RecallTelemetry,
+    pub playbook_ids: Vec<String>,
 }
 
 pub struct RecallDeps<'a> {
@@ -1144,6 +1145,7 @@ pub fn pack(
         trace,
         relations,
         telemetry,
+        playbook_ids: Vec::new(),
     }
 }
 
@@ -1318,9 +1320,11 @@ pub fn pack_without_context(
         trace,
         relations,
         telemetry,
+        playbook_ids: Vec::new(),
     }
 }
 
+pub(crate) mod channels;
 mod sources;
 pub use sources::SOURCE_RADIUS;
 

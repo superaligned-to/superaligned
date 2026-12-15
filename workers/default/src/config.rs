@@ -201,6 +201,7 @@ pub struct LearningConfig {
     pub correction_detection: bool,
     pub inferred_corroboration: bool,
     pub consolidation: bool,
+    pub playbooks: bool,
     pub consolidation_interval_secs: u64,
     pub consolidation_batch_limit: usize,
     pub corroboration_threshold: u32,
@@ -213,6 +214,7 @@ impl Default for LearningConfig {
             correction_detection: true,
             inferred_corroboration: true,
             consolidation: true,
+            playbooks: true,
             consolidation_interval_secs: DEFAULT_CONSOLIDATION_INTERVAL_SECS,
             consolidation_batch_limit: DEFAULT_CONSOLIDATION_BATCH_LIMIT,
             corroboration_threshold: DEFAULT_CORROBORATION_THRESHOLD,
@@ -243,6 +245,7 @@ pub struct WorkerConfig {
     pub session_dedup: bool,
     pub session_instructions: bool,
     pub strict_workspace: bool,
+    pub include_playbooks: bool,
     pub min_relevance: Option<f64>,
     pub curator: CuratorConfig,
     pub learning: LearningConfig,
@@ -322,6 +325,7 @@ struct LearningFileConfig {
     correction_detection: Option<bool>,
     inferred_corroboration: Option<bool>,
     consolidation: Option<bool>,
+    playbooks: Option<bool>,
     consolidation_interval_secs: Option<u64>,
     consolidation_batch_limit: Option<usize>,
     corroboration_threshold: Option<u32>,
@@ -361,6 +365,7 @@ struct WorkerFileConfig {
     session_dedup: Option<bool>,
     session_instructions: Option<bool>,
     strict_workspace: Option<bool>,
+    include_playbooks: Option<bool>,
     min_relevance: Option<f64>,
     curator: CuratorFileConfig,
     learning: LearningFileConfig,
@@ -840,6 +845,10 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_STRICT_WORKSPACE").cloned()) {
         strict_workspace = parse_bool_flag("SUPERALIGNED_STRICT_WORKSPACE", &raw)?;
     }
+    let mut include_playbooks = file_cfg.include_playbooks.unwrap_or(true);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_INCLUDE_PLAYBOOKS").cloned()) {
+        include_playbooks = parse_bool_flag("SUPERALIGNED_INCLUDE_PLAYBOOKS", &raw)?;
+    }
     let mut min_relevance = file_cfg.min_relevance;
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_MIN_RELEVANCE").cloned()) {
         min_relevance = Some(parse_min_relevance("SUPERALIGNED_MIN_RELEVANCE", &raw)?);
@@ -1054,6 +1063,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
                     &next_val(&mut i, "--strict-workspace")?,
                 )?;
             }
+            "--include-playbooks" => {
+                include_playbooks = parse_bool_flag(
+                    "--include-playbooks",
+                    &next_val(&mut i, "--include-playbooks")?,
+                )?;
+            }
             "--min-relevance" => {
                 min_relevance = Some(parse_min_relevance(
                     "--min-relevance",
@@ -1212,11 +1227,22 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_LEARNING_ENABLED").cloned()) {
         learning_enabled = parse_bool_flag("SUPERALIGNED_LEARNING_ENABLED", &raw)?;
     }
+    let mut learning_playbooks = file_cfg.learning.playbooks.unwrap_or(true);
+    if let Some(raw) = env_first(
+        env,
+        &[
+            "SUPERALIGNED_LEARNING_PLAYBOOKS",
+            "SUPERALIGNED_PLAYBOOK_EXTRACTION",
+        ],
+    ) {
+        learning_playbooks = parse_bool_flag("SUPERALIGNED_LEARNING_PLAYBOOKS", &raw)?;
+    }
     let learning = LearningConfig {
         enabled: learning_enabled,
         correction_detection: file_cfg.learning.correction_detection.unwrap_or(true),
         inferred_corroboration: file_cfg.learning.inferred_corroboration.unwrap_or(true),
         consolidation: file_cfg.learning.consolidation.unwrap_or(true),
+        playbooks: learning_playbooks,
         consolidation_interval_secs: file_cfg
             .learning
             .consolidation_interval_secs
@@ -1286,6 +1312,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         session_dedup,
         session_instructions,
         strict_workspace,
+        include_playbooks,
         min_relevance,
         curator,
         learning,
@@ -1401,6 +1428,7 @@ pub fn usage() -> &'static str {
        --mid-turn-injection <BOOL>      Enable mid-turn outbox injection on tool/re-invocation hooks (env: SUPERALIGNED_MID_TURN_INJECTION, default: true)\n  \
        --session-dedup <BOOL>           Deduplicate injected memory IDs per session (env: SUPERALIGNED_SESSION_DEDUP, default: true)\n  \
        --strict-workspace <BOOL>        Restrict recall to the active workspace (env: SUPERALIGNED_STRICT_WORKSPACE, default: true)\n  \
+       --include-playbooks <BOOL>       Include matched ontology composite playbooks during recall (env: SUPERALIGNED_INCLUDE_PLAYBOOKS, default: true)\n  \
        --min-relevance <0..1>           Minimum relevance threshold for recall (env: SUPERALIGNED_MIN_RELEVANCE)\n  \
        --curator-mode <MODE>            Async curator mode: off|async (env: SUPERALIGNED_CURATOR_MODE)\n  \
        --curator-base-url <URL>         OpenAI-compatible base URL for curator (env: SUPERALIGNED_CURATOR_BASE_URL)\n  \

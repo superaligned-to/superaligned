@@ -1,4 +1,14 @@
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use tokio_postgres::types::ToSql;
+
 use super::*;
+use crate::store::port::{
+    AgentReuseRow, CrossHarnessFlowRow, DailyReuseRow, GraphEventQuery, GraphEventRecord,
+    GraphEventWrite, RecallEventRecord, RecentTransferRow, ReuseMetricsAggregate,
+    StoredRecallEvent,
+};
 
 const LOCK_RECORDS: &str = "select id from nodes \
 where id = any($1) and revision_to is null and content is not null order by id collate \"C\" for update";
@@ -13,6 +23,240 @@ select id, 1, $2::text, $2::text from nodes where id = $1 and revision_to is nul
 on conflict (node_id) do update set recurrence_count = coalesce(node_counters.recurrence_count, 0) + 1, \
 first_seen = coalesce(node_counters.first_seen, excluded.first_seen), \
 last_seen = greatest(coalesce(node_counters.last_seen, ''), excluded.last_seen)";
+
+const INSERT_RECALL_EVENT: &str = "insert into recall_events(at, actor, agent, session_key, workspace, memory_ids, playbook_ids) \
+values (coalesce(nullif($1, '')::timestamptz, now()), $2, $3, $4, $5, $6, $7)";
+
+const PRUNE_RECALL_EVENTS: &str = "delete from recall_events where at < $1::text::timestamptz";
+
+const INSERT_GRAPH_EVENT: &str = "insert into graph_events(at, kind, actor, agent, session_key, workspace, targets, payload) \
+values (coalesce(nullif($1, '')::timestamptz, now()), $2, $3, $4, $5, $6, $7, $8::text::jsonb) \
+returning id, to_char(at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+kind, actor, agent, session_key, workspace, targets, payload::text";
+
+const PRUNE_GRAPH_EVENTS: &str = "delete from graph_events where at < $1::text::timestamptz";
+
+const PLAYBOOK_RECALL_AGENTS: &str = "select pb_id, array_agg(distinct btrim(re.agent) order by btrim(re.agent)) \
+from recall_events re \
+cross join lateral unnest(re.playbook_ids) as pb_id \
+where cardinality(re.playbook_ids) > 0 and re.playbook_ids && $1::text[] and re.at >= $2::text::timestamptz \
+and pb_id = any($1::text[]) \
+and re.agent is not null and btrim(re.agent) <> '' \
+group by pb_id";
+
+const RECALL_EVENTS_SINCE: &str = "select id, to_char(at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+actor, agent, session_key, workspace, memory_ids, playbook_ids \
+from recall_events where at >= $1::text::timestamptz order by at desc, id desc";
+
+const RECALL_EVENTS_SINCE_WS: &str = "select id, to_char(at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+actor, agent, session_key, workspace, memory_ids, playbook_ids \
+from recall_events where at >= $1::text::timestamptz and lower(btrim(coalesce(workspace, ''))) = lower(btrim($2)) \
+order by at desc, id desc";
+
+const REUSE_METRICS_TAIL: &str = ", \
+mem_pairs as (\
+select unnest(ev.memory_ids) as item_id, ev.day_key, ev.to_agent, ev.to_agent_l from ev\
+), \
+pb_pairs as (\
+select item_id, day_key, to_agent, to_agent_l from (\
+select unnest(ev.playbook_ids) as item_id, ev.memory_ids, ev.day_key, ev.to_agent, ev.to_agent_l \
+from ev where ev.pb_cnt > 0 and ev.to_agent is not null\
+) p where not (p.item_id = any(p.memory_ids))\
+), \
+uniq_mems as (\
+select item_id, bool_or(to_agent is not null) as has_agent from mem_pairs group by item_id\
+), \
+uniq_pbs as (\
+select item_id from pb_pairs group by item_id\
+), \
+uniq_transfer_nodes as (\
+select item_id from uniq_mems where has_agent \
+union \
+select item_id from uniq_pbs\
+), \
+open_agents as (\
+select n.id, coalesce(\
+nullif(btrim(n.provenance->>'agent'), ''), \
+nullif(btrim(n.properties->>'agent'), ''), \
+nullif(btrim(n.properties->>'last_agent'), ''), \
+nullif(btrim(n.properties->>'created_by'), ''), \
+nullif(btrim(n.properties->>'createdBy'), ''), \
+nullif(btrim(n.provenance->>'created_by'), ''), \
+nullif(btrim(n.provenance->>'createdBy'), '')\
+) as from_agent \
+from nodes n join uniq_transfer_nodes u on u.item_id = n.id where n.revision_to is null\
+), \
+missing_open as (\
+select u.item_id from uniq_transfer_nodes u \
+where not exists (select 1 from open_agents oa where oa.id = u.item_id)\
+), \
+closed_agents as (\
+select mo.item_id as id, nd.from_agent from missing_open mo \
+join lateral (\
+select coalesce(\
+nullif(btrim(n.provenance->>'agent'), ''), \
+nullif(btrim(n.properties->>'agent'), ''), \
+nullif(btrim(n.properties->>'last_agent'), ''), \
+nullif(btrim(n.properties->>'created_by'), ''), \
+nullif(btrim(n.properties->>'createdBy'), ''), \
+nullif(btrim(n.provenance->>'created_by'), ''), \
+nullif(btrim(n.provenance->>'createdBy'), '')\
+) as from_agent \
+from nodes n where n.id = mo.item_id order by n.revision_from desc limit 1\
+) nd on nd.from_agent is not null\
+), \
+node_agents as (\
+select id, from_agent, lower(from_agent) as from_agent_l from open_agents where from_agent is not null \
+union all \
+select id, from_agent, lower(from_agent) as from_agent_l from closed_agents\
+), \
+flow_day as (\
+select from_agent, to_agent, day_key, sum(cnt)::bigint as cnt from (\
+select na.from_agent, mp.to_agent, mp.day_key, count(*)::bigint as cnt \
+from mem_pairs mp join node_agents na on na.id = mp.item_id \
+where mp.to_agent_l is not null and na.from_agent_l <> mp.to_agent_l \
+group by 1, 2, 3 \
+union all \
+select na.from_agent, pp.to_agent, pp.day_key, count(*)::bigint as cnt \
+from pb_pairs pp join node_agents na on na.id = pp.item_id \
+where na.from_agent_l <> pp.to_agent_l \
+group by 1, 2, 3\
+) f group by 1, 2, 3\
+), \
+by_agent_rows as (\
+select coalesce(to_agent, 'unknown') as agent, count(*)::bigint as recalls, \
+coalesce(sum(mem_cnt), 0)::bigint as memories_delivered, \
+coalesce(sum(pb_cnt), 0)::bigint as playbook_recalls \
+from ev group by 1\
+), \
+flow_rows as (\
+select from_agent, to_agent, sum(cnt)::bigint as cnt \
+from flow_day group by 1, 2\
+), \
+daily_ev as (\
+select day_key, count(*)::bigint as recalls, coalesce(sum(pb_cnt), 0)::bigint as playbook_recalls \
+from ev group by day_key\
+), \
+daily_xh as (\
+select day_key, sum(cnt)::bigint as cross_harness_reuses \
+from flow_day group by day_key\
+), \
+daily_rows as (\
+select to_char(d.day_key, 'YYYY-MM-DD') as date, d.recalls, \
+coalesce(x.cross_harness_reuses, 0)::bigint as cross_harness_reuses, d.playbook_recalls \
+from daily_ev d left join daily_xh x on x.day_key = d.day_key\
+), \
+top_transfers as (\
+select re.at, re.id as ev_id, m.ord, m.item_id as mem_id, re.workspace as ev_workspace, \
+na.from_agent, btrim(re.agent) as to_agent, re.actor \
+from recall_events re \
+cross join lateral (\
+select u.item_id, min(u.ord) as ord \
+from unnest(re.playbook_ids || re.memory_ids) with ordinality as u(item_id, ord) \
+group by u.item_id\
+) m \
+join node_agents na on na.id = m.item_id \
+where re.at >= $1::text::timestamptz $WS_PRED$ \
+and re.agent is not null and btrim(re.agent) <> '' \
+and na.from_agent_l <> lower(btrim(re.agent)) \
+and exists (select 1 from flow_day) \
+order by re.at desc, re.id desc, m.ord asc \
+limit $LIMIT_PARAM$\
+), \
+recent_rows as (\
+select tt.at as at_ts, tt.ev_id, tt.ord, \
+to_char(tt.at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as at, \
+tt.mem_id, nd.content_snippet, nd.fallback_label, nd.node_type, \
+coalesce(nd.node_workspace, tt.ev_workspace) as workspace, \
+tt.from_agent, tt.to_agent, tt.actor \
+from top_transfers tt \
+join lateral (\
+select n.type as node_type, \
+nullif(left(btrim(coalesce(n.content, ''), E' \\t\\r\\n'), 512), '') as content_snippet, \
+coalesce(\
+nullif(btrim(n.properties->>'name'), ''), \
+nullif(btrim(n.properties->>'title'), ''), \
+nullif(btrim(n.properties->>'subject'), ''), \
+nullif(btrim(n.properties->>'label'), ''), \
+n.id\
+) as fallback_label, \
+nullif(btrim(n.properties->>'workspace'), '') as node_workspace \
+from nodes n where n.id = tt.mem_id \
+order by (n.revision_to is null) desc, n.revision_from desc limit 1\
+) nd on true\
+) \
+select \
+coalesce((select sum(recalls)::bigint from by_agent_rows), 0), \
+coalesce((select sum(memories_delivered)::bigint from by_agent_rows), 0), \
+(select count(*)::bigint from uniq_mems), \
+coalesce((select sum(cnt)::bigint from flow_rows), 0), \
+coalesce((select sum(playbook_recalls)::bigint from by_agent_rows), 0), \
+coalesce((select jsonb_agg(jsonb_build_object('agent', agent, 'recalls', recalls, 'memories_delivered', memories_delivered, 'playbook_recalls', playbook_recalls) order by recalls desc, agent collate \"C\" asc) from by_agent_rows), '[]'::jsonb)::text, \
+coalesce((select jsonb_agg(jsonb_build_object('from_agent', from_agent, 'to_agent', to_agent, 'count', cnt) order by cnt desc, from_agent collate \"C\" asc, to_agent collate \"C\" asc) from flow_rows), '[]'::jsonb)::text, \
+coalesce((select jsonb_agg(jsonb_build_object('date', date, 'recalls', recalls, 'cross_harness_reuses', cross_harness_reuses, 'playbook_recalls', playbook_recalls) order by date collate \"C\" asc) from daily_rows), '[]'::jsonb)::text, \
+coalesce((select jsonb_agg(jsonb_build_object('at', at, 'memory_id', mem_id, 'content_snippet', content_snippet, 'fallback_label', fallback_label, 'node_type', node_type, 'workspace', workspace, 'from_agent', from_agent, 'to_agent', to_agent, 'actor', actor) order by at_ts desc, ev_id desc, ord asc) from recent_rows), '[]'::jsonb)::text";
+
+#[derive(Deserialize)]
+struct RawAgentReuse {
+    agent: String,
+    recalls: usize,
+    memories_delivered: usize,
+    playbook_recalls: usize,
+}
+
+#[derive(Deserialize)]
+struct RawFlow {
+    from_agent: String,
+    to_agent: String,
+    count: usize,
+}
+
+#[derive(Deserialize)]
+struct RawDaily {
+    date: String,
+    recalls: usize,
+    cross_harness_reuses: usize,
+    playbook_recalls: usize,
+}
+
+#[derive(Deserialize)]
+struct RawTransfer {
+    at: String,
+    memory_id: String,
+    content_snippet: Option<String>,
+    fallback_label: String,
+    node_type: String,
+    workspace: Option<String>,
+    from_agent: String,
+    to_agent: String,
+    actor: String,
+}
+
+fn reuse_sql(with_ws: bool) -> String {
+    let ws_pred = if with_ws {
+        "and lower(btrim(coalesce(re.workspace, ''))) = lower(btrim($2))"
+    } else {
+        ""
+    };
+    let head = format!(
+        "with ev as (\
+        select nullif(btrim(re.agent), '') as to_agent, \
+        lower(nullif(btrim(re.agent), '')) as to_agent_l, \
+        re.memory_ids, \
+        re.playbook_ids, \
+        cardinality(re.memory_ids) as mem_cnt, \
+        cardinality(re.playbook_ids) as pb_cnt, \
+        (re.at at time zone 'UTC')::date as day_key \
+        from recall_events re \
+        where re.at >= $1::text::timestamptz {ws_pred}\
+        )"
+    );
+    let limit_param = if with_ws { "$3" } else { "$2" };
+    let tail = REUSE_METRICS_TAIL
+        .replace("$WS_PRED$", ws_pred)
+        .replace("$LIMIT_PARAM$", limit_param);
+    format!("{head}{tail}")
+}
 
 impl Backend {
     pub(super) async fn record_access_batch(
@@ -52,6 +296,308 @@ impl Backend {
                 .await
                 .map_err(store_error)?;
             Ok(())
+        })
+        .await
+    }
+
+    pub(super) async fn record_recall_event(
+        &self,
+        event: &RecallEventRecord,
+    ) -> Result<(), StoreError> {
+        self.transaction_result(|| async {
+            self.active_client()?
+                .execute(
+                    INSERT_RECALL_EVENT,
+                    &[
+                        &event.at_iso,
+                        &event.actor,
+                        &event.agent,
+                        &event.session_key,
+                        &event.workspace,
+                        &event.memory_ids,
+                        &event.playbook_ids,
+                    ],
+                )
+                .await
+                .map_err(store_error)?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub(super) async fn prune_recall_events(
+        &self,
+        older_than_iso: &str,
+    ) -> Result<u64, StoreError> {
+        self.transaction_result(|| async {
+            self.active_client()?
+                .execute(PRUNE_RECALL_EVENTS, &[&older_than_iso])
+                .await
+                .map_err(store_error)
+        })
+        .await
+    }
+
+    pub(super) async fn playbook_recall_agents(
+        &self,
+        playbook_ids: &[String],
+        since_iso: &str,
+    ) -> Result<BTreeMap<String, Vec<String>>, StoreError> {
+        if playbook_ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let rows = self
+            .work_client()
+            .await?
+            .client()
+            .query(PLAYBOOK_RECALL_AGENTS, &[&playbook_ids, &since_iso])
+            .await
+            .map_err(store_error)?;
+        Ok(rows
+            .iter()
+            .map(|row| (row.get::<_, String>(0), row.get::<_, Vec<String>>(1)))
+            .collect())
+    }
+
+    pub(super) async fn reuse_metrics(
+        &self,
+        since_iso: &str,
+        workspace: Option<&str>,
+        limit: usize,
+    ) -> Result<ReuseMetricsAggregate, StoreError> {
+        let client = self.work_client().await?;
+        let trimmed_ws = workspace.map(str::trim).filter(|s| !s.is_empty());
+        let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+        let row = match trimmed_ws {
+            Some(ws) => {
+                let sql = reuse_sql(true);
+                client
+                    .client()
+                    .query_one(&sql, &[&since_iso, &ws, &limit_i64])
+                    .await
+            }
+            None => {
+                let sql = reuse_sql(false);
+                client
+                    .client()
+                    .query_one(&sql, &[&since_iso, &limit_i64])
+                    .await
+            }
+        }
+        .map_err(store_error)?;
+
+        let to_usize = |col: usize| usize::try_from(row.get::<_, i64>(col)).unwrap_or(0);
+        let parse_err = |e: serde_json::Error| StoreError::message(e.to_string());
+        let raw_agents: Vec<RawAgentReuse> =
+            serde_json::from_str(&row.get::<_, String>(5)).map_err(parse_err)?;
+        let raw_flows: Vec<RawFlow> =
+            serde_json::from_str(&row.get::<_, String>(6)).map_err(parse_err)?;
+        let raw_daily: Vec<RawDaily> =
+            serde_json::from_str(&row.get::<_, String>(7)).map_err(parse_err)?;
+        let raw_transfers: Vec<RawTransfer> =
+            serde_json::from_str(&row.get::<_, String>(8)).map_err(parse_err)?;
+
+        Ok(ReuseMetricsAggregate {
+            recalls: to_usize(0),
+            memories_delivered: to_usize(1),
+            unique_memories_recalled: to_usize(2),
+            cross_harness_reuses: to_usize(3),
+            playbook_recalls: to_usize(4),
+            by_agent: raw_agents
+                .into_iter()
+                .map(|a| AgentReuseRow {
+                    agent: a.agent,
+                    recalls: a.recalls,
+                    memories_delivered: a.memories_delivered,
+                    playbook_recalls: a.playbook_recalls,
+                })
+                .collect(),
+            cross_harness_flows: raw_flows
+                .into_iter()
+                .map(|f| CrossHarnessFlowRow {
+                    from_agent: f.from_agent,
+                    to_agent: f.to_agent,
+                    count: f.count,
+                })
+                .collect(),
+            daily: raw_daily
+                .into_iter()
+                .map(|d| DailyReuseRow {
+                    date: d.date,
+                    recalls: d.recalls,
+                    cross_harness_reuses: d.cross_harness_reuses,
+                    playbook_recalls: d.playbook_recalls,
+                })
+                .collect(),
+            recent_transfers: raw_transfers
+                .into_iter()
+                .map(|t| RecentTransferRow {
+                    at: t.at,
+                    memory_id: t.memory_id,
+                    content_snippet: t.content_snippet,
+                    fallback_label: t.fallback_label,
+                    node_type: t.node_type,
+                    workspace: t.workspace,
+                    from_agent: t.from_agent,
+                    to_agent: t.to_agent,
+                    actor: t.actor,
+                })
+                .collect(),
+        })
+    }
+
+    pub(super) async fn recall_events_since(
+        &self,
+        since_iso: &str,
+        workspace: Option<&str>,
+    ) -> Result<Vec<StoredRecallEvent>, StoreError> {
+        let client = self.work_client().await?;
+        let trimmed_ws = workspace.map(str::trim).filter(|s| !s.is_empty());
+        let rows = match trimmed_ws {
+            Some(ws) => {
+                client
+                    .client()
+                    .query(RECALL_EVENTS_SINCE_WS, &[&since_iso, &ws])
+                    .await
+            }
+            None => {
+                client
+                    .client()
+                    .query(RECALL_EVENTS_SINCE, &[&since_iso])
+                    .await
+            }
+        }
+        .map_err(store_error)?;
+        Ok(rows
+            .iter()
+            .map(|row| StoredRecallEvent {
+                id: row.get(0),
+                at: row.get(1),
+                actor: row.get(2),
+                agent: row.get(3),
+                session_key: row.get(4),
+                workspace: row.get(5),
+                memory_ids: row.get(6),
+                playbook_ids: row.get(7),
+            })
+            .collect())
+    }
+
+    pub(super) async fn record_graph_event(
+        &self,
+        event: &GraphEventWrite,
+    ) -> Result<GraphEventRecord, StoreError> {
+        let payload_str = serde_json::to_string(&event.payload)
+            .map_err(|e| StoreError::message(e.to_string()))?;
+        self.transaction_result(|| async {
+            let row = self
+                .active_client()?
+                .query_one(
+                    INSERT_GRAPH_EVENT,
+                    &[
+                        &event.at_iso,
+                        &event.kind,
+                        &event.actor,
+                        &event.agent,
+                        &event.session_key,
+                        &event.workspace,
+                        &event.targets,
+                        &payload_str,
+                    ],
+                )
+                .await
+                .map_err(store_error)?;
+            let raw_payload: String = row.get(8);
+            let payload: Value =
+                serde_json::from_str(&raw_payload).unwrap_or_else(|_| serde_json::json!({}));
+            Ok(GraphEventRecord {
+                id: row.get(0),
+                at: row.get(1),
+                kind: row.get(2),
+                actor: row.get(3),
+                agent: row.get(4),
+                session_key: row.get(5),
+                workspace: row.get(6),
+                targets: row.get(7),
+                payload,
+            })
+        })
+        .await
+    }
+
+    pub(super) async fn list_graph_events(
+        &self,
+        query: &GraphEventQuery,
+    ) -> Result<Vec<GraphEventRecord>, StoreError> {
+        let client = self.work_client().await?;
+        let mut sql = String::from(
+            "select id, to_char(at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
+             kind, actor, agent, session_key, workspace, targets, payload::text \
+             from graph_events where id > $1",
+        );
+        let mut params: Vec<&(dyn ToSql + Sync)> = vec![&query.after_id];
+        let kinds = &query.kinds;
+        if !kinds.is_empty() {
+            params.push(kinds);
+            sql.push_str(&format!(" and kind = any(${}::text[])", params.len()));
+        }
+        let ws_trimmed = query
+            .workspace
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(ref ws) = ws_trimmed {
+            params.push(ws);
+            sql.push_str(&format!(
+                " and lower(btrim(coalesce(workspace, ''))) = lower(btrim(${}))",
+                params.len()
+            ));
+        }
+        let target_trimmed = query
+            .target_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(ref target) = target_trimmed {
+            params.push(target);
+            sql.push_str(&format!(" and ${} = any(targets)", params.len()));
+        }
+        let limit_i64 = i64::try_from(query.limit.clamp(1, 200)).unwrap_or(100);
+        params.push(&limit_i64);
+        sql.push_str(&format!(" order by id asc limit ${}", params.len()));
+
+        let rows = client
+            .client()
+            .query(&sql, &params)
+            .await
+            .map_err(store_error)?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                let raw_payload: String = row.get(8);
+                let payload: Value =
+                    serde_json::from_str(&raw_payload).unwrap_or_else(|_| serde_json::json!({}));
+                GraphEventRecord {
+                    id: row.get(0),
+                    at: row.get(1),
+                    kind: row.get(2),
+                    actor: row.get(3),
+                    agent: row.get(4),
+                    session_key: row.get(5),
+                    workspace: row.get(6),
+                    targets: row.get(7),
+                    payload,
+                }
+            })
+            .collect())
+    }
+
+    pub(super) async fn prune_graph_events(&self, older_than_iso: &str) -> Result<u64, StoreError> {
+        self.transaction_result(|| async {
+            self.active_client()?
+                .execute(PRUNE_GRAPH_EVENTS, &[&older_than_iso])
+                .await
+                .map_err(store_error)
         })
         .await
     }

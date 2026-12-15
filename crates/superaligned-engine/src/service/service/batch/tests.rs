@@ -503,11 +503,40 @@ impl StorageLike for Counted {
     async fn edges_touching(&self, ids: &[String]) -> Result<Vec<Edge>, StoreError> {
         self.inner.edges_touching(ids).await
     }
+    async fn node_by_id(&self, id: &str, rev: Option<i64>) -> Result<Option<Node>, StoreError> {
+        self.inner.node_by_id(id, rev).await
+    }
+    async fn nodes_by_types(&self, kinds: &[String]) -> Result<Vec<Node>, StoreError> {
+        self.inner.nodes_by_types(kinds).await
+    }
+    async fn nodes_by_ids(&self, ids: &[String]) -> Result<Vec<Node>, StoreError> {
+        self.inner.nodes_by_ids(ids).await
+    }
+    async fn latest_nodes_by_ids(&self, ids: &[String]) -> Result<Vec<(Node, bool)>, StoreError> {
+        self.inner.latest_nodes_by_ids(ids).await
+    }
+    async fn edges_from_types(
+        &self,
+        srcs: &[String],
+        kinds: &[String],
+    ) -> Result<Vec<Edge>, StoreError> {
+        self.inner.edges_from_types(srcs, kinds).await
+    }
+    async fn edges_to_types(
+        &self,
+        dsts: &[String],
+        kinds: &[String],
+    ) -> Result<Vec<Edge>, StoreError> {
+        self.inner.edges_to_types(dsts, kinds).await
+    }
     async fn add_node(&self, node: Node) -> Result<Node, StoreError> {
         self.inner.add_node(node).await
     }
     async fn set_node(&self, node: &Node) -> Result<bool, StoreError> {
         self.inner.set_node(node).await
+    }
+    async fn close_node(&self, id: &str) -> Result<bool, StoreError> {
+        self.inner.close_node(id).await
     }
     async fn add_edge(&self, edge: Edge) -> Result<Edge, StoreError> {
         self.inner.add_edge(edge).await

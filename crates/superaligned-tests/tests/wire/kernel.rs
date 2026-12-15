@@ -1,0 +1,1135 @@
+#![recursion_limit = "256"]
+
+use serde_json::{Value, json};
+use superaligned_engine::core::access::token_hash;
+use superaligned_engine::core::compat::Env;
+use superaligned_engine::server::boot::{BootOpts, Booted, boot};
+use superaligned_engine::service::config::parse_config;
+use superaligned_tests::http_bridge::{Parsed, exchange, parse, wire};
+use superaligned_tests::{TempDir, temp_dir};
+
+const ADMIN_TOK: &str = "adm-kn-111111111111111111111111111111111";
+const ALPHA_RW_TOK: &str = "arw-kn-222222222222222222222222222222222";
+const ALPHA_READ_TOK: &str = "ard-kn-333333333333333333333333333333333";
+const DEFAULT_READ_TOK: &str = "drd-kn-444444444444444444444444444444444";
+
+fn auth_extra() -> Value {
+    json!({
+        "auth_mode": "tokens",
+        "users": [
+            {"id": "ada", "kind": "user", "name": "Ada"},
+            {"id": "bob", "kind": "user", "name": "Bob"}
+        ],
+        "tokens": [
+            {
+                "id": "ada-admin",
+                "user": "ada",
+                "hash": token_hash(ADMIN_TOK),
+                "catalog": ["admin"],
+                "grants": {"*": ["read", "write", "lifecycle", "ontology-admin", "erase"]},
+                "revoked": false
+            },
+            {
+                "id": "bob-alpha-rw",
+                "user": "bob",
+                "hash": token_hash(ALPHA_RW_TOK),
+                "catalog": [],
+                "grants": {"alpha": ["read", "write", "ontology-admin"]},
+                "revoked": false
+            },
+            {
+                "id": "bob-alpha-read",
+                "user": "bob",
+                "hash": token_hash(ALPHA_READ_TOK),
+                "catalog": [],
+                "grants": {"alpha": ["read"]},
+                "revoked": false
+            },
+            {
+                "id": "bob-default-read",
+                "user": "bob",
+                "hash": token_hash(DEFAULT_READ_TOK),
+                "catalog": [],
+                "grants": {"default": ["read"]},
+                "revoked": false
+            }
+        ]
+    })
+}
+
+async fn start(extra: Value) -> (Booted, TempDir) {
+    let dir = temp_dir("wire-kernel-");
+    let mut raw = json!({
+        "database_url": dir.database_url(),
+        "listen_address": "127.0.0.1",
+    });
+    for (k, v) in extra.as_object().into_iter().flatten() {
+        raw[k] = v.clone();
+    }
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
+    let live = boot(
+        cfg,
+        BootOpts {
+            port: Some(0),
+            ..BootOpts::default()
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    (live, dir)
+}
+
+async fn req(
+    port: u16,
+    token: Option<&str>,
+    method: &str,
+    target: &str,
+    body: Option<Value>,
+) -> Parsed {
+    let host = format!("127.0.0.1:{port}");
+    let mut headers = vec![json!(["Host", "{host}"])];
+    if let Some(tok) = token {
+        headers.push(json!(["Authorization", format!("Bearer {tok}")]));
+    }
+    let body_str = match body {
+        Some(v) => {
+            headers.push(json!(["Content-Type", "application/json"]));
+            v.to_string()
+        }
+        None => String::new(),
+    };
+    let spec = json!({
+        "method": method,
+        "target": target,
+        "headers": headers,
+        "body": body_str,
+    });
+    parse(&exchange(port, wire(&spec, &host)).await, &host)
+}
+
+async fn json_ok(
+    port: u16,
+    token: Option<&str>,
+    method: &str,
+    target: &str,
+    body: Option<Value>,
+) -> Value {
+    let res = req(port, token, method, target, body).await;
+    assert!(
+        (200..300).contains(&res.status),
+        "{method} {target} -> {}: {}",
+        res.status,
+        res.body
+    );
+    serde_json::from_str(&res.body).unwrap_or_else(|e| panic!("{e}: {}", res.body))
+}
+
+async fn mcp_raw(port: u16, token: Option<&str>, method: &str, params: Value) -> Value {
+    let rpc = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": method,
+        "params": params,
+    });
+    json_ok(port, token, "POST", "/mcp", Some(rpc)).await
+}
+
+async fn mcp_call(port: u16, token: Option<&str>, name: &str, args: Value) -> Value {
+    let res = mcp_raw(
+        port,
+        token,
+        "tools/call",
+        json!({ "name": name, "arguments": args }),
+    )
+    .await;
+    assert!(res.get("error").is_none(), "mcp {name} failed: {res}");
+    let text = res["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing mcp text: {res}"));
+    serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned()))
+}
+
+#[tokio::test]
+async fn pinned_channel_zero_keyword_bag_and_ewma_signal_folding() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({"name": "onto_style", "ontology": "metamodel"})),
+    )
+    .await;
+
+    let style_ontology = json!({
+        "name": "synthetic_style",
+        "node_types": [
+            { "name": "fact", "kind": "category", "fallback": true },
+            { "name": "person", "kind": "entity" },
+            {
+                "name": "style_rule",
+                "extract_guidance": "Extract durable visual and layout standards with concrete exemplars.",
+                "upsert_by": ["workspace", "name"],
+                "properties": [
+                    { "name": "name", "value_type": "string", "required": true },
+                    { "name": "intent", "value_type": "string" },
+                    { "name": "workspace", "value_type": "string" },
+                    { "name": "surface", "value_type": "string" },
+                    { "name": "strength", "value_type": "number" },
+                    { "name": "last_agent", "value_type": "string" }
+                ]
+            },
+            {
+                "name": "exemplar",
+                "properties": [
+                    { "name": "content", "value_type": "string", "required": true }
+                ]
+            },
+            {
+                "name": "anti_pattern",
+                "properties": [
+                    { "name": "content", "value_type": "string", "required": true }
+                ]
+            }
+        ],
+        "edge_types": [
+            { "name": "about", "domain": ["fact"], "range": ["person"] },
+            { "name": "prefer", "domain": ["style_rule"], "range": ["exemplar"] },
+            { "name": "avoid", "domain": ["style_rule"], "range": ["anti_pattern"] }
+        ],
+        "channels": [
+            {
+                "name": "style_pinned",
+                "mode": "pinned",
+                "root_types": ["style_rule"],
+                "match_fields": ["name", "intent"],
+                "scope_fields": ["workspace"],
+                "context_fields": ["surface"],
+                "edge_groups": [
+                    { "edges": ["prefer"], "label": "Prefer", "dedup_root": false, "include_closed": false },
+                    { "edges": ["avoid"], "label": "Avoid", "dedup_root": false, "include_closed": false }
+                ],
+                "boost_prop": "strength",
+                "max_items": 2,
+                "max_share": 0.45,
+                "small_budget_floor_tokens": 500,
+                "priority": 10
+            }
+        ],
+        "signals": [
+            {
+                "kind": "style.approved",
+                "target_types": ["style_rule"],
+                "ops": [
+                    { "op": "ewma", "prop": "strength", "target": 1.0, "alpha": 0.4, "default": 0.5 },
+                    { "op": "set", "prop": "last_agent", "value": "$agent", "when_present": "$agent" }
+                ]
+            },
+            {
+                "kind": "style.rejected",
+                "target_types": ["style_rule"],
+                "ops": [
+                    { "op": "ewma", "prop": "strength", "target": 0.0, "alpha": 0.5, "default": 0.5 },
+                    { "op": "attach_edge", "edge": "avoid", "node_type": "anti_pattern", "content_field": "avoid_example", "target": "root" }
+                ]
+            }
+        ]
+    });
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/onto_style/ontology/import",
+        Some(style_ontology),
+    )
+    .await;
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({"name": "style_data", "ontology": {"graph": "onto_style"}})),
+    )
+    .await;
+
+    let applied = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/style_data/apply",
+        Some(json!({
+            "operations": [
+                {
+                    "op": "add_node",
+                    "ref_id": "rule1",
+                    "type": "style_rule",
+                    "properties": {
+                        "name": "Minimal Billing Surfaces",
+                        "intent": "Keep payment screens calm and scannable",
+                        "workspace": "web-app",
+                        "surface": "ui",
+                        "strength": 0.5
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "ex1",
+                    "type": "exemplar",
+                    "properties": {
+                        "content": "Single-column forms with clear hierarchy"
+                    }
+                },
+                {
+                    "op": "add_edge",
+                    "type": "prefer",
+                    "from": "$rule1",
+                    "to": "$ex1"
+                }
+            ]
+        })),
+    )
+    .await;
+    let rule_id = applied["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("rule id: {applied}"))
+        .to_owned();
+
+    let approved = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/style_data/events",
+        Some(json!({
+            "kind": "style.approved",
+            "targets": [&rule_id],
+            "agent": "codex",
+            "workspace": "web-app"
+        })),
+    )
+    .await;
+    assert_eq!(approved["event"]["kind"], "style.approved");
+    assert_eq!(approved["updatedNodes"], json!([&rule_id]));
+
+    let after_approve = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/style_data/nodes/{rule_id}"),
+        None,
+    )
+    .await;
+    let s1 = after_approve["properties"]["strength"]
+        .as_f64()
+        .unwrap_or_else(|| panic!("strength missing: {after_approve}"));
+    assert!((s1 - 0.7).abs() < 1e-6, "expected 0.7, got {s1}");
+    assert_eq!(after_approve["properties"]["last_agent"], "codex");
+
+    let rejected = mcp_call(
+        port,
+        None,
+        "emit_event",
+        json!({
+            "graph": "style_data",
+            "kind": "style.rejected",
+            "target_id": &rule_id,
+            "agent": "cursor",
+            "workspace": "web-app",
+            "payload": {
+                "avoid_example": "Never stack nested modal drawers"
+            }
+        }),
+    )
+    .await;
+    assert_eq!(rejected["event"]["kind"], "style.rejected");
+    assert_eq!(rejected["updatedNodes"], json!([&rule_id]));
+
+    let after_reject = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/style_data/nodes/{rule_id}"),
+        None,
+    )
+    .await;
+    let s2 = after_reject["properties"]["strength"]
+        .as_f64()
+        .unwrap_or_else(|| panic!("strength missing: {after_reject}"));
+    assert!((s2 - 0.35).abs() < 1e-6, "expected 0.35, got {s2}");
+
+    let recall_ui = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/style_data/recalls",
+        Some(json!({
+            "prompt": "build an invoice settings view",
+            "workspace": "web-app",
+            "contextTags": { "surface": "ui" },
+            "budgetTokens": 600
+        })),
+    )
+    .await;
+    let ctx_ui = recall_ui["context"].as_str().unwrap_or("");
+    assert!(
+        ctx_ui.contains("[STYLE_RULE: Minimal Billing Surfaces"),
+        "expected pinned style rule with 0 keyword overlap:\n{ctx_ui}"
+    );
+    assert!(
+        ctx_ui.contains("Prefer:") && ctx_ui.contains("Single-column forms with clear hierarchy"),
+        "expected Prefer exemplar:\n{ctx_ui}"
+    );
+    assert!(
+        ctx_ui.contains("Avoid:") && ctx_ui.contains("Never stack nested modal drawers"),
+        "expected Avoid anti_pattern attached by signal:\n{ctx_ui}"
+    );
+
+    let recall_cli = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/style_data/recalls",
+        Some(json!({
+            "prompt": "build an invoice settings view",
+            "workspace": "web-app",
+            "contextTags": { "surface": "cli" },
+            "budgetTokens": 600
+        })),
+    )
+    .await;
+    let ctx_cli = recall_cli["context"].as_str().unwrap_or("");
+    assert!(
+        !ctx_cli.contains("Minimal Billing Surfaces"),
+        "ui pinned rule must not inject for cli surface:\n{ctx_cli}"
+    );
+
+    let structures = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/style_data/structures",
+        None,
+    )
+    .await;
+    let channels = structures["channels"]
+        .as_array()
+        .unwrap_or_else(|| panic!("channels array: {structures}"));
+    assert_eq!(channels.len(), 1);
+    assert_eq!(channels[0]["name"], "style_pinned");
+    assert_eq!(channels[0]["structures"].as_array().map(Vec::len), Some(1));
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn transitive_multi_hop_reactive_rule_depth_3() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({"name": "onto_chain", "ontology": "metamodel"})),
+    )
+    .await;
+
+    let chain_ontology = json!({
+        "name": "transitive_chain",
+        "node_types": [
+            { "name": "fact", "kind": "category", "fallback": true },
+            { "name": "person", "kind": "entity" },
+            {
+                "name": "service",
+                "properties": [
+                    { "name": "name", "value_type": "string", "required": true },
+                    { "name": "status", "value_type": "string" },
+                    { "name": "alert_reason", "value_type": "string" }
+                ]
+            },
+            {
+                "name": "module",
+                "properties": [
+                    { "name": "name", "value_type": "string", "required": true }
+                ]
+            }
+        ],
+        "edge_types": [
+            { "name": "about", "domain": ["fact"], "range": ["person"] },
+            { "name": "depends_on", "domain": ["service", "module"], "range": ["service", "module"] }
+        ],
+        "rules": [
+            {
+                "name": "upstream_closure_alert",
+                "on": ["node_closed"],
+                "walk_incoming": ["depends_on"],
+                "max_depth": 3,
+                "target_types": ["service"],
+                "skip_when": { "prop": "status", "equals": "retired" },
+                "set": {
+                    "status": "degraded",
+                    "alert_reason": "Upstream closed: {{trigger.label}}"
+                }
+            }
+        ]
+    });
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/onto_chain/ontology/import",
+        Some(chain_ontology),
+    )
+    .await;
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({"name": "chain_data", "ontology": {"graph": "onto_chain"}})),
+    )
+    .await;
+
+    let seeded = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/chain_data/apply",
+        Some(json!({
+            "operations": [
+                { "op": "add_node", "ref_id": "root", "type": "service", "properties": { "name": "checkout-api", "status": "healthy" } },
+                { "op": "add_node", "ref_id": "retired", "type": "service", "properties": { "name": "old-api", "status": "retired" } },
+                { "op": "add_node", "ref_id": "mid1", "type": "module", "properties": { "name": "session-layer" } },
+                { "op": "add_node", "ref_id": "mid2", "type": "module", "properties": { "name": "token-signer" } },
+                { "op": "add_node", "ref_id": "leaf", "type": "module", "properties": { "name": "legacy-auth" } },
+                { "op": "add_edge", "type": "depends_on", "from": "$root", "to": "$mid1" },
+                { "op": "add_edge", "type": "depends_on", "from": "$retired", "to": "$mid1" },
+                { "op": "add_edge", "type": "depends_on", "from": "$mid1", "to": "$mid2" },
+                { "op": "add_edge", "type": "depends_on", "from": "$mid2", "to": "$leaf" }
+            ]
+        })),
+    )
+    .await;
+    let root_id = seeded["results"][0]["id"].as_str().unwrap().to_owned();
+    let retired_id = seeded["results"][1]["id"].as_str().unwrap().to_owned();
+    let leaf_id = seeded["results"][4]["id"].as_str().unwrap().to_owned();
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/chain_data/apply",
+        Some(json!({
+            "operations": [
+                { "op": "close_node", "id": &leaf_id }
+            ]
+        })),
+    )
+    .await;
+
+    let root = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/chain_data/nodes/{root_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(root["properties"]["status"], "degraded");
+    assert_eq!(
+        root["properties"]["alert_reason"],
+        "Upstream closed: legacy-auth"
+    );
+
+    let retired = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/chain_data/nodes/{retired_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(retired["properties"]["status"], "retired");
+    assert!(retired["properties"].get("alert_reason").is_none());
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn resumable_event_stream_cursor_and_per_graph_auth() {
+    let (live, _dir) = start(auth_extra()).await;
+    let port = live.port();
+
+    let _ = json_ok(
+        port,
+        Some(ADMIN_TOK),
+        "POST",
+        "/v1/graphs",
+        Some(json!({"name": "alpha", "ontology": "default"})),
+    )
+    .await;
+
+    let mut emitted_ids = Vec::new();
+    for (idx, kind) in [
+        "alpha.ping",
+        "alpha.pong",
+        "alpha.ping",
+        "alpha.done",
+        "alpha.ping",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let resp = json_ok(
+            port,
+            Some(ALPHA_RW_TOK),
+            "POST",
+            "/v1/graphs/alpha/events",
+            Some(json!({
+                "kind": kind,
+                "agent": "tester",
+                "workspace": "ws-alpha",
+                "payload": { "seq": idx }
+            })),
+        )
+        .await;
+        emitted_ids.push(resp["event"]["id"].as_i64().unwrap());
+    }
+
+    let read_write_denied = req(
+        port,
+        Some(ALPHA_READ_TOK),
+        "POST",
+        "/v1/graphs/alpha/events",
+        Some(json!({"kind": "alpha.nope"})),
+    )
+    .await;
+    assert_eq!(read_write_denied.status, 403);
+
+    let wrong_graph_denied = req(
+        port,
+        Some(DEFAULT_READ_TOK),
+        "GET",
+        "/v1/graphs/alpha/events?after=0&limit=10",
+        None,
+    )
+    .await;
+    assert_eq!(wrong_graph_denied.status, 403);
+
+    let page1 = json_ok(
+        port,
+        Some(ALPHA_READ_TOK),
+        "GET",
+        "/v1/graphs/alpha/events?after=0&limit=2",
+        None,
+    )
+    .await;
+    let p1_ids: Vec<i64> = page1["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(p1_ids, vec![emitted_ids[0], emitted_ids[1]]);
+    assert_eq!(page1["nextCursor"], emitted_ids[1]);
+
+    let page2 = json_ok(
+        port,
+        Some(ALPHA_READ_TOK),
+        "GET",
+        &format!("/v1/graphs/alpha/events?after={}&limit=2", emitted_ids[1]),
+        None,
+    )
+    .await;
+    let p2_ids: Vec<i64> = page2["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(p2_ids, vec![emitted_ids[2], emitted_ids[3]]);
+    assert_eq!(page2["nextCursor"], emitted_ids[3]);
+
+    let page3 = json_ok(
+        port,
+        Some(ALPHA_READ_TOK),
+        "GET",
+        &format!("/v1/graphs/alpha/events?after={}&limit=2", emitted_ids[3]),
+        None,
+    )
+    .await;
+    let p3_ids: Vec<i64> = page3["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(p3_ids, vec![emitted_ids[4]]);
+    assert_eq!(page3["nextCursor"], emitted_ids[4]);
+
+    let filtered = json_ok(
+        port,
+        Some(ALPHA_READ_TOK),
+        "GET",
+        "/v1/graphs/alpha/events?after=0&kind=alpha.ping,alpha.done&limit=10",
+        None,
+    )
+    .await;
+    let f_ids: Vec<i64> = filtered["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(
+        f_ids,
+        vec![
+            emitted_ids[0],
+            emitted_ids[2],
+            emitted_ids[3],
+            emitted_ids[4]
+        ]
+    );
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn ontology_mechanisms_import_export_round_trip() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({"name": "onto_rt", "ontology": "metamodel"})),
+    )
+    .await;
+
+    let doc = json!({
+        "name": "kernel_roundtrip",
+        "node_types": [
+            { "name": "fact", "kind": "category", "fallback": true },
+            { "name": "person", "kind": "entity" },
+            {
+                "name": "guide",
+                "extract_guidance": "Capture actionable guidelines with concrete checks.",
+                "upsert_by": ["workspace", "name"],
+                "properties": [
+                    { "name": "name", "value_type": "string", "required": true },
+                    { "name": "workspace", "value_type": "string" },
+                    { "name": "surface", "value_type": "string" },
+                    { "name": "strength", "value_type": "number" },
+                    { "name": "lifecycle", "value_type": "string" },
+                    { "name": "review_reason", "value_type": "string" }
+                ]
+            },
+            {
+                "name": "tip",
+                "properties": [
+                    { "name": "content", "value_type": "string", "required": true }
+                ]
+            }
+        ],
+        "edge_types": [
+            { "name": "about", "domain": ["fact"], "range": ["person"] },
+            { "name": "has_tip", "domain": ["guide"], "range": ["tip"] },
+            { "name": "relies_on", "domain": ["guide"], "range": ["fact"] }
+        ],
+        "channels": [
+            {
+                "name": "guide_pinned",
+                "mode": "pinned",
+                "root_types": ["guide"],
+                "match_fields": ["name"],
+                "scope_fields": ["workspace"],
+                "context_fields": ["surface"],
+                "edge_groups": [
+                    { "edges": ["has_tip"], "label": "Tips", "dedup_root": false, "include_closed": false }
+                ],
+                "boost_prop": "strength",
+                "alert_prop": "review_reason",
+                "max_items": 3,
+                "max_share": 0.4,
+                "small_budget_floor_tokens": 450,
+                "priority": 5
+            }
+        ],
+        "rules": [
+            {
+                "name": "flag_guide",
+                "on": ["node_closed", "node_retracted"],
+                "walk_incoming": ["relies_on"],
+                "max_depth": 2,
+                "target_types": ["guide"],
+                "set": { "review_reason": "Changed: {{trigger.label}}" }
+            }
+        ],
+        "lifecycle_rules": [
+            {
+                "target_types": ["guide"],
+                "when_prop_equals": { "prop": "lifecycle", "equals": "active" },
+                "idle_days_gt": 45,
+                "set": { "lifecycle": "dormant" }
+            }
+        ],
+        "signals": [
+            {
+                "kind": "guide.upvoted",
+                "target_types": ["guide"],
+                "ops": [
+                    { "op": "ewma", "prop": "strength", "target": 1.0, "alpha": 0.3, "default": 0.5 }
+                ]
+            }
+        ]
+    });
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/onto_rt/ontology/import",
+        Some(doc),
+    )
+    .await;
+
+    let exported = json_ok(port, None, "GET", "/v1/graphs/onto_rt/ontology", None).await;
+    let guide_nt = exported["node_types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|nt| nt["name"] == "guide")
+        .unwrap_or_else(|| panic!("guide node_type missing: {exported}"));
+    assert_eq!(
+        guide_nt["extract_guidance"],
+        "Capture actionable guidelines with concrete checks."
+    );
+    assert_eq!(guide_nt["upsert_by"], json!(["workspace", "name"]));
+
+    assert_eq!(exported["channels"].as_array().map(Vec::len), Some(1));
+    assert_eq!(exported["channels"][0]["name"], "guide_pinned");
+    assert_eq!(exported["channels"][0]["mode"], "pinned");
+    assert_eq!(
+        exported["channels"][0]["context_fields"],
+        json!(["surface"])
+    );
+    assert_eq!(exported["rules"].as_array().map(Vec::len), Some(1));
+    assert_eq!(exported["rules"][0]["name"], "flag_guide");
+    assert_eq!(exported["rules"][0]["max_depth"], 2);
+    assert_eq!(
+        exported["lifecycle_rules"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(exported["lifecycle_rules"][0]["idle_days_gt"], 45);
+    assert_eq!(exported["signals"].as_array().map(Vec::len), Some(1));
+    assert_eq!(exported["signals"][0]["kind"], "guide.upvoted");
+
+    let bad = req(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/onto_rt/ontology/import",
+        Some(json!({
+            "name": "bad_depth",
+            "node_types": [
+                { "name": "fact", "kind": "category", "fallback": true },
+                { "name": "person", "kind": "entity" }
+            ],
+            "edge_types": [
+                { "name": "about", "domain": ["fact"], "range": ["person"] }
+            ],
+            "rules": [
+                {
+                    "name": "too_deep",
+                    "on": ["node_closed"],
+                    "walk_incoming": ["about"],
+                    "max_depth": 9,
+                    "target_types": ["fact"],
+                    "set": { "x": "y" }
+                }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(bad.status, 400, "{}", bad.body);
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn playbooks_parity_recovered_guards_custom_props_and_mcp_validation() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({"name": "onto_ops", "ontology": "metamodel"})),
+    )
+    .await;
+
+    let ops_ontology = json!({
+        "name": "ops_runbook",
+        "node_types": [
+            { "name": "fact", "kind": "category", "fallback": true },
+            { "name": "principle", "kind": "category" },
+            { "name": "person", "kind": "entity" },
+            {
+                "name": "runbook",
+                "role": "composite",
+                "properties": [
+                    { "name": "name", "value_type": "string", "required": true },
+                    { "name": "intent", "value_type": "string" },
+                    { "name": "workspace", "value_type": "string" },
+                    { "name": "severity", "value_type": "string" }
+                ]
+            },
+            {
+                "name": "stage",
+                "role": "composite_item",
+                "properties": [
+                    { "name": "title", "value_type": "string", "required": true },
+                    { "name": "action", "value_type": "string", "required": true },
+                    { "name": "timeout_sec", "value_type": "integer" }
+                ]
+            }
+        ],
+        "edge_types": [
+            { "name": "about", "domain": ["fact", "principle"], "range": ["person"] },
+            { "name": "begins_with", "domain": ["runbook"], "range": ["stage"], "role": "entry" },
+            { "name": "followed_by", "domain": ["stage"], "range": ["stage"], "role": "sequence" },
+            { "name": "guarded_by", "domain": ["runbook", "stage"], "range": ["fact", "principle"], "role": "guard" },
+            { "name": "relies_on", "domain": ["runbook", "stage"], "range": ["fact", "principle", "person"], "role": "dependency" },
+            { "name": "fallback_to", "domain": ["stage"], "range": ["stage"], "role": "recovery" }
+        ]
+    });
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/onto_ops/ontology/import",
+        Some(ops_ontology),
+    )
+    .await;
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({"name": "ops_data", "ontology": {"graph": "onto_ops"}})),
+    )
+    .await;
+
+    let seeded = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/ops_data/apply",
+        Some(json!({
+            "operations": [
+                {
+                    "op": "write",
+                    "ref_id": "root_guard",
+                    "content": "Verify pager rotation before failover",
+                    "category": "principle",
+                    "workspace": "ops-repo"
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "rb",
+                    "type": "runbook",
+                    "properties": {
+                        "name": "Database Failover Drill",
+                        "intent": "Promote standby replica during primary outage",
+                        "workspace": "ops-repo",
+                        "severity": "SEV1"
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "s1",
+                    "type": "stage",
+                    "properties": {
+                        "title": "Promote Replica",
+                        "action": "pg_ctl promote -D /var/lib/pg",
+                        "timeout_sec": 30
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "fb",
+                    "type": "stage",
+                    "properties": {
+                        "title": "Restore Snapshot",
+                        "action": "wal-g backup-fetch /var/lib/pg LATEST"
+                    }
+                },
+                { "op": "add_edge", "type": "begins_with", "from": "$rb", "to": "$s1" },
+                { "op": "add_edge", "type": "guarded_by", "from": "$rb", "to": "$root_guard" },
+                { "op": "add_edge", "type": "fallback_to", "from": "$s1", "to": "$fb" }
+            ]
+        })),
+    )
+    .await;
+    let rb_id = seeded["results"][1]["id"].as_str().unwrap().to_owned();
+    let s1_id = seeded["results"][2]["id"].as_str().unwrap().to_owned();
+
+    let listed = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/ops_data/playbooks",
+        None,
+    )
+    .await;
+    let pb = &listed["playbooks"][0];
+    assert_eq!(pb["guards"].as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        pb["guards"][0]["content"],
+        "Verify pager rotation before failover"
+    );
+
+    let recalled = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/ops_data/recalls",
+        Some(json!({
+            "prompt": "run the database failover drill and promote standby replica",
+            "workspace": "ops-repo",
+            "budgetTokens": 600
+        })),
+    )
+    .await;
+    let ctx = recalled["context"].as_str().unwrap_or("");
+    assert!(
+        ctx.contains("severity=SEV1"),
+        "missing root custom prop:\n{ctx}"
+    );
+    assert!(
+        ctx.contains("timeout_sec=30"),
+        "missing step custom prop:\n{ctx}"
+    );
+    assert!(
+        ctx.contains("Restore Snapshot: wal-g backup-fetch /var/lib/pg LATEST"),
+        "missing recovery target title + action:\n{ctx}"
+    );
+
+    let recovered = mcp_call(
+        port,
+        None,
+        "playbook_report",
+        json!({
+            "graph": "ops_data",
+            "id": &rb_id,
+            "outcome": "recovered",
+            "agent": "codex",
+            "failed_step_id": &s1_id,
+            "note": "replica lagged behind wal",
+            "guard_content": "Check replication lag is under 1MB before promoting",
+            "recovery": "Wait 5s and recheck pg_stat_replication"
+        }),
+    )
+    .await;
+    assert_eq!(recovered["ok"], true);
+    assert_eq!(recovered["playbook"]["lifecycle"], "active");
+    assert_eq!(recovered["playbook"]["successCount"], 1);
+    assert_eq!(recovered["playbook"]["failureCount"], 1);
+    let step_guards = recovered["playbook"]["steps"][0]["guards"]
+        .as_array()
+        .unwrap();
+    assert_eq!(step_guards.len(), 1);
+    assert_eq!(step_guards[0]["type"], "principle");
+
+    let failed_keep_active = mcp_call(
+        port,
+        None,
+        "playbook_report",
+        json!({
+            "graph": "ops_data",
+            "id": &rb_id,
+            "outcome": "failed",
+            "agent": "codex",
+            "note": "transient network blip",
+            "mark_stale": false
+        }),
+    )
+    .await;
+    assert_eq!(failed_keep_active["playbook"]["lifecycle"], "active");
+    assert_eq!(failed_keep_active["playbook"]["failureCount"], 2);
+
+    let events = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/graphs/ops_data/events?after=0&limit=10",
+        None,
+    )
+    .await;
+    let kinds: Vec<&str> = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["kind"].as_str())
+        .collect();
+    assert_eq!(kinds, vec!["playbook.recovered", "playbook.failed"]);
+
+    let tools_list = mcp_raw(port, None, "tools/list", json!({})).await;
+    let tools = tools_list["result"]["tools"].as_array().unwrap();
+    let batch_tool = tools.iter().find(|t| t["name"] == "batch").unwrap();
+    let write_variant = batch_tool["inputSchema"]["properties"]["operations"]["items"]["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["properties"]["op"]["const"] == "write")
+        .unwrap();
+    assert_eq!(
+        write_variant["properties"]["subject"]["enum"],
+        json!(["user", "agent", "world"])
+    );
+    assert!(
+        write_variant["properties"]["sources"]["items"]["properties"]
+            .get("observedAt")
+            .is_some()
+    );
+
+    let bad_source = mcp_raw(
+        port,
+        None,
+        "tools/call",
+        json!({
+            "name": "batch",
+            "arguments": {
+                "operations": [{
+                    "op": "write",
+                    "content": "test memory",
+                    "category": "fact",
+                    "sources": [{"quote": "hi", "bogus_field": "x"}]
+                }]
+            }
+        }),
+    )
+    .await;
+    assert_eq!(bad_source["error"]["code"], -32602);
+    let err_msg = bad_source["error"]["message"].as_str().unwrap_or("");
+    assert!(
+        err_msg.contains(
+            "valid fields: kind, id, url, title, author, channel, observedAt, quote, turnId"
+        ),
+        "expected valid fields hint, got: {err_msg}"
+    );
+
+    live.stop().await;
+}

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -40,6 +42,8 @@ pub struct Recall {
     #[serde(skip_serializing_if = "Option::is_none")]
     include_context: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    include_playbooks: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     with_memories: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     workspace: Option<String>,
@@ -47,6 +51,12 @@ pub struct Recall {
     strict_workspace: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     principal: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channels: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_tags: Option<BTreeMap<String, String>>,
 }
 
 impl Recall {
@@ -70,10 +80,14 @@ impl Recall {
             include_candidates: None,
             include_source: None,
             include_context: None,
+            include_playbooks: None,
             with_memories: None,
             workspace: None,
             strict_workspace: None,
             principal: None,
+            agent: None,
+            channels: None,
+            context_tags: None,
         }
     }
 
@@ -180,6 +194,12 @@ impl Recall {
     }
 
     #[must_use]
+    pub fn include_playbooks(mut self, on: bool) -> Self {
+        self.include_playbooks = Some(on);
+        self
+    }
+
+    #[must_use]
     pub fn with_memories(mut self, on: bool) -> Self {
         self.with_memories = Some(on);
         self
@@ -200,6 +220,32 @@ impl Recall {
     #[must_use]
     pub fn principal(mut self, principal: impl Into<String>) -> Self {
         self.principal = Some(principal.into());
+        self
+    }
+
+    #[must_use]
+    pub fn agent(mut self, agent: impl Into<String>) -> Self {
+        self.agent = Some(agent.into());
+        self
+    }
+
+    #[must_use]
+    pub fn channels(mut self, channels: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.channels = Some(channels.into_iter().map(Into::into).collect());
+        self
+    }
+
+    #[must_use]
+    pub fn context_tags(mut self, tags: BTreeMap<String, String>) -> Self {
+        self.context_tags = Some(tags);
+        self
+    }
+
+    #[must_use]
+    pub fn context_tag(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.context_tags
+            .get_or_insert_with(BTreeMap::new)
+            .insert(key.into(), value.into());
         self
     }
 }
@@ -253,6 +299,8 @@ pub struct RecallResult {
     pub included_memories: Vec<IncludedMemory>,
     pub omitted: Vec<Value>,
     #[serde(default)]
+    pub playbook_ids: Vec<String>,
+    #[serde(default)]
     pub seed_count: Option<u32>,
     #[serde(default)]
     pub expanded_count: Option<u32>,
@@ -263,6 +311,8 @@ pub struct RecallResult {
     pub settings: RecallSettings,
     #[serde(default)]
     pub memories: Option<Vec<RecalledMemory>>,
+    #[serde(default)]
+    pub playbooks: Vec<RecalledPlaybook>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -299,6 +349,19 @@ pub struct RecalledMemory {
     pub agent: Option<String>,
     #[serde(default)]
     pub relations: Vec<RecalledRelation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct RecalledPlaybook {
+    pub id: String,
+    pub node_type: String,
+    pub name: String,
+    pub lifecycle: String,
+    #[serde(default)]
+    pub stale_reason: Option<String>,
+    pub context: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -387,5 +450,21 @@ mod tests {
             enriched.relations[0].target_label.as_deref(),
             Some("storage layer")
         );
+
+        let pb: RecalledPlaybook = serde_json::from_value(serde_json::json!({
+            "id": "pb-1",
+            "nodeType": "playbook",
+            "name": "Deploy Prod",
+            "lifecycle": "stale",
+            "staleReason": "Dependency changed",
+            "context": "[PLAYBOOK: Deploy Prod | STALE]"
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(pb.id, "pb-1");
+        assert_eq!(pb.node_type, "playbook");
+        assert_eq!(pb.name, "Deploy Prod");
+        assert_eq!(pb.lifecycle, "stale");
+        assert_eq!(pb.stale_reason.as_deref(), Some("Dependency changed"));
+        assert_eq!(pb.context, "[PLAYBOOK: Deploy Prod | STALE]");
     }
 }

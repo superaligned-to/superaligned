@@ -10,6 +10,10 @@ use crate::core::vocab::{
     valid_name,
 };
 
+#[path = "ontology_mechanism.rs"]
+mod mechanism;
+pub use mechanism::*;
+
 pub const METAMODEL_GRAPH: &str = "__metamodel__";
 
 pub const META_NODE_TYPE: &str = "node_type";
@@ -163,6 +167,64 @@ pub struct PropertyDef {
     pub description: Option<String>,
 }
 
+pub const NODE_ROLE_COMPOSITE: &str = "composite";
+pub const NODE_ROLE_COMPOSITE_ITEM: &str = "composite_item";
+pub const EDGE_ROLE_ENTRY: &str = "entry";
+pub const EDGE_ROLE_SEQUENCE: &str = "sequence";
+pub const EDGE_ROLE_GUARD: &str = "guard";
+pub const EDGE_ROLE_DEPENDENCY: &str = "dependency";
+pub const EDGE_ROLE_RECOVERY: &str = "recovery";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompositeSchema {
+    pub root_types: Vec<String>,
+    pub item_types: Vec<String>,
+    pub entry_edges: Vec<String>,
+    pub sequence_edges: Vec<String>,
+    pub guard_edges: Vec<String>,
+    pub dependency_edges: Vec<String>,
+    pub recovery_edges: Vec<String>,
+    pub extractable_root_types: Vec<String>,
+}
+
+impl CompositeSchema {
+    #[must_use]
+    pub fn is_root_type(&self, kind: &str) -> bool {
+        self.root_types.iter().any(|k| k == kind)
+    }
+
+    #[must_use]
+    pub fn is_item_type(&self, kind: &str) -> bool {
+        self.item_types.iter().any(|k| k == kind)
+    }
+
+    #[must_use]
+    pub fn is_entry_edge(&self, kind: &str) -> bool {
+        self.entry_edges.iter().any(|k| k == kind)
+    }
+
+    #[must_use]
+    pub fn is_sequence_edge(&self, kind: &str) -> bool {
+        self.sequence_edges.iter().any(|k| k == kind)
+    }
+
+    #[must_use]
+    pub fn is_guard_edge(&self, kind: &str) -> bool {
+        self.guard_edges.iter().any(|k| k == kind)
+    }
+
+    #[must_use]
+    pub fn is_dependency_edge(&self, kind: &str) -> bool {
+        self.dependency_edges.iter().any(|k| k == kind)
+    }
+
+    #[must_use]
+    pub fn is_recovery_edge(&self, kind: &str) -> bool {
+        self.recovery_edges.iter().any(|k| k == kind)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodeTypeDef {
     pub name: String,
@@ -175,6 +237,8 @@ pub struct NodeTypeDef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_importance: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<bool>,
@@ -182,6 +246,10 @@ pub struct NodeTypeDef {
     pub dashed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extract: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extract_guidance: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upsert_by: Vec<String>,
     #[serde(default)]
     pub fallback: bool,
 }
@@ -218,6 +286,14 @@ pub struct OntologySchema {
     effective_edge_props: HashMap<String, BTreeMap<String, PropertyDef>>,
     effective_domains: HashMap<String, Vec<String>>,
     effective_ranges: HashMap<String, Vec<String>>,
+    declared_channels: Vec<ChannelSpec>,
+    declared_rules: Vec<ReactiveRuleSpec>,
+    declared_lifecycle_rules: Vec<LifecycleRuleSpec>,
+    declared_signals: Vec<SignalSpec>,
+    channels: Vec<ChannelSpec>,
+    rules: Vec<ReactiveRuleSpec>,
+    lifecycle_rules: Vec<LifecycleRuleSpec>,
+    signals: Vec<SignalSpec>,
 }
 
 impl OntologySchema {
@@ -254,17 +330,23 @@ impl OntologySchema {
                     prop("name", PropertyType::String, true),
                     prop("description", PropertyType::String, false),
                     prop("kind", PropertyType::String, false),
+                    prop("role", PropertyType::String, false),
                     prop("base_importance", PropertyType::Number, false),
                     prop("actor", PropertyType::Boolean, false),
                     prop("dashed", PropertyType::Boolean, false),
                     prop("extract", PropertyType::Boolean, false),
+                    prop("extract_guidance", PropertyType::String, false),
+                    prop("upsert_by", PropertyType::Array, false),
                     prop("fallback", PropertyType::Boolean, false),
                 ]),
                 kind: None,
+                role: None,
                 base_importance: None,
                 actor: None,
                 dashed: None,
                 extract: None,
+                extract_guidance: None,
+                upsert_by: Vec::new(),
                 fallback: false,
             },
         );
@@ -282,10 +364,13 @@ impl OntologySchema {
                     prop("role", PropertyType::String, false),
                 ]),
                 kind: None,
+                role: None,
                 base_importance: None,
                 actor: None,
                 dashed: None,
                 extract: None,
+                extract_guidance: None,
+                upsert_by: Vec::new(),
                 fallback: false,
             },
         );
@@ -302,13 +387,48 @@ impl OntologySchema {
                     prop("description", PropertyType::String, false),
                 ]),
                 kind: None,
+                role: None,
                 base_importance: None,
                 actor: None,
                 dashed: None,
                 extract: None,
+                extract_guidance: None,
+                upsert_by: Vec::new(),
                 fallback: false,
             },
         );
+        for (meta_name, desc) in [
+            (META_CHANNEL, "Declares a recall channel specification"),
+            (META_RULE, "Declares a reactive graph maintenance rule"),
+            (
+                META_LIFECYCLE_RULE,
+                "Declares a consolidation lifecycle rule",
+            ),
+            (META_SIGNAL, "Declares an atomic event folding signal"),
+        ] {
+            node_types.insert(
+                meta_name.to_owned(),
+                NodeTypeDef {
+                    name: meta_name.to_owned(),
+                    description: Some(desc.to_owned()),
+                    extends: Vec::new(),
+                    properties: BTreeMap::from([
+                        prop("name", PropertyType::String, true),
+                        prop("spec", PropertyType::Object, true),
+                        prop("ord", PropertyType::Integer, false),
+                    ]),
+                    kind: None,
+                    role: None,
+                    base_importance: None,
+                    actor: None,
+                    dashed: None,
+                    extract: None,
+                    extract_guidance: None,
+                    upsert_by: Vec::new(),
+                    fallback: false,
+                },
+            );
+        }
 
         let mut edge_types = BTreeMap::new();
         edge_types.insert(
@@ -399,6 +519,14 @@ impl OntologySchema {
             effective_edge_props,
             effective_domains,
             effective_ranges,
+            declared_channels: Vec::new(),
+            declared_rules: Vec::new(),
+            declared_lifecycle_rules: Vec::new(),
+            declared_signals: Vec::new(),
+            channels: Vec::new(),
+            rules: Vec::new(),
+            lifecycle_rules: Vec::new(),
+            signals: Vec::new(),
         }
     }
 
@@ -425,6 +553,83 @@ impl OntologySchema {
     #[must_use]
     pub fn edge_types(&self) -> &BTreeMap<String, EdgeTypeDef> {
         &self.edge_types
+    }
+
+    #[must_use]
+    pub fn channels(&self) -> &[ChannelSpec] {
+        &self.channels
+    }
+
+    #[must_use]
+    pub fn rules(&self) -> &[ReactiveRuleSpec] {
+        &self.rules
+    }
+
+    #[must_use]
+    pub fn lifecycle_rules(&self) -> &[LifecycleRuleSpec] {
+        &self.lifecycle_rules
+    }
+
+    #[must_use]
+    pub fn signals(&self) -> &[SignalSpec] {
+        &self.signals
+    }
+
+    #[must_use]
+    pub fn effective_node_props(&self, kind: &str) -> Option<&BTreeMap<String, PropertyDef>> {
+        self.effective_node_props.get(kind)
+    }
+
+    #[must_use]
+    pub fn composite_spec(&self) -> Option<CompositeSchema> {
+        if self.schemaless || self.metamodel {
+            return None;
+        }
+        let mut root_types = Vec::new();
+        let mut extractable_root_types = Vec::new();
+        let mut item_types = Vec::new();
+        for nt in self.node_types.values() {
+            match nt.role.as_deref() {
+                Some(NODE_ROLE_COMPOSITE) => {
+                    root_types.push(nt.name.clone());
+                    if nt.extract != Some(false) {
+                        extractable_root_types.push(nt.name.clone());
+                    }
+                }
+                Some(NODE_ROLE_COMPOSITE_ITEM) => {
+                    item_types.push(nt.name.clone());
+                }
+                _ => {}
+            }
+        }
+        if root_types.is_empty() {
+            return None;
+        }
+        let mut entry_edges = Vec::new();
+        let mut sequence_edges = Vec::new();
+        let mut guard_edges = Vec::new();
+        let mut dependency_edges = Vec::new();
+        let mut recovery_edges = Vec::new();
+        for et in self.edge_types.values() {
+            match et.role.as_deref() {
+                Some(EDGE_ROLE_ENTRY) => entry_edges.push(et.name.clone()),
+                Some(EDGE_ROLE_SEQUENCE) => sequence_edges.push(et.name.clone()),
+                Some(EDGE_ROLE_GUARD) => guard_edges.push(et.name.clone()),
+                Some(EDGE_ROLE_DEPENDENCY) => dependency_edges.push(et.name.clone()),
+                Some(EDGE_ROLE_RECOVERY) => recovery_edges.push(et.name.clone()),
+                _ => {}
+            }
+        }
+        Some(CompositeSchema {
+            root_types,
+            item_types,
+            entry_edges,
+            sequence_edges,
+            guard_edges,
+            dependency_edges,
+            recovery_edges,
+            extractable_root_types,
+        })
     }
 
     #[must_use]
@@ -533,7 +738,12 @@ fn validate_metamodel_node(kind: &str, properties: &Map<String, Value>) -> Resul
         .get("name")
         .and_then(Value::as_str)
         .ok_or_else(|| format!("{kind} is missing string property \"name\""))?;
-    if !valid_ontology_name(name) {
+    let name_ok = if kind == META_SIGNAL {
+        valid_signal_kind(name)
+    } else {
+        valid_ontology_name(name)
+    };
+    if !name_ok {
         return Err(format!("invalid {kind} name {name:?}"));
     }
     if kind == META_PROPERTY_DEF {
@@ -545,9 +755,29 @@ fn validate_metamodel_node(kind: &str, properties: &Map<String, Value>) -> Resul
             return Err(format!("unknown property value_type {vt:?}"));
         }
     }
+    if kind == META_NODE_TYPE
+        && let Some(role) = properties.get("role").and_then(Value::as_str)
+        && !is_valid_node_role(role)
+    {
+        return Err(format!("unknown node role {role:?}"));
+    }
+    if kind == META_NODE_TYPE
+        && let Some(upsert) = properties.get("upsert_by")
+    {
+        let arr = upsert
+            .as_array()
+            .ok_or_else(|| format!("node_type {name:?} upsert_by must be an array of strings"))?;
+        for item in arr {
+            if item.as_str().is_none_or(|s| s.trim().is_empty()) {
+                return Err(format!(
+                    "node_type {name:?} upsert_by elements must be non-empty strings"
+                ));
+            }
+        }
+    }
     if kind == META_EDGE_TYPE
         && let Some(role) = properties.get("role").and_then(Value::as_str)
-        && parse_edge_role(role).is_none()
+        && !is_valid_edge_role(role)
     {
         return Err(format!("unknown edge role {role:?}"));
     }
@@ -564,6 +794,15 @@ fn validate_metamodel_node(kind: &str, properties: &Map<String, Value>) -> Resul
         && !(0.0..=1.0).contains(&w)
     {
         return Err(format!("edge_type {name:?} weight must be between 0 and 1"));
+    }
+    if matches!(
+        kind,
+        META_CHANNEL | META_RULE | META_LIFECYCLE_RULE | META_SIGNAL
+    ) && !properties.get("spec").is_some_and(Value::is_object)
+    {
+        return Err(format!(
+            "{kind} {name:?} is missing object property \"spec\""
+        ));
     }
     Ok(())
 }
@@ -615,6 +854,14 @@ pub struct OntologyDocument {
     pub node_types: Vec<NodeTypeSpec>,
     #[serde(default)]
     pub edge_types: Vec<EdgeTypeSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channels: Vec<ChannelSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<ReactiveRuleSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lifecycle_rules: Vec<LifecycleRuleSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signals: Vec<SignalSpec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -629,6 +876,8 @@ pub struct NodeTypeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_importance: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<bool>,
@@ -636,6 +885,10 @@ pub struct NodeTypeSpec {
     pub dashed: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extract: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extract_guidance: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upsert_by: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub fallback: bool,
 }
@@ -681,10 +934,13 @@ impl OntologyDocument {
                 extends: nt.extends.clone(),
                 properties: nt.properties.values().cloned().collect(),
                 kind: nt.kind.clone(),
+                role: nt.role.clone(),
                 base_importance: nt.base_importance,
                 actor: nt.actor,
                 dashed: nt.dashed,
                 extract: nt.extract,
+                extract_guidance: nt.extract_guidance.clone(),
+                upsert_by: nt.upsert_by.clone(),
                 fallback: nt.fallback,
             })
             .collect();
@@ -707,6 +963,10 @@ impl OntologyDocument {
             name,
             node_types,
             edge_types,
+            channels: schema.declared_channels.clone(),
+            rules: schema.declared_rules.clone(),
+            lifecycle_rules: schema.declared_lifecycle_rules.clone(),
+            signals: schema.declared_signals.clone(),
         }
     }
 }
@@ -739,6 +999,10 @@ pub fn compile_ontology_with_limits(
 
     let mut node_types: BTreeMap<String, NodeTypeDef> = BTreeMap::new();
     let mut edge_types: BTreeMap<String, EdgeTypeDef> = BTreeMap::new();
+    let mut raw_channels: Vec<(i64, String, ChannelSpec)> = Vec::new();
+    let mut raw_rules: Vec<(i64, String, ReactiveRuleSpec)> = Vec::new();
+    let mut raw_lifecycle_rules: Vec<(i64, String, LifecycleRuleSpec)> = Vec::new();
+    let mut raw_signals: Vec<(i64, String, SignalSpec)> = Vec::new();
 
     for node in nodes {
         match node.kind.as_str() {
@@ -761,10 +1025,13 @@ pub fn compile_ontology_with_limits(
                     extends: Vec::new(),
                     properties: BTreeMap::new(),
                     kind: prop_str(&node.properties, "kind"),
+                    role: prop_str(&node.properties, "role"),
                     base_importance: prop_f64(&node.properties, "base_importance"),
                     actor: prop_bool(&node.properties, "actor"),
                     dashed: prop_bool(&node.properties, "dashed"),
                     extract: prop_bool(&node.properties, "extract"),
+                    extract_guidance: prop_str(&node.properties, "extract_guidance"),
+                    upsert_by: prop_string_vec(&node.properties, "upsert_by"),
                     fallback: prop_bool(&node.properties, "fallback").unwrap_or(false),
                 };
                 node_type_by_id.insert(node.id.as_str(), name.clone());
@@ -818,6 +1085,62 @@ pub fn compile_ontology_with_limits(
                     description: prop_str(&node.properties, "description"),
                 };
                 prop_def_by_id.insert(node.id.as_str(), def);
+            }
+            META_CHANNEL => {
+                validate_metamodel_node(META_CHANNEL, &node.properties)?;
+                let name = prop_str(&node.properties, "name")
+                    .ok_or_else(|| "channel_spec missing name".to_owned())?;
+                let ord = prop_i64(&node.properties, "ord").unwrap_or(i64::MAX);
+                let spec_val = node
+                    .properties
+                    .get("spec")
+                    .cloned()
+                    .ok_or_else(|| format!("channel_spec {name:?} missing spec"))?;
+                let spec: ChannelSpec = serde_json::from_value(spec_val)
+                    .map_err(|e| format!("invalid channel_spec {name:?}: {e}"))?;
+                raw_channels.push((ord, name, spec));
+            }
+            META_RULE => {
+                validate_metamodel_node(META_RULE, &node.properties)?;
+                let name = prop_str(&node.properties, "name")
+                    .ok_or_else(|| "reactive_rule missing name".to_owned())?;
+                let ord = prop_i64(&node.properties, "ord").unwrap_or(i64::MAX);
+                let spec_val = node
+                    .properties
+                    .get("spec")
+                    .cloned()
+                    .ok_or_else(|| format!("reactive_rule {name:?} missing spec"))?;
+                let spec: ReactiveRuleSpec = serde_json::from_value(spec_val)
+                    .map_err(|e| format!("invalid reactive_rule {name:?}: {e}"))?;
+                raw_rules.push((ord, name, spec));
+            }
+            META_LIFECYCLE_RULE => {
+                validate_metamodel_node(META_LIFECYCLE_RULE, &node.properties)?;
+                let name = prop_str(&node.properties, "name")
+                    .ok_or_else(|| "lifecycle_rule missing name".to_owned())?;
+                let ord = prop_i64(&node.properties, "ord").unwrap_or(i64::MAX);
+                let spec_val = node
+                    .properties
+                    .get("spec")
+                    .cloned()
+                    .ok_or_else(|| format!("lifecycle_rule {name:?} missing spec"))?;
+                let spec: LifecycleRuleSpec = serde_json::from_value(spec_val)
+                    .map_err(|e| format!("invalid lifecycle_rule {name:?}: {e}"))?;
+                raw_lifecycle_rules.push((ord, name, spec));
+            }
+            META_SIGNAL => {
+                validate_metamodel_node(META_SIGNAL, &node.properties)?;
+                let name = prop_str(&node.properties, "name")
+                    .ok_or_else(|| "signal_spec missing name".to_owned())?;
+                let ord = prop_i64(&node.properties, "ord").unwrap_or(i64::MAX);
+                let spec_val = node
+                    .properties
+                    .get("spec")
+                    .cloned()
+                    .ok_or_else(|| format!("signal_spec {name:?} missing spec"))?;
+                let spec: SignalSpec = serde_json::from_value(spec_val)
+                    .map_err(|e| format!("invalid signal_spec {name:?}: {e}"))?;
+                raw_signals.push((ord, name, spec));
             }
             other => {
                 return Err(format!(
@@ -1020,8 +1343,28 @@ pub fn compile_ontology_with_limits(
         effective_ranges.insert(name.clone(), ranges.into_iter().collect());
     }
 
+    raw_channels.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    raw_rules.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    raw_lifecycle_rules.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    raw_signals.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+    let declared_channels: Vec<ChannelSpec> = raw_channels.into_iter().map(|(_, _, s)| s).collect();
+    let declared_rules: Vec<ReactiveRuleSpec> = raw_rules.into_iter().map(|(_, _, s)| s).collect();
+    let declared_lifecycle_rules: Vec<LifecycleRuleSpec> =
+        raw_lifecycle_rules.into_iter().map(|(_, _, s)| s).collect();
+    let declared_signals: Vec<SignalSpec> = raw_signals.into_iter().map(|(_, _, s)| s).collect();
+
+    validate_mechanisms(
+        &node_types,
+        &edge_types,
+        &declared_channels,
+        &declared_rules,
+        &declared_lifecycle_rules,
+        &declared_signals,
+    )?;
+
     let vocab = build_vocabulary(&node_types, &edge_types)?;
-    let schema = OntologySchema {
+    let mut schema = OntologySchema {
         schemaless: false,
         metamodel: false,
         node_types,
@@ -1031,6 +1374,44 @@ pub fn compile_ontology_with_limits(
         effective_edge_props,
         effective_domains,
         effective_ranges,
+        declared_channels,
+        declared_rules,
+        declared_lifecycle_rules,
+        declared_signals,
+        channels: Vec::new(),
+        rules: Vec::new(),
+        lifecycle_rules: Vec::new(),
+        signals: Vec::new(),
+    };
+
+    let composite = schema.composite_spec();
+    schema.channels = if !schema.declared_channels.is_empty() {
+        schema.declared_channels.clone()
+    } else if let Some(ref comp) = composite {
+        vec![synthesize_composite_channel(comp)]
+    } else {
+        Vec::new()
+    };
+    schema.rules = if !schema.declared_rules.is_empty() {
+        schema.declared_rules.clone()
+    } else if let Some(ref comp) = composite {
+        synthesize_composite_rules(comp)
+    } else {
+        Vec::new()
+    };
+    schema.lifecycle_rules = if !schema.declared_lifecycle_rules.is_empty() {
+        schema.declared_lifecycle_rules.clone()
+    } else if let Some(ref comp) = composite {
+        synthesize_composite_lifecycle_rules(comp)
+    } else {
+        Vec::new()
+    };
+    schema.signals = if !schema.declared_signals.is_empty() {
+        schema.declared_signals.clone()
+    } else if let Some(ref comp) = composite {
+        synthesize_composite_signals(comp)
+    } else {
+        Vec::new()
     };
 
     Ok(CompiledOntology {
@@ -1267,6 +1648,24 @@ fn build_vocabulary(
 }
 
 #[must_use]
+pub fn is_valid_node_role(raw: &str) -> bool {
+    matches!(raw, NODE_ROLE_COMPOSITE | NODE_ROLE_COMPOSITE_ITEM)
+}
+
+#[must_use]
+pub fn is_valid_edge_role(raw: &str) -> bool {
+    parse_edge_role(raw).is_some()
+        || matches!(
+            raw,
+            EDGE_ROLE_ENTRY
+                | EDGE_ROLE_SEQUENCE
+                | EDGE_ROLE_GUARD
+                | EDGE_ROLE_DEPENDENCY
+                | EDGE_ROLE_RECOVERY
+        )
+}
+
+#[must_use]
 pub fn parse_edge_role(raw: &str) -> Option<EdgeRole> {
     match raw {
         "mention" => Some(EdgeRole::Mention),
@@ -1288,6 +1687,23 @@ fn prop_f64(props: &Map<String, Value>, key: &str) -> Option<f64> {
 
 fn prop_bool(props: &Map<String, Value>, key: &str) -> Option<bool> {
     props.get(key).and_then(Value::as_bool)
+}
+
+fn prop_i64(props: &Map<String, Value>, key: &str) -> Option<i64> {
+    props.get(key).and_then(Value::as_i64)
+}
+
+fn prop_string_vec(props: &Map<String, Value>, key: &str) -> Vec<String> {
+    props
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]

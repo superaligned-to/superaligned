@@ -12,6 +12,7 @@ from ._models import RecallResult
 from ._models_graphs import (
     ApplyBatchResponse,
     EdgeList,
+    EmitEventResponse,
     GraphDeleted,
     GraphEdgeRecord,
     GraphGcResponse,
@@ -23,6 +24,7 @@ from ._models_graphs import (
     GraphSeedWeighted,
     GraphStats,
     GraphTraverseResponse,
+    ListEventsResponse,
     NodeErased,
     NodeList,
     OntologyDocument,
@@ -33,6 +35,7 @@ from ._requests_graphs import (
     ApplyBatchRequest,
     BindGraphOntologyRequest,
     CreateGraphRequest,
+    EmitEventRequest,
     GraphGcRequest,
     GraphTraverseRequest,
     LexicalSearchRequest,
@@ -485,10 +488,14 @@ class AsyncGraphs:
         include_candidates: bool | None = None,
         include_source: bool | None = None,
         include_context: bool | None = None,
+        include_playbooks: bool | None = None,
         with_memories: bool | None = None,
         workspace: str | None = None,
         strict_workspace: bool | None = None,
         principal: str | None = None,
+        agent: str | None = None,
+        channels: Sequence[str] | None = None,
+        context_tags: Mapping[str, str] | None = None,
         timeout: float | None = None,
         on_behalf_of: str | None = None,
     ) -> RecallResult:
@@ -512,16 +519,83 @@ class AsyncGraphs:
             include_candidates=include_candidates,
             include_source=include_source,
             include_context=include_context,
+            include_playbooks=include_playbooks,
             with_memories=with_memories,
             workspace=workspace,
             strict_workspace=strict_workspace,
             principal=principal,
+            agent=agent,
+            channels=None if channels is None else list(channels),
+            context_tags=None if context_tags is None else dict(context_tags),
         )
         call = build_call(
             "POST",
             _graph_path(graph, "/recalls"),
             RecallResult.model_validate_json,
             body=payload,
+            on_behalf_of=on_behalf_of,
+        )
+        return await self._c.call(call, timeout=timeout)
+
+    async def emit_event(
+        self,
+        graph: str,
+        kind: str,
+        *,
+        targets: Sequence[str] | None = None,
+        target_id: str | None = None,
+        item_id: str | None = None,
+        agent: str | None = None,
+        session_key: str | None = None,
+        workspace: str | None = None,
+        payload: Mapping[str, JsonValue] | None = None,
+        timeout: float | None = None,
+        on_behalf_of: str | None = None,
+    ) -> EmitEventResponse:
+        req = body(
+            EmitEventRequest,
+            kind=kind,
+            targets=None if targets is None else list(targets),
+            target_id=target_id,
+            item_id=item_id,
+            agent=agent,
+            session_key=session_key,
+            workspace=workspace,
+            payload=None if payload is None else dict(payload),
+        )
+        call = build_call(
+            "POST",
+            _graph_path(graph, "/events"),
+            EmitEventResponse.model_validate_json,
+            body=req,
+            on_behalf_of=on_behalf_of,
+        )
+        return await self._c.call(call, timeout=timeout)
+
+    async def list_events(
+        self,
+        graph: str,
+        *,
+        after: int | None = None,
+        kind: str | Sequence[str] | None = None,
+        workspace: str | None = None,
+        target: str | None = None,
+        limit: int | None = None,
+        timeout: float | None = None,
+        on_behalf_of: str | None = None,
+    ) -> ListEventsResponse:
+        kind_param = kind if isinstance(kind, str) or kind is None else ",".join(kind)
+        call = build_call(
+            "GET",
+            _graph_path(graph, "/events"),
+            ListEventsResponse.model_validate_json,
+            query=query_of(
+                after=after,
+                kind=kind_param,
+                workspace=workspace,
+                target=target,
+                limit=limit,
+            ),
             on_behalf_of=on_behalf_of,
         )
         return await self._c.call(call, timeout=timeout)

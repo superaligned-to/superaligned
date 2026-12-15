@@ -6,8 +6,8 @@ use superaligned_engine::service::config::{
 
 use crate::args::{has, strip_config};
 use crate::commands::{
-    auth, config, consolidate, doctor, embeddings, entity, export, hook, import, init, install,
-    mcp, memory, serve, service, tool, uninstall, update, use_mode, worker,
+    auth, config, consolidate, doctor, embeddings, entity, events, export, hook, import, init,
+    install, mcp, memory, playbooks, serve, service, tool, uninstall, update, use_mode, worker,
 };
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -132,6 +132,12 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     }
     if command == "entity" {
         return entity::run(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "playbooks" {
+        return playbooks::run(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "events" {
+        return events::run(rest, explicit_config.as_deref(), sys).await;
     }
     if !BOUND.contains(&command)
         && let Some(res) = tool::run(&stripped, explicit_config.as_deref(), sys).await
@@ -369,6 +375,16 @@ mod tests {
             &["entity", "list", "--help"],
             &["entity", "link", "--help"],
             &["entity", "close", "--help"],
+            &["playbooks", "--help"],
+            &["playbooks", "list", "--help"],
+            &["playbooks", "show", "--help"],
+            &["playbooks", "verify", "--help"],
+            &["playbooks", "stale", "--help"],
+            &["playbooks", "remove", "--help"],
+            &["playbooks", "reuse", "--help"],
+            &["events", "--help"],
+            &["events", "emit", "--help"],
+            &["events", "list", "--help"],
         ] {
             let res = main_fn(&strs(cmd), &sys).await;
             assert_eq!(res.exit_code, 0, "{cmd:?}: {:?}", res.err);
@@ -390,6 +406,14 @@ mod tests {
             &["remember", "fact", "--bogus"],
             &["memory", "list", "--bogus"],
             &["entity", "list", "--bogus"],
+            &["playbooks", "list", "--bogus"],
+            &["playbooks", "show", "pb-1", "--bogus"],
+            &["playbooks", "verify", "pb-1", "--bogus"],
+            &["playbooks", "stale", "pb-1", "--bogus"],
+            &["playbooks", "remove", "pb-1", "--bogus"],
+            &["playbooks", "reuse", "--bogus"],
+            &["events", "emit", "style.approved", "--bogus"],
+            &["events", "list", "--bogus"],
         ] {
             let res = main_fn(&strs(bad), &sys).await;
             assert_eq!(res.exit_code, 1, "{bad:?}");

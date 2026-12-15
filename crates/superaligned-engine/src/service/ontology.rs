@@ -4,9 +4,10 @@ use std::sync::LazyLock;
 use crate::core::access::GraphName;
 use crate::core::graph::types::{Edge, Node};
 use crate::core::ontology::{
-    CompiledOntology, CreateGraphOntology, MAX_EDGE_TYPES, MAX_NODE_TYPES, MAX_PROPERTIES,
-    META_DOMAIN, META_EDGE_TYPE, META_EXTENDS, META_HAS_PROPERTY, META_NODE_TYPE,
-    META_PROPERTY_DEF, META_RANGE, OntologyDocument, compile_ontology,
+    CompiledOntology, CreateGraphOntology, MAX_CHANNELS, MAX_EDGE_TYPES, MAX_LIFECYCLE_RULES,
+    MAX_NODE_TYPES, MAX_PROPERTIES, MAX_RULES, MAX_SIGNALS, META_CHANNEL, META_DOMAIN,
+    META_EDGE_TYPE, META_EXTENDS, META_HAS_PROPERTY, META_LIFECYCLE_RULE, META_NODE_TYPE,
+    META_PROPERTY_DEF, META_RANGE, META_RULE, META_SIGNAL, OntologyDocument, compile_ontology,
 };
 use serde_json::{Map, Value};
 
@@ -92,6 +93,9 @@ pub fn document_to_batch_ops(
         if let Some(kind) = &nt.kind {
             props.insert("kind".to_owned(), Value::String(kind.clone()));
         }
+        if let Some(role) = &nt.role {
+            props.insert("role".to_owned(), Value::String(role.clone()));
+        }
         if let Some(imp) = nt.base_importance {
             props.insert("base_importance".to_owned(), Value::from(imp));
         }
@@ -103,6 +107,23 @@ pub fn document_to_batch_ops(
         }
         if let Some(extract) = nt.extract {
             props.insert("extract".to_owned(), Value::Bool(extract));
+        }
+        if let Some(guidance) = &nt.extract_guidance {
+            props.insert(
+                "extract_guidance".to_owned(),
+                Value::String(guidance.clone()),
+            );
+        }
+        if !nt.upsert_by.is_empty() {
+            props.insert(
+                "upsert_by".to_owned(),
+                Value::Array(
+                    nt.upsert_by
+                        .iter()
+                        .map(|s| Value::String(s.clone()))
+                        .collect(),
+                ),
+            );
         }
         if nt.fallback {
             props.insert("fallback".to_owned(), Value::Bool(true));
@@ -263,6 +284,78 @@ pub fn document_to_batch_ops(
         }
     }
 
+    for (idx, ch) in doc.channels.iter().enumerate() {
+        let mut props = Map::new();
+        props.insert("name".to_owned(), Value::String(ch.name.clone()));
+        props.insert("ord".to_owned(), Value::from(idx as i64));
+        if let Ok(spec) = serde_json::to_value(ch) {
+            props.insert("spec".to_owned(), spec);
+        }
+        ops.push(BatchOp::AddNode(BatchAddNodeOp {
+            ref_id: Some(format!("ch:{idx}:{}", ch.name)),
+            kind: META_CHANNEL.to_owned(),
+            properties: props,
+            valid_at: None,
+            invalid_at: None,
+            provenance: Map::new(),
+        }));
+    }
+
+    for (idx, rule) in doc.rules.iter().enumerate() {
+        let mut props = Map::new();
+        props.insert("name".to_owned(), Value::String(rule.name.clone()));
+        props.insert("ord".to_owned(), Value::from(idx as i64));
+        if let Ok(spec) = serde_json::to_value(rule) {
+            props.insert("spec".to_owned(), spec);
+        }
+        ops.push(BatchOp::AddNode(BatchAddNodeOp {
+            ref_id: Some(format!("rule:{idx}:{}", rule.name)),
+            kind: META_RULE.to_owned(),
+            properties: props,
+            valid_at: None,
+            invalid_at: None,
+            provenance: Map::new(),
+        }));
+    }
+
+    for (idx, lr) in doc.lifecycle_rules.iter().enumerate() {
+        let name = lr
+            .name
+            .clone()
+            .unwrap_or_else(|| format!("lifecycle_rule_{idx}"));
+        let mut props = Map::new();
+        props.insert("name".to_owned(), Value::String(name.clone()));
+        props.insert("ord".to_owned(), Value::from(idx as i64));
+        if let Ok(spec) = serde_json::to_value(lr) {
+            props.insert("spec".to_owned(), spec);
+        }
+        ops.push(BatchOp::AddNode(BatchAddNodeOp {
+            ref_id: Some(format!("lr:{idx}:{name}")),
+            kind: META_LIFECYCLE_RULE.to_owned(),
+            properties: props,
+            valid_at: None,
+            invalid_at: None,
+            provenance: Map::new(),
+        }));
+    }
+
+    for (idx, sig) in doc.signals.iter().enumerate() {
+        let mut props = Map::new();
+        props.insert("name".to_owned(), Value::String(sig.kind.clone()));
+        props.insert("ord".to_owned(), Value::from(idx as i64));
+        if let Ok(spec) = serde_json::to_value(sig) {
+            props.insert("spec".to_owned(), spec);
+        }
+        ops.push(BatchOp::AddNode(BatchAddNodeOp {
+            ref_id: Some(format!("sig:{idx}:{}", sig.kind)),
+            kind: META_SIGNAL.to_owned(),
+            properties: props,
+            valid_at: None,
+            invalid_at: None,
+            provenance: Map::new(),
+        }));
+    }
+
     ops
 }
 
@@ -276,6 +369,20 @@ pub fn compile_document(doc: &OntologyDocument) -> Result<CompiledOntology, Stri
         return Err(format!(
             "ontology exceeds max edge types ({MAX_EDGE_TYPES})"
         ));
+    }
+    if doc.channels.len() > MAX_CHANNELS {
+        return Err(format!("ontology exceeds max channels ({MAX_CHANNELS})"));
+    }
+    if doc.rules.len() > MAX_RULES {
+        return Err(format!("ontology exceeds max rules ({MAX_RULES})"));
+    }
+    if doc.lifecycle_rules.len() > MAX_LIFECYCLE_RULES {
+        return Err(format!(
+            "ontology exceeds max lifecycle_rules ({MAX_LIFECYCLE_RULES})"
+        ));
+    }
+    if doc.signals.len() > MAX_SIGNALS {
+        return Err(format!("ontology exceeds max signals ({MAX_SIGNALS})"));
     }
     let prop_count: usize = doc
         .node_types
@@ -389,14 +496,18 @@ mod tests {
                     extends: Vec::new(),
                     properties: Vec::new(),
                     kind: None,
+                    role: None,
                     base_importance: None,
                     actor: None,
                     dashed: None,
                     extract: None,
+                    extract_guidance: None,
+                    upsert_by: Vec::new(),
                     fallback: false,
                 })
                 .collect(),
             edge_types: Vec::new(),
+            ..OntologyDocument::default()
         };
         let err = compile_document(&doc)
             .err()
@@ -414,10 +525,13 @@ mod tests {
                 },
                 properties: Vec::new(),
                 kind: None,
+                role: None,
                 base_importance: None,
                 actor: None,
                 dashed: None,
                 extract: None,
+                extract_guidance: None,
+                upsert_by: Vec::new(),
                 fallback: false,
             })
             .collect();
@@ -439,10 +553,13 @@ mod tests {
                 })
                 .collect(),
             kind: None,
+            role: None,
             base_importance: None,
             actor: None,
             dashed: None,
             extract: None,
+            extract_guidance: None,
+            upsert_by: Vec::new(),
             fallback: false,
         }];
         let err = compile_document(&doc)
@@ -610,18 +727,121 @@ mod tests {
                 extends: Vec::new(),
                 properties: Vec::new(),
                 kind: Some("category".to_owned()),
+                role: None,
                 base_importance: None,
                 actor: None,
                 dashed: None,
                 extract: Some(true),
+                extract_guidance: None,
+                upsert_by: Vec::new(),
                 fallback: true,
             }],
             edge_types: Vec::new(),
+            ..OntologyDocument::default()
         };
         let compiled = compile_document(&doc).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             compiled.vocab.base_importance("fact"),
             crate::core::vocab::DEFAULT_BASE_IMPORTANCE
+        );
+    }
+
+    #[test]
+    fn default_ontology_declares_playbook_and_step_composite_schema() {
+        let compiled = default_ontology();
+        let spec = compiled
+            .schema
+            .composite_spec()
+            .unwrap_or_else(|| panic!("default ontology must declare composite schema"));
+        assert_eq!(spec.root_types, vec!["playbook".to_owned()]);
+        assert_eq!(spec.item_types, vec!["step".to_owned()]);
+        assert_eq!(spec.entry_edges, vec!["starts_at".to_owned()]);
+        assert_eq!(spec.sequence_edges, vec!["next".to_owned()]);
+        assert_eq!(spec.guard_edges, vec!["guarded_by".to_owned()]);
+        assert_eq!(spec.dependency_edges, vec!["depends_on".to_owned()]);
+        assert_eq!(spec.recovery_edges, vec!["on_failure".to_owned()]);
+        assert_eq!(spec.extractable_root_types, vec!["playbook".to_owned()]);
+
+        let valid_pb = serde_json::json!({
+            "name": "Deploy API",
+            "intent": "Ship backend safely",
+            "workspace": "backend",
+            "lifecycle": "active",
+            "success_count": 2,
+            "failure_count": 0
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+        assert!(compiled.schema.validate_node("playbook", &valid_pb).is_ok());
+
+        let missing_name = serde_json::json!({"intent": "missing name"})
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            compiled
+                .schema
+                .validate_node("playbook", &missing_name)
+                .is_err()
+        );
+
+        let valid_step = serde_json::json!({
+            "title": "Run migrations",
+            "action": "sqlx migrate run",
+            "verify": "sqlx migrate info",
+            "order": 1
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+        assert!(compiled.schema.validate_node("step", &valid_step).is_ok());
+
+        let bad_order = serde_json::json!({
+            "title": "Run migrations",
+            "action": "sqlx migrate run",
+            "order": "first"
+        })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+        assert!(compiled.schema.validate_node("step", &bad_order).is_err());
+
+        assert!(
+            compiled
+                .schema
+                .validate_edge("starts_at", "playbook", "step", &Map::new())
+                .is_ok()
+        );
+        assert!(
+            compiled
+                .schema
+                .validate_edge("starts_at", "step", "playbook", &Map::new())
+                .is_err()
+        );
+        assert!(
+            compiled
+                .schema
+                .validate_edge("next", "step", "step", &Map::new())
+                .is_ok()
+        );
+        assert!(
+            compiled
+                .schema
+                .validate_edge("guarded_by", "step", "principle", &Map::new())
+                .is_ok()
+        );
+        assert!(
+            compiled
+                .schema
+                .validate_edge("on_failure", "step", "fact", &Map::new())
+                .is_ok()
+        );
+        assert!(
+            compiled
+                .schema
+                .validate_edge("depends_on", "playbook", "tool", &Map::new())
+                .is_ok()
         );
     }
 }

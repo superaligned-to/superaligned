@@ -50,6 +50,8 @@ const bodies: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, Schema.De
   ['graphs.gc', S.GraphGcRequest, S.GraphGcResponse],
   ['graphs.ontology.bind', S.BindGraphOntologyRequest, S.GraphInfo],
   ['graphs.traverse', S.GraphTraverseRequest, S.GraphTraverseResponse],
+  ['graphs.events.emit', S.EmitEventRequest, S.EmitEventResponse],
+  ['graphs.events.list', S.ListEventsResponse, S.ListEventsResponse],
 ]
 
 const examples = (id: string) => {
@@ -98,6 +100,42 @@ describe('documented examples', () => {
       entityRef: 'repository:backend',
       workspace: 'chat:ops',
       relations: [{ edge: 'depends_on', target: 'm1', targetLabel: 'storage layer' }],
+    })
+  })
+
+  it('RecalledPlaybook decodes active and stale payloads', () => {
+    const decode = Schema.decodeUnknownSync(S.RecalledPlaybook)
+    expect(
+      decode({
+        id: 'pb-1',
+        nodeType: 'playbook',
+        name: 'Deploy Prod',
+        lifecycle: 'active',
+        context: '[PLAYBOOK: Deploy Prod | ACTIVE]',
+      }),
+    ).toEqual({
+      id: 'pb-1',
+      nodeType: 'playbook',
+      name: 'Deploy Prod',
+      lifecycle: 'active',
+      context: '[PLAYBOOK: Deploy Prod | ACTIVE]',
+    })
+    expect(
+      decode({
+        id: 'pb-2',
+        nodeType: 'runbook',
+        name: 'Failover',
+        lifecycle: 'stale',
+        staleReason: 'Dependency changed',
+        context: '[RUNBOOK: Failover | STALE]',
+      }),
+    ).toEqual({
+      id: 'pb-2',
+      nodeType: 'runbook',
+      name: 'Failover',
+      lifecycle: 'stale',
+      staleReason: 'Dependency changed',
+      context: '[RUNBOOK: Failover | STALE]',
     })
   })
 

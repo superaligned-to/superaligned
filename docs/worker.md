@@ -93,7 +93,7 @@ superaligned worker check
 superaligned-worker --check
 ```
 
-`superaligned-worker --check` prints the provider, checks that `<server_url>/mcp` lists the six extraction graph tools, then gives the agent one read-only task: call `ontology_get` on `default`. Prints `verified: ...` and exits 0, or `failed: <error>` and exits 1. It writes nothing and needs the engine running but not ACLP. With `passthrough` only the tool listing is checked.
+`superaligned-worker --check` prints the provider, checks that `<server_url>/mcp` lists the six core extraction graph tools, then gives the agent one read-only task: call `ontology_get` on `default`. Prints `verified: ...` and exits 0, or `failed: <error>` and exits 1. It writes nothing and needs the engine running but not ACLP. With `passthrough` only the tool listing is checked.
 
 ## Import documents and OpenClaw history
 
@@ -132,6 +132,7 @@ mid_turn_injection = true
 session_instructions = true
 session_dedup = true
 strict_workspace = true
+include_playbooks = true
 min_relevance = 0.42
 
 provider = "claude-code"
@@ -157,6 +158,7 @@ enabled = true
 correction_detection = true
 inferred_corroboration = true
 consolidation = true
+playbooks = true
 consolidation_interval_secs = 1800
 consolidation_batch_limit = 100
 corroboration_threshold = 2
@@ -186,6 +188,7 @@ instructions = "Track P0/P1 incidents and affected services."
 | `session_instructions` | `true`                        | `--session-instructions <bool>`, `SUPERALIGNED_SESSION_INSTRUCTIONS`                 |
 | `session_dedup`        | `true`                        | `--session-dedup <bool>`, `SUPERALIGNED_SESSION_DEDUP`                               |
 | `strict_workspace`     | `true`                        | `--strict-workspace <bool>`, `SUPERALIGNED_STRICT_WORKSPACE`                         |
+| `include_playbooks`    | `true`                        | `--include-playbooks <bool>`, `SUPERALIGNED_INCLUDE_PLAYBOOKS`                       |
 | `min_relevance`        | unset (engine default `0.42`) | `--min-relevance <0..1>`, `SUPERALIGNED_MIN_RELEVANCE` (`0` disables threshold)      |
 | `provider`             | `passthrough`                 | `--provider`, `SUPERALIGNED_PROVIDER`                                                |
 | `llm_model`            | none                          | `--llm-model`, `SUPERALIGNED_LLM_MODEL`                                              |
@@ -211,15 +214,16 @@ instructions = "Track P0/P1 incidents and affected services."
 
 ### `[learning]` keys
 
-| Key                                    | Default | Flag / environment                                                  |
-| -------------------------------------- | ------- | ------------------------------------------------------------------- |
-| `learning.enabled`                     | `true`  | `SUPERALIGNED_LEARNING_ENABLED` (`config enable\|disable learning`) |
-| `learning.correction_detection`        | `true`  | `config enable\|disable learning-corrections`                       |
-| `learning.inferred_corroboration`      | `true`  | `config enable\|disable learning-corroboration`                     |
-| `learning.consolidation`               | `true`  | `config enable\|disable learning-consolidation`                     |
-| `learning.consolidation_interval_secs` | `1800`  | `config set learning.consolidation-interval-secs <secs>`            |
-| `learning.consolidation_batch_limit`   | `100`   | `config set learning.consolidation-batch-limit <n>`                 |
-| `learning.corroboration_threshold`     | `2`     | `config set learning.corroboration-threshold <n>`                   |
+| Key                                    | Default | Flag / environment                                                    |
+| -------------------------------------- | ------- | --------------------------------------------------------------------- |
+| `learning.enabled`                     | `true`  | `SUPERALIGNED_LEARNING_ENABLED` (`config enable\|disable learning`)   |
+| `learning.correction_detection`        | `true`  | `config enable\|disable learning-corrections`                         |
+| `learning.inferred_corroboration`      | `true`  | `config enable\|disable learning-corroboration`                       |
+| `learning.consolidation`               | `true`  | `config enable\|disable learning-consolidation`                       |
+| `learning.playbooks`                   | `true`  | `SUPERALIGNED_LEARNING_PLAYBOOKS`, `SUPERALIGNED_PLAYBOOK_EXTRACTION` |
+| `learning.consolidation_interval_secs` | `1800`  | `config set learning.consolidation-interval-secs <secs>`              |
+| `learning.consolidation_batch_limit`   | `100`   | `config set learning.consolidation-batch-limit <n>`                   |
+| `learning.corroboration_threshold`     | `2`     | `config set learning.corroboration-threshold <n>`                     |
 
 Flags override `SUPERALIGNED_*` environment variables, which override `~/.superaligned/worker.toml`. Put listener, spool, routing (`[agent_graphs]`, `[workspaces]`), `capture_tools`, `allow_dm_in_groups`, and `[graphs.<g>]` settings in `worker.toml` or CLI flags. An unknown key in `worker.toml` is an error. Session turns go to `default_graph` unless matched by `[agent_graphs]` or `[workspaces]` in `worker.toml`.
 
@@ -230,7 +234,8 @@ On every `input.submitted` hook, the worker recalls memories from the routed gra
 - **Strict workspace scoping (`strict_workspace = true`):** restricts recall to memories in the active workspace plus global memories, preventing cross-project leakage. Group sessions remain isolated to their group scope unless `allow_dm_in_groups = true`.
 - **Minimum relevance threshold (`min_relevance`, engine default `0.42`):** drops low-signal candidates rather than injecting irrelevant noise. Set `min_relevance = 0.0` (or `superaligned config disable relevance-threshold`) to disable threshold filtering.
 - **Session-start orientation (`session_instructions = true`):** emits a single concise `<superaligned-memory>` orientation block on `session.started` (and once more after `context.compaction.requested`) telling the agent which workspace is active and when to call `recall`, `correct`, and `remember`. Toggle with `superaligned config disable session-instructions --restart`.
-- **Per-session deduplication (`session_dedup = true`):** tracks memory IDs (and curated `source_ids`) already injected in the active session so the same memory is not repeated across turns or mid-turn hooks.
+- **Per-session deduplication (`session_dedup = true`):** tracks memory IDs, playbook IDs, and curated `source_ids` already injected in the active session so the same memory or playbook is not repeated across turns or mid-turn hooks.
+- **Cross-harness recall attribution and playbooks (`include_playbooks = true`):** every prompt and curator recall stamps `agent` with the active harness identifier (`claude-code`, `cursor`, `codex`, `antigravity`, `opencode`, `pi`, and so on) so the engine's reuse ledger tracks cross-harness transfers. When the graph's ontology declares `role: composite` and `include_playbooks` is enabled, matched playbooks are rendered into injected context and their IDs are recorded on the session (`delivered_playbook_ids`) for outcome reporting during extraction. Inspect playbooks and cross-harness reuse with `superaligned playbooks list|show|verify|stale|remove|reuse`.
 - **Async context curator (`[curator]`):** runs out-of-band after `session.started`, `input.submitted`, and captured or failed `tool.finished` signals without adding latency to the hook turn. It fetches up to `curator.candidate_limit` candidates (honoring `strict_workspace` and `min_relevance`), calls the configured OpenAI-compatible chat completions endpoint to synthesize up to `curator.max_items` concise guidance notes citing explicit candidate IDs, discards any ungrounded item, and queues results in a per-session outbox with TTL `curator.ttl_secs` and per-session cooldown `curator.min_interval_ms`.
 - **Mid-turn injection (`mid_turn_injection = true`):** drains queued curator items at the next hook boundary, including `tool.requested` (`PreToolUse`), `tool.finished`, and subsequent `input.submitted` / re-invocation hooks, capped by `inject_max_items`, `inject_max_tokens`, and `curator.max_tokens`.
 
@@ -246,28 +251,30 @@ When `[learning]` is enabled (on by default, toggleable globally with `superalig
 
 ## Extraction agent
 
-When a session is due, the worker renders its turns as a transcript (`[at role in workspace] content`, in order) and gives it to an agent together with the target graph, that graph's `instructions`, and the session key. A transcript over 24,000 characters is cut into parts, one agent run each. The system prompt tells the agent to keep durable facts, decisions, preferences, corrections, and people, projects and services as entities; to skip chatter, tool noise and secrets; to read the ontology and search the graph before writing; to link to existing nodes and correct them rather than add duplicates; and to write with `batch`.
+When a session is due, the worker renders its turns as a transcript (`[at role in workspace] content`, in order) and gives it to an agent together with the target graph, that graph's `instructions`, the active harness `agent`, any `delivered_playbook_ids` and compact delivered playbook summaries surfaced during the session, and the session key. When a captured tool fails (`PostToolUseFailure` / `tool.finished` failure), the spooled turn preserves a concise scrubbed `error:` snippet; once a session has delivered playbooks or recorded a tool failure, build/test/verify commands (`cargo test`, `pnpm build`, `npm test`, and similar) are retained in the spool while read-only and secret-bearing commands remain filtered. Document imports (`import`) always pass an explicit `agent` label so extraction never guesses an agent name from file paths. A transcript over 24,000 characters is cut into parts, one agent run each. The system prompt tells the agent to keep durable facts, decisions, preferences, corrections, and canonical entities and declared structured/composite node types; to skip chatter, tool noise and secrets; to read the ontology and search the graph before writing; to link to existing nodes and correct them rather than add duplicates; and to write with `batch`.
+
+Before running extraction, the worker fetches and briefly caches the target graph's ontology (`GET /v1/graphs/{graph}/ontology`, failing open to the default composite schema if unreachable). When `learning.enabled` and `learning.playbooks` are true and the ontology declares extractable `role: composite` types or recall `channels` (`subgraph_chain`, `subgraph_bag`, `pinned`, `alerts`), the extraction prompt dynamically incorporates the ontology's actual root/item types, custom properties, edge roles, `extract_guidance`, `upsert_by` keys, declared `channels`, and declared `signals`, along with an auto-generated minimal `batch` JSON example matching the active schema. It instructs the extractor to keep single-line procedures flat, deduplicate structured nodes via `list(graph, type="<root>", workspace="<ws>")` (since structured nodes carry `content: NULL`), report recovered playbook runs with `outcome="recovered"` (`playbook_report` or `emit_event` with `kind="playbook.recovered"`) so guards and recovery hints attach while keeping the playbook `active`, and emit any ontology-declared custom signals via `emit_event`. When all composite root types set `extract: false`, or when the ontology omits composite types and extractable channels (or `learning.playbooks = false`), structured extraction instructions are omitted cleanly.
 
 The agent works the graph only through these MCP tools on `<server_url>/mcp`, with `token` as the bearer:
 
-`ontology_get`, `search`, `list`, `get`, `neighbors`, `batch`
+`ontology_get`, `search`, `list`, `get`, `neighbors`, `batch`, `playbook_report`, `emit_event`
 
 Erase, delete, and admin tools are never offered. A run succeeds when it ends cleanly; its final text is ignored.
 
-| Provider      | How the tools are wired                                                                                                                                    |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `openai`      | The worker runs the loop: `tools/list` filtered to the allowlist becomes Chat Completions `tools`; each call goes to `tools/call`; up to 24 rounds.        |
-| `claude-code` | `claude -p` with a generated `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__superaligned__<tool>`, `--tools ""`, hooks disabled.              |
-| `codex`       | `codex exec --ignore-user-config` with `-c mcp_servers.superaligned.url`, `enabled_tools`, auto-approval, and the token through `bearer_token_env_var`.    |
-| `opencode`    | `opencode run` with `OPENCODE_CONFIG_CONTENT` adding the `superaligned` server and permissions that deny everything but `superaligned_<tool>`.             |
-| `antigravity` | `agy -p --sandbox --output-format stream-json` with a temporary `.agents/mcp_config.json` pointing to the `superaligned` HTTP MCP server.                  |
-| `pi`          | `pi -p --mode json --no-session --no-tools --no-extensions -e <dir>/superaligned-tools.mjs` bridging only the allowlisted graph tools over MCP.            |
-| `plasma`      | `plasma run --dir <dir> --archived --json -` with a temporary `.plasma/config.toml` allowlisting `[mcp.superaligned]` tools and passing the token via env. |
-| `cursor`      | `agent -p --output-format stream-json --force` with a temporary `.cursor/mcp.json` pointing to the `superaligned` HTTP MCP server.                         |
-| `amp`         | `amp -x --stream-json --dangerously-allow-all --mcp-config <dir>/mcp.json` pointing to the `superaligned` HTTP MCP server.                                 |
-| `goose`       | `goose run --no-session --output-format stream-json --with-remote-extension <url> -i -` connecting directly to the `superaligned` MCP endpoint.            |
-| `copilot`     | `copilot --output-format json --disable-builtin-mcps --additional-mcp-config @<dir>/mcp.json --allow-tool superaligned` scoped to the allowlisted tools.   |
-| `passthrough` | No model: each turn is written as a `fact` memory through `/v1/graphs/{graph}/apply`.                                                                      |
+| Provider      | How the tools are wired                                                                                                                                                                                                                               |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openai`      | The worker runs the loop: `tools/list` filtered to the allowlist becomes Chat Completions `tools`; each call goes to `tools/call`; up to 24 rounds.                                                                                                   |
+| `claude-code` | `claude -p` with a generated `--mcp-config`, `--strict-mcp-config`, `--allowedTools mcp__superaligned__<tool>`, `--tools ""`, hooks disabled.                                                                                                         |
+| `codex`       | `codex exec --ignore-user-config` with `-c mcp_servers.superaligned.url`, `enabled_tools`, auto-approval, and the token through `bearer_token_env_var`.                                                                                               |
+| `opencode`    | `opencode run` with `OPENCODE_CONFIG_CONTENT` adding the `superaligned` server and permissions that deny everything but `superaligned_<tool>`.                                                                                                        |
+| `antigravity` | `agy --input-format stream-json --output-format stream-json --disable-slash-commands --dangerously-skip-permissions --sandbox` streaming NDJSON over stdin with a temporary `.agents/mcp_config.json` pointing to the `superaligned` HTTP MCP server. |
+| `pi`          | `pi -p --mode json --no-session --no-tools --no-extensions -e <dir>/superaligned-tools.mjs` bridging only the allowlisted graph tools over MCP.                                                                                                       |
+| `plasma`      | `plasma run --dir <dir> --archived --json -` with a temporary `.plasma/config.toml` allowlisting `[mcp.superaligned]` tools and passing the token via env.                                                                                            |
+| `cursor`      | `agent -p --output-format stream-json --force` with a temporary `.cursor/mcp.json` pointing to the `superaligned` HTTP MCP server.                                                                                                                    |
+| `amp`         | `amp -x --stream-json --dangerously-allow-all --mcp-config <dir>/mcp.json` pointing to the `superaligned` HTTP MCP server.                                                                                                                            |
+| `goose`       | `goose run --no-session --output-format stream-json --with-remote-extension <url> -i -` connecting directly to the `superaligned` MCP endpoint.                                                                                                       |
+| `copilot`     | `copilot --output-format json --disable-builtin-mcps --additional-mcp-config @<dir>/mcp.json --allow-tool superaligned` scoped to the allowlisted tools.                                                                                              |
+| `passthrough` | No model: each turn is written as a `fact` memory through `/v1/graphs/{graph}/apply`.                                                                                                                                                                 |
 
 A harness CLI runs headless, one process per run, in an empty temporary directory, with its built-in tools disabled and Superaligned secrets removed from its environment.
 
