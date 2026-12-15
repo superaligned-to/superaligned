@@ -1571,6 +1571,7 @@ mod tests {
             let mut sys = home(&format!("matrix-{harness}"));
             let root = PathBuf::from(&sys.home);
             let custom_xdg = root.join("custom-xdg");
+            let custom_appdata = root.join("custom-appdata");
             let custom_codex = root.join("custom-codex");
             let custom_copilot = root.join("custom-copilot");
             let custom_hermes = root.join("custom-hermes");
@@ -1578,6 +1579,10 @@ mod tests {
             sys.env.insert(
                 "XDG_CONFIG_HOME".to_owned(),
                 custom_xdg.to_string_lossy().into_owned(),
+            );
+            sys.env.insert(
+                "APPDATA".to_owned(),
+                custom_appdata.to_string_lossy().into_owned(),
             );
             sys.env.insert(
                 "CODEX_HOME".to_owned(),
@@ -1721,7 +1726,12 @@ mod tests {
             );
 
             let expected_override_dir: Option<&Path> = match harness {
-                "opencode" | "goose" | "zed" | "amp" | "devin-cli" => Some(&custom_xdg),
+                "opencode" | "amp" | "devin-cli" => Some(&custom_xdg),
+                "goose" | "zed" => Some(if cfg!(windows) {
+                    &custom_appdata
+                } else {
+                    &custom_xdg
+                }),
                 "codex" | "chatgpt-desktop" => Some(&custom_codex),
                 "copilot-cli" => Some(&custom_copilot),
                 "hermes" => Some(&custom_hermes),
@@ -2040,17 +2050,20 @@ mod tests {
         let mut sys = home("corrupt-yaml");
         let root = PathBuf::from(&sys.home);
         let xdg = root.join("xdg");
+        let appdata = root.join("appdata");
         let hermes_home = root.join("hermes-home");
         sys.env.insert(
             "XDG_CONFIG_HOME".to_owned(),
             xdg.to_string_lossy().into_owned(),
         );
+        sys.env
+            .insert("APPDATA".to_owned(), appdata.to_string_lossy().into_owned());
         sys.env.insert(
             "HERMES_HOME".to_owned(),
             hermes_home.to_string_lossy().into_owned(),
         );
 
-        let goose_cfg = xdg.join("goose").join("config.yaml");
+        let goose_cfg = PathBuf::from(mcp_config_path_in("goose", &sys.home, &sys.env));
         std::fs::create_dir_all(goose_cfg.parent().unwrap_or_else(|| panic!("no parent")))
             .unwrap_or_else(|e| panic!("{e}"));
         let bad_goose = "GOOSE_PROVIDER: anthropic\nextensions:\n\tbad: [unclosed\n";

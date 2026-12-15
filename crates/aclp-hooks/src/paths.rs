@@ -192,42 +192,51 @@ fn lookup_var<'a>(
         return Some(val);
     }
     if platform == Platform::Windows {
-        return vars
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
-            .filter(|v| !v.trim().is_empty());
+        return vars.iter().find_map(|(k, v)| {
+            (k.eq_ignore_ascii_case(name) && !v.trim().is_empty()).then_some(v.as_str())
+        });
     }
     None
 }
 
-fn home_from_vars(vars: &BTreeMap<String, String>, platform: Platform) -> PathBuf {
+#[must_use]
+pub fn home_dir_from_vars(vars: &BTreeMap<String, String>, platform: Platform) -> Option<PathBuf> {
     let non_empty = |k: &str| lookup_var(vars, k, platform);
     if platform == Platform::Windows {
         if let Some(profile) = non_empty("USERPROFILE") {
-            return PathBuf::from(profile);
+            return Some(PathBuf::from(profile));
         }
         if let (Some(drive), Some(path)) = (non_empty("HOMEDRIVE"), non_empty("HOMEPATH")) {
-            return PathBuf::from(format!("{drive}{path}"));
+            return Some(PathBuf::from(format!("{drive}{path}")));
         }
+        return non_empty("HOME").map(PathBuf::from);
     }
     if let Some(home) = non_empty("HOME") {
-        return PathBuf::from(home);
+        return Some(PathBuf::from(home));
     }
-    if let Some(profile) = non_empty("USERPROFILE") {
-        return PathBuf::from(profile);
-    }
-    PathBuf::from(".")
+    non_empty("USERPROFILE").map(PathBuf::from)
+}
+
+fn home_from_vars(vars: &BTreeMap<String, String>, platform: Platform) -> PathBuf {
+    home_dir_from_vars(vars, platform).unwrap_or_else(|| PathBuf::from("."))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn vars_of<const N: usize>(pairs: [(&str, &str); N]) -> BTreeMap<String, String> {
+        pairs
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect()
+    }
+
     #[test]
-    fn windows_env_lookup_is_case_insensitive() {
+    fn windows_env_lookup_is_case_insensitive_and_skips_blank_duplicates() {
         let env = HookEnv::with_paths("C:\\Users\\dev", "C:\\work")
             .with_platform(Platform::Windows)
+            .with_var("APPDATA", "   ")
             .with_var("AppData", "C:\\Users\\dev\\AppData\\Roaming")
             .with_var("xdg_config_home", "C:\\Users\\dev\\.config");
         assert_eq!(env.var("APPDATA"), Some("C:\\Users\\dev\\AppData\\Roaming"));
@@ -241,5 +250,99 @@ mod tests {
             .with_platform(Platform::Linux)
             .with_var("xdg_config_home", "/tmp/xdg");
         assert_eq!(unix.var("XDG_CONFIG_HOME"), None);
+    }
+
+    #[test]
+    fn home_dir_from_vars_follows_windows_and_unix_precedence() {
+        let both = vars_of([
+            ("HOME", "/msys/home/dev"),
+            ("USERPROFILE", "C:\\Users\\dev"),
+            ("HOMEDRIVE", "D:"),
+            ("HOMEPATH", "\\Users\\alt"),
+        ]);
+        assert_eq!(
+            home_dir_from_vars(&both, Platform::Windows),
+            Some(PathBuf::from("C:\\Users\\dev"))
+        );
+        assert_eq!(
+            home_dir_from_vars(&both, Platform::Linux),
+            Some(PathBuf::from("/msys/home/dev"))
+        );
+
+        let drive_path = vars_of([
+            ("USERPROFILE", ""),
+            ("HomeDrive", "C:"),
+            ("HomePath", "\\Users\\dev"),
+            ("HOME", "/msys/home/dev"),
+        ]);
+        assert_eq!(
+            home_dir_from_vars(&drive_path, Platform::Windows),
+            Some(PathBuf::from("C:\\Users\\dev"))
+        );
+        assert_eq!(
+            home_dir_from_vars(&drive_path, Platform::MacOs),
+            Some(PathBuf::from("/msys/home/dev"))
+        );
+
+        let partial = vars_of([("HOMEDRIVE", "C:"), ("Home", "C:\\Users\\fallback")]);
+        assert_eq!(
+            home_dir_from_vars(&partial, Platform::Windows),
+            Some(PathBuf::from("C:\\Users\\fallback"))
+        );
+        assert_eq!(home_dir_from_vars(&partial, Platform::Linux), None);
+
+        let blank_shadow = vars_of([("USERPROFILE", "  "), ("UserProfile", "C:\\Users\\mixed")]);
+        assert_eq!(
+            home_dir_from_vars(&blank_shadow, Platform::Windows),
+            Some(PathBuf::from("C:\\Users\\mixed"))
+        );
+
+        let empty = vars_of([("USERPROFILE", ""), ("HOME", "   ")]);
+        assert_eq!(home_dir_from_vars(&empty, Platform::Windows), None);
+        assert_eq!(
+            home_from_vars(&empty, Platform::Windows),
+            PathBuf::from(".")
+        );
+    }
+
+    #[test]
+    fn windows_hook_env_resolves_appdata_fallback_config_dir_and_hook_binary() {
+        let win_default =
+            HookEnv::with_paths("C:\\Users\\dev", "C:\\work").with_platform(Platform::Windows);
+        assert_eq!(
+            win_default.appdata_dir(),
+            PathBuf::from("C:\\Users\\dev")
+                .join("AppData")
+                .join("Roaming")
+        );
+        assert_eq!(
+            win_default.config_dir(),
+            PathBuf::from("C:\\Users\\dev").join(".config").join("aclp")
+        );
+        assert_eq!(
+            win_default.hook_binary_path(),
+            PathBuf::from("C:\\Users\\dev")
+                .join(".config")
+                .join("aclp")
+                .join("bin")
+                .join("aclp-hook.exe")
+        );
+
+        let win_custom = win_default
+            .clone()
+            .with_var("aclp_config_dir", "D:\\aclp-cfg");
+        assert_eq!(win_custom.config_dir(), PathBuf::from("D:\\aclp-cfg"));
+        assert_eq!(
+            win_custom.hook_binary_path(),
+            PathBuf::from("D:\\aclp-cfg")
+                .join("bin")
+                .join("aclp-hook.exe")
+        );
+
+        let unix = HookEnv::with_paths("/home/dev", "/work").with_platform(Platform::Linux);
+        assert_eq!(
+            unix.hook_binary_path(),
+            PathBuf::from("/home/dev/.config/aclp/bin/aclp-hook")
+        );
     }
 }

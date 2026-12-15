@@ -2,10 +2,10 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
-use superaligned_engine::core::compat::{Env, env_value};
+use superaligned_engine::core::compat::{Env, env_value_for};
 
 use super::install::{backup_jsonc, strip_jsonc, write_atomic};
-use super::plan::{is_absolute, path_join};
+use super::plan::{goose_config_dir_for, is_absolute, path_join};
 
 pub const MANAGED_HEADER: &str = "<!-- managed by superaligned -->";
 pub const FENCE_START: &str = "<!-- superaligned:start -->";
@@ -62,16 +62,16 @@ enum TargetSpec {
     },
 }
 
-fn xdg_config_home(home: &str, env: &Env) -> String {
-    env_value(env, "XDG_CONFIG_HOME")
+fn xdg_config_home_for(home: &str, env: &Env, windows: bool) -> String {
+    env_value_for(env, "XDG_CONFIG_HOME", windows)
         .filter(|v| is_absolute(v))
         .unwrap_or_else(|| path_join(&[home, ".config"]))
 }
 
-fn target_spec(harness: &str, home: &str, env: &Env) -> Option<TargetSpec> {
+fn target_spec_for(harness: &str, home: &str, env: &Env, windows: bool) -> Option<TargetSpec> {
     match harness {
         "claude-code" => {
-            let claude_dir = env_value(env, "CLAUDE_CONFIG_DIR")
+            let claude_dir = env_value_for(env, "CLAUDE_CONFIG_DIR", windows)
                 .filter(|v| is_absolute(v))
                 .unwrap_or_else(|| path_join(&[home, ".claude"]));
             Some(TargetSpec::StandaloneMarkdown {
@@ -101,9 +101,11 @@ fn target_spec(harness: &str, home: &str, env: &Env) -> Option<TargetSpec> {
             ]),
         }),
         "opencode" => {
-            let base = env_value(env, "OPENCODE_CONFIG_DIR")
+            let base = env_value_for(env, "OPENCODE_CONFIG_DIR", windows)
                 .filter(|v| is_absolute(v))
-                .unwrap_or_else(|| path_join(&[&xdg_config_home(home, env), "opencode"]));
+                .unwrap_or_else(|| {
+                    path_join(&[&xdg_config_home_for(home, env, windows), "opencode"])
+                });
             Some(TargetSpec::OpencodeRule {
                 rule_md: path_join(&[&base, "rules", "superaligned.md"]),
                 config_json: path_join(&[&base, "opencode.json"]),
@@ -122,17 +124,17 @@ fn target_spec(harness: &str, home: &str, env: &Env) -> Option<TargetSpec> {
             path: path_join(&[home, ".cline", "rules", "superaligned.md"]),
         }),
         "codex" => {
-            let codex_home =
-                env_value(env, "CODEX_HOME").unwrap_or_else(|| path_join(&[home, ".codex"]));
+            let codex_home = env_value_for(env, "CODEX_HOME", windows)
+                .unwrap_or_else(|| path_join(&[home, ".codex"]));
             Some(TargetSpec::FencedMarkdown {
                 path: path_join(&[&codex_home, "AGENTS.md"]),
             })
         }
         "goose" => Some(TargetSpec::FencedMarkdown {
-            path: path_join(&[&xdg_config_home(home, env), "goose", ".goosehints"]),
+            path: path_join(&[&goose_config_dir_for(home, env, windows), ".goosehints"]),
         }),
         "copilot-cli" => {
-            let copilot_home = env_value(env, "COPILOT_HOME")
+            let copilot_home = env_value_for(env, "COPILOT_HOME", windows)
                 .filter(|v| is_absolute(v))
                 .unwrap_or_else(|| path_join(&[home, ".copilot"]));
             Some(TargetSpec::FencedMarkdown {
@@ -141,6 +143,10 @@ fn target_spec(harness: &str, home: &str, env: &Env) -> Option<TargetSpec> {
         }
         _ => None,
     }
+}
+
+fn target_spec(harness: &str, home: &str, env: &Env) -> Option<TargetSpec> {
+    target_spec_for(harness, home, env, cfg!(windows))
 }
 
 #[must_use]
@@ -797,7 +803,10 @@ mod tests {
             "# My Personal Codex Rules\n\nAlways use cargo fmt.\n"
         );
 
-        let goose_path = path_join(&[&home, ".config", "goose", ".goosehints"]);
+        let goose_path = path_join(&[
+            &goose_config_dir_for(&home, &env, cfg!(windows)),
+            ".goosehints",
+        ]);
         let _ = apply_install("goose", &home, &env).unwrap_or_else(|e| panic!("{e}"));
         assert!(Path::new(&goose_path).exists());
         let removed_g = apply_uninstall("goose", &home, &env).unwrap_or_else(|e| panic!("{e}"));
@@ -962,5 +971,46 @@ mod tests {
         assert!(Path::new(&expected_cfg).exists());
 
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn goosehints_uses_appdata_on_windows_and_xdg_on_unix() {
+        let mut win_env = Env::default();
+        win_env.insert(
+            "AppData".to_owned(),
+            r"C:\Users\alice\AppData\Roaming".to_owned(),
+        );
+        win_env.insert(
+            "XDG_CONFIG_HOME".to_owned(),
+            r"C:\Users\alice\xdg".to_owned(),
+        );
+        assert_eq!(
+            target_spec_for("goose", r"C:\Users\alice", &win_env, true),
+            Some(TargetSpec::FencedMarkdown {
+                path: r"C:\Users\alice\AppData\Roaming\Block\goose\config\.goosehints".to_owned(),
+            })
+        );
+        assert_eq!(
+            target_spec_for("goose", r"C:\Users\alice", &Env::default(), true),
+            Some(TargetSpec::FencedMarkdown {
+                path: r"C:\Users\alice\AppData\Roaming\Block\goose\config\.goosehints".to_owned(),
+            })
+        );
+
+        let mut unix_env = Env::default();
+        unix_env.insert("APPDATA".to_owned(), "/ignored/appdata".to_owned());
+        unix_env.insert("XDG_CONFIG_HOME".to_owned(), "/custom/xdg".to_owned());
+        assert_eq!(
+            target_spec_for("goose", "/home/alice", &unix_env, false),
+            Some(TargetSpec::FencedMarkdown {
+                path: "/custom/xdg/goose/.goosehints".to_owned(),
+            })
+        );
+        assert_eq!(
+            target_spec_for("goose", "/home/alice", &Env::default(), false),
+            Some(TargetSpec::FencedMarkdown {
+                path: "/home/alice/.config/goose/.goosehints".to_owned(),
+            })
+        );
     }
 }
