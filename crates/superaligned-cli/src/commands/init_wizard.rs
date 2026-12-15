@@ -986,6 +986,33 @@ pub fn prompt_worker_provider_with_login<IO: TerminalIo + ?Sized>(
     }
 }
 
+fn prompt_install_service_for<IO: TerminalIo + ?Sized>(
+    io: &mut IO,
+    os: &str,
+    env: &Env,
+) -> Result<bool, PromptError> {
+    if os == "windows" {
+        confirm("Background service (Task Scheduler)")
+            .initial_value(true)
+            .interact_with(io)
+    } else if os == "macos" {
+        confirm("Background service (launchd)")
+            .initial_value(true)
+            .interact_with(io)
+    } else {
+        #[cfg(target_os = "linux")]
+        let default_yes = systemd_available(env);
+        #[cfg(not(target_os = "linux"))]
+        let default_yes = {
+            let _ = env;
+            false
+        };
+        confirm("Background service (systemd)")
+            .initial_value(default_yes)
+            .interact_with(io)
+    }
+}
+
 pub fn prompt_plan<IO: TerminalIo + ?Sized>(
     io: &mut IO,
     target: &str,
@@ -1072,24 +1099,7 @@ pub fn prompt_plan_with_login<IO: TerminalIo + ?Sized>(
         }
     };
 
-    let install_service = if cfg!(target_os = "windows") {
-        false
-    } else if cfg!(target_os = "macos") {
-        confirm("Background service (launchd)")
-            .initial_value(true)
-            .interact_with(io)?
-    } else {
-        #[cfg(target_os = "linux")]
-        let default_yes = systemd_available(env);
-        #[cfg(not(target_os = "linux"))]
-        let default_yes = {
-            let _ = env;
-            false
-        };
-        confirm("Background service (systemd)")
-            .initial_value(default_yes)
-            .interact_with(io)?
-    };
+    let install_service = prompt_install_service_for(io, std::env::consts::OS, env)?;
 
     let worker_provider = prompt_worker_provider_with_login(io, probes, run_login)?;
 
@@ -1732,12 +1742,8 @@ mod tests {
     #[test]
     fn fresh_wizard_defaults_to_local_pg_service_local_cli_and_detected_agents() {
         let env = Env::new();
-        let keys: &[u8] = if cfg!(target_os = "windows") {
-            b"\r\r\r\r"
-        } else {
-            b"\r\r\r\r\r"
-        };
-        let expected_service = if cfg!(target_os = "macos") {
+        let keys: &[u8] = b"\r\r\r\r\r";
+        let expected_service = if cfg!(any(target_os = "macos", target_os = "windows")) {
             true
         } else if cfg!(target_os = "linux") {
             systemd_available(&env)
@@ -1787,11 +1793,7 @@ mod tests {
             docker: DockerStatus::NotRunning,
             ..sample_probes()
         };
-        let keys: &[u8] = if cfg!(target_os = "windows") {
-            b"\x1b[B\r\r\r\r\r\r"
-        } else {
-            b"\x1b[B\r\r\r\r\r\r\r"
-        };
+        let keys: &[u8] = b"\x1b[B\r\r\r\r\r\r\r";
         let mut io = TestIo::new(keys.to_vec()).with_color(true);
         let plan = prompt_plan(
             &mut io,
@@ -1831,11 +1833,7 @@ mod tests {
         let mut probes = sample_probes();
         probes.ollama_running = true;
         probes.ollama_models = vec!["qwen2.5:14b".to_owned(), "llama3.2:3b".to_owned()];
-        let keys: &[u8] = if cfg!(target_os = "windows") {
-            b"\r\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r\r\x1b[B\x1b[B \r"
-        } else {
-            b"\rn\r\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r\r\x1b[B\x1b[B \r"
-        };
+        let keys: &[u8] = b"\rn\r\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r\r\x1b[B\x1b[B \r";
         let mut io = TestIo::new(keys.to_vec());
         let plan = prompt_plan(
             &mut io,
@@ -1864,11 +1862,7 @@ mod tests {
 
     #[test]
     fn existing_postgres_url_prompt_validates_scheme_and_picks_local_cli_with_login() {
-        let keys: &[u8] = if cfg!(target_os = "windows") {
-            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/superaligned\r\r\x1b[B\r\r\r"
-        } else {
-            b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/superaligned\ry\r\r\x1b[B\r\r\r"
-        };
+        let keys: &[u8] = b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/superaligned\ry\r\r\x1b[B\r\r\r";
         let mut io = TestIo::new(keys.to_vec());
         let mut logged_in = Vec::new();
         let mut login_cb = |_io: &mut TestIo, cli: &str| {
@@ -1892,7 +1886,7 @@ mod tests {
                 storage: StorageChoice::ExistingUrl(
                     "postgres://u@127.0.0.1:5432/superaligned".to_owned()
                 ),
-                install_service: !cfg!(target_os = "windows"),
+                install_service: true,
                 worker_provider: WorkerProviderChoice::Harness("codex".to_owned()),
                 embeddings: EmbeddingsChoice::Off,
                 harnesses: vec!["claude-code", "pi"],
@@ -1902,6 +1896,26 @@ mod tests {
             io.plain_output()
                 .contains("must start with postgres:// or postgresql://")
         );
+    }
+
+    #[test]
+    fn windows_wizard_prompts_for_task_scheduler_with_default_true() {
+        let mut io_yes = TestIo::new(b"\r".to_vec());
+        let picked_yes = prompt_install_service_for(&mut io_yes, "windows", &Env::new())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(picked_yes);
+        assert!(
+            io_yes
+                .plain_output()
+                .contains("Background service (Task Scheduler)"),
+            "{}",
+            io_yes.plain_output()
+        );
+
+        let mut io_no = TestIo::new(b"n\r".to_vec());
+        let picked_no = prompt_install_service_for(&mut io_no, "windows", &Env::new())
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!picked_no);
     }
 
     #[test]

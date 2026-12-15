@@ -38,7 +38,7 @@ superaligned doctor
 superaligned serve
 ```
 
-The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback. It stores everything in PostgreSQL. In a terminal, `superaligned init` runs an interactive setup wizard that lets you pick storage (local Docker-free PostgreSQL 18 under `~/.superaligned/`, Docker `postgres:18-alpine`, or an existing PostgreSQL URL), optionally installs the background service, and connects detected agent harnesses. Local Docker-free PostgreSQL 18 binaries on Apple Silicon require macOS 15 or newer; on older macOS releases, pass `--docker` or `--database-url <url>`. Pass `--yes` (or set `SUPERALIGNED_NO_PROMPT=1`) for non-interactive local PostgreSQL 18 setup (`--yes` is idempotent and keeps an existing config unless `--force` is passed), `--docker` for Docker, or `--database-url <url>` for an external PostgreSQL 18 server. To run Superaligned itself in Docker, see [self-hosting.md](self-hosting.md).
+The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback. It stores everything in PostgreSQL. In a terminal, `superaligned init` runs an interactive setup wizard that lets you pick storage (local Docker-free PostgreSQL 18 under `~/.superaligned/`, Docker `postgres:18-alpine`, or an existing PostgreSQL URL), optionally installs the background service, and connects detected agent harnesses. Local Docker-free PostgreSQL 18 binaries on macOS require macOS 15 or newer (both Apple Silicon and Intel); on older macOS releases, pass `--docker`, `--database-url <url>`, or `--cloud`. On Windows ARM64, local PostgreSQL 18 runs the pinned `x86_64` Windows binaries under Windows 11 Prism emulation. Pass `--yes` (or set `SUPERALIGNED_NO_PROMPT=1`) for non-interactive local PostgreSQL 18 setup (`--yes` is idempotent and keeps an existing config unless `--force` is passed), `--docker` for Docker, or `--database-url <url>` for an external PostgreSQL 18 server. To run Superaligned itself in Docker, see [self-hosting.md](self-hosting.md).
 
 ## Write and recall without a model
 
@@ -91,7 +91,7 @@ To target one harness specifically, run `superaligned connect <harness>` (for ex
 
 ## Run in the background
 
-`superaligned service install` keeps Superaligned running in the background: it starts at login and restarts after a crash, using a launchd agent on macOS or a systemd user unit on Linux. A login-time service does not start after a reboot until someone logs in; on Linux, `loginctl enable-linger` starts it at boot.
+`superaligned service install` keeps Superaligned running in the background: it starts at login using a launchd agent on macOS, a systemd user unit on Linux, or a per-user Task Scheduler logon task (with an `HKCU\...\Run` fallback when Task Scheduler access is restricted) on Windows. Manage it with `superaligned service <install|uninstall|start|stop|restart|status>`. A login-time service does not start after a reboot until someone logs in; on Linux, `loginctl enable-linger` starts it at boot.
 
 Use `superaligned service status` and `superaligned doctor` to check where the server runs, whether PostgreSQL is ready, and which agents are connected.
 

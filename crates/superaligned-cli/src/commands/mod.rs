@@ -26,4 +26,5 @@ pub mod tool;
 pub mod uninstall;
 pub mod update;
 pub mod use_mode;
+pub mod windows_service;
 pub mod worker;

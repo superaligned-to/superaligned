@@ -602,6 +602,79 @@ fn uninstall<O: Ops>(c: &Linux<'_, O>) -> CommandResult {
     res(u32::from(!err.is_empty()), out, err)
 }
 
+async fn start<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> CommandResult {
+    if needs_server_migration(c) || needs_worker_migration(c) {
+        return install(cfg, config_path, c).await;
+    }
+    let Some((unit_name, _)) = c.active_unit() else {
+        let msg = format!("{UNIT} is not installed. Run `superaligned service install` first.");
+        return res(1, Vec::new(), vec![msg]);
+    };
+
+    let done = systemctl(c, &["start", unit_name]);
+    if done.status != Some(0) {
+        return res(1, Vec::new(), vec![failed("start", &done)]);
+    }
+
+    if await_answer(cfg, c.ops, START_TIMEOUT_MS).await != Health::Answering {
+        let msg = format!(
+            "server ({unit_name}) started but nothing answered on {}:{}; check {}",
+            cfg.listen_address,
+            cfg.listen_port,
+            server_log_path(&c.home)
+        );
+        return res(1, vec![format!("started {unit_name}")], vec![msg]);
+    }
+
+    let mut out = vec![format!("started {unit_name}"), listening(cfg)];
+    if let Some((w_unit, _)) = c.active_worker_unit() {
+        let w_done = systemctl(c, &["start", w_unit]);
+        if w_done.status != Some(0) {
+            return res(
+                1,
+                out,
+                vec![format!(
+                    "server is listening on {}:{}, but worker ({w_unit}) failed to start: {}; check {}",
+                    cfg.listen_address,
+                    cfg.listen_port,
+                    failed("start", &w_done),
+                    worker_log_path(&c.home)
+                )],
+            );
+        }
+        out.push(format!("started {w_unit}"));
+    }
+    res(0, out, Vec::new())
+}
+
+fn stop<O: Ops>(c: &Linux<'_, O>) -> CommandResult {
+    let active_srv = c.active_unit();
+    let active_wk = c.active_worker_unit();
+    if active_srv.is_none() && active_wk.is_none() {
+        let msg = format!("{UNIT} is not installed. Run `superaligned service install` first.");
+        return res(1, Vec::new(), vec![msg]);
+    }
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    if let Some((w_unit, _)) = active_wk {
+        let w_done = systemctl(c, &["stop", w_unit]);
+        if w_done.status == Some(0) || is_unit_missing_or_unloaded(&w_done) {
+            out.push(format!("stopped {w_unit}"));
+        } else {
+            err.push(failed("stop", &w_done));
+        }
+    }
+    if let Some((unit_name, _)) = active_srv {
+        let done = systemctl(c, &["stop", unit_name]);
+        if done.status == Some(0) || is_unit_missing_or_unloaded(&done) {
+            out.push(format!("stopped {unit_name}"));
+        } else {
+            err.push(failed("stop", &done));
+        }
+    }
+    res(u32::from(!err.is_empty()), out, err)
+}
+
 async fn restart<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> CommandResult {
     if needs_server_migration(c) || needs_worker_migration(c) {
         return install(cfg, config_path, c).await;
@@ -925,6 +998,49 @@ pub fn run_cloud_worker<O: Ops>(
             }
             res(u32::from(!err.is_empty()), out, err)
         }
+        Some("start") => {
+            if needs_worker_migration(c) {
+                return install_cloud_worker(server_url, c);
+            }
+            let Some((w_unit, _)) = c.active_worker_unit() else {
+                return res(
+                    1,
+                    Vec::new(),
+                    vec![format!(
+                        "{WORKER_UNIT} is not installed. Run `superaligned service install` first."
+                    )],
+                );
+            };
+            let done = systemctl(c, &["start", w_unit]);
+            if done.status != Some(0) {
+                return res(
+                    1,
+                    Vec::new(),
+                    vec![failed(&format!("start {w_unit}"), &done)],
+                );
+            }
+            res(0, vec![format!("started {w_unit}")], Vec::new())
+        }
+        Some("stop") => {
+            let Some((w_unit, _)) = c.active_worker_unit() else {
+                return res(
+                    1,
+                    Vec::new(),
+                    vec![format!(
+                        "{WORKER_UNIT} is not installed. Run `superaligned service install` first."
+                    )],
+                );
+            };
+            let done = systemctl(c, &["stop", w_unit]);
+            if done.status != Some(0) && !is_unit_missing_or_unloaded(&done) {
+                return res(
+                    1,
+                    Vec::new(),
+                    vec![failed(&format!("stop {w_unit}"), &done)],
+                );
+            }
+            res(0, vec![format!("stopped {w_unit}")], Vec::new())
+        }
         Some("restart") => {
             if needs_worker_migration(c) {
                 return install_cloud_worker(server_url, c);
@@ -971,6 +1087,8 @@ pub async fn run<O: Ops>(
     Some(match sub {
         Some("install") => install(cfg, config_path, c).await,
         Some("uninstall") => uninstall(c),
+        Some("start") => start(cfg, config_path, c).await,
+        Some("stop") => stop(c),
         Some("restart") => restart(cfg, config_path, c).await,
         Some("status") => status(cfg, c).await,
         _ => return None,
@@ -2008,6 +2126,94 @@ mod tests {
         assert!(rst_err.contains("server is listening"), "{rst_err}");
         assert!(rst_err.contains(WORKER_UNIT), "{rst_err}");
         assert!(rst_err.contains(&worker_log_path(&home)), "{rst_err}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn systemd_stop_and_start_manage_local_and_cloud_units() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root =
+            std::env::temp_dir().join(format!("superaligned-unit-ss-{}", uuid::Uuid::new_v4()));
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap_or_else(|e| panic!("{e}"));
+        let sa_exe = bin.join("superaligned");
+        let worker_exe = bin.join("superaligned-worker");
+        std::fs::write(&sa_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&worker_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&sa_exe, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&worker_exe, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let home = root.to_string_lossy().into_owned();
+        let seen = std::sync::Mutex::new(Vec::<String>::new());
+        let fake = |p: &str, a: &[&str]| {
+            seen.lock()
+                .unwrap_or_else(|e| panic!("{e}"))
+                .push(format!("{p} {}", a.join(" ")));
+            Exec {
+                status: Some(0),
+                stdout: "yes\n".to_owned(),
+                stderr: String::new(),
+            }
+        };
+        let c = Linux {
+            home: home.clone(),
+            xdg_config_home: None,
+            user: "rob".to_owned(),
+            exe: sa_exe.to_string_lossy().into_owned(),
+            env_path: bin.to_string_lossy().into_owned(),
+            run: &fake,
+            ops: &Quiet,
+        };
+        let cfg = test_cfg();
+
+        let inst = super::run(&cfg, Some("install"), "/x.toml", &c)
+            .await
+            .unwrap_or_else(|| panic!("install"));
+        assert_eq!(inst.exit_code, 0, "{:?}", inst.err);
+
+        let stopped = super::run(&cfg, Some("stop"), "/x.toml", &c)
+            .await
+            .unwrap_or_else(|| panic!("stop"));
+        assert_eq!(stopped.exit_code, 0, "{:?}", stopped.err);
+        assert!(Path::new(&unit_path(&home)).exists());
+        assert!(Path::new(&worker_unit_path(&home)).exists());
+
+        let started = super::run(&cfg, Some("start"), "/x.toml", &c)
+            .await
+            .unwrap_or_else(|| panic!("start"));
+        assert_eq!(started.exit_code, 0, "{:?}", started.err);
+
+        let cw_stop = run_cloud_worker(Some("stop"), "https://app.example", &c);
+        assert_eq!(cw_stop.exit_code, 0, "{:?}", cw_stop.err);
+        let cw_start = run_cloud_worker(Some("start"), "https://app.example", &c);
+        assert_eq!(cw_start.exit_code, 0, "{:?}", cw_start.err);
+
+        let calls = seen.lock().map(|s| s.clone()).unwrap_or_default();
+        assert!(
+            calls
+                .iter()
+                .any(|l| l == "systemctl --user stop superaligned.service")
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|l| l == "systemctl --user stop superaligned-worker.service")
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|l| l == "systemctl --user start superaligned.service")
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|l| l == "systemctl --user start superaligned-worker.service")
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

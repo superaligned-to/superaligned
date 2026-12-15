@@ -66,7 +66,7 @@ pub fn target(h: &Host) -> Result<&'static str, String> {
             let v = h.macos.unwrap_or(0);
             if v < MIN_MACOS {
                 return Err(format!(
-                    "local PostgreSQL needs macOS {MIN_MACOS} or newer (this Mac reports {}); pass --docker or --database-url <url>",
+                    "local PostgreSQL needs macOS {MIN_MACOS} or newer (this Mac reports {}); pass --docker, --database-url <url>, or --cloud",
                     h.macos
                         .map_or_else(|| "an unknown version".to_owned(), |v| v.to_string())
                 ));
@@ -83,7 +83,7 @@ pub fn target(h: &Host) -> Result<&'static str, String> {
             (_, true) => "x86_64-unknown-linux-gnu",
             (_, false) => "x86_64-unknown-linux-musl",
         }),
-        "windows" if arch == "x86_64" => Ok("x86_64-pc-windows-msvc"),
+        "windows" => Ok("x86_64-pc-windows-msvc"),
         os => Err(format!("local PostgreSQL is not supported on {os}")),
     }
 }
@@ -132,6 +132,10 @@ mod tests {
                 h("windows", "x86_64", false, None),
                 Ok("x86_64-pc-windows-msvc"),
             ),
+            (
+                h("windows", "aarch64", false, None),
+                Ok("x86_64-pc-windows-msvc"),
+            ),
         ];
         for (host, want) in cases {
             assert_eq!(
@@ -159,21 +163,28 @@ mod tests {
 
     #[test]
     fn an_old_mac_or_unknown_platform_is_refused() {
-        let e = target(&h("macos", "aarch64", false, Some(14)))
-            .err()
-            .unwrap_or_default();
-        assert!(
-            e.contains("macOS 15 or newer") && e.contains("reports 14"),
-            "{e}"
-        );
+        for (arch, ver) in [("aarch64", 13), ("x86_64", 13), ("aarch64", 14)] {
+            let e = target(&h("macos", arch, false, Some(ver)))
+                .err()
+                .unwrap_or_default();
+            assert!(
+                e.contains("macOS 15 or newer")
+                    && e.contains(&format!("reports {ver}"))
+                    && e.contains("--docker")
+                    && e.contains("--database-url")
+                    && e.contains("--cloud"),
+                "{e}"
+            );
+        }
         assert!(
             target(&h("macos", "aarch64", false, None))
                 .err()
                 .unwrap_or_default()
                 .contains("unknown")
         );
-        assert!(target(&h("windows", "aarch64", false, None)).is_err());
+        assert!(target(&h("windows", "x86", false, None)).is_err());
         assert!(target(&h("linux", "riscv64", true, None)).is_err());
+        assert!(target(&h("freebsd", "x86_64", false, None)).is_err());
         assert_eq!(macos_major("15.7.1\n"), Some(15));
         assert_eq!(macos_major("26.5.2"), Some(26));
     }
