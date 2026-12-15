@@ -6,7 +6,7 @@ use crate::adapters::command::{
     hook_line, merge_structured_content, non_empty_str, quote_arg, spec_timeout_ms, to_messages,
 };
 use crate::edits::MANAGED;
-use crate::paths::HookEnv;
+use crate::paths::{HookEnv, Platform};
 use crate::run::VERSION;
 use crate::types::{
     BlockEdit, Edit, FileEdit, HarnessId, HookMessage, HookOutput, Outcome, Plan, PlanOptions,
@@ -77,8 +77,13 @@ impl Adapter for GooseAdapter {
     }
 
     fn detect(&self, env: &HookEnv) -> bool {
-        env.home.join(".config").join("goose").exists()
-            || env.xdg_config_dir().join("goose").exists()
+        match env.platform {
+            Platform::Windows => env.appdata_dir().join("Block").join("goose").exists(),
+            _ => {
+                env.home.join(".config").join("goose").exists()
+                    || env.xdg_config_dir().join("goose").exists()
+            }
+        }
     }
 
     fn plan(&self, env: &HookEnv, opts: &PlanOptions) -> Plan {
@@ -252,9 +257,72 @@ impl Adapter for CrushAdapter {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
     use super::*;
-    use crate::paths::Platform;
     use crate::types::{HookRuntime, Scope};
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "aclp-observe-extra-{tag}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap_or_else(|e| panic!("{e}"));
+        root
+    }
+
+    #[test]
+    fn goose_detects_appdata_block_goose_on_windows_and_xdg_on_unix() {
+        let root = temp_root("goose");
+        let home = root.join("home");
+        let cwd = root.join("cwd");
+        let appdata = root.join("appdata");
+        let xdg = root.join("xdg");
+        for dir in [&home, &cwd, &appdata, &xdg] {
+            fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{e}"));
+        }
+
+        let win_env = HookEnv::with_paths(&home, &cwd)
+            .with_platform(Platform::Windows)
+            .with_var("AppData", appdata.to_string_lossy().into_owned())
+            .with_var("XDG_CONFIG_HOME", xdg.to_string_lossy().into_owned());
+        let win_fallback = HookEnv::with_paths(&home, &cwd).with_platform(Platform::Windows);
+        let unix_env = HookEnv::with_paths(&home, &cwd)
+            .with_platform(Platform::Linux)
+            .with_var("APPDATA", appdata.to_string_lossy().into_owned())
+            .with_var("XDG_CONFIG_HOME", xdg.to_string_lossy().into_owned());
+
+        assert!(!GOOSE.detect(&win_env));
+        assert!(!GOOSE.detect(&win_fallback));
+        assert!(!GOOSE.detect(&unix_env));
+
+        fs::create_dir_all(xdg.join("goose")).unwrap_or_else(|e| panic!("{e}"));
+        assert!(GOOSE.detect(&unix_env));
+        assert!(!GOOSE.detect(&win_env));
+
+        fs::create_dir_all(appdata.join("Block").join("goose")).unwrap_or_else(|e| panic!("{e}"));
+        assert!(GOOSE.detect(&win_env));
+        assert!(!GOOSE.detect(&win_fallback));
+
+        fs::create_dir_all(
+            home.join("AppData")
+                .join("Roaming")
+                .join("Block")
+                .join("goose"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(GOOSE.detect(&win_fallback));
+
+        let unix_appdata_only = HookEnv::with_paths(root.join("other-home"), &cwd)
+            .with_platform(Platform::MacOs)
+            .with_var("APPDATA", appdata.to_string_lossy().into_owned());
+        assert!(!GOOSE.detect(&unix_appdata_only));
+
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn crush_uses_windows_quoting_on_windows_and_unix_quoting_on_unix() {

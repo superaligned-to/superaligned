@@ -109,7 +109,7 @@ fn make_release_archive_opts(
         &format!("#!/bin/sh\necho \"aclp-hook {version}\"\n"),
     );
     let archive = root.join(format!("archive-{}.tar.gz", uuid::Uuid::new_v4().simple()));
-    let status = std::process::Command::new("tar")
+    let status = crate::platform::command("tar")
         .arg("-czf")
         .arg(&archive)
         .arg("-C")
@@ -147,7 +147,7 @@ async fn extract_ignores_archive_ownership() {
     let root = temp_dir("owner");
     let stage = root.join("stage");
     write_exec_script(&stage.join("superaligned"), "#!/bin/sh\necho ok\n");
-    let gnu = std::process::Command::new("tar")
+    let gnu = crate::platform::command("tar")
         .arg("--version")
         .output()
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("GNU tar"));
@@ -157,7 +157,7 @@ async fn extract_ignores_archive_ownership() {
         &["--uid", "4242", "--gid", "4242"]
     };
     let archive = root.join("foreign.tar.gz");
-    let status = std::process::Command::new("tar")
+    let status = crate::platform::command("tar")
         .args(owner_args)
         .arg("-czf")
         .arg(&archive)
@@ -167,7 +167,7 @@ async fn extract_ignores_archive_ownership() {
         .status()
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(status.success());
-    let listing = std::process::Command::new("tar")
+    let listing = crate::platform::command("tar")
         .args(["--numeric-owner", "-tvzf"])
         .arg(&archive)
         .output()
@@ -581,7 +581,7 @@ async fn end_to_end_check_checksum_refusal_desktop_guard_and_atomic_update() {
         (&worker_bin, "superaligned-worker 0.9.0"),
         (&bin_dir.join("aclp-hook"), "aclp-hook 0.9.0"),
     ] {
-        let out = std::process::Command::new(bin)
+        let out = crate::platform::command(bin)
             .arg("--version")
             .output()
             .unwrap_or_else(|e| panic!("{e}"));
@@ -761,7 +761,7 @@ async fn checksum_mismatch_and_broken_binary_refuse_to_touch_installed_files() {
     assert!(!bin_dir.join("aclp-hook").exists());
     fs::remove_dir(&blocked).unwrap_or_else(|e| panic!("{e}"));
 
-    let out = std::process::Command::new(&main_bin)
+    let out = crate::platform::command(&main_bin)
         .arg("--version")
         .output()
         .unwrap_or_else(|e| panic!("{e}"));
@@ -912,7 +912,7 @@ async fn force_on_desktop_app_symlink_replaces_symlink_without_touching_app_bund
             .file_type()
             .is_symlink()
     );
-    let link_out = std::process::Command::new(&link)
+    let link_out = crate::platform::command(&link)
         .arg("--version")
         .output()
         .unwrap_or_else(|e| panic!("{e}"));
@@ -920,7 +920,7 @@ async fn force_on_desktop_app_symlink_replaces_symlink_without_touching_app_bund
         String::from_utf8_lossy(&link_out.stdout).trim(),
         "superaligned 0.9.5"
     );
-    let app_out = std::process::Command::new(&app_bin)
+    let app_out = crate::platform::command(&app_bin)
         .arg("--version")
         .output()
         .unwrap_or_else(|e| panic!("{e}"));
@@ -969,7 +969,7 @@ impl ServiceRestartOps for FakeRestartOps {
         self.installed.clone()
     }
 
-    fn restart_worker_only(&self, _sys: &Sys) -> Result<(), String> {
+    async fn restart_worker_only(&self, _sys: &Sys) -> Result<(), String> {
         self.record("restart_worker_only");
         Ok(())
     }

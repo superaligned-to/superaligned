@@ -40,10 +40,7 @@ pub fn real_harness_probe(home: &str, env: &Env) -> HarnessProbe {
         env: env.clone(),
         read_text: Box::new(|p| std::fs::read_to_string(p).ok()),
         hook_version: Box::new(|p| {
-            let out = std::process::Command::new(p)
-                .arg("--version")
-                .output()
-                .ok()?;
+            let out = crate::platform::command(p).arg("--version").output().ok()?;
             out.status
                 .success()
                 .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
@@ -154,6 +151,15 @@ pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> Command
         }
     } else if cfg!(target_os = "linux") {
         let (out, err) = super::systemd::doctor_report(cfg, &super::systemd::real_ctx(sys)).await;
+        res.out.extend(out);
+        if !err.is_empty() {
+            res.err.extend(err);
+            res.exit_code = 1;
+        }
+    } else if cfg!(target_os = "windows") {
+        let (out, err) =
+            super::windows_service::doctor_report(cfg, &super::windows_service::real_ctx(sys))
+                .await;
         res.out.extend(out);
         if !err.is_empty() {
             res.err.extend(err);

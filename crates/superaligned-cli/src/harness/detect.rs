@@ -239,7 +239,7 @@ pub fn parse_version(raw: &str) -> Option<String> {
 }
 
 fn version_of(bin: &Path) -> Option<String> {
-    let mut cmd = Command::new(bin);
+    let mut cmd = platform::command(bin);
     cmd.arg("--version");
     let (code, out) = run_with_timeout(cmd, VERSION_WAIT)?;
     if code != Some(0) {

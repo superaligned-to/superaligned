@@ -469,7 +469,7 @@ pub fn command(
     dir: &Path,
 ) -> Result<Command, String> {
     let program = resolve_program(bin.unwrap_or(kind.default_bin()));
-    let mut cmd = Command::new(&program);
+    let mut cmd = aclp_hooks::process::tokio_command(&program);
     match kind {
         HarnessKind::ClaudeCode => {
             let mut server = json!({"type": "http", "url": mcp.url});

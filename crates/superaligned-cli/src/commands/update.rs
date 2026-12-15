@@ -9,7 +9,7 @@ use superaligned_engine::core::compat::{Env, env_value};
 use superaligned_engine::service::config::{load_config_file, read_config_path};
 
 use crate::args::{has, last_of, parse_long};
-use crate::commands::{service, systemd};
+use crate::commands::{service, systemd, windows_service};
 use crate::http::failure_text;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -268,7 +268,10 @@ pub enum ServiceHook {
 trait ServiceRestartOps {
     fn detect_loaded(&self, sys: &Sys) -> (bool, bool, bool);
     fn installed_config(&self, sys: &Sys) -> Option<String>;
-    fn restart_worker_only(&self, sys: &Sys) -> Result<(), String>;
+    fn restart_worker_only(
+        &self,
+        sys: &Sys,
+    ) -> impl std::future::Future<Output = Result<(), String>>;
     fn install_cloud_worker(&self, sys: &Sys) -> impl std::future::Future<Output = CommandResult>;
     fn install_local_service(
         &self,
@@ -288,6 +291,8 @@ impl ServiceRestartOps for RealServiceRestartOps {
             service::detect_loaded(&service::real_ctx(sys))
         } else if cfg!(target_os = "linux") {
             systemd::detect_loaded(&systemd::real_ctx(sys))
+        } else if cfg!(target_os = "windows") {
+            windows_service::detect_loaded(&windows_service::real_ctx(sys))
         } else {
             (false, false, false)
         }
@@ -298,16 +303,20 @@ impl ServiceRestartOps for RealServiceRestartOps {
             service::installed_config(&sys.home)
         } else if cfg!(target_os = "linux") {
             systemd::installed_config(&systemd::real_ctx(sys))
+        } else if cfg!(target_os = "windows") {
+            windows_service::installed_config(&sys.home)
         } else {
             None
         }
     }
 
-    fn restart_worker_only(&self, sys: &Sys) -> Result<(), String> {
+    async fn restart_worker_only(&self, sys: &Sys) -> Result<(), String> {
         if cfg!(target_os = "macos") {
             service::restart_worker_only(&service::real_ctx(sys))
         } else if cfg!(target_os = "linux") {
             systemd::restart_worker_only(&systemd::real_ctx(sys))
+        } else if cfg!(target_os = "windows") {
+            windows_service::restart_worker_only(&windows_service::real_ctx(sys)).await
         } else {
             Err("background service management is not supported on this platform".to_owned())
         }
@@ -353,7 +362,7 @@ async fn restart_service_with<R: ServiceRestartOps>(
         return command_result_to_restart(ops.install_cloud_worker(sys).await);
     }
     if !server_loaded && !needs_migration {
-        return match ops.restart_worker_only(sys) {
+        return match ops.restart_worker_only(sys).await {
             Ok(()) => ServiceRestart::Restarted,
             Err(msg) => ServiceRestart::Failed(msg),
         };
@@ -383,7 +392,11 @@ async fn restart_service_if_loaded(
     if let ServiceHook::Stub(f) = hook {
         return f();
     }
-    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+    if !cfg!(any(
+        target_os = "macos",
+        target_os = "linux",
+        target_os = "windows"
+    )) {
         return ServiceRestart::NotLoaded;
     }
     let ops = RealServiceRestartOps {

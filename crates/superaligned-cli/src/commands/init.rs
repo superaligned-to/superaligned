@@ -5,7 +5,6 @@ use std::time::Duration;
 use superaligned_engine::core::access::GraphName;
 use superaligned_engine::core::compat::{env_value, state_dir};
 use superaligned_engine::service::config::{load_config_file, read_config_path};
-use tokio::process::Command;
 use toml_edit::DocumentMut;
 
 use crate::args::{has, last_of, parse_long};
@@ -252,7 +251,7 @@ pub(crate) const DEFAULT_LISTEN_PORT: u16 = 8787;
 const NO_URL: &str = "# database_url = \"postgres://user:password@host:5432/db\"\n";
 
 async fn docker(args: &[&str], env: Option<(&str, &str)>) -> std::io::Result<Output> {
-    let mut cmd = Command::new("docker");
+    let mut cmd = crate::platform::tokio_command("docker");
     cmd.args(args).stdin(std::process::Stdio::null());
     if let Some((k, v)) = env {
         cmd.env(k, v);
