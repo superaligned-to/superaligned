@@ -300,38 +300,6 @@ pub fn scenarios_for_all_24(cwd: &str) -> Vec<HarnessScenario> {
             expected_render: None,
         },
         HarnessScenario {
-            harness: HarnessId::GeminiCli,
-            prompt: Some((
-                "BeforeAgent",
-                json!({ "session_id": "gem-1", "cwd": cwd, "prompt": "How is Orbit deployed?" }),
-                "How is Orbit deployed?",
-            )),
-            tool_done: (
-                "AfterTool",
-                json!({
-                    "session_id": "gem-1",
-                    "tool_name": "read_file",
-                    "tool_input": { "path": "a.rs" },
-                    "tool_response": "fn main() {}"
-                }),
-                "read_file",
-            ),
-            assistant_reply: (
-                "AfterAgent",
-                json!({
-                    "session_id": "gem-1",
-                    "prompt_response": "Orbit deploys via Coolify."
-                }),
-                "Orbit deploys via Coolify.",
-            ),
-            session_end: Some(std_end("gem-1")),
-            compaction: Some((
-                "PreCompress",
-                json!({ "session_id": "gem-1", "trigger": "auto" }),
-            )),
-            expected_render: Some(RenderExpectation::HookSpecific("BeforeAgent")),
-        },
-        HarnessScenario {
             harness: HarnessId::CopilotCli,
             prompt: Some((
                 "userPromptTransformed",

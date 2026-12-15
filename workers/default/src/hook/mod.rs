@@ -2543,7 +2543,6 @@ pub(super) fn harness_supports_session_context(harness: aclp_hooks::HarnessId) -
         harness,
         aclp_hooks::HarnessId::ClaudeCode
             | aclp_hooks::HarnessId::Codex
-            | aclp_hooks::HarnessId::GeminiCli
             | aclp_hooks::HarnessId::DevinCli
             | aclp_hooks::HarnessId::QwenCode
             | aclp_hooks::HarnessId::Droid
@@ -2558,7 +2557,6 @@ pub(super) fn harness_supports_tool_context(harness: aclp_hooks::HarnessId) -> b
         harness,
         aclp_hooks::HarnessId::ClaudeCode
             | aclp_hooks::HarnessId::Codex
-            | aclp_hooks::HarnessId::GeminiCli
             | aclp_hooks::HarnessId::DevinCli
             | aclp_hooks::HarnessId::QwenCode
             | aclp_hooks::HarnessId::Droid
@@ -4656,9 +4654,7 @@ mod tests {
         ];
         let tool_events = [
             "PreToolUse",
-            "BeforeTool",
             "PostToolUse",
-            "AfterTool",
             "PostToolUseFailure",
             "BeforeToolCall",
             "AfterToolCall",

@@ -22,7 +22,7 @@
   <sub>Works with</sub><br>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logos/works-with-dark.svg">
-    <img alt="Works with Claude Code, Codex, OpenCode, OpenClaw, Hermes, Cursor, Gemini CLI, Copilot CLI, Kiro CLI, Amp, Cline CLI, Devin CLI, and Claude Desktop" src="assets/logos/works-with-light.svg" width="100%">
+    <img alt="Works with Claude Code, Codex, OpenCode, OpenClaw, Hermes, Cursor, Copilot CLI, Kiro CLI, Amp, Cline CLI, Devin CLI, and Claude Desktop" src="assets/logos/works-with-light.svg" width="100%">
   </picture>
   <br>
   <sub>Agent harnesses via zero-Node <a href="https://github.com/superaligned-to/aclp">ACLP</a> hooks, Streamable HTTP MCP clients, native OpenClaw &amp; Hermes plugins, and official TypeScript, Python, and Rust SDKs.</sub>
@@ -54,7 +54,7 @@ Update anytime with `superaligned update` (pass `--check` to check without modif
 
 ## Agent setup prompt
 
-Paste this into any agent with a shell (Claude Code, Codex, OpenClaw, Cursor, Hermes, OpenCode, Gemini CLI, etc.):
+Paste this into any agent with a shell (Claude Code, Codex, OpenClaw, Cursor, Hermes, OpenCode, etc.):
 
 ```text
 Install and set up Superaligned as my local persistent memory graph:

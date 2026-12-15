@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::adapters::command::{Canonical, HookSpec, claude_input, context_hook};
 use crate::adapters::hook_spec::{HookAdapter, default_root, no_extra};
@@ -55,26 +55,6 @@ const CODEX_EVENTS: &[&str] = &[
     "SubagentStart",
     "SubagentStop",
     "Stop",
-    "SessionEnd",
-];
-
-const GEMINI_HOOKS: &[HookSpec] = &[
-    HookSpec::plain("SessionStart", 5_000),
-    HookSpec::plain("BeforeAgent", 15_000),
-    HookSpec::matched("BeforeTool", "*", 5_000),
-    HookSpec::matched("AfterTool", "*", 5_000),
-    HookSpec::plain("PreCompress", 5_000),
-    HookSpec::plain("AfterAgent", 10_000),
-    HookSpec::plain("SessionEnd", 5_000),
-];
-
-const GEMINI_EVENTS: &[&str] = &[
-    "SessionStart",
-    "BeforeAgent",
-    "BeforeTool",
-    "AfterTool",
-    "PreCompress",
-    "AfterAgent",
     "SessionEnd",
 ];
 
@@ -172,33 +152,6 @@ fn render_standard(event: &str, outcome: &Outcome, _payload: Option<&Value>) -> 
     )
 }
 
-fn render_gemini(event: &str, outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
-    context_hook(
-        event,
-        "BeforeAgent",
-        "BeforeAgent",
-        Some("BeforeTool"),
-        outcome,
-    )
-}
-
-fn gemini_handler(command: &str, timeout: u64) -> Value {
-    json!({ "type": "command", "name": "aclp", "command": command, "timeout": timeout })
-}
-
-fn gemini_alias(event: &str) -> Option<Canonical> {
-    match event {
-        "SessionStart" => Some(Canonical::SessionStart),
-        "BeforeAgent" => Some(Canonical::UserPromptSubmit),
-        "BeforeTool" => Some(Canonical::PreToolUse),
-        "AfterTool" => Some(Canonical::PostToolUse),
-        "PreCompress" => Some(Canonical::PreCompact),
-        "AfterAgent" => Some(Canonical::Stop),
-        "SessionEnd" => Some(Canonical::SessionEnd),
-        _ => None,
-    }
-}
-
 fn scope_base<'a>(env: &'a HookEnv, opts: &PlanOptions) -> &'a Path {
     match opts.scope {
         Scope::Project => &env.cwd,
@@ -212,10 +165,6 @@ fn claude_home(env: &HookEnv) -> PathBuf {
 
 fn codex_home(env: &HookEnv) -> PathBuf {
     env.env_path("CODEX_HOME", env.home.join(".codex"))
-}
-
-fn gemini_home(env: &HookEnv) -> PathBuf {
-    env.env_path("GEMINI_CLI_HOME", env.home.join(".gemini"))
 }
 
 fn devin_home(env: &HookEnv) -> PathBuf {
@@ -233,13 +182,6 @@ fn codex_path(env: &HookEnv, opts: &PlanOptions) -> PathBuf {
     match opts.scope {
         Scope::Project => env.cwd.join(".codex").join("hooks.json"),
         Scope::User => codex_home(env).join("hooks.json"),
-    }
-}
-
-fn gemini_path(env: &HookEnv, opts: &PlanOptions) -> PathBuf {
-    match opts.scope {
-        Scope::Project => env.cwd.join(".gemini").join("settings.json"),
-        Scope::User => gemini_home(env).join("settings.json"),
     }
 }
 
@@ -295,24 +237,6 @@ pub static CODEX: HookAdapter = HookAdapter {
     usage: Some(codex_turn_usage),
     render_fn: render_standard,
     notes: &["Codex asks you to review and trust new hooks (/hooks) before they run."],
-};
-
-pub static GEMINI_CLI: HookAdapter = HookAdapter {
-    id: HarnessId::GeminiCli,
-    name: "Gemini CLI",
-    support: Support::Lifecycle,
-    events: GEMINI_EVENTS,
-    home: gemini_home,
-    path: gemini_path,
-    root: default_root,
-    hooks: GEMINI_HOOKS,
-    alias: gemini_alias,
-    handler: Some(gemini_handler),
-    extra: no_extra,
-    normalize: claude_input,
-    usage: None,
-    render_fn: render_gemini,
-    notes: &["Gemini CLI reads hooks at startup; restart it. Hook timeouts are in milliseconds."],
 };
 
 pub static DEVIN_CLI: HookAdapter = HookAdapter {

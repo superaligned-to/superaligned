@@ -775,9 +775,9 @@ mod tests {
     fn every_mcp_and_aclp_harness_can_be_connected() {
         let sys = home("all31");
         let all = all_connectable_harnesses();
-        assert_eq!(HARNESS_IDS.len(), 25);
-        assert_eq!(ALL_HARNESSES.len(), 26);
-        assert_eq!(all.len(), 30);
+        assert_eq!(HARNESS_IDS.len(), 24);
+        assert_eq!(ALL_HARNESSES.len(), 25);
+        assert_eq!(all.len(), 29);
 
         for &h in &all {
             let r = run_install(None, &args(&[h, "--url", "http://127.0.0.1:8787"]), &sys);
@@ -895,8 +895,8 @@ mod tests {
             serde_json::from_str(&r.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
         let arr = items.as_array().unwrap_or_else(|| panic!("expected array"));
         assert!(
-            arr.len() >= 26,
-            "expected >=26 harnesses, got {}",
+            arr.len() >= 25,
+            "expected >=25 harnesses, got {}",
             arr.len()
         );
         let claude = arr
@@ -1565,14 +1565,13 @@ mod tests {
         use crate::harness::plan::Merge;
 
         let harnesses = all_connectable_harnesses();
-        assert_eq!(harnesses.len(), 30, "expected 30 harnesses: {harnesses:?}");
+        assert_eq!(harnesses.len(), 29, "expected 29 harnesses: {harnesses:?}");
 
         for harness in harnesses {
             let mut sys = home(&format!("matrix-{harness}"));
             let root = PathBuf::from(&sys.home);
             let custom_xdg = root.join("custom-xdg");
             let custom_codex = root.join("custom-codex");
-            let custom_gemini = root.join("custom-gemini");
             let custom_copilot = root.join("custom-copilot");
             let custom_hermes = root.join("custom-hermes");
             let custom_pi = root.join("custom-pi");
@@ -1583,10 +1582,6 @@ mod tests {
             sys.env.insert(
                 "CODEX_HOME".to_owned(),
                 custom_codex.to_string_lossy().into_owned(),
-            );
-            sys.env.insert(
-                "GEMINI_CLI_HOME".to_owned(),
-                custom_gemini.to_string_lossy().into_owned(),
             );
             sys.env.insert(
                 "COPILOT_HOME".to_owned(),
@@ -1728,7 +1723,6 @@ mod tests {
             let expected_override_dir: Option<&Path> = match harness {
                 "opencode" | "goose" | "zed" | "amp" | "devin-cli" => Some(&custom_xdg),
                 "codex" | "chatgpt-desktop" => Some(&custom_codex),
-                "gemini-cli" => Some(&custom_gemini),
                 "copilot-cli" => Some(&custom_copilot),
                 "hermes" => Some(&custom_hermes),
                 "pi" => Some(&custom_pi),
@@ -1749,7 +1743,7 @@ mod tests {
             let expect_hook = matches!(support, Some(Support::Lifecycle | Support::Observe));
 
             let statuses = status_all(&sys.home, &sys.env, &[], "");
-            assert_eq!(statuses.len(), 30, "{harness}: status_all len");
+            assert_eq!(statuses.len(), 29, "{harness}: status_all len");
             let st = statuses
                 .iter()
                 .find(|s| s.id == harness)
@@ -1774,7 +1768,7 @@ mod tests {
             let list_arr = list_val
                 .as_array()
                 .unwrap_or_else(|| panic!("expected json array"));
-            assert_eq!(list_arr.len(), 30);
+            assert_eq!(list_arr.len(), 29);
             let item = list_arr
                 .iter()
                 .find(|v| v["id"] == harness)

@@ -15,7 +15,6 @@ pub enum HarnessId {
     Openclaw,
     Hermes,
     Cursor,
-    GeminiCli,
     CopilotCli,
     KiroCli,
     Amp,
@@ -35,7 +34,7 @@ pub enum HarnessId {
     Zed,
 }
 
-pub const ALL_HARNESSES: [HarnessId; 26] = [
+pub const ALL_HARNESSES: [HarnessId; 25] = [
     HarnessId::ClaudeCode,
     HarnessId::Codex,
     HarnessId::Opencode,
@@ -44,7 +43,6 @@ pub const ALL_HARNESSES: [HarnessId; 26] = [
     HarnessId::Openclaw,
     HarnessId::Hermes,
     HarnessId::Cursor,
-    HarnessId::GeminiCli,
     HarnessId::CopilotCli,
     HarnessId::KiroCli,
     HarnessId::Amp,
@@ -76,7 +74,6 @@ impl HarnessId {
             Self::Openclaw => "openclaw",
             Self::Hermes => "hermes",
             Self::Cursor => "cursor",
-            Self::GeminiCli => "gemini-cli",
             Self::CopilotCli => "copilot-cli",
             Self::KiroCli => "kiro-cli",
             Self::Amp => "amp",
@@ -108,7 +105,6 @@ impl HarnessId {
             "openclaw" => Some(Self::Openclaw),
             "hermes" => Some(Self::Hermes),
             "cursor" => Some(Self::Cursor),
-            "gemini-cli" => Some(Self::GeminiCli),
             "copilot-cli" => Some(Self::CopilotCli),
             "kiro-cli" => Some(Self::KiroCli),
             "amp" => Some(Self::Amp),

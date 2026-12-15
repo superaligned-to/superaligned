@@ -775,8 +775,8 @@ mod tests {
         assert!(is_current_mcp_client("superaligned", &remote));
         let localhost = serde_json::json!({"url": "http://localhost:8787/mcp"});
         assert!(is_current_mcp_client("memory", &localhost));
-        let gemini_http = serde_json::json!({"httpUrl": "http://127.0.0.1:8787/mcp"});
-        assert!(is_current_mcp_client("superaligned", &gemini_http));
+        let qwen_http = serde_json::json!({"httpUrl": "http://127.0.0.1:8787/mcp"});
+        assert!(is_current_mcp_client("superaligned", &qwen_http));
         let agy_http =
             serde_json::json!({"disabled": false, "serverUrl": "http://127.0.0.1:8787/mcp"});
         assert!(is_current_mcp_client("superaligned", &agy_http));
@@ -1107,14 +1107,14 @@ mod tests {
     fn disconnect_backs_up_a_jsonc_config_and_keeps_its_mode() {
         let h = Home::new();
         let env = Env::default();
-        let path = mcp_config_path_in("gemini-cli", &h.s(), &env);
+        let path = mcp_config_path_in("qwen-code", &h.s(), &env);
         let _ = fs::create_dir_all(Path::new(&path).parent().unwrap_or(Path::new(".")));
         let original = "{\n  // mine\n  \"theme\": \"dark\",\n  \"mcpServers\": {\"superaligned\": {\"httpUrl\": \"http://127.0.0.1:8787/mcp\"}},\n}\n";
         let _ = fs::write(&path, original);
         let _ = crate::platform::set_mode(Path::new(&path), 0o640);
 
         let removed =
-            disconnect("gemini-cli", &h.s(), &env, false).unwrap_or_else(|e| panic!("{e}"));
+            disconnect("qwen-code", &h.s(), &env, false).unwrap_or_else(|e| panic!("{e}"));
         let bak = format!("{path}.memory-bak");
         let Some((written, Some(note))) = removed else {
             panic!("expected a disconnect with a backup note");
@@ -1134,7 +1134,7 @@ mod tests {
     fn connect_writes_through_a_symlinked_config() {
         let h = Home::new();
         let env = Env::default();
-        let path = mcp_config_path_in("gemini-cli", &h.s(), &env);
+        let path = mcp_config_path_in("qwen-code", &h.s(), &env);
         let _ = fs::create_dir_all(Path::new(&path).parent().unwrap_or(Path::new(".")));
         let real = format!("{}/real-settings.json", h.s());
         let _ = fs::write(&real, "{\"theme\": \"dark\"}\n");
@@ -1142,7 +1142,7 @@ mod tests {
 
         connect(
             &InstallOpts {
-                harness: "gemini-cli".to_owned(),
+                harness: "qwen-code".to_owned(),
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: Some("tok_1".to_owned()),
                 home: h.s(),

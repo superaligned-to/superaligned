@@ -322,7 +322,6 @@ pub fn called(provider: &InferenceProvider, out: &str, tool: &str) -> bool {
         InferenceProvider::Harness {
             kind:
                 HarnessKind::Antigravity
-                | HarnessKind::Gemini
                 | HarnessKind::Cursor
                 | HarnessKind::Amp
                 | HarnessKind::Goose
@@ -585,31 +584,6 @@ pub fn command(
                 cmd.env(TOKEN_ENV, t);
             }
         }
-        HarnessKind::Gemini => {
-            let mut server = json!({
-                "httpUrl": mcp.url,
-                "includeTools": TOOLS,
-            });
-            if let Some(t) = &mcp.token {
-                server["headers"] = json!({"Authorization": format!("Bearer ${{{TOKEN_ENV}}}")});
-                cmd.env(TOKEN_ENV, t);
-            }
-            let settings = json!({
-                "mcpServers": { SERVER: server },
-                "mcp": { "enabled": true, "allowed": [SERVER] },
-                "tools": { "core": [] },
-            });
-            let p = dir.join(".gemini").join("settings.json");
-            write_private_file(&p, &settings.to_string())?;
-            cmd.args([
-                "--output-format",
-                "stream-json",
-                "--approval-mode",
-                "yolo",
-                "--allowed-mcp-server-names",
-                SERVER,
-            ]);
-        }
         HarnessKind::Cursor => {
             let mut server = json!({"url": mcp.url});
             if let Some(t) = &mcp.token {
@@ -686,9 +660,6 @@ pub fn command(
     match kind {
         HarnessKind::Codex | HarnessKind::Plasma => {
             cmd.arg("-");
-        }
-        HarnessKind::Gemini => {
-            cmd.args(["-p", ""]);
         }
         HarnessKind::Goose => {
             cmd.args(["-i", "-"]);
@@ -2383,23 +2354,6 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
 
-        let (args, envs, dir) = built(HarnessKind::Gemini, Some("tok"));
-        assert_eq!(args[0], "gemini");
-        assert_eq!(after(&args, "--output-format"), "stream-json");
-        assert_eq!(after(&args, "--allowed-mcp-server-names"), "superaligned");
-        assert_eq!(after(&args, "-p"), "");
-        let gem_cfg: Value = serde_json::from_str(
-            &std::fs::read_to_string(dir.join(".gemini/settings.json")).unwrap_or_default(),
-        )
-        .unwrap_or_default();
-        assert_eq!(
-            gem_cfg["mcpServers"]["superaligned"]["httpUrl"],
-            "http://127.0.0.1:8787/mcp"
-        );
-        assert_eq!(gem_cfg["tools"]["core"], json!([]));
-        assert_eq!(env(&envs, TOKEN_ENV), Some(&Some("tok".to_owned())));
-        let _ = std::fs::remove_dir_all(&dir);
-
         let (args, _envs, dir) = built(HarnessKind::Cursor, Some("tok"));
         assert_eq!(args[0], "agent");
         assert_eq!(after(&args, "--output-format"), "stream-json");
@@ -2486,12 +2440,12 @@ mod tests {
             t
         ));
         assert!(called(
-            &h(HarnessKind::Gemini),
+            &h(HarnessKind::Cursor),
             r#"{"type":"tool_use","tool_name":"superaligned_ontology_get"}"#,
             t
         ));
         assert!(!called(
-            &h(HarnessKind::Gemini),
+            &h(HarnessKind::Cursor),
             r#"{"tools":["ontology_get"]}"#,
             t
         ));
@@ -2767,11 +2721,16 @@ mod tests {
             "{err}"
         );
 
-        let gemini_err = r#"{"type":"result","status":"error","error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}}"#;
-        let err =
-            evaluate_harness_output("gemini", exit_status(1), gemini_err.as_bytes(), b"", None)
-                .err()
-                .unwrap_or_else(|| panic!("expected error"));
+        let quota_err = r#"{"type":"result","status":"error","error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded"}}"#;
+        let err = evaluate_harness_output(
+            "antigravity",
+            exit_status(1),
+            quota_err.as_bytes(),
+            b"",
+            None,
+        )
+        .err()
+        .unwrap_or_else(|| panic!("expected error"));
         assert!(
             err.contains("429 RESOURCE_EXHAUSTED: Quota exceeded"),
             "{err}"
@@ -3116,12 +3075,17 @@ mod tests {
             .unwrap_or_else(|| panic!("expected codex turn.failed to fail"));
         assert_eq!(err, "codex failed: stream disconnected");
 
-        let gemini_err = r#"{"type":"error","severity":"error","message":"API key invalid"}"#;
-        let err =
-            evaluate_harness_output("gemini", exit_status(0), gemini_err.as_bytes(), b"", None)
-                .err()
-                .unwrap_or_else(|| panic!("expected gemini error to fail"));
-        assert_eq!(err, "gemini failed: API key invalid");
+        let severity_err = r#"{"type":"error","severity":"error","message":"API key invalid"}"#;
+        let err = evaluate_harness_output(
+            "antigravity",
+            exit_status(0),
+            severity_err.as_bytes(),
+            b"",
+            None,
+        )
+        .err()
+        .unwrap_or_else(|| panic!("expected severity error to fail"));
+        assert_eq!(err, "antigravity failed: API key invalid");
 
         let pi_err = concat!(
             r#"{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"401 Unauthorized"}}"#,
@@ -3251,7 +3215,7 @@ mod tests {
             .is_ok()
         );
 
-        let gemini_ok = concat!(
+        let warning_ok = concat!(
             r#"{"type":"error","severity":"warning","message":"Deprecated setting"}"#,
             "\n",
             r#"{"type":"status","severity":"warning","error":"soft warning"}"#,
@@ -3264,8 +3228,14 @@ mod tests {
             "\n"
         );
         assert!(
-            evaluate_harness_output("gemini", exit_status(0), gemini_ok.as_bytes(), b"", None)
-                .is_ok()
+            evaluate_harness_output(
+                "antigravity",
+                exit_status(0),
+                warning_ok.as_bytes(),
+                b"",
+                None
+            )
+            .is_ok()
         );
 
         let falsy_errors = concat!(

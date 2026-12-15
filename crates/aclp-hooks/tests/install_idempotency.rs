@@ -280,8 +280,8 @@ fn owns_command_recognizes_ts_aclp_and_rust_superaligned_across_platforms() {
         "codex"
     ));
     assert!(owns_command(
-        "\"C:\\Program Files\\Superaligned\\superaligned.exe\" hook gemini-cli BeforeAgent",
-        "gemini-cli"
+        "\"C:\\Program Files\\Superaligned\\superaligned.exe\" hook qwen-code UserPromptSubmit",
+        "qwen-code"
     ));
 }
 
@@ -777,11 +777,11 @@ fn install_and_uninstall_keep_private_config_modes() {
 fn new_shared_configs_are_created_private() {
     let tmp = TempDir::new("newmode");
     let env = tmp.env();
-    let p = plan(HarnessId::GeminiCli, &env, &PlanOptions::default());
+    let p = plan(HarnessId::QwenCode, &env, &PlanOptions::default());
     if let Err(err) = install(&p) {
-        panic!("gemini install failed: {err}");
+        panic!("qwen install failed: {err}");
     }
-    let settings = env.home.join(".gemini").join("settings.json");
+    let settings = env.home.join(".qwen").join("settings.json");
     assert_eq!(file_mode(&settings), 0o600);
 }
 
@@ -790,9 +790,9 @@ fn new_shared_configs_are_created_private() {
 fn install_writes_through_symlinked_config() {
     let tmp = TempDir::new("symlink");
     let env = tmp.env();
-    let p = plan(HarnessId::GeminiCli, &env, &PlanOptions::default());
-    let settings = env.home.join(".gemini").join("settings.json");
-    let real = tmp.0.join("dotfiles").join("gemini-settings.json");
+    let p = plan(HarnessId::QwenCode, &env, &PlanOptions::default());
+    let settings = env.home.join(".qwen").join("settings.json");
+    let real = tmp.0.join("dotfiles").join("qwen-settings.json");
     write_file(&real, "{\n  \"theme\": \"dark\"\n}\n");
     if let Some(parent) = settings.parent()
         && let Err(err) = fs::create_dir_all(parent)
@@ -803,7 +803,7 @@ fn install_writes_through_symlinked_config() {
         panic!("symlink failed: {err}");
     }
     if let Err(err) = install(&p) {
-        panic!("gemini install failed: {err}");
+        panic!("qwen install failed: {err}");
     }
     let is_link = fs::symlink_metadata(&settings).is_ok_and(|m| m.file_type().is_symlink());
     assert!(is_link, "settings.json must stay a symlink");
@@ -819,15 +819,15 @@ fn install_writes_through_symlinked_config() {
 fn jsonc_rewrite_keeps_a_backup() {
     let tmp = TempDir::new("jsonc");
     let env = tmp.env();
-    let p = plan(HarnessId::GeminiCli, &env, &PlanOptions::default());
-    let settings = env.home.join(".gemini").join("settings.json");
+    let p = plan(HarnessId::QwenCode, &env, &PlanOptions::default());
+    let settings = env.home.join(".qwen").join("settings.json");
     let original = "{\n  // my theme\n  \"theme\": \"dark\",\n}\n";
     write_file(&settings, original);
     let changes = match install(&p) {
         Ok(c) => c,
-        Err(err) => panic!("gemini install failed: {err}"),
+        Err(err) => panic!("qwen install failed: {err}"),
     };
-    let bak = env.home.join(".gemini").join("settings.json.memory-bak");
+    let bak = env.home.join(".qwen").join("settings.json.memory-bak");
     assert!(
         changes
             .iter()
@@ -843,7 +843,7 @@ fn jsonc_rewrite_keeps_a_backup() {
 
     let again = match install(&p) {
         Ok(c) => c,
-        Err(err) => panic!("gemini reinstall failed: {err}"),
+        Err(err) => panic!("qwen reinstall failed: {err}"),
     };
     assert!(again.iter().all(|c| c.backup.is_none()), "{again:?}");
 }

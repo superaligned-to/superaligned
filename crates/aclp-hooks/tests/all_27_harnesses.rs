@@ -156,7 +156,7 @@ fn seed_with_jsonc(edit: &Edit) -> Option<String> {
 
 #[test]
 fn all_27_harnesses_install_with_jsonc_reinstall_status_uninstall_and_dir_pruning() {
-    assert_eq!(ALL_HARNESSES.len(), 26);
+    assert_eq!(ALL_HARNESSES.len(), 25);
     let runtime = HookRuntime::superaligned("/usr/local/bin/superaligned");
 
     for harness in ALL_HARNESSES {
@@ -282,7 +282,7 @@ fn all_24_lifecycle_and_observe_harnesses_and_3_mcp_hosts_map_and_render() {
     let cwd = "/Users/alice/repos/orbit";
     let env = HookEnv::with_paths("/Users/alice", cwd);
     let scenarios = scenarios_for_all_24(cwd);
-    assert_eq!(scenarios.len(), 23);
+    assert_eq!(scenarios.len(), 22);
 
     let outcome = Outcome {
         context: vec!["Recalled: use Postgres 18.".to_owned()],
@@ -520,7 +520,7 @@ fn all_24_lifecycle_and_observe_harnesses_and_3_mcp_hosts_map_and_render() {
         }
     }
 
-    assert_eq!(covered_non_mcp, 23);
+    assert_eq!(covered_non_mcp, 22);
     assert_eq!(covered_mcp, 3);
 }
 
@@ -619,13 +619,13 @@ fn harness_specific_fixes_jsonc_and_hermes_yaml_edge_cases_work() {
     let tmp = TempDir::new("specifics");
     let env = tmp.env();
 
-    let gemini_plan = plan(HarnessId::GeminiCli, &env, &PlanOptions::default());
-    match &gemini_plan.edits[0] {
+    let claude_plan = plan(HarnessId::ClaudeCode, &env, &PlanOptions::default());
+    match &claude_plan.edits[0] {
         Edit::Hooks(h) => {
-            assert_eq!(h.entries["BeforeTool"][0]["matcher"], json!("*"));
-            assert_eq!(h.entries["AfterTool"][0]["matcher"], json!("*"));
+            assert_eq!(h.entries["PreToolUse"][0]["matcher"], json!("*"));
+            assert_eq!(h.entries["PostToolUse"][0]["matcher"], json!("*"));
         }
-        other => panic!("expected Gemini HooksEdit, got {other:?}"),
+        other => panic!("expected ClaudeCode HooksEdit, got {other:?}"),
     }
 
     let copilot = adapter_for(HarnessId::CopilotCli);

@@ -498,9 +498,9 @@ async fn live_compaction_session_end_and_token_auth_work_end_to_end() {
     }
 
     let authed = run_hook(
-        "gemini-cli",
-        "BeforeAgent",
-        r#"{"session_id":"g-9","prompt":"check auth"}"#,
+        "qwen-code",
+        "UserPromptSubmit",
+        r#"{"session_id":"q-9","prompt":"check auth"}"#,
         RunOptions {
             env: Some(temp.env.clone()),
             dispatch: DispatchOptions::default(),

@@ -304,7 +304,6 @@ pub fn extract_assistant_text(payload: &Value) -> Option<String> {
     extract_output_text(obj.get("last_assistant_message"))
         .or_else(|| extract_output_text(obj.get("last-assistant-message")))
         .or_else(|| extract_output_text(obj.get("lastAssistantMessage")))
-        .or_else(|| extract_output_text(obj.get("prompt_response")))
         .or_else(|| extract_output_text(obj.get("assistant_message")))
         .or_else(|| extract_output_text(obj.get("assistantMessage")))
         .or_else(|| extract_output_text(obj.get("assistant_response")))

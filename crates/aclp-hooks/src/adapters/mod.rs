@@ -46,7 +46,6 @@ pub fn adapter_for(harness: HarnessId) -> &'static dyn Adapter {
         HarnessId::Openclaw => &openclaw_hermes::OPENCLAW,
         HarnessId::Hermes => &openclaw_hermes::HERMES,
         HarnessId::Cursor => &observe::CURSOR,
-        HarnessId::GeminiCli => &standard::GEMINI_CLI,
         HarnessId::CopilotCli => &copilot_kiro::COPILOT_CLI,
         HarnessId::KiroCli => &copilot_kiro::KIRO_CLI,
         HarnessId::Amp => &amp_cline::AMP,
@@ -68,7 +67,7 @@ pub fn adapter_for(harness: HarnessId) -> &'static dyn Adapter {
 }
 
 #[must_use]
-pub fn all_adapters() -> [&'static dyn Adapter; 26] {
+pub fn all_adapters() -> [&'static dyn Adapter; 25] {
     ALL_HARNESSES.map(adapter_for)
 }
 

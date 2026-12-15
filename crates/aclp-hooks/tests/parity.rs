@@ -132,9 +132,9 @@ fn all_events_callbacks(seen: Arc<Mutex<Vec<&'static str>>>) -> Callbacks {
 
 #[test]
 fn all_27_harnesses_are_registered_with_metadata() {
-    assert_eq!(ALL_HARNESSES.len(), 26);
+    assert_eq!(ALL_HARNESSES.len(), 25);
     let adapters = all_adapters();
-    assert_eq!(adapters.len(), 26);
+    assert_eq!(adapters.len(), 25);
     for (idx, harness) in ALL_HARNESSES.iter().enumerate() {
         let adapter = adapters[idx];
         assert_eq!(adapter.id(), *harness);
@@ -148,7 +148,7 @@ fn all_27_harnesses_are_registered_with_metadata() {
 async fn every_events_json_fixture_maps_and_validates_against_aclp_schema() {
     let raw = read_fixture("events.json");
     let fixtures: BTreeMap<String, Vec<FixtureCase>> = parse_json(&raw);
-    assert_eq!(fixtures.len(), 22);
+    assert_eq!(fixtures.len(), 21);
 
     let seen = Arc::new(Mutex::new(Vec::new()));
     let listener = match TcpListener::bind("127.0.0.1:0").await {
@@ -212,7 +212,7 @@ async fn every_events_json_fixture_maps_and_validates_against_aclp_schema() {
     let _ = stop_tx.send(());
     let _ = serve_task.await;
 
-    assert!(total_cases >= 75, "expected >=75 cases, got {total_cases}");
+    assert!(total_cases >= 70, "expected >=70 cases, got {total_cases}");
     let received = seen.lock().map(|g| g.len()).unwrap_or(0);
     assert_eq!(received, total_messages);
 }
@@ -253,12 +253,6 @@ fn prompt_hooks_render_context_and_blocks_natively() {
             HarnessId::Codex,
             "UserPromptSubmit",
             format!("\"additionalContext\":{expected_context_json}"),
-            2,
-        ),
-        (
-            HarnessId::GeminiCli,
-            "BeforeAgent",
-            "\"hookEventName\":\"BeforeAgent\"".to_owned(),
             2,
         ),
         (
@@ -932,7 +926,6 @@ fn antigravity_session_start_and_invocation_num_render_strict_schema() {
     }
 
     for (harness, event) in [
-        (HarnessId::GeminiCli, "AfterTool"),
         (HarnessId::Codex, "PostToolUse"),
         (HarnessId::Hermes, "post_tool_call"),
     ] {

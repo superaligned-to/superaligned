@@ -127,10 +127,7 @@ pub fn context_hook(
         }
         return hook_specific_context(hook_event_name, outcome);
     }
-    if matches!(
-        event,
-        "SessionStart" | "PostToolUse" | "AfterTool" | "PostToolUseFailure"
-    ) {
+    if matches!(event, "SessionStart" | "PostToolUse" | "PostToolUseFailure") {
         return hook_specific_context(event, outcome);
     }
     HookOutput::ok()
@@ -292,27 +289,6 @@ mod tests {
                         "additionalContext": expected,
                     }
                 }),
-                "{event}"
-            );
-        }
-
-        for event in ["SessionStart", "BeforeAgent", "BeforeTool", "AfterTool"] {
-            let out = context_hook(
-                event,
-                "BeforeAgent",
-                "BeforeAgent",
-                Some("BeforeTool"),
-                &with_ctx,
-            );
-            let parsed: serde_json::Value =
-                serde_json::from_str(out.stdout.as_deref().unwrap_or_default())
-                    .unwrap_or_else(|err| panic!("{event}: {err}"));
-            assert_eq!(
-                parsed["hookSpecificOutput"]["hookEventName"], event,
-                "{event}"
-            );
-            assert_eq!(
-                parsed["hookSpecificOutput"]["additionalContext"], expected,
                 "{event}"
             );
         }

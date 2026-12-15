@@ -140,7 +140,6 @@ const ASSISTANT_FALLBACK_EVENTS: &[&str] = &[
     "message_end",
     "afterAgentResponse",
     "post_llm_call",
-    "AfterAgent",
     "post_cascade_response",
     "agentStop",
     "AgentStop",
@@ -478,7 +477,6 @@ fn assistant_text_from_payload(payload: &Value) -> Option<String> {
         "last_assistant_message",
         "last-assistant-message",
         "lastAssistantMessage",
-        "prompt_response",
         "assistant_message",
         "assistantMessage",
         "assistant_response",
@@ -1205,7 +1203,8 @@ mod tests {
         assert_eq!(resolve_harness("copilot-cli"), Some(HarnessId::CopilotCli));
         assert_eq!(resolve_harness("cursor"), Some(HarnessId::Cursor));
         assert_eq!(resolve_harness("codex"), Some(HarnessId::Codex));
-        assert_eq!(resolve_harness("gemini-cli"), Some(HarnessId::GeminiCli));
+        assert_eq!(resolve_harness("gemini-cli"), None);
+        assert_eq!(resolve_harness("antigravity"), Some(HarnessId::Antigravity));
         assert_eq!(resolve_harness("droid"), Some(HarnessId::Droid));
         assert_eq!(resolve_harness("zed"), None);
         assert_eq!(resolve_harness("claude-desktop"), None);
@@ -1258,10 +1257,6 @@ mod tests {
             }))
             .as_deref(),
             Some("Final answer")
-        );
-        assert_eq!(
-            assistant_text_from_payload(&json!({"prompt_response": "Gemini answer."})).as_deref(),
-            Some("Gemini answer.")
         );
         assert_eq!(
             assistant_text_from_payload(&json!({"assistant_response": "Hermes answer."}))

@@ -11,7 +11,7 @@ pub const MANAGED_HEADER: &str = "<!-- managed by superaligned -->";
 pub const FENCE_START: &str = "<!-- superaligned:start -->";
 pub const FENCE_END: &str = "<!-- superaligned:end -->";
 
-pub const INSTRUCTION_HARNESS_IDS: [&str; 12] = [
+pub const INSTRUCTION_HARNESS_IDS: [&str; 11] = [
     "claude-code",
     "cursor",
     "antigravity",
@@ -21,7 +21,6 @@ pub const INSTRUCTION_HARNESS_IDS: [&str; 12] = [
     "continue",
     "cline-cli",
     "codex",
-    "gemini-cli",
     "goose",
     "copilot-cli",
 ];
@@ -127,14 +126,6 @@ fn target_spec(harness: &str, home: &str, env: &Env) -> Option<TargetSpec> {
                 env_value(env, "CODEX_HOME").unwrap_or_else(|| path_join(&[home, ".codex"]));
             Some(TargetSpec::FencedMarkdown {
                 path: path_join(&[&codex_home, "AGENTS.md"]),
-            })
-        }
-        "gemini-cli" => {
-            let gemini_home = env_value(env, "GEMINI_CLI_HOME")
-                .filter(|v| is_absolute(v))
-                .unwrap_or_else(|| path_join(&[home, ".gemini"]));
-            Some(TargetSpec::FencedMarkdown {
-                path: path_join(&[&gemini_home, "GEMINI.md"]),
             })
         }
         "goose" => Some(TargetSpec::FencedMarkdown {
@@ -806,13 +797,12 @@ mod tests {
             "# My Personal Codex Rules\n\nAlways use cargo fmt.\n"
         );
 
-        let gemini_path = path_join(&[&home, ".gemini", "GEMINI.md"]);
-        let _ = apply_install("gemini-cli", &home, &env).unwrap_or_else(|e| panic!("{e}"));
-        assert!(Path::new(&gemini_path).exists());
-        let removed_g =
-            apply_uninstall("gemini-cli", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        let goose_path = path_join(&[&home, ".config", "goose", ".goosehints"]);
+        let _ = apply_install("goose", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert!(Path::new(&goose_path).exists());
+        let removed_g = apply_uninstall("goose", &home, &env).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(removed_g.len(), 1);
-        assert!(!Path::new(&gemini_path).exists());
+        assert!(!Path::new(&goose_path).exists());
 
         let _ = fs::remove_dir_all(&home);
     }
