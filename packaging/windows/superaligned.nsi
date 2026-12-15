@@ -11,7 +11,7 @@ InstallDirRegKey HKCU "Software\Superaligned\CLI" "InstallDir"
 RequestExecutionLevel user
 
 !ifdef SIGN_UNINSTALLER_HELPER
-  !uninstfinalize '""${SIGN_UNINSTALLER_HELPER}" "%1""'
+  !uninstfinalize '""${SIGN_UNINSTALLER_HELPER}" "%1""' = 0
 !endif
 
 !define MUI_ICON "${ICON_PATH}"
@@ -62,27 +62,33 @@ VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "Copyright (c) Superalign
   IntOp $3 ${NSIS_MAX_STRLEN} * ${NSIS_CHAR_SIZE}
 
   System::Call 'Advapi32::RegOpenKeyEx(p 0x80000001, t "Environment", i 0, i 0x0001, *p .r0) i .r1'
-  ${If} $1 = 0
+  ${If} $1 == "0"
     StrCpy $2 "0"
-    System::Call 'Advapi32::RegQueryValueEx(p r0, t "Path", p 0, p 0, p 0, *i r2r2) i .r1'
+    StrCpy $6 "0"
+    System::Call 'Advapi32::RegQueryValueEx(p r0, t "Path", p 0, *i .r6, p 0, *i r2r2) i .r1'
     System::Call 'Advapi32::RegCloseKey(p r0)'
-    ${If} $1 = 0
-      ${If} $2 >= $3
+    ${If} $1 == "0"
+      ${If} $6 != "1"
+      ${AndIf} $6 != "2"
+        DetailPrint "Skipping user PATH update because HKCU\Environment\Path has unsupported registry type ($6)."
+        StrCpy $R2 "1"
+      ${ElseIf} $2 >= $3
         DetailPrint "Skipping user PATH update because HKCU\Environment\Path exceeds ${NSIS_MAX_STRLEN} characters."
         StrCpy $R2 "1"
       ${Else}
         ClearErrors
         ReadRegStr $4 HKCU "Environment" "Path"
         ${If} ${Errors}
-          StrCpy $4 ""
+          DetailPrint "Skipping user PATH update because HKCU\Environment\Path could not be read."
+          StrCpy $R2 "1"
           ClearErrors
         ${EndIf}
       ${EndIf}
-    ${ElseIf} $1 <> 2
+    ${ElseIf} $1 != "2"
       DetailPrint "Skipping user PATH update because HKCU\Environment\Path could not be queried (error $1)."
       StrCpy $R2 "1"
     ${EndIf}
-  ${ElseIf} $1 <> 2
+  ${ElseIf} $1 != "2"
     DetailPrint "Skipping user PATH update because HKCU\Environment could not be opened (error $1)."
     StrCpy $R2 "1"
   ${EndIf}
