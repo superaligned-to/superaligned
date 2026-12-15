@@ -588,156 +588,285 @@ async fn handle_native_hook(
         );
     };
 
-    let query = req.uri().query().map(str::to_owned);
-    let body_bytes = match read_body_limited(req.into_body(), MAX_HOOK_BODY_BYTES).await {
-        Ok(bytes) => bytes,
-        Err((status, msg)) => return error_response(status, msg),
+    let traceparent = req
+        .headers()
+        .get("traceparent")
+        .and_then(|v| v.to_str().ok());
+    let tracestate = req
+        .headers()
+        .get("tracestate")
+        .and_then(|v| v.to_str().ok());
+    let trace = hooks.meta.telemetry.extract_trace(traceparent, tracestate);
+    let started = std::time::Instant::now();
+    let start_ns = if trace.sampled && hooks.meta.telemetry.has_exporter() {
+        crate::telemetry::now_unix_nanos()
+    } else {
+        0
     };
+    let mut resp = crate::telemetry::scope(
+        Arc::clone(&hooks.meta.telemetry),
+        trace.clone(),
+        async {
+            let query = req.uri().query().map(str::to_owned);
+            let body_bytes = match read_body_limited(req.into_body(), MAX_HOOK_BODY_BYTES).await {
+                Ok(bytes) => bytes,
+                Err((status, msg)) => return (error_response(status, msg), None),
+            };
 
-    let payload: Value = match serde_json::from_slice::<Value>(&body_bytes) {
-        Ok(val) if val.is_object() => val,
-        Ok(_) => {
-            return error_response(
-                StatusCode::BAD_REQUEST,
-                "hook payload must be a JSON object",
-            );
-        }
-        Err(_) => {
-            return error_response(StatusCode::BAD_REQUEST, "invalid JSON body");
-        }
-    };
+            let payload: Value = match serde_json::from_slice::<Value>(&body_bytes) {
+                Ok(val) if val.is_object() => val,
+                Ok(_) => {
+                    return (
+                        error_response(
+                            StatusCode::BAD_REQUEST,
+                            "hook payload must be a JSON object",
+                        ),
+                        None,
+                    );
+                }
+                Err(_) => {
+                    return (
+                        error_response(StatusCode::BAD_REQUEST, "invalid JSON body"),
+                        None,
+                    );
+                }
+            };
 
-    let Some(event) = extract_event_name(query.as_deref(), &payload) else {
-        return error_response(
-            StatusCode::BAD_REQUEST,
-            "missing hook event name (pass ?event=... or hook_event_name/event in JSON body)",
-        );
-    };
-
-    let workspace = Workspace::from_hook_payload(&payload);
-    let fallback_sid = session_id_from_payload(&payload);
-    let scope = scope_for_harness(harness_id, &payload, fallback_sid.as_deref());
-    let capture_only = is_capture_only_request(query.as_deref(), &payload);
-    let (adapter, mut effective_payload) = select_adapter_and_payload(harness_id, &event, &payload);
-    strip_transcript_paths(&mut effective_payload);
-    let messages = adapter.map_event(&event, &effective_payload, None);
-
-    let mut outcome = Outcome::default();
-    let mut captured_model_output = false;
-    let mut run_finished_session: Option<String> = None;
-
-    let allow_curate = !capture_only && adapter.support() == Support::Lifecycle;
-    let allow_session_drain = allow_curate && harness_supports_session_context(harness_id);
-    let allow_tool_drain = allow_curate && harness_supports_tool_context(harness_id);
-    let harness = Some(harness_id.as_str());
-
-    for msg in &messages {
-        match &msg.event {
-            AclpEvent::SessionStarted(params) => {
-                hooks.set_session_harness(&params.session_id, harness);
-                let reply = hooks.on_session_started(
-                    params,
-                    workspace.clone(),
-                    scope.clone(),
-                    allow_session_drain,
-                    allow_curate,
+            let Some(event) = extract_event_name(query.as_deref(), &payload) else {
+                return (
+                    error_response(
+                        StatusCode::BAD_REQUEST,
+                        "missing hook event name (pass ?event=... or hook_event_name/event in JSON body)",
+                    ),
+                    None,
                 );
-                outcome
-                    .context
-                    .extend(reply.context.into_iter().map(|c| c.content));
-            }
-            AclpEvent::InputSubmitted(params) => {
-                hooks.set_session_harness(&params.session_id, harness);
-                match hooks
-                    .on_input_submitted(
-                        params,
-                        workspace.clone(),
-                        scope.clone(),
-                        capture_only,
-                        allow_curate,
-                    )
-                    .await
-                {
-                    Ok(reply) => {
+            };
+
+            let workspace = Workspace::from_hook_payload(&payload);
+            let fallback_sid = session_id_from_payload(&payload);
+            let scope = scope_for_harness(harness_id, &payload, fallback_sid.as_deref());
+            let capture_only = is_capture_only_request(query.as_deref(), &payload);
+            let (adapter, mut effective_payload) =
+                select_adapter_and_payload(harness_id, &event, &payload);
+            strip_transcript_paths(&mut effective_payload);
+            let messages = adapter.map_event(&event, &effective_payload, None);
+
+            let mut outcome = Outcome::default();
+            let mut captured_model_output = false;
+            let mut run_finished_session: Option<String> = None;
+
+            let allow_curate = !capture_only && adapter.support() == Support::Lifecycle;
+            let allow_session_drain = allow_curate && harness_supports_session_context(harness_id);
+            let allow_tool_drain = allow_curate && harness_supports_tool_context(harness_id);
+            let harness = Some(harness_id.as_str());
+
+            for msg in &messages {
+                match &msg.event {
+                    AclpEvent::SessionStarted(params) => {
+                        hooks.set_session_harness(&params.session_id, harness);
+                        let reply = hooks.on_session_started(
+                            params,
+                            workspace.clone(),
+                            scope.clone(),
+                            allow_session_drain,
+                            allow_curate,
+                        );
                         outcome
                             .context
                             .extend(reply.context.into_iter().map(|c| c.content));
                     }
-                    Err(e) => {
-                        eprintln!("superaligned-worker: http hook {harness_name}: {e}");
+                    AclpEvent::InputSubmitted(params) => {
+                        hooks.set_session_harness(&params.session_id, harness);
+                        match hooks
+                            .on_input_submitted(
+                                params,
+                                workspace.clone(),
+                                scope.clone(),
+                                capture_only,
+                                allow_curate,
+                            )
+                            .await
+                        {
+                            Ok(reply) => {
+                                outcome
+                                    .context
+                                    .extend(reply.context.into_iter().map(|c| c.content));
+                            }
+                            Err(e) => {
+                                eprintln!("superaligned-worker: http hook {harness_name}: {e}");
+                            }
+                        }
+                    }
+                    AclpEvent::ToolFinished(params) => {
+                        hooks.set_session_harness(&params.session_id, harness);
+                        let reply = hooks.on_tool_finished(
+                            params,
+                            workspace.clone(),
+                            scope.clone(),
+                            allow_tool_drain,
+                            allow_curate,
+                        );
+                        outcome
+                            .context
+                            .extend(reply.context.into_iter().map(|c| c.content));
+                    }
+                    AclpEvent::ModelFinished(params) => {
+                        hooks.set_session_harness(&params.session_id, harness);
+                        if reply_text(params).is_some() {
+                            captured_model_output = true;
+                        }
+                        hooks.on_model_finished(params, workspace.clone(), scope.clone());
+                    }
+                    AclpEvent::ContextCompactionRequested(params) => {
+                        hooks.set_session_harness(&params.session_id, harness);
+                        hooks.on_compaction_requested(params, workspace.clone(), scope.clone());
+                    }
+                    AclpEvent::SessionEnded(params) => {
+                        hooks.on_session_ended(params);
+                    }
+                    AclpEvent::RunFinished(params) => {
+                        hooks.set_session_harness(&params.session_id, harness);
+                        hooks.record_session_metadata(
+                            &params.session_id,
+                            workspace.clone(),
+                            scope.clone(),
+                        );
+                        run_finished_session = Some(params.session_id.clone());
+                    }
+                    AclpEvent::ToolRequested(params) => {
+                        hooks.set_session_harness(&params.session_id, harness);
+                        let reply = hooks.on_tool_requested(
+                            params,
+                            workspace.clone(),
+                            scope.clone(),
+                            allow_tool_drain,
+                        );
+                        outcome
+                            .context
+                            .extend(reply.context.into_iter().map(|c| c.content));
+                    }
+                    AclpEvent::AgentStarted(params) => {
+                        hooks.set_session_harness(&params.session_id, harness);
+                        hooks.record_session_metadata(
+                            &params.session_id,
+                            workspace.clone(),
+                            scope.clone(),
+                        );
+                    }
+                    AclpEvent::AgentFinished(params) => {
+                        hooks.set_session_harness(&params.session_id, harness);
+                        hooks.record_session_metadata(
+                            &params.session_id,
+                            workspace.clone(),
+                            scope.clone(),
+                        );
                     }
                 }
             }
-            AclpEvent::ToolFinished(params) => {
-                hooks.set_session_harness(&params.session_id, harness);
-                let reply = hooks.on_tool_finished(
-                    params,
-                    workspace.clone(),
-                    scope.clone(),
-                    allow_tool_drain,
-                    allow_curate,
-                );
-                outcome
-                    .context
-                    .extend(reply.context.into_iter().map(|c| c.content));
-            }
-            AclpEvent::ModelFinished(params) => {
-                hooks.set_session_harness(&params.session_id, harness);
-                if reply_text(params).is_some() {
-                    captured_model_output = true;
+
+            if !captured_model_output && let Some(text) = assistant_text_from_payload(&payload) {
+                let fallback_session = run_finished_session.or_else(|| {
+                    ASSISTANT_FALLBACK_EVENTS
+                        .contains(&event.as_str())
+                        .then(|| session_id_from_payload(&effective_payload))
+                        .flatten()
+                });
+                if let Some(sid) = fallback_session {
+                    hooks.set_session_harness(&sid, harness);
+                    hooks.capture_assistant(&sid, text, workspace, scope);
                 }
-                hooks.on_model_finished(params, workspace.clone(), scope.clone());
             }
-            AclpEvent::ContextCompactionRequested(params) => {
-                hooks.set_session_harness(&params.session_id, harness);
-                hooks.on_compaction_requested(params, workspace.clone(), scope.clone());
-            }
-            AclpEvent::SessionEnded(params) => {
-                hooks.on_session_ended(params);
-            }
-            AclpEvent::RunFinished(params) => {
-                hooks.set_session_harness(&params.session_id, harness);
-                hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
-                run_finished_session = Some(params.session_id.clone());
-            }
-            AclpEvent::ToolRequested(params) => {
-                hooks.set_session_harness(&params.session_id, harness);
-                let reply = hooks.on_tool_requested(
-                    params,
-                    workspace.clone(),
-                    scope.clone(),
-                    allow_tool_drain,
-                );
-                outcome
-                    .context
-                    .extend(reply.context.into_iter().map(|c| c.content));
-            }
-            AclpEvent::AgentStarted(params) => {
-                hooks.set_session_harness(&params.session_id, harness);
-                hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
-            }
-            AclpEvent::AgentFinished(params) => {
-                hooks.set_session_harness(&params.session_id, harness);
-                hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
-            }
-        }
-    }
 
-    if !captured_model_output && let Some(text) = assistant_text_from_payload(&payload) {
-        let fallback_session = run_finished_session.or_else(|| {
-            ASSISTANT_FALLBACK_EVENTS
-                .contains(&event.as_str())
-                .then(|| session_id_from_payload(&effective_payload))
-                .flatten()
+            let rendered = adapter.render(&event, &outcome, Some(&effective_payload));
+            (
+                json_response(StatusCode::OK, &render_json_body(rendered)),
+                Some(event),
+            )
+        },
+    )
+    .await;
+    let event_label = resp.1.as_deref().unwrap_or("unknown");
+    let status = resp.0.status().as_u16();
+    let outcome_label = if status < 400 { "ok" } else { "error" };
+    hooks.meta.telemetry.metrics().record_hook(
+        harness_id.as_str(),
+        event_label,
+        outcome_label,
+        started.elapsed().as_secs_f64(),
+    );
+    if trace.sampled && hooks.meta.telemetry.has_exporter() {
+        let end_ns = crate::telemetry::now_unix_nanos();
+        hooks
+            .meta
+            .telemetry
+            .emit_span(crate::telemetry::SpanRecord {
+                trace_id: trace.trace_id.clone(),
+                span_id: trace.span_id.clone(),
+                parent_span_id: trace.parent_span_id.clone(),
+                name: "worker.hook".to_owned(),
+                kind: crate::telemetry::SpanKind::Server,
+                start_ns,
+                end_ns,
+                attributes: vec![
+                    (
+                        "superaligned.harness".to_owned(),
+                        crate::telemetry::AttrValue::Str(harness_id.as_str().to_owned()),
+                    ),
+                    (
+                        "superaligned.event".to_owned(),
+                        crate::telemetry::AttrValue::Str(event_label.to_owned()),
+                    ),
+                    (
+                        "http.response.status_code".to_owned(),
+                        crate::telemetry::AttrValue::Int(i64::from(status)),
+                    ),
+                ],
+                status: if status >= 500 {
+                    crate::telemetry::SpanStatus::Error
+                } else {
+                    crate::telemetry::SpanStatus::Ok
+                },
+                status_message: None,
+            });
+    }
+    if let Ok(v) = header::HeaderValue::from_str(&trace.to_traceparent()) {
+        resp.0.headers_mut().insert("traceparent", v);
+    }
+    resp.0
+}
+
+fn handle_metrics(hooks: &Hooks, head_only: bool) -> Response<Full<Bytes>> {
+    let stats = hooks.buf.stats();
+    let curator = hooks.curator.metrics_snapshot();
+    let body_text = hooks
+        .meta
+        .telemetry
+        .metrics()
+        .render(&crate::telemetry::LiveWorkerSnapshot {
+            provider: hooks.meta.provider.clone(),
+            spool_sessions: stats.spool_sessions,
+            spool_turns: stats.spool_turns,
+            failed_turns: stats.failed_turns,
+            curator_runs: curator.runs,
+            curator_delivered: curator.delivered,
+            curator_errors: curator.errors,
+            curator_timeouts: curator.timeouts,
         });
-        if let Some(sid) = fallback_session {
-            hooks.set_session_harness(&sid, harness);
-            hooks.capture_assistant(&sid, text, workspace, scope);
-        }
-    }
-
-    let rendered = adapter.render(&event, &outcome, Some(&effective_payload));
-    json_response(StatusCode::OK, &render_json_body(rendered))
+    let len = body_text.len();
+    let bytes = if head_only {
+        Bytes::new()
+    } else {
+        Bytes::from(body_text)
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(
+            header::CONTENT_TYPE,
+            crate::telemetry::PROMETHEUS_CONTENT_TYPE,
+        )
+        .header(header::CONTENT_LENGTH, len)
+        .body(Full::new(bytes))
+        .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "metrics error"))
 }
 
 fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
@@ -899,6 +1028,19 @@ async fn route(
         }
         return Ok(handle_readyz(&hooks).await);
     }
+    if path == "/metrics" {
+        if hooks.meta.aclp_token.is_some() {
+            if !is_authorized(&req, hooks.meta.aclp_token.as_deref()) {
+                return Ok(error_response(StatusCode::UNAUTHORIZED, "unauthorized"));
+            }
+        } else if !peer.ip().to_canonical().is_loopback() {
+            return Ok(error_response(StatusCode::FORBIDDEN, "forbidden"));
+        }
+        if req.method() != Method::GET && req.method() != Method::HEAD {
+            return Ok(method_not_allowed("GET, HEAD"));
+        }
+        return Ok(handle_metrics(&hooks, req.method() == Method::HEAD));
+    }
     if path == "/retry" {
         if !peer.ip().to_canonical().is_loopback() {
             return Ok(error_response(StatusCode::FORBIDDEN, "forbidden"));
@@ -936,13 +1078,81 @@ async fn route(
     Ok(error_response(StatusCode::NOT_FOUND, "not found"))
 }
 
+async fn route_metrics_only(
+    req: Request<Incoming>,
+    hooks: Arc<Hooks>,
+) -> Result<Response<Full<Bytes>>, Infallible> {
+    let path = req.uri().path();
+    let method = req.method();
+    match path {
+        "/metrics" => {
+            if method != Method::GET && method != Method::HEAD {
+                return Ok(method_not_allowed("GET, HEAD"));
+            }
+            Ok(handle_metrics(&hooks, method == Method::HEAD))
+        }
+        "/healthz" => {
+            if method != Method::GET && method != Method::HEAD {
+                return Ok(method_not_allowed("GET, HEAD"));
+            }
+            Ok(handle_healthz(&hooks))
+        }
+        "/readyz" => {
+            if method != Method::GET && method != Method::HEAD {
+                return Ok(method_not_allowed("GET, HEAD"));
+            }
+            Ok(handle_readyz(&hooks).await)
+        }
+        _ => Ok(error_response(StatusCode::NOT_FOUND, "not found")),
+    }
+}
+
+pub(super) async fn serve_metrics_listener(
+    listener: TcpListener,
+    hooks: Arc<Hooks>,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    loop {
+        tokio::select! {
+            _ = shutdown.changed() => break,
+            accepted = listener.accept() => {
+                let Ok((stream, _)) = accepted else {
+                    continue;
+                };
+                let hooks = Arc::clone(&hooks);
+                let mut conn_shutdown = shutdown.clone();
+                tokio::spawn(async move {
+                    let svc = service_fn(move |req| route_metrics_only(req, Arc::clone(&hooks)));
+                    let conn = http1::Builder::new().serve_connection(TokioIo::new(stream), svc);
+                    tokio::pin!(conn);
+                    tokio::select! {
+                        _ = &mut conn => {}
+                        _ = conn_shutdown.changed() => {
+                            conn.as_mut().graceful_shutdown();
+                            let _ = tokio::time::timeout(Duration::from_secs(2), conn).await;
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
 pub(super) async fn serve_front(
     listener: TcpListener,
     internal_addr: SocketAddr,
     hooks: Arc<Hooks>,
+    metrics_listener: Option<TcpListener>,
     shutdown: impl Future<Output = ()>,
 ) {
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let metrics_task = metrics_listener.map(|ml| {
+        tokio::spawn(serve_metrics_listener(
+            ml,
+            Arc::clone(&hooks),
+            shutdown_rx.clone(),
+        ))
+    });
     tokio::pin!(shutdown);
 
     loop {
@@ -977,6 +1187,9 @@ pub(super) async fn serve_front(
                 });
             }
         }
+    }
+    if let Some(task) = metrics_task {
+        let _ = task.await;
     }
 }
 

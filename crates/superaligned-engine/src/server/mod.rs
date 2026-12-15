@@ -1,4 +1,5 @@
 pub mod local;
+pub mod metrics_server;
 pub mod openapi;
 pub mod pipeline;
 pub mod reply;

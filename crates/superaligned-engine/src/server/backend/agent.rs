@@ -1,3 +1,7 @@
+use std::time::Instant;
+
+use crate::core::telemetry;
+use crate::core::telemetry::otlp::{AttrValue, SpanKind};
 use crate::memory::service::{RecallIn, RecallOverrides, recall};
 use crate::store::port::StorageLike;
 use serde_json::{Map, Value};
@@ -108,10 +112,58 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         "POST /v1/recalls" => {
             async {
                 let req = recall_in(body)?;
-                recall(svc, c.permit()?, &req)
-                    .await
-                    .map(|o| Out::Json(o.to_json()))
-                    .map_err(|f| fail_of(&f))
+                let started = Instant::now();
+                let res = telemetry::in_span_with_outcome(
+                    "memory.recall",
+                    SpanKind::Internal,
+                    vec![
+                        (
+                            "superaligned.graph".to_owned(),
+                            AttrValue::Str(svc.graph().as_str().to_owned()),
+                        ),
+                        (
+                            "superaligned.recall.trace".to_owned(),
+                            AttrValue::Bool(req.overrides.trace),
+                        ),
+                    ],
+                    |out| {
+                        vec![
+                            (
+                                "superaligned.recall.hits".to_owned(),
+                                AttrValue::Int(out.result.included_memories.len() as i64),
+                            ),
+                            (
+                                "superaligned.recall.seeds".to_owned(),
+                                AttrValue::Int(out.result.seed_count as i64),
+                            ),
+                            (
+                                "superaligned.recall.expanded".to_owned(),
+                                AttrValue::Int(out.result.expanded_count as i64),
+                            ),
+                            (
+                                "superaligned.recall.truncated".to_owned(),
+                                AttrValue::Bool(out.result.truncated),
+                            ),
+                        ]
+                    },
+                    recall(svc, c.permit()?, &req),
+                )
+                .await;
+                let elapsed = started.elapsed().as_secs_f64();
+                match res {
+                    Ok(out) => {
+                        telemetry::record_recall(
+                            "ok",
+                            elapsed,
+                            Some(out.result.included_memories.len()),
+                        );
+                        Ok(Out::Json(out.to_json()))
+                    }
+                    Err(fault) => {
+                        telemetry::record_recall("error", elapsed, None);
+                        Err(fail_of(&fault))
+                    }
+                }
             }
             .await
         }
@@ -124,10 +176,58 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     .get(c.graph.as_str())
                     .await
                     .map_err(|f| fail_of(&f))?;
-                recall(&*graph_svc, permit, &req)
-                    .await
-                    .map(|o| Out::Json(o.to_json()))
-                    .map_err(|f| fail_of(&f))
+                let started = Instant::now();
+                let res = telemetry::in_span_with_outcome(
+                    "memory.recall",
+                    SpanKind::Internal,
+                    vec![
+                        (
+                            "superaligned.graph".to_owned(),
+                            AttrValue::Str(c.graph.as_str().to_owned()),
+                        ),
+                        (
+                            "superaligned.recall.trace".to_owned(),
+                            AttrValue::Bool(req.overrides.trace),
+                        ),
+                    ],
+                    |out| {
+                        vec![
+                            (
+                                "superaligned.recall.hits".to_owned(),
+                                AttrValue::Int(out.result.included_memories.len() as i64),
+                            ),
+                            (
+                                "superaligned.recall.seeds".to_owned(),
+                                AttrValue::Int(out.result.seed_count as i64),
+                            ),
+                            (
+                                "superaligned.recall.expanded".to_owned(),
+                                AttrValue::Int(out.result.expanded_count as i64),
+                            ),
+                            (
+                                "superaligned.recall.truncated".to_owned(),
+                                AttrValue::Bool(out.result.truncated),
+                            ),
+                        ]
+                    },
+                    recall(&*graph_svc, permit, &req),
+                )
+                .await;
+                let elapsed = started.elapsed().as_secs_f64();
+                match res {
+                    Ok(out) => {
+                        telemetry::record_recall(
+                            "ok",
+                            elapsed,
+                            Some(out.result.included_memories.len()),
+                        );
+                        Ok(Out::Json(out.to_json()))
+                    }
+                    Err(fault) => {
+                        telemetry::record_recall("error", elapsed, None);
+                        Err(fail_of(&fault))
+                    }
+                }
             }
             .await
         }
@@ -257,20 +357,35 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     .and_then(|n| usize::try_from(n).ok())
                     .unwrap_or(100);
                 let opts = crate::service::service::ConsolidateOptions { dry_run, limit };
-                let report = if c.graph.as_str() == svc.graph().as_str() {
-                    svc.consolidate(write_p, lifecycle_p, opts)
-                        .await
-                        .map_err(|f| fail_of(&f))?
-                } else {
-                    let g = b
-                        .graphs
-                        .get(c.graph.as_str())
-                        .await
-                        .map_err(|f| fail_of(&f))?;
-                    g.consolidate(write_p, lifecycle_p, opts)
-                        .await
-                        .map_err(|f| fail_of(&f))?
-                };
+                let report = telemetry::in_span_with_outcome(
+                    "memory.consolidate",
+                    SpanKind::Internal,
+                    vec![
+                        (
+                            "superaligned.graph".to_owned(),
+                            AttrValue::Str(c.graph.as_str().to_owned()),
+                        ),
+                        ("superaligned.dry_run".to_owned(), AttrValue::Bool(dry_run)),
+                    ],
+                    |_| Vec::new(),
+                    async {
+                        if c.graph.as_str() == svc.graph().as_str() {
+                            svc.consolidate(write_p, lifecycle_p, opts)
+                                .await
+                                .map_err(|f| fail_of(&f))
+                        } else {
+                            let g = b
+                                .graphs
+                                .get(c.graph.as_str())
+                                .await
+                                .map_err(|f| fail_of(&f))?;
+                            g.consolidate(write_p, lifecycle_p, opts)
+                                .await
+                                .map_err(|f| fail_of(&f))
+                        }
+                    },
+                )
+                .await?;
                 let json = serde_json::to_value(&report)
                     .map_err(|e| Fail::other(format!("serialize consolidate report: {e}")))?;
                 Ok(Out::Json(json))

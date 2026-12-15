@@ -6,8 +6,8 @@ use serde_json::{Map, Value};
 use super::auth::{tokens_json, tokens_of, unowned_token, users_json, users_of};
 use super::env::{ENV_KEYS, trimmed};
 use super::features::{
-    EMBEDDINGS_API_KEY_ENV, EmbeddingsConfig, LearningConfig, embeddings_json, embeddings_of,
-    learning_json, learning_of,
+    EMBEDDINGS_API_KEY_ENV, EmbeddingsConfig, LearningConfig, TelemetryConfig, apply_telemetry_env,
+    embeddings_json, embeddings_of, learning_json, learning_of, telemetry_json, telemetry_of,
 };
 #[cfg(test)]
 use super::schema::Default;
@@ -63,6 +63,7 @@ pub struct Config {
     pub projection_memory_mb: u32,
     pub embeddings: EmbeddingsConfig,
     pub learning: LearningConfig,
+    pub telemetry: TelemetryConfig,
 }
 
 fn field<'a>(object: &'a Map<String, Value>, key: &str) -> &'a Value {
@@ -114,6 +115,7 @@ impl Config {
             projection_memory_mb: number_of(object, "projection_memory_mb"),
             embeddings: embeddings_of(object),
             learning: learning_of(object),
+            telemetry: telemetry_of(object),
         }
     }
 }
@@ -391,6 +393,9 @@ pub fn parse_config(raw: &Value, env: &Env) -> Result<Config, ConfigError> {
     {
         config.embeddings.api_key = Some(env_key);
     }
+    if let Err(err) = apply_telemetry_env(&mut config.telemetry, env) {
+        return Err(ConfigError::message(err));
+    }
     if let Some(broken) = config.invariant() {
         return Err(ConfigError::message(broken));
     }
@@ -437,6 +442,9 @@ impl Config {
         }
         if !self.learning.is_default() {
             put("learning", learning_json(&self.learning));
+        }
+        if !self.telemetry.is_default() {
+            put("telemetry", telemetry_json(&self.telemetry));
         }
         Value::Object(object.into_iter().collect())
     }

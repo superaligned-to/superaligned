@@ -1,0 +1,27 @@
+services:
+  server:
+    environment:
+      SUPERALIGNED_METRICS_ADDRESS: 0.0.0.0:9464
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_SERVICE_NAME: superaligned-server
+
+  worker:
+    environment:
+      SUPERALIGNED_WORKER_METRICS_ADDRESS: 0.0.0.0:9465
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_SERVICE_NAME: superaligned-worker
+
+  jaeger:
+    image: jaegertracing/jaeger:2.4.0
+    ports:
+      - 127.0.0.1:${JAEGER_UI_PORT:-16686}:16686
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    volumes:
+      - ./packaging/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - 127.0.0.1:${PROMETHEUS_PORT:-9090}:9090
+    depends_on:
+      - server
+      - worker

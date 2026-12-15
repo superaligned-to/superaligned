@@ -26,6 +26,7 @@ pub(crate) struct Config {
     pub(crate) base: Url,
     pub(crate) bearer: Option<String>,
     pub(crate) on_behalf_of: Option<String>,
+    pub(crate) traceparent: Option<String>,
     pub(crate) graph: Option<String>,
     pub(crate) timeout: Duration,
 }
@@ -34,6 +35,15 @@ fn validate_on_behalf_of(token_id: &str) -> Result<(), Error> {
     if token_id.is_empty() || token_id.bytes().any(|b| !b.is_ascii_graphic()) {
         return Err(Error::config(
             "on_behalf_of must be a non-empty token id of printable ASCII characters",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_traceparent(raw: &str) -> Result<(), Error> {
+    if raw.is_empty() || raw.len() > 128 || raw.bytes().any(|b| !b.is_ascii_graphic()) {
+        return Err(Error::config(
+            "traceparent must be a non-empty ASCII header value",
         ));
     }
     Ok(())
@@ -71,6 +81,7 @@ impl Client {
             base: self.cfg.base.clone(),
             bearer: self.cfg.bearer.clone(),
             on_behalf_of: self.cfg.on_behalf_of.clone(),
+            traceparent: self.cfg.traceparent.clone(),
             graph: Some(graph.into()),
             timeout: self.cfg.timeout,
         };
@@ -86,6 +97,7 @@ impl Client {
             base: self.cfg.base.clone(),
             bearer: self.cfg.bearer.clone(),
             on_behalf_of: self.cfg.on_behalf_of.clone(),
+            traceparent: self.cfg.traceparent.clone(),
             graph: self.cfg.graph.clone(),
             timeout,
         };
@@ -102,6 +114,7 @@ impl Client {
             base: self.cfg.base.clone(),
             bearer: self.cfg.bearer.clone(),
             on_behalf_of: Some(token_id),
+            traceparent: self.cfg.traceparent.clone(),
             graph: self.cfg.graph.clone(),
             timeout: self.cfg.timeout,
         };
@@ -117,6 +130,40 @@ impl Client {
             base: self.cfg.base.clone(),
             bearer: self.cfg.bearer.clone(),
             on_behalf_of: None,
+            traceparent: self.cfg.traceparent.clone(),
+            graph: self.cfg.graph.clone(),
+            timeout: self.cfg.timeout,
+        };
+        Self {
+            http: self.http.clone(),
+            cfg: Arc::new(cfg),
+        }
+    }
+
+    pub fn with_traceparent(&self, traceparent: impl Into<String>) -> Result<Self, Error> {
+        let traceparent = traceparent.into();
+        validate_traceparent(&traceparent)?;
+        let cfg = Config {
+            base: self.cfg.base.clone(),
+            bearer: self.cfg.bearer.clone(),
+            on_behalf_of: self.cfg.on_behalf_of.clone(),
+            traceparent: Some(traceparent),
+            graph: self.cfg.graph.clone(),
+            timeout: self.cfg.timeout,
+        };
+        Ok(Self {
+            http: self.http.clone(),
+            cfg: Arc::new(cfg),
+        })
+    }
+
+    #[must_use]
+    pub fn without_traceparent(&self) -> Self {
+        let cfg = Config {
+            base: self.cfg.base.clone(),
+            bearer: self.cfg.bearer.clone(),
+            on_behalf_of: self.cfg.on_behalf_of.clone(),
+            traceparent: None,
             graph: self.cfg.graph.clone(),
             timeout: self.cfg.timeout,
         };
@@ -212,6 +259,7 @@ impl ClientBuilder {
                 base,
                 bearer: self.bearer,
                 on_behalf_of: self.on_behalf_of,
+                traceparent: None,
                 graph: self.graph,
                 timeout: self.timeout,
             }),

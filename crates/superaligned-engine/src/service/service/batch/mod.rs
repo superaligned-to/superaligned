@@ -11,6 +11,8 @@ use crate::core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologySchema, comp
 use crate::core::supersession::{
     plan_contradictions, plan_supersession, retraction_patch, supersession_key, supersession_patch,
 };
+use crate::core::telemetry;
+use crate::core::telemetry::otlp::{AttrValue, SpanKind};
 use crate::core::temporal::{LifecycleKind, is_current, is_indexable, lifecycle_of, parse_instant};
 use crate::core::types::{MemoryFile, MemoryLink, MemoryOrigin, MemoryStatus, SupersessionCause};
 use crate::core::vocab::EdgeRole;
@@ -217,6 +219,24 @@ pub enum BatchOp {
     CloseEdge(BatchCloseEdgeOp),
 }
 
+impl BatchOp {
+    const fn metric_name(&self) -> &'static str {
+        match self {
+            Self::Write(_) => "write",
+            Self::Retract(_) => "retract",
+            Self::AddLinks(_) => "add_links",
+            Self::UpdateAttributes(_) => "update_attributes",
+            Self::UpdateLifecycle(_) => "update_lifecycle",
+            Self::AddNode(_) => "add_node",
+            Self::SetNode(_) => "set_node",
+            Self::CloseNode(_) => "close_node",
+            Self::AddEdge(_) => "add_edge",
+            Self::SetEdge(_) => "set_edge",
+            Self::CloseEdge(_) => "close_edge",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ApplyRequest {
     pub idempotency_key: Option<String>,
@@ -310,10 +330,34 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
         let lock = format!("write:{}", sha256_hex(&namespace));
         let held_fault: Mutex<Option<Fault>> = Mutex::new(None);
+        let op_names: Vec<&'static str> = req.operations.iter().map(BatchOp::metric_name).collect();
 
-        let tx_outcome = self
-            .storage
-            .with_lock(
+        let tx_outcome = telemetry::in_span_with_outcome(
+            "memory.apply_batch",
+            SpanKind::Internal,
+            vec![
+                (
+                    "superaligned.graph".to_owned(),
+                    AttrValue::Str(self.graph().as_str().to_owned()),
+                ),
+                (
+                    "superaligned.batch.op_count".to_owned(),
+                    AttrValue::Int(req.operations.len() as i64),
+                ),
+            ],
+            |(outcome, _)| {
+                vec![
+                    (
+                        "superaligned.batch.idempotent_replay".to_owned(),
+                        AttrValue::Bool(outcome.idempotent_replay),
+                    ),
+                    (
+                        "superaligned.batch.result_count".to_owned(),
+                        AttrValue::Int(outcome.results.len() as i64),
+                    ),
+                ]
+            },
+            self.storage.with_lock(
                 &lock,
                 Box::pin(async {
                     match self
@@ -330,12 +374,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         }
                     }
                 }),
-            )
-            .await;
+            ),
+        )
+        .await;
 
         let (mut outcome, changed) = match tx_outcome {
-            Ok(pair) => pair,
+            Ok(pair) => {
+                for op in &op_names {
+                    telemetry::record_batch_op(op, "ok");
+                }
+                pair
+            }
             Err(store_err) => {
+                for op in &op_names {
+                    telemetry::record_batch_op(op, "error");
+                }
                 if let Ok(mut guard) = held_fault.lock()
                     && let Some(fault) = guard.take()
                 {

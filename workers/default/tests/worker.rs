@@ -160,6 +160,7 @@ fn cfg(url: &str, dir: &std::path::Path, idle: Duration) -> WorkerConfig {
         min_relevance: None,
         curator: superaligned_worker::config::CuratorConfig::default(),
         learning: superaligned_worker::config::LearningConfig::default(),
+        telemetry: superaligned_worker::telemetry::WorkerTelemetryConfig::default(),
     }
 }
 

@@ -2,7 +2,7 @@ use crate::core::json::num;
 use serde_json::Value;
 
 use super::auth::{validate_tokens, validate_users};
-use super::features::{validate_embeddings, validate_learning};
+use super::features::{validate_embeddings, validate_learning, validate_telemetry};
 use super::schema::{Default, Field, Validator};
 
 pub(crate) fn path_label(path: &[String]) -> String {
@@ -199,6 +199,11 @@ pub(crate) fn validate(
         Validator::Learning => {
             let before = issues.len();
             validate_learning(path, value, issues);
+            store_validated(issues, before, value)
+        }
+        Validator::Telemetry => {
+            let before = issues.len();
+            validate_telemetry(path, value, issues);
             store_validated(issues, before, value)
         }
     }

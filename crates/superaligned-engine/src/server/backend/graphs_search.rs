@@ -3,6 +3,8 @@ use std::time::Duration;
 
 use crate::core::access::Read;
 use crate::core::search::nodes::parse_where;
+use crate::core::telemetry;
+use crate::core::telemetry::otlp::{AttrValue, SpanKind};
 use crate::service::fault::Fault;
 use crate::service::service::{NodeQuery, NodeView, Ranked};
 use crate::store::port::StorageLike;
@@ -220,14 +222,28 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let fetch_cap = window.offset.saturating_add(window.limit).saturating_add(1);
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
                 let deadline = tokio::time::Instant::now() + window.timeout;
-                let (ranking, revision) = timed(&window, deadline, async {
-                    let ranking = svc
-                        .search_lexical(read, window.view, text, fetch_cap, Some(deadline))
-                        .await
-                        .map_err(fault)?;
-                    let revision = current_revision(&svc, window.view).await?;
-                    Ok((ranking, revision))
-                })
+                let (ranking, revision) = telemetry::in_span_with_outcome(
+                    "memory.search_lexical",
+                    SpanKind::Internal,
+                    vec![(
+                        "superaligned.graph".to_owned(),
+                        AttrValue::Str(graph_name.to_owned()),
+                    )],
+                    |(r, _)| {
+                        vec![(
+                            "superaligned.hits".to_owned(),
+                            AttrValue::Int(r.hits.len() as i64),
+                        )]
+                    },
+                    timed(&window, deadline, async {
+                        let ranking = svc
+                            .search_lexical(read, window.view, text, fetch_cap, Some(deadline))
+                            .await
+                            .map_err(fault)?;
+                        let revision = current_revision(&svc, window.view).await?;
+                        Ok((ranking, revision))
+                    }),
+                )
                 .await?;
                 let mut hits: Vec<Ranked> = ranking.hits.into_iter().skip(window.offset).collect();
                 let has_more = hits.len() > window.limit;
@@ -254,14 +270,28 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let query = parse_query(obj, fetch_cap)?;
                 let svc = b.graphs.get(graph_name).await.map_err(fault)?;
                 let deadline = tokio::time::Instant::now() + window.timeout;
-                let (outcome, revision) = timed(&window, deadline, async {
-                    let outcome = svc
-                        .query_nodes(read, window.view, &query, Some(deadline))
-                        .await
-                        .map_err(fault)?;
-                    let revision = current_revision(&svc, window.view).await?;
-                    Ok((outcome, revision))
-                })
+                let (outcome, revision) = telemetry::in_span_with_outcome(
+                    "memory.query",
+                    SpanKind::Internal,
+                    vec![(
+                        "superaligned.graph".to_owned(),
+                        AttrValue::Str(graph_name.to_owned()),
+                    )],
+                    |(o, _)| {
+                        vec![(
+                            "superaligned.hits".to_owned(),
+                            AttrValue::Int(o.len() as i64),
+                        )]
+                    },
+                    timed(&window, deadline, async {
+                        let outcome = svc
+                            .query_nodes(read, window.view, &query, Some(deadline))
+                            .await
+                            .map_err(fault)?;
+                        let revision = current_revision(&svc, window.view).await?;
+                        Ok((outcome, revision))
+                    }),
+                )
                 .await?;
                 let mut nodes: Vec<_> = outcome.into_iter().skip(window.offset).collect();
                 let has_more = nodes.len() > window.limit;

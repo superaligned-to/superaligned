@@ -135,23 +135,31 @@ For `superaligned-worker`, set `SUPERALIGNED_WORKER_TOKEN` to require `Authoriza
 
 `superaligned-server` reads no config file. Every setting comes from environment variables; empty or whitespace-only values count as unset. Secrets are `SUPERALIGNED_DATABASE_URL` and `SUPERALIGNED_ADMIN_TOKEN`.
 
-| Variable                            | Default   | Rule                                                                                                                       |
-| ----------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `SUPERALIGNED_DATABASE_URL`         | none      | Required. A `postgres://` URL; see [Postgres](#postgres) for `sslmode` and `sslrootcert`                                   |
-| `SUPERALIGNED_LISTEN_ADDRESS`       | `0.0.0.0` | An IP address; `localhost` is refused                                                                                      |
-| `SUPERALIGNED_LISTEN_PORT`          | `8787`    | The image sets `8787`                                                                                                      |
-| `SUPERALIGNED_AUTH_MODE`            | `none`    | `none` or `tokens`; the image sets `tokens`. `none` requires loopback `SUPERALIGNED_LISTEN_ADDRESS`                        |
-| `SUPERALIGNED_ADMIN_TOKEN`          | none      | Required with `tokens`. Bearer token for `admin`, 32+ characters                                                           |
-| `SUPERALIGNED_PUBLIC_URL`           | none      | `http` or `https` URL with a host and no credentials; see [Reverse proxy](#reverse-proxy)                                  |
-| `SUPERALIGNED_ALLOWED_HOSTS`        | none      | Comma-separated extra `Host` names accepted alongside loopback and `SUPERALIGNED_PUBLIC_URL` (`compose.yml` sets `server`) |
-| `SUPERALIGNED_PG_POOL_MAX`          | `10`      | Largest connection pool, 4 to 1000                                                                                         |
-| `SUPERALIGNED_HTTP_MAX_CONNECTIONS` | `64`      | Open HTTP connections, 1 to 65535                                                                                          |
-| `SUPERALIGNED_PROJECTION_MEMORY_MB` | `4096`    | Megabytes of in-memory projections across all graphs, 1 to 1048576                                                         |
-| `SUPERALIGNED_LOG_LEVEL`            | `info`    | `error`, `warn`, or `info`; see [Logs](#logs)                                                                              |
-| `SUPERALIGNED_EMBEDDINGS_MODE`      | `off`     | `off`, `ollama`, or `openai`. Anything but `off` turns semantic recall on                                                  |
-| `SUPERALIGNED_EMBEDDINGS_BASE_URL`  | by mode   | OpenAI-compatible `/v1` endpoint. `https://api.openai.com/v1` for `openai`, `http://127.0.0.1:11434/v1` for `ollama`       |
-| `SUPERALIGNED_EMBEDDINGS_MODEL`     | none      | Embedding model, e.g. `text-embedding-3-small`. Required for `openai`                                                      |
-| `SUPERALIGNED_EMBEDDINGS_API_KEY`   | none      | Optional API key override for `[embeddings]` when using a remote OpenAI-compatible endpoint                                |
+| Variable                             | Default               | Rule                                                                                                                       |
+| ------------------------------------ | --------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `SUPERALIGNED_DATABASE_URL`          | none                  | Required. A `postgres://` URL; see [Postgres](#postgres) for `sslmode` and `sslrootcert`                                   |
+| `SUPERALIGNED_LISTEN_ADDRESS`        | `0.0.0.0`             | An IP address; `localhost` is refused                                                                                      |
+| `SUPERALIGNED_LISTEN_PORT`           | `8787`                | The image sets `8787`                                                                                                      |
+| `SUPERALIGNED_AUTH_MODE`             | `none`                | `none` or `tokens`; the image sets `tokens`. `none` requires loopback `SUPERALIGNED_LISTEN_ADDRESS`                        |
+| `SUPERALIGNED_ADMIN_TOKEN`           | none                  | Required with `tokens`. Bearer token for `admin`, 32+ characters                                                           |
+| `SUPERALIGNED_PUBLIC_URL`            | none                  | `http` or `https` URL with a host and no credentials; see [Reverse proxy](#reverse-proxy)                                  |
+| `SUPERALIGNED_ALLOWED_HOSTS`         | none                  | Comma-separated extra `Host` names accepted alongside loopback and `SUPERALIGNED_PUBLIC_URL` (`compose.yml` sets `server`) |
+| `SUPERALIGNED_PG_POOL_MAX`           | `10`                  | Largest connection pool, 4 to 1000                                                                                         |
+| `SUPERALIGNED_HTTP_MAX_CONNECTIONS`  | `64`                  | Open HTTP connections, 1 to 65535                                                                                          |
+| `SUPERALIGNED_PROJECTION_MEMORY_MB`  | `4096`                | Megabytes of in-memory projections across all graphs, 1 to 1048576                                                         |
+| `SUPERALIGNED_LOG_LEVEL`             | `info`                | `error`, `warn`, or `info`; see [Logs](#logs)                                                                              |
+| `SUPERALIGNED_EMBEDDINGS_MODE`       | `off`                 | `off`, `ollama`, or `openai`. Anything but `off` turns semantic recall on                                                  |
+| `SUPERALIGNED_EMBEDDINGS_BASE_URL`   | by mode               | OpenAI-compatible `/v1` endpoint. `https://api.openai.com/v1` for `openai`, `http://127.0.0.1:11434/v1` for `ollama`       |
+| `SUPERALIGNED_EMBEDDINGS_MODEL`      | none                  | Embedding model, e.g. `text-embedding-3-small`. Required for `openai`                                                      |
+| `SUPERALIGNED_EMBEDDINGS_API_KEY`    | none                  | Optional API key override for `[embeddings]` when using a remote OpenAI-compatible endpoint                                |
+| `SUPERALIGNED_METRICS_ADDRESS`       | none                  | Optional dedicated Prometheus scrape listener (`ip` or `ip:port`, default port `9464`, e.g. `127.0.0.1:9464`)              |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`        | none                  | Optional OTLP/HTTP base URL for trace export (appends `/v1/traces`, e.g. `http://jaeger:4318`)                             |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | none                  | Optional exact OTLP/HTTP traces URL override (takes precedence over `OTEL_EXPORTER_OTLP_ENDPOINT`)                         |
+| `OTEL_EXPORTER_OTLP_HEADERS`         | none                  | Optional comma-separated `key=value` headers sent to the OTLP collector (percent-decoded, never logged)                    |
+| `OTEL_SERVICE_NAME`                  | `superaligned-server` | Service name attached to exported OpenTelemetry spans                                                                      |
+| `OTEL_RESOURCE_ATTRIBUTES`           | none                  | Optional comma-separated `key=value` resource attributes attached to exported OpenTelemetry spans                          |
+| `OTEL_TRACES_SAMPLER_ARG`            | `1.0`                 | Parent-based root trace sampling ratio in `0.0..=1.0` when an OTLP endpoint is configured                                  |
+| `OTEL_SDK_DISABLED`                  | `false`               | Set to `true` to disable OTLP span export without unsetting other `OTEL_*` variables                                       |
 
 To change the startup ontology, import a YAML or JSON ontology via `superaligned graph ontology import` or `POST /v1/graphs/{graph}/ontology/import`; see [Ontologies](ontologies/README.md).
 
@@ -181,6 +189,14 @@ To change the startup ontology, import a YAML or JSON ontology via `superaligned
 | `SUPERALIGNED_CURATOR_BASE_URL`       | unset (inherits `llm_base_url` for `openai`)      | OpenAI-compatible HTTP(S) base URL for the async curator                                                                                     |
 | `SUPERALIGNED_CURATOR_MODEL`          | unset (inherits `llm_model` for `openai`)         | Model name for the async curator                                                                                                             |
 | `SUPERALIGNED_CURATOR_API_KEY`        | unset (inherits `llm_api_key` if URL inherited)   | Optional bearer API key for the async curator                                                                                                |
+| `SUPERALIGNED_WORKER_METRICS_ADDRESS` | none                                              | Optional dedicated Prometheus scrape listener (`ip` or `ip:port`, default port `9465`, e.g. `127.0.0.1:9465`)                                |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`         | none                                              | Optional OTLP/HTTP base URL for worker trace export (appends `/v1/traces`)                                                                   |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`  | none                                              | Optional exact OTLP/HTTP traces URL override for the worker                                                                                  |
+| `OTEL_EXPORTER_OTLP_HEADERS`          | none                                              | Optional comma-separated `key=value` headers sent to the OTLP collector (stripped from child harness processes)                              |
+| `OTEL_SERVICE_NAME`                   | `superaligned-worker`                             | Service name attached to exported worker spans (`OTEL_WORKER_SERVICE_NAME` in `compose.yml`)                                                 |
+| `OTEL_RESOURCE_ATTRIBUTES`            | none                                              | Optional comma-separated `key=value` resource attributes attached to exported worker spans                                                   |
+| `OTEL_TRACES_SAMPLER_ARG`             | `1.0`                                             | Parent-based root trace sampling ratio in `0.0..=1.0` for worker spans                                                                       |
+| `OTEL_SDK_DISABLED`                   | `false`                                           | Set to `true` to disable worker OTLP span export                                                                                             |
 
 ## Postgres
 
@@ -292,4 +308,50 @@ Run one `superaligned-worker` container per spool volume.
 
 ## Logs
 
-`superaligned-server` logs are one JSON object per line on stdout (`ts`, `level`, `component`, `msg`), filtered by `SUPERALIGNED_LOG_LEVEL` (`error`, `warn`, `info`).
+`superaligned-server` logs are one JSON object per line on stderr (`ts`, `level`, `component`, `msg`), filtered by `SUPERALIGNED_LOG_LEVEL` (`error`, `warn`, `info`). Every request log and inner log emitted during a request carries `request_id`, `trace_id`, and `span_id` for direct correlation with distributed traces.
+
+## Observability
+
+Both `superaligned-server` and `superaligned-worker` emit standard self-hosted infrastructure telemetry with zero external runtime dependencies: Prometheus `/metrics`, W3C `traceparent` trace propagation, structured JSON log correlation, and opt-in OTLP/HTTP JSON trace export.
+
+### Local observability stack (Prometheus + Jaeger)
+
+Run the bundled overlay alongside `compose.yml` to start Prometheus (`http://127.0.0.1:9090`) and Jaeger (`http://127.0.0.1:16686`) pre-wired to scrape metrics and receive distributed traces from both `server` and `worker`:
+
+```bash
+docker compose -f compose.yml -f compose.observability.yml up -d --wait
+```
+
+### Prometheus metrics
+
+Metrics are available in two ways:
+
+1. **Dedicated metrics listener (recommended for Docker / Kubernetes):** set `SUPERALIGNED_METRICS_ADDRESS` on the engine (default port `9464` if given a bare IP, e.g. `0.0.0.0:9464` inside a private Docker network or `127.0.0.1:9464` on a host) and `SUPERALIGNED_WORKER_METRICS_ADDRESS` on the worker (default port `9465`, e.g. `0.0.0.0:9465`). The dedicated listener exposes only `GET`/`HEAD` `/metrics`, `/healthz`, and `/readyz` and refuses all API and MCP paths with `404`.
+2. **Main port endpoint:** `GET /v1/metrics` on the engine requires an `admin` catalog bearer token under `SUPERALIGNED_AUTH_MODE=tokens` (and works directly on loopback under `auth_mode = "none"`). `GET /metrics` on the worker requires `SUPERALIGNED_WORKER_TOKEN` when set, or loopback-only access when unset.
+
+Key engine metrics (`superaligned_*`):
+
+- `superaligned_http_requests_total{method,route,status_class}`, `superaligned_http_request_duration_seconds{route}`, `superaligned_http_in_flight_requests`
+- `superaligned_mcp_calls_total{tool,outcome}`, `superaligned_mcp_call_duration_seconds{tool}`
+- `superaligned_recall_total{outcome}`, `superaligned_recall_duration_seconds`, `superaligned_recall_hits`
+- `superaligned_batch_ops_total{op,outcome}`
+- `superaligned_store_queries_total{op,outcome}`, `superaligned_store_query_duration_seconds{op}`
+- `superaligned_otel_spans_exported_total`, `superaligned_otel_spans_dropped_total`, `superaligned_build_info`, `superaligned_process_uptime_seconds`
+
+Key worker metrics (`superaligned_worker_*`):
+
+- `superaligned_worker_hooks_total{harness,event,outcome}`, `superaligned_worker_hook_duration_seconds{harness}`
+- `superaligned_worker_extractions_total{provider,outcome}`, `superaligned_worker_extraction_duration_seconds{provider}`
+- `superaligned_worker_spool_sessions`, `superaligned_worker_spool_turns`, `superaligned_worker_failed_turns`
+- `superaligned_worker_curator_runs_total`, `superaligned_worker_curator_delivered_total`, `superaligned_worker_curator_errors_total`, `superaligned_worker_curator_timeouts_total`
+
+### OpenTelemetry traces (OTLP/HTTP JSON)
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) to export spans over OTLP/HTTP JSON to Jaeger, Grafana Tempo, SigNoz, or any OpenTelemetry Collector:
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+export OTEL_TRACES_SAMPLER_ARG=1.0
+```
+
+Incoming W3C `traceparent` and `tracestate` headers are validated, propagated from worker hooks and background extractions into engine HTTP and MCP calls, and echoed on responses. Exported spans cover HTTP requests, MCP calls (`mcp.call`), recall (`memory.recall`), lexical search (`memory.search_lexical`), graph queries (`memory.query`), batch applies (`memory.apply_batch`), consolidation (`memory.consolidate`), PostgreSQL transactions (`postgres.*`), and worker pipelines (`worker.hook`, `worker.extract`, `worker.llm`, `worker.engine_write`). Spans are batched asynchronously with bounded non-blocking backpressure and flushed on graceful shutdown. Prompts, memory contents, query strings, bearer tokens, and `OTEL_EXPORTER_OTLP_HEADERS` are never included in spans, metrics, or logs.

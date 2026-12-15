@@ -9,7 +9,7 @@ use superaligned_engine::service::config::{
 
 mod probe;
 
-const ENV_NAMES: [&str; 11] = [
+const ENV_NAMES: [&str; 19] = [
     "SUPERALIGNED_DATABASE_URL",
     "SUPERALIGNED_LISTEN_ADDRESS",
     "SUPERALIGNED_LISTEN_PORT",
@@ -21,6 +21,14 @@ const ENV_NAMES: [&str; 11] = [
     "SUPERALIGNED_PG_POOL_MAX",
     "SUPERALIGNED_HTTP_MAX_CONNECTIONS",
     "SUPERALIGNED_PROJECTION_MEMORY_MB",
+    "SUPERALIGNED_METRICS_ADDRESS",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_HEADERS",
+    "OTEL_SERVICE_NAME",
+    "OTEL_RESOURCE_ATTRIBUTES",
+    "OTEL_TRACES_SAMPLER_ARG",
+    "OTEL_SDK_DISABLED",
 ];
 
 fn trimmed(env: &Env, name: &str) -> Option<String> {
@@ -298,5 +306,29 @@ mod tests {
             assert!(e.starts_with("SUPERALIGNED_ADMIN_TOKEN must be"), "{e}");
             assert!(!e.contains(weak), "{e}");
         }
+    }
+
+    #[test]
+    fn telemetry_env_reaches_server_config_and_rejects_bad_metrics_addr() {
+        let cfg = config_of(&env_of([
+            URL,
+            ("SUPERALIGNED_METRICS_ADDRESS", "0.0.0.0:9464"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel:4318"),
+            ("OTEL_SERVICE_NAME", "sa-prod"),
+        ]))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            cfg.telemetry.metrics_address.as_deref(),
+            Some("0.0.0.0:9464")
+        );
+        assert_eq!(cfg.telemetry.service_name, "sa-prod");
+
+        let err = config_of(&env_of([
+            URL,
+            ("SUPERALIGNED_METRICS_ADDRESS", "not-an-ip"),
+        ]))
+        .err()
+        .unwrap_or_default();
+        assert!(err.contains("SUPERALIGNED_METRICS_ADDRESS"), "{err}");
     }
 }

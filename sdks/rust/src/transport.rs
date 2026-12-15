@@ -98,6 +98,9 @@ impl Client {
         if let Some(origin) = &self.cfg.on_behalf_of {
             req = req.header("Superaligned-On-Behalf-Of", origin);
         }
+        if let Some(traceparent) = &self.cfg.traceparent {
+            req = req.header("traceparent", traceparent);
+        }
         req = match call.body {
             Some(bytes) => req.header(CONTENT_TYPE, "application/json").body(bytes),
             None if call.op.verb != Verb::Get => req.header(CONTENT_TYPE, "application/json"),

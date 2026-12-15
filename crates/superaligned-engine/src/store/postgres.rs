@@ -54,6 +54,7 @@ use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryWrite};
 use serde_json::Value;
 
 use crate::core::entity_alias::AliasEntry;
+use crate::core::telemetry;
 use crate::store::port::{LockedWork, MemoryPatch, StorageLike, StoreError};
 use crate::store::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA};
 
@@ -557,26 +558,29 @@ impl Backend {
         F: FnOnce() -> Fut + Send,
         Fut: Future<Output = Result<T, StoreError>> + Send,
     {
-        let (_turn, _slot) = if self.in_transaction() {
-            (None, None)
-        } else {
-            let turn = self.key_turn(lock_key).await;
-            let detached = ACTIVE_TX.try_with(|_| ()).is_ok();
-            let slot = if detached {
-                None
+        telemetry::timed_store("locked_tx", async {
+            let (_turn, _slot) = if self.in_transaction() {
+                (None, None)
             } else {
-                Some(
-                    Arc::clone(&self.locked)
-                        .acquire_owned()
-                        .await
-                        .map_err(|_| closed_error())?,
-                )
+                let turn = self.key_turn(lock_key).await;
+                let detached = ACTIVE_TX.try_with(|_| ()).is_ok();
+                let slot = if detached {
+                    None
+                } else {
+                    Some(
+                        Arc::clone(&self.locked)
+                            .acquire_owned()
+                            .await
+                            .map_err(|_| closed_error())?,
+                    )
+                };
+                (Some(turn), slot)
             };
-            (Some(turn), slot)
-        };
-        self.transaction_result(|| async {
-            self.lock(lock_key).await?;
-            work().await
+            self.transaction_result(|| async {
+                self.lock(lock_key).await?;
+                work().await
+            })
+            .await
         })
         .await
     }
@@ -795,22 +799,25 @@ impl Backend {
     }
 
     async fn read_revision(&self, projection: bool) -> Result<String, StoreError> {
-        let statement = if projection {
-            SELECT_PROJECTION_REVISION
-        } else {
-            SELECT_SCHEMA_REVISION
-        };
-        let rows = self
-            .work_client()
-            .await?
-            .client()
-            .query(statement, &[])
-            .await
-            .map_err(store_error)?;
-        let Some(row) = rows.first() else {
-            return Err(StoreError::message(schema::METADATA_MISSING));
-        };
-        Ok(format!("{}:{}", self.identity, row.get::<_, String>(0)))
+        telemetry::timed_store("read_revision", async {
+            let statement = if projection {
+                SELECT_PROJECTION_REVISION
+            } else {
+                SELECT_SCHEMA_REVISION
+            };
+            let rows = self
+                .work_client()
+                .await?
+                .client()
+                .query(statement, &[])
+                .await
+                .map_err(store_error)?;
+            let Some(row) = rows.first() else {
+                return Err(StoreError::message(schema::METADATA_MISSING));
+            };
+            Ok(format!("{}:{}", self.identity, row.get::<_, String>(0)))
+        })
+        .await
     }
 
     async fn close(&self) -> Result<(), StoreError> {

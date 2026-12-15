@@ -281,13 +281,71 @@ mod tests {
     }
 
     #[test]
+    fn telemetry_config_parses_env_and_redacts_headers() {
+        let cfg = cfg_of(&[
+            ("SUPERALIGNED_METRICS_ADDRESS", "127.0.0.1"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318"),
+            (
+                "OTEL_EXPORTER_OTLP_HEADERS",
+                "authorization=Bearer%20secret_otlp_tok",
+            ),
+            ("OTEL_SERVICE_NAME", "memory-prod"),
+            ("OTEL_RESOURCE_ATTRIBUTES", "deployment.environment=prod"),
+            ("OTEL_TRACES_SAMPLER_ARG", "0.25"),
+        ])
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            cfg.telemetry.metrics_address.as_deref(),
+            Some("127.0.0.1:9464")
+        );
+        assert_eq!(cfg.telemetry.service_name, "memory-prod");
+        assert!((cfg.telemetry.sample_ratio - 0.25).abs() < f64::EPSILON);
+        assert_eq!(cfg.telemetry.otlp_headers.len(), 1);
+        assert!(!format!("{:?}", cfg.telemetry).contains("secret_otlp_tok"));
+        assert!(!cfg.to_json_value().to_string().contains("secret_otlp_tok"));
+        let settings = cfg
+            .telemetry
+            .to_settings()
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            settings.otlp_endpoint.as_deref(),
+            Some("http://127.0.0.1:4318/v1/traces")
+        );
+
+        for (name, val) in [
+            ("SUPERALIGNED_METRICS_ADDRESS", "localhost"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "ftp://collector:4318"),
+            (
+                "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+                "https://u:p@collector/v1/traces",
+            ),
+            ("OTEL_TRACES_SAMPLER_ARG", "1.5"),
+            ("OTEL_TRACES_SAMPLER_ARG", "-0.1"),
+            ("OTEL_SDK_DISABLED", "maybe"),
+        ] {
+            assert!(cfg_of(&[(name, val)]).is_err(), "{name}={val}");
+        }
+    }
+
+    #[test]
     fn every_variable_is_documented() {
         let cfg_doc = include_str!("../../../../../docs/configuration.md");
         let host_doc = include_str!("../../../../../docs/self-hosting.md");
+        let telemetry_names = [
+            "SUPERALIGNED_METRICS_ADDRESS",
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+            "OTEL_EXPORTER_OTLP_HEADERS",
+            "OTEL_SERVICE_NAME",
+            "OTEL_RESOURCE_ATTRIBUTES",
+            "OTEL_TRACES_SAMPLER_ARG",
+            "OTEL_SDK_DISABLED",
+        ];
         let names = ENV_KEYS
             .iter()
             .map(|e| e.name)
-            .chain(EMBEDDINGS_ENV.iter().map(|(name, _)| *name));
+            .chain(EMBEDDINGS_ENV.iter().map(|(name, _)| *name))
+            .chain(telemetry_names);
         for name in names {
             let tok = format!("`{name}`");
             assert!(cfg_doc.contains(&tok), "configuration.md lacks {name}");
