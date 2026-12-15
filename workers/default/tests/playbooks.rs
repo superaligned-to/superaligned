@@ -15,10 +15,12 @@ use serde_json::{Value, json};
 use superaligned_worker::Worker;
 use superaligned_worker::agent::{PROMPT, prompt_for_extraction, prompt_for_learning};
 use superaligned_worker::buffer::{SPOOL, Turn};
+#[cfg(unix)]
+use superaligned_worker::config::HarnessKind;
 use superaligned_worker::config::{
     CuratorConfig, DEFAULT_GRAPH, DEFAULT_INJECT_MAX_ITEMS, DEFAULT_INJECT_MAX_TOKENS,
-    DEFAULT_LISTEN_ADDRESS, HarnessKind, InferenceProvider, LearningConfig, ParseOutcome,
-    WorkerConfig, parse_args,
+    DEFAULT_LISTEN_ADDRESS, InferenceProvider, LearningConfig, ParseOutcome, WorkerConfig,
+    parse_args,
 };
 use superaligned_worker::hook::{context_schema, is_noisy_shell_command_with_context};
 use superaligned_worker::mcp::{REQUIRED_TOOLS, TOOLS};
