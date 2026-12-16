@@ -1,10 +1,18 @@
 <p align="center">
-  <img alt="Superaligned: a multiplayer memory engine for humans and AI agents." src="assets/banner.png" width="100%">
+  <img alt="Superaligned: the open-source memory layer for AI agents and teams." src="assets/banner.png" width="100%">
 </p>
 
 <p align="center">
-  <b>A multiplayer memory engine for humans and AI agents.</b><br>
-  Superaligned gives your agents one memory across tools and sessions. Save context in Claude Code, pick it up in Codex or OpenClaw, and correct it when things change without losing the history. Built in Rust on PostgreSQL, with fast, deterministic recall.
+  <b>The open-source memory layer for AI agents and teams.</b><br>
+  Superaligned gives your agents persistent, shared memory across tools and sessions. Save context in Claude Code, pick it up in Codex or OpenClaw, and correct it when things change without losing the history. Built in Rust on PostgreSQL, with fast, deterministic recall.
+</p>
+
+<p align="center">
+  <a href="https://github.com/superaligned-to/superaligned/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/superaligned-to/superaligned?label=release"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <a href="https://www.npmjs.com/package/@superaligned/sdk"><img alt="npm" src="https://img.shields.io/npm/v/@superaligned/sdk?label=%40superaligned%2Fsdk"></a>
+  <a href="https://crates.io/crates/superaligned"><img alt="crates.io" src="https://img.shields.io/crates/v/superaligned"></a>
+  <a href="https://superaligned.to/docs/mcp"><img alt="MCP server" src="https://img.shields.io/badge/MCP-server-black"></a>
 </p>
 
 <p align="center">
@@ -165,6 +173,20 @@ async fn main() -> Result<(), superaligned::Error> {
 }
 ```
 
+## FAQ
+
+**What is Superaligned?**
+An open-source memory layer for AI agents. It stores facts, decisions, and preferences in a knowledge graph on PostgreSQL, so Claude Code, Cursor, Codex, and any other MCP client share one long-term memory instead of starting from zero every session.
+
+**How is it different from Mem0, Zep, Letta, or Supermemory?**
+Recall runs BM25 search and graph traversal directly on Postgres, with no LLM call on the read path, so the same query returns the same context. Every fact keeps its revision history and can be read as of any point in time. One local binary serves every agent harness at once. See [superaligned.to/compare](https://superaligned.to/compare) for side-by-side comparisons.
+
+**Do I need a cloud account or an API key?**
+No. Self-hosting is free and runs on a local PostgreSQL. An LLM key is only used for optional background extraction (`superaligned worker setup`). [Personal Cloud](https://superaligned.to/pricing) adds sync across devices.
+
+**Is this related to superalignment research?**
+No. Superaligned is an agent memory product by Superaligned S.r.l. The name is about keeping people and agents aligned on one shared memory.
+
 ## Documentation
 
 - [docs/cheatsheet.md](docs/cheatsheet.md): Full CLI command reference with flags, schemas, extraction providers, and environment variables.
@@ -174,5 +196,7 @@ async fn main() -> Result<(), superaligned::Error> {
 - [docs/api.md](docs/api.md) and [docs/sdks.md](docs/sdks.md): HTTP API and TypeScript, Python, and Rust SDK guides.
 - [docs/worker.md](docs/worker.md) and [docs/self-hosting.md](docs/self-hosting.md): Background extraction worker and Docker Compose deployment.
 - [superaligned-to/aclp](https://github.com/superaligned-to/aclp) and [superaligned-to/aclp-sdk](https://github.com/superaligned-to/aclp-sdk): Agent Context Lifecycle Protocol specification and hook SDKs.
+
+Website: [superaligned.to](https://superaligned.to) · Agent-readable docs: [superaligned.to/llms.txt](https://superaligned.to/llms.txt)
 
 Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). MIT licensed; see [LICENSE](LICENSE).

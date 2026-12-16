@@ -16,9 +16,10 @@ RUN --mount=type=cache,id=superaligned-server-cargo-registry,target=/usr/local/c
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 ARG SUPERALIGNED_VERSION=local
 LABEL org.opencontainers.image.title="superaligned" \
-      org.opencontainers.image.description="Superaligned memory engine server" \
+      org.opencontainers.image.description="Superaligned: open-source memory layer for AI agents. HTTP API and MCP server." \
       org.opencontainers.image.version=$SUPERALIGNED_VERSION \
-      org.opencontainers.image.source=https://github.com/superaligned-to/superaligned
+      org.opencontainers.image.source=https://github.com/superaligned-to/superaligned \
+      io.modelcontextprotocol.server.name="io.github.superaligned-to/superaligned"
 COPY --from=server /out/superaligned-server /usr/local/bin/superaligned-server
 ENV SUPERALIGNED_LISTEN_ADDRESS=0.0.0.0 \
     SUPERALIGNED_LISTEN_PORT=8787 \

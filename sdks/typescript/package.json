@@ -1,7 +1,7 @@
 {
   "name": "@superaligned/sdk",
   "version": "0.5.1",
-  "description": "TypeScript client for the Superaligned HTTP API, built on Effect.",
+  "description": "TypeScript SDK for Superaligned, the open-source memory layer for AI agents: persistent, shared knowledge-graph memory on PostgreSQL.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -67,5 +67,18 @@
     "@types/node": "26.6.6",
     "typescript": "7.0.2",
     "vitest": "5.1.0"
-  }
+  },
+  "homepage": "https://superaligned.to/docs/sdks",
+  "keywords": [
+    "agent-memory",
+    "ai-agents",
+    "ai-memory",
+    "knowledge-graph",
+    "llm",
+    "long-term-memory",
+    "mcp",
+    "memory-layer",
+    "rag",
+    "superaligned"
+  ]
 }
