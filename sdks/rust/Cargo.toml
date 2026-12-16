@@ -3,12 +3,12 @@ name = "superaligned"
 version = "0.5.0"
 edition = "2024"
 rust-version = "1.93"
-description = "Rust client for the Superaligned HTTP API"
+description = "Rust SDK for Superaligned, the open-source memory layer for AI agents: persistent, shared knowledge-graph memory on PostgreSQL."
 license = "MIT"
 repository = "https://github.com/superaligned-to/superaligned"
-homepage = "https://github.com/superaligned-to/superaligned/tree/main/sdks/rust"
+homepage = "https://superaligned.to/docs/sdks"
 readme = "README.md"
-keywords = ["superaligned", "memory", "recall", "agents", "sdk"]
+keywords = ["ai-memory", "agent-memory", "llm", "mcp", "knowledge-graph"]
 categories = ["api-bindings", "asynchronous"]
 documentation = "https://docs.rs/superaligned"
 
