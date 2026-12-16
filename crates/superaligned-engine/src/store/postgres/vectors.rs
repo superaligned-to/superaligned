@@ -1,6 +1,9 @@
 use std::collections::HashSet;
+use std::pin::pin;
 use std::sync::{Mutex, PoisonError};
 
+use futures_util::TryStreamExt;
+use tokio_postgres::types::ToSql;
 use tokio_postgres::{Client, Row};
 
 use crate::core::search::vector::{VectorHit, decode_unit_f16_le};
@@ -9,7 +12,6 @@ use crate::store::postgres::embeddings::{CURRENT, LABEL, SCAN_ENTITIES, SCAN_IDS
 use crate::store::postgres::store_error;
 use crate::store::schema;
 
-const SCAN_BATCH: i64 = 512;
 const SYNC_BATCH_MAX: usize = 256;
 const UNSYNCED: &str =
     "select node_id, model_id, dims, vec from memory_embeddings where emb is null limit $1";
@@ -156,6 +158,23 @@ fn hits_of(rows: &[Row]) -> Vec<VectorHit> {
 }
 
 impl Scan {
+    async fn stream(
+        client: &Client,
+        sql: &str,
+        params: &[&(dyn ToSql + Sync)],
+        mut visit: impl FnMut(&Row),
+    ) -> Result<(), StoreError> {
+        let rows = client
+            .query_raw(sql, params.iter().copied())
+            .await
+            .map_err(store_error)?;
+        let mut rows = pin!(rows);
+        while let Some(row) = rows.try_next().await.map_err(store_error)? {
+            visit(&row);
+        }
+        Ok(())
+    }
+
     async fn each(
         client: &Client,
         model_id: &str,
@@ -165,24 +184,12 @@ impl Scan {
         if ids.is_empty() {
             return Ok(());
         }
-        let mut after = String::new();
-        loop {
-            let rows = client
-                .query(&*SCAN_IDS, &[&model_id, &ids, &after, &SCAN_BATCH])
-                .await
-                .map_err(store_error)?;
-            let full = i64::try_from(rows.len()).is_ok_and(|n| n == SCAN_BATCH);
-            for row in &rows {
-                let id: String = row.get(0);
-                after.clone_from(&id);
-                if let Some(unit) = row_unit(row, 1, 2) {
-                    visit(id, unit);
-                }
+        Self::stream(client, &SCAN_IDS, &[&model_id, &ids], |row| {
+            if let Some(unit) = row_unit(row, 1, 2) {
+                visit(row.get(0), unit);
             }
-            if !full {
-                return Ok(());
-            }
-        }
+        })
+        .await
     }
 
     pub(super) async fn load(
@@ -237,30 +244,18 @@ impl VectorSearch for Scan {
         limit: usize,
     ) -> Result<Vec<EntityVectorHit>, StoreError> {
         let mut hits: Vec<EntityVectorHit> = Vec::new();
-        let mut after = String::new();
-        loop {
-            let rows = client
-                .query(&*SCAN_ENTITIES, &[&model_id, &after, &SCAN_BATCH])
-                .await
-                .map_err(store_error)?;
-            let full = i64::try_from(rows.len()).is_ok_and(|n| n == SCAN_BATCH);
-            for row in &rows {
-                let id: String = row.get(0);
-                after.clone_from(&id);
-                let Some(unit) = row_unit(row, 1, 2).filter(|u| u.len() == query.len()) else {
-                    continue;
-                };
-                hits.push(EntityVectorHit {
-                    node_id: id,
-                    cosine: dot(&unit, query),
-                    kind: row.get(3),
-                    label: row.get(4),
-                });
-            }
-            if !full {
-                break;
-            }
-        }
+        Self::stream(client, &SCAN_ENTITIES, &[&model_id], |row| {
+            let Some(unit) = row_unit(row, 1, 2).filter(|u| u.len() == query.len()) else {
+                return;
+            };
+            hits.push(EntityVectorHit {
+                node_id: row.get(0),
+                cosine: dot(&unit, query),
+                kind: row.get(3),
+                label: row.get(4),
+            });
+        })
+        .await?;
         hits.sort_by(|a, b| by_cosine(a.cosine, b.cosine).then_with(|| a.node_id.cmp(&b.node_id)));
         hits.truncate(limit);
         Ok(hits)

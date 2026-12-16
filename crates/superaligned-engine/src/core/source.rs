@@ -16,6 +16,57 @@ fn thread_key_of(file: &MemoryFile) -> Option<&str> {
         })
 }
 
+fn thread_target(file: &MemoryFile) -> Option<(&str, &str, &str)> {
+    let id = file.frontmatter.id().filter(|s| !s.is_empty())?;
+    let thread = thread_key_of(file)?;
+    let namespace = file
+        .frontmatter
+        .get("namespace")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    Some((id, namespace, thread))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ThreadOrder<'a>(Instant, Option<&'a str>);
+
+#[derive(Clone, Copy, Debug)]
+struct Instant(f64);
+
+impl PartialEq for Instant {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.total_cmp(&other.0).is_eq()
+    }
+}
+
+impl Eq for Instant {}
+
+impl PartialOrd for Instant {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Instant {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.total_cmp(&other.0)
+    }
+}
+
+fn thread_order(m: &MemoryFile) -> ThreadOrder<'_> {
+    ThreadOrder(
+        Instant(
+            m.frontmatter
+                .created()
+                .and_then(parse_instant)
+                .unwrap_or(0.0),
+        ),
+        m.frontmatter.id(),
+    )
+}
+
+type Threads = std::collections::HashMap<(String, String), Vec<(usize, bool)>>;
+
 pub trait MemorySource {
     fn get_memory_by_id(&self, id: &str) -> Option<MemoryFile>;
 
@@ -26,17 +77,9 @@ pub trait MemorySource {
     }
 
     fn adjacent_thread_memories(&self, file: &MemoryFile) -> Vec<MemoryFile> {
-        let Some(id) = file.frontmatter.id().filter(|s| !s.is_empty()) else {
+        let Some((id, namespace, thread)) = thread_target(file) else {
             return Vec::new();
         };
-        let Some(thread) = thread_key_of(file) else {
-            return Vec::new();
-        };
-        let namespace = file
-            .frontmatter
-            .get("namespace")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default();
         let all = self.memories(namespace);
         let mut siblings: Vec<&MemoryFile> = all
             .iter()
@@ -45,20 +88,7 @@ pub trait MemorySource {
                     && (is_indexable(&m.frontmatter) || m.frontmatter.id() == Some(id))
             })
             .collect();
-        siblings.sort_by(|a, b| {
-            let at = a
-                .frontmatter
-                .created()
-                .and_then(parse_instant)
-                .unwrap_or(0.0);
-            let bt = b
-                .frontmatter
-                .created()
-                .and_then(parse_instant)
-                .unwrap_or(0.0);
-            at.total_cmp(&bt)
-                .then_with(|| a.frontmatter.id().cmp(&b.frontmatter.id()))
-        });
+        siblings.sort_by_cached_key(|m| thread_order(m));
         let Some(pos) = siblings.iter().position(|m| m.frontmatter.id() == Some(id)) else {
             return Vec::new();
         };
@@ -77,6 +107,7 @@ pub trait MemorySource {
 pub struct MapSource {
     by_namespace: std::collections::BTreeMap<String, Vec<MemoryFile>>,
     ids: std::collections::HashMap<String, (String, usize)>,
+    threads: std::sync::OnceLock<Threads>,
 }
 
 impl MapSource {
@@ -85,7 +116,29 @@ impl MapSource {
         Self::default()
     }
 
+    fn threads(&self) -> &Threads {
+        self.threads.get_or_init(|| {
+            let mut threads = Threads::new();
+            for (namespace, bucket) in &self.by_namespace {
+                for (idx, m) in bucket.iter().enumerate() {
+                    if let Some(thread) = thread_key_of(m) {
+                        threads
+                            .entry((namespace.clone(), thread.to_owned()))
+                            .or_default()
+                            .push((idx, is_indexable(&m.frontmatter)));
+                    }
+                }
+            }
+            for ((namespace, _), members) in &mut threads {
+                let bucket = &self.by_namespace[namespace];
+                members.sort_by_cached_key(|(idx, _)| thread_order(&bucket[*idx]));
+            }
+            threads
+        })
+    }
+
     pub fn push(&mut self, file: MemoryFile) {
+        self.threads = std::sync::OnceLock::new();
         let namespace = file
             .frontmatter
             .get("namespace")
@@ -110,6 +163,7 @@ impl MapSource {
     }
 
     pub fn patch(&mut self, ids: &std::collections::HashSet<String>, fresh: Vec<MemoryFile>) {
+        self.threads = std::sync::OnceLock::new();
         for bucket in self.by_namespace.values_mut() {
             bucket.retain(|f| f.frontmatter.id().is_none_or(|id| !ids.contains(id)));
         }
@@ -155,6 +209,33 @@ impl MemorySource for MapSource {
 
     fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [MemoryFile]> {
         std::borrow::Cow::Borrowed(self.by_namespace.get(namespace).map_or(&[], Vec::as_slice))
+    }
+
+    fn adjacent_thread_memories(&self, file: &MemoryFile) -> Vec<MemoryFile> {
+        let Some((id, namespace, thread)) = thread_target(file) else {
+            return Vec::new();
+        };
+        let (Some(bucket), Some(members)) = (
+            self.by_namespace.get(namespace),
+            self.threads()
+                .get(&(namespace.to_owned(), thread.to_owned())),
+        ) else {
+            return Vec::new();
+        };
+        let Some(pos) = members
+            .iter()
+            .position(|(idx, _)| bucket[*idx].frontmatter.id() == Some(id))
+        else {
+            return Vec::new();
+        };
+        let prev = members[..pos].iter().rev().find(|(_, ok)| *ok);
+        let next = members[pos + 1..]
+            .iter()
+            .find(|(idx, ok)| *ok || bucket[*idx].frontmatter.id() == Some(id));
+        prev.into_iter()
+            .chain(next)
+            .map(|(idx, _)| bucket[*idx].clone())
+            .collect()
     }
 }
 
@@ -244,5 +325,100 @@ mod tests {
             .filter_map(|m| m.frontmatter.id().map(str::to_owned))
             .collect();
         assert_eq!(sess_adj, ["s1"]);
+    }
+
+    struct Linear(MapSource);
+
+    impl MemorySource for Linear {
+        fn get_memory_by_id(&self, id: &str) -> Option<MemoryFile> {
+            self.0.get_memory_by_id(id)
+        }
+
+        fn read_all_memories(&self, namespace: &str) -> Vec<MemoryFile> {
+            self.0.read_all_memories(namespace)
+        }
+
+        fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [MemoryFile]> {
+            self.0.memories(namespace)
+        }
+    }
+
+    fn ids(files: &[MemoryFile]) -> Vec<String> {
+        files
+            .iter()
+            .filter_map(|m| m.frontmatter.id().map(str::to_owned))
+            .collect()
+    }
+
+    #[test]
+    fn adjacent_thread_memories_skip_hidden_siblings_but_still_place_a_hidden_target() {
+        let make = |id: &str, minute: u32, status: Option<&str>| {
+            let mut f = file(id, "team", id);
+            f.frontmatter
+                .set("created", format!("2026-03-01T10:{minute:02}:00.000Z"));
+            f.frontmatter.set("threadId", "th-1");
+            if let Some(status) = status {
+                f.frontmatter.set("status", status);
+            }
+            f
+        };
+        let mut source = MapSource::new();
+        let a = make("a", 0, None);
+        let b = make("b", 1, Some("archived"));
+        let c = make("c", 2, Some("forgotten"));
+        let d = make("d", 3, None);
+        for f in [&d, &c, &b, &a] {
+            source.push(f.clone());
+        }
+        assert_eq!(ids(&source.adjacent_thread_memories(&a)), ["d"]);
+        assert_eq!(ids(&source.adjacent_thread_memories(&c)), ["a", "d"]);
+        source.patch(
+            &std::collections::HashSet::from(["d".to_owned()]),
+            vec![make("d", 3, Some("archived"))],
+        );
+        assert!(source.adjacent_thread_memories(&a).is_empty());
+    }
+
+    #[test]
+    fn indexed_adjacent_thread_memories_match_the_linear_scan() {
+        let mut seed: u64 = 0x5eed;
+        let mut next = |n: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % n
+        };
+        let mut source = MapSource::new();
+        let mut files = Vec::new();
+        for i in 0..400 {
+            let namespace = ["team", "other"][usize::try_from(next(2)).unwrap_or(0)];
+            let mut f = file(&format!("m{:03}", next(300)), namespace, &i.to_string());
+            match next(4) {
+                0 => {}
+                1 => f.frontmatter.set("created", "not a date"),
+                _ => f
+                    .frontmatter
+                    .set("created", format!("2026-03-01T10:{:02}:00.000Z", next(5))),
+            }
+            match next(3) {
+                0 => f.frontmatter.set("threadId", format!(" th-{} ", next(4))),
+                1 => f.frontmatter.set("sessionKey", format!("th-{}", next(4))),
+                _ => {}
+            }
+            if next(4) == 0 {
+                f.frontmatter.set("status", "archived");
+            }
+            source.push(f.clone());
+            files.push(f);
+        }
+        let linear = Linear(source.clone());
+        for f in &files {
+            assert_eq!(
+                ids(&source.adjacent_thread_memories(f)),
+                ids(&linear.adjacent_thread_memories(f)),
+                "{:?}",
+                f.frontmatter.id()
+            );
+        }
     }
 }

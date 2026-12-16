@@ -1719,6 +1719,7 @@ name = "superaligned-engine"
 version = "0.6.11"
 dependencies = [
  "chrono",
+ "futures-util",
  "http-body-util",
  "hyper",
  "hyper-util",
