@@ -6,8 +6,8 @@ Thank you for your interest in contributing to Superaligned. Superaligned is bui
 
 - `crates/`: Rust memory graph engine (`superaligned-engine`), CLI (`superaligned`), ACLP hooks (`aclp-hooks`), and integration tests.
 - `workers/default/`: Local BYOK extraction and context-injection worker (`superaligned-worker`).
-- `sdks/`: Independent TypeScript (`@superaligned/sdk`), Python (`superaligned`), and Rust (`superaligned`) graph SDKs synced to `docs/openapi.json`.
-- `plugins/`: Native memory plugins (`@superaligned/openclaw`, `superaligned-hermes`).
+- `sdks/`: Independent TypeScript (`@superaligned/sdk`) and Rust (`superaligned`) graph SDKs synced to `docs/openapi.json`.
+- `plugins/`: Native memory plugin (`@superaligned/openclaw`).
 - `fixtures/`: Recorded wire and contract fixtures.
 
 ## Toolchain
@@ -43,11 +43,10 @@ and the Rust tests against that database. Run it as a normal user.
 
 ## SDKs
 
-`sdks/typescript`, `sdks/rust` and `sdks/python` are independent projects, not
+`sdks/typescript` and `sdks/rust` are independent projects, not
 part of `check:all` or the root Cargo workspace. Run each check script from its own
 directory: `pnpm install --frozen-lockfile && pnpm run check` for TypeScript,
-`scripts/check` for Rust and for Python. Add `--live` to the Python checks, or set
-`SUPERALIGNED_LIVE_BIN` for the other two, to run the live lane against a server built
+`scripts/check` for Rust. Set `SUPERALIGNED_LIVE_BIN` to run the live lane against a server built
 with `cargo build -p superaligned-cli --bin superaligned`. `docs/openapi.json` is the one contract: after a route change regenerate it from
 `superaligned_engine::server::openapi::render()`, then run `node scripts/sync-sdk-contracts.mjs`.
 `pnpm check:guards` fails when the SDK copies differ. See `sdks/README.md`.

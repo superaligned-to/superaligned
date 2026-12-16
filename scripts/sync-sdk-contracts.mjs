@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 export const SPEC = "docs/openapi.json";
 export const SOURCE = "superaligned-to/superaligned";
-export const SDKS = Object.freeze(["sdks/typescript", "sdks/rust", "sdks/python"]);
+export const SDKS = Object.freeze(["sdks/typescript", "sdks/rust"]);
 const COMMIT = /^(?:[0-9a-f]{40}|uncommitted)$/;
 
 export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
