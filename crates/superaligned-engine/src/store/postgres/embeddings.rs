@@ -75,16 +75,14 @@ static HAS_CURRENT: LazyLock<String> =
 
 pub(super) static SCAN_IDS: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "select e.node_id, e.dims, e.vec {} and e.model_id = $1 and e.node_id = any($2) \
-and e.node_id > $3 order by e.node_id limit $4",
+        "select e.node_id, e.dims, e.vec {} and e.model_id = $1 and e.node_id = any($2)",
         *CURRENT
     )
 });
 
 pub(super) static SCAN_ENTITIES: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "select e.node_id, e.dims, e.vec, n.type, {LABEL} {} and e.model_id = $1 and n.content is null \
-and e.node_id > $2 order by e.node_id limit $3",
+        "select e.node_id, e.dims, e.vec, n.type, {LABEL} {} and e.model_id = $1 and n.content is null",
         *CURRENT
     )
 });

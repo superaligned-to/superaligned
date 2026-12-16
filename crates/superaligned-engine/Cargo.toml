@@ -24,6 +24,7 @@ sha2 = { workspace = true }
 chrono = { workspace = true }
 tokio = { workspace = true }
 tokio-postgres = { workspace = true }
+futures-util = { workspace = true }
 tokio-postgres-rustls = { workspace = true }
 rustls = { workspace = true }
 rustls-native-certs = { workspace = true }
