@@ -33,10 +33,10 @@ test("a stale hash, source, file or commit fails", () => {
     { ...pinFor(spec, commit), file: "openapi.json" },
     { ...pinFor(spec, commit), commit: "44de543" },
   ]) {
-    assert.equal(checkContracts({ spec, sdks: { "sdks/python": sdk({ pin }) } }).length, 1);
+    assert.equal(checkContracts({ spec, sdks: { "sdks/rust": sdk({ pin }) } }).length, 1);
   }
 });
 
 test("a file that is not committed yet still passes", () => {
-  assert.deepEqual(checkContracts({ spec, sdks: { "sdks/python": sdk({ pin: pinFor(spec, "uncommitted") }) } }), []);
+  assert.deepEqual(checkContracts({ spec, sdks: { "sdks/rust": sdk({ pin: pinFor(spec, "uncommitted") }) } }), []);
 });

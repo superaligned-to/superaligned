@@ -38,9 +38,7 @@ has its own tag prefix.
 | ------------------------ | ------------------ | ------------------- |
 | `superaligned`           | `sdks/rust`        | `sdk-rs-v`          |
 | `@superaligned/sdk`      | `sdks/typescript`  | `sdk-ts-v`          |
-| `superaligned`           | `sdks/python`      | `sdk-py-v`          |
 | `@superaligned/openclaw` | `plugins/openclaw` | `openclaw-plugin-v` |
-| `superaligned-hermes`    | `plugins/hermes`   | `hermes-plugin-v`   |
 
 `@superaligned/openclaw` publishes with a `^` range on the `@superaligned/sdk`
 version in `sdks/typescript/package.json`, and its publish job fails if that
@@ -48,19 +46,6 @@ version is not on npm yet. When a plugin release needs a new SDK, push the
 `sdk-ts-v` tag first and wait for its release to finish before pushing the
 `openclaw-plugin-v` tag. If the plugin job already failed on that check, re-run
 it once the SDK is published.
-
-The Python packages repeat their version outside `pyproject.toml`: bump
-`__version__` in `sdks/python/src/superaligned/__init__.py` and `USER_AGENT` in
-`sdks/python/src/superaligned/_core.py` with the SDK, and `PLUGIN_VERSION` in
-`plugins/hermes/superaligned_hermes/provider.py` and `version` in
-`plugins/hermes/plugin.yaml` with the Hermes plugin. Their tests fail on a
-mismatch.
-
-`superaligned-hermes` depends on `superaligned` and `superaligned-aclp` from
-PyPI. `superaligned-aclp` is released from `superaligned-to/aclp-sdk` with a
-`py-v` tag. Publish both before pushing the `hermes-plugin-v` tag. The plugin
-publish job fails if the minimum versions it requires from either package are
-not on PyPI yet; re-run it once they are.
 
 ## Internal crates
 

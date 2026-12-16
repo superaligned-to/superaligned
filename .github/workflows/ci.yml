@@ -213,26 +213,3 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm run check
-
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: "3.11"
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
-        with:
-          enable-cache: true
-
-      - name: Check Hermes plugin
-        run: |
-          uv venv "$RUNNER_TEMP/hermes-venv" --python 3.11
-          printf 'superaligned-aclp @ git+https://github.com/superaligned-to/aclp-sdk.git@2dd5f9a0dfc812ce2dff8af0693ff5301a5952db#subdirectory=py\n' > "$RUNNER_TEMP/hermes-override.txt"
-          uv pip install --python "$RUNNER_TEMP/hermes-venv/bin/python" --override "$RUNNER_TEMP/hermes-override.txt" -e sdks/python -e plugins/hermes --group plugins/hermes/pyproject.toml:dev
-          (
-            cd plugins/hermes
-            "$RUNNER_TEMP/hermes-venv/bin/ruff" check .
-            "$RUNNER_TEMP/hermes-venv/bin/ruff" format --check .
-            "$RUNNER_TEMP/hermes-venv/bin/mypy"
-            "$RUNNER_TEMP/hermes-venv/bin/pytest"
-          )

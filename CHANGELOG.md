@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [Unreleased]
+
+### Removed
+
+- **sdk:** Remove the Python SDK (`superaligned`) and the native Hermes plugin (`superaligned-hermes`). Hermes is still supported through `superaligned connect hermes`.
+
 ## [0.6.11] - 2026-12-14
 
 ### Changes

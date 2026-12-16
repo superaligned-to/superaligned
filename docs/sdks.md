@@ -4,9 +4,8 @@
 | ---------- | ------------------- | ---------------------------- | ----------------------------------------------- |
 | Rust       | `superaligned`      | `cargo add superaligned`     | [sdks/rust](../sdks/rust/README.md)             |
 | TypeScript | `@superaligned/sdk` | `pnpm add @superaligned/sdk` | [sdks/typescript](../sdks/typescript/README.md) |
-| Python     | `superaligned`      | `pip install superaligned`   | [sdks/python](../sdks/python/README.md)         |
 
-All three SDKs expose the same elemental memory and graph verbs as the Superaligned CLI and MCP server (`remember`, `recall`, `search`, `get`, `list`, `update`, `correct`, `retract`, `forget`, `link`, `neighbors`, `create_entity`/`createEntity`, `close_entity`/`closeEntity`, `batch`), plus `graphs.*` for graph catalog and ontology management. For the complete HTTP surface, see [api.md](api.md) and [openapi.json](openapi.json).
+Both SDKs expose the same elemental memory and graph verbs as the Superaligned CLI and MCP server (`remember`, `recall`, `search`, `get`, `list`, `update`, `correct`, `retract`, `forget`, `link`, `neighbors`, `create_entity`/`createEntity`, `close_entity`/`closeEntity`, `batch`), plus `graphs.*` for graph catalog and ontology management. For the complete HTTP surface, see [api.md](api.md) and [openapi.json](openapi.json).
 
 For Rust applications that want to embed the graph engine in-process without running an HTTP server, depend on the workspace crate `superaligned-engine` directly.
 
@@ -53,39 +52,6 @@ console.log(`${hits.hits.length} lexical hits at revision ${committed.revision}`
 
 const result = await scoped.recall({ prompt: "How do we deploy services?", withMemories: true });
 console.log(result.context);
-```
-
-## Python
-
-`Client` is synchronous; `AsyncClient` exposes the exact same methods for `asyncio`.
-
-```python
-from superaligned import Client
-
-with Client("http://127.0.0.1:8787") as client:
-    client.graphs.create("backend", ontology="default")
-    scoped = client.with_graph("backend")
-
-    committed = scoped.remember(
-        "Use PostgreSQL as our primary database.",
-        type="decision",
-        about="service:api",
-        idempotency_key="storage-decision-1",
-    )
-    scoped.remember(
-        "Deploy services with zero-downtime rolling updates.",
-        type="procedure",
-        about="service:api",
-    )
-
-    hits = scoped.search("rolling updates")
-    nodes = scoped.list(about="service:api", revision=committed.revision)
-    if nodes.nodes:
-        scoped.neighbors(nodes.nodes[0].id, max_hops=2)
-    print(f"{len(hits.hits)} lexical hits at revision {committed.revision}")
-
-    result = scoped.recall("How do we deploy services?", with_memories=True)
-    print(result.context)
 ```
 
 ## Rust
@@ -144,7 +110,6 @@ Service tokens with `delegate = true` can pass `Superaligned-On-Behalf-Of` to ac
 
 - **Rust**: `Client::builder(url).bearer(service_token).on_behalf_of("tok-origin").build()?` or `client.with_on_behalf_of("tok-origin")?` (plus `client.without_on_behalf_of()`).
 - **TypeScript**: `createClient({ baseUrl, bearer: serviceToken, onBehalfOf: 'tok-origin' })` (or `makeSuperalignedClient`), or per-call `{ onBehalfOf: 'tok-origin' }`.
-- **Python**: `Client(base_url, bearer=service_token, on_behalf_of="tok-origin")` (or `AsyncClient`), or per-call `on_behalf_of="tok-origin"`.
 
 ## What a recall returns
 

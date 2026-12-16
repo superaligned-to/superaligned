@@ -2,7 +2,6 @@ node_modules/
 dist/
 *.log
 .DS_Store
-__pycache__/
 
 # Rust: one workspace-level target dir; Cargo.lock is committed on purpose
 # so it is not ignored here.

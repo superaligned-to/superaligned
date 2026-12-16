@@ -80,8 +80,6 @@ test("RELEASE_FILES includes openapi contract and SDK contract copies", () => {
   assert.ok(RELEASE_FILES.includes("sdks/typescript/contracts/superaligned.json"));
   assert.ok(RELEASE_FILES.includes("sdks/rust/contracts/openapi.json"));
   assert.ok(RELEASE_FILES.includes("sdks/rust/contracts/superaligned.json"));
-  assert.ok(RELEASE_FILES.includes("sdks/python/contracts/openapi.json"));
-  assert.ok(RELEASE_FILES.includes("sdks/python/contracts/superaligned.json"));
 });
 
 test("--check-tag exit codes", () => {

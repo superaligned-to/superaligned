@@ -73,15 +73,10 @@ Use `openclaw config set plugins.entries.superaligned.config.mode companion` to 
 
 ### Hermes Agent
 
-Install the native Python `MemoryProvider` plugin (`superaligned-hermes`, zero Node.js subprocesses) and enable it in `~/.hermes/config.yaml`:
+Connect Hermes over Streamable HTTP MCP with ACLP hooks:
 
-```yaml
-memory:
-  provider: superaligned
-
-mcp_servers:
-  superaligned:
-    url: http://127.0.0.1:8787/mcp
+```bash
+superaligned connect hermes
 ```
 
 Place this skill in `~/.hermes/skills/superaligned/SKILL.md` so Hermes loads the operational rules alongside built-in `MEMORY.md` and `USER.md`.
