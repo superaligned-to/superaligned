@@ -8,6 +8,13 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 - **sdk:** Remove the Python SDK (`superaligned`) and the native Hermes plugin (`superaligned-hermes`). Hermes is still supported through `superaligned connect hermes`.
 
+## [0.6.12] - 2026-12-16
+
+### Changes
+
+- **recall:** Recall is up to 30x faster on large graphs; searches that match nothing no longer stall
+- **sdk:** Retire the Python SDK and Hermes plugin
+
 ## [0.6.11] - 2026-12-14
 
 ### Changes
