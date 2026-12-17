@@ -35,6 +35,7 @@ pub enum DropReason {
     Workspace,
     SameSession,
     Role,
+    Relevance,
 }
 
 impl DropReason {
@@ -47,6 +48,7 @@ impl DropReason {
             Self::Workspace => "workspace",
             Self::SameSession => "same_session",
             Self::Role => "role",
+            Self::Relevance => "relevance",
         }
     }
 }

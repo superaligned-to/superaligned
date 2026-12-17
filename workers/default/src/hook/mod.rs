@@ -153,6 +153,20 @@ const SHELL_TOOLS: &[&str] = &[
 
 const COMMAND_KEYS: &[&str] = &["command", "cmd", "command_line", "CommandLine"];
 const CONSTRAINT_CATEGORIES: &[&str] = &["principle", "preference", "correction"];
+const CALL_TERM_KEYS: &[&str] = &[
+    "command",
+    "cmd",
+    "command_line",
+    "CommandLine",
+    "file_path",
+    "filePath",
+    "path",
+    "TargetFile",
+    "filepath",
+    "url",
+    "channel",
+];
+const BELOW_RELEVANCE: &str = "below_relevance_threshold";
 const MAX_COMMAND_SUMMARY_CHARS: usize = 200;
 const MAX_ARG_SUMMARY_CHARS: usize = 300;
 const MAX_ERROR_SUMMARY_CHARS: usize = 300;
@@ -257,6 +271,37 @@ fn wants_constraints(name: &str, args: Option<&Value>) -> bool {
         .iter()
         .filter_map(|k| arg(args, k))
         .any(|cmd| !is_read_only_shell_command(cmd))
+}
+
+fn short_path(word: &str) -> String {
+    let bare = word.trim_matches(|c| matches!(c, '"' | '\'' | '`'));
+    if !bare.starts_with(['/', '~']) {
+        return word.to_owned();
+    }
+    let parts: Vec<&str> = bare.split('/').filter(|p| !p.is_empty()).collect();
+    parts[parts.len().saturating_sub(2)..].join("/")
+}
+
+fn call_terms(args: Option<&Value>) -> String {
+    let mut vals: Vec<String> = CALL_TERM_KEYS
+        .iter()
+        .filter_map(|&k| arg(args, k).map(|v| format_summary_value(k, v)))
+        .collect();
+    vals.extend(
+        args.and_then(|a| a.get("file_paths"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .take(32)
+            .filter_map(Value::as_str)
+            .map(crate::scrub::scrub_text),
+    );
+    vals.iter()
+        .flat_map(|v| v.split_whitespace())
+        .map(short_path)
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[must_use]
@@ -3075,7 +3120,7 @@ impl Hooks {
         inj: &mut Injection,
         constraints_only: bool,
     ) -> Result<(Vec<(ContextItem, String)>, Vec<ContextItem>), String> {
-        if max_tokens == 0 {
+        if max_tokens == 0 || query.trim().is_empty() {
             return Ok((Vec::new(), Vec::new()));
         }
         let scope = self.resolve_recall_scope(session);
@@ -3096,6 +3141,9 @@ impl Hooks {
         }
         if let Some(harness) = self.sessions.harness(session) {
             req = req.agent(harness);
+        }
+        if constraints_only {
+            req = req.max_hops(0).trace(true);
         }
         if let Some(mr) = self.meta.min_relevance {
             req = req.min_relevance(mr);
@@ -3169,6 +3217,23 @@ impl Hooks {
             res.same_session_ids,
         );
         let mut memories = res.memories.unwrap_or_default();
+        if let Some(trace) = &res.trace {
+            let selected: HashSet<&str> = trace.selected.iter().map(|s| s.id.as_str()).collect();
+            let (kept, unselected): (Vec<_>, Vec<_>) = memories
+                .into_iter()
+                .partition(|m| selected.contains(m.id.as_str()));
+            memories = kept;
+            inj.drop_ids(
+                ItemKind::Memory,
+                DropReason::Relevance,
+                trace
+                    .dropped
+                    .iter()
+                    .filter(|d| d["reason"] == BELOW_RELEVANCE)
+                    .filter_map(|d| d["id"].as_str().map(str::to_owned))
+                    .chain(unselected.into_iter().map(|m| m.id)),
+            );
+        }
         let agent_id = self.sessions.agent_id(session);
         let (admitted, off_role): (Vec<_>, Vec<_>) = memories
             .into_iter()
@@ -3680,8 +3745,7 @@ impl Hooks {
             && rem_bytes >= 2
             && wants_constraints(&params.call.name, args)
         {
-            let call = crate::scrub::scrub_text(&summary(&params.call.name, args, None));
-            let query = self.sessions.query(id, &call);
+            let query = call_terms(args);
             let already = self.effective_injected_ids(id);
             match self
                 .recall_candidates(id, &query, rem_tokens, &already, &mut inj, true)
