@@ -66,12 +66,12 @@ The composite shorthand (`role: composite`, `role: composite_item`, and composit
 
 Superaligned tells agents when to use memory in four places. Each one is short and can be switched off:
 
-| Nudge | Default | Flag |
-| --- | --- | --- |
-| Rules block written by `superaligned connect <harness>` (for example `~/.claude/rules/superaligned.md`): five lines on when to call `recall`, `search`, `remember`, `correct`, and `playbook_report` | on | `superaligned connect <harness> --no-instructions` skips it; `superaligned disconnect <harness>` removes it |
-| Session-start orientation block from the worker, with the same triggers | on | `session_instructions` in `worker.toml` (`--session-instructions`, `SUPERALIGNED_SESSION_INSTRUCTIONS`) |
-| Session-start playbook index: names of active playbooks for the workspace and global ones, at most 150 estimated tokens, steps loaded on demand through `recall` | on | `playbook_index` in `worker.toml` (`--playbook-index`, `SUPERALIGNED_PLAYBOOK_INDEX`) |
-| Claude Code skills from verified playbooks | off | Run `superaligned playbooks export-skills [--min-verified 1] [--out .claude/skills] [--workspace <name>]` by hand |
+| Nudge                                                                                                                                                                                                | Default | Flag                                                                                                              |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
+| Rules block written by `superaligned connect <harness>` (for example `~/.claude/rules/superaligned.md`): five lines on when to call `recall`, `search`, `remember`, `correct`, and `playbook_report` | on      | `superaligned connect <harness> --no-instructions` skips it; `superaligned disconnect <harness>` removes it       |
+| Session-start orientation block from the worker, with the same triggers                                                                                                                              | on      | `session_instructions` in `worker.toml` (`--session-instructions`, `SUPERALIGNED_SESSION_INSTRUCTIONS`)           |
+| Session-start playbook index: names of active playbooks for the workspace and global ones, at most 150 estimated tokens, steps loaded on demand through `recall`                                     | on      | `playbook_index` in `worker.toml` (`--playbook-index`, `SUPERALIGNED_PLAYBOOK_INDEX`)                             |
+| Claude Code skills from verified playbooks                                                                                                                                                           | off     | Run `superaligned playbooks export-skills [--min-verified 1] [--out .claude/skills] [--workspace <name>]` by hand |
 
 The MCP descriptions of `recall`, `search`, `remember`, `correct`, and `playbook_report` say what each tool is for, when to use it, when not to, and give one example call. They are part of `tools/list` and have no switch.
 
