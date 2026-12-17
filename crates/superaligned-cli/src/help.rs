@@ -2114,7 +2114,11 @@ pub fn page(topic: &str) -> Option<Page> {
             footer: None,
         },
         "events" => Page {
-            usage: &["events emit <kind> [options]", "events list [options]"],
+            usage: &[
+                "events emit <kind> [options]",
+                "events list [options]",
+                "events usage [options]",
+            ],
             about: "Append durable graph events that atomically fold ontology signals, or stream the resumable event log.",
             sections: &[
                 (
@@ -2122,6 +2126,7 @@ pub fn page(topic: &str) -> Option<Page> {
                     &[
                         ("emit <kind>", "Append an event and fold matching signals"),
                         ("list", "List events after a cursor with filters"),
+                        ("usage", "Summarize per-session agent usage by day"),
                     ],
                 ),
                 (
@@ -2187,6 +2192,25 @@ pub fn page(topic: &str) -> Option<Page> {
             )],
             note: None,
             example: Some("superaligned events list --after 0 --limit 50 --json"),
+            footer: None,
+        },
+        "events usage" => Page {
+            usage: &["events usage [options]"],
+            about: "Summarize session.usage events per day and harness: sessions, exploration calls and time to first edit or answer (p50), tool calls, edits, failures and tokens by type.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--days <n>", "Days to include, counting today (default 7)"),
+                    ("--graph <name>", "Target graph (default: default)"),
+                    ("--token <token>", "Optional bearer token override"),
+                    URL_ROW,
+                    JSON_ROW,
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: None,
+            example: Some("superaligned events usage --days 30"),
             footer: None,
         },
         _ => return None,
@@ -2264,6 +2288,7 @@ mod tests {
         "events",
         "events emit",
         "events list",
+        "events usage",
         "login",
         "logout",
         "status",

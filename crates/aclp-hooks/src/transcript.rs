@@ -2,8 +2,8 @@ use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::Path;
 
-use aclp::events::{ModelCompletion, ModelFinishedParams, ModelRef, Usage};
-use serde_json::{Map, Number, Value};
+use aclp::events::{ModelCompletion, ModelFinishedParams, ModelOutput, ModelRef, Usage};
+use serde_json::{Map, Number, Value, json};
 
 use crate::types::{AclpEvent, HookMessage};
 
@@ -16,6 +16,7 @@ pub struct UsageRecord {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cached_input_tokens: u64,
+    pub cache_write_tokens: u64,
 }
 
 #[must_use]
@@ -144,9 +145,8 @@ pub fn claude_turn_usage(path: &Path) -> Vec<UsageRecord> {
             .and_then(Value::as_str)
             .map(str::to_owned);
         let cached = non_neg_u64(usage.get("cache_read_input_tokens"));
-        let input_tokens = non_neg_u64(usage.get("input_tokens"))
-            + non_neg_u64(usage.get("cache_creation_input_tokens"))
-            + cached;
+        let cache_write = non_neg_u64(usage.get("cache_creation_input_tokens"));
+        let input_tokens = non_neg_u64(usage.get("input_tokens")) + cache_write + cached;
         let output_tokens = non_neg_u64(usage.get("output_tokens"));
         let record = UsageRecord {
             id: Some(id.clone()),
@@ -154,6 +154,7 @@ pub fn claude_turn_usage(path: &Path) -> Vec<UsageRecord> {
             input_tokens,
             output_tokens,
             cached_input_tokens: cached,
+            cache_write_tokens: cache_write,
         };
         if let Some((_, slot)) = ordered.iter_mut().find(|(k, _)| k == &id) {
             *slot = record;
@@ -207,6 +208,7 @@ pub fn codex_turn_usage(path: &Path) -> Vec<UsageRecord> {
                 input_tokens: non_neg_u64(usage.get("input_tokens")),
                 output_tokens: non_neg_u64(usage.get("output_tokens")),
                 cached_input_tokens: non_neg_u64(usage.get("cached_input_tokens")),
+                cache_write_tokens: non_neg_u64(usage.get("cache_write_input_tokens")),
             });
         }
     }
@@ -423,7 +425,15 @@ pub fn usage_messages(
                         provider: None,
                     }),
                     model_call_id: u.id,
-                    outcome: ModelCompletion::Succeeded { output: None },
+                    outcome: ModelCompletion::Succeeded {
+                        output: (u.cache_write_tokens > 0).then(|| ModelOutput {
+                            content: Vec::new(),
+                            structured_content: Some(
+                                json!({ "cacheWriteInputTokens": u.cache_write_tokens }),
+                            ),
+                            calls: None,
+                        }),
+                    },
                     usage: Some(Usage {
                         input_tokens: Some(Number::from(u.input_tokens)),
                         output_tokens: Some(Number::from(u.output_tokens)),

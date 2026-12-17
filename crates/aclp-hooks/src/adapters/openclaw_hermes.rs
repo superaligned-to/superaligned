@@ -234,6 +234,7 @@ fn openclaw_usage(payload: &Value) -> Vec<HookMessage> {
         return Vec::new();
     }
     let cached = non_neg_u64(u.get("cacheRead"));
+    let cache_write = non_neg_u64(u.get("cacheWrite"));
     let agent_id = openclaw_agent_id(obj);
     let model = openclaw_model(obj).map(|m| m.name);
     usage_messages(
@@ -241,9 +242,10 @@ fn openclaw_usage(payload: &Value) -> Vec<HookMessage> {
         vec![UsageRecord {
             id: None,
             model,
-            input_tokens: non_neg_u64(u.get("input")) + non_neg_u64(u.get("cacheWrite")) + cached,
+            input_tokens: non_neg_u64(u.get("input")) + cache_write + cached,
             output_tokens: non_neg_u64(u.get("output")),
             cached_input_tokens: cached,
+            cache_write_tokens: cache_write,
         }],
         agent_id.as_deref(),
     )

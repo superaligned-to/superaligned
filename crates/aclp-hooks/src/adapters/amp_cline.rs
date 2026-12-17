@@ -183,6 +183,7 @@ fn cline_usage(payload: &Value) -> Vec<HookMessage> {
             input_tokens: non_neg_u64(u.get("inputTokens")),
             output_tokens: non_neg_u64(u.get("outputTokens")),
             cached_input_tokens: non_neg_u64(u.get("cacheReadTokens")),
+            cache_write_tokens: 0,
         }],
         None,
     )
