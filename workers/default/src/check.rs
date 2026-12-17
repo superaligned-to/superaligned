@@ -147,6 +147,7 @@ mod tests {
             session_instructions: true,
             strict_workspace: true,
             include_playbooks: true,
+            playbook_index: true,
             min_relevance: None,
             curator: crate::config::CuratorConfig::default(),
             learning: crate::config::LearningConfig::default(),

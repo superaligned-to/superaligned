@@ -174,6 +174,7 @@ fn base_cfg(engine_url: &str, dir: &std::path::Path) -> WorkerConfig {
         session_dedup: true,
         strict_workspace: true,
         include_playbooks: true,
+        playbook_index: false,
         min_relevance: None,
         curator: CuratorConfig::default(),
         learning: superaligned_worker::config::LearningConfig::default(),

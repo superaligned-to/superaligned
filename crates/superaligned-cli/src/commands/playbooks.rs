@@ -1001,6 +1001,233 @@ async fn run_reuse(rest: &[String], explicit_config: Option<&str>, sys: &Sys) ->
     CommandResult::ok(format_reuse(&graph, &doc))
 }
 
+const SKILL_MARKER: &str = "<!-- managed by superaligned playbooks export-skills -->";
+const SKILL_NAME_MAX: usize = 64;
+const SKILL_DESCRIPTION_MAX: usize = 1024;
+
+#[must_use]
+pub fn skill_slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let mut slug: String = out.chars().take(SKILL_NAME_MAX).collect();
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    slug
+}
+
+#[must_use]
+pub fn render_skill(pb: &Value) -> Option<(String, String)> {
+    let id = str_field(pb, "id")?;
+    let name = str_field(pb, "name")?;
+    let slug = skill_slug(name);
+    if slug.is_empty() {
+        return None;
+    }
+    let intent = str_field(pb, "intent");
+    let mut desc = format!(
+        "{}. Use when asked to {}.",
+        intent.unwrap_or(name).trim_end_matches('.'),
+        name.to_lowercase()
+    );
+    if desc.chars().count() > SKILL_DESCRIPTION_MAX {
+        desc = desc.chars().take(SKILL_DESCRIPTION_MAX).collect();
+    }
+    let desc_yaml = serde_json::to_string(&desc).ok()?;
+    let verified = i64_field(pb, "successCount");
+    let mut lines = vec![
+        "---".to_owned(),
+        format!("name: {slug}"),
+        format!("description: {desc_yaml}"),
+        "---".to_owned(),
+        String::new(),
+        SKILL_MARKER.to_owned(),
+        String::new(),
+        format!("# {name}"),
+        String::new(),
+    ];
+    if let Some(intent) = intent {
+        lines.push(intent.to_owned());
+        lines.push(String::new());
+    }
+    let ws = str_field(pb, "workspace").map_or_else(String::new, |w| format!(" in `{w}`"));
+    lines.push(format!("Verified {verified}×{ws}. Playbook id: `{id}`."));
+    lines.push(String::new());
+    lines.push("## Steps".to_owned());
+    lines.push(String::new());
+    let steps = pb.get("steps").and_then(Value::as_array);
+    for (idx, step) in steps.into_iter().flatten().enumerate() {
+        let title = str_field(step, "title").unwrap_or("Step");
+        match str_field(step, "action") {
+            Some(action) => lines.push(format!("{}. {title}: {action}", idx + 1)),
+            None => lines.push(format!("{}. {title}", idx + 1)),
+        }
+        if let Some(verify) = str_field(step, "verify") {
+            lines.push(format!("   - Verify: {verify}"));
+        }
+        let guards = step.get("guards").and_then(Value::as_array);
+        for guard in guards.into_iter().flatten() {
+            if guard.get("closed").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            if let Some(content) = str_field(guard, "content") {
+                lines.push(format!("   - Guard: {content}"));
+            }
+        }
+        if let Some(on_failure) = str_field(step, "onFailure") {
+            lines.push(format!("   - On failure: {on_failure}"));
+        }
+    }
+    lines.push(String::new());
+    lines.push("## Report".to_owned());
+    lines.push(String::new());
+    lines.push(format!(
+        "When done, call `playbook_report` with id `{id}` and outcome `succeeded`, `failed`, or `recovered` (with `failed_step_id`)."
+    ));
+    lines.push(String::new());
+    Some((slug, lines.join("\n")))
+}
+
+fn write_skills(dir: &std::path::Path, playbooks: &[Value], min_verified: i64) -> Value {
+    let mut written = Vec::new();
+    let mut skipped = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for pb in playbooks {
+        let id = str_field(pb, "id").unwrap_or("unknown");
+        if i64_field(pb, "successCount") < min_verified {
+            continue;
+        }
+        let Some((slug, body)) = render_skill(pb) else {
+            skipped.push(json!({ "id": id, "reason": "no usable name" }));
+            continue;
+        };
+        if !seen.insert(slug.clone()) {
+            skipped.push(json!({ "id": id, "reason": format!("duplicate skill name {slug}") }));
+            continue;
+        }
+        let path = dir.join(&slug).join("SKILL.md");
+        if let Ok(existing) = std::fs::read_to_string(&path)
+            && !existing.contains(SKILL_MARKER)
+        {
+            skipped.push(json!({ "id": id, "reason": format!("{} is not managed by superaligned", path.display()) }));
+            continue;
+        }
+        let res =
+            std::fs::create_dir_all(dir.join(&slug)).and_then(|()| std::fs::write(&path, body));
+        match res {
+            Ok(()) => written.push(json!({ "id": id, "path": path.display().to_string() })),
+            Err(e) => {
+                skipped.push(json!({ "id": id, "reason": format!("{}: {e}", path.display()) }))
+            }
+        }
+    }
+    json!({ "dir": dir.display().to_string(), "written": written, "skipped": skipped })
+}
+
+async fn run_export_skills(
+    rest: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> CommandResult {
+    let hint = || "see superaligned playbooks export-skills --help".to_owned();
+    let (pos, flags) = match parse_mixed(
+        rest,
+        &["--min-verified", "--out", "--workspace", "--graph", "--url"],
+        &[JSON_OUT, HELP],
+    ) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(crate::help::for_topic("playbooks export-skills"));
+    }
+    if !pos.is_empty() {
+        return CommandResult::fail(vec![
+            "superaligned playbooks export-skills takes no positional arguments".to_owned(),
+            hint(),
+        ]);
+    }
+    let min_verified = match last_of(&flags, "--min-verified") {
+        Some(raw) => match parse_usize_range(raw, "--min-verified", 0, 1_000_000) {
+            Ok(n) => i64::try_from(n).unwrap_or(i64::MAX),
+            Err(e) => return CommandResult::fail(vec![e, hint()]),
+        },
+        None => 1,
+    };
+    let out = match non_empty_flag(&flags, "--out") {
+        Ok(v) => v.unwrap_or_else(|| ".claude/skills".to_owned()),
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let dir = std::path::Path::new(&sys.cwd).join(out);
+    let workspace = match non_empty_flag(&flags, "--workspace") {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let graph = match resolve_graph(&flags, sys) {
+        Ok(g) => g,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = token_of(&base, sys);
+    let mut query = vec![
+        ("lifecycle", "active".to_owned()),
+        ("limit", "200".to_owned()),
+    ];
+    if let Some(ws) = workspace {
+        query.push(("workspace", ws));
+    }
+    let url = match build_url(
+        &base,
+        &["v1", "internal", "graphs", &graph, "playbooks"],
+        &query,
+    ) {
+        Ok(u) => u,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let doc = match send_json_request(reqwest::Method::GET, url, token.as_deref(), None).await {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    if doc.get("enabled").and_then(Value::as_bool) == Some(false) {
+        return CommandResult::ok(vec![disabled_message(&graph)]);
+    }
+    let playbooks = doc
+        .get("playbooks")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let report = write_skills(&dir, playbooks, min_verified);
+    if flags.iter().any(|(k, _)| k == JSON_OUT) {
+        let text = serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string());
+        return CommandResult::ok(vec![text]);
+    }
+    let mut lines = Vec::new();
+    for w in report["written"].as_array().into_iter().flatten() {
+        lines.push(format!("wrote {}", w["path"].as_str().unwrap_or_default()));
+    }
+    for sk in report["skipped"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "skipped {}: {}",
+            sk["id"].as_str().unwrap_or_default(),
+            sk["reason"].as_str().unwrap_or_default()
+        ));
+    }
+    if lines.is_empty() {
+        lines.push(format!(
+            "no active playbooks verified at least {min_verified} times in graph {graph}"
+        ));
+    }
+    CommandResult::ok(lines)
+}
+
 pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
     let Some(first) = rest.first().map(String::as_str) else {
         return run_list(&[], explicit_config, sys).await;
@@ -1022,6 +1249,7 @@ pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
         "stale" => run_stale(tail, explicit_config, sys).await,
         "remove" => run_remove(tail, explicit_config, sys).await,
         "reuse" => run_reuse(tail, explicit_config, sys).await,
+        "export-skills" => run_export_skills(tail, explicit_config, sys).await,
         other => {
             let mut err = vec![format!("unknown playbooks action: {other}")];
             err.extend(crate::help::for_topic("playbooks"));
@@ -1627,6 +1855,68 @@ mod tests {
         let bad_action = main_fn(&strs(&["playbooks", "bogus"]), &sys).await;
         assert_eq!(bad_action.exit_code, 1);
 
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn render_skill_writes_frontmatter_numbered_steps_and_report_hint() {
+        let (slug, body) =
+            render_skill(&sample_playbook_active()).unwrap_or_else(|| panic!("no skill"));
+        assert_eq!(slug, "deploy-billing-migration");
+        assert!(body.starts_with("---\nname: deploy-billing-migration\ndescription: \"Safely roll out PostgreSQL migrations in billing. Use when asked to deploy billing migration.\"\n---\n"), "{body}");
+        assert!(body.contains("# Deploy Billing Migration"), "{body}");
+        assert!(body.contains("Verified 3× in `billing`. Playbook id: `pb_deploy_1`."));
+        assert!(body.contains(
+            "1. Backup Database: pg_dump --format=custom billing_prod > backup.dump\n   - Verify: ls -lh backup.dump\n   - Guard: Run inside maintenance window\n   - On failure: Abort deploy and inspect disk space\n2. Run Migrations: sqlx migrate run\n   - Verify: sqlx migrate info\n"
+        ), "{body}");
+        assert!(!body.contains("Old retracted warning"));
+        assert!(body.contains("call `playbook_report` with id `pb_deploy_1`"));
+        assert_eq!(skill_slug("  Fix: CI / Release!! "), "fix-ci-release");
+        assert_eq!(skill_slug(&"a".repeat(80)).len(), 64);
+    }
+
+    #[test]
+    fn write_skills_filters_unverified_skips_duplicates_and_keeps_user_files() {
+        let sys = temp_sys("skills", None);
+        let dir = std::path::Path::new(&sys.home).join("skills");
+        let mut dup = sample_playbook_active();
+        dup["id"] = json!("pb_deploy_dup");
+        let mut unverified = sample_playbook_active();
+        unverified["id"] = json!("pb_new");
+        unverified["name"] = json!("Brand New Flow");
+        unverified["successCount"] = json!(0);
+        let mut user_owned = sample_runbook_stale();
+        user_owned["lifecycle"] = json!("active");
+        let user_path = dir.join("failover-redis-primary").join("SKILL.md");
+        std::fs::create_dir_all(user_path.parent().unwrap_or(&dir))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&user_path, "user skill").unwrap_or_else(|e| panic!("{e}"));
+
+        let report = write_skills(
+            &dir,
+            &[sample_playbook_active(), dup, unverified, user_owned],
+            1,
+        );
+        let written = report["written"].as_array().cloned().unwrap_or_default();
+        assert_eq!(written.len(), 1, "{report}");
+        assert_eq!(written[0]["id"], json!("pb_deploy_1"));
+        let skipped = report["skipped"].as_array().cloned().unwrap_or_default();
+        assert_eq!(skipped.len(), 2, "{report}");
+        assert!(!dir.join("brand-new-flow").exists());
+        assert_eq!(
+            std::fs::read_to_string(&user_path).unwrap_or_default(),
+            "user skill"
+        );
+        let body = std::fs::read_to_string(dir.join("deploy-billing-migration").join("SKILL.md"))
+            .unwrap_or_default();
+        assert!(body.contains(SKILL_MARKER));
+
+        let again = write_skills(&dir, &[sample_playbook_active()], 1);
+        assert_eq!(
+            again["written"].as_array().map(Vec::len),
+            Some(1),
+            "{again}"
+        );
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 }

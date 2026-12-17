@@ -27,17 +27,11 @@ pub const INSTRUCTION_HARNESS_IDS: [&str; 11] = [
 
 const INSTRUCTIONS_BODY: &str = "# Superaligned Memory
 
-Superaligned gives you persistent memory across sessions through MCP tools and automatic `<superaligned-memory>` context blocks.
-
-## Using injected context
-- Treat `<superaligned-memory>` blocks as relevant prior knowledge for this workspace. Follow constraints and preferences silently without announcing them unless asked.
-- If an injected memory conflicts with the current codebase or user instruction, trust the user and current code, then call `correct`.
-
-## Calling memory tools
-- Do not call `recall` on greetings, small talk, or self-contained edits.
-- Before unfamiliar work, architecture decisions, or debugging recurring issues, call `recall` (pass `workspace` when working in a named project). Use `search` for exact keywords or IDs and `neighbors` to follow links.
-- When the user corrects a mistake or states a standing rule or preference, call `correct` (pass `replaces` when superseding a known memory) or `remember` immediately.
-- Save only durable decisions, conventions, architecture facts, and recurring gotchas. Discard transient task chatter by default.";
+- Treat `<superaligned-memory>` blocks as prior knowledge; when one conflicts with the user or current code, trust them and call `correct`.
+- Call `recall` (pass `workspace`) when entering an unfamiliar area, before re-deriving a fact you may already have stored, and after a tool or command fails.
+- Skip `recall` for greetings and self-contained edits; use `search` for exact names or IDs.
+- Call `remember` for durable decisions, conventions, constraints, and gotchas only; call `correct` as soon as the user corrects you.
+- When a playbook is injected or listed, load and follow its steps, then call `playbook_report` with the outcome (`succeeded`, `failed`, or `recovered`).";
 
 const CURSOR_FRONTMATTER: &str = "---\ndescription: Use Superaligned persistent memory tools and injected context\nalwaysApply: true\n---";
 
@@ -654,6 +648,23 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
         dir.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn rules_block_is_short_and_names_each_trigger() {
+        let lines: Vec<&str> = INSTRUCTIONS_BODY.lines().collect();
+        assert!((5..=8).contains(&lines.len()), "{}", lines.len());
+        assert!(lines.iter().all(|l| l.chars().count() <= 200), "{lines:?}");
+        for needle in [
+            "unfamiliar area",
+            "before re-deriving",
+            "after a tool or command fails",
+            "`remember`",
+            "`correct`",
+            "`playbook_report`",
+        ] {
+            assert!(INSTRUCTIONS_BODY.contains(needle), "missing {needle}");
+        }
     }
 
     #[test]

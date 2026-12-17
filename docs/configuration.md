@@ -24,7 +24,7 @@ superaligned doctor
 - `superaligned config show`: inspect effective engine and worker feature toggles.
 - `superaligned embeddings status`: check optional semantic embeddings coverage.
 - `superaligned consolidate`: run an idempotent memory consolidation and dormancy pass.
-- `superaligned playbooks [list|show|verify|stale|remove|reuse]`: inspect, verify, stale, remove, and measure cross-harness reuse for structured playbooks.
+- `superaligned playbooks [list|show|verify|stale|remove|reuse|export-skills]`: inspect, verify, stale, remove, measure cross-harness reuse for, and export structured playbooks.
 - `superaligned events [emit|list]`: emit durable graph events that fold ontology signals, or stream the resumable event log.
 - `superaligned serve`: run the local server.
 - `superaligned doctor`: check the local setup.
@@ -61,6 +61,21 @@ No built-in type is locked: import a replacement or extension into `ontology_def
 - **Extraction metadata:** per-type `extract_guidance` and `upsert_by` keys on `node_types` steer workers and agents during extraction and deduplication.
 
 The composite shorthand (`role: composite`, `role: composite_item`, and composite edge roles) remains fully backward-compatible: whenever an ontology omits explicit `channels`, `rules`, `lifecycle_rules`, or `signals`, the engine synthesizes the default playbook channel, staleness rule, dormancy rule, and `playbook.*` signals automatically. Set `extract: false` on all `role: composite` root types to disable worker auto-extraction while keeping manual storage/recall, or omit `role: composite` and `channels` (or use `ontology: "none"`) to disable structured channels on that graph. Individual recall requests and the worker can also opt out via `includePlaybooks: false` / `include_playbooks = false`.
+
+## Agent nudges
+
+Superaligned tells agents when to use memory in four places. Each one is short and can be switched off:
+
+| Nudge | Default | Flag |
+| --- | --- | --- |
+| Rules block written by `superaligned connect <harness>` (for example `~/.claude/rules/superaligned.md`): five lines on when to call `recall`, `search`, `remember`, `correct`, and `playbook_report` | on | `superaligned connect <harness> --no-instructions` skips it; `superaligned disconnect <harness>` removes it |
+| Session-start orientation block from the worker, with the same triggers | on | `session_instructions` in `worker.toml` (`--session-instructions`, `SUPERALIGNED_SESSION_INSTRUCTIONS`) |
+| Session-start playbook index: names of active playbooks for the workspace and global ones, at most 150 estimated tokens, steps loaded on demand through `recall` | on | `playbook_index` in `worker.toml` (`--playbook-index`, `SUPERALIGNED_PLAYBOOK_INDEX`) |
+| Claude Code skills from verified playbooks | off | Run `superaligned playbooks export-skills [--min-verified 1] [--out .claude/skills] [--workspace <name>]` by hand |
+
+The MCP descriptions of `recall`, `search`, `remember`, `correct`, and `playbook_report` say what each tool is for, when to use it, when not to, and give one example call. They are part of `tools/list` and have no switch.
+
+`export-skills` writes `<out>/<name>/SKILL.md` for each active playbook verified at least `--min-verified` times: frontmatter `name` and `description` (from the playbook intent), numbered steps with their verify, guard, and on-failure lines, and the `playbook_report` call to make afterwards. It overwrites only files it wrote before and skips a second playbook with the same name.
 
 ## Logging
 

@@ -1887,6 +1887,10 @@ pub fn page(topic: &str) -> Option<Page> {
                         ("stale <id> [reason]", "Mark a playbook stale with a reason"),
                         ("remove <id>", "Close a playbook and its unshared steps"),
                         ("reuse", "Show recall and cross-harness reuse metrics"),
+                        (
+                            "export-skills",
+                            "Write verified playbooks as SKILL.md files",
+                        ),
                     ],
                 ),
                 (
@@ -2024,6 +2028,31 @@ pub fn page(topic: &str) -> Option<Page> {
             )],
             note: None,
             example: Some("superaligned playbooks reuse --days 14 --workspace billing"),
+            footer: None,
+        },
+        "playbooks export-skills" => Page {
+            usage: &["playbooks export-skills [options]"],
+            about: "Write one Claude Code SKILL.md per active playbook verified at least N times.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--min-verified <n>", "Minimum verified runs (default: 1)"),
+                    (
+                        "--out <dir>",
+                        "Skills directory (default: ./.claude/skills)",
+                    ),
+                    ("--workspace <name>", "Only playbooks for this workspace"),
+                    ("--graph <name>", "Target graph (default: active graph)"),
+                    JSON_ROW,
+                    URL_ROW,
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: Some("Existing SKILL.md files not written by this command are left untouched."),
+            example: Some(
+                "superaligned playbooks export-skills --min-verified 2 --out ~/.claude/skills",
+            ),
             footer: None,
         },
         "login" => Page {
@@ -2285,6 +2314,7 @@ mod tests {
         "playbooks stale",
         "playbooks remove",
         "playbooks reuse",
+        "playbooks export-skills",
         "events",
         "events emit",
         "events list",

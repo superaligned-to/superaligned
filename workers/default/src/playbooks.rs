@@ -957,3 +957,62 @@ pub fn summarize_recalled_playbook(id: &str, name: &str, context: &str) -> Strin
         format!("{clean_id} ({})", detail.join(" | "))
     }
 }
+
+pub const PLAYBOOK_INDEX_MAX_TOKENS: usize = 150;
+const PLAYBOOK_INDEX_NAME_CHARS: usize = 80;
+
+#[must_use]
+pub fn render_playbook_index(
+    workspace: Option<&str>,
+    scoped: &[Value],
+    global: &[Value],
+) -> Option<String> {
+    let ws = workspace.map(str::trim).filter(|w| !w.is_empty());
+    let header = match ws {
+        Some(w) => format!("<superaligned-memory>\nPlaybooks for `{w}` and global:"),
+        None => "<superaligned-memory>\nGlobal playbooks:".to_owned(),
+    };
+    let footer = "Before one of these tasks, call `recall` with its name to load the steps, follow them, then call `playbook_report`.\n</superaligned-memory>";
+    let tagged = scoped.iter().map(|pb| (pb, "")).chain(
+        global
+            .iter()
+            .map(|pb| (pb, if ws.is_some() { " [global]" } else { "" })),
+    );
+    let mut seen = HashSet::new();
+    let mut entries = Vec::new();
+    for (pb, tag) in tagged {
+        let Some(name) = view_str(pb, "name") else {
+            continue;
+        };
+        if !seen.insert(name.to_lowercase()) {
+            continue;
+        }
+        let short: String = name.chars().take(PLAYBOOK_INDEX_NAME_CHARS).collect();
+        entries.push(format!("- {short}{tag}"));
+    }
+    if entries.is_empty() {
+        return None;
+    }
+    let cost = |line: &str| crate::curator::estimate_tokens(line) + 1;
+    let total = entries.len();
+    let mut used = cost(&header) + cost(footer) + cost(&format!("- +{total} more"));
+    let mut lines = vec![header];
+    let mut shown = 0;
+    for entry in entries {
+        let cost = cost(&entry);
+        if used + cost > PLAYBOOK_INDEX_MAX_TOKENS {
+            break;
+        }
+        used += cost;
+        lines.push(entry);
+        shown += 1;
+    }
+    if shown == 0 {
+        return None;
+    }
+    if shown < total {
+        lines.push(format!("- +{} more", total - shown));
+    }
+    lines.push(footer.to_owned());
+    Some(lines.join("\n"))
+}
