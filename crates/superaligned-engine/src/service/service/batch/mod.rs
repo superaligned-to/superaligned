@@ -1149,7 +1149,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned),
                 actor: Some(actor.clone()),
-                origin: op.origin,
+                origin: op.origin.or_else(|| {
+                    (op.status.is_none()
+                        && !op.consolidated
+                        && op.category.trim().eq_ignore_ascii_case("procedure"))
+                    .then_some(MemoryOrigin::Inferred)
+                }),
                 status: op.status,
                 scope: op.scope.clone(),
                 corroborations: None,

@@ -11,7 +11,7 @@ use tokio::sync::Semaphore;
 
 use crate::config::{CuratorConfig, CuratorMode};
 use crate::hook::{
-    apply_recall_workspace_scope, filter_group_memories, filter_other_group_memories,
+    admits_role, apply_recall_workspace_scope, filter_group_memories, filter_other_group_memories,
     truncate_chars,
 };
 
@@ -501,6 +501,7 @@ pub struct CuratorTrigger {
     pub workspace: Option<String>,
     pub isolated_group_ws: Option<String>,
     pub agent: Option<String>,
+    pub agent_id: Option<String>,
     pub query: String,
     pub recent_context: Vec<(String, String)>,
     pub already_injected: HashSet<String>,
@@ -1212,6 +1213,7 @@ impl CuratorInner {
                 !id.is_empty()
                     && !m.content.trim().is_empty()
                     && !trigger.already_injected.contains(id)
+                    && admits_role(&m.tags, trigger.agent_id.as_deref())
             })
             .collect();
         if candidates.is_empty() {
@@ -1714,6 +1716,7 @@ mod tests {
             workspace: Some("repo".to_owned()),
             isolated_group_ws: None,
             agent: None,
+            agent_id: None,
             query: "check status".to_owned(),
             recent_context: Vec::new(),
             already_injected: HashSet::new(),

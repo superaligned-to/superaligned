@@ -895,3 +895,154 @@ async fn consolidation_in_a_fresh_service_finds_vector_duplicates_from_postgres(
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(report.duplicate_clusters_merged, 1, "{report:?}");
 }
+
+#[tokio::test]
+async fn procedure_from_one_observed_command_stays_hidden_until_corroborated() {
+    let dir = temp_dir("memory-procedure-gate-");
+    let cfg = parse_config(&json!({"database_url": dir.database_url()}), &Env::new())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let t1 = "2026-12-17T10:00:00.000Z";
+    let t1_ms = crate::core::temporal::parse_instant(t1).unwrap_or_else(|| panic!("t1"));
+    let mut deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
+    deps.clock = fixed_clock(t1, t1_ms);
+    let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+    let access = Access::full("local");
+    let graph = GraphName::default();
+    let write = |session: &str, ops: Vec<BatchOp>| ApplyRequest {
+        idempotency_key: None,
+        session_key: Some(session.to_owned()),
+        agent: Some("claude-code".to_owned()),
+        operations: ops,
+    };
+
+    let mut observed = BatchWriteOp::new(
+        "Worktree builds under /Users/rhighs/repos share the main checkout's cargo target dir via CARGO_TARGET_DIR=/Users/rhighs/repos/varco/target.",
+        "procedure",
+    );
+    observed.confidence = Some(0.6);
+    observed.workspace = Some("rhighs".to_owned());
+    let mut stated = BatchWriteOp::new(
+        "Run cargo clippy with CARGO_INCREMENTAL=0 before pushing varco worktrees.",
+        "procedure",
+    );
+    stated.origin = Some(MemoryOrigin::Explicit);
+    stated.workspace = Some("rhighs".to_owned());
+    let mut briefed = BatchWriteOp::new(
+        "Reviewer subagents remain read-only and never edit files.",
+        "principle",
+    );
+    briefed.workspace = Some("rhighs".to_owned());
+    briefed.tags = Some(vec!["role:reviewer".to_owned()]);
+
+    let res = svc
+        .apply_batch(
+            Some(
+                access
+                    .permit::<Write>(&graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+            ),
+            None,
+            &write(
+                "sess-oct",
+                vec![
+                    BatchOp::Write(observed),
+                    BatchOp::Write(stated),
+                    BatchOp::Write(briefed),
+                ],
+            ),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ids: Vec<String> = res
+        .results
+        .iter()
+        .map(|r| match r {
+            BatchOpResult::Written { id, .. } => id.clone(),
+            other => panic!("expected written, got {other:?}"),
+        })
+        .collect();
+    let stored = svc
+        .storage
+        .read_all_memories(Some("default"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let fm = |id: &str| {
+        stored
+            .iter()
+            .find(|m| m.frontmatter.id() == Some(id))
+            .map(|m| m.frontmatter.clone())
+            .unwrap_or_else(|| panic!("missing {id}"))
+    };
+    assert_eq!(
+        fm(&ids[0]).get("status").and_then(Value::as_str),
+        Some("candidate")
+    );
+    assert_eq!(fm(&ids[0]).origin(), Some(MemoryOrigin::Inferred));
+    assert_eq!(
+        fm(&ids[1]).get("status").and_then(Value::as_str),
+        Some("active")
+    );
+
+    let recall_ids = |prompt: &'static str| {
+        let svc = &svc;
+        let access = &access;
+        let graph = &graph;
+        async move {
+            let out = recall(
+                svc,
+                access
+                    .permit::<Read>(graph)
+                    .unwrap_or_else(|e| panic!("{e}")),
+                &RecallIn {
+                    prompt: Some(Value::String(prompt.to_owned())),
+                    workspace: Some("rhighs".to_owned()),
+                    with_memories: true,
+                    overrides: RecallOverrides::default(),
+                    session_key: None,
+                    as_of: None,
+                    principal: None,
+                    agent: Some("claude-code".to_owned()),
+                },
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+            out.memories.unwrap_or_default()
+        }
+    };
+
+    let hidden = recall_ids("worktree builds cargo target dir varco").await;
+    assert!(
+        hidden.iter().all(|m| m.id != ids[0]),
+        "a procedure observed once must not be recalled for injection: {hidden:?}"
+    );
+    let briefs = recall_ids("reviewer subagents read-only edit files").await;
+    let brief = briefs
+        .iter()
+        .find(|m| m.id == ids[2])
+        .unwrap_or_else(|| panic!("role memory not recalled: {briefs:?}"));
+    assert_eq!(brief.tags, vec!["role:reviewer".to_owned()]);
+
+    svc.apply_batch(
+        Some(
+            access
+                .permit::<Write>(&graph)
+                .unwrap_or_else(|e| panic!("{e}")),
+        ),
+        None,
+        &write(
+            "sess-dec",
+            vec![BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
+                target_id: ids[0].clone(),
+                corroborate_session: Some("sess-dec".to_owned()),
+                ..BatchUpdateLifecycleOp::default()
+            })],
+        ),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let promoted = recall_ids("worktree builds cargo target dir varco").await;
+    assert!(
+        promoted.iter().any(|m| m.id == ids[0]),
+        "corroborated procedure must be recalled: {promoted:?}"
+    );
+}

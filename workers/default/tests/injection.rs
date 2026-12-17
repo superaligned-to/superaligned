@@ -113,7 +113,8 @@ async fn user_prompt_submit_reports_injected_items_tokens_and_drop_reasons() {
                         "settings": {},
                         "memories": [
                             {"id": "mem-big", "content": big, "category": "principle"},
-                            {"id": "mem-1", "content": "Run migrations inside a maintenance window.", "category": "principle"}
+                            {"id": "mem-1", "content": "Run migrations inside a maintenance window.", "category": "principle"},
+                            {"id": "mem-brief", "content": "Reviewer subagents do not push, merge, or open a PR.", "category": "principle", "tags": ["role:reviewer"]}
                         ],
                         "playbooks": [{
                             "id": "pb-1",
@@ -253,6 +254,10 @@ async fn user_prompt_submit_reports_injected_items_tokens_and_drop_reasons() {
     let budget = find(&p["dropped"], "reason", "budget").unwrap_or_else(|| panic!("{p}"));
     assert_eq!(budget["kind"], "memory");
     assert_eq!(budget["ids"], json!(["mem-big"]));
+    let role = find(&p["dropped"], "reason", "role").unwrap_or_else(|| panic!("{p}"));
+    assert_eq!(role["kind"], "memory");
+    assert_eq!(role["ids"], json!(["mem-brief"]));
+    assert!(find(&p["items"], "id", "mem-brief").is_none(), "{p}");
     let targets = first["targets"].as_array().cloned().unwrap_or_default();
     assert!(targets.contains(&json!("pb-1")) && targets.contains(&json!("mem-1")));
 

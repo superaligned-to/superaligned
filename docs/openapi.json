@@ -2115,6 +2115,12 @@
                 "agent": {
                   "type": "string"
                 },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "relations": {
                   "type": "array",
                   "items": {

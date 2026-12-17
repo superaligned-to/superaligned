@@ -1206,6 +1206,7 @@ async fn budget_starvation_reserves_playbook_budget_and_renders_stale_warning_fi
             json!({
                 "op": "write",
                 "category": "procedure",
+                "origin": "explicit",
                 "content": format!("Legacy dev environment bootstrap step variant {i}: configure local env vars, export legacy dev flags, verify bootstrap scripts, and inspect docker socket permissions for legacy dev setup."),
                 "workspace": "superaligned"
             })
@@ -1825,6 +1826,7 @@ async fn default_hook_budget_600_fits_four_step_playbook_small_budgets_compact_t
                     "op": "write",
                     "ref_id": "flat_tip",
                     "category": "procedure",
+                    "origin": "explicit",
                     "content": "Verify local superaligned reinstall health endpoints before restarting editor hooks on macOS.",
                     "workspace": "superaligned"
                 },

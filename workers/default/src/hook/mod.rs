@@ -27,6 +27,7 @@ mod http_hooks;
 mod session;
 pub mod usage;
 
+pub(crate) use session::admits_role;
 use session::{SessionScope, Sessions, Workspace};
 
 pub use http_hooks::MAX_HOOK_BODY_BYTES;
@@ -2991,6 +2992,7 @@ impl Hooks {
             workspace: scope.workspace,
             isolated_group_ws: scope.isolated_group_ws,
             agent: self.sessions.harness(session),
+            agent_id: self.sessions.agent_id(session),
             query,
             recent_context: self.sessions.recent_context_snapshot(session),
             already_injected: self.effective_injected_ids(session),
@@ -3167,6 +3169,16 @@ impl Hooks {
             res.same_session_ids,
         );
         let mut memories = res.memories.unwrap_or_default();
+        let agent_id = self.sessions.agent_id(session);
+        let (admitted, off_role): (Vec<_>, Vec<_>) = memories
+            .into_iter()
+            .partition(|m| admits_role(&m.tags, agent_id.as_deref()));
+        memories = admitted;
+        inj.drop_ids(
+            ItemKind::Memory,
+            DropReason::Role,
+            off_role.into_iter().map(|m| m.id),
+        );
         let recalled_ids: Vec<String> = memories.iter().map(|m| m.id.clone()).collect();
         if let Some(group_ws) = scope.isolated_group_ws.as_deref() {
             memories = filter_group_memories(&self.client, &scope.graph, group_ws, memories).await;
