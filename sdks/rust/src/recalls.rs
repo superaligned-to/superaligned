@@ -38,6 +38,8 @@ pub struct Recall {
     #[serde(skip_serializing_if = "Option::is_none")]
     include_candidates: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    exclude_same_session: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     include_source: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     include_context: Option<bool>,
@@ -78,6 +80,7 @@ impl Recall {
             include_derived: None,
             include_archived: None,
             include_candidates: None,
+            exclude_same_session: None,
             include_source: None,
             include_context: None,
             include_playbooks: None,
@@ -178,6 +181,12 @@ impl Recall {
     #[must_use]
     pub fn include_candidates(mut self, on: bool) -> Self {
         self.include_candidates = Some(on);
+        self
+    }
+
+    #[must_use]
+    pub fn exclude_same_session(mut self, on: bool) -> Self {
+        self.exclude_same_session = Some(on);
         self
     }
 
@@ -300,6 +309,8 @@ pub struct RecallResult {
     pub omitted: Vec<Value>,
     #[serde(default)]
     pub playbook_ids: Vec<String>,
+    #[serde(default)]
+    pub same_session_ids: Vec<String>,
     #[serde(default)]
     pub seed_count: Option<u32>,
     #[serde(default)]

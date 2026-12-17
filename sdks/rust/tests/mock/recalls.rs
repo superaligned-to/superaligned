@@ -91,6 +91,7 @@ async fn every_option_reaches_the_wire_in_camel_case() {
                 .include_derived(true)
                 .include_archived(true)
                 .include_candidates(true)
+                .exclude_same_session(true)
                 .include_source(true)
                 .include_context(false)
                 .include_playbooks(false)
@@ -108,6 +109,7 @@ async fn every_option_reaches_the_wire_in_camel_case() {
             "budgetTokens": 2000, "maxHops": 2, "beamWidth": 8, "maxNodes": 100, "minScore": 0.1,
             "hopDecay": 0.5, "mmrLambda": 0.6, "minRelevance": 0.35, "trace": false,
             "includeDerived": true, "includeArchived": true, "includeCandidates": true,
+            "excludeSameSession": true,
             "includeSource": true, "includeContext": false, "includePlaybooks": false,
             "withMemories": false, "strictWorkspace": false, "principal": "entity:person:alice",
             "agent": "cursor"

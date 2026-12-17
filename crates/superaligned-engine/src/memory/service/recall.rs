@@ -1,7 +1,11 @@
+use std::collections::BTreeSet;
+
 use crate::core::access::{Permit, Read};
 use crate::core::json::num;
+use crate::core::rank::{DroppedCandidate, Ranking};
 use crate::core::source::MemorySource;
 use crate::core::temporal::{iso_instant, parse_as_of_timestamp};
+use crate::core::types::MemoryFile;
 use crate::service::fault::Fault;
 use crate::service::service::{MemoryService, RankIn, RankOut, Stages, require_text};
 use crate::store::port::{RecallEventRecord, StorageLike};
@@ -132,6 +136,7 @@ pub struct RecallOut {
     pub stages: Stages,
     pub memories: Option<Vec<RecalledMemory>>,
     pub playbooks: Option<Vec<RecalledPlaybook>>,
+    pub same_session_ids: Vec<String>,
 }
 
 impl RecallOut {
@@ -148,6 +153,15 @@ impl RecallOut {
             let items = list.iter().map(recalled_playbook_json).collect();
             fields.insert("playbooks".to_owned(), Value::Array(items));
         }
+        if let (false, Value::Object(fields)) = (self.same_session_ids.is_empty(), &mut out) {
+            let ids = self
+                .same_session_ids
+                .iter()
+                .cloned()
+                .map(Value::String)
+                .collect();
+            fields.insert("sameSessionIds".to_owned(), Value::Array(ids));
+        }
         if let (true, Value::Object(fields)) = (self.trace, &mut out) {
             let stages = self
                 .stages
@@ -158,6 +172,45 @@ impl RecallOut {
         }
         out
     }
+}
+
+fn written_in(file: &MemoryFile, session: &str) -> bool {
+    let fm = &file.frontmatter;
+    fm.get("threadId")
+        .and_then(Value::as_str)
+        .is_some_and(|t| t.trim() == session)
+        || fm
+            .get("sources")
+            .and_then(Value::as_array)
+            .is_some_and(|sources| {
+                sources.iter().any(|src| {
+                    src.get("sessionKey")
+                        .and_then(Value::as_str)
+                        .is_some_and(|k| k.trim() == session)
+                })
+            })
+}
+
+fn drop_same_session(ranking: &mut Ranking, session: &str) -> Vec<String> {
+    let mut gone: BTreeSet<String> = BTreeSet::new();
+    for list in [&mut ranking.ranked, &mut ranking.picked] {
+        list.retain(|r| {
+            if !written_in(&r.file, session) {
+                return true;
+            }
+            if let Some(id) = r.file.frontmatter.id() {
+                gone.insert(id.to_owned());
+            }
+            false
+        });
+    }
+    ranking
+        .dropped
+        .extend(gone.iter().map(|id| DroppedCandidate {
+            id: id.clone(),
+            reason: "same_session".to_owned(),
+        }));
+    gone.into_iter().collect()
 }
 
 pub async fn recall<S: StorageLike + 'static>(
@@ -200,7 +253,7 @@ pub async fn recall<S: StorageLike + 'static>(
     };
     let graph_options = graph_options_of(&settings, req.overrides.max_nodes);
     let RankOut {
-        ranking,
+        mut ranking,
         proj,
         mut laps,
     } = svc
@@ -223,6 +276,16 @@ pub async fn recall<S: StorageLike + 'static>(
             },
         )
         .await?;
+    let same_session_ids = match req
+        .session_key
+        .as_ref()
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && req.overrides.exclude_same_session)
+    {
+        Some(session) => drop_same_session(&mut ranking, session),
+        None => Vec::new(),
+    };
     let include_context = req.overrides.include_context.unwrap_or(true);
     let sources = if include_context && req.overrides.include_source.unwrap_or(true) {
         let ids: Vec<String> = ranking
@@ -390,6 +453,7 @@ pub async fn recall<S: StorageLike + 'static>(
         stages: laps.stages,
         memories,
         playbooks,
+        same_session_ids,
     })
 }
 
@@ -757,5 +821,101 @@ mod tests {
             "limit: 0 must be unlimited, got {:?}",
             all.result.included_memories
         );
+    }
+
+    #[tokio::test]
+    async fn exclude_same_session_drops_memories_written_by_the_calling_session() {
+        let storage = Arc::new(MockRecallStorage::new(vec![
+            make_mem(
+                "thread-echo",
+                "staging cluster runs on port 3000",
+                &[("threadId", Value::String("sess-a".to_owned()))],
+            ),
+            make_mem(
+                "source-echo",
+                "staging cluster port is pinned in compose",
+                &[(
+                    "sources",
+                    serde_json::json!([{"sessionKey": "sess-a", "observedAt": "2026-03-01T00:00:00.000Z"}]),
+                )],
+            ),
+            make_mem(
+                "other",
+                "staging cluster port moved to 3001",
+                &[("threadId", Value::String("sess-b".to_owned()))],
+            ),
+        ]));
+        let cfg =
+            parse_config(&Value::Object(Map::new()), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::clone(&storage)))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let access = Access::full("test");
+        let graph = GraphName::default();
+        let ids = |out: &RecallOut| -> Vec<String> {
+            let mut ids: Vec<String> = out
+                .memories
+                .iter()
+                .flatten()
+                .map(|m| m.id.clone())
+                .collect();
+            ids.sort_unstable();
+            ids
+        };
+
+        let mut req = RecallIn::new("staging cluster port");
+        req.session_key = Some(Value::String("sess-a".to_owned()));
+        req.with_memories = true;
+        req.overrides.include_context = Some(false);
+        req.overrides.min_relevance = Some(0.0);
+        req.overrides.trace = true;
+        let kept = recall(
+            &svc,
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            &req,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(ids(&kept), ["other", "source-echo", "thread-echo"]);
+        assert!(kept.to_json().get("sameSessionIds").is_none());
+
+        req.overrides.exclude_same_session = true;
+        let out = recall(
+            &svc,
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            &req,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(ids(&out), ["other"]);
+        let mut dropped: Vec<&str> = out
+            .result
+            .trace
+            .as_ref()
+            .map(|t| {
+                t.dropped
+                    .iter()
+                    .filter(|d| d.reason == "same_session")
+                    .map(|d| d.id.as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        dropped.sort_unstable();
+        assert_eq!(dropped, ["source-echo", "thread-echo"]);
+        assert_eq!(out.same_session_ids, ["source-echo", "thread-echo"]);
+        assert_eq!(
+            out.to_json()["sameSessionIds"],
+            serde_json::json!(["source-echo", "thread-echo"])
+        );
+
+        req.session_key = Some(Value::String("sess-b".to_owned()));
+        let other = recall(
+            &svc,
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            &req,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(ids(&other), ["source-echo", "thread-echo"]);
+        assert_eq!(other.same_session_ids, ["other"]);
     }
 }

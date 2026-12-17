@@ -124,6 +124,10 @@
         "type": "boolean",
         "description": "Include uncorroborated inferred candidate memories in recall (defaults to false)."
       },
+      "excludeSameSession": {
+        "type": "boolean",
+        "description": "Drop memories written in the session named by sessionKey: those whose threadId or any sources[].sessionKey equals it (defaults to false). Dropped ids appear in trace.dropped with reason same_session."
+      },
       "includeSource": {
         "type": "boolean",
         "description": "Also pack the nodes the matching memories cite over source edges, with their same-session neighbours, inside the same budget."
@@ -306,6 +310,13 @@
       "playbookIds": {
         "type": "array",
         "description": "Present when one or more structured playbooks were matched and attached to the recall.",
+        "items": {
+          "type": "string"
+        }
+      },
+      "sameSessionIds": {
+        "type": "array",
+        "description": "Present when excludeSameSession dropped memories written in the calling session.",
         "items": {
           "type": "string"
         }

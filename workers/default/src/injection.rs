@@ -33,6 +33,7 @@ pub enum DropReason {
     Size,
     Dedup,
     Workspace,
+    SameSession,
 }
 
 impl DropReason {
@@ -43,6 +44,7 @@ impl DropReason {
             Self::Size => "size",
             Self::Dedup => "dedup",
             Self::Workspace => "workspace",
+            Self::SameSession => "same_session",
         }
     }
 }

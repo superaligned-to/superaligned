@@ -1160,6 +1160,7 @@ impl CuratorInner {
         let mut req = Recall::new(&trigger.query)
             .limit(self.cfg.candidate_limit)
             .session_key(&trigger.session_id)
+            .exclude_same_session(true)
             .include_source(false)
             .include_context(false)
             .include_playbooks(false)

@@ -231,6 +231,7 @@ fn recall_request_covers_all_openapi_properties() {
         .include_derived(true)
         .include_archived(true)
         .include_candidates(true)
+        .exclude_same_session(true)
         .include_source(true)
         .include_context(true)
         .include_playbooks(true)
