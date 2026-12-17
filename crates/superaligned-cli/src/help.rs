@@ -2268,7 +2268,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "events usage" => Page {
             usage: &["events usage [options]"],
-            about: "Summarize session.usage events per day and harness: sessions, exploration calls and time to first edit or answer (p50), tool calls, edits, failures and tokens by type.",
+            about: "Summarize session.usage events per day and harness: sessions, exploration calls and time to first edit or answer (p50), tool calls, edits, failures and tokens by type; with the worker holdout_rate set, holdout vs treated session medians per harness.",
             sections: &[(
                 "Options",
                 &[

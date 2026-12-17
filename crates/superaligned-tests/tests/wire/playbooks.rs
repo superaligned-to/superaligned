@@ -2940,6 +2940,27 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
         })),
     )
     .await;
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/events",
+        Some(json!({
+            "kind": "memory.injected",
+            "sessionKey": "s-held",
+            "agent": "claude-code",
+            "workspace": "superaligned",
+            "targets": ["m1"],
+            "payload": {
+                "hookEvent": "UserPromptSubmit",
+                "holdout": true,
+                "tokensInjected": 900,
+                "items": [{"id": "m1", "kind": "memory", "tokens": 900}],
+                "dropped": []
+            }
+        })),
+    )
+    .await;
 
     let reuse = json_ok(
         port,
@@ -2960,6 +2981,11 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
     let rate = t["inSessionRepeatRate"].as_f64().unwrap_or(-1.0);
     assert!((rate - 1.0 / 6.0).abs() < 1e-9, "{reuse}");
     assert!(t["memoriesDelivered"].is_u64(), "{reuse}");
+    let sessions: Vec<&Value> = reuse["injectionQuality"]["bySession"]
+        .as_array()
+        .map(|a| a.iter().map(|r| &r["sessionKey"]).collect())
+        .unwrap_or_default();
+    assert!(!sessions.contains(&&json!("s-held")), "{reuse}");
 
     let all = json_ok(
         port,

@@ -409,7 +409,7 @@ fn u64_at(v: &Value, key: &str) -> u64 {
     v.get(key).and_then(Value::as_u64).unwrap_or(0)
 }
 
-pub(crate) fn aggregate_usage(events: &[Value], since: &str) -> Vec<Value> {
+fn latest_snapshots<'a>(events: &'a [Value], since: &str) -> Vec<(String, &'a Value)> {
     let mut latest: std::collections::BTreeMap<String, &Value> = std::collections::BTreeMap::new();
     for ev in events {
         let key = str_field(ev, "sessionKey")
@@ -421,21 +421,30 @@ pub(crate) fn aggregate_usage(events: &[Value], since: &str) -> Vec<Value> {
             latest.insert(key, ev);
         }
     }
+    latest
+        .values()
+        .filter_map(|ev| {
+            let p = ev.get("payload").unwrap_or(&Value::Null);
+            let day: String = str_field(p, "startedAt")
+                .or_else(|| str_field(ev, "at"))
+                .unwrap_or("")
+                .chars()
+                .take(10)
+                .collect();
+            (day.as_str() >= since).then_some((day, p))
+        })
+        .collect()
+}
+
+fn harness_of(p: &Value) -> String {
+    str_field(p, "harness").unwrap_or("unknown").to_owned()
+}
+
+pub(crate) fn aggregate_usage(events: &[Value], since: &str) -> Vec<Value> {
     let mut groups: std::collections::BTreeMap<(String, String), Vec<&Value>> =
         std::collections::BTreeMap::new();
-    for ev in latest.values() {
-        let p = ev.get("payload").unwrap_or(&Value::Null);
-        let day: String = str_field(p, "startedAt")
-            .or_else(|| str_field(ev, "at"))
-            .unwrap_or("")
-            .chars()
-            .take(10)
-            .collect();
-        if day.as_str() < since {
-            continue;
-        }
-        let harness = str_field(p, "harness").unwrap_or("unknown").to_owned();
-        groups.entry((day, harness)).or_default().push(p);
+    for (day, p) in latest_snapshots(events, since) {
+        groups.entry((day, harness_of(p))).or_default().push(p);
     }
     let mut groups: Vec<_> = groups.into_iter().collect();
     groups.sort_by(|((da, ha), _), ((db, hb), _)| db.cmp(da).then_with(|| ha.cmp(hb)));
@@ -474,6 +483,98 @@ pub(crate) fn aggregate_usage(events: &[Value], since: &str) -> Vec<Value> {
             })
         })
         .collect()
+}
+
+fn token_total(p: &Value) -> Option<u64> {
+    let t = p.get("tokens").filter(|t| t.is_object())?;
+    Some(TOKEN_KEYS.iter().map(|k| u64_at(t, k)).sum())
+}
+
+pub(crate) fn aggregate_holdout(events: &[Value], since: &str) -> Vec<Value> {
+    let mut groups: std::collections::BTreeMap<(String, bool), Vec<&Value>> =
+        std::collections::BTreeMap::new();
+    for (_, p) in latest_snapshots(events, since) {
+        if let Some(holdout) = p.get("holdout").and_then(Value::as_bool) {
+            groups.entry((harness_of(p), !holdout)).or_default().push(p);
+        }
+    }
+    groups
+        .into_iter()
+        .map(|((harness, treated), ps)| {
+            let med = |k: &str| p50(&mut ps.iter().map(|p| u64_at(p, k)).collect::<Vec<_>>());
+            let mut ttfa: Vec<u64> = ps
+                .iter()
+                .filter_map(|p| p.get("timeToFirstActionMs").and_then(Value::as_u64))
+                .collect();
+            let mut tokens: Vec<u64> = ps.iter().filter_map(|p| token_total(p)).collect();
+            json!({
+                "harness": harness,
+                "arm": if treated { "treated" } else { "holdout" },
+                "sessions": ps.len(),
+                "toolCallsP50": med("toolCalls"),
+                "explorationCallsP50": med("explorationCalls"),
+                "editsP50": med("edits"),
+                "failedToolCallsP50": med("failedToolCalls"),
+                "sessionsWithFirstAction": ttfa.len(),
+                "timeToFirstActionMsP50": p50(&mut ttfa),
+                "sessionsWithTokens": tokens.len(),
+                "tokensP50": p50(&mut tokens),
+            })
+        })
+        .collect()
+}
+
+fn format_holdout(rows: &[Value]) -> Vec<String> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let opt = |r: &Value, k: &str| {
+        r.get(k)
+            .and_then(Value::as_u64)
+            .map_or_else(|| "-".to_owned(), |n| n.to_string())
+    };
+    let mut lines = vec![
+        String::new(),
+        "Holdout comparison (measured; per-session medians; holdout sessions received no injected context; (n) = sessions with that value):".to_owned(),
+        format!(
+            "{:<14} {:<8} {:>5} {:>9} {:>8} {:>9} {:>10} {:>14} {:>16}",
+            "harness",
+            "arm",
+            "sess",
+            "tools.p50",
+            "expl.p50",
+            "edits.p50",
+            "failed.p50",
+            "ttfa.p50 (n)",
+            "tokens.p50 (n)"
+        ),
+    ];
+    for r in rows {
+        let ttfa = r
+            .get("timeToFirstActionMsP50")
+            .and_then(Value::as_u64)
+            .map_or_else(
+                || "-".to_owned(),
+                |ms| format!("{:.1}s", ms as f64 / 1000.0),
+            );
+        lines.push(format!(
+            "{:<14} {:<8} {:>5} {:>9} {:>8} {:>9} {:>10} {:>14} {:>16}",
+            str_field(r, "harness").unwrap_or(""),
+            str_field(r, "arm").unwrap_or(""),
+            u64_at(r, "sessions"),
+            opt(r, "toolCallsP50"),
+            opt(r, "explorationCallsP50"),
+            opt(r, "editsP50"),
+            opt(r, "failedToolCallsP50"),
+            format!("{ttfa} ({})", u64_at(r, "sessionsWithFirstAction")),
+            format!(
+                "{} ({})",
+                opt(r, "tokensP50"),
+                u64_at(r, "sessionsWithTokens")
+            ),
+        ));
+    }
+    lines
 }
 
 fn format_usage(graph: &str, since: &str, rows: &[Value]) -> Vec<String> {
@@ -603,12 +704,15 @@ async fn run_usage(rest: &[String], explicit_config: Option<&str>, sys: &Sys) ->
         after = next;
     }
     let rows = aggregate_usage(&events, &since);
+    let holdout = aggregate_holdout(&events, &since);
     if flags.iter().any(|(k, _)| k == JSON_OUT) {
-        let doc = json!({ "graph": graph, "since": since, "rows": rows });
+        let doc = json!({ "graph": graph, "since": since, "rows": rows, "holdout": holdout });
         let text = serde_json::to_string_pretty(&doc).unwrap_or_else(|_| doc.to_string());
         return CommandResult::ok(vec![text]);
     }
-    CommandResult::ok(format_usage(&graph, &since, &rows))
+    let mut lines = format_usage(&graph, &since, &rows);
+    lines.extend(format_holdout(&holdout));
+    CommandResult::ok(lines)
 }
 
 pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
@@ -742,6 +846,92 @@ mod tests {
         assert!(text.contains("claude-code"), "{text}");
         assert!(text.contains("4.0s"), "{text}");
         assert!(format_usage("g", "2026-12-10", &[])[0].contains("No session.usage events"));
+    }
+
+    #[test]
+    fn holdout_compares_arms_per_harness_with_session_counts_and_medians() {
+        let ev = |id: i64, key: &str, payload: Value| json!({"id": id, "at": "2026-12-16T10:00:00Z", "kind": "session.usage", "sessionKey": key, "payload": payload});
+        let snap = |harness: &str,
+                    holdout: Option<bool>,
+                    tools: u64,
+                    explore: u64,
+                    ttfa: Option<u64>,
+                    out: Option<u64>| {
+            json!({
+                "harness": harness,
+                "holdout": holdout,
+                "startedAt": "2026-12-16T09:00:00+00:00",
+                "toolCalls": tools,
+                "explorationCalls": explore,
+                "edits": 2,
+                "failedToolCalls": 1,
+                "timeToFirstActionMs": ttfa,
+                "tokens": out.map(|o| json!({"input": 10, "cacheRead": 100, "cacheWrite": 0, "output": o})),
+            })
+        };
+        let events = vec![
+            ev(
+                1,
+                "h1",
+                snap("claude-code", Some(true), 1, 1, Some(1), Some(1)),
+            ),
+            ev(
+                2,
+                "h1",
+                snap("claude-code", Some(true), 30, 12, Some(60_000), Some(90)),
+            ),
+            ev(3, "h2", snap("claude-code", Some(true), 20, 8, None, None)),
+            ev(
+                4,
+                "t1",
+                snap("claude-code", Some(false), 10, 3, Some(20_000), Some(40)),
+            ),
+            ev(
+                5,
+                "t2",
+                snap("claude-code", Some(false), 14, 5, Some(30_000), Some(50)),
+            ),
+            ev(
+                6,
+                "t3",
+                snap("claude-code", Some(false), 12, 4, Some(10_000), None),
+            ),
+            ev(
+                7,
+                "c1",
+                snap("codex", Some(false), 9, 2, Some(5_000), Some(10)),
+            ),
+            ev(8, "x1", snap("claude-code", None, 99, 99, Some(1), Some(1))),
+        ];
+        let rows = aggregate_holdout(&events, "2026-12-10");
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        let held = &rows[0];
+        assert_eq!(held["harness"], "claude-code");
+        assert_eq!(held["arm"], "holdout");
+        assert_eq!(held["sessions"], 2);
+        assert_eq!(held["toolCallsP50"], 20);
+        assert_eq!(held["explorationCallsP50"], 8);
+        assert_eq!(held["sessionsWithFirstAction"], 1);
+        assert_eq!(held["timeToFirstActionMsP50"], 60_000);
+        assert_eq!(held["sessionsWithTokens"], 1);
+        assert_eq!(held["tokensP50"], 200);
+        let treated = &rows[1];
+        assert_eq!(treated["arm"], "treated");
+        assert_eq!(treated["sessions"], 3);
+        assert_eq!(treated["toolCallsP50"], 12);
+        assert_eq!(treated["explorationCallsP50"], 4);
+        assert_eq!(treated["timeToFirstActionMsP50"], 20_000);
+        assert_eq!(treated["sessionsWithTokens"], 2);
+        assert_eq!(treated["tokensP50"], 150);
+        assert_eq!(rows[2]["harness"], "codex");
+        assert_eq!(rows[2]["arm"], "treated");
+        assert!(aggregate_holdout(&events[7..], "2026-12-10").is_empty());
+        assert!(aggregate_holdout(&events, "2026-12-17").is_empty());
+        let text = format_holdout(&rows).join("\n");
+        assert!(text.contains("measured"), "{text}");
+        assert!(text.contains("60.0s (1)"), "{text}");
+        assert!(text.contains("200 (1)"), "{text}");
+        assert!(format_holdout(&[]).is_empty());
     }
 
     #[tokio::test]

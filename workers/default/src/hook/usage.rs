@@ -358,12 +358,15 @@ impl Hooks {
     }
 
     pub(super) fn emit_usage(&self, session: &str, end: bool) {
-        let Some(payload) = self
+        let Some(mut payload) = self
             .usage
             .snapshot(session, self.sessions.harness(session), end)
         else {
             return;
         };
+        if let Some(holdout) = self.holdout(session) {
+            payload.insert("holdout".to_owned(), Value::Bool(holdout));
+        }
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return;
         };

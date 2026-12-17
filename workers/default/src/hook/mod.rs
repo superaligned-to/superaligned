@@ -211,6 +211,7 @@ pub struct ServeMeta {
     pub include_playbooks: bool,
     pub playbook_index: bool,
     pub min_relevance: Option<f64>,
+    pub holdout_rate: f64,
     pub curator: CuratorConfig,
     pub learning: crate::config::LearningConfig,
     pub telemetry: Arc<crate::telemetry::WorkerTelemetry>,
@@ -2928,6 +2929,18 @@ impl Hooks {
         !id.is_empty() && (!already.contains(id) || self.sessions.injected_changed(session, id, fp))
     }
 
+    pub(super) fn holdout(&self, session: &str) -> Option<bool> {
+        (self.meta.holdout_rate > 0.0)
+            .then(|| crate::injection::in_holdout(session, self.meta.holdout_rate))
+    }
+
+    fn withhold(&self, session: &str, context: Vec<ContextItem>) -> Vec<ContextItem> {
+        if self.holdout(session) == Some(true) {
+            return Vec::new();
+        }
+        context
+    }
+
     fn report_injection(&self, session: &str, hook: &str, inj: &Injection) {
         if inj.is_empty() {
             return;
@@ -2936,10 +2949,14 @@ impl Hooks {
             return;
         };
         let scope = self.resolve_recall_scope(session);
+        let mut payload = inj.payload(hook);
+        if self.holdout(session) == Some(true) {
+            payload.insert("holdout".to_owned(), Value::Bool(true));
+        }
         let mut ev = superaligned::EmitEvent::new(crate::injection::EVENT_KIND)
             .targets(inj.targets())
             .session_key(session)
-            .payload(inj.payload(hook));
+            .payload(payload);
         if let Some(agent) = self.sessions.harness(session) {
             ev = ev.agent(agent);
         }
@@ -3443,7 +3460,9 @@ impl Hooks {
                 query,
             ));
         }
-        ContextReply { context }
+        ContextReply {
+            context: self.withhold(id, context),
+        }
     }
 
     async fn on_input_submitted(
@@ -3465,8 +3484,11 @@ impl Hooks {
                 &mut inj,
             )
             .await;
-        self.report_injection(params.session_id.as_str(), "UserPromptSubmit", &inj);
-        reply
+        let id = params.session_id.as_str();
+        self.report_injection(id, "UserPromptSubmit", &inj);
+        reply.map(|r| ContextReply {
+            context: self.withhold(id, r.context),
+        })
     }
 
     async fn input_submitted_context(
@@ -3602,7 +3624,7 @@ impl Hooks {
                     .iter()
                     .filter_map(|pid| summary_by_id.get(pid).cloned())
                     .collect();
-                if !pb_ids.is_empty() {
+                if !pb_ids.is_empty() && self.holdout(id) != Some(true) {
                     self.sessions
                         .mark_delivered_playbooks(id, pb_ids.iter().cloned());
                     self.sessions
@@ -3613,11 +3635,11 @@ impl Hooks {
                     {
                         eprintln!("superaligned-worker: aclp: {e}");
                     }
-                    self.mark_delivered(
-                        id,
-                        delivered_fps(&packed_pbs, crate::playbooks::playbook_fingerprint),
-                    );
                 }
+                self.mark_delivered(
+                    id,
+                    delivered_fps(&packed_pbs, crate::playbooks::playbook_fingerprint),
+                );
                 let mem_max_bytes = if packed_pbs.is_empty() {
                     MAX_BYTES
                 } else {
@@ -3765,7 +3787,7 @@ impl Hooks {
         ToolGuardReply {
             decision: None,
             reason: None,
-            context,
+            context: self.withhold(id, context),
         }
     }
 
@@ -3856,7 +3878,9 @@ impl Hooks {
                 query,
             ));
         }
-        ContextReply { context }
+        ContextReply {
+            context: self.withhold(id, context),
+        }
     }
 
     fn on_model_finished(
@@ -4717,6 +4741,7 @@ mod tests {
                 include_playbooks: true,
                 playbook_index: false,
                 min_relevance: None,
+                holdout_rate: 0.0,
                 curator: CuratorConfig::default(),
                 learning: crate::config::LearningConfig::default(),
                 telemetry: crate::telemetry::WorkerTelemetry::disabled(),
