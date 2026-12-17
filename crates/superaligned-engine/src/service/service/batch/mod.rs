@@ -8,7 +8,8 @@ use crate::core::entity_type::{classify_entity_subtype_in, normalize_entity_name
 use crate::core::graph::types::{Edge, Node, SUPERSEDES};
 use crate::core::importance::score_importance_in;
 use crate::core::ontology::{
-    GraphOntology, METAMODEL_GRAPH, MutationTrigger, OntologySchema, compile_ontology,
+    CompositeSchema, GraphOntology, METAMODEL_GRAPH, MutationTrigger, OntologySchema,
+    compile_ontology,
 };
 use crate::core::supersession::{
     plan_contradictions, plan_supersession, retraction_patch, supersession_key, supersession_patch,
@@ -29,7 +30,7 @@ use crate::service::fault::{Fault, ServiceCode};
 use crate::service::provenance::{parse_attribute_patch, parse_links, parse_sources};
 
 use super::ids::memory_id_shape;
-use super::playbooks::node_label;
+use super::playbooks::{fold_inc_props, node_label};
 use super::rules::{CapturedMutation, close_rule_edge_types};
 use super::{MemoryService, WritePolicy};
 use corpus::Corpus;
@@ -678,6 +679,59 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         .map_err(Fault::bad_request)?;
                     let mut provenance = node_op.provenance.clone();
                     stamp_provenance(&self.ontology_binding, actor, &mut provenance);
+                    let upsert_target = if is_composite_root {
+                        self.find_upsert_target(&node_op.kind, &properties).await?
+                    } else {
+                        None
+                    };
+                    if let Some(existing) = upsert_target {
+                        let counters = fold_inc_props(self.ontology.schema.signals());
+                        let mut merged = existing.properties.clone();
+                        for (k, v) in properties {
+                            if !(counters.contains(&k) && merged.contains_key(&k)) {
+                                merged.insert(k, v);
+                            }
+                        }
+                        let mut merged_prov = existing.provenance.clone();
+                        for (k, v) in provenance {
+                            if k != "created_at" {
+                                merged_prov.insert(k, v);
+                            }
+                        }
+                        merged_prov.insert("updated_at".to_owned(), Value::String(now_iso.clone()));
+                        if let Some(spec) = &composite_spec
+                            && attaches_entry(req, spec, node_op.ref_id.as_deref())
+                        {
+                            for sid in self.exclusive_playbook_steps(spec, &existing.id).await? {
+                                if self.storage.close_node(&sid).await? {
+                                    live_nodes.remove(&sid);
+                                    closed_ids.insert(sid);
+                                }
+                            }
+                        }
+                        let id = existing.id.clone();
+                        self.storage
+                            .set_node(&Node {
+                                kind: node_op.kind.clone(),
+                                properties: merged,
+                                provenance: merged_prov,
+                                ..existing
+                            })
+                            .await?;
+                        live_nodes.insert(id.clone(), node_op.kind.clone());
+                        if let Some(ref_id) = &node_op.ref_id {
+                            let bare = ref_id.strip_prefix('$').unwrap_or(ref_id);
+                            if !bare.is_empty() {
+                                ref_map.insert(bare.to_owned(), id.clone());
+                            }
+                        }
+                        any_changed = true;
+                        results.push(BatchOpResult::NodeAdded {
+                            id,
+                            ref_id: node_op.ref_id.clone(),
+                        });
+                        continue;
+                    }
                     if is_composite_root || is_channel_root {
                         provenance
                             .entry("created_at".to_owned())
@@ -1560,6 +1614,19 @@ fn resolve_permits(
         (None, None) => unreachable!(),
     };
     Ok((graph, actor))
+}
+
+fn attaches_entry(req: &ApplyRequest, spec: &CompositeSchema, ref_id: Option<&str>) -> bool {
+    let Some(bare) = ref_id
+        .map(|r| r.strip_prefix('$').unwrap_or(r))
+        .filter(|r| !r.is_empty())
+    else {
+        return false;
+    };
+    req.operations.iter().any(|op| {
+        matches!(op, BatchOp::AddEdge(e)
+            if spec.is_entry_edge(&e.kind) && e.from.strip_prefix('$').unwrap_or(&e.from) == bare)
+    })
 }
 
 fn resolve_ref(ref_map: &BTreeMap<String, String>, id: &str) -> String {

@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 use crate::core::access::{Read, Write};
 use crate::service::fault::Fault;
 use crate::service::service::{
-    PlaybookGuardInput, PlaybookListQuery, PlaybookReportRequest, ReuseQuery, StructureListQuery,
+    PlaybookDuplicatesQuery, PlaybookGuardInput, PlaybookListQuery, PlaybookReportRequest,
+    ReuseQuery, StructureListQuery,
 };
 use crate::store::port::StorageLike;
 
@@ -130,6 +131,54 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let val = serde_json::to_value(&resp)
                     .map_err(|e| Fail::other(format!("serialize playbooks: {e}")))?;
                 Ok(Out::Json(val))
+            }
+            .await
+        }
+        "GET /v1/internal/graphs/{graph}/playbooks/duplicates" => {
+            async {
+                let read = c.permit::<Read>()?;
+                let threshold = match c
+                    .url
+                    .get("threshold")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    None => None,
+                    Some(raw) => Some(
+                        raw.parse::<f64>()
+                            .map_err(|_| Fail::range(format!("invalid threshold: {raw}")))?,
+                    ),
+                };
+                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let resp = svc
+                    .find_playbook_duplicates(read, &PlaybookDuplicatesQuery { threshold })
+                    .await
+                    .map_err(fault)?;
+                let val = serde_json::to_value(&resp)
+                    .map_err(|e| Fail::other(format!("serialize playbook duplicates: {e}")))?;
+                Ok(Out::Json(val))
+            }
+            .await
+        }
+        "POST /v1/internal/graphs/{graph}/playbooks/{id}/merge" => {
+            async {
+                let write = c.permit::<Write>()?;
+                let id = c.id.ok_or_else(|| Fail::range("playbook id is required"))?;
+                let obj = c
+                    .body
+                    .as_object()
+                    .ok_or_else(|| Fail::range("request body must be a JSON object"))?;
+                let dup = opt_str_prop(obj, &["duplicateId", "duplicate_id"])?
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| Fail::range("duplicateId must be a non-empty string"))?;
+                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let playbook = svc.merge_playbooks(write, id, &dup).await.map_err(fault)?;
+                Ok(Out::Json(json!({
+                    "ok": true,
+                    "merged": dup,
+                    "playbook": playbook,
+                })))
             }
             .await
         }

@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use crate::core::access::{Permit, Read, Write};
 use crate::core::content_hash::sha256_hex;
 use crate::core::graph::types::{Edge, Node};
-use crate::core::ontology::{CompositeSchema, synthesize_composite_signals};
+use crate::core::ontology::{CompositeSchema, FoldOp, SignalSpec, synthesize_composite_signals};
 use crate::core::rank::canonical_workspace;
 use crate::core::search::bm25::query_terms;
 use crate::core::temporal::{iso_instant, parse_instant};
@@ -30,8 +30,10 @@ const MAX_REUSE_DAYS: usize = 90;
 const DEFAULT_REUSE_LIMIT: usize = 25;
 const MAX_REUSE_LIMIT: usize = 100;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
+const DEFAULT_DUPLICATE_THRESHOLD: f64 = 0.5;
 
-const STANDARD_ROOT_PROPS: [&str; 9] = [
+const STANDARD_ROOT_PROPS: [&str; 10] = [
+    "agents",
     "name",
     "intent",
     "workspace",
@@ -175,6 +177,42 @@ pub struct PlaybooksResponse {
     pub schema: Option<PlaybookSchemaView>,
     pub summary: PlaybooksSummary,
     pub playbooks: Vec<PlaybookView>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlaybookDuplicatesQuery {
+    pub threshold: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookDuplicateMember {
+    pub id: String,
+    pub name: String,
+    pub intent: Option<String>,
+    pub workspace: Option<String>,
+    pub lifecycle: String,
+    pub success_count: i64,
+    pub failure_count: i64,
+    pub step_count: usize,
+    pub created_at: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookDuplicateGroup {
+    pub score: f64,
+    pub keep_id: String,
+    pub playbooks: Vec<PlaybookDuplicateMember>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookDuplicatesResponse {
+    pub graph: String,
+    pub enabled: bool,
+    pub threshold: f64,
+    pub groups: Vec<PlaybookDuplicateGroup>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -791,17 +829,7 @@ impl CompositeIndex {
             let created_at = node_timestamp(&root, "created_at");
             let updated_at = node_timestamp(&root, "updated_at");
 
-            let mut base_agents_set: BTreeSet<String> = BTreeSet::new();
-            for candidate in [
-                last_agent.clone(),
-                prop_str(&root.properties, "agent"),
-                prop_str(&root.provenance, "agent"),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                base_agents_set.insert(candidate);
-            }
+            let base_agents_set = node_agents(&root);
 
             let header_terms =
                 collect_playbook_domain_terms(&[Some(name.as_str()), intent.as_deref()]);
@@ -1613,13 +1641,25 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         if !spec.is_root_type(&root.kind) {
             return Ok(false);
         }
+        let exclusive_steps = self.exclusive_playbook_steps(spec, &root.id).await?;
+        let closed = self.storage.close_node(&root.id).await?;
+        for sid in exclusive_steps {
+            let _ = self.storage.close_node(&sid).await?;
+        }
+        Ok(closed)
+    }
 
+    pub(crate) async fn exclusive_playbook_steps(
+        &self,
+        spec: &CompositeSchema,
+        root_id: &str,
+    ) -> Result<Vec<String>, Fault> {
         let chain_edges = if spec.entry_edges.is_empty() {
             Vec::new()
         } else {
             self.storage
                 .composite_step_edges(
-                    std::slice::from_ref(&root.id),
+                    &[root_id.to_owned()],
                     &spec.entry_edges,
                     &spec.sequence_edges,
                     MAX_DELETE_PLAYBOOK_STEPS,
@@ -1629,7 +1669,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let mut entry_targets: Vec<String> = Vec::new();
         let mut sequence_edges_by_src: HashMap<String, Vec<Edge>> = HashMap::new();
         for edge in chain_edges {
-            if spec.is_entry_edge(&edge.kind) && edge.from == root.id {
+            if spec.is_entry_edge(&edge.kind) && edge.from == root_id {
                 entry_targets.push(edge.to.clone());
             }
             if spec.is_sequence_edge(&edge.kind) {
@@ -1646,7 +1686,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             if steps.len() >= MAX_DELETE_PLAYBOOK_STEPS {
                 break;
             }
-            if target != root.id && visited.insert(target.clone()) {
+            if target != root_id && visited.insert(target.clone()) {
                 steps.push(target.clone());
                 bfs.push_back(target);
             }
@@ -1660,7 +1700,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     if steps.len() >= MAX_DELETE_PLAYBOOK_STEPS {
                         break;
                     }
-                    if edge.to != root.id && visited.insert(edge.to.clone()) {
+                    if edge.to != root_id && visited.insert(edge.to.clone()) {
                         steps.push(edge.to.clone());
                         bfs.push_back(edge.to.clone());
                     }
@@ -1668,42 +1708,259 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
         }
 
-        let exclusive_steps = if steps.is_empty() {
-            Vec::new()
-        } else {
-            let back_types = back_edge_types(spec);
-            let incoming = self.storage.edges_to_types(&steps, &back_types).await?;
-            let step_set: HashSet<&str> = steps.iter().map(String::as_str).collect();
-            let mut shared: HashSet<String> = HashSet::new();
-            let mut queue: VecDeque<String> = VecDeque::new();
-            for edge in incoming {
-                if edge.from != root.id
-                    && !step_set.contains(edge.from.as_str())
-                    && shared.insert(edge.to.clone())
-                {
-                    queue.push_back(edge.to);
-                }
+        if steps.is_empty() {
+            return Ok(Vec::new());
+        }
+        let back_types = back_edge_types(spec);
+        let incoming = self.storage.edges_to_types(&steps, &back_types).await?;
+        let step_set: HashSet<&str> = steps.iter().map(String::as_str).collect();
+        let mut shared: HashSet<String> = HashSet::new();
+        let mut queue: VecDeque<String> = VecDeque::new();
+        for edge in incoming {
+            if edge.from != root_id
+                && !step_set.contains(edge.from.as_str())
+                && shared.insert(edge.to.clone())
+            {
+                queue.push_back(edge.to);
             }
-            while let Some(cur) = queue.pop_front() {
-                if let Some(next_edges) = sequence_edges_by_src.get(&cur) {
-                    for edge in next_edges {
-                        if step_set.contains(edge.to.as_str()) && shared.insert(edge.to.clone()) {
-                            queue.push_back(edge.to.clone());
-                        }
+        }
+        while let Some(cur) = queue.pop_front() {
+            if let Some(next_edges) = sequence_edges_by_src.get(&cur) {
+                for edge in next_edges {
+                    if step_set.contains(edge.to.as_str()) && shared.insert(edge.to.clone()) {
+                        queue.push_back(edge.to.clone());
                     }
                 }
             }
-            steps
-                .into_iter()
-                .filter(|sid| !shared.contains(sid))
-                .collect()
-        };
-
-        let closed = self.storage.close_node(&root.id).await?;
-        for sid in exclusive_steps {
-            let _ = self.storage.close_node(&sid).await?;
         }
-        Ok(closed)
+        Ok(steps
+            .into_iter()
+            .filter(|sid| !shared.contains(sid))
+            .collect())
+    }
+
+    pub async fn find_playbook_duplicates(
+        &self,
+        permit: Permit<'_, Read>,
+        query: &PlaybookDuplicatesQuery,
+    ) -> Result<PlaybookDuplicatesResponse, Fault> {
+        self.check_graph(permit)?;
+        let threshold = query.threshold.unwrap_or(DEFAULT_DUPLICATE_THRESHOLD);
+        if !(threshold > 0.0 && threshold <= 1.0) {
+            return Err(Fault::bad_request("threshold must be in (0, 1]"));
+        }
+        let graph = self.graph().as_str().to_owned();
+        let Some(index) = self.composite_index().await? else {
+            return Ok(PlaybookDuplicatesResponse {
+                graph,
+                enabled: false,
+                threshold,
+                groups: Vec::new(),
+            });
+        };
+        Ok(PlaybookDuplicatesResponse {
+            graph,
+            enabled: true,
+            threshold,
+            groups: find_duplicate_groups(&index.playbooks, threshold),
+        })
+    }
+
+    pub async fn merge_playbooks(
+        &self,
+        permit: Permit<'_, Write>,
+        keep_id: &str,
+        dup_id: &str,
+    ) -> Result<PlaybookView, Fault> {
+        self.check_graph(permit)?;
+        if keep_id == dup_id {
+            return Err(Fault::bad_request("cannot merge a playbook into itself"));
+        }
+        let Some(spec) = self.ontology.schema.composite_spec() else {
+            return Err(Fault::not_found(format!("playbook {keep_id} not found")));
+        };
+        let namespace = self.graph().as_str().to_owned();
+        let lock = format!("write:{}", sha256_hex(&namespace));
+        let held_fault: Mutex<Option<Fault>> = Mutex::new(None);
+        let spec_ref = &spec;
+
+        let res = self
+            .storage
+            .with_lock(
+                &lock,
+                Box::pin(async {
+                    match self
+                        .exec_merge_playbooks_tx(spec_ref, keep_id, dup_id)
+                        .await
+                    {
+                        Ok(()) => Ok(()),
+                        Err(fault) => {
+                            let msg = fault.to_string();
+                            if let Ok(mut guard) = held_fault.lock() {
+                                *guard = Some(fault);
+                            }
+                            Err(StoreError::message(msg))
+                        }
+                    }
+                }),
+            )
+            .await;
+        if let Err(store_err) = res {
+            if let Ok(mut guard) = held_fault.lock()
+                && let Some(fault) = guard.take()
+            {
+                return Err(fault);
+            }
+            return Err(Fault::from(store_err));
+        }
+
+        let Some(index) = self.composite_index().await? else {
+            return Err(Fault::not_found(format!("playbook {keep_id} not found")));
+        };
+        let Some(&pos) = index.by_id.get(keep_id) else {
+            return Err(Fault::not_found(format!("playbook {keep_id} not found")));
+        };
+        let pb = &index.playbooks[pos];
+        let recall_agents = self
+            .storage
+            .playbook_recall_agents(
+                std::slice::from_ref(&pb.root.id),
+                &self.recall_agents_since_iso(),
+            )
+            .await?;
+        Ok(index.to_view(pb, recall_agents.get(&pb.root.id).map(Vec::as_slice)))
+    }
+
+    async fn exec_merge_playbooks_tx(
+        &self,
+        spec: &CompositeSchema,
+        keep_id: &str,
+        dup_id: &str,
+    ) -> Result<(), Fault> {
+        let load = |id: &str| {
+            let id = id.to_owned();
+            async move {
+                self.storage
+                    .node_by_id(&id, None)
+                    .await?
+                    .filter(|n| spec.is_root_type(&n.kind))
+                    .ok_or_else(|| Fault::not_found(format!("playbook {id} not found")))
+            }
+        };
+        let keep = load(keep_id).await?;
+        let dup = load(dup_id).await?;
+        if keep.kind != dup.kind {
+            return Err(Fault::bad_request(format!(
+                "cannot merge {} {dup_id} into {} {keep_id}",
+                dup.kind, keep.kind
+            )));
+        }
+
+        let signals = self.ontology.schema.signals();
+        let mut props = keep.properties.clone();
+        for prop in fold_inc_props(signals) {
+            let total =
+                prop_i64(&keep.properties, &prop).saturating_add(prop_i64(&dup.properties, &prop));
+            if total != 0 || props.contains_key(&prop) {
+                props.insert(prop, Value::from(total));
+            }
+        }
+        for prop in fold_now_props(signals) {
+            let latest = [&keep, &dup]
+                .into_iter()
+                .filter_map(|n| prop_str(&n.properties, &prop))
+                .filter_map(|ts| parse_instant(&ts).map(|ms| (ms, ts)))
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, ts)) = latest {
+                props.insert(prop, Value::String(ts));
+            }
+        }
+        let mut agents = node_agents(&keep);
+        agents.extend(node_agents(&dup));
+        let recall_agents = self
+            .storage
+            .playbook_recall_agents(
+                &[keep.id.clone(), dup.id.clone()],
+                &self.recall_agents_since_iso(),
+            )
+            .await?;
+        agents.extend(recall_agents.into_values().flatten());
+        if !agents.is_empty() {
+            props.insert(
+                "agents".to_owned(),
+                Value::Array(agents.into_iter().map(Value::String).collect()),
+            );
+        }
+        let mut provenance = keep.provenance.clone();
+        provenance.insert("updated_at".to_owned(), Value::String(self.now()));
+        self.storage
+            .set_node(&Node {
+                properties: props,
+                provenance,
+                ..keep.clone()
+            })
+            .await?;
+
+        let aux_types = aux_edge_types(spec);
+        if !aux_types.is_empty() {
+            let ids = [keep.id.clone(), dup.id.clone()];
+            let edges = self.storage.edges_from_types(&ids, &aux_types).await?;
+            let held: HashSet<(String, String)> = edges
+                .iter()
+                .filter(|e| e.from == keep.id)
+                .map(|e| (e.kind.clone(), e.to.clone()))
+                .collect();
+            for edge in edges {
+                if edge.from != dup.id
+                    || edge.to == keep.id
+                    || held.contains(&(edge.kind.clone(), edge.to.clone()))
+                {
+                    continue;
+                }
+                self.storage
+                    .add_edge(Edge {
+                        id: String::new(),
+                        from: keep.id.clone(),
+                        invalid_at: None,
+                        ..edge
+                    })
+                    .await?;
+            }
+        }
+
+        let exclusive_steps = self.exclusive_playbook_steps(spec, &dup.id).await?;
+        self.storage.close_node(&dup.id).await?;
+        for sid in exclusive_steps {
+            self.storage.close_node(&sid).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn find_upsert_target(
+        &self,
+        kind: &str,
+        props: &Map<String, Value>,
+    ) -> Result<Option<Node>, Fault> {
+        let Some(keys) = self
+            .ontology
+            .schema
+            .node_types()
+            .get(kind)
+            .map(|nt| &nt.upsert_by)
+            .filter(|keys| !keys.is_empty())
+        else {
+            return Ok(None);
+        };
+        let Some(want) = upsert_key(keys, props) else {
+            return Ok(None);
+        };
+        Ok(self
+            .storage
+            .nodes_by_types(&[kind.to_owned()])
+            .await?
+            .into_iter()
+            .filter(|n| n.kind == kind && upsert_key(keys, &n.properties).as_ref() == Some(&want))
+            .min_by(|a, b| a.id.cmp(&b.id)))
     }
 
     pub async fn query_reuse_metrics(
@@ -1959,6 +2216,188 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             recent_transfers,
         })
     }
+}
+
+fn node_agents(node: &Node) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = [
+        prop_str(&node.properties, "last_agent"),
+        prop_str(&node.properties, "agent"),
+        prop_str(&node.provenance, "agent"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    for agent in node
+        .properties
+        .get("agents")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        out.insert(agent.to_owned());
+    }
+    out
+}
+
+pub(crate) fn fold_inc_props(signals: &[SignalSpec]) -> BTreeSet<String> {
+    signals
+        .iter()
+        .flat_map(|s| &s.ops)
+        .filter_map(|op| match op {
+            FoldOp::Inc { prop, .. } => Some(prop.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn fold_now_props(signals: &[SignalSpec]) -> BTreeSet<String> {
+    signals
+        .iter()
+        .flat_map(|s| &s.ops)
+        .filter_map(|op| match op {
+            FoldOp::Set { prop, value, .. } if value.as_str() == Some("$now") => Some(prop.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(crate) fn upsert_key(keys: &[String], props: &Map<String, Value>) -> Option<Vec<String>> {
+    let vals: Vec<String> = keys
+        .iter()
+        .map(|k| {
+            let raw = match props.get(k) {
+                None | Some(Value::Null) => String::new(),
+                Some(Value::String(s)) => s.clone(),
+                Some(v) => v.to_string(),
+            };
+            if k == "workspace" {
+                canonical_workspace(&raw, None)
+            } else {
+                raw.split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase()
+            }
+        })
+        .collect();
+    vals.iter().any(|v| !v.is_empty()).then_some(vals)
+}
+
+fn jaccard(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
+    let union = a.union(b).count();
+    if union == 0 {
+        return 0.0;
+    }
+    a.intersection(b).count() as f64 / union as f64
+}
+
+fn uf_find(parent: &mut [usize], i: usize) -> usize {
+    let mut root = i;
+    while parent[root] != root {
+        root = parent[root];
+    }
+    let mut cur = i;
+    while parent[cur] != root {
+        let next = parent[cur];
+        parent[cur] = root;
+        cur = next;
+    }
+    root
+}
+
+fn duplicate_member(pb: &IndexedPlaybook) -> PlaybookDuplicateMember {
+    PlaybookDuplicateMember {
+        id: pb.root.id.clone(),
+        name: pb.name.clone(),
+        intent: pb.intent.clone(),
+        workspace: pb.workspace.clone(),
+        lifecycle: pb.lifecycle.clone(),
+        success_count: pb.success_count,
+        failure_count: pb.failure_count,
+        step_count: pb.steps.len(),
+        created_at: pb.created_at.clone(),
+    }
+}
+
+pub(crate) fn find_duplicate_groups(
+    playbooks: &[IndexedPlaybook],
+    threshold: f64,
+) -> Vec<PlaybookDuplicateGroup> {
+    let terms: Vec<(HashSet<String>, HashSet<String>)> = playbooks
+        .iter()
+        .map(|pb| {
+            let name = playbook_domain_terms(&pb.name)
+                .difference(&pb.workspace_terms)
+                .cloned()
+                .collect();
+            let header = pb
+                .header_terms
+                .difference(&pb.workspace_terms)
+                .cloned()
+                .collect();
+            (name, header)
+        })
+        .collect();
+    let n = playbooks.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    let mut best: HashMap<usize, f64> = HashMap::new();
+    let mut pairs: Vec<(usize, usize, f64)> = Vec::new();
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let score = jaccard(&terms[i].0, &terms[j].0).max(jaccard(&terms[i].1, &terms[j].1));
+            if score >= threshold {
+                pairs.push((i, j, score));
+                let (ri, rj) = (uf_find(&mut parent, i), uf_find(&mut parent, j));
+                if ri != rj {
+                    parent[rj] = ri;
+                }
+            }
+        }
+    }
+    for (i, _, score) in pairs {
+        let root = uf_find(&mut parent, i);
+        let entry = best.entry(root).or_insert(0.0);
+        *entry = entry.max(score);
+    }
+    let mut members: BTreeMap<usize, Vec<&IndexedPlaybook>> = BTreeMap::new();
+    for (i, pb) in playbooks.iter().enumerate() {
+        let root = uf_find(&mut parent, i);
+        if best.contains_key(&root) {
+            members.entry(root).or_default().push(pb);
+        }
+    }
+    let mut groups: Vec<PlaybookDuplicateGroup> = members
+        .into_iter()
+        .map(|(root, mut pbs)| {
+            pbs.sort_by(|a, b| {
+                b.success_count
+                    .cmp(&a.success_count)
+                    .then_with(|| b.failure_count.cmp(&a.failure_count))
+                    .then_with(|| b.steps.len().cmp(&a.steps.len()))
+                    .then_with(|| match (&a.created_at, &b.created_at) {
+                        (Some(x), Some(y)) => x.cmp(y),
+                        (Some(_), None) => std::cmp::Ordering::Less,
+                        (None, Some(_)) => std::cmp::Ordering::Greater,
+                        (None, None) => std::cmp::Ordering::Equal,
+                    })
+                    .then_with(|| a.root.id.cmp(&b.root.id))
+            });
+            PlaybookDuplicateGroup {
+                score: (best[&root] * 1000.0).round() / 1000.0,
+                keep_id: pbs[0].root.id.clone(),
+                playbooks: pbs.into_iter().map(duplicate_member).collect(),
+            }
+        })
+        .collect();
+    groups.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.keep_id.cmp(&b.keep_id))
+    });
+    groups
 }
 
 fn dependency_view(id: &str, target: Option<&(Node, bool)>) -> PlaybookDependencyView {

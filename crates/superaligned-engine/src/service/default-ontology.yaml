@@ -104,6 +104,9 @@ node_types:
     description: A structured multi-step operational playbook
     role: composite
     extract: true
+    upsert_by:
+      - name
+      - workspace
     properties:
       - name: name
         value_type: string

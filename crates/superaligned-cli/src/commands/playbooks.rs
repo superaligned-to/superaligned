@@ -924,6 +924,197 @@ async fn run_remove(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
     CommandResult::ok(vec![format!("removed playbook {id} from graph {graph}")])
 }
 
+fn format_duplicates(graph: &str, doc: &Value) -> Vec<String> {
+    if !doc.get("enabled").and_then(Value::as_bool).unwrap_or(true) {
+        return vec![disabled_message(graph)];
+    }
+    let groups = doc
+        .get("groups")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if groups.is_empty() {
+        return vec![format!(
+            "No likely duplicate playbooks in graph \"{graph}\"."
+        )];
+    }
+    let mut lines = vec![format!(
+        "Likely duplicate playbooks in {graph} ({} groups):",
+        groups.len()
+    )];
+    for group in &groups {
+        let score = group.get("score").and_then(Value::as_f64).unwrap_or(0.0);
+        let keep = str_field(group, "keepId").unwrap_or("unknown");
+        lines.push(format!("- similarity {score:.2}, keep {keep}:"));
+        let members = group
+            .get("playbooks")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for pb in &members {
+            let id = str_field(pb, "id").unwrap_or("unknown");
+            let name = str_field(pb, "name").unwrap_or("(unnamed)");
+            let ws = str_field(pb, "workspace").unwrap_or("-");
+            lines.push(format!(
+                "    {id}  {name}  [workspace: {ws}, verified {}×, {} steps]",
+                i64_field(pb, "successCount"),
+                u64_field(pb, "stepCount")
+            ));
+        }
+        for pb in members
+            .iter()
+            .filter(|pb| str_field(pb, "id") != Some(keep))
+        {
+            if let Some(id) = str_field(pb, "id") {
+                lines.push(format!(
+                    "    merge: superaligned playbooks merge {keep} {id}"
+                ));
+            }
+        }
+    }
+    lines
+}
+
+async fn run_duplicates(
+    rest: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> CommandResult {
+    let hint = || "see superaligned playbooks duplicates --help".to_owned();
+    let (pos, flags) = match parse_mixed(
+        rest,
+        &["--threshold", "--graph", "--url"],
+        &[JSON_OUT, HELP],
+    ) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(crate::help::for_topic("playbooks duplicates"));
+    }
+    if !pos.is_empty() {
+        return CommandResult::fail(vec![
+            "superaligned playbooks duplicates takes no positional arguments".to_owned(),
+            hint(),
+        ]);
+    }
+    let mut query = Vec::new();
+    if let Some(raw) = last_of(&flags, "--threshold") {
+        match raw.trim().parse::<f64>() {
+            Ok(t) if t > 0.0 && t <= 1.0 => query.push(("threshold", t.to_string())),
+            _ => {
+                return CommandResult::fail(vec![
+                    "--threshold must be a number in (0, 1]".to_owned(),
+                    hint(),
+                ]);
+            }
+        }
+    }
+    let graph = match resolve_graph(&flags, sys) {
+        Ok(g) => g,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = token_of(&base, sys);
+    let url = match build_url(
+        &base,
+        &[
+            "v1",
+            "internal",
+            "graphs",
+            &graph,
+            "playbooks",
+            "duplicates",
+        ],
+        &query,
+    ) {
+        Ok(u) => u,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let doc = match send_json_request(reqwest::Method::GET, url, token.as_deref(), None).await {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    if flags.iter().any(|(k, _)| k == JSON_OUT) {
+        let text = serde_json::to_string_pretty(&doc).unwrap_or_else(|_| doc.to_string());
+        return CommandResult::ok(vec![text]);
+    }
+    CommandResult::ok(format_duplicates(&graph, &doc))
+}
+
+async fn run_merge(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let hint = || "see superaligned playbooks merge --help".to_owned();
+    let (pos, flags) = match parse_mixed(rest, &["--graph", "--url"], &[JSON_OUT, HELP]) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(crate::help::for_topic("playbooks merge"));
+    }
+    let [keep, dup] = pos.as_slice() else {
+        return CommandResult::fail(vec![
+            "superaligned playbooks merge requires <keep-id> <dup-id>".to_owned(),
+            hint(),
+        ]);
+    };
+    let (keep, dup) = (keep.trim(), dup.trim());
+    if keep.is_empty() || dup.is_empty() || keep == dup {
+        return CommandResult::fail(vec![
+            "superaligned playbooks merge requires two distinct non-empty ids".to_owned(),
+            hint(),
+        ]);
+    }
+    let graph = match resolve_graph(&flags, sys) {
+        Ok(g) => g,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = token_of(&base, sys);
+    let url = match build_url(
+        &base,
+        &[
+            "v1",
+            "internal",
+            "graphs",
+            &graph,
+            "playbooks",
+            keep,
+            "merge",
+        ],
+        &[],
+    ) {
+        Ok(u) => u,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let doc = match send_json_request(
+        reqwest::Method::POST,
+        url,
+        token.as_deref(),
+        Some(json!({ "duplicateId": dup })),
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    if flags.iter().any(|(k, _)| k == JSON_OUT) {
+        let text = serde_json::to_string_pretty(&doc).unwrap_or_else(|_| doc.to_string());
+        return CommandResult::ok(vec![text]);
+    }
+    let pb = doc.get("playbook").cloned().unwrap_or(Value::Null);
+    CommandResult::ok(vec![format!(
+        "merged playbook {dup} into {keep} in graph {graph} (verified {}×, {} failures)",
+        i64_field(&pb, "successCount"),
+        i64_field(&pb, "failureCount")
+    )])
+}
+
 async fn run_reuse(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
     let hint = || "see superaligned playbooks reuse --help".to_owned();
     let (pos, flags) = match parse_mixed(
@@ -1248,6 +1439,8 @@ pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
         "verify" => run_verify(tail, explicit_config, sys).await,
         "stale" => run_stale(tail, explicit_config, sys).await,
         "remove" => run_remove(tail, explicit_config, sys).await,
+        "duplicates" => run_duplicates(tail, explicit_config, sys).await,
+        "merge" => run_merge(tail, explicit_config, sys).await,
         "reuse" => run_reuse(tail, explicit_config, sys).await,
         "export-skills" => run_export_skills(tail, explicit_config, sys).await,
         other => {
@@ -1917,6 +2110,110 @@ mod tests {
             Some(1),
             "{again}"
         );
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn playbooks_cli_duplicates_and_merge() {
+        let stub = test_http::serve(|raw| {
+            let line = request_line(raw);
+            let target = line.split_whitespace().nth(1).unwrap_or_default();
+            let (path, _query) = target.split_once('?').unwrap_or((target, ""));
+            match (line.split_whitespace().next().unwrap_or_default(), path) {
+                ("GET", "/v1/internal/graphs/default/playbooks/duplicates") => (
+                    200,
+                    json!({
+                        "graph": "default",
+                        "enabled": true,
+                        "threshold": 0.4,
+                        "groups": [{
+                            "score": 0.667,
+                            "keepId": "pb_keep",
+                            "playbooks": [
+                                {"id": "pb_keep", "name": "Superaligned Desktop release (RC to production)", "workspace": "superaligned-platform", "lifecycle": "active", "successCount": 2, "failureCount": 0, "stepCount": 3},
+                                {"id": "pb_dup", "name": "Desktop release", "workspace": "rhighs", "lifecycle": "active", "successCount": 0, "failureCount": 0, "stepCount": 2}
+                            ]
+                        }]
+                    })
+                    .to_string(),
+                ),
+                ("POST", "/v1/internal/graphs/default/playbooks/pb_keep/merge") => {
+                    let body = request_body(raw);
+                    assert_eq!(body["duplicateId"], json!("pb_dup"));
+                    (
+                        200,
+                        json!({
+                            "ok": true,
+                            "merged": "pb_dup",
+                            "playbook": {"id": "pb_keep", "successCount": 2, "failureCount": 1}
+                        })
+                        .to_string(),
+                    )
+                }
+                _ => (404, json!({"error": {"message": "unhandled"}}).to_string()),
+            }
+        })
+        .await;
+        let sys = temp_sys("dups", None);
+
+        let dups = main_fn(
+            &strs(&[
+                "playbooks",
+                "duplicates",
+                "--threshold",
+                "0.4",
+                "--url",
+                &stub.url,
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(dups.exit_code, 0, "{:?}", dups.err);
+        let out = dups.out.join("\n");
+        assert!(out.contains("similarity 0.67, keep pb_keep"), "{out}");
+        assert!(
+            out.contains("pb_dup  Desktop release  [workspace: rhighs"),
+            "{out}"
+        );
+        assert!(
+            out.contains("merge: superaligned playbooks merge pb_keep pb_dup"),
+            "{out}"
+        );
+
+        let merged = main_fn(
+            &strs(&[
+                "playbooks",
+                "merge",
+                "pb_keep",
+                "pb_dup",
+                "--url",
+                &stub.url,
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(merged.exit_code, 0, "{:?}", merged.err);
+        assert_eq!(
+            merged.out,
+            vec!["merged playbook pb_dup into pb_keep in graph default (verified 2×, 1 failures)"]
+        );
+
+        let reqs = stub.requests();
+        assert!(
+            reqs.iter()
+                .any(|r| request_line(r).contains("/playbooks/duplicates?threshold=0.4")),
+            "{reqs:?}"
+        );
+
+        let same = main_fn(&strs(&["playbooks", "merge", "pb_keep", "pb_keep"]), &sys).await;
+        assert_eq!(same.exit_code, 1);
+        let bad = main_fn(
+            &strs(&["playbooks", "duplicates", "--threshold", "1.5"]),
+            &sys,
+        )
+        .await;
+        assert_eq!(bad.exit_code, 1);
+
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 }

@@ -1886,6 +1886,11 @@ pub fn page(topic: &str) -> Option<Page> {
                         ("verify <id>", "Record a verified run and heal stale state"),
                         ("stale <id> [reason]", "Mark a playbook stale with a reason"),
                         ("remove <id>", "Close a playbook and its unshared steps"),
+                        ("duplicates", "Group likely duplicate playbooks"),
+                        (
+                            "merge <keep-id> <dup-id>",
+                            "Fold a duplicate into a kept playbook",
+                        ),
                         ("reuse", "Show recall and cross-harness reuse metrics"),
                         (
                             "export-skills",
@@ -2008,6 +2013,44 @@ pub fn page(topic: &str) -> Option<Page> {
             )],
             note: None,
             example: Some("superaligned playbooks remove pb_1"),
+            footer: None,
+        },
+        "playbooks duplicates" => Page {
+            usage: &["playbooks duplicates [options]"],
+            about: "Group likely duplicate playbooks across names and workspaces by name and intent token overlap (Jaccard).",
+            sections: &[(
+                "Options",
+                &[
+                    (
+                        "--threshold <0..1>",
+                        "Minimum Jaccard similarity (default: 0.5)",
+                    ),
+                    ("--graph <name>", "Target graph (default: active graph)"),
+                    JSON_ROW,
+                    URL_ROW,
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: None,
+            example: Some("superaligned playbooks duplicates --threshold 0.4"),
+            footer: None,
+        },
+        "playbooks merge" => Page {
+            usage: &["playbooks merge <keep-id> <dup-id> [options]"],
+            about: "Move outcome counters, guards, dependencies, and agents from a duplicate to the kept playbook, then close the duplicate and its unshared steps.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--graph <name>", "Target graph (default: active graph)"),
+                    JSON_ROW,
+                    URL_ROW,
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: None,
+            example: Some("superaligned playbooks merge pb_1 pb_2"),
             footer: None,
         },
         "playbooks reuse" => Page {
@@ -2313,6 +2356,8 @@ mod tests {
         "playbooks verify",
         "playbooks stale",
         "playbooks remove",
+        "playbooks duplicates",
+        "playbooks merge",
         "playbooks reuse",
         "playbooks export-skills",
         "events",
