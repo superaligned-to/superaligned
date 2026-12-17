@@ -385,6 +385,7 @@ mod tests {
             &["events", "--help"],
             &["events", "emit", "--help"],
             &["events", "list", "--help"],
+            &["events", "usage", "--help"],
         ] {
             let res = main_fn(&strs(cmd), &sys).await;
             assert_eq!(res.exit_code, 0, "{cmd:?}: {:?}", res.err);
@@ -414,6 +415,7 @@ mod tests {
             &["playbooks", "reuse", "--bogus"],
             &["events", "emit", "style.approved", "--bogus"],
             &["events", "list", "--bogus"],
+            &["events", "usage", "--bogus"],
         ] {
             let res = main_fn(&strs(bad), &sys).await;
             assert_eq!(res.exit_code, 1, "{bad:?}");

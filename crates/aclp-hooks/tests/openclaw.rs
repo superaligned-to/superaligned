@@ -141,10 +141,16 @@ fn openclaw_llm_output_emits_both_usage_and_assistant_reply() {
                 Some("claude-sonnet-4")
             );
             assert!(p.usage.is_some());
-            assert!(matches!(
-                p.outcome,
-                ModelCompletion::Succeeded { output: None }
-            ));
+            match &p.outcome {
+                ModelCompletion::Succeeded { output: Some(out) } => {
+                    assert!(out.content.is_empty());
+                    assert_eq!(
+                        out.structured_content,
+                        Some(json!({ "cacheWriteInputTokens": 5 }))
+                    );
+                }
+                other => panic!("expected cache write structured output, got {other:?}"),
+            }
         }
         other => panic!("expected usage ModelFinished, got {other:?}"),
     }

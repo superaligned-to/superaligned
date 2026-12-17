@@ -24,6 +24,7 @@ use crate::curator::{
 
 mod http_hooks;
 mod session;
+pub mod usage;
 
 use session::{SessionScope, Sessions, Workspace};
 
@@ -2635,6 +2636,7 @@ struct Hooks {
     routes: GraphRouter,
     buf: Arc<Buffer>,
     sessions: Sessions,
+    usage: usage::UsageTracker,
     curator: Curator,
     wake: Arc<Notify>,
     meta: ServeMeta,
@@ -3227,6 +3229,9 @@ impl Hooks {
         }
 
         let prompt = prompt(params);
+        if !is_synthetic_harness_payload(&prompt) {
+            self.usage.prompt(id);
+        }
         if skipped_capture(&prompt) {
             if skip_recall || is_synthetic_harness_payload(&prompt) {
                 return Ok(ContextReply::default());
@@ -3424,6 +3429,12 @@ impl Hooks {
         if is_failure {
             self.sessions.record_tool_failure(id);
         }
+        self.usage.tool(
+            id,
+            &params.call.name,
+            params.call.arguments.as_ref(),
+            is_failure,
+        );
         let captured_text =
             tool_text_in_context(params, &self.meta.capture_tools, preserve_build_test);
         if let Some(t) = &captured_text {
@@ -3498,9 +3509,15 @@ impl Hooks {
             resolved_ws,
             scope_with_agent(merged_scope, params.agent_id.as_deref()),
         );
-        if let Some(t) = reply_text(params) {
+        let answer = reply_text(params);
+        let main_answer = answer.is_some() && self.is_main_reply(id, params);
+        self.usage.model(id, params, main_answer);
+        if let Some(t) = answer {
             self.sessions.push_context(id, "assistant", &t);
             self.capture(id, "assistant", t);
+        }
+        if main_answer {
+            self.emit_usage(id, false);
         }
     }
 
@@ -3544,6 +3561,7 @@ impl Hooks {
     }
 
     fn on_session_ended(&self, params: &SessionEndedParams) {
+        self.emit_usage(&params.session_id, true);
         self.sessions.clear_injected(&params.session_id);
         self.sessions.end(&params.session_id);
         self.curator.clear_session(&params.session_id);
@@ -3563,6 +3581,8 @@ impl Hooks {
         if !trimmed.is_empty() {
             self.sessions.push_context(session, "assistant", trimmed);
             self.capture(session, "assistant", trimmed.to_owned());
+            self.usage.answered(session);
+            self.emit_usage(session, false);
         }
     }
 }
@@ -3714,6 +3734,7 @@ pub async fn serve(
         routes,
         buf,
         sessions: Sessions::default(),
+        usage: usage::UsageTracker::default(),
         curator,
         wake,
         meta,
@@ -4299,6 +4320,7 @@ mod tests {
             },
             buf: Arc::clone(&buf),
             sessions: Sessions::default(),
+            usage: usage::UsageTracker::default(),
             curator,
             wake: Arc::new(Notify::new()),
             meta: ServeMeta {

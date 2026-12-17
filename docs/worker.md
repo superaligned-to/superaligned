@@ -282,6 +282,10 @@ A harness CLI runs headless, one process per run, in an empty temporary director
 
 Turns are appended to `<state_dir>/spool.jsonl`, one JSON object per line: `{"session", "id", "role", "content", "at", "workspace"?}`. On start the worker replays the file and rewrites it without any torn last line. A session is extracted when the harness sends `session.ended` or after `idle_flush_ms` without a new turn; once every turn is written the session is dropped from the file. A failed run leaves the session in the spool and is retried on the next pass; after three failures its turns move to `<state_dir>/failed.jsonl`.
 
+## Session usage
+
+At the end of each turn and on `session.ended` the worker appends a `session.usage` event to the session's graph, keyed by `sessionKey`. Its payload is a cumulative snapshot: `harness`, `model`, `startedAt`, `turns`, `toolCalls`, `explorationCalls` (read-only tools and read-only shell commands before the first edit or final answer), `edits`, `failedToolCalls`, `timeToFirstActionMs` (first prompt to first edit or final answer), and `tokens` (`input`, `cacheRead`, `cacheWrite`, `output`; `null` when the harness reports no usage). Claude Code and Codex token counts come from the transcript usage that their command hooks read on `Stop`; the payload holds only counts and the model id. `superaligned events usage [--days n]` reports per-day, per-harness sessions, exploration calls and time to first action at p50, and token totals.
+
 ## Embedding in an application
 
 The crate is a library as well as a binary (`run` binds `127.0.0.1:<aclp_port>`, `serve` uses a listener you bound, and `import` chunks and imports files):

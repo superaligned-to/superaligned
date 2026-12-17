@@ -393,6 +393,224 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
     CommandResult::ok(format_events_list(&graph, &doc))
 }
 
+const USAGE_KIND: &str = "session.usage";
+const USAGE_PAGE: usize = 200;
+const TOKEN_KEYS: [&str; 4] = ["input", "cacheRead", "cacheWrite", "output"];
+
+fn p50(vals: &mut [u64]) -> Option<u64> {
+    if vals.is_empty() {
+        return None;
+    }
+    vals.sort_unstable();
+    Some(vals[(vals.len() - 1) / 2])
+}
+
+fn u64_at(v: &Value, key: &str) -> u64 {
+    v.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
+pub(crate) fn aggregate_usage(events: &[Value], since: &str) -> Vec<Value> {
+    let mut latest: std::collections::BTreeMap<String, &Value> = std::collections::BTreeMap::new();
+    for ev in events {
+        let key = str_field(ev, "sessionKey")
+            .map_or_else(|| format!("#{}", i64_field(ev, "id")), str::to_owned);
+        let newer = latest
+            .get(&key)
+            .is_none_or(|prev| i64_field(ev, "id") >= i64_field(prev, "id"));
+        if newer {
+            latest.insert(key, ev);
+        }
+    }
+    let mut groups: std::collections::BTreeMap<(String, String), Vec<&Value>> =
+        std::collections::BTreeMap::new();
+    for ev in latest.values() {
+        let p = ev.get("payload").unwrap_or(&Value::Null);
+        let day: String = str_field(p, "startedAt")
+            .or_else(|| str_field(ev, "at"))
+            .unwrap_or("")
+            .chars()
+            .take(10)
+            .collect();
+        if day.as_str() < since {
+            continue;
+        }
+        let harness = str_field(p, "harness").unwrap_or("unknown").to_owned();
+        groups.entry((day, harness)).or_default().push(p);
+    }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by(|((da, ha), _), ((db, hb), _)| db.cmp(da).then_with(|| ha.cmp(hb)));
+    groups
+        .into_iter()
+        .map(|((day, harness), ps)| {
+            let mut explore: Vec<u64> = ps.iter().map(|p| u64_at(p, "explorationCalls")).collect();
+            let mut ttfa: Vec<u64> = ps
+                .iter()
+                .filter_map(|p| p.get("timeToFirstActionMs").and_then(Value::as_u64))
+                .collect();
+            let sum = |k: &str| ps.iter().map(|p| u64_at(p, k)).sum::<u64>();
+            let with_tokens: Vec<&Value> = ps
+                .iter()
+                .filter_map(|p| p.get("tokens").filter(|t| t.is_object()))
+                .collect();
+            let mut tokens = Map::new();
+            for k in TOKEN_KEYS {
+                tokens.insert(
+                    k.to_owned(),
+                    json!(with_tokens.iter().map(|t| u64_at(t, k)).sum::<u64>()),
+                );
+            }
+            json!({
+                "day": day,
+                "harness": harness,
+                "sessions": ps.len(),
+                "turns": sum("turns"),
+                "toolCalls": sum("toolCalls"),
+                "edits": sum("edits"),
+                "failedToolCalls": sum("failedToolCalls"),
+                "explorationCallsP50": p50(&mut explore),
+                "timeToFirstActionMsP50": p50(&mut ttfa),
+                "sessionsWithTokens": with_tokens.len(),
+                "tokens": tokens,
+            })
+        })
+        .collect()
+}
+
+fn format_usage(graph: &str, since: &str, rows: &[Value]) -> Vec<String> {
+    if rows.is_empty() {
+        return vec![format!(
+            "No {USAGE_KIND} events in graph \"{graph}\" since {since}."
+        )];
+    }
+    let mut lines = vec![
+        format!("Session usage in {graph} since {since}:"),
+        format!(
+            "{:<10}  {:<14} {:>5} {:>8} {:>8} {:>6} {:>6} {:>6} {:>10} {:>12} {:>11} {:>9}",
+            "day",
+            "harness",
+            "sess",
+            "expl.p50",
+            "ttfa.p50",
+            "tools",
+            "edits",
+            "failed",
+            "input",
+            "cache_read",
+            "cache_write",
+            "output"
+        ),
+    ];
+    for r in rows {
+        let ttfa = r
+            .get("timeToFirstActionMsP50")
+            .and_then(Value::as_u64)
+            .map_or_else(
+                || "-".to_owned(),
+                |ms| format!("{:.1}s", ms as f64 / 1000.0),
+            );
+        let expl = r
+            .get("explorationCallsP50")
+            .and_then(Value::as_u64)
+            .map_or_else(|| "-".to_owned(), |n| n.to_string());
+        let t = r.get("tokens").unwrap_or(&Value::Null);
+        lines.push(format!(
+            "{:<10}  {:<14} {:>5} {:>8} {:>8} {:>6} {:>6} {:>6} {:>10} {:>12} {:>11} {:>9}",
+            str_field(r, "day").unwrap_or(""),
+            str_field(r, "harness").unwrap_or(""),
+            u64_at(r, "sessions"),
+            expl,
+            ttfa,
+            u64_at(r, "toolCalls"),
+            u64_at(r, "edits"),
+            u64_at(r, "failedToolCalls"),
+            u64_at(t, "input"),
+            u64_at(t, "cacheRead"),
+            u64_at(t, "cacheWrite"),
+            u64_at(t, "output"),
+        ));
+    }
+    lines
+}
+
+async fn run_usage(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let hint = || "see superaligned events usage --help".to_owned();
+    let (pos, flags) = match parse_mixed(
+        rest,
+        &["--days", "--graph", "--url", "--token"],
+        &[JSON_OUT, HELP],
+    ) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(crate::help::for_topic("events usage"));
+    }
+    if !pos.is_empty() {
+        return CommandResult::fail(vec![
+            "superaligned events usage takes no positional arguments".to_owned(),
+            hint(),
+        ]);
+    }
+    let days = match last_of(&flags, "--days") {
+        Some(raw) => match parse_i64_min(raw, "--days", 1) {
+            Ok(n) => n,
+            Err(e) => return CommandResult::fail(vec![e, hint()]),
+        },
+        None => 7,
+    };
+    let since = (chrono::Utc::now() - chrono::Duration::days(days - 1))
+        .format("%Y-%m-%d")
+        .to_string();
+    let graph = match resolve_graph(&flags, sys) {
+        Ok(g) => g,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = match resolve_token(&flags, &base, sys) {
+        Ok(t) => t,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let mut events = Vec::new();
+    let mut after = 0i64;
+    loop {
+        let query = [
+            ("after", after.to_string()),
+            ("kind", USAGE_KIND.to_owned()),
+            ("limit", USAGE_PAGE.to_string()),
+        ];
+        let url = match build_url(&base, &["v1", "graphs", &graph, "events"], &query) {
+            Ok(u) => u,
+            Err(e) => return CommandResult::fail(vec![e]),
+        };
+        let doc = match send_json_request(reqwest::Method::GET, url, token.as_deref(), None).await {
+            Ok(v) => v,
+            Err(e) => return CommandResult::fail(vec![e]),
+        };
+        let page = doc
+            .get("events")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let next = i64_field(&doc, "nextCursor");
+        let done = page.len() < USAGE_PAGE || next <= after;
+        events.extend(page);
+        if done {
+            break;
+        }
+        after = next;
+    }
+    let rows = aggregate_usage(&events, &since);
+    if flags.iter().any(|(k, _)| k == JSON_OUT) {
+        let doc = json!({ "graph": graph, "since": since, "rows": rows });
+        let text = serde_json::to_string_pretty(&doc).unwrap_or_else(|_| doc.to_string());
+        return CommandResult::ok(vec![text]);
+    }
+    CommandResult::ok(format_usage(&graph, &since, &rows))
+}
+
 pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
     let Some(first) = rest.first().map(String::as_str) else {
         return run_list(&[], explicit_config, sys).await;
@@ -415,6 +633,7 @@ pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
     match first {
         "emit" => run_emit(tail, explicit_config, sys).await,
         "list" => run_list(tail, explicit_config, sys).await,
+        "usage" => run_usage(tail, explicit_config, sys).await,
         s if s.starts_with('-') => {
             if has(rest, "--help") || has(rest, "-h") {
                 return CommandResult::ok(crate::help::for_topic("events"));
@@ -449,6 +668,80 @@ mod tests {
             cwd: h,
             env: superaligned_engine::core::compat::Env::new(),
         }
+    }
+
+    #[test]
+    fn usage_aggregates_latest_snapshot_per_session_by_day_and_harness() {
+        let ev = |id: i64, key: &str, payload: Value| json!({"id": id, "at": "2026-12-16T10:00:00Z", "kind": "session.usage", "sessionKey": key, "payload": payload});
+        let snap = |harness: &str, day: &str, explore: u64, ttfa: Option<u64>, tokens: Value| {
+            json!({
+                "harness": harness,
+                "startedAt": format!("{day}T09:00:00+00:00"),
+                "turns": 2,
+                "toolCalls": 10,
+                "explorationCalls": explore,
+                "edits": 3,
+                "failedToolCalls": 1,
+                "timeToFirstActionMs": ttfa,
+                "tokens": tokens,
+            })
+        };
+        let tok = json!({"input": 10, "cacheRead": 100, "cacheWrite": 20, "output": 5});
+        let events = vec![
+            ev(
+                1,
+                "a",
+                snap("claude-code", "2026-12-16", 99, Some(1), tok.clone()),
+            ),
+            ev(
+                2,
+                "b",
+                snap("claude-code", "2026-12-16", 2, Some(4000), Value::Null),
+            ),
+            ev(
+                3,
+                "a",
+                snap("claude-code", "2026-12-16", 6, Some(9000), tok.clone()),
+            ),
+            ev(
+                4,
+                "c",
+                snap("claude-code", "2026-12-16", 10, None, tok.clone()),
+            ),
+            ev(
+                5,
+                "d",
+                snap("codex", "2026-12-16", 1, Some(500), Value::Null),
+            ),
+            ev(
+                6,
+                "e",
+                snap("codex", "2026-12-01", 1, Some(500), Value::Null),
+            ),
+            ev(7, "f", json!({"explorationCalls": 3})),
+        ];
+        let rows = aggregate_usage(&events, "2026-12-10");
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        let claude = &rows[0];
+        assert_eq!(claude["day"], "2026-12-16");
+        assert_eq!(claude["harness"], "claude-code");
+        assert_eq!(claude["sessions"], 3);
+        assert_eq!(claude["explorationCallsP50"], 6);
+        assert_eq!(claude["timeToFirstActionMsP50"], 4000);
+        assert_eq!(claude["toolCalls"], 30);
+        assert_eq!(claude["edits"], 9);
+        assert_eq!(claude["sessionsWithTokens"], 2);
+        assert_eq!(
+            claude["tokens"],
+            json!({"input": 20, "cacheRead": 200, "cacheWrite": 40, "output": 10})
+        );
+        assert_eq!(rows[1]["harness"], "codex");
+        assert_eq!(rows[1]["sessionsWithTokens"], 0);
+        assert_eq!(rows[2]["harness"], "unknown");
+        let text = format_usage("default", "2026-12-10", &rows).join("\n");
+        assert!(text.contains("claude-code"), "{text}");
+        assert!(text.contains("4.0s"), "{text}");
+        assert!(format_usage("g", "2026-12-10", &[])[0].contains("No session.usage events"));
     }
 
     #[tokio::test]

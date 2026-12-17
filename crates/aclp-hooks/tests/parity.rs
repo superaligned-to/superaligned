@@ -508,7 +508,10 @@ fn claude_code_and_codex_transcript_usage_and_clipping_match_spec() {
                 "sessionId": "s-1",
                 "model": { "name": "claude-opus-5-5" },
                 "modelCallId": "msg_a",
-                "outcome": { "status": "succeeded" },
+                "outcome": {
+                    "status": "succeeded",
+                    "output": { "content": [], "structuredContent": { "cacheWriteInputTokens": 100 } }
+                },
                 "usage": { "inputTokens": 2103, "outputTokens": 55, "cachedInputTokens": 2000 }
             }),
             json!({
