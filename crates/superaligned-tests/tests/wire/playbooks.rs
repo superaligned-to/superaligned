@@ -2997,3 +2997,162 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
 
     live.stop().await;
 }
+
+#[tokio::test]
+async fn injection_quality_reports_echo_age_kind_and_late_per_session_and_harness() {
+    let (live, dir) = start(json!({})).await;
+    let port = live.port();
+
+    let wrote = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "operations": [
+                {"op": "write", "category": "fact", "content": "The worker posts memory.injected events after every hook.", "workspace": "superaligned"},
+                {"op": "write", "category": "principle", "content": "Never run cargo clean on a shared target directory.", "workspace": "superaligned"},
+                {"op": "write", "category": "moment", "content": "Release 0.6.12 shipped after the hook rewrite.", "workspace": "superaligned"}
+            ]
+        })),
+    )
+    .await;
+    let id = |i: usize| {
+        wrote["results"][i]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{wrote}"))
+            .to_owned()
+    };
+    let (fact, rule, moment) = (id(0), id(1), id(2));
+
+    let raw_url = std::env::var("SUPERALIGNED_TEST_DATABASE_URL")
+        .unwrap_or_else(|_| panic!("SUPERALIGNED_TEST_DATABASE_URL must be set"));
+    let (client, conn) = tokio_postgres::connect(&raw_url, tokio_postgres::NoTls)
+        .await
+        .unwrap_or_else(|e| panic!("connect: {e}"));
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let stamp = format!(
+        "update \"{}\".nodes set properties = properties || jsonb_build_object('threadId', $2::text, \
+        'created', to_char((now() - $3::text::interval) at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')) \
+        where id = $1 and revision_to is null",
+        dir.schema()
+    );
+    for (node, thread, ago) in [
+        (&fact, "s-a", "10 minutes"),
+        (&rule, "s-old", "3 days"),
+        (&moment, "s-old", "40 days"),
+    ] {
+        let n = client
+            .execute(&stamp, &[node, &thread, &ago])
+            .await
+            .unwrap_or_else(|e| panic!("stamp: {e}"));
+        assert_eq!(n, 1, "{node}");
+    }
+
+    let injections = [
+        (
+            "s-a",
+            "claude-code",
+            "superaligned",
+            "UserPromptSubmit",
+            json!([
+                {"id": fact, "kind": "memory", "tokens": 20},
+                {"id": moment, "kind": "memory", "tokens": 20},
+                {"id": "pb-missing", "kind": "playbook", "tokens": 80}
+            ]),
+        ),
+        (
+            "s-a",
+            "claude-code",
+            "superaligned",
+            "PostToolUse",
+            json!([{"id": format!("curated:{rule},{fact}"), "kind": "curator", "tokens": 30}]),
+        ),
+        (
+            "s-b",
+            "codex",
+            "superaligned",
+            "UserPromptSubmit",
+            json!([
+                {"id": fact, "kind": "memory", "tokens": 20},
+                {"id": rule, "kind": "memory", "tokens": 20}
+            ]),
+        ),
+        (
+            "s-c",
+            "codex",
+            "elsewhere",
+            "PostToolUse",
+            json!([{"id": rule, "kind": "memory", "tokens": 20}]),
+        ),
+    ];
+    for (session, agent, ws, hook, items) in injections {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.injected",
+                "sessionKey": session,
+                "agent": agent,
+                "workspace": ws,
+                "payload": {"hookEvent": hook, "tokensInjected": 0, "items": items, "dropped": []}
+            })),
+        )
+        .await;
+    }
+
+    let reuse = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7&workspace=superaligned",
+        None,
+    )
+    .await;
+    let q = &reuse["injectionQuality"];
+    assert_eq!(
+        q["totals"],
+        json!({
+            "sessions": 2, "items": 6, "echo": 2, "late": 1,
+            "age": {"under1h": 3, "under1d": 0, "under7d": 1, "under30d": 0, "older": 1, "unknown": 1},
+            "kinds": {"curated": 1, "fact": 2, "moment": 1, "playbook": 1, "principle": 1}
+        }),
+        "{reuse}"
+    );
+    assert_eq!(
+        q["bySession"][0],
+        json!({
+            "sessionKey": "s-a", "agent": "claude-code", "sessions": 1, "items": 4, "echo": 2, "late": 1,
+            "age": {"under1h": 2, "under1d": 0, "under7d": 0, "under30d": 0, "older": 1, "unknown": 1},
+            "kinds": {"curated": 1, "fact": 1, "moment": 1, "playbook": 1}
+        }),
+        "{reuse}"
+    );
+    assert_eq!(q["bySession"][1]["sessionKey"], json!("s-b"), "{reuse}");
+    assert_eq!(q["bySession"][1]["echo"], json!(0), "{reuse}");
+    assert_eq!(q["bySession"][1]["late"], json!(0), "{reuse}");
+    assert_eq!(q["byHarness"][0]["agent"], json!("claude-code"), "{reuse}");
+    assert_eq!(q["byHarness"][1]["agent"], json!("codex"), "{reuse}");
+    assert_eq!(q["byHarness"][1]["items"], json!(2), "{reuse}");
+
+    let all = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7&limit=1",
+        None,
+    )
+    .await;
+    let q = &all["injectionQuality"];
+    assert_eq!(q["totals"]["sessions"], json!(3), "{all}");
+    assert_eq!(q["totals"]["late"], json!(2), "{all}");
+    assert_eq!(q["bySession"].as_array().map(Vec::len), Some(1), "{all}");
+    assert_eq!(q["byHarness"][1]["sessions"], json!(2), "{all}");
+
+    live.stop().await;
+}

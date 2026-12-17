@@ -14,7 +14,7 @@ use crate::core::search::bm25::query_terms;
 use crate::core::temporal::{iso_instant, parse_instant};
 use crate::memory::ctxpack::estimate_tokens;
 use crate::service::fault::Fault;
-use crate::store::port::{StorageLike, StoreError};
+use crate::store::port::{InjectionQuality, SessionInjectionQuality, StorageLike, StoreError};
 
 use super::MemoryService;
 use super::events::EmitEventRequest;
@@ -289,6 +289,31 @@ pub struct RecentTransferView {
     pub actor: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessInjectionQualityView {
+    pub agent: String,
+    #[serde(flatten)]
+    pub quality: InjectionQuality,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInjectionQualityView {
+    pub session_key: String,
+    pub agent: String,
+    #[serde(flatten)]
+    pub quality: InjectionQuality,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InjectionQualityView {
+    pub totals: InjectionQuality,
+    pub by_harness: Vec<HarnessInjectionQualityView>,
+    pub by_session: Vec<SessionInjectionQualityView>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReuseResponse {
@@ -299,6 +324,8 @@ pub struct ReuseResponse {
     pub cross_harness_flows: Vec<CrossHarnessFlowView>,
     pub daily: Vec<DailyReuseView>,
     pub recent_transfers: Vec<RecentTransferView>,
+    #[serde(default)]
+    pub injection_quality: InjectionQualityView,
 }
 
 pub(crate) struct LoadedStepChains {
@@ -2017,6 +2044,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .storage
             .injection_metrics(&since_iso, ws_filter)
             .await?;
+        let injection_quality = injection_quality_view(
+            self.storage
+                .injection_quality(&since_iso, ws_filter)
+                .await?,
+            limit,
+        );
         let in_session_repeat_rate = if inj.items_injected == 0 {
             0.0
         } else {
@@ -2109,6 +2142,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         actor: t.actor,
                     })
                     .collect(),
+                injection_quality,
             });
         }
 
@@ -2261,7 +2295,42 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             cross_harness_flows,
             daily,
             recent_transfers,
+            injection_quality,
         })
+    }
+}
+
+fn injection_quality_view(
+    rows: Vec<SessionInjectionQuality>,
+    limit: usize,
+) -> InjectionQualityView {
+    let mut totals = InjectionQuality::default();
+    let mut by_harness: BTreeMap<String, InjectionQuality> = BTreeMap::new();
+    for row in &rows {
+        totals.add(&row.quality);
+        by_harness
+            .entry(row.agent.clone())
+            .or_default()
+            .add(&row.quality);
+    }
+    let mut by_harness: Vec<HarnessInjectionQualityView> = by_harness
+        .into_iter()
+        .map(|(agent, quality)| HarnessInjectionQualityView { agent, quality })
+        .collect();
+    by_harness.sort_by_key(|h| std::cmp::Reverse(h.quality.items));
+    let by_session = rows
+        .into_iter()
+        .take(limit)
+        .map(|row| SessionInjectionQualityView {
+            session_key: row.session_key,
+            agent: row.agent,
+            quality: row.quality,
+        })
+        .collect();
+    InjectionQualityView {
+        totals,
+        by_harness,
+        by_session,
     }
 }
 
