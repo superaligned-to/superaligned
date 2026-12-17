@@ -47,20 +47,50 @@ async fn mock_engine(memories: Vec<Value>) -> MockEngine {
                 move |State(c): State<Calls>, Path(g): Path<String>, Json(b): Json<Value>| {
                     let mems = Arc::clone(&mems);
                     async move {
+                        let session = b["sessionKey"].as_str().unwrap_or_default().to_owned();
+                        let exclude = b["excludeSameSession"] == true;
                         if let Ok(mut list) = c.lock() {
                             list.push((format!("/v1/graphs/{g}/recalls"), b));
                         }
+                        let (echo, kept): (Vec<Value>, Vec<Value>) = mems
+                            .iter()
+                            .cloned()
+                            .partition(|m| exclude && m["threadId"] == session.as_str());
+                        let same: Vec<Value> = echo.iter().map(|m| m["id"].clone()).collect();
                         Json(json!({
                             "context": "",
                             "truncated": false,
                             "includedMemories": [],
                             "omitted": [],
                             "settings": {},
-                            "memories": *mems
+                            "memories": kept,
+                            "sameSessionIds": same
                         }))
                     }
                 }
             }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(
+                |State(c): State<Calls>, Path(g): Path<String>, Json(b): Json<Value>| async move {
+                    let kind = b["kind"].clone();
+                    if let Ok(mut list) = c.lock() {
+                        list.push((format!("/v1/graphs/{g}/events"), b));
+                    }
+                    Json(json!({
+                        "event": {
+                            "id": 1,
+                            "at": "2026-12-17T00:00:00.000Z",
+                            "kind": kind,
+                            "actor": "worker",
+                            "targets": [],
+                            "payload": {}
+                        },
+                        "updatedNodes": []
+                    }))
+                },
+            ),
         )
         .route(
             "/v1/graphs/{graph}/apply",
@@ -802,11 +832,8 @@ async fn per_session_dedup_respects_budget_clears_on_compaction_and_end_and_togg
     assert_eq!(hz["features"]["session_dedup"], false);
     assert_eq!(hz["features"]["strict_workspace"], false);
     assert_eq!(hz["features"]["min_relevance"], 0.42);
-    let last_recall_body = engine
-        .calls
-        .lock()
-        .ok()
-        .and_then(|c| c.last().map(|(_, b)| b.clone()))
+    let last_recall_body = bodies(&engine.calls, "/recalls")
+        .pop()
         .unwrap_or(Value::Null);
     assert_eq!(last_recall_body["strictWorkspace"], false);
     assert_eq!(last_recall_body["minRelevance"], 0.42);
@@ -1878,4 +1905,264 @@ async fn curator_replaces_rewritten_rules_with_source_text_and_dedups_by_text() 
     assert!(!joined.contains("oss-ro"));
     assert!(!joined.contains("recent"));
     assert!(!joined.contains("Keep Endurance triage"));
+}
+
+fn bodies(calls: &Calls, suffix: &str) -> Vec<Value> {
+    calls
+        .lock()
+        .map(|c| {
+            c.iter()
+                .filter(|(p, _)| p.ends_with(suffix))
+                .map(|(_, b)| b.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn async_curator(llm: &MockLlm) -> CuratorConfig {
+    CuratorConfig {
+        mode: CuratorMode::Async,
+        base_url: Some(llm.base_url.clone()),
+        model: Some("curator-test".to_owned()),
+        api_key: None,
+        timeout_ms: 4_000,
+        max_items: 3,
+        max_tokens: 450,
+        ttl_secs: 300,
+        min_interval_ms: 0,
+        candidate_limit: 16,
+    }
+}
+
+#[tokio::test]
+async fn memories_written_in_a_session_are_never_injected_back_into_it() {
+    let echo = "Prefer context packs under 600 tokens for hook injection.";
+    let engine = mock_engine(vec![
+        json!({"id": "mem-5843631f", "category": "preference", "content": echo, "threadId": "6eea87f6"}),
+        json!({"id": "mem-other", "category": "principle", "content": "Avoid deleting shared cargo targets while builds run.", "threadId": "older"}),
+    ])
+    .await;
+    let llm = mock_llm(
+        Duration::from_millis(10),
+        StatusCode::OK,
+        json!({
+            "items": [
+                {"text": "Keep context packs small.", "source_ids": ["mem-5843631f"]},
+                {"text": "Do not delete shared cargo targets mid-build.", "source_ids": ["mem-other"]}
+            ]
+        })
+        .to_string(),
+    )
+    .await;
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.session_instructions = false;
+    cfg.session_dedup = false;
+    cfg.curator = async_curator(&llm);
+    let live = start(cfg).await;
+    let http = test_http();
+    let ctx_schema = context_schema().unwrap_or_else(|e| panic!("{e}"));
+    let tool_schema = tool_guard_schema().unwrap_or_else(|e| panic!("{e}"));
+
+    let input: InputSubmittedParams = event(json!({
+        "sessionId": "6eea87f6",
+        "content": [{"type": "text", "text": "Trim the hook context packs and clean cargo targets."}]
+    }));
+    let prompt = live
+        .client
+        .request(&input, &ctx_schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let prompt_ids: Vec<&str> = prompt
+        .context
+        .iter()
+        .filter_map(|c| c.id.as_deref())
+        .collect();
+    assert_eq!(prompt_ids, ["mem-other"]);
+    assert!(
+        wait_until(|| async {
+            healthz(&http, &live.base_url).await["curator"]["queued"].as_u64() == Some(1)
+        })
+        .await,
+        "curator did not enqueue the grounded item"
+    );
+    let curator_prompts = llm
+        .requests
+        .lock()
+        .map(|r| r.iter().map(Value::to_string).collect::<Vec<_>>())
+        .unwrap_or_default();
+    assert!(!curator_prompts.is_empty());
+    assert!(
+        curator_prompts.iter().all(|p| !p.contains("mem-5843631f")),
+        "{curator_prompts:?}"
+    );
+
+    let tool_req: ToolRequestedParams = event(json!({
+        "sessionId": "6eea87f6",
+        "call": {"name": "Bash", "arguments": {"command": "rm -rf target"}}
+    }));
+    let pre_tool = live
+        .client
+        .request(&tool_req, &tool_schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        pre_tool
+            .context
+            .iter()
+            .all(|c| !c.content.contains(echo) && !c.content.contains("context packs")),
+        "{:?}",
+        pre_tool.context
+    );
+
+    let recalls = bodies(&engine.calls, "/recalls");
+    assert_eq!(recalls.len(), 3, "{recalls:?}");
+    for body in &recalls {
+        assert_eq!(body["sessionKey"], "6eea87f6", "{body}");
+        assert_eq!(body["excludeSameSession"], true, "{body}");
+    }
+
+    let other: InputSubmittedParams = event(json!({
+        "sessionId": "other-session",
+        "content": [{"type": "text", "text": "Trim the hook context packs and clean cargo targets."}]
+    }));
+    let other_reply = live
+        .client
+        .request(&other, &ctx_schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        other_reply.context.iter().any(|c| c.content.contains(echo)),
+        "{:?}",
+        other_reply.context
+    );
+
+    assert!(
+        wait_until(|| async {
+            bodies(&engine.calls, "/events").iter().any(|ev| {
+                ev["sessionKey"] == "6eea87f6"
+                    && ev["payload"]["hookEvent"] == "UserPromptSubmit"
+                    && ev["payload"]["dropped"].as_array().is_some_and(|d| {
+                        d.iter().any(|x| {
+                            x["reason"] == "same_session" && x["ids"] == json!(["mem-5843631f"])
+                        })
+                    })
+            })
+        })
+        .await,
+        "{:?}",
+        bodies(&engine.calls, "/events")
+    );
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn constraints_arrive_on_pre_tool_use_and_post_tool_use_injects_only_on_failure() {
+    let rule = "Avoid deleting targets or interfering with active builds.";
+    let engine = mock_engine(vec![
+        json!({"id": "mem-rule", "category": "principle", "content": rule}),
+        json!({"id": "mem-fact", "category": "fact", "content": "The varco target dir is shared across worktrees."}),
+    ])
+    .await;
+    let llm = mock_llm(
+        Duration::from_millis(10),
+        StatusCode::OK,
+        json!({
+            "items": [{"text": "The varco target dir is shared; check before cleaning.", "source_ids": ["mem-fact"]}]
+        })
+        .to_string(),
+    )
+    .await;
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.session_instructions = false;
+    cfg.curator = async_curator(&llm);
+    let live = start(cfg).await;
+    let http = test_http();
+    let ctx_schema = context_schema().unwrap_or_else(|e| panic!("{e}"));
+    let tool_schema = tool_guard_schema().unwrap_or_else(|e| panic!("{e}"));
+    let pre = |command: &str| -> ToolRequestedParams {
+        event(json!({
+            "sessionId": "s-late",
+            "call": {"name": "Bash", "arguments": {"command": command}}
+        }))
+    };
+
+    let read_only = live
+        .client
+        .request(&pre("ls target"), &tool_schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(read_only.context.is_empty());
+    assert_eq!(recall_count(&engine.calls), 0);
+
+    let rm = live
+        .client
+        .request(&pre("rm -rf target"), &tool_schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let rm_ids: Vec<&str> = rm.context.iter().filter_map(|c| c.id.as_deref()).collect();
+    assert_eq!(rm_ids, ["mem-rule"]);
+    assert!(rm.context[0].content.contains(rule));
+    let recalls = bodies(&engine.calls, "/recalls");
+    assert_eq!(recalls.len(), 1);
+    assert_eq!(recalls[0]["includePlaybooks"], false);
+    assert!(
+        recalls[0]["prompt"]
+            .as_str()
+            .is_some_and(|p| p.contains("rm -rf target")),
+        "{}",
+        recalls[0]
+    );
+
+    let done = |status: Value| -> ToolFinishedParams {
+        event(json!({
+            "sessionId": "s-late",
+            "call": {"name": "Bash", "arguments": {"command": "rm -rf target"}},
+            "outcome": status
+        }))
+    };
+    let ok = live
+        .client
+        .request(&done(json!({"status": "succeeded"})), &ctx_schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(ok.context.is_empty());
+    assert!(
+        wait_until(|| async {
+            healthz(&http, &live.base_url).await["curator"]["queued"].as_u64() == Some(1)
+        })
+        .await,
+        "curator did not enqueue the tool-signal item"
+    );
+    let ok_again = live
+        .client
+        .request(&done(json!({"status": "succeeded"})), &ctx_schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(ok_again.context.is_empty(), "{:?}", ok_again.context);
+
+    let failed = live
+        .client
+        .request(
+            &done(
+                json!({"status": "failed", "error": {"message": "rm: target: Permission denied"}}),
+            ),
+            &ctx_schema,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        failed
+            .context
+            .iter()
+            .any(|c| c.content.contains("[curated | from:mem-fact]")),
+        "{:?}",
+        failed.context
+    );
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
 }

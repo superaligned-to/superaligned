@@ -151,6 +151,7 @@ const SHELL_TOOLS: &[&str] = &[
 ];
 
 const COMMAND_KEYS: &[&str] = &["command", "cmd", "command_line", "CommandLine"];
+const CONSTRAINT_CATEGORIES: &[&str] = &["principle", "preference", "correction"];
 const MAX_COMMAND_SUMMARY_CHARS: usize = 200;
 const MAX_ARG_SUMMARY_CHARS: usize = 300;
 const MAX_ERROR_SUMMARY_CHARS: usize = 300;
@@ -242,6 +243,19 @@ pub fn tool_guard_schema() -> Result<ResultSchema<ToolGuardReply>, String> {
 pub fn is_mutating(name: &str) -> bool {
     let trimmed = name.trim();
     MUTATING.iter().any(|m| m.eq_ignore_ascii_case(trimmed))
+}
+
+fn wants_constraints(name: &str, args: Option<&Value>) -> bool {
+    if !is_mutating(name) {
+        return false;
+    }
+    if !is_shell_tool(name) {
+        return true;
+    }
+    COMMAND_KEYS
+        .iter()
+        .filter_map(|k| arg(args, k))
+        .any(|cmd| !is_read_only_shell_command(cmd))
 }
 
 #[must_use]
@@ -3057,6 +3071,7 @@ impl Hooks {
         max_tokens: usize,
         already_injected: &HashSet<String>,
         inj: &mut Injection,
+        constraints_only: bool,
     ) -> Result<(Vec<(ContextItem, String)>, Vec<ContextItem>), String> {
         if max_tokens == 0 {
             return Ok((Vec::new(), Vec::new()));
@@ -3070,10 +3085,11 @@ impl Hooks {
             .limit(fetch_limit)
             .budget_tokens(budget_tokens)
             .session_key(session)
+            .exclude_same_session(true)
             .include_source(false)
             .include_context(false)
             .with_memories(true);
-        if !self.meta.include_playbooks {
+        if constraints_only || !self.meta.include_playbooks {
             req = req.include_playbooks(false);
         }
         if let Some(harness) = self.sessions.harness(session) {
@@ -3145,6 +3161,11 @@ impl Hooks {
                 })
                 .cloned(),
         );
+        inj.drop_ids(
+            ItemKind::Memory,
+            DropReason::SameSession,
+            res.same_session_ids,
+        );
         let mut memories = res.memories.unwrap_or_default();
         let recalled_ids: Vec<String> = memories.iter().map(|m| m.id.clone()).collect();
         if let Some(group_ws) = scope.isolated_group_ws.as_deref() {
@@ -3164,6 +3185,12 @@ impl Hooks {
         let recalled_mem_ids: Vec<String> = memories.iter().map(|m| m.id.clone()).collect();
         let memory_items: Vec<ContextItem> = memories
             .into_iter()
+            .filter(|m| {
+                !constraints_only
+                    || m.category
+                        .as_deref()
+                        .is_some_and(|c| CONSTRAINT_CATEGORIES.contains(&c))
+            })
             .map(|m| {
                 let content = format_recalled_memory(&m);
                 ContextItem::with_id(m.id, content)
@@ -3466,6 +3493,7 @@ impl Hooks {
                             .saturating_add(self.meta.inject_playbook_max_tokens),
                         &already,
                         inj,
+                        false,
                     )
                     .await?;
                 let mut summary_by_id: std::collections::HashMap<String, String> =
@@ -3586,7 +3614,7 @@ impl Hooks {
             if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
                 let already = self.effective_injected_ids(id);
                 let (_, memory_items) = self
-                    .recall_candidates(id, &query, rem_tokens, &already, inj)
+                    .recall_candidates(id, &query, rem_tokens, &already, inj, false)
                     .await?;
                 let (packed_mems, mem_drops) =
                     pack_tracked(memory_items, rem_items, rem_tokens, rem_bytes);
@@ -3604,7 +3632,7 @@ impl Hooks {
         Ok(ContextReply { context })
     }
 
-    fn on_tool_requested(
+    async fn on_tool_requested(
         &self,
         params: &ToolRequestedParams,
         workspace: Option<Workspace>,
@@ -3620,13 +3648,44 @@ impl Hooks {
         if !allow_drain || !self.meta.mid_turn_injection {
             return ToolGuardReply::default();
         }
-        let (context, _) = self.drain_outbox_for(
+        let (mut context, _) = self.drain_outbox_for(
             id,
             self.meta.inject_max_items,
             self.meta.inject_max_tokens,
             MAX_BYTES,
         );
-        self.report_drained(id, "PreToolUse", &context);
+        let mut inj = Injection::default();
+        inj.add(ItemKind::Curator, &context);
+        let args = Some(&params.call.arguments);
+        let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
+            &context,
+            self.meta.inject_max_items,
+            self.meta.inject_max_tokens,
+            MAX_BYTES,
+        );
+        if rem_items > 0
+            && rem_tokens > 0
+            && rem_bytes >= 2
+            && wants_constraints(&params.call.name, args)
+        {
+            let call = crate::scrub::scrub_text(&summary(&params.call.name, args, None));
+            let query = self.sessions.query(id, &call);
+            let already = self.effective_injected_ids(id);
+            match self
+                .recall_candidates(id, &query, rem_tokens, &already, &mut inj, true)
+                .await
+            {
+                Ok((_, mems)) => {
+                    let (packed, drops) = pack_tracked(mems, rem_items, rem_tokens, rem_bytes);
+                    record_drops(&mut inj, ItemKind::Memory, drops);
+                    inj.add(ItemKind::Memory, &packed);
+                    self.mark_delivered(id, delivered_fps(&packed, content_fingerprint));
+                    context.extend(packed);
+                }
+                Err(e) => eprintln!("superaligned-worker: aclp: {e}"),
+            }
+        }
+        self.report_injection(id, "PreToolUse", &inj);
         ToolGuardReply {
             decision: None,
             reason: None,
@@ -3701,7 +3760,7 @@ impl Hooks {
             };
             self.sessions.push_context(id, kind, sig);
         }
-        let context = if allow_drain && self.meta.mid_turn_injection {
+        let context = if allow_drain && self.meta.mid_turn_injection && is_failure {
             self.drain_outbox_for(
                 id,
                 self.meta.inject_max_items,
@@ -3870,11 +3929,17 @@ fn callbacks(
         .request_with(
             tool_schema,
             move |params: ToolRequestedParams, ctx: CallContext| {
-                tool_req.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
+                let hooks = Arc::clone(&tool_req);
+                hooks.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
                 let allow_drain = aclp_client_supports_tool_context(&ctx);
-                let reply =
-                    tool_req.on_tool_requested(&params, None, client_scope(&ctx), allow_drain);
-                async move { Ok::<_, Infallible>(reply) }
+                let scope = client_scope(&ctx);
+                async move {
+                    Ok::<_, Infallible>(
+                        hooks
+                            .on_tool_requested(&params, None, scope, allow_drain)
+                            .await,
+                    )
+                }
             },
         )
         .request_with(

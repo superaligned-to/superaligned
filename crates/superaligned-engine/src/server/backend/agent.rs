@@ -144,6 +144,7 @@ pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
             include_derived: opt_bool_field(obj, "includeDerived")?.unwrap_or(false),
             include_archived: opt_bool_field(obj, "includeArchived")?.unwrap_or(false),
             include_candidates: opt_bool_field(obj, "includeCandidates")?.unwrap_or(false),
+            exclude_same_session: opt_bool_field(obj, "excludeSameSession")?.unwrap_or(false),
             strict_workspace: opt_bool_field(obj, "strictWorkspace")?,
             include_source: opt_bool_field(obj, "includeSource")?,
             include_context: opt_bool_field(obj, "includeContext")?,
