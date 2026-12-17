@@ -653,6 +653,60 @@ fn a_winner_packs_with_its_adjacent_turns_in_time_order_and_dated() {
 }
 
 #[test]
+fn a_session_sibling_or_walked_neighbour_must_match_the_query_under_the_floor() {
+    let turn = |id: &str, content: &str, minute: u32| {
+        mem(
+            id,
+            content,
+            "team",
+            &[
+                ("sessionKey", "s-1".into()),
+                (
+                    "created",
+                    format!("2026-03-02T10:{minute:02}:00.000Z").into(),
+                ),
+            ],
+        )
+    };
+    let source = source_of(&[
+        turn(
+            "push",
+            "Never force push to main; open a pull request instead.",
+            0,
+        ),
+        turn(
+            "lint",
+            "Run the linter with deny warnings before every commit.",
+            1,
+        ),
+        turn(
+            "push-why",
+            "Force push to main rewrote shared history last March.",
+            2,
+        ),
+    ]);
+    let view = graph_view_for(&source, "team");
+    let ask = RecallRequest::new("can I force push to main", "team").with_budget(6000, 1500);
+    let open = run_full(&source, &ask, Some(&view), Some(&graph_options()), None)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(ids(&open).contains(&"lint".to_owned()), "{:?}", ids(&open));
+
+    let floored = run_full(
+        &source,
+        &ask.clone()
+            .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE),
+        Some(&view),
+        Some(&graph_options()),
+        None,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let got = ids(&floored);
+    assert!(got.contains(&"push".to_owned()), "{got:?}");
+    assert!(got.contains(&"push-why".to_owned()), "{got:?}");
+    assert!(!got.contains(&"lint".to_owned()), "{got:?}");
+}
+
+#[test]
 fn a_line_dates_what_happened_then_when_it_was_said() {
     let backfilled = |id: &str, content: &str, over: &[(&str, Value)]| {
         let mut fields = vec![("created", "2026-06-07T16:42:03.238Z".into())];
@@ -1112,7 +1166,7 @@ fn stopword_named_entity_still_recalls_via_exact_entity_match() {
 }
 
 #[test]
-fn graph_rescued_memory_is_not_reported_as_dropped_or_counted_in_threshold_telemetry() {
+fn a_linked_memory_below_the_floor_is_not_rescued_by_the_walk_and_is_reported_once() {
     let files = vec![
         mem(
             "m-strong",
@@ -1169,7 +1223,7 @@ fn graph_rescued_memory_is_not_reported_as_dropped_or_counted_in_threshold_telem
         .unwrap_or_else(|e| panic!("{e}"));
     let included = ids(&res);
     assert!(included.contains(&"m-strong".to_owned()), "{included:?}");
-    assert!(included.contains(&"m-rescued".to_owned()), "{included:?}");
+    assert!(!included.contains(&"m-rescued".to_owned()), "{included:?}");
     let trace = res.trace.unwrap_or_else(|| panic!("expected trace"));
     for id in &included {
         assert!(
@@ -1178,7 +1232,16 @@ fn graph_rescued_memory_is_not_reported_as_dropped_or_counted_in_threshold_telem
             trace.dropped
         );
     }
-    assert_eq!(res.telemetry.filtered_by_threshold, 0);
+    assert_eq!(
+        trace
+            .dropped
+            .iter()
+            .filter(|d| d.id == "m-rescued" && d.reason == "below_relevance_threshold")
+            .count(),
+        1,
+        "{:?}",
+        trace.dropped
+    );
 }
 
 #[test]

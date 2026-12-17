@@ -1965,6 +1965,41 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             .and_then(|graph| graph.nodes.get(&hit.id))
             .is_none_or(|node| node.kind != NodeKind::Entity)
     });
+    if request.min_relevance > 0.0
+        && let Some(graph) = deps.graph
+    {
+        let matched: HashSet<&str> = raw_seeds.iter().map(|h| h.id.as_str()).collect();
+        let covering = entity_seeds_scoped(
+            graph,
+            &request.prompt,
+            deps.aliases,
+            &scope,
+            scoped_ws,
+            request.include_archived,
+            request.min_relevance,
+            true,
+            as_of_ms,
+        );
+        let named_links: HashSet<&str> = covering
+            .iter()
+            .chain(anchored.entities.iter())
+            .flat_map(|hit| graph.adjacency.get(&hit.id).map_or(&[][..], Vec::as_slice))
+            .flat_map(|edge| [edge.from.as_str(), edge.to.as_str()])
+            .collect();
+        seeds.retain(|hit| {
+            let id = hit.id.as_str();
+            if matched.contains(id) || named_links.contains(id) || role_protected_ids.contains(id) {
+                return true;
+            }
+            if dropped_ids.insert(hit.id.clone()) {
+                dropped.push(DroppedCandidate {
+                    id: hit.id.clone(),
+                    reason: "below_relevance_threshold".to_owned(),
+                });
+            }
+            false
+        });
+    }
 
     let mut by_id: BTreeMap<String, MemoryFile> = BTreeMap::new();
     for hit in &seeds {

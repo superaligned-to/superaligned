@@ -1069,7 +1069,16 @@ pub fn pack(
     };
 
     let cap = request.limit.and_then(|n| usize::try_from(n).ok());
-    let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit, cap);
+    let neighbour_admit = |file: &MemoryFile| {
+        admit(file)
+            && (request.min_relevance <= 0.0
+                || file
+                    .frontmatter
+                    .id()
+                    .is_some_and(|id| scored_ids.contains(id)))
+    };
+    let grouped =
+        |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &neighbour_admit, cap);
     let budget = Budget {
         chars: usize::try_from(request.budget_chars).unwrap_or(0),
         tokens: usize::try_from(request.budget_tokens).unwrap_or(0),
@@ -1216,7 +1225,16 @@ pub fn pack_without_context(
         .is_none()
     };
     let cap = request.limit.and_then(|n| usize::try_from(n).ok());
-    let grouped = |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &admit, cap);
+    let neighbour_admit = |file: &MemoryFile| {
+        admit(file)
+            && (request.min_relevance <= 0.0
+                || file
+                    .frontmatter
+                    .id()
+                    .is_some_and(|id| scored_ids.contains(id)))
+    };
+    let grouped =
+        |picked: &[Ranked]| with_neighbours(picked, deps.graph, deps.source, &neighbour_admit, cap);
     let budget = Budget {
         chars: usize::try_from(request.budget_chars).unwrap_or(0),
         tokens: usize::try_from(request.budget_tokens).unwrap_or(0),
