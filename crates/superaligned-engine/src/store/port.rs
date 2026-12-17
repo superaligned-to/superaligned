@@ -112,6 +112,7 @@ pub struct RecallEventRecord {
     pub workspace: Option<String>,
     pub memory_ids: Vec<String>,
     pub playbook_ids: Vec<String>,
+    pub telemetry: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -211,6 +212,20 @@ pub struct ReuseMetricsAggregate {
     pub cross_harness_flows: Vec<CrossHarnessFlowRow>,
     pub daily: Vec<DailyReuseRow>,
     pub recent_transfers: Vec<RecentTransferRow>,
+}
+
+pub const INJECTION_EVENT_KIND: &str = "memory.injected";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InjectionMetrics {
+    pub injections: usize,
+    pub memories_injected: usize,
+    pub playbooks_injected: usize,
+    pub curated_injected: usize,
+    pub items_injected: usize,
+    pub in_session_repeats: usize,
+    pub tokens_p50: usize,
+    pub tokens_p95: usize,
 }
 
 pub trait StorageLike: Send + Sync {
@@ -715,6 +730,15 @@ pub trait StorageLike: Send + Sync {
     ) -> impl Future<Output = Result<Vec<StoredRecallEvent>, StoreError>> + Send {
         let _ = (since_iso, workspace);
         std::future::ready(Ok(Vec::new()))
+    }
+
+    fn injection_metrics(
+        &self,
+        since_iso: &str,
+        workspace: Option<&str>,
+    ) -> impl Future<Output = Result<InjectionMetrics, StoreError>> + Send {
+        let _ = (since_iso, workspace);
+        std::future::ready(Ok(InjectionMetrics::default()))
     }
 
     fn record_graph_event(

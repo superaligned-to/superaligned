@@ -8,6 +8,7 @@ pub mod config;
 pub mod curator;
 pub mod document;
 pub mod hook;
+pub mod injection;
 pub mod install;
 pub mod mcp;
 pub mod playbooks;
@@ -490,7 +491,7 @@ fn session_prompt_source(
             )
         };
         format!(
-            " Delivered playbook ids in this session: [{}].{details} If the session followed one cleanly to completion, call playbook_report with outcome \"succeeded\" and the session agent; if a step failed and recovered, call playbook_report with outcome \"recovered\" (or emit_event with kind \"playbook.recovered\"), failed_step_id, guard_content, and recovery so it stays active; reserve outcome \"failed\" for unrecovered failures (inspect step ids via neighbors if not listed).",
+            " Delivered playbook ids in this session: [{}].{details} If the session followed one cleanly to completion, call playbook_report with outcome \"succeeded\", the session agent, and session_key {quoted_key}; if a step failed and recovered, call playbook_report with outcome \"recovered\" (or emit_event with kind \"playbook.recovered\"), failed_step_id, guard_content, and recovery so it stays active; reserve outcome \"failed\" for unrecovered failures (inspect step ids via neighbors if not listed).",
             quoted_ids.join(", ")
         )
     };

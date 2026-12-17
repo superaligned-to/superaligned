@@ -9,7 +9,7 @@ pub const DEFAULT_SCHEMA: &str = "memory";
 
 const LEGACY_SCHEMA: &str = "bfm";
 
-pub const CURRENT_VERSION: i32 = 15;
+pub const CURRENT_VERSION: i32 = 16;
 
 pub const DEFAULT_GRAPH: &str = "default";
 
@@ -68,7 +68,7 @@ pub const CREATE_SCHEMA_VERSION_TABLE: &str = "create table if not exists schema
 pub const SELECT_SCHEMA_VERSION: &str = "select version, identity::text from schema_version";
 
 pub const INSERT_SCHEMA_VERSION: &str =
-    "insert into schema_version(singleton, version, identity) values (true, 15, $1::text::uuid)";
+    "insert into schema_version(singleton, version, identity) values (true, 16, $1::text::uuid)";
 
 pub const CATALOG_STATEMENTS: [&str; 5] = [
     "create table if not exists graphs (name text primary key, ontology_graph text, ontology_revision bigint, schemaless boolean not null default false)",
@@ -98,7 +98,10 @@ pub const RECALL_EVENTS_STATEMENTS: [&str; 10] = [
     "create index if not exists graph_events_targets_gin on graph_events using gin (targets) where cardinality(targets) > 0",
 ];
 
-pub const BASELINE_STATEMENTS: [&str; 37] = [
+pub const RECALL_TELEMETRY_STATEMENT: &str =
+    "alter table recall_events add column if not exists telemetry jsonb";
+
+pub const BASELINE_STATEMENTS: [&str; 38] = [
     IDEMPOTENCY,
     "create table node_ids (id text primary key)",
     "create table node_tombstones (id text primary key, erased_at_revision bigint not null)",
@@ -136,6 +139,7 @@ pub const BASELINE_STATEMENTS: [&str; 37] = [
     RECALL_EVENTS_STATEMENTS[7],
     RECALL_EVENTS_STATEMENTS[8],
     RECALL_EVENTS_STATEMENTS[9],
+    RECALL_TELEMETRY_STATEMENT,
 ];
 
 const IDEMPOTENCY: &str = "create table idempotency (key text primary key, body text not null, created_at timestamptz not null default now())";
@@ -174,6 +178,10 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, Store
                 run(client, statement).await?;
             }
             version = 15;
+        }
+        if version == 15 {
+            run(client, RECALL_TELEMETRY_STATEMENT).await?;
+            version = 16;
         }
         if version != CURRENT_VERSION {
             return Err(StoreError::message(unsupported_version_message(version)));

@@ -1056,6 +1056,7 @@ impl CuratorInner {
             .session_key(&trigger.session_id)
             .include_source(false)
             .include_context(false)
+            .include_playbooks(false)
             .with_memories(true);
         if let Some(agent) = trigger
             .agent

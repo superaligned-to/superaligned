@@ -413,6 +413,10 @@ async fn worker_session_fetches_graph_ontology_caches_and_passes_delivered_playb
         default_user.contains("Delivered playbook ids in this session: [\"pb-deploy-1\"]"),
         "{default_user}"
     );
+    assert!(
+        default_user.contains("the session agent, and session_key \"s-pb\""),
+        "{default_user}"
+    );
     let offered_tools: Vec<&str> = chats[0]["tools"]
         .as_array()
         .into_iter()

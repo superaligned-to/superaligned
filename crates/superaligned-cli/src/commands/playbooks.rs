@@ -434,13 +434,31 @@ fn format_reuse(graph: &str, doc: &Value) -> Vec<String> {
     let playbook_recalls = u64_field(totals, "playbookRecalls");
     let active_playbooks = u64_field(totals, "activePlaybooks");
     let stale_playbooks = u64_field(totals, "stalePlaybooks");
+    let injections = u64_field(totals, "injections");
+    let memories_injected = u64_field(totals, "memoriesInjected");
+    let playbooks_injected = u64_field(totals, "playbooksInjected");
+    let curated_injected = u64_field(totals, "curatedInjected");
+    let repeat_pct = totals
+        .get("inSessionRepeatRate")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
+        * 100.0;
+    let tokens_p50 = u64_field(totals, "tokensInjectedP50");
+    let tokens_p95 = u64_field(totals, "tokensInjectedP95");
 
     let mut lines = vec![
         format!("Reuse on graph {graph} (last {window_days}d):"),
         format!("  recalls:                 {recalls}"),
         format!("  memories delivered:      {memories_delivered} ({unique_memories} unique)"),
+        format!("  injections:              {injections}"),
+        format!(
+            "  memories injected:       {memories_injected} of {memories_delivered} selected, {curated_injected} curated"
+        ),
+        format!("  in-session repeat rate:  {repeat_pct:.1}%"),
+        format!("  tokens per injection:    p50 {tokens_p50}, p95 {tokens_p95}"),
         format!("  cross-harness reuses:    {cross_harness}"),
         format!("  playbook recalls:        {playbook_recalls}"),
+        format!("  playbooks injected:      {playbooks_injected}"),
         format!("  playbooks:               {active_playbooks} active, {stale_playbooks} stale"),
     ];
 
@@ -1672,7 +1690,14 @@ mod tests {
                             "crossHarnessReuses": 4,
                             "playbookRecalls": 3,
                             "activePlaybooks": 1,
-                            "stalePlaybooks": 1
+                            "stalePlaybooks": 1,
+                            "injections": 10,
+                            "memoriesInjected": 14,
+                            "playbooksInjected": 2,
+                            "curatedInjected": 1,
+                            "inSessionRepeatRate": 0.25,
+                            "tokensInjectedP50": 180,
+                            "tokensInjectedP95": 540
                         },
                         "byAgent": [
                             { "agent": "cursor", "recalls": 7, "memoriesDelivered": 16, "playbookRecalls": 2 },
@@ -1968,6 +1993,22 @@ mod tests {
             "{reuse_out}"
         );
         assert!(
+            reuse_out.contains("memories injected:       14 of 28 selected, 1 curated"),
+            "{reuse_out}"
+        );
+        assert!(
+            reuse_out.contains("in-session repeat rate:  25.0%"),
+            "{reuse_out}"
+        );
+        assert!(
+            reuse_out.contains("tokens per injection:    p50 180, p95 540"),
+            "{reuse_out}"
+        );
+        assert!(
+            reuse_out.contains("playbooks injected:      2"),
+            "{reuse_out}"
+        );
+        assert!(
             reuse_out
                 .contains("Deploy Billing Migration (claude-code -> cursor) [workspace: billing]"),
             "{reuse_out}"
@@ -1982,6 +2023,8 @@ mod tests {
         let parsed_reuse: Value =
             serde_json::from_str(&reuse_json.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(parsed_reuse["totals"]["crossHarnessReuses"], json!(4));
+        assert_eq!(parsed_reuse["totals"]["playbooksInjected"], json!(2));
+        assert_eq!(parsed_reuse["totals"]["memoriesDelivered"], json!(28));
 
         let reqs = stub.requests();
         assert!(

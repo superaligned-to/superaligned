@@ -1229,6 +1229,9 @@ async fn run_playbook_report<B: McpBackend>(
     if let Some(agent) = opt_non_empty_str(a, "agent")? {
         body.insert("agent".to_owned(), Value::String(agent));
     }
+    if let Some(session_key) = opt_non_empty_str(a, "session_key")? {
+        body.insert("sessionKey".to_owned(), Value::String(session_key));
+    }
     if let Some(failed_step_id) = opt_non_empty_str(a, "failed_step_id")? {
         body.insert("failedStepId".to_owned(), Value::String(failed_step_id));
     }

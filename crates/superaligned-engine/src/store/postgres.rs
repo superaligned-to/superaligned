@@ -1328,6 +1328,14 @@ impl StorageLike for PostgresStorage {
         self.backend.recall_events_since(since_iso, workspace).await
     }
 
+    async fn injection_metrics(
+        &self,
+        since_iso: &str,
+        workspace: Option<&str>,
+    ) -> Result<crate::store::port::InjectionMetrics, StoreError> {
+        self.backend.injection_metrics(since_iso, workspace).await
+    }
+
     async fn record_graph_event(
         &self,
         event: &crate::store::port::GraphEventWrite,

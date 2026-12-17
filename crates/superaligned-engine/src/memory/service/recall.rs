@@ -274,6 +274,7 @@ pub async fn recall<S: StorageLike + 'static>(
     if planned_channels.truncated {
         result.truncated = true;
     }
+    result.telemetry.filtered_by_ratio_gate = planned_channels.ratio_gated;
     if !planned_channels.selected.is_empty() {
         result.playbook_ids = planned_channels
             .selected
@@ -329,6 +330,7 @@ pub async fn recall<S: StorageLike + 'static>(
             .map(str::to_owned),
         memory_ids: memory_ids.clone(),
         playbook_ids: result.playbook_ids.clone(),
+        telemetry: serde_json::to_value(result.telemetry).ok(),
     };
     svc.record_recall_event(accessed, memory_ids, event);
     laps.lap("queue");
