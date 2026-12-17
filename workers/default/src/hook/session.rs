@@ -17,6 +17,17 @@ const FILLER: [&str; 36] = [
     "yeah", "yes", "you", "your",
 ];
 
+#[must_use]
+pub(crate) fn admits_role(tags: &[String], agent_id: Option<&str>) -> bool {
+    let agent_id = agent_id.map(str::trim).filter(|a| !a.is_empty());
+    let mut roles = tags
+        .iter()
+        .filter_map(|t| t.trim().strip_prefix("role:"))
+        .map(str::trim)
+        .peekable();
+    roles.peek().is_none() || roles.any(|r| agent_id.is_some_and(|a| a.eq_ignore_ascii_case(r)))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Workspace {
     pub name: String,
@@ -855,6 +866,16 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn role_tagged_memories_reach_only_the_same_role() {
+        let tags = vec!["principle".to_owned(), "role:reviewer".to_owned()];
+        assert!(!admits_role(&tags, None));
+        assert!(!admits_role(&tags, Some("af8a52806d25aaf77")));
+        assert!(admits_role(&tags, Some("Reviewer")));
+        assert!(admits_role(&["principle".to_owned()], None));
+        assert!(admits_role(&[], Some("reviewer")));
+    }
 
     #[test]
     fn short_follow_ups_say_little_and_questions_do_not() {

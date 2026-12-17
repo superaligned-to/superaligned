@@ -1535,6 +1535,7 @@ async fn clear_session_during_in_flight_run_drops_stale_and_runs_post_clear_trig
         workspace: Some("repo-race".to_owned()),
         isolated_group_ws: None,
         agent: None,
+        agent_id: None,
         query: "pre-clear query".to_owned(),
         recent_context: Vec::new(),
         already_injected: std::collections::HashSet::new(),
@@ -1549,6 +1550,7 @@ async fn clear_session_during_in_flight_run_drops_stale_and_runs_post_clear_trig
         workspace: Some("repo-race".to_owned()),
         isolated_group_ws: None,
         agent: None,
+        agent_id: None,
         query: "post-clear query".to_owned(),
         recent_context: Vec::new(),
         already_injected: std::collections::HashSet::new(),
@@ -1605,6 +1607,7 @@ async fn clear_session_during_in_flight_run_drops_stale_and_runs_post_clear_trig
         workspace: Some("repo-race".to_owned()),
         isolated_group_ws: None,
         agent: None,
+        agent_id: None,
         query: q.to_owned(),
         recent_context: Vec::new(),
         already_injected: std::collections::HashSet::new(),
@@ -1736,6 +1739,7 @@ async fn curator_parses_think_and_prose_wrapped_json_tracks_errors_and_honors_al
         workspace: Some("openclaw:group:whatsapp:120363@g.us".to_owned()),
         isolated_group_ws: None,
         agent: None,
+        agent_id: None,
         query: "Postgres setup".to_owned(),
         recent_context: Vec::new(),
         already_injected: std::collections::HashSet::new(),
@@ -1780,6 +1784,7 @@ async fn curator_parses_think_and_prose_wrapped_json_tracks_errors_and_honors_al
         workspace: Some("openclaw:group:whatsapp:120363@g.us".to_owned()),
         isolated_group_ws: None,
         agent: None,
+        agent_id: None,
         query: "clippy rules".to_owned(),
         recent_context: Vec::new(),
         already_injected: std::collections::HashSet::new(),
@@ -1794,6 +1799,7 @@ async fn curator_parses_think_and_prose_wrapped_json_tracks_errors_and_honors_al
         workspace: None,
         isolated_group_ws: None,
         agent: None,
+        agent_id: None,
         query: "trigger 400 error".to_owned(),
         recent_context: Vec::new(),
         already_injected: std::collections::HashSet::new(),
@@ -1859,6 +1865,7 @@ async fn curator_replaces_rewritten_rules_with_source_text_and_dedups_by_text() 
         workspace: Some("rhighs".to_owned()),
         isolated_group_ws: None,
         agent: None,
+        agent_id: None,
         query: "file tickets for the injection findings".to_owned(),
         recent_context: vec![(
             "assistant".to_owned(),
@@ -2162,6 +2169,73 @@ async fn constraints_arrive_on_pre_tool_use_and_post_tool_use_injects_only_on_fa
         "{:?}",
         failed.context
     );
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn role_scoped_brief_memories_never_reach_the_orchestrating_session() {
+    let engine = mock_engine(vec![
+        json!({"id": "mem-rule", "content": "Use pnpm for every script in superaligned."}),
+        json!({
+            "id": "mem-brief",
+            "content": "Reviewer subagents remain read-only and never edit files; do not push, merge, or open a PR.",
+            "category": "principle",
+            "tags": ["role:reviewer"]
+        }),
+    ])
+    .await;
+    let llm = mock_llm(
+        Duration::ZERO,
+        StatusCode::OK,
+        json!({"items": []}).to_string(),
+    )
+    .await;
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.session_dedup = false;
+    cfg.curator = CuratorConfig {
+        mode: CuratorMode::Async,
+        base_url: Some(llm.base_url.clone()),
+        model: Some("curator-test".to_owned()),
+        api_key: None,
+        timeout_ms: 4_000,
+        max_items: 3,
+        max_tokens: 450,
+        ttl_secs: 300,
+        min_interval_ms: 0,
+        candidate_limit: 16,
+    };
+    let live = start(cfg).await;
+    let http = test_http();
+
+    let res = http
+        .post(format!("{}/aclp/hooks/claude-code", live.base_url))
+        .json(&json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "cc-orchestrator",
+            "cwd": "/Users/alice/repos/superaligned",
+            "prompt": "Open the PR for the reviewed branch and merge it."
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let body: Value = res.json().await.unwrap_or_else(|e| panic!("{e}"));
+    let ctx = body["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(ctx.contains("Use pnpm for every script"), "{body}");
+    assert!(!ctx.contains("read-only"), "{body}");
+
+    assert!(wait_until(|| async { llm.calls.load(Ordering::SeqCst) >= 1 }).await);
+    let sent = llm
+        .requests
+        .lock()
+        .map(|r| serde_json::to_string(&*r).unwrap_or_default())
+        .unwrap_or_default();
+    assert!(sent.contains("mem-rule"), "{sent}");
+    assert!(!sent.contains("mem-brief"), "{sent}");
 
     halt(live).await;
     let _ = std::fs::remove_dir_all(&dir);

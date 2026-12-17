@@ -359,6 +359,8 @@ pub struct RecalledMemory {
     #[serde(default)]
     pub agent: Option<String>,
     #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
     pub relations: Vec<RecalledRelation>,
 }
 
@@ -438,6 +440,7 @@ mod tests {
         assert_eq!(minimal.category, None);
         assert_eq!(minimal.entity_ref, None);
         assert_eq!(minimal.workspace, None);
+        assert!(minimal.tags.is_empty());
         assert!(minimal.relations.is_empty());
 
         let enriched: RecalledMemory = serde_json::from_value(serde_json::json!({
@@ -446,6 +449,7 @@ mod tests {
             "category": "decision",
             "entityRef": "repository:backend",
             "workspace": "chat:ops",
+            "tags": ["role:reviewer"],
             "relations": [
                 { "edge": "depends_on", "target": "m1", "targetLabel": "storage layer" }
             ]
@@ -454,6 +458,7 @@ mod tests {
         assert_eq!(enriched.category.as_deref(), Some("decision"));
         assert_eq!(enriched.entity_ref.as_deref(), Some("repository:backend"));
         assert_eq!(enriched.workspace.as_deref(), Some("chat:ops"));
+        assert_eq!(enriched.tags, vec!["role:reviewer".to_owned()]);
         assert_eq!(enriched.relations.len(), 1);
         assert_eq!(enriched.relations[0].edge, "depends_on");
         assert_eq!(enriched.relations[0].target, "m1");
