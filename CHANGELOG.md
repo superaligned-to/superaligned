@@ -4,6 +4,13 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.16] - 2026-12-17
+
+### Changes
+
+- **recall:** Linked memories and memories from the same session are only added when they match the question themselves, so narrow questions return a few relevant memories instead of filling the budget
+- **worker:** Optional holdout: set `holdout_rate` to leave a share of sessions without injected context, and compare them with the rest in `superaligned events usage`
+
 ## [0.6.15] - 2026-12-17
 
 ### Changes
