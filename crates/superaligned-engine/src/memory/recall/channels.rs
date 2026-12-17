@@ -7,7 +7,7 @@ use crate::core::search::bm25::{is_acknowledgement_prompt, query_terms};
 use crate::memory::ctxpack::estimate_tokens;
 use crate::memory::recall::RecallRequest;
 use crate::service::service::channels::{ChannelIndex, CompiledChannel, IndexedChannelItem};
-use crate::service::service::playbooks::is_playbook_noise;
+use crate::service::service::playbooks::{is_playbook_noise, playbook_domain_terms};
 
 const SECOND_SLOT_MIN_RATIO: f64 = 0.78;
 const BLOCK_SEPARATOR: &str = "\n\n---\n\n";
@@ -82,7 +82,10 @@ fn item_in_scope(
         && let Some(item_ws) = item.workspace.as_deref()
     {
         let norm = canonical_workspace(item_ws, aliases);
-        if !norm.is_empty() && norm != target {
+        let shared_playbook = channel.is_composite_channel
+            && !is_private_workspace(target)
+            && !is_private_workspace(item_ws);
+        if !norm.is_empty() && norm != target && !shared_playbook {
             return false;
         }
     }
@@ -206,6 +209,24 @@ fn score_lexical_item(
     } else {
         0.0
     };
+    let mut name_idf = 0.0_f64;
+    let mut name_hit_idf = 0.0_f64;
+    for term in playbook_domain_terms(&item.name) {
+        if is_ws_term(&term) {
+            continue;
+        }
+        let idf = term_idf(
+            channel.active_doc_count,
+            channel.doc_freq.get(&term).copied().unwrap_or(0),
+        );
+        name_idf += idf;
+        if raw_q_terms.contains(&term) {
+            name_hit_idf += idf;
+        }
+    }
+    if name_idf > 0.0 {
+        score *= (name_hit_idf / name_idf).max(0.25);
+    }
     if exact_name {
         score = score.max(3.0);
     }
@@ -410,7 +431,6 @@ pub(crate) fn plan_channels<'a>(
     let mut emitted_ids: HashSet<&str> = HashSet::new();
     let mut context_block = String::new();
     let mut truncated = false;
-    let mut relaxed_req: Option<RecallRequest> = None;
     let mut ratio_gated = 0usize;
 
     for channel in &index.channels {
@@ -422,7 +442,7 @@ pub(crate) fn plan_channels<'a>(
             continue;
         }
 
-        let (mut winners, mut gated) = select_channel_winners(
+        let (winners, gated) = select_channel_winners(
             channel,
             rreq,
             &prompt_trimmed_lower,
@@ -431,26 +451,6 @@ pub(crate) fn plan_channels<'a>(
             aliases,
             context_tags,
         );
-        if winners.is_empty()
-            && channel.is_composite_channel
-            && rreq.strict_workspace
-            && target_ws
-                .as_deref()
-                .is_some_and(|ws| !is_private_workspace(ws))
-        {
-            let relaxed =
-                relaxed_req.get_or_insert_with(|| rreq.clone().with_strict_workspace(false));
-            (winners, gated) = select_channel_winners(
-                channel,
-                relaxed,
-                &prompt_trimmed_lower,
-                &raw_q_terms,
-                target_ws.as_deref(),
-                aliases,
-                context_tags,
-            );
-            winners.retain(|item| !item.workspace.as_deref().is_some_and(is_private_workspace));
-        }
         ratio_gated += gated;
         if winners.is_empty() {
             continue;
