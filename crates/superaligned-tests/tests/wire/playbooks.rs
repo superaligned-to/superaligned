@@ -3158,3 +3158,299 @@ async fn injection_quality_reports_echo_age_kind_and_late_per_session_and_harnes
 
     live.stop().await;
 }
+
+struct SiblingFamily {
+    key: &'static str,
+    name: &'static str,
+    intent: &'static str,
+    guard: &'static str,
+    steps: [(&'static str, &'static str); 5],
+}
+
+const SIBLING_FAMILIES: [SiblingFamily; 4] = [
+    SiblingFamily {
+        key: "restore",
+        name: "Restore {S} From Backup",
+        intent: "Recover {s} data from the nightly restic backup after corruption or data loss",
+        guard: "Never overwrite live {s} data before taking a fresh snapshot of the current state.",
+        steps: [
+            ("Stop {S} Writers", "systemctl stop {slug}-writer"),
+            (
+                "Fetch Latest Snapshot",
+                "restic snapshots --tag {slug} --latest 1",
+            ),
+            (
+                "Restore Snapshot",
+                "restic restore latest --tag {slug} --target /srv/{slug}",
+            ),
+            ("Verify Restored Data", "./scripts/verify-restore.sh {slug}"),
+            ("Resume {S} Writers", "systemctl start {slug}-writer"),
+        ],
+    },
+    SiblingFamily {
+        key: "rotate",
+        name: "Rotate {S} Credentials",
+        intent: "Issue new {s} credentials and revoke the old ones without downtime",
+        guard: "Never revoke the old {s} credentials before every consumer reads the new secret.",
+        steps: [
+            (
+                "Generate New Secret",
+                "./scripts/rotate.sh {slug} --generate",
+            ),
+            (
+                "Store Secret In Vault",
+                "vault kv put secret/{slug} value=@new.key",
+            ),
+            ("Roll Consumers", "./scripts/roll-consumers.sh {slug}"),
+            (
+                "Revoke Old Secret",
+                "./scripts/rotate.sh {slug} --revoke-previous",
+            ),
+            ("Verify Authentication", "./scripts/auth-smoke.sh {slug}"),
+        ],
+    },
+    SiblingFamily {
+        key: "deploy",
+        name: "Deploy {S} To Production",
+        intent: "Ship a tagged {s} release to production behind a health check",
+        guard: "Never deploy {s} to production while the release pipeline is red.",
+        steps: [
+            ("Tag Release", "git tag {slug}-release && git push --tags"),
+            ("Build Release Image", "docker build -t {slug}:release ."),
+            (
+                "Push Release Image",
+                "docker push registry.local/{slug}:release",
+            ),
+            ("Roll Out Release", "./scripts/rollout.sh {slug} production"),
+            (
+                "Verify Health Check",
+                "curl -fsS https://{slug}.prod/healthz",
+            ),
+        ],
+    },
+    SiblingFamily {
+        key: "reindex",
+        name: "Rebuild {S} Search Index",
+        intent: "Rebuild the {s} full text search index when results go stale or miss records",
+        guard: "Never drop the live {s} search index before the rebuilt index is warm.",
+        steps: [
+            ("Pause Index Writers", "./scripts/indexer.sh {slug} pause"),
+            (
+                "Build Shadow Index",
+                "./scripts/indexer.sh {slug} build --shadow",
+            ),
+            (
+                "Compare Document Counts",
+                "./scripts/indexer.sh {slug} compare",
+            ),
+            ("Swap Index Alias", "./scripts/indexer.sh {slug} swap"),
+            ("Resume Index Writers", "./scripts/indexer.sh {slug} resume"),
+        ],
+    },
+];
+
+const SIBLING_PLAYBOOKS: [(&str, &str, &str, i64); 12] = [
+    ("restore", "Ledger", "endurance", 1),
+    ("restore", "Media", "homelab", 6),
+    ("restore", "Postgres", "superaligned-platform", 3),
+    ("rotate", "Stripe API", "endurance", 1),
+    ("rotate", "Cloudflare Tunnel", "homelab", 5),
+    ("rotate", "Worker Token", "superaligned", 4),
+    ("deploy", "Engine Server", "superaligned-platform", 2),
+    ("deploy", "Docs Site", "superaligned", 7),
+    ("deploy", "Endurance Web", "endurance", 3),
+    ("reindex", "Ticket", "endurance", 1),
+    ("reindex", "Memory", "superaligned", 4),
+    ("reindex", "Photo", "homelab", 8),
+];
+
+fn sibling_playbook_ops(
+    idx: usize,
+    family: &SiblingFamily,
+    subject: &str,
+    ws: &str,
+    wins: i64,
+) -> Vec<Value> {
+    let slug = subject.to_ascii_lowercase().replace(' ', "-");
+    let fill = |tpl: &str| {
+        tpl.replace("{S}", subject)
+            .replace("{s}", &subject.to_ascii_lowercase())
+            .replace("{slug}", &slug)
+    };
+    let mut ops = vec![
+        json!({
+            "op": "write",
+            "ref_id": format!("sb{idx}_guard"),
+            "category": "principle",
+            "content": fill(family.guard),
+            "workspace": ws
+        }),
+        json!({
+            "op": "add_node",
+            "ref_id": format!("sb{idx}_pb"),
+            "type": "playbook",
+            "properties": {
+                "name": fill(family.name),
+                "intent": fill(family.intent),
+                "workspace": ws,
+                "lifecycle": "active",
+                "success_count": wins
+            }
+        }),
+    ];
+    for (n, (title, action)) in family.steps.iter().enumerate() {
+        ops.push(json!({
+            "op": "add_node",
+            "ref_id": format!("sb{idx}_s{}", n + 1),
+            "type": "step",
+            "properties": {
+                "title": fill(title),
+                "action": fill(action),
+                "order": n + 1
+            }
+        }));
+    }
+    ops.push(json!({ "op": "add_edge", "type": "starts_at", "from": format!("sb{idx}_pb"), "to": format!("sb{idx}_s1") }));
+    for n in 1..5 {
+        ops.push(json!({ "op": "add_edge", "type": "next", "from": format!("sb{idx}_s{n}"), "to": format!("sb{idx}_s{}", n + 1) }));
+    }
+    ops.push(json!({ "op": "add_edge", "type": "guarded_by", "from": format!("sb{idx}_s3"), "to": format!("sb{idx}_guard") }));
+    ops
+}
+
+#[tokio::test]
+async fn labelled_prompts_rank_intended_playbook_above_similarly_named_siblings() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let mut ops = Vec::new();
+    for (idx, (key, subject, ws, wins)) in SIBLING_PLAYBOOKS.iter().enumerate() {
+        let family = SIBLING_FAMILIES
+            .iter()
+            .find(|f| f.key == *key)
+            .unwrap_or_else(|| panic!("family {key}"));
+        ops.extend(sibling_playbook_ops(idx, family, subject, ws, *wins));
+    }
+    let applied = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({ "agent": "claude-code", "operations": ops })),
+    )
+    .await;
+    let ids: Vec<String> = (0..SIBLING_PLAYBOOKS.len())
+        .map(|idx| {
+            applied["results"][idx * 13 + 1]["id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("sb{idx}_pb: {applied}"))
+                .to_owned()
+        })
+        .collect();
+
+    let targeted: [(&str, &str, usize); 9] = [
+        (
+            "homelab",
+            "the ledger got corrupted overnight, restore the ledger from backup",
+            0,
+        ),
+        (
+            "rhighs",
+            "restore postgres from backup after the failed upgrade",
+            2,
+        ),
+        (
+            "superaligned",
+            "restore the media library from backup, half the files are gone",
+            1,
+        ),
+        (
+            "superaligned",
+            "the stripe api key leaked, rotate the stripe credentials now",
+            3,
+        ),
+        (
+            "endurance",
+            "cloudflare tunnel credentials expired, rotate them",
+            4,
+        ),
+        ("superaligned", "deploy the engine server to production", 6),
+        (
+            "superaligned-platform",
+            "deploy the docs site to production",
+            7,
+        ),
+        (
+            "homelab",
+            "ticket search results are stale, rebuild the ticket search index",
+            9,
+        ),
+        (
+            "rhighs",
+            "memory search is missing new records, rebuild the memory search index",
+            10,
+        ),
+    ];
+    let negatives: [(&str, &str); 9] = [
+        ("homelab", "rename the button label on the settings page"),
+        (
+            "superaligned",
+            "why does the ledger total show a rounding error",
+        ),
+        ("endurance", "add unit test for the credentials parser"),
+        ("superaligned", "backup"),
+        ("rhighs", "search"),
+        ("homelab", "refactor superaligned error handling"),
+        (
+            "superaligned-platform",
+            "why is postgres query slow on user table",
+        ),
+        ("homelab", "debug docker container network timeout"),
+        ("superaligned", "deploy"),
+    ];
+
+    let recall = |workspace: &'static str, prompt: &'static str| async move {
+        json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/recalls",
+            Some(json!({
+                "prompt": prompt,
+                "workspace": workspace,
+                "strictWorkspace": true,
+                "budgetTokens": 1200,
+                "withMemories": true
+            })),
+        )
+        .await
+    };
+
+    let mut hits = 0usize;
+    let mut misses = Vec::new();
+    for (ws, prompt, want) in targeted {
+        let res = recall(ws, prompt).await;
+        if res["playbookIds"][0] == json!(ids[want]) {
+            hits += 1;
+        } else {
+            let got = res["playbookIds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|id| ids.iter().position(|x| Some(x.as_str()) == id.as_str()))
+                .map(|i| format!("{} {}", SIBLING_PLAYBOOKS[i].0, SIBLING_PLAYBOOKS[i].1))
+                .collect::<Vec<_>>();
+            misses.push(format!("{prompt:?} in {ws}: got {got:?}"));
+        }
+    }
+    let mut false_positives = Vec::new();
+    for (ws, prompt) in negatives {
+        let res = recall(ws, prompt).await;
+        if res.get("playbookIds").is_some() {
+            false_positives.push(format!("{prompt:?} in {ws}: {}", res["playbookIds"]));
+        }
+    }
+    assert_eq!(hits, 9, "{misses:#?}");
+    assert!(false_positives.is_empty(), "{false_positives:#?}");
+
+    live.stop().await;
+}
