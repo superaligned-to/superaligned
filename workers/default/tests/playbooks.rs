@@ -360,8 +360,10 @@ async fn worker_session_fetches_graph_ontology_caches_and_passes_delivered_playb
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
+        session_dedup_turns: 0,
         session_instructions: true,
         strict_workspace: true,
         include_playbooks: true,
@@ -566,8 +568,10 @@ async fn live_hooks_stamp_agent_harness_capture_playbook_ids_and_honor_toggle() 
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
+        session_dedup_turns: 0,
         session_instructions: false,
         strict_workspace: true,
         include_playbooks: true,
@@ -756,8 +760,10 @@ async fn live_hooks_stamp_agent_harness_capture_playbook_ids_and_honor_toggle() 
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
+        session_dedup_turns: 0,
         session_instructions: false,
         strict_workspace: true,
         include_playbooks: false,
@@ -886,8 +892,10 @@ async fn live_hooks_consume_inline_recalled_playbooks_without_extra_http_call() 
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
+        session_dedup_turns: 0,
         session_instructions: false,
         strict_workspace: true,
         include_playbooks: true,
@@ -1006,7 +1014,7 @@ async fn default_600_token_budget_injects_complete_four_step_playbook_first_acro
                                 },
                                 {
                                     "id": "mem-huge-overflow",
-                                    "content": "X".repeat(1200),
+                                    "content": "X".repeat(2600),
                                     "category": "procedure",
                                     "workspace": "superaligned"
                                 }
@@ -1052,8 +1060,10 @@ async fn default_600_token_budget_injects_complete_four_step_playbook_first_acro
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
+        session_dedup_turns: 0,
         session_instructions: false,
         strict_workspace: true,
         include_playbooks: true,
@@ -1153,8 +1163,233 @@ async fn default_600_token_budget_injects_complete_four_step_playbook_first_acro
     let logged = recall_bodies.lock().map(|g| g.clone()).unwrap_or_default();
     assert_eq!(logged.len(), 3, "{logged:?}");
     for body in &logged {
-        assert_eq!(body["budgetTokens"], json!(600), "{body}");
+        assert_eq!(body["budgetTokens"], json!(1200), "{body}");
     }
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn five_step_block(name: &str, action_pad: usize) -> String {
+    let mut lines = vec![
+        format!("[PLAYBOOK: {name} | VERIFIED 2× | workspace: platform]"),
+        "Intent: Roll a database schema migration to production without downtime".to_owned(),
+        "   guard: Never run destructive migrations without a fresh verified backup.".to_owned(),
+    ];
+    let titles = [
+        "Snapshot Database",
+        "Dry Run Migration",
+        "Apply Migration",
+        "Verify Schema Version",
+        "Announce Completion",
+    ];
+    for (idx, title) in titles.iter().enumerate() {
+        let n = idx + 1;
+        lines.push(format!(
+            "{n}. {title}: run ./scripts/migrate-step-{n}.sh --env production --confirm {}",
+            "p".repeat(action_pad)
+        ));
+        lines.push(format!("   verify: ./scripts/check-step-{n}.sh exits 0"));
+        lines.push(format!(
+            "   guard: Step {n} must stay inside the maintenance window."
+        ));
+        lines.push(format!(
+            "   on_failure: Roll back with ./scripts/rollback-step-{n}.sh"
+        ));
+    }
+    lines.join("\n")
+}
+
+#[tokio::test]
+async fn own_playbook_budget_delivers_five_step_guarded_playbook_compacts_oversize_and_dedups_repeats()
+ {
+    let full_block = five_step_block("Production Schema Migration", 60);
+    let huge_block = five_step_block("Huge Schema Migration", 700);
+    let full_tokens = full_block.chars().count().div_ceil(4);
+    assert!(
+        (400..=600).contains(&full_tokens),
+        "five-step block should need most of a 600-token budget: {full_tokens}"
+    );
+    assert!(huge_block.chars().count().div_ceil(4) > 1_200);
+
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let bodies: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let route_calls = Arc::clone(&calls);
+    let (full_route, huge_route) = (full_block.clone(), huge_block.clone());
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(
+                move |State(log): State<Arc<Mutex<Vec<Value>>>>, Json(body): Json<Value>| {
+                    let n = route_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let huge = body["prompt"].as_str().unwrap_or_default().contains("huge");
+                    let (pb_id, block) = if huge {
+                        ("pb-huge", huge_route.clone())
+                    } else {
+                        ("pb-migrate", full_route.clone())
+                    };
+                    let mem_a = if n >= 1 {
+                        "Production migrations run from the ops bastion host (updated)."
+                    } else {
+                        "Production migrations run from the ops bastion host."
+                    };
+                    async move {
+                        if let Ok(mut g) = log.lock() {
+                            g.push(body);
+                        }
+                        Json(json!({
+                            "context": "",
+                            "truncated": false,
+                            "includedMemories": [],
+                            "omitted": [],
+                            "playbookIds": [pb_id],
+                            "settings": {},
+                            "memories": [
+                                {"id": "mem-a", "content": mem_a, "category": "fact"},
+                                {"id": "mem-b", "content": format!("Schema owners review {}", "r".repeat(900)), "category": "fact"},
+                                {"id": "mem-c", "content": format!("Migration windows {}", "w".repeat(900)), "category": "fact"}
+                            ],
+                            "playbooks": [{
+                                "id": pb_id,
+                                "nodeType": "playbook",
+                                "name": pb_id,
+                                "lifecycle": "active",
+                                "context": block
+                            }]
+                        }))
+                    }
+                },
+            ),
+        )
+        .with_state(Arc::clone(&bodies));
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("own-pb-budget");
+    let worker_cfg = WorkerConfig {
+        server_url: format!("http://{eng_addr}"),
+        token: None,
+        provider: InferenceProvider::Passthrough,
+        default_graph: DEFAULT_GRAPH.to_owned(),
+        workspace_graphs: BTreeMap::new(),
+        agent_graphs: BTreeMap::new(),
+        graph_instructions: BTreeMap::new(),
+        aclp_listen_address: DEFAULT_LISTEN_ADDRESS.to_owned(),
+        aclp_port: 0,
+        aclp_token: None,
+        allow_dm_in_groups: false,
+        capture_tools: Vec::new(),
+        state_dir: dir.clone(),
+        idle_flush: Duration::from_secs(600),
+        max_concurrency: None,
+        inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
+        inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
+        mid_turn_injection: true,
+        session_dedup: true,
+        session_dedup_turns: 0,
+        session_instructions: false,
+        strict_workspace: true,
+        include_playbooks: true,
+        playbook_index: true,
+        min_relevance: None,
+        curator: CuratorConfig::default(),
+        learning: LearningConfig::default(),
+        telemetry: WorkerTelemetryConfig::default(),
+    };
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(
+        worker_cfg,
+        aclp_listener,
+        async {
+            let _ = stop_rx.await;
+        },
+    ));
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let submit = |session: &'static str, prompt: &'static str| {
+        let http = http.clone();
+        async move {
+            let resp: Value = http
+                .post(format!(
+                    "http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit"
+                ))
+                .json(&json!({"session_id": session, "prompt": prompt, "cwd": "/work/platform"}))
+                .send()
+                .await
+                .unwrap_or_else(|e| panic!("hook: {e}"))
+                .json()
+                .await
+                .unwrap_or_else(|e| panic!("json: {e}"));
+            resp.pointer("/hookSpecificOutput/additionalContext")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        }
+    };
+
+    let first = submit("s-own", "Roll the production schema migration safely").await;
+    assert!(
+        first.contains(&full_block),
+        "five-step guarded playbook must be delivered in full:\n{first}"
+    );
+    assert!(first.contains("bastion host."), "{first}");
+    assert!(
+        first.contains("Schema owners review"),
+        "flat memories keep their own budget next to the playbook:\n{first}"
+    );
+
+    let second = submit("s-own", "Continue the production schema migration rollout").await;
+    assert!(
+        !second.contains("[PLAYBOOK:") && !second.contains("Schema owners review"),
+        "unchanged playbook and memories must not repeat in the session:\n{second}"
+    );
+    assert!(
+        second.contains("bastion host (updated)."),
+        "changed memory content must be re-injected:\n{second}"
+    );
+
+    let other = submit("s-other", "Roll the production schema migration safely").await;
+    assert!(other.contains(&full_block), "{other}");
+
+    let huge = submit("s-huge", "Run the huge production schema migration").await;
+    assert!(
+        huge.contains("[PLAYBOOK: Huge Schema Migration"),
+        "oversize playbook must be compacted, not dropped:\n{huge}"
+    );
+    for title in [
+        "1. Snapshot Database",
+        "2. Dry Run Migration",
+        "3. Apply Migration",
+        "4. Verify Schema Version",
+        "5. Announce Completion",
+    ] {
+        assert!(huge.contains(title), "missing {title}:\n{huge}");
+    }
+    assert!(
+        huge.contains("`superaligned playbooks show pb-huge`"),
+        "{huge}"
+    );
+    assert!(!huge.contains("migrate-step-1.sh"), "{huge}");
+
+    let logged = bodies.lock().map(|g| g.clone()).unwrap_or_default();
+    assert!(
+        logged.iter().all(|b| b["budgetTokens"] == json!(1200)),
+        "{logged:?}"
+    );
 
     let _ = stop_tx.send(());
     let _ = serve_task.await;
@@ -1585,8 +1820,10 @@ async fn hooks_preserve_post_tool_failure_errors_and_workflow_build_test_command
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
+        session_dedup_turns: 0,
         session_instructions: false,
         strict_workspace: true,
         include_playbooks: true,
@@ -1823,8 +2060,10 @@ async fn document_with_passes_explicit_agent_and_session_surfaces_delivered_play
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
+        session_dedup_turns: 0,
         session_instructions: true,
         strict_workspace: true,
         include_playbooks: true,
@@ -1990,8 +2229,10 @@ async fn antigravity_probe_uses_stream_json_stdin_without_bare_p_flag_and_surfac
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
+        session_dedup_turns: 0,
         session_instructions: true,
         strict_workspace: true,
         include_playbooks: true,

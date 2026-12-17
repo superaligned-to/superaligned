@@ -493,7 +493,8 @@ struct Session {
     scope: Option<SessionScope>,
     harness: Option<String>,
     last_turn: Option<(String, String)>,
-    injected_ids: HashSet<String>,
+    turn: u64,
+    injected: HashMap<String, (u64, u64)>,
     injected_order: VecDeque<String>,
     delivered_playbook_ids: Vec<String>,
     delivered_playbook_summaries: Vec<String>,
@@ -641,31 +642,58 @@ impl Sessions {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(session)
-            .is_some_and(|s| s.injected_ids.contains(id))
+            .is_some_and(|s| s.injected.contains_key(id))
     }
 
-    pub(super) fn injected_ids(&self, session: &str) -> HashSet<String> {
+    pub(super) fn next_turn(&self, session: &str) {
+        self.with(session, |s| s.turn = s.turn.saturating_add(1));
+    }
+
+    pub(super) fn injected_ids(&self, session: &str, window: u64) -> HashSet<String> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(session)
-            .map_or_else(HashSet::new, |s| s.injected_ids.clone())
+            .map_or_else(HashSet::new, |s| {
+                s.injected
+                    .iter()
+                    .filter(|(_, (turn, _))| window == 0 || s.turn.saturating_sub(*turn) < window)
+                    .map(|(id, _)| id.clone())
+                    .collect()
+            })
     }
 
-    pub(super) fn mark_injected(&self, session: &str, ids: impl IntoIterator<Item = String>) {
+    pub(super) fn injected_changed(&self, session: &str, id: &str, fp: u64) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session)
+            .and_then(|s| s.injected.get(id))
+            .is_some_and(|(_, prev)| *prev != 0 && *prev != fp)
+    }
+
+    pub(super) fn mark_injected(
+        &self,
+        session: &str,
+        ids: impl IntoIterator<Item = (String, u64)>,
+    ) {
         self.with(session, |s| {
-            for raw in ids {
+            for (raw, fp) in ids {
                 let id = raw.trim();
-                if id.is_empty() || s.injected_ids.contains(id) {
+                if id.is_empty() {
+                    continue;
+                }
+                if let Some(entry) = s.injected.get_mut(id) {
+                    *entry = (s.turn, fp);
                     continue;
                 }
                 while s.injected_order.len() >= MAX_INJECTED_IDS {
                     if let Some(evicted) = s.injected_order.pop_front() {
-                        s.injected_ids.remove(&evicted);
+                        s.injected.remove(&evicted);
                     }
                 }
                 let owned = id.to_owned();
-                s.injected_ids.insert(owned.clone());
+                s.injected.insert(owned.clone(), (s.turn, fp));
                 s.injected_order.push_back(owned);
             }
         });
@@ -762,7 +790,7 @@ impl Sessions {
     pub(super) fn clear_injected(&self, session: &str) {
         let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(s) = map.get_mut(session) {
-            s.injected_ids.clear();
+            s.injected.clear();
             s.injected_order.clear();
             s.oriented = false;
         }
@@ -1253,13 +1281,13 @@ mod tests {
         let sessions = Sessions::default();
         sessions.set_workspace("s1", Workspace::from_ref("file:///w/atlas", None));
         assert!(!sessions.was_injected("s1", "m0"));
-        assert!(sessions.injected_ids("s1").is_empty());
+        assert!(sessions.injected_ids("s1", 0).is_empty());
 
-        let batch: Vec<String> = (0..(MAX_INJECTED_IDS + 20))
-            .map(|i| format!("m{i}"))
+        let batch: Vec<(String, u64)> = (0..(MAX_INJECTED_IDS + 20))
+            .map(|i| (format!("m{i}"), 0))
             .collect();
         sessions.mark_injected("s1", batch);
-        let ids = sessions.injected_ids("s1");
+        let ids = sessions.injected_ids("s1", 0);
         assert_eq!(ids.len(), MAX_INJECTED_IDS);
         assert!(!sessions.was_injected("s1", "m0"));
         assert!(!sessions.was_injected("s1", "m19"));
@@ -1267,8 +1295,27 @@ mod tests {
         assert!(sessions.was_injected("s1", &format!("m{}", MAX_INJECTED_IDS + 19)));
 
         sessions.clear_injected("s1");
-        assert!(sessions.injected_ids("s1").is_empty());
+        assert!(sessions.injected_ids("s1", 0).is_empty());
         assert_eq!(sessions.effective_workspace("s1").as_deref(), Some("atlas"));
+    }
+
+    #[test]
+    fn injected_ids_expire_after_turn_window_and_track_content_changes() {
+        let sessions = Sessions::default();
+        sessions.next_turn("s1");
+        sessions.mark_injected("s1", [("m1".to_owned(), 7), ("cur".to_owned(), 0)]);
+        assert!(sessions.injected_changed("s1", "m1", 8));
+        assert!(!sessions.injected_changed("s1", "m1", 7));
+        assert!(!sessions.injected_changed("s1", "cur", 9));
+        for _ in 0..3 {
+            sessions.next_turn("s1");
+        }
+        assert!(sessions.injected_ids("s1", 0).contains("m1"));
+        assert!(sessions.injected_ids("s1", 4).contains("m1"));
+        assert!(!sessions.injected_ids("s1", 3).contains("m1"));
+        sessions.mark_injected("s1", [("m1".to_owned(), 8)]);
+        assert!(sessions.injected_ids("s1", 1).contains("m1"));
+        assert!(!sessions.injected_changed("s1", "m1", 8));
     }
 
     #[test]

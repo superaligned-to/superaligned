@@ -1016,3 +1016,77 @@ pub fn render_playbook_index(
     lines.push(footer.to_owned());
     Some(lines.join("\n"))
 }
+
+fn step_line(line: &str) -> Option<(&str, &str)> {
+    let (num, rest) = line.split_once(". ")?;
+    if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((num, rest.split_once(": ").map_or(rest, |(t, _)| t)))
+}
+
+#[must_use]
+pub fn compact_playbook(id: &str, context: &str) -> String {
+    let mut lines = Vec::new();
+    for (idx, line) in context.lines().enumerate() {
+        if idx == 0 || line.starts_with("Intent: ") || line.starts_with('⚠') {
+            lines.push(line.to_owned());
+        } else if let Some((num, title)) = step_line(line) {
+            lines.push(format!("{num}. {title}"));
+        }
+    }
+    lines.push(format!(
+        "Steps abbreviated: before running, read actions, verify checks and guards with `get` id `{id}` or `superaligned playbooks show {id}`."
+    ));
+    lines.join("\n")
+}
+
+#[must_use]
+pub fn playbook_fingerprint(context: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for line in context.lines() {
+        if line.starts_with("Intent: ") {
+            line.hash(&mut h);
+        } else if let Some((num, title)) = step_line(line) {
+            num.hash(&mut h);
+            title.hash(&mut h);
+        }
+    }
+    h.finish().max(1)
+}
+
+#[must_use]
+pub fn pack_playbook_items(
+    items: Vec<superaligned::aclp::ContextItem>,
+    max_tokens: usize,
+    max_bytes: usize,
+) -> Vec<superaligned::aclp::ContextItem> {
+    let mut kept = Vec::new();
+    let mut used_tokens = 0usize;
+    let mut used_bytes = 2usize;
+    for item in items {
+        let Some(id) = item.id.clone().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let compact = superaligned::aclp::ContextItem::with_id(
+            id.clone(),
+            compact_playbook(&id, &item.content),
+        );
+        for cand in [item, compact] {
+            let tokens = crate::curator::estimate_tokens(&cand.content);
+            let bytes = serde_json::to_vec(&cand)
+                .map_or(usize::MAX, |b| b.len())
+                .saturating_add(usize::from(!kept.is_empty()));
+            if used_tokens.saturating_add(tokens) <= max_tokens
+                && used_bytes.saturating_add(bytes) <= max_bytes
+            {
+                used_tokens += tokens;
+                used_bytes += bytes;
+                kept.push(cand);
+                break;
+            }
+        }
+    }
+    kept
+}

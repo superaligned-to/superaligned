@@ -169,9 +169,11 @@ fn base_cfg(engine_url: &str, dir: &std::path::Path) -> WorkerConfig {
         max_concurrency: None,
         inject_max_items: 4,
         inject_max_tokens: 600,
+        inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_instructions: true,
         session_dedup: true,
+        session_dedup_turns: 0,
         strict_workspace: true,
         include_playbooks: true,
         playbook_index: false,
@@ -713,7 +715,7 @@ async fn per_session_dedup_respects_budget_clears_on_compaction_and_end_and_togg
         .ok()
         .and_then(|c| c.first().map(|(_, b)| b.clone()))
         .unwrap_or(Value::Null);
-    assert_eq!(recall_body["budgetTokens"], 600);
+    assert_eq!(recall_body["budgetTokens"], 1200);
     assert_eq!(recall_body["limit"], 8);
     assert_eq!(recall_body["strictWorkspace"], true);
     assert!(recall_body.get("minRelevance").is_none());

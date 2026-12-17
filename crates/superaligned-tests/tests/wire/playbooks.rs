@@ -1715,7 +1715,7 @@ async fn guard_dedup_deep_chain_delete_and_batch_staleness() {
 }
 
 #[tokio::test]
-async fn default_hook_budget_600_fits_four_step_playbook_while_tiny_budgets_drop_atomically() {
+async fn default_hook_budget_600_fits_four_step_playbook_small_budgets_compact_tiny_budgets_drop() {
     let (live, _dir) = start(json!({})).await;
     let port = live.port();
 
@@ -1878,7 +1878,42 @@ async fn default_hook_budget_600_fits_four_step_playbook_while_tiny_budgets_drop
         "{recalled_600}"
     );
 
-    for tiny_budget in [150, 250] {
+    let small = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "how do I reinstall local superaligned binaries on macos",
+            "workspace": "superaligned",
+            "budgetTokens": 250,
+            "withMemories": true
+        })),
+    )
+    .await;
+    assert_eq!(small["playbookIds"], json!([pb_id]), "{small}");
+    assert_eq!(small["truncated"], json!(true), "{small}");
+    let compact = small["playbooks"][0]["context"]
+        .as_str()
+        .unwrap_or_default();
+    for title in [
+        "[PLAYBOOK: Reinstall Local Superaligned Binaries on macOS",
+        "Intent: Rebuild, codesign",
+        "1. Build Release Workspace And Worker",
+        "4. Bootstrap Services And Verify Health",
+    ] {
+        assert!(compact.contains(title), "missing {title}:\n{compact}");
+    }
+    assert!(
+        compact.contains(&format!("superaligned playbooks show {pb_id}")),
+        "{compact}"
+    );
+    assert!(
+        !compact.contains("cargo build") && !compact.contains("verify:"),
+        "{compact}"
+    );
+
+    for tiny_budget in [60, 100] {
         let tiny = json_ok(
             port,
             None,
@@ -1903,6 +1938,126 @@ async fn default_hook_budget_600_fits_four_step_playbook_while_tiny_budgets_drop
         );
         assert_eq!(tiny["truncated"], json!(true), "budgetTokens={tiny_budget}");
     }
+
+    live.stop().await;
+}
+
+fn migration_playbook_ops(prefix: &str, workspace: &str, name: &str) -> Vec<Value> {
+    let titles = [
+        "Snapshot Postgres Database",
+        "Dry Run Schema Migration",
+        "Apply Schema Migration",
+        "Verify Schema Version",
+        "Announce Migration Completion",
+    ];
+    let mut ops = vec![
+        json!({
+            "op": "write",
+            "ref_id": format!("{prefix}_guard"),
+            "category": "principle",
+            "content": "Never run destructive schema migrations without a fresh verified postgres backup.",
+            "workspace": workspace
+        }),
+        json!({
+            "op": "add_node",
+            "ref_id": format!("{prefix}_pb"),
+            "type": "playbook",
+            "properties": {
+                "name": name,
+                "intent": "Roll a postgres schema migration to production without downtime",
+                "workspace": workspace,
+                "lifecycle": "active",
+                "success_count": 2
+            }
+        }),
+    ];
+    for (idx, title) in titles.iter().enumerate() {
+        let n = idx + 1;
+        ops.push(json!({
+            "op": "add_node",
+            "ref_id": format!("{prefix}_s{n}"),
+            "type": "step",
+            "properties": {
+                "title": title,
+                "action": format!("./scripts/migrate.sh step-{n} --env production --confirm"),
+                "verify": format!("./scripts/check-migration.sh step-{n}"),
+                "on_failure": format!("./scripts/rollback.sh step-{n}"),
+                "order": n
+            }
+        }));
+    }
+    ops.push(json!({ "op": "add_edge", "type": "starts_at", "from": format!("{prefix}_pb"), "to": format!("{prefix}_s1") }));
+    for n in 1..5 {
+        ops.push(json!({ "op": "add_edge", "type": "next", "from": format!("{prefix}_s{n}"), "to": format!("{prefix}_s{}", n + 1) }));
+    }
+    ops.push(json!({ "op": "add_edge", "type": "guarded_by", "from": format!("{prefix}_s3"), "to": format!("{prefix}_guard") }));
+    ops
+}
+
+#[tokio::test]
+async fn playbook_match_falls_back_across_workspaces_but_never_into_private_scopes() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let mut ops = migration_playbook_ops(
+        "pf",
+        "superaligned-platform",
+        "Production Postgres Schema Migration",
+    );
+    ops.extend(migration_playbook_ops(
+        "grp",
+        "openclaw:group:chat:team",
+        "Group Postgres Schema Migration",
+    ));
+    let applied = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({ "agent": "claude-code", "operations": ops })),
+    )
+    .await;
+    let pb_id = applied["results"][1]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("pb id: {applied}"))
+        .to_owned();
+
+    let recall = |workspace: &'static str, prompt: &'static str| async move {
+        json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/recalls",
+            Some(json!({
+                "prompt": prompt,
+                "workspace": workspace,
+                "strictWorkspace": true,
+                "budgetTokens": 1200,
+                "withMemories": true
+            })),
+        )
+        .await
+    };
+
+    let fallback = recall("rhighs", "roll the production postgres schema migration").await;
+    assert_eq!(fallback["playbookIds"], json!([pb_id]), "{fallback}");
+    let ctx = fallback["playbooks"][0]["context"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(ctx.contains("5. Announce Migration Completion"), "{ctx}");
+    assert!(
+        ctx.contains("guard: Never run destructive schema migrations"),
+        "{ctx}"
+    );
+
+    let unrelated = recall("rhighs", "rename the button label on the settings page").await;
+    assert!(unrelated.get("playbookIds").is_none(), "{unrelated}");
+
+    let group = recall(
+        "openclaw:group:chat:other",
+        "roll the production postgres schema migration",
+    )
+    .await;
+    assert!(group.get("playbookIds").is_none(), "{group}");
 
     live.stop().await;
 }

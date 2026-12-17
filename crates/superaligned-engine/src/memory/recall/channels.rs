@@ -20,6 +20,7 @@ struct ScoredItem<'a> {
 pub(crate) struct SelectedChannelItem<'a> {
     pub item: &'a IndexedChannelItem,
     pub is_composite: bool,
+    pub block: String,
 }
 
 #[derive(Default)]
@@ -35,6 +36,32 @@ fn term_idf(active_docs: usize, df: usize) -> f64 {
     let n_eff = active_docs.max(3) as f64;
     let df_eff = df as f64;
     (1.0 + (n_eff + 1.0) / (df_eff + 1.0)).ln()
+}
+
+fn compact_block(id: &str, rendered: &str) -> String {
+    let mut lines = Vec::new();
+    for (idx, line) in rendered.lines().enumerate() {
+        if idx == 0 || line.starts_with("Intent: ") || line.starts_with('⚠') {
+            lines.push(line.to_owned());
+            continue;
+        }
+        let Some((num, rest)) = line.split_once(". ") else {
+            continue;
+        };
+        if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let title = rest.split_once(": ").map_or(rest, |(t, _)| t);
+        lines.push(format!("{num}. {title}"));
+    }
+    lines.push(format!(
+        "Steps abbreviated: before running, read actions, verify checks and guards with `get` id `{id}` or `superaligned playbooks show {id}`."
+    ));
+    lines.join("\n")
+}
+
+fn is_private_workspace(ws: &str) -> bool {
+    ws.to_ascii_lowercase().starts_with("openclaw:")
 }
 
 fn item_in_scope(
@@ -373,6 +400,7 @@ pub(crate) fn plan_channels<'a>(
     let mut emitted_ids: HashSet<&str> = HashSet::new();
     let mut context_block = String::new();
     let mut truncated = false;
+    let mut relaxed_req: Option<RecallRequest> = None;
 
     for channel in &index.channels {
         if let Some(allow) = channels_filter {
@@ -383,7 +411,7 @@ pub(crate) fn plan_channels<'a>(
             continue;
         }
 
-        let winners = select_channel_winners(
+        let mut winners = select_channel_winners(
             channel,
             rreq,
             &prompt_trimmed_lower,
@@ -392,6 +420,26 @@ pub(crate) fn plan_channels<'a>(
             aliases,
             context_tags,
         );
+        if winners.is_empty()
+            && channel.is_composite_channel
+            && rreq.strict_workspace
+            && target_ws
+                .as_deref()
+                .is_some_and(|ws| !is_private_workspace(ws))
+        {
+            let relaxed =
+                relaxed_req.get_or_insert_with(|| rreq.clone().with_strict_workspace(false));
+            winners = select_channel_winners(
+                channel,
+                relaxed,
+                &prompt_trimmed_lower,
+                &raw_q_terms,
+                target_ws.as_deref(),
+                aliases,
+                context_tags,
+            );
+            winners.retain(|item| !item.workspace.as_deref().is_some_and(is_private_workspace));
+        }
         if winners.is_empty() {
             continue;
         }
@@ -422,29 +470,36 @@ pub(crate) fn plan_channels<'a>(
             if !emitted_ids.insert(item.root.id.as_str()) {
                 continue;
             }
-            let cand_channel = if channel_block.is_empty() {
-                item.rendered_block.clone()
-            } else {
-                format!("{channel_block}{BLOCK_SEPARATOR}{}", item.rendered_block)
-            };
-            let cand_total = if context_block.is_empty() {
-                item.rendered_block.clone()
-            } else {
-                format!("{context_block}{BLOCK_SEPARATOR}{}", item.rendered_block)
-            };
-            let ch_ok = cand_channel.chars().count() <= ch_cap_chars
-                && estimate_tokens(&cand_channel) <= ch_cap_tokens;
-            let total_ok = cand_total.chars().count() <= eff_overall_chars
-                && estimate_tokens(&cand_total) <= eff_overall_tokens;
-            if ch_ok && total_ok {
+            let compact = channel
+                .is_composite_channel
+                .then(|| compact_block(&item.root.id, &item.rendered_block));
+            for block in std::iter::once(item.rendered_block.as_str()).chain(compact.as_deref()) {
+                let cand_channel = if channel_block.is_empty() {
+                    block.to_owned()
+                } else {
+                    format!("{channel_block}{BLOCK_SEPARATOR}{block}")
+                };
+                let cand_total = if context_block.is_empty() {
+                    block.to_owned()
+                } else {
+                    format!("{context_block}{BLOCK_SEPARATOR}{block}")
+                };
+                let ch_ok = cand_channel.chars().count() <= ch_cap_chars
+                    && estimate_tokens(&cand_channel) <= ch_cap_tokens;
+                let total_ok = cand_total.chars().count() <= eff_overall_chars
+                    && estimate_tokens(&cand_total) <= eff_overall_tokens;
+                if !(ch_ok && total_ok) {
+                    truncated = true;
+                    continue;
+                }
                 channel_block = cand_channel;
                 context_block = cand_total;
                 selected.push(SelectedChannelItem {
                     item,
                     is_composite: channel.is_composite_channel,
+                    block: block.to_owned(),
                 });
-            } else {
-                truncated = true;
+                break;
             }
         }
     }
