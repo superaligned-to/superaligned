@@ -553,6 +553,7 @@ async fn grounding_guardrail_drops_ungrounded_items_and_scrubs_secrets() {
 
     let hz = healthz(&http, &live.base_url).await;
     assert_eq!(hz["curator"]["dropped_ungrounded"], 4);
+    assert_eq!(hz["curator"]["rewrites_rejected"], 1);
     assert_eq!(hz["curator"]["queued"], 1);
 
     let tool_req: ToolRequestedParams = event(json!({
@@ -566,12 +567,9 @@ async fn grounding_guardrail_drops_ungrounded_items_and_scrubs_secrets() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(guard_reply.decision, None);
     assert_eq!(guard_reply.context.len(), 1);
-    assert!(
-        guard_reply.context[0]
-            .content
-            .starts_with("[curated | from:mem-2] Use port 8788"),
-        "{:?}",
-        guard_reply.context
+    assert_eq!(
+        guard_reply.context[0].content,
+        "[curated | from:mem-2] Deploy via worker service on port 8788."
     );
     assert!(
         !guard_reply.context[0]
@@ -1774,4 +1772,110 @@ async fn curator_parses_think_and_prose_wrapped_json_tracks_errors_and_honors_al
         already_injected: std::collections::HashSet::new(),
     });
     assert!(wait_until(|| async { curator.metrics_snapshot().errors == 1 }).await);
+}
+
+#[tokio::test]
+async fn curator_replaces_rewritten_rules_with_source_text_and_dedups_by_text() {
+    let agentop = "For agentop work treat the main checkout as read-only.";
+    let disk = "On 17 Nov the session investigated macOS disk usage with du and ncdu.";
+    let triage = "The read-only Endurance triage subagent must not mutate tickets; it only reads and reports.";
+    let card = "Read the card with ticket_get before acting.";
+    let engine = mock_engine(vec![
+        json!({"id": "mem-247a864b", "content": agentop, "category": "rule"}),
+        json!({"id": "mem-18d75f9d", "content": disk, "category": "moment"}),
+        json!({"id": "mem-ba5c8ebf", "content": triage, "category": "rule"}),
+        json!({"id": "mem-5f384516", "content": "Endurance triage subagent runs read-only: no ticket_update or ticket_comment calls.", "category": "rule"}),
+        json!({"id": "mem-card-a", "content": card}),
+        json!({"id": "mem-card-b", "content": "Always read the card with `ticket_get` before acting on a ticket."}),
+    ])
+    .await;
+    let llm = mock_llm(
+        Duration::from_millis(5),
+        StatusCode::OK,
+        json!({
+            "items": [
+                {"text": "The OSS main worktree at /private/tmp/claude-501/s/oss-ro is read-only", "source_ids": ["mem-247a864b"]},
+                {"text": "The recent session is investigating macOS disk usage", "source_ids": ["mem-18d75f9d"]},
+                {"text": "Keep Endurance triage read-only: do not mutate tickets", "source_ids": ["mem-ba5c8ebf", "mem-5f384516"]},
+                {"text": "Read the card with ticket_get before acting.", "source_ids": ["mem-card-a"]},
+                {"text": "read the card with `ticket_get` before acting", "source_ids": ["mem-card-b"]}
+            ]
+        })
+        .to_string(),
+    )
+    .await;
+
+    let client = superaligned::Client::builder(&engine.url)
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let curator = Curator::new(
+        CuratorConfig {
+            mode: CuratorMode::Async,
+            base_url: Some(llm.base_url.clone()),
+            model: Some("curator-grounding".to_owned()),
+            api_key: None,
+            timeout_ms: 4_000,
+            max_items: 5,
+            max_tokens: 450,
+            ttl_secs: 300,
+            min_interval_ms: 0,
+            candidate_limit: 16,
+        },
+        client,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    curator.trigger(CuratorTrigger {
+        session_id: "s-ground-6eea87f6".to_owned(),
+        kind: CuratorTriggerKind::Prompt,
+        graph: "default".to_owned(),
+        workspace: Some("rhighs".to_owned()),
+        isolated_group_ws: None,
+        agent: None,
+        query: "file tickets for the injection findings".to_owned(),
+        recent_context: vec![(
+            "assistant".to_owned(),
+            "Working in /private/tmp/claude-501/s/oss-ro, the OSS main worktree.".to_owned(),
+        )],
+        already_injected: std::collections::HashSet::new(),
+    });
+
+    assert!(
+        wait_until(|| async { curator.metrics_snapshot().queued == 4 }).await,
+        "metrics={:?}",
+        curator.metrics_snapshot()
+    );
+    let m = curator.metrics_snapshot();
+    assert_eq!(m.rewrites_rejected, 3);
+    assert_eq!(m.dropped_dedup, 1);
+    assert_eq!(m.dropped_ungrounded, 0);
+
+    let (items, _) = curator.drain(
+        "s-ground-6eea87f6",
+        DrainBudget {
+            max_items: 8,
+            max_tokens: 2_000,
+            max_bytes: 16_384,
+        },
+        &std::collections::HashSet::new(),
+        &CuratorScope {
+            graph: "default".to_owned(),
+            workspace: Some("rhighs".to_owned()),
+            isolated_group_ws: None,
+        },
+    );
+    let texts: Vec<&str> = items.iter().map(|i| i.content.as_str()).collect();
+    assert_eq!(
+        texts,
+        vec![
+            format!("[curated | from:mem-247a864b] {agentop}"),
+            format!("[curated | from:mem-18d75f9d] {disk}"),
+            format!("[curated | from:mem-ba5c8ebf] {triage}"),
+            format!("[curated | from:mem-card-a] {card}"),
+        ]
+    );
+    let joined = texts.join("\n");
+    assert!(!joined.contains("oss-ro"));
+    assert!(!joined.contains("recent"));
+    assert!(!joined.contains("Keep Endurance triage"));
 }
