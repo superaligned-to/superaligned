@@ -49,6 +49,8 @@ async fn mock_engine(memories: Vec<Value>) -> MockEngine {
                     async move {
                         let session = b["sessionKey"].as_str().unwrap_or_default().to_owned();
                         let exclude = b["excludeSameSession"] == true;
+                        let prompt = b["prompt"].as_str().unwrap_or_default().to_lowercase();
+                        let traced = b["trace"] == true;
                         if let Ok(mut list) = c.lock() {
                             list.push((format!("/v1/graphs/{g}/recalls"), b));
                         }
@@ -56,7 +58,26 @@ async fn mock_engine(memories: Vec<Value>) -> MockEngine {
                             .iter()
                             .cloned()
                             .partition(|m| exclude && m["threadId"] == session.as_str());
+                        let (kept, weak): (Vec<Value>, Vec<Value>) =
+                            kept.into_iter().partition(|m| {
+                                !traced
+                                    || m["matches"].as_array().is_none_or(|terms| {
+                                        terms
+                                            .iter()
+                                            .filter_map(Value::as_str)
+                                            .any(|t| prompt.contains(t))
+                                    })
+                            });
                         let same: Vec<Value> = echo.iter().map(|m| m["id"].clone()).collect();
+                        let dropped: Vec<Value> = weak
+                            .iter()
+                            .map(|m| json!({"id": m["id"], "reason": "below_relevance_threshold"}))
+                            .collect();
+                        let selected: Vec<Value> = kept
+                            .iter()
+                            .filter(|m| m["neighbour"] != true)
+                            .map(|m| json!({"id": m["id"], "score": 1.0}))
+                            .collect();
                         Json(json!({
                             "context": "",
                             "truncated": false,
@@ -64,7 +85,8 @@ async fn mock_engine(memories: Vec<Value>) -> MockEngine {
                             "omitted": [],
                             "settings": {},
                             "memories": kept,
-                            "sameSessionIds": same
+                            "sameSessionIds": same,
+                            "trace": {"dropped": dropped, "selected": selected}
                         }))
                     }
                 }
@@ -2168,6 +2190,104 @@ async fn constraints_arrive_on_pre_tool_use_and_post_tool_use_injects_only_on_fa
             .any(|c| c.content.contains("[curated | from:mem-fact]")),
         "{:?}",
         failed.context
+    );
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn pre_tool_use_injects_only_constraints_about_the_call() {
+    let unrelated =
+        "Provider and harness options should be presented clearly in UI copy; include pi.";
+    let push = "Never force-push to shared branches.";
+    let users = "In the rhighs app, never delete users without explicit confirmation.";
+    let engine = mock_engine(vec![
+        json!({"id": "mem-ui", "category": "preference", "content": unrelated, "matches": ["superaligned", "timing", "provider"]}),
+        json!({"id": "mem-push", "category": "principle", "content": push, "matches": ["push", "force"]}),
+        json!({"id": "mem-users", "category": "principle", "content": users, "neighbour": true}),
+    ])
+    .await;
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.session_instructions = false;
+    let live = start(cfg).await;
+    let http = test_http();
+    let pre = |command: &str, description: &str| {
+        http.post(format!("{}/aclp/hooks/claude-code", live.base_url))
+            .json(&json!({
+                "hook_event_name": "PreToolUse",
+                "session_id": "s-relevance",
+                "cwd": "/Users/alice/repos/superaligned",
+                "tool_name": "Bash",
+                "tool_input": {"command": command, "description": description}
+            }))
+            .send()
+    };
+    let context = |body: &Value| {
+        body["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+
+    let looped: Value = pre(
+        "for f in /Users/alice/repos/superaligned/scripts/*.sh; do bash \"$f\"; done",
+        "Run each recall timing script for superaligned",
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"))
+    .json()
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!context(&looped).contains(unrelated), "{looped}");
+    assert!(!context(&looped).contains(push), "{looped}");
+    assert!(!context(&looped).contains(users), "{looped}");
+
+    let forced: Value = pre(
+        "git push --force origin main",
+        "Force push the rebased branch",
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"))
+    .json()
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(context(&forced).contains(push), "{forced}");
+    assert!(!context(&forced).contains(unrelated), "{forced}");
+    assert!(!context(&forced).contains(users), "{forced}");
+
+    let recalls = bodies(&engine.calls, "/recalls");
+    assert_eq!(recalls.len(), 2);
+    assert_eq!(
+        recalls[0]["prompt"],
+        "for f in scripts/*.sh; do bash \"$f\"; done"
+    );
+    assert_eq!(recalls[1]["prompt"], "git push --force origin main");
+    for r in &recalls {
+        assert_eq!(r["maxHops"], 0);
+        assert_eq!(r["trace"], true);
+    }
+    assert!(
+        wait_until(|| async {
+            let evs = bodies(&engine.calls, "/events");
+            let skipped = evs.iter().any(|ev| {
+                ev["payload"]["hookEvent"] == "PreToolUse"
+                    && ev["payload"]["items"] == json!([])
+                    && ev["payload"]["dropped"]
+                        == json!([{"kind": "memory", "reason": "relevance", "count": 3, "ids": ["mem-ui", "mem-push", "mem-users"]}])
+            });
+            let injected = evs.iter().any(|ev| {
+                ev["payload"]["hookEvent"] == "PreToolUse"
+                    && ev["targets"] == json!(["mem-push"])
+                    && ev["payload"]["dropped"]
+                        == json!([{"kind": "memory", "reason": "relevance", "count": 2, "ids": ["mem-ui", "mem-users"]}])
+            });
+            skipped && injected
+        })
+        .await,
+        "{:?}",
+        bodies(&engine.calls, "/events")
     );
 
     halt(live).await;
