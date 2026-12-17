@@ -172,3 +172,14 @@ pub fn pack_tracked(
     }
     (kept, dropped)
 }
+
+#[must_use]
+pub fn in_holdout(session: &str, rate: f64) -> bool {
+    if rate <= 0.0 {
+        return false;
+    }
+    let h = session.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    (h % 10_000) as f64 / 10_000.0 < rate
+}

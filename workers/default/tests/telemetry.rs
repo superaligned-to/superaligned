@@ -166,6 +166,7 @@ async fn worker_propagates_traceparent_exports_otlp_and_serves_metrics() {
         include_playbooks: true,
         playbook_index: false,
         min_relevance: None,
+        holdout_rate: 0.0,
         curator: CuratorConfig::default(),
         learning: LearningConfig {
             consolidation: false,

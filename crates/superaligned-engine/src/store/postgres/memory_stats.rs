@@ -230,7 +230,8 @@ fn injection_sql(with_ws: bool) -> String {
         case when jsonb_typeof(ge.payload->'tokensInjected') = 'number' \
         then (ge.payload->>'tokensInjected')::numeric::bigint else 0 end as tokens \
         from graph_events ge \
-        where ge.kind = $1 and ge.at >= $2::text::timestamptz {ws_pred}\
+        where ge.kind = $1 and ge.at >= $2::text::timestamptz \
+        and coalesce(ge.payload->>'holdout', '') <> 'true' {ws_pred}\
         {INJECTION_METRICS_TAIL}"
     )
 }
@@ -309,7 +310,8 @@ fn injection_quality_sql(with_ws: bool) -> String {
         coalesce(nullif(btrim(ge.agent), ''), 'unknown') as agent, \
         coalesce(ge.payload->>'hookEvent', '') as hook \
         from graph_events ge \
-        where ge.kind = $1 and ge.at >= $2::text::timestamptz {ws_pred}\
+        where ge.kind = $1 and ge.at >= $2::text::timestamptz \
+        and coalesce(ge.payload->>'holdout', '') <> 'true' {ws_pred}\
         {INJECTION_QUALITY_TAIL}"
     )
 }

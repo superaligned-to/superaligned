@@ -151,6 +151,7 @@ mod tests {
             include_playbooks: true,
             playbook_index: true,
             min_relevance: None,
+            holdout_rate: 0.0,
             curator: crate::config::CuratorConfig::default(),
             learning: crate::config::LearningConfig::default(),
             telemetry: crate::telemetry::WorkerTelemetryConfig::default(),

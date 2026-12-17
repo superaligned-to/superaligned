@@ -230,6 +230,7 @@ fn base_cfg(engine_url: &str, dir: &std::path::Path) -> WorkerConfig {
         include_playbooks: true,
         playbook_index: false,
         min_relevance: None,
+        holdout_rate: 0.0,
         curator: CuratorConfig::default(),
         learning: superaligned_worker::config::LearningConfig::default(),
         telemetry: superaligned_worker::telemetry::WorkerTelemetryConfig::default(),
@@ -2356,6 +2357,116 @@ async fn role_scoped_brief_memories_never_reach_the_orchestrating_session() {
         .unwrap_or_default();
     assert!(sent.contains("mem-rule"), "{sent}");
     assert!(!sent.contains("mem-brief"), "{sent}");
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn holdout_sessions_record_would_be_injections_but_receive_no_context() {
+    let push = "Never force-push to shared branches.";
+    let migrate = "Run billing migrations inside a maintenance window.";
+    let engine = mock_engine(vec![
+        json!({"id": "mem-push", "category": "principle", "content": push, "matches": ["push", "force"]}),
+        json!({"id": "mem-migrate", "category": "principle", "content": migrate, "matches": ["migration"]}),
+    ])
+    .await;
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.holdout_rate = 0.5;
+    let pick = |want: bool| {
+        (0..)
+            .map(|i| format!("s-arm-{i}"))
+            .find(|s| superaligned_worker::injection::in_holdout(s, 0.5) == want)
+            .unwrap_or_default()
+    };
+    let (held, treated) = (pick(true), pick(false));
+    let live = start(cfg).await;
+    let http = test_http();
+    let hook = |body: Value| {
+        let http = http.clone();
+        let url = format!("{}/aclp/hooks/claude-code", live.base_url);
+        async move {
+            http.post(url)
+                .json(&body)
+                .send()
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .json::<Value>()
+                .await
+                .unwrap_or_default()
+        }
+    };
+    let context = |body: &Value| {
+        body["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let cwd = "/Users/alice/repos/billing";
+    let mut replies = BTreeMap::new();
+    for s in [&held, &treated] {
+        let start = hook(json!({"hook_event_name": "SessionStart", "session_id": s, "cwd": cwd, "source": "startup"})).await;
+        let pre = hook(json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": s,
+            "cwd": cwd,
+            "tool_name": "Bash",
+            "tool_input": {"command": "git push --force origin main", "description": "Force push the rebased branch"}
+        }))
+        .await;
+        let prompt = hook(json!({"hook_event_name": "UserPromptSubmit", "session_id": s, "cwd": cwd, "prompt": "Write the billing migration for invoices"})).await;
+        hook(json!({"hook_event_name": "SessionEnd", "session_id": s, "cwd": cwd})).await;
+        replies.insert(
+            s.clone(),
+            [context(&start), context(&pre), context(&prompt)],
+        );
+    }
+    assert_eq!(
+        replies[&held],
+        [String::new(), String::new(), String::new()]
+    );
+    let [start, pre, prompt] = &replies[&treated];
+    assert!(start.contains("superaligned-memory"), "{start}");
+    assert!(pre.contains(push), "{pre}");
+    assert!(prompt.contains(migrate), "{prompt}");
+
+    let events_for = |s: &str, kind: &str| -> Vec<Value> {
+        bodies(&engine.calls, "/events")
+            .into_iter()
+            .filter(|ev| ev["sessionKey"] == s && ev["kind"] == kind)
+            .collect()
+    };
+    assert!(
+        wait_until(|| async {
+            [&held, &treated].iter().all(|s| {
+                events_for(s, "memory.injected").len() >= 2
+                    && events_for(s, "session.usage").len() == 1
+            })
+        })
+        .await,
+        "{:?}",
+        bodies(&engine.calls, "/events")
+    );
+    for (s, holdout) in [(&held, true), (&treated, false)] {
+        let injected = events_for(s, "memory.injected");
+        for hook_event in ["PreToolUse", "UserPromptSubmit"] {
+            let ev = injected
+                .iter()
+                .find(|ev| ev["payload"]["hookEvent"] == hook_event)
+                .unwrap_or_else(|| panic!("{hook_event}: {injected:?}"));
+            assert_eq!(ev["payload"]["holdout"] == true, holdout, "{ev}");
+            assert!(ev["payload"]["tokensInjected"].as_u64() > Some(0), "{ev}");
+        }
+        let pre_targets: Vec<Value> = injected
+            .iter()
+            .filter(|ev| ev["payload"]["hookEvent"] == "PreToolUse")
+            .map(|ev| ev["targets"].clone())
+            .collect();
+        assert_eq!(pre_targets, vec![json!(["mem-push"])], "{injected:?}");
+        let usage = &events_for(s, "session.usage")[0];
+        assert_eq!(usage["payload"]["holdout"], holdout, "{usage}");
+    }
 
     halt(live).await;
     let _ = std::fs::remove_dir_all(&dir);

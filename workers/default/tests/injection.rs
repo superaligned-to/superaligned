@@ -13,7 +13,7 @@ use superaligned_worker::config::{
     DEFAULT_LISTEN_ADDRESS, InferenceProvider, LearningConfig, WorkerConfig,
 };
 use superaligned_worker::hook::ContextItem;
-use superaligned_worker::injection::{DropReason, Injection, ItemKind, pack_tracked};
+use superaligned_worker::injection::{DropReason, Injection, ItemKind, in_holdout, pack_tracked};
 use superaligned_worker::telemetry::WorkerTelemetryConfig;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -54,6 +54,24 @@ fn pack_tracked_reports_budget_and_size_drops() {
     let (kept, dropped) = pack_tracked(items, 1, 600, 4096);
     assert_eq!(kept.len(), 1);
     assert_eq!(dropped, vec![("b".to_owned(), DropReason::Budget)]);
+}
+
+#[test]
+fn holdout_assignment_tracks_the_rate_and_nests_across_rates() {
+    let keys: Vec<String> = (0..20_000)
+        .map(|i| format!("{}", uuid::Uuid::from_u128(i * 0x9e37_79b9_7f4a_7c15)))
+        .collect();
+    assert!(keys.iter().all(|k| !in_holdout(k, 0.0)));
+    for rate in [0.05, 0.5] {
+        let held = keys.iter().filter(|k| in_holdout(k, rate)).count();
+        let share = held as f64 / keys.len() as f64;
+        assert!((share - rate).abs() < 0.01, "{rate}: {share}");
+    }
+    assert!(
+        keys.iter()
+            .filter(|k| in_holdout(k, 0.05))
+            .all(|k| in_holdout(k, 0.5))
+    );
 }
 
 #[test]
@@ -186,6 +204,7 @@ async fn user_prompt_submit_reports_injected_items_tokens_and_drop_reasons() {
         strict_workspace: true,
         include_playbooks: true,
         min_relevance: None,
+        holdout_rate: 0.0,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
         telemetry: WorkerTelemetryConfig::default(),
