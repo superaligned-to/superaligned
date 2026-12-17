@@ -87,6 +87,7 @@ struct Tally {
     displaced: usize,
     trap_q: usize,
     trapped: usize,
+    toks: Vec<usize>,
 }
 
 const FIRST: [&str; 40] = [
@@ -561,6 +562,168 @@ fn realistic_set() -> Dataset {
     }
 }
 
+fn dense_set() -> Dataset {
+    let docs = vec![
+        doc("The recall token budget defaults to 4000 tokens.", "fact"),
+        doc(
+            "Recall drops lexical hits below min_relevance 0.42.",
+            "fact",
+        ),
+        doc(
+            "Recall walks the graph up to 3 hops with beam width 16.",
+            "fact",
+        ),
+        doc("Recall diversifies results with MMR lambda 0.7.", "fact"),
+        doc(
+            "Recall excludes memories written in the same session.",
+            "fact",
+        ),
+        doc(
+            "Recall reserves part of the budget for playbook channels.",
+            "fact",
+        ),
+        doc(
+            "Recall packs transcript source turns into at most half of the budget.",
+            "fact",
+        ),
+        doc(
+            "Recall telemetry counts items filtered by budget, workspace and threshold.",
+            "fact",
+        ),
+        doc(
+            "The worker injects at most 600 tokens of recalled memories per prompt.",
+            "fact",
+        ),
+        doc(
+            "The worker dedups memories already delivered earlier in the session.",
+            "fact",
+        ),
+        doc(
+            "The worker curator extracts memories from transcripts after each turn.",
+            "fact",
+        ),
+        doc(
+            "The worker runs a recall on every submitted prompt through the hook.",
+            "fact",
+        ),
+        doc(
+            "The worker session start hook delivers active playbooks.",
+            "fact",
+        ),
+        doc(
+            "The worker reads its BYOK model key from the environment.",
+            "fact",
+        ),
+        doc(
+            "Release tags are vX.Y.Z and trigger release.yml and image.yml.",
+            "fact",
+        ),
+        doc(
+            "The release prepare script bumps the workspace version and refreshes Cargo.lock.",
+            "fact",
+        ),
+        doc(
+            "Release notes are generated with git-cliff from conventional commits.",
+            "fact",
+        ),
+        doc(
+            "A release regenerates docs/openapi.json and the SDK contract copies.",
+            "fact",
+        ),
+        doc("Release images are pushed to GHCR by image.yml.", "fact"),
+        doc(
+            "Tests read SUPERALIGNED_TEST_DATABASE_URL and need PostgreSQL 18.",
+            "fact",
+        ),
+        doc(
+            "Tests must never connect to the shared staging server on port 54329.",
+            "preference",
+        ),
+        doc(
+            "The recall quality eval is an ignored test run by hand.",
+            "fact",
+        ),
+        doc(
+            "Wire tests start the engine server on a random port.",
+            "fact",
+        ),
+        doc("The local engine server listens on port 8787.", "fact"),
+        doc(
+            "The engine stores memories, edges and events in PostgreSQL.",
+            "fact",
+        ),
+        doc(
+            "The engine serves MCP tools and an HTTP API from one binary.",
+            "fact",
+        ),
+        doc(
+            "The engine exposes recall, remember, correct and forget as MCP tools.",
+            "fact",
+        ),
+        doc(
+            "Playbooks are procedures with ordered steps stored as memories.",
+            "fact",
+        ),
+        doc(
+            "Playbook outcomes are reported with report_playbook_outcome.",
+            "fact",
+        ),
+        doc(
+            "Duplicate playbooks are created when worker extraction misses an upsert key.",
+            "fact",
+        ),
+        doc(
+            "Embeddings min_cosine defaults to 0.38, or 0.48 for qwen3 models.",
+            "fact",
+        ),
+        doc(
+            "Ollama serves qwen3-embedding:0.6b on port 11434 for local embeddings.",
+            "fact",
+        ),
+        doc(
+            "Branch names must look like feat/description or fix/description.",
+            "decision",
+        ),
+        doc(
+            "Commit titles follow type(scope): summary with no body or trailers.",
+            "decision",
+        ),
+        doc(
+            "Parallel agents each work in their own git worktree.",
+            "decision",
+        ),
+        doc(
+            "Use pnpm for every JavaScript package, never npm or yarn.",
+            "decision",
+        ),
+    ];
+    let queries = vec![
+        query("what is the default recall token budget?", &[0]),
+        query("how deep does recall walk the graph?", &[2]),
+        query("which MMR lambda does recall use?", &[3]),
+        query("how many tokens does the worker inject per prompt?", &[8]),
+        query("which port does the local engine server listen on?", &[23]),
+        query("which port must tests never connect to?", &[20]),
+        query("how are release notes generated?", &[16]),
+        query("where are release images pushed?", &[18]),
+        query("why are there duplicate playbooks?", &[29]),
+        query("what cosine threshold do qwen3 embeddings use?", &[30]),
+        query("how do we cut a release?", &[14, 15, 16, 17, 18]),
+        query("what does the worker do?", &[8, 9, 10, 11, 12, 13]),
+        query(
+            "how does recall filter and pack memories?",
+            &[0, 1, 2, 3, 4, 5, 6, 7],
+        ),
+        query("what do tests need?", &[19, 20, 21, 22]),
+        query("recommend a good pasta recipe", &[]),
+    ];
+    Dataset {
+        name: "dense",
+        docs,
+        queries,
+    }
+}
+
 fn tokens(text: &str) -> Vec<String> {
     text.to_lowercase()
         .split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '-' || c == ':'))
@@ -903,6 +1066,7 @@ async fn run(ds: &Dataset, lane: &Lane) -> Report {
             .copied()
             .collect();
         for (t, got) in tallies.iter_mut().zip(&lists) {
+            t.toks.push(packed_tokens(got, &ds.docs));
             if gold.is_empty() {
                 t.trap_q += 1;
                 t.trapped += usize::from(!got.is_empty());
@@ -929,6 +1093,24 @@ async fn run(ds: &Dataset, lane: &Lane) -> Report {
     }
 }
 
+fn packed_tokens(got: &[usize], docs: &[Doc]) -> usize {
+    let mut used = 0;
+    for &i in got {
+        let n = docs[i].text.chars().count().div_ceil(4);
+        if used + n > BUDGET_TOKENS as usize {
+            break;
+        }
+        used += n;
+    }
+    used
+}
+
+fn median(xs: &[usize]) -> usize {
+    let mut v = xs.to_vec();
+    v.sort_unstable();
+    v.get(v.len() / 2).copied().unwrap_or(0)
+}
+
 fn ratio(n: usize, d: usize) -> String {
     if d == 0 {
         return "-".to_owned();
@@ -946,7 +1128,7 @@ fn mean(x: f64, d: usize) -> String {
 #[tokio::test]
 #[ignore = "retrieval-quality eval: needs SUPERALIGNED_TEST_DATABASE_URL, run by hand"]
 async fn recall_quality_eval() {
-    let sets = [limit_set(), paraphrase_set(), realistic_set()];
+    let sets = [limit_set(), paraphrase_set(), realistic_set(), dense_set()];
     for lane in lanes() {
         let started = Instant::now();
         println!(
@@ -954,8 +1136,8 @@ async fn recall_quality_eval() {
             lane.label, lane.min_cosine, DEFAULT_MIN_RELEVANCE
         );
         println!(
-            "{:<11} {:<7} {:>4} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6}",
-            "dataset", "arm", "q", "r@5", "r@10", "r@20", "ndcg10", "disp", "trap"
+            "{:<11} {:<7} {:>4} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6} {:>6}",
+            "dataset", "arm", "q", "r@5", "r@10", "r@20", "ndcg10", "disp", "trap", "tok50"
         );
         let mut parity: Vec<String> = Vec::new();
         let mut diff = 0;
@@ -963,7 +1145,7 @@ async fn recall_quality_eval() {
             let rep = run(ds, &lane).await;
             for (arm, t) in ARMS.iter().zip(&rep.tallies) {
                 println!(
-                    "{:<11} {:<7} {:>4} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6}",
+                    "{:<11} {:<7} {:>4} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6} {:>6}",
                     ds.name,
                     arm.name(),
                     t.gold_q,
@@ -973,6 +1155,7 @@ async fn recall_quality_eval() {
                     mean(t.ndcg, t.gold_q),
                     ratio(t.displaced, t.disp_q),
                     ratio(t.trapped, t.trap_q),
+                    median(&t.toks),
                 );
             }
             diff += rep.parity_diff;

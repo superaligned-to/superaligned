@@ -76,7 +76,7 @@ curl -fsS http://127.0.0.1:8787/v1/recalls \
   -d '{"prompt": "How do we deploy services?", "workspace": "backend", "strictWorkspace": true, "minRelevance": 0.42}'
 ```
 
-Recall filters out cross-workspace memories by default when `workspace` is set (`strictWorkspace: true`, CLI `--strict-workspace=false` to broaden), drops low-signal matches below the minimum relevance threshold (`minRelevance`, default `0.42`, `0` disables), and excludes retired or archived items unless `includeArchived: true` (`--include-archived`) is passed.
+Recall filters out cross-workspace memories by default when `workspace` is set (`strictWorkspace: true`, CLI `--strict-workspace=false` to broaden), drops low-signal matches below the minimum relevance threshold (`minRelevance`, default `0.42`, `0` disables) and stops at the first sharp relevance drop (a match scoring under 35% of the one ranked above it), so a narrow question gets a short answer instead of a full budget, and excludes retired or archived items unless `includeArchived: true` (`--include-archived`) is passed.
 
 For named graphs, ontologies, and traversals, see [api.md](api.md), [tools.md](tools.md), and [sdks.md](sdks.md). From the CLI, switch active graphs with `superaligned graph create <name> --use`, `superaligned graph use <name>`, and `superaligned graph current`, and inspect or tune worker retrieval and curator settings with `superaligned config show`.
 

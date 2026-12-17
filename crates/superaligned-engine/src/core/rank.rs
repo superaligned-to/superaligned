@@ -25,6 +25,7 @@ use crate::store::port::EntityVectorHit;
 const ARTIFACT_PREFIXES: [&str; 2] = ["artifacts/", "work/"];
 pub const DEFAULT_MIN_RELEVANCE: f64 = 0.42;
 const RELATIVE_TAIL_RATIO: f64 = 0.25;
+const RELEVANCE_DROP_RATIO: f64 = 0.35;
 const ENTITY_FALLBACK_MAX_DEGREE: usize = 200;
 
 fn resolve_entity_ref(entity_ref: &str, aliases: Option<&AliasTable>) -> String {
@@ -2026,10 +2027,14 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
 
     if request.min_relevance > 0.0 && !ranked.is_empty() {
         let floor = ranked[0].score * RELATIVE_TAIL_RATIO;
+        let cliff = ranked
+            .windows(2)
+            .position(|w| w[1].score < w[0].score * RELEVANCE_DROP_RATIO)
+            .map_or(ranked.len(), |i| i + 1);
         let mut kept = Vec::with_capacity(ranked.len());
-        for entry in ranked {
+        for (idx, entry) in ranked.into_iter().enumerate() {
             let id = entry.file.frontmatter.id().unwrap_or_default().to_owned();
-            if entry.score < floor && !role_protected_ids.contains(&id) {
+            if (entry.score < floor || idx >= cliff) && !role_protected_ids.contains(&id) {
                 if !id.is_empty() && dropped_ids.insert(id.clone()) {
                     dropped.push(DroppedCandidate {
                         id,
@@ -3002,6 +3007,67 @@ mod tests {
         let hybrid = rank_seeded(&deps, &req, seeded(true));
         assert_eq!(ids(&hybrid.picked), ids(&bm25.picked));
         assert_eq!(ids(&bm25.picked).first().copied(), Some("deploy"));
+    }
+
+    #[test]
+    fn ranking_stops_at_the_first_relevance_drop_but_keeps_a_plateau() {
+        let files: Vec<MemoryFile> = ["a", "b", "c", "d", "e"]
+            .iter()
+            .map(|id| mem(id, &format!("staging port note {id}"), "team", &[]))
+            .collect();
+        let mut source = MapSource::new();
+        for f in &files {
+            source.push(f.clone());
+        }
+        let mut search = LocalSearchBackend::new(&source);
+        let deps = RankDeps {
+            source: &source,
+            search: &mut search,
+            now_ms: JUL_MS,
+            graph: None,
+            aliases: None,
+            scope_index: None,
+        };
+        let req = RankRequest {
+            min_relevance: DEFAULT_MIN_RELEVANCE,
+            ..request(weights())
+        };
+        let seeded = |scores: &[(&str, f64)]| SeedOutcome {
+            lexical: scores
+                .iter()
+                .map(|(id, s)| SearchHit::with_relevance(*id, *s, 1.0))
+                .collect(),
+            vector: Vec::new(),
+            lexical_cosines: HashMap::new(),
+            entity_vector: Vec::new(),
+            min_cosine: 0.0,
+            vector_used: false,
+            vector_degraded: false,
+            dropped: Vec::new(),
+            as_of_ms: JUL_MS,
+        };
+        let narrow = [("a", 10.0), ("b", 3.0), ("c", 2.9), ("d", 2.8)];
+        let got = rank_seeded(&deps, &req, seeded(&narrow));
+        assert_eq!(ids(&got.ranked), ["a"]);
+        assert!(
+            ["b", "c", "d"].iter().all(|id| got
+                .dropped
+                .iter()
+                .any(|d| d.id == *id && d.reason == "below_relevance_threshold")),
+            "{:?}",
+            got.dropped
+        );
+
+        let broad = [("a", 10.0), ("b", 9.0), ("c", 7.5), ("d", 6.0), ("e", 4.5)];
+        let got = rank_seeded(&deps, &req, seeded(&broad));
+        assert_eq!(ids(&got.ranked), ["a", "b", "c", "d", "e"]);
+
+        let off = RankRequest {
+            min_relevance: 0.0,
+            ..req
+        };
+        let got = rank_seeded(&deps, &off, seeded(&narrow));
+        assert_eq!(ids(&got.ranked), ["a", "b", "c", "d"]);
     }
 
     #[test]
