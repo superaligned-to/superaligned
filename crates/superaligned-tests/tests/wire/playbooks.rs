@@ -407,6 +407,7 @@ async fn playbook_crud_cohesive_recall_staleness_report_mcp_and_delete() {
         Some(json!({
             "outcome": "failed",
             "agent": "codex",
+            "sessionKey": "s-codex-7",
             "failedStepId": step2_id,
             "note": "Lock timeout during alter table",
             "guard": {
@@ -441,11 +442,41 @@ async fn playbook_crud_cohesive_recall_staleness_report_mcp_and_delete() {
         json!({
             "id": pb_id,
             "outcome": "succeeded",
-            "agent": "claude-code"
+            "agent": "claude-code",
+            "session_key": "s-claude-9"
         }),
     )
     .await;
     assert_eq!(mcp_ok["ok"], json!(true));
+    let report_events = json_ok(
+        port,
+        None,
+        "GET",
+        &format!(
+            "/v1/graphs/default/events?kind=playbook.failed,playbook.succeeded&target={pb_id}"
+        ),
+        None,
+    )
+    .await;
+    let report_sessions: Vec<(String, String)> = report_events["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| {
+            (
+                e["kind"].as_str().unwrap_or_default().to_owned(),
+                e["sessionKey"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        report_sessions,
+        vec![
+            ("playbook.failed".to_owned(), "s-codex-7".to_owned()),
+            ("playbook.succeeded".to_owned(), "s-claude-9".to_owned()),
+        ],
+        "{report_events}"
+    );
     assert_eq!(mcp_ok["playbook"]["lifecycle"], json!("active"));
     assert_eq!(mcp_ok["playbook"]["successCount"], json!(3));
     assert!(mcp_ok["playbook"]["staleReason"].is_null());
@@ -996,7 +1027,7 @@ async fn custom_agent_ontology_and_toggle_off() {
 }
 
 #[tokio::test]
-async fn v14_to_v15_migration_and_consolidate_dormancy_and_pruning() {
+async fn v14_to_v16_migration_and_consolidate_dormancy_and_pruning() {
     let dir = temp_dir("pg-v14-migrate-");
     let raw_url = std::env::var("SUPERALIGNED_TEST_DATABASE_URL")
         .unwrap_or_else(|_| panic!("SUPERALIGNED_TEST_DATABASE_URL must be set"));
@@ -1117,9 +1148,18 @@ async fn v14_to_v15_migration_and_consolidate_dormancy_and_pruning() {
             workspace: Some("billing".to_owned()),
             memory_ids: vec!["m-old".to_owned()],
             playbook_ids: vec![pb_id.clone()],
+            telemetry: Some(json!({"tokensInjected": 42, "vectorUsed": false})),
         })
         .await
         .unwrap_or_else(|e| panic!("{e}"));
+    let persisted = client
+        .query_one(
+            "select (telemetry->>'tokensInjected')::bigint from recall_events where 'm-old' = any(memory_ids)",
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("telemetry column: {e}"));
+    assert_eq!(persisted.get::<_, i64>(0), 42);
 
     let t1_ms = parse_instant("2026-04-10T00:00:00.000Z").unwrap_or(0.0);
     clock_ms.store(t1_ms as u64, Ordering::SeqCst);
@@ -1325,7 +1365,7 @@ async fn budget_starvation_reserves_playbook_budget_and_renders_stale_warning_fi
 
 #[tokio::test]
 async fn precision_gate_blocks_false_positives_single_words_step_only_and_second_slot_pollution() {
-    let (live, _dir) = start(json!({})).await;
+    let (live, dir) = start(json!({})).await;
     let port = live.port();
 
     let applied = json_ok(
@@ -1476,6 +1516,46 @@ async fn precision_gate_blocks_false_positives_single_words_step_only_and_second
     )
     .await;
     assert_eq!(focused["playbookIds"], json!([pb_mig_id]), "{focused}");
+    let second = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "deploy production migration docker run migrate container then reset local postgres container",
+            "workspace": "superaligned",
+            "sessionKey": "s-gate"
+        })),
+    )
+    .await;
+    assert_eq!(second["playbookIds"], json!([pb_mig_id]), "{second}");
+    let _ = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7",
+        None,
+    )
+    .await;
+    let raw_url = std::env::var("SUPERALIGNED_TEST_DATABASE_URL")
+        .unwrap_or_else(|_| panic!("SUPERALIGNED_TEST_DATABASE_URL must be set"));
+    let (client, conn) = tokio_postgres::connect(&raw_url, tokio_postgres::NoTls)
+        .await
+        .unwrap_or_else(|e| panic!("connect: {e}"));
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let gated = client
+        .query_one(
+            &format!(
+                "select (telemetry->>'filteredByRatioGate')::bigint from \"{}\".recall_events where session_key = 's-gate'",
+                dir.schema()
+            ),
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("ratio gate telemetry: {e}"));
+    assert_eq!(gated.get::<_, i64>(0), 1);
 
     live.stop().await;
 }
@@ -2149,6 +2229,19 @@ async fn reuse_ledger_attributes_playbook_and_custom_runbook_cross_harness_trans
         })),
     )
     .await;
+    let fallback = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/default/events?kind=playbook.succeeded&target={pb_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        fallback["events"][0]["sessionKey"],
+        json!(format!("playbook:{pb_id}")),
+        "{fallback}"
+    );
 
     let reuse = json_ok(
         port,
@@ -2741,6 +2834,166 @@ async fn duplicates_report_groups_near_duplicates_and_merge_folds_them() {
     )
     .await;
     assert_eq!(listed["summary"]["total"], json!(2));
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
+    let (live, dir) = start(json!({})).await;
+    let port = live.port();
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "operations": [{
+                "op": "write",
+                "category": "decision",
+                "content": "Always compile engine workspace with locked cargo dependencies.",
+                "workspace": "superaligned"
+            }]
+        })),
+    )
+    .await;
+    let recalled = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "how should we compile engine workspace with cargo dependencies",
+            "workspace": "superaligned",
+            "agent": "claude-code",
+            "sessionKey": "s-tel"
+        })),
+    )
+    .await;
+    let tokens = recalled["telemetry"]["tokensInjected"]
+        .as_i64()
+        .unwrap_or(0);
+    assert!(tokens > 0, "{recalled}");
+
+    let injections = [
+        (
+            "s-a",
+            json!([
+                {"id": "m1", "kind": "memory", "tokens": 100},
+                {"id": "pb1", "kind": "playbook", "tokens": 300}
+            ]),
+            400,
+        ),
+        (
+            "s-a",
+            json!([
+                {"id": "m1", "kind": "memory", "tokens": 100},
+                {"id": "m2", "kind": "memory", "tokens": 50}
+            ]),
+            150,
+        ),
+        (
+            "s-b",
+            json!([
+                {"id": "m1", "kind": "memory", "tokens": 100},
+                {"id": "curated:m3", "kind": "curator", "tokens": 20}
+            ]),
+            120,
+        ),
+    ];
+    for (session, items, total) in injections {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.injected",
+                "sessionKey": session,
+                "agent": "claude-code",
+                "workspace": "superaligned",
+                "targets": ["m1"],
+                "payload": {
+                    "hookEvent": "UserPromptSubmit",
+                    "tokensInjected": total,
+                    "items": items,
+                    "dropped": [{"kind": "memory", "reason": "budget", "count": 1, "ids": ["m9"]}]
+                }
+            })),
+        )
+        .await;
+    }
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/events",
+        Some(json!({
+            "kind": "memory.injected",
+            "sessionKey": "s-other",
+            "workspace": "elsewhere",
+            "payload": {"tokensInjected": "bogus", "items": "bogus"}
+        })),
+    )
+    .await;
+
+    let reuse = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7&workspace=superaligned",
+        None,
+    )
+    .await;
+    let t = &reuse["totals"];
+    assert_eq!(t["recalls"], json!(1), "{reuse}");
+    assert_eq!(t["injections"], json!(3), "{reuse}");
+    assert_eq!(t["memoriesInjected"], json!(4), "{reuse}");
+    assert_eq!(t["playbooksInjected"], json!(1), "{reuse}");
+    assert_eq!(t["curatedInjected"], json!(1), "{reuse}");
+    assert_eq!(t["tokensInjectedP50"], json!(150), "{reuse}");
+    assert_eq!(t["tokensInjectedP95"], json!(400), "{reuse}");
+    let rate = t["inSessionRepeatRate"].as_f64().unwrap_or(-1.0);
+    assert!((rate - 1.0 / 6.0).abs() < 1e-9, "{reuse}");
+    assert!(t["memoriesDelivered"].is_u64(), "{reuse}");
+
+    let all = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7",
+        None,
+    )
+    .await;
+    assert_eq!(all["totals"]["injections"], json!(4), "{all}");
+    assert_eq!(all["totals"]["memoriesInjected"], json!(4), "{all}");
+
+    let raw_url = std::env::var("SUPERALIGNED_TEST_DATABASE_URL")
+        .unwrap_or_else(|_| panic!("SUPERALIGNED_TEST_DATABASE_URL must be set"));
+    let (client, conn) = tokio_postgres::connect(&raw_url, tokio_postgres::NoTls)
+        .await
+        .unwrap_or_else(|e| panic!("connect: {e}"));
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let row = client
+        .query_one(
+            &format!(
+                "select telemetry::text from \"{}\".recall_events where session_key = 's-tel'",
+                dir.schema()
+            ),
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("recall telemetry: {e}"));
+    let stored: Value = serde_json::from_str(&row.get::<_, String>(0))
+        .unwrap_or_else(|e| panic!("telemetry json: {e}"));
+    assert_eq!(stored["tokensInjected"], json!(tokens), "{stored}");
+    assert!(stored["vectorUsed"].is_boolean(), "{stored}");
+    assert!(stored["filteredByBudget"].is_u64(), "{stored}");
+    assert_eq!(stored["filteredByRatioGate"], json!(0), "{stored}");
 
     live.stop().await;
 }

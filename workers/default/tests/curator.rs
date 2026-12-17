@@ -1730,6 +1730,7 @@ async fn curator_parses_think_and_prose_wrapped_json_tracks_errors_and_honors_al
         .unwrap_or_default();
     assert_eq!(recalls.len(), 1);
     assert_eq!(recalls[0]["strictWorkspace"], false);
+    assert_eq!(recalls[0]["includePlaybooks"], false);
 
     let (items_think, _) = curator.drain(
         "s-think",

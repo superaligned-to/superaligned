@@ -2017,6 +2017,10 @@
           "type": "string",
           "description": "optional agent or harness identifier reporting the outcome"
         },
+        "session_key": {
+          "type": "string",
+          "description": "optional session key of the run that received the playbook, so outcomes join to injection events"
+        },
         "failed_step_id": {
           "type": "string",
           "description": "optional step node id that failed"

@@ -6,8 +6,8 @@ use tokio_postgres::types::ToSql;
 use super::*;
 use crate::store::port::{
     AgentReuseRow, CrossHarnessFlowRow, DailyReuseRow, GraphEventQuery, GraphEventRecord,
-    GraphEventWrite, RecallEventRecord, RecentTransferRow, ReuseMetricsAggregate,
-    StoredRecallEvent,
+    GraphEventWrite, INJECTION_EVENT_KIND, InjectionMetrics, RecallEventRecord, RecentTransferRow,
+    ReuseMetricsAggregate, StoredRecallEvent,
 };
 
 const LOCK_RECORDS: &str = "select id from nodes \
@@ -24,8 +24,8 @@ on conflict (node_id) do update set recurrence_count = coalesce(node_counters.re
 first_seen = coalesce(node_counters.first_seen, excluded.first_seen), \
 last_seen = greatest(coalesce(node_counters.last_seen, ''), excluded.last_seen)";
 
-const INSERT_RECALL_EVENT: &str = "insert into recall_events(at, actor, agent, session_key, workspace, memory_ids, playbook_ids) \
-values (coalesce(nullif($1, '')::timestamptz, now()), $2, $3, $4, $5, $6, $7)";
+const INSERT_RECALL_EVENT: &str = "insert into recall_events(at, actor, agent, session_key, workspace, memory_ids, playbook_ids, telemetry) \
+values (coalesce(nullif($1, '')::timestamptz, now()), $2, $3, $4, $5, $6, $7, $8::text::jsonb)";
 
 const PRUNE_RECALL_EVENTS: &str = "delete from recall_events where at < $1::text::timestamptz";
 
@@ -196,6 +196,44 @@ coalesce((select jsonb_agg(jsonb_build_object('from_agent', from_agent, 'to_agen
 coalesce((select jsonb_agg(jsonb_build_object('date', date, 'recalls', recalls, 'cross_harness_reuses', cross_harness_reuses, 'playbook_recalls', playbook_recalls) order by date collate \"C\" asc) from daily_rows), '[]'::jsonb)::text, \
 coalesce((select jsonb_agg(jsonb_build_object('at', at, 'memory_id', mem_id, 'content_snippet', content_snippet, 'fallback_label', fallback_label, 'node_type', node_type, 'workspace', workspace, 'from_agent', from_agent, 'to_agent', to_agent, 'actor', actor) order by at_ts desc, ev_id desc, ord asc) from recent_rows), '[]'::jsonb)::text";
 
+const INJECTION_METRICS_TAIL: &str = "), \
+items as (\
+select ev.id, ev.at, ev.sk, it->>'id' as item_id, it->>'kind' as item_kind from ev \
+cross join lateral jsonb_array_elements(\
+case when jsonb_typeof(ev.payload->'items') = 'array' then ev.payload->'items' else '[]'::jsonb end\
+) it where it->>'id' is not null\
+), \
+ranked as (\
+select row_number() over (partition by sk, item_id order by at, id) as rn from items\
+) \
+select \
+(select count(*)::bigint from ev), \
+(select count(*)::bigint from items where item_kind = 'memory'), \
+(select count(*)::bigint from items where item_kind = 'playbook'), \
+(select count(*)::bigint from items where item_kind = 'curator'), \
+(select count(*)::bigint from items), \
+(select count(*)::bigint from ranked where rn > 1), \
+coalesce((select percentile_disc(0.5) within group (order by tokens) from ev), 0)::bigint, \
+coalesce((select percentile_disc(0.95) within group (order by tokens) from ev), 0)::bigint";
+
+fn injection_sql(with_ws: bool) -> String {
+    let ws_pred = if with_ws {
+        "and lower(btrim(coalesce(ge.workspace, ''))) = lower(btrim($3))"
+    } else {
+        ""
+    };
+    format!(
+        "with ev as (\
+        select ge.id, ge.at, ge.payload, \
+        coalesce(nullif(btrim(ge.session_key), ''), 'event:' || ge.id::text) as sk, \
+        case when jsonb_typeof(ge.payload->'tokensInjected') = 'number' \
+        then (ge.payload->>'tokensInjected')::numeric::bigint else 0 end as tokens \
+        from graph_events ge \
+        where ge.kind = $1 and ge.at >= $2::text::timestamptz {ws_pred}\
+        {INJECTION_METRICS_TAIL}"
+    )
+}
+
 #[derive(Deserialize)]
 struct RawAgentReuse {
     agent: String,
@@ -304,6 +342,7 @@ impl Backend {
         &self,
         event: &RecallEventRecord,
     ) -> Result<(), StoreError> {
+        let telemetry = event.telemetry.as_ref().map(Value::to_string);
         self.transaction_result(|| async {
             self.active_client()?
                 .execute(
@@ -316,6 +355,7 @@ impl Backend {
                         &event.workspace,
                         &event.memory_ids,
                         &event.playbook_ids,
+                        &telemetry,
                     ],
                 )
                 .await
@@ -481,6 +521,44 @@ impl Backend {
                 playbook_ids: row.get(7),
             })
             .collect())
+    }
+
+    pub(super) async fn injection_metrics(
+        &self,
+        since_iso: &str,
+        workspace: Option<&str>,
+    ) -> Result<InjectionMetrics, StoreError> {
+        let client = self.work_client().await?;
+        let trimmed_ws = workspace.map(str::trim).filter(|s| !s.is_empty());
+        let row = match trimmed_ws {
+            Some(ws) => {
+                client
+                    .client()
+                    .query_one(
+                        &injection_sql(true),
+                        &[&INJECTION_EVENT_KIND, &since_iso, &ws],
+                    )
+                    .await
+            }
+            None => {
+                client
+                    .client()
+                    .query_one(&injection_sql(false), &[&INJECTION_EVENT_KIND, &since_iso])
+                    .await
+            }
+        }
+        .map_err(store_error)?;
+        let to_usize = |col: usize| usize::try_from(row.get::<_, i64>(col)).unwrap_or(0);
+        Ok(InjectionMetrics {
+            injections: to_usize(0),
+            memories_injected: to_usize(1),
+            playbooks_injected: to_usize(2),
+            curated_injected: to_usize(3),
+            items_injected: to_usize(4),
+            in_session_repeats: to_usize(5),
+            tokens_p50: to_usize(6),
+            tokens_p95: to_usize(7),
+        })
     }
 
     pub(super) async fn record_graph_event(

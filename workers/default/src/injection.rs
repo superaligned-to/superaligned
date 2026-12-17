@@ -1,0 +1,168 @@
+use std::collections::{BTreeMap, HashSet};
+
+use serde_json::{Value, json};
+use superaligned::aclp::ContextItem;
+
+use crate::curator::estimate_tokens;
+
+pub const EVENT_KIND: &str = "memory.injected";
+
+const CURATED_PREFIX: &str = "curated:";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ItemKind {
+    Memory,
+    Playbook,
+    Curator,
+}
+
+impl ItemKind {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Memory => "memory",
+            Self::Playbook => "playbook",
+            Self::Curator => "curator",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DropReason {
+    Budget,
+    Size,
+    Dedup,
+    Workspace,
+}
+
+impl DropReason {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Budget => "budget",
+            Self::Size => "size",
+            Self::Dedup => "dedup",
+            Self::Workspace => "workspace",
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Injection {
+    items: Vec<(String, ItemKind, usize)>,
+    dropped: BTreeMap<(ItemKind, DropReason), Vec<String>>,
+}
+
+impl Injection {
+    pub fn add(&mut self, kind: ItemKind, items: &[ContextItem]) {
+        for item in items {
+            if let Some(id) = item.id.as_deref() {
+                self.items
+                    .push((id.to_owned(), kind, estimate_tokens(&item.content)));
+            }
+        }
+    }
+
+    pub fn drop_ids(
+        &mut self,
+        kind: ItemKind,
+        reason: DropReason,
+        ids: impl IntoIterator<Item = String>,
+    ) {
+        let mut ids = ids.into_iter().peekable();
+        if ids.peek().is_some() {
+            self.dropped.entry((kind, reason)).or_default().extend(ids);
+        }
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty() && self.dropped.is_empty()
+    }
+
+    #[must_use]
+    pub fn tokens(&self) -> usize {
+        self.items.iter().map(|(_, _, t)| t).sum()
+    }
+
+    #[must_use]
+    pub fn targets(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (id, _, _) in &self.items {
+            match id.strip_prefix(CURATED_PREFIX) {
+                Some(srcs) => out.extend(srcs.split(',').map(str::to_owned)),
+                None => out.push(id.clone()),
+            }
+        }
+        let mut seen = HashSet::new();
+        out.retain(|id| !id.is_empty() && seen.insert(id.clone()));
+        out
+    }
+
+    #[must_use]
+    pub fn payload(&self, hook: &str) -> BTreeMap<String, Value> {
+        let items: Vec<Value> = self
+            .items
+            .iter()
+            .map(|(id, kind, tokens)| json!({"id": id, "kind": kind.as_str(), "tokens": tokens}))
+            .collect();
+        let dropped: Vec<Value> = self
+            .dropped
+            .iter()
+            .map(|((kind, reason), ids)| {
+                json!({
+                    "kind": kind.as_str(),
+                    "reason": reason.as_str(),
+                    "count": ids.len(),
+                    "ids": ids,
+                })
+            })
+            .collect();
+        BTreeMap::from([
+            ("hookEvent".to_owned(), Value::String(hook.to_owned())),
+            ("tokensInjected".to_owned(), json!(self.tokens())),
+            ("items".to_owned(), Value::Array(items)),
+            ("dropped".to_owned(), Value::Array(dropped)),
+        ])
+    }
+}
+
+#[must_use]
+pub fn pack_tracked(
+    items: Vec<ContextItem>,
+    max_items: usize,
+    max_tokens: usize,
+    max_bytes: usize,
+) -> (Vec<ContextItem>, Vec<(String, DropReason)>) {
+    let mut kept = Vec::new();
+    let mut dropped = Vec::new();
+    let mut used_tokens = 0usize;
+    let mut used_bytes = 2usize;
+    for item in items {
+        let Some(id) = item.id.clone().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        if item.content.trim().is_empty() {
+            continue;
+        }
+        if max_items == 0 || max_tokens == 0 || max_bytes < 2 || kept.len() >= max_items {
+            dropped.push((id, DropReason::Budget));
+            continue;
+        }
+        let tokens = estimate_tokens(&item.content);
+        let encoded = serde_json::to_vec(&item).map_or(usize::MAX, |b| b.len());
+        let byte_cost = encoded.saturating_add(usize::from(!kept.is_empty()));
+        if used_tokens.saturating_add(tokens) > max_tokens {
+            dropped.push((id, DropReason::Budget));
+            continue;
+        }
+        if used_bytes.saturating_add(byte_cost) > max_bytes {
+            dropped.push((id, DropReason::Size));
+            continue;
+        }
+        used_tokens = used_tokens.saturating_add(tokens);
+        used_bytes = used_bytes.saturating_add(byte_cost);
+        kept.push(item);
+    }
+    (kept, dropped)
+}

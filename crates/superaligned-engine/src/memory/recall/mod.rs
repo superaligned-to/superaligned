@@ -191,6 +191,8 @@ pub struct RecallTelemetry {
     #[serde(default)]
     pub filtered_by_similarity: usize,
     #[serde(default)]
+    pub filtered_by_ratio_gate: usize,
+    #[serde(default)]
     pub vector_used: bool,
     #[serde(default)]
     pub vector_degraded: bool,
@@ -764,6 +766,7 @@ fn build_telemetry(
         filtered_by_archived,
         filtered_by_budget,
         filtered_by_similarity,
+        filtered_by_ratio_gate: 0,
         vector_used,
         vector_degraded,
     }

@@ -30,6 +30,7 @@ pub(crate) struct PlannedChannels<'a> {
     pub reserved_chars: usize,
     pub reserved_tokens: usize,
     pub truncated: bool,
+    pub ratio_gated: usize,
 }
 
 fn term_idf(active_docs: usize, df: usize) -> f64 {
@@ -234,16 +235,16 @@ fn select_channel_winners<'a>(
     target_ws: Option<&str>,
     aliases: Option<&AliasTable>,
     context_tags: Option<&BTreeMap<String, String>>,
-) -> Vec<&'a IndexedChannelItem> {
+) -> (Vec<&'a IndexedChannelItem>, usize) {
     if channel.items.is_empty() {
-        return Vec::new();
+        return (Vec::new(), 0);
     }
     let max_items = channel.spec.max_items.max(1);
 
     match channel.spec.mode {
         ChannelMode::SubgraphChain | ChannelMode::SubgraphBag => {
             if raw_q_terms.is_empty() {
-                return Vec::new();
+                return (Vec::new(), 0);
             }
             let mut scored: Vec<ScoredItem<'a>> = Vec::new();
             for item in &channel.items {
@@ -265,7 +266,7 @@ fn select_channel_winners<'a>(
                 }
             }
             if scored.is_empty() {
-                return Vec::new();
+                return (Vec::new(), 0);
             }
             scored.sort_by(|a, b| {
                 b.score
@@ -275,6 +276,7 @@ fn select_channel_winners<'a>(
                     .then_with(|| a.item.root.id.cmp(&b.item.root.id))
             });
             let mut winners = Vec::with_capacity(max_items);
+            let mut gated = 0usize;
             let mut iter = scored.into_iter();
             if let Some(first) = iter.next() {
                 let top_score = first.score;
@@ -285,10 +287,12 @@ fn select_channel_winners<'a>(
                     }
                     if candidate.score >= top_score * SECOND_SLOT_MIN_RATIO {
                         winners.push(candidate.item);
+                    } else {
+                        gated += 1;
                     }
                 }
             }
-            winners
+            (winners, gated)
         }
         ChannelMode::Pinned => {
             let mut scored: Vec<ScoredItem<'a>> = Vec::new();
@@ -320,7 +324,10 @@ fn select_channel_winners<'a>(
                     .then_with(|| a.item.penalized.cmp(&b.item.penalized))
                     .then_with(|| a.item.root.id.cmp(&b.item.root.id))
             });
-            scored.into_iter().take(max_items).map(|s| s.item).collect()
+            (
+                scored.into_iter().take(max_items).map(|s| s.item).collect(),
+                0,
+            )
         }
         ChannelMode::Alerts => {
             let mut scored: Vec<ScoredItem<'a>> = Vec::new();
@@ -354,7 +361,10 @@ fn select_channel_winners<'a>(
                     .then_with(|| b.item.boost_value.total_cmp(&a.item.boost_value))
                     .then_with(|| a.item.root.id.cmp(&b.item.root.id))
             });
-            scored.into_iter().take(max_items).map(|s| s.item).collect()
+            (
+                scored.into_iter().take(max_items).map(|s| s.item).collect(),
+                0,
+            )
         }
     }
 }
@@ -401,6 +411,7 @@ pub(crate) fn plan_channels<'a>(
     let mut context_block = String::new();
     let mut truncated = false;
     let mut relaxed_req: Option<RecallRequest> = None;
+    let mut ratio_gated = 0usize;
 
     for channel in &index.channels {
         if let Some(allow) = channels_filter {
@@ -411,7 +422,7 @@ pub(crate) fn plan_channels<'a>(
             continue;
         }
 
-        let mut winners = select_channel_winners(
+        let (mut winners, mut gated) = select_channel_winners(
             channel,
             rreq,
             &prompt_trimmed_lower,
@@ -429,7 +440,7 @@ pub(crate) fn plan_channels<'a>(
         {
             let relaxed =
                 relaxed_req.get_or_insert_with(|| rreq.clone().with_strict_workspace(false));
-            winners = select_channel_winners(
+            (winners, gated) = select_channel_winners(
                 channel,
                 relaxed,
                 &prompt_trimmed_lower,
@@ -440,6 +451,7 @@ pub(crate) fn plan_channels<'a>(
             );
             winners.retain(|item| !item.workspace.as_deref().is_some_and(is_private_workspace));
         }
+        ratio_gated += gated;
         if winners.is_empty() {
             continue;
         }
@@ -511,6 +523,7 @@ pub(crate) fn plan_channels<'a>(
             reserved_chars: 0,
             reserved_tokens: 0,
             truncated,
+            ratio_gated,
         };
     }
 
@@ -533,5 +546,6 @@ pub(crate) fn plan_channels<'a>(
         reserved_chars,
         reserved_tokens,
         truncated,
+        ratio_gated,
     }
 }

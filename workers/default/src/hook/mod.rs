@@ -21,6 +21,7 @@ use crate::config::{CuratorConfig, GraphRouter};
 use crate::curator::{
     Curator, CuratorScope, CuratorTrigger, CuratorTriggerKind, DrainBudget, estimate_tokens,
 };
+use crate::injection::{DropReason, Injection, ItemKind, pack_tracked};
 
 mod http_hooks;
 mod session;
@@ -2563,32 +2564,7 @@ pub fn pack_context_items(
     max_tokens: usize,
     max_bytes: usize,
 ) -> Vec<ContextItem> {
-    if max_items == 0 || max_tokens == 0 || max_bytes < 2 {
-        return Vec::new();
-    }
-    let mut kept = Vec::new();
-    let mut used_tokens = 0usize;
-    let mut used_bytes = 2usize;
-    for item in memories {
-        if kept.len() >= max_items {
-            break;
-        }
-        if item.id.as_deref().is_none_or(str::is_empty) || item.content.trim().is_empty() {
-            continue;
-        }
-        let tokens = estimate_tokens(&item.content);
-        let encoded = serde_json::to_vec(&item).map_or(usize::MAX, |b| b.len());
-        let byte_cost = encoded.saturating_add(usize::from(!kept.is_empty()));
-        if used_tokens.saturating_add(tokens) > max_tokens
-            || used_bytes.saturating_add(byte_cost) > max_bytes
-        {
-            continue;
-        }
-        used_tokens = used_tokens.saturating_add(tokens);
-        used_bytes = used_bytes.saturating_add(byte_cost);
-        kept.push(item);
-    }
-    kept
+    pack_tracked(memories, max_items, max_tokens, max_bytes).0
 }
 
 #[must_use]
@@ -2806,6 +2782,12 @@ fn render_session_orientation(workspace: Option<&str>) -> String {
     )
 }
 
+fn record_drops(inj: &mut Injection, kind: ItemKind, drops: Vec<(String, DropReason)>) {
+    for (id, reason) in drops {
+        inj.drop_ids(kind, reason, [id]);
+    }
+}
+
 fn remaining_budget(
     context: &[ContextItem],
     max_items: usize,
@@ -2884,6 +2866,38 @@ impl Hooks {
 
     fn is_fresh(&self, session: &str, already: &HashSet<String>, id: &str, fp: u64) -> bool {
         !id.is_empty() && (!already.contains(id) || self.sessions.injected_changed(session, id, fp))
+    }
+
+    fn report_injection(&self, session: &str, hook: &str, inj: &Injection) {
+        if inj.is_empty() {
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let scope = self.resolve_recall_scope(session);
+        let mut ev = superaligned::EmitEvent::new(crate::injection::EVENT_KIND)
+            .targets(inj.targets())
+            .session_key(session)
+            .payload(inj.payload(hook));
+        if let Some(agent) = self.sessions.harness(session) {
+            ev = ev.agent(agent);
+        }
+        if let Some(ws) = scope.workspace {
+            ev = ev.workspace(ws);
+        }
+        let client = crate::telemetry::attach_traceparent(&self.client);
+        handle.spawn(async move {
+            if let Err(e) = client.graphs().emit_event(&scope.graph, &ev).await {
+                eprintln!("superaligned-worker: injection event: {e}");
+            }
+        });
+    }
+
+    fn report_drained(&self, session: &str, hook: &str, items: &[ContextItem]) {
+        let mut inj = Injection::default();
+        inj.add(ItemKind::Curator, items);
+        self.report_injection(session, hook, &inj);
     }
 
     fn current_curator_scope(&self, session: &str) -> CuratorScope {
@@ -3042,6 +3056,7 @@ impl Hooks {
         query: &str,
         max_tokens: usize,
         already_injected: &HashSet<String>,
+        inj: &mut Injection,
     ) -> Result<(Vec<(ContextItem, String)>, Vec<ContextItem>), String> {
         if max_tokens == 0 {
             return Ok((Vec::new(), Vec::new()));
@@ -3080,7 +3095,7 @@ impl Hooks {
             .recall(&scope.graph, &req)
             .await
             .map_err(|e| format!("recall: {e}"))?;
-        let playbook_items = if !res.playbook_ids.is_empty() {
+        let playbook_items: Vec<(ContextItem, String)> = if !res.playbook_ids.is_empty() {
             if !res.playbooks.is_empty() {
                 res.playbooks
                     .iter()
@@ -3117,13 +3132,37 @@ impl Hooks {
         } else {
             Vec::new()
         };
+        inj.drop_ids(
+            ItemKind::Playbook,
+            DropReason::Dedup,
+            res.playbook_ids
+                .iter()
+                .filter(|pid| {
+                    already_injected.contains(pid.trim())
+                        && !playbook_items
+                            .iter()
+                            .any(|(c, _)| c.id.as_deref() == Some(pid.trim()))
+                })
+                .cloned(),
+        );
         let mut memories = res.memories.unwrap_or_default();
+        let recalled_ids: Vec<String> = memories.iter().map(|m| m.id.clone()).collect();
         if let Some(group_ws) = scope.isolated_group_ws.as_deref() {
             memories = filter_group_memories(&self.client, &scope.graph, group_ws, memories).await;
         } else if allow_group_dm {
             memories = filter_other_group_memories(memories, scope.workspace.as_deref());
         }
-        let memory_items = memories
+        let kept_ids: HashSet<&str> = memories.iter().map(|m| m.id.as_str()).collect();
+        inj.drop_ids(
+            ItemKind::Memory,
+            DropReason::Workspace,
+            recalled_ids
+                .iter()
+                .filter(|mid| !kept_ids.contains(mid.as_str()))
+                .cloned(),
+        );
+        let recalled_mem_ids: Vec<String> = memories.iter().map(|m| m.id.clone()).collect();
+        let memory_items: Vec<ContextItem> = memories
             .into_iter()
             .map(|m| {
                 let content = format_recalled_memory(&m);
@@ -3140,6 +3179,14 @@ impl Hooks {
                 })
             })
             .collect();
+        inj.drop_ids(
+            ItemKind::Memory,
+            DropReason::Dedup,
+            recalled_mem_ids.into_iter().filter(|mid| {
+                already_injected.contains(mid.trim())
+                    && !memory_items.iter().any(|c| c.id.as_deref() == Some(mid))
+            }),
+        );
         Ok((playbook_items, memory_items))
     }
 
@@ -3269,15 +3316,14 @@ impl Hooks {
             }
         }
         if allow_drain {
-            context.extend(
-                self.drain_outbox_for(
-                    id,
-                    self.meta.inject_max_items,
-                    self.meta.inject_max_tokens,
-                    MAX_BYTES,
-                )
-                .0,
+            let (curated, _) = self.drain_outbox_for(
+                id,
+                self.meta.inject_max_items,
+                self.meta.inject_max_tokens,
+                MAX_BYTES,
             );
+            self.report_drained(id, "SessionStart", &curated);
+            context.extend(curated);
         }
         if allow_curate {
             let query = if let Some(ws) = self.sessions.effective_workspace(id) {
@@ -3303,6 +3349,30 @@ impl Hooks {
         scope: Option<SessionScope>,
         capture_only: bool,
         allow_curate: bool,
+    ) -> Result<ContextReply, String> {
+        let mut inj = Injection::default();
+        let reply = self
+            .input_submitted_context(
+                params,
+                workspace,
+                scope,
+                capture_only,
+                allow_curate,
+                &mut inj,
+            )
+            .await;
+        self.report_injection(params.session_id.as_str(), "UserPromptSubmit", &inj);
+        reply
+    }
+
+    async fn input_submitted_context(
+        &self,
+        params: &InputSubmittedParams,
+        workspace: Option<Workspace>,
+        scope: Option<SessionScope>,
+        capture_only: bool,
+        allow_curate: bool,
+        inj: &mut Injection,
     ) -> Result<ContextReply, String> {
         let id = params.session_id.as_str();
         let resolved_ws = merge_workspaces(
@@ -3342,6 +3412,7 @@ impl Hooks {
                 self.meta.inject_max_tokens,
                 MAX_BYTES,
             );
+            inj.add(ItemKind::Curator, &context);
             return Ok(ContextReply { context });
         }
 
@@ -3359,6 +3430,7 @@ impl Hooks {
                 self.meta.inject_max_tokens,
                 MAX_BYTES,
             );
+            inj.add(ItemKind::Curator, &context);
             return Ok(ContextReply { context });
         }
         let scrubbed_prompt = crate::scrub::scrub_text(&prompt);
@@ -3375,6 +3447,7 @@ impl Hooks {
                 self.meta.inject_max_tokens,
                 MAX_BYTES,
             );
+            inj.add(ItemKind::Curator, &context);
             return Ok(ContextReply { context });
         }
 
@@ -3392,6 +3465,7 @@ impl Hooks {
                             .inject_max_tokens
                             .saturating_add(self.meta.inject_playbook_max_tokens),
                         &already,
+                        inj,
                     )
                     .await?;
                 let mut summary_by_id: std::collections::HashMap<String, String> =
@@ -3403,11 +3477,21 @@ impl Hooks {
                     }
                     playbook_items.push(item);
                 }
+                let candidate_pb_ids: Vec<String> =
+                    playbook_items.iter().filter_map(|c| c.id.clone()).collect();
                 let packed_pbs = crate::playbooks::pack_playbook_items(
                     playbook_items,
                     self.meta.inject_playbook_max_tokens,
                     MAX_BYTES,
                 );
+                inj.drop_ids(
+                    ItemKind::Playbook,
+                    DropReason::Budget,
+                    candidate_pb_ids
+                        .into_iter()
+                        .filter(|pid| !packed_pbs.iter().any(|c| c.id.as_ref() == Some(pid))),
+                );
+                inj.add(ItemKind::Playbook, &packed_pbs);
                 let pb_ids: Vec<String> = packed_pbs.iter().filter_map(|c| c.id.clone()).collect();
                 let pb_summaries: Vec<String> = pb_ids
                     .iter()
@@ -3445,6 +3529,7 @@ impl Hooks {
                 );
                 if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
                     let (curated, _) = self.drain_outbox_for(id, rem_items, rem_tokens, rem_bytes);
+                    inj.add(ItemKind::Curator, &curated);
                     mem_context.extend(curated);
                 }
 
@@ -3456,18 +3541,29 @@ impl Hooks {
                 );
                 if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
                     let already_after = self.effective_injected_ids(id);
-                    let filtered_mems: Vec<ContextItem> = memory_items
-                        .into_iter()
-                        .filter(|item| {
+                    let (filtered_mems, deduped): (Vec<ContextItem>, Vec<ContextItem>) =
+                        memory_items.into_iter().partition(|item| {
                             item.id.as_deref().is_some_and(|mid| {
                                 already.contains(mid) || !already_after.contains(mid)
                             })
-                        })
-                        .collect();
-                    let packed_mems =
-                        pack_context_items(filtered_mems, rem_items, rem_tokens, rem_bytes);
+                        });
+                    inj.drop_ids(
+                        ItemKind::Memory,
+                        DropReason::Dedup,
+                        deduped.into_iter().filter_map(|c| c.id),
+                    );
+                    let (packed_mems, mem_drops) =
+                        pack_tracked(filtered_mems, rem_items, rem_tokens, rem_bytes);
+                    record_drops(inj, ItemKind::Memory, mem_drops);
+                    inj.add(ItemKind::Memory, &packed_mems);
                     self.mark_delivered(id, delivered_fps(&packed_mems, content_fingerprint));
                     mem_context.extend(packed_mems);
+                } else {
+                    inj.drop_ids(
+                        ItemKind::Memory,
+                        DropReason::Budget,
+                        memory_items.into_iter().filter_map(|c| c.id),
+                    );
                 }
                 context.extend(packed_pbs);
                 context.extend(mem_context);
@@ -3479,6 +3575,7 @@ impl Hooks {
                 self.meta.inject_max_tokens,
                 MAX_BYTES,
             );
+            inj.add(ItemKind::Curator, &curated);
             context.extend(curated);
             let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
                 &context,
@@ -3489,10 +3586,12 @@ impl Hooks {
             if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
                 let already = self.effective_injected_ids(id);
                 let (_, memory_items) = self
-                    .recall_candidates(id, &query, rem_tokens, &already)
+                    .recall_candidates(id, &query, rem_tokens, &already, inj)
                     .await?;
-                let packed_mems =
-                    pack_context_items(memory_items, rem_items, rem_tokens, rem_bytes);
+                let (packed_mems, mem_drops) =
+                    pack_tracked(memory_items, rem_items, rem_tokens, rem_bytes);
+                record_drops(inj, ItemKind::Memory, mem_drops);
+                inj.add(ItemKind::Memory, &packed_mems);
                 self.mark_delivered(id, delivered_fps(&packed_mems, content_fingerprint));
                 context.extend(packed_mems);
             }
@@ -3527,6 +3626,7 @@ impl Hooks {
             self.meta.inject_max_tokens,
             MAX_BYTES,
         );
+        self.report_drained(id, "PreToolUse", &context);
         ToolGuardReply {
             decision: None,
             reason: None,
@@ -3612,6 +3712,7 @@ impl Hooks {
         } else {
             Vec::new()
         };
+        self.report_drained(id, "PostToolUse", &context);
         if allow_curate && let Some(sig) = signal_text {
             let query = self.sessions.query(id, &sig);
             self.curator.trigger(self.build_curator_trigger(

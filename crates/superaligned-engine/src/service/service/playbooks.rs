@@ -67,6 +67,8 @@ pub struct PlaybookGuardInput {
 pub struct PlaybookReportRequest {
     pub outcome: String,
     pub agent: Option<String>,
+    #[serde(default)]
+    pub session_key: Option<String>,
     pub failed_step_id: Option<String>,
     pub note: Option<String>,
     pub guard: Option<PlaybookGuardInput>,
@@ -222,7 +224,7 @@ pub struct ReuseQuery {
     pub limit: Option<usize>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReuseTotalsView {
     pub recalls: usize,
@@ -232,6 +234,20 @@ pub struct ReuseTotalsView {
     pub playbook_recalls: usize,
     pub active_playbooks: usize,
     pub stale_playbooks: usize,
+    #[serde(default)]
+    pub injections: usize,
+    #[serde(default)]
+    pub memories_injected: usize,
+    #[serde(default)]
+    pub playbooks_injected: usize,
+    #[serde(default)]
+    pub curated_injected: usize,
+    #[serde(default)]
+    pub in_session_repeat_rate: f64,
+    #[serde(default)]
+    pub tokens_injected_p50: usize,
+    #[serde(default)]
+    pub tokens_injected_p95: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,7 +289,7 @@ pub struct RecentTransferView {
     pub actor: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReuseResponse {
     pub graph: String,
@@ -1396,6 +1412,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
+        let session_key = req
+            .session_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         let note = req
             .note
             .as_deref()
@@ -1441,6 +1463,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             id,
                             &outcome,
                             agent.as_deref(),
+                            session_key.as_deref(),
                             failed_step_id.as_deref(),
                             note.as_deref(),
                             guard_content.as_deref(),
@@ -1505,6 +1528,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         id: &str,
         outcome: &str,
         agent: Option<&str>,
+        session_key: Option<&str>,
         failed_step_id: Option<&str>,
         note: Option<&str>,
         guard_content: Option<&str>,
@@ -1574,7 +1598,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             targets: vec![root.id.clone()],
             item_id: failed_step_id.map(str::to_owned),
             agent: agent.map(str::to_owned),
-            session_key: Some(format!("playbook:{id}")),
+            session_key: Some(session_key.map_or_else(|| format!("playbook:{id}"), str::to_owned)),
             workspace: prop_str(&root.properties, "workspace"),
             payload: Value::Object(payload),
         };
@@ -1989,6 +2013,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let now_ms = (self.clock.wall_ms)();
         let since_ms = now_ms - (window_days as f64) * MS_PER_DAY;
         let since_iso = iso_instant(since_ms).unwrap_or_else(|| self.now());
+        let inj = self
+            .storage
+            .injection_metrics(&since_iso, ws_filter)
+            .await?;
+        let in_session_repeat_rate = if inj.items_injected == 0 {
+            0.0
+        } else {
+            inj.in_session_repeats as f64 / inj.items_injected as f64
+        };
 
         let (active_playbooks, stale_playbooks) =
             if let Some(index) = self.composite_index().await? {
@@ -2025,6 +2058,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     playbook_recalls: agg.playbook_recalls,
                     active_playbooks,
                     stale_playbooks,
+                    injections: inj.injections,
+                    memories_injected: inj.memories_injected,
+                    playbooks_injected: inj.playbooks_injected,
+                    curated_injected: inj.curated_injected,
+                    in_session_repeat_rate,
+                    tokens_injected_p50: inj.tokens_p50,
+                    tokens_injected_p95: inj.tokens_p95,
                 },
                 by_agent: agg
                     .by_agent
@@ -2095,6 +2135,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             recalls: events.len(),
             active_playbooks,
             stale_playbooks,
+            injections: inj.injections,
+            memories_injected: inj.memories_injected,
+            playbooks_injected: inj.playbooks_injected,
+            curated_injected: inj.curated_injected,
+            in_session_repeat_rate,
+            tokens_injected_p50: inj.tokens_p50,
+            tokens_injected_p95: inj.tokens_p95,
             ..ReuseTotalsView::default()
         };
         let mut unique_memories: HashSet<String> = HashSet::new();

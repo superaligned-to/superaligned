@@ -72,6 +72,7 @@ fn parse_report_request(body: &Value) -> Result<PlaybookReportRequest, Fail> {
         .filter(|s| !s.is_empty())
         .ok_or_else(|| Fail::range("outcome must be a non-empty string"))?;
     let agent = opt_str_prop(obj, &["agent"])?;
+    let session_key = opt_str_prop(obj, &["sessionKey", "session_key"])?;
     let failed_step_id = opt_str_prop(obj, &["failedStepId", "failed_step_id"])?;
     let note = opt_str_prop(obj, &["note"])?;
     let mark_stale = opt_bool_prop(obj, &["markStale", "mark_stale"])?;
@@ -86,6 +87,7 @@ fn parse_report_request(body: &Value) -> Result<PlaybookReportRequest, Fail> {
     Ok(PlaybookReportRequest {
         outcome,
         agent,
+        session_key,
         failed_step_id,
         note,
         guard,
