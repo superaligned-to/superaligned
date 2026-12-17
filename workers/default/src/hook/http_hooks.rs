@@ -895,6 +895,8 @@ fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
                 "min_relevance": hooks.meta.min_relevance,
                 "inject_max_items": hooks.meta.inject_max_items,
                 "inject_max_tokens": hooks.meta.inject_max_tokens,
+                "inject_playbook_max_tokens": hooks.meta.inject_playbook_max_tokens,
+                "session_dedup_turns": hooks.meta.session_dedup_turns,
                 "learning": hooks.meta.learning.enabled,
             },
             "learning": {

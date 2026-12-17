@@ -128,9 +128,11 @@ max_concurrency = 4
 
 inject_max_items = 4
 inject_max_tokens = 600
+inject_playbook_max_tokens = 600
 mid_turn_injection = true
 session_instructions = true
 session_dedup = true
+session_dedup_turns = 0
 strict_workspace = true
 include_playbooks = true
 playbook_index = true
@@ -170,34 +172,36 @@ instructions = "Track P0/P1 incidents and affected services."
 
 ### Top-level keys
 
-| Key                    | Default                       | Flag / environment                                                                   |
-| ---------------------- | ----------------------------- | ------------------------------------------------------------------------------------ |
-| config file            | `~/.superaligned/worker.toml` | `--config`, `SUPERALIGNED_WORKER_CONFIG`                                             |
-| `server_url`           | `http://127.0.0.1:8787`       | `--server`, `--server-url`, `SUPERALIGNED_URL`                                       |
-| `token`                | none                          | `--token`, `SUPERALIGNED_TOKEN`                                                      |
-| `aclp_listen_address`  | `127.0.0.1`                   | `--listen`, `--aclp-listen-address`                                                  |
-| `aclp_port`            | `8788`                        | `--port`, `--aclp-port`                                                              |
-| `aclp_token`           | none                          | `--aclp-token`, `SUPERALIGNED_WORKER_TOKEN`                                          |
-| `state_dir`            | `~/.superaligned/worker`      | `--state-dir`                                                                        |
-| `idle_flush_ms`        | `30000`                       | `--idle-flush-ms`                                                                    |
-| `max_concurrency`      | `4` (harness), `8` (API/pass) | `--concurrency`, `SUPERALIGNED_WORKER_MAX_CONCURRENCY` (`concurrency` alias in TOML) |
-| `default_graph`        | `default`                     | `--default-graph`, `SUPERALIGNED_GRAPH`                                              |
-| `allow_dm_in_groups`   | `false`                       | `--allow-dm-in-groups`                                                               |
-| `inject_max_items`     | `4`                           | `--inject-max-items`, `SUPERALIGNED_INJECT_MAX_ITEMS`                                |
-| `inject_max_tokens`    | `600`                         | `--inject-max-tokens`, `SUPERALIGNED_INJECT_MAX_TOKENS`                              |
-| `mid_turn_injection`   | `true`                        | `--mid-turn-injection <bool>`, `SUPERALIGNED_MID_TURN_INJECTION`                     |
-| `session_instructions` | `true`                        | `--session-instructions <bool>`, `SUPERALIGNED_SESSION_INSTRUCTIONS`                 |
-| `session_dedup`        | `true`                        | `--session-dedup <bool>`, `SUPERALIGNED_SESSION_DEDUP`                               |
-| `strict_workspace`     | `true`                        | `--strict-workspace <bool>`, `SUPERALIGNED_STRICT_WORKSPACE`                         |
-| `include_playbooks`    | `true`                        | `--include-playbooks <bool>`, `SUPERALIGNED_INCLUDE_PLAYBOOKS`                       |
-| `playbook_index`       | `true`                        | `--playbook-index <bool>`, `SUPERALIGNED_PLAYBOOK_INDEX`                             |
-| `min_relevance`        | unset (engine default `0.42`) | `--min-relevance <0..1>`, `SUPERALIGNED_MIN_RELEVANCE` (`0` disables threshold)      |
-| `provider`             | `passthrough`                 | `--provider`, `SUPERALIGNED_PROVIDER`                                                |
-| `llm_model`            | none                          | `--llm-model`, `SUPERALIGNED_LLM_MODEL`                                              |
-| `llm_base_url`         | none                          | `--llm-base-url`, `SUPERALIGNED_LLM_BASE_URL`                                        |
-| `llm_api_key`          | none                          | `--llm-api-key`, `SUPERALIGNED_LLM_API_KEY`                                          |
-| `harness_bin`          | the CLI on `PATH`             | `--harness-bin`                                                                      |
-| `[graphs.<g>]`         | none                          | `--graph-instructions <g>=<text>`                                                    |
+| Key                          | Default                       | Flag / environment                                                                   |
+| ---------------------------- | ----------------------------- | ------------------------------------------------------------------------------------ |
+| config file                  | `~/.superaligned/worker.toml` | `--config`, `SUPERALIGNED_WORKER_CONFIG`                                             |
+| `server_url`                 | `http://127.0.0.1:8787`       | `--server`, `--server-url`, `SUPERALIGNED_URL`                                       |
+| `token`                      | none                          | `--token`, `SUPERALIGNED_TOKEN`                                                      |
+| `aclp_listen_address`        | `127.0.0.1`                   | `--listen`, `--aclp-listen-address`                                                  |
+| `aclp_port`                  | `8788`                        | `--port`, `--aclp-port`                                                              |
+| `aclp_token`                 | none                          | `--aclp-token`, `SUPERALIGNED_WORKER_TOKEN`                                          |
+| `state_dir`                  | `~/.superaligned/worker`      | `--state-dir`                                                                        |
+| `idle_flush_ms`              | `30000`                       | `--idle-flush-ms`                                                                    |
+| `max_concurrency`            | `4` (harness), `8` (API/pass) | `--concurrency`, `SUPERALIGNED_WORKER_MAX_CONCURRENCY` (`concurrency` alias in TOML) |
+| `default_graph`              | `default`                     | `--default-graph`, `SUPERALIGNED_GRAPH`                                              |
+| `allow_dm_in_groups`         | `false`                       | `--allow-dm-in-groups`                                                               |
+| `inject_max_items`           | `4`                           | `--inject-max-items`, `SUPERALIGNED_INJECT_MAX_ITEMS`                                |
+| `inject_max_tokens`          | `600`                         | `--inject-max-tokens`, `SUPERALIGNED_INJECT_MAX_TOKENS`                              |
+| `inject_playbook_max_tokens` | `600`                         | `--inject-playbook-max-tokens`, `SUPERALIGNED_INJECT_PLAYBOOK_MAX_TOKENS`            |
+| `mid_turn_injection`         | `true`                        | `--mid-turn-injection <bool>`, `SUPERALIGNED_MID_TURN_INJECTION`                     |
+| `session_instructions`       | `true`                        | `--session-instructions <bool>`, `SUPERALIGNED_SESSION_INSTRUCTIONS`                 |
+| `session_dedup`              | `true`                        | `--session-dedup <bool>`, `SUPERALIGNED_SESSION_DEDUP`                               |
+| `session_dedup_turns`        | `0` (whole session)           | `--session-dedup-turns <n>`, `SUPERALIGNED_SESSION_DEDUP_TURNS`                      |
+| `strict_workspace`           | `true`                        | `--strict-workspace <bool>`, `SUPERALIGNED_STRICT_WORKSPACE`                         |
+| `include_playbooks`          | `true`                        | `--include-playbooks <bool>`, `SUPERALIGNED_INCLUDE_PLAYBOOKS`                       |
+| `playbook_index`             | `true`                        | `--playbook-index <bool>`, `SUPERALIGNED_PLAYBOOK_INDEX`                             |
+| `min_relevance`              | unset (engine default `0.42`) | `--min-relevance <0..1>`, `SUPERALIGNED_MIN_RELEVANCE` (`0` disables threshold)      |
+| `provider`                   | `passthrough`                 | `--provider`, `SUPERALIGNED_PROVIDER`                                                |
+| `llm_model`                  | none                          | `--llm-model`, `SUPERALIGNED_LLM_MODEL`                                              |
+| `llm_base_url`               | none                          | `--llm-base-url`, `SUPERALIGNED_LLM_BASE_URL`                                        |
+| `llm_api_key`                | none                          | `--llm-api-key`, `SUPERALIGNED_LLM_API_KEY`                                          |
+| `harness_bin`                | the CLI on `PATH`             | `--harness-bin`                                                                      |
+| `[graphs.<g>]`               | none                          | `--graph-instructions <g>=<text>`                                                    |
 
 ### `[curator]` keys
 
@@ -237,8 +241,8 @@ On every `input.submitted` hook, the worker recalls memories from the routed gra
 - **Minimum relevance threshold (`min_relevance`, engine default `0.42`):** drops low-signal candidates rather than injecting irrelevant noise. Set `min_relevance = 0.0` (or `superaligned config disable relevance-threshold`) to disable threshold filtering.
 - **Session-start orientation (`session_instructions = true`):** emits a single concise `<superaligned-memory>` orientation block on `session.started` (and once more after `context.compaction.requested`) telling the agent which workspace is active, when to call `recall`, `remember`, and `correct`, and to report playbook outcomes with `playbook_report`. Toggle with `superaligned config disable session-instructions --restart`.
 - **Session-start playbook index (`playbook_index = true`):** on the same session start, adds one `<superaligned-memory>` block listing the names of active playbooks for the session's workspace plus global ones (marked `[global]`), deduplicated by name and capped at 150 estimated tokens, with an instruction to `recall` a playbook by name to load its steps. Steps are never inlined here.
-- **Per-session deduplication (`session_dedup = true`):** tracks memory IDs, playbook IDs, and curated `source_ids` already injected in the active session so the same memory or playbook is not repeated across turns or mid-turn hooks.
-- **Cross-harness recall attribution and playbooks (`include_playbooks = true`):** every prompt and curator recall stamps `agent` with the active harness identifier (`claude-code`, `cursor`, `codex`, `antigravity`, `opencode`, `pi`, and so on) so the engine's reuse ledger tracks cross-harness transfers. When the graph's ontology declares `role: composite` and `include_playbooks` is enabled, matched playbooks are rendered into injected context and their IDs are recorded on the session (`delivered_playbook_ids`) for outcome reporting during extraction. Inspect playbooks and cross-harness reuse with `superaligned playbooks list|show|verify|stale|remove|reuse`.
+- **Per-session deduplication (`session_dedup = true`):** tracks memory IDs, playbook IDs, and curated `source_ids` already injected in the active session so the same memory or playbook is not repeated across turns or mid-turn hooks. A memory whose content changed, or a playbook whose intent or step titles changed, is injected again. With `session_dedup_turns = N`, an unchanged item may return once N prompts have passed since it was last injected; `0` suppresses it for the whole session (until compaction).
+- **Cross-harness recall attribution and playbooks (`include_playbooks = true`):** every prompt and curator recall stamps `agent` with the active harness identifier (`claude-code`, `cursor`, `codex`, `antigravity`, `opencode`, `pi`, and so on) so the engine's reuse ledger tracks cross-harness transfers. When the graph's ontology declares `role: composite` and `include_playbooks` is enabled, matched playbooks are rendered into injected context under their own `inject_playbook_max_tokens` budget, separate from flat memories. A playbook too large for that budget is injected in compact form (name, intent, numbered step titles, and the playbook ID with a pointer to `get` or `superaligned playbooks show`) instead of being dropped. If no playbook matches in the session workspace, the engine retries the match across other workspaces under the same confidence gate; private `openclaw:` group and DM scopes never take part in this fallback. Their IDs are recorded on the session (`delivered_playbook_ids`) for outcome reporting during extraction. Inspect playbooks and cross-harness reuse with `superaligned playbooks list|show|verify|stale|remove|reuse`.
 - **Async context curator (`[curator]`):** runs out-of-band after `session.started`, `input.submitted`, and captured or failed `tool.finished` signals without adding latency to the hook turn. It fetches up to `curator.candidate_limit` candidates (honoring `strict_workspace` and `min_relevance`), calls the configured OpenAI-compatible chat completions endpoint to synthesize up to `curator.max_items` concise guidance notes citing explicit candidate IDs, discards any ungrounded item, and queues results in a per-session outbox with TTL `curator.ttl_secs` and per-session cooldown `curator.min_interval_ms`.
 - **Mid-turn injection (`mid_turn_injection = true`):** drains queued curator items at the next hook boundary, including `tool.requested` (`PreToolUse`), `tool.finished`, and subsequent `input.submitted` / re-invocation hooks, capped by `inject_max_items`, `inject_max_tokens`, and `curator.max_tokens`.
 

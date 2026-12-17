@@ -377,7 +377,7 @@ pub async fn recall<S: StorageLike + 'static>(
                 name: sel.item.name.clone(),
                 lifecycle: sel.item.lifecycle.clone(),
                 stale_reason: sel.item.stale_reason.clone(),
-                context: sel.item.rendered_block.clone(),
+                context: sel.block.clone(),
             })
             .collect()
     });

@@ -15,6 +15,8 @@ pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
 pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5";
 pub const DEFAULT_INJECT_MAX_ITEMS: usize = 4;
 pub const DEFAULT_INJECT_MAX_TOKENS: usize = 600;
+pub const DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS: usize = 600;
+pub const DEFAULT_SESSION_DEDUP_TURNS: u64 = 0;
 pub const DEFAULT_CURATOR_TIMEOUT_MS: u64 = 8_000;
 pub const DEFAULT_CURATOR_MAX_ITEMS: usize = 3;
 pub const DEFAULT_CURATOR_MAX_TOKENS: usize = 450;
@@ -241,8 +243,10 @@ pub struct WorkerConfig {
     pub max_concurrency: Option<usize>,
     pub inject_max_items: usize,
     pub inject_max_tokens: usize,
+    pub inject_playbook_max_tokens: usize,
     pub mid_turn_injection: bool,
     pub session_dedup: bool,
+    pub session_dedup_turns: u64,
     pub session_instructions: bool,
     pub strict_workspace: bool,
     pub include_playbooks: bool,
@@ -362,8 +366,10 @@ struct WorkerFileConfig {
     concurrency: Option<usize>,
     inject_max_items: Option<usize>,
     inject_max_tokens: Option<usize>,
+    inject_playbook_max_tokens: Option<usize>,
     mid_turn_injection: Option<bool>,
     session_dedup: Option<bool>,
+    session_dedup_turns: Option<u64>,
     session_instructions: Option<bool>,
     strict_workspace: Option<bool>,
     include_playbooks: Option<bool>,
@@ -750,6 +756,9 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if file_cfg.inject_max_tokens == Some(0) {
         return Err("inject_max_tokens must be a positive integer".to_owned());
     }
+    if file_cfg.inject_playbook_max_tokens == Some(0) {
+        return Err("inject_playbook_max_tokens must be a positive integer".to_owned());
+    }
     if let Some(val) = file_cfg.min_relevance
         && (!val.is_finite() || !(0.0..=1.0).contains(&val))
     {
@@ -830,6 +839,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_INJECT_MAX_TOKENS").cloned()) {
         inject_max_tokens = positive("SUPERALIGNED_INJECT_MAX_TOKENS", &raw)?;
     }
+    let mut inject_playbook_max_tokens = file_cfg
+        .inject_playbook_max_tokens
+        .unwrap_or(DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_INJECT_PLAYBOOK_MAX_TOKENS").cloned()) {
+        inject_playbook_max_tokens = positive("SUPERALIGNED_INJECT_PLAYBOOK_MAX_TOKENS", &raw)?;
+    }
     let mut mid_turn_injection = file_cfg.mid_turn_injection.unwrap_or(true);
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_MID_TURN_INJECTION").cloned()) {
         mid_turn_injection = parse_bool_flag("SUPERALIGNED_MID_TURN_INJECTION", &raw)?;
@@ -837,6 +852,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     let mut session_dedup = file_cfg.session_dedup.unwrap_or(true);
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_SESSION_DEDUP").cloned()) {
         session_dedup = parse_bool_flag("SUPERALIGNED_SESSION_DEDUP", &raw)?;
+    }
+    let mut session_dedup_turns = file_cfg
+        .session_dedup_turns
+        .unwrap_or(DEFAULT_SESSION_DEDUP_TURNS);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_SESSION_DEDUP_TURNS").cloned()) {
+        session_dedup_turns = non_negative_u64("SUPERALIGNED_SESSION_DEDUP_TURNS", &raw)?;
     }
     let mut session_instructions = file_cfg.session_instructions.unwrap_or(true);
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_SESSION_INSTRUCTIONS").cloned()) {
@@ -1044,6 +1065,18 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
                 inject_max_tokens = positive(
                     "--inject-max-tokens",
                     &next_val(&mut i, "--inject-max-tokens")?,
+                )?;
+            }
+            "--inject-playbook-max-tokens" => {
+                inject_playbook_max_tokens = positive(
+                    "--inject-playbook-max-tokens",
+                    &next_val(&mut i, "--inject-playbook-max-tokens")?,
+                )?;
+            }
+            "--session-dedup-turns" => {
+                session_dedup_turns = non_negative_u64(
+                    "--session-dedup-turns",
+                    &next_val(&mut i, "--session-dedup-turns")?,
                 )?;
             }
             "--mid-turn-injection" => {
@@ -1317,8 +1350,10 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         max_concurrency,
         inject_max_items,
         inject_max_tokens,
+        inject_playbook_max_tokens,
         mid_turn_injection,
         session_dedup,
+        session_dedup_turns,
         session_instructions,
         strict_workspace,
         include_playbooks,
@@ -1435,8 +1470,10 @@ pub fn usage() -> &'static str {
        --llm-api-key <KEY>              API key for the anthropic or openai provider (env: SUPERALIGNED_LLM_API_KEY, ANTHROPIC_API_KEY)\n  \
        --inject-max-items <N>           Max memory items injected per hook (env: SUPERALIGNED_INJECT_MAX_ITEMS, default: 4)\n  \
        --inject-max-tokens <N>          Max token budget injected per hook (env: SUPERALIGNED_INJECT_MAX_TOKENS, default: 600)\n  \
+       --inject-playbook-max-tokens <N> Extra token budget for matched playbooks per prompt (env: SUPERALIGNED_INJECT_PLAYBOOK_MAX_TOKENS, default: 600)\n  \
        --mid-turn-injection <BOOL>      Enable mid-turn outbox injection on tool/re-invocation hooks (env: SUPERALIGNED_MID_TURN_INJECTION, default: true)\n  \
        --session-dedup <BOOL>           Deduplicate injected memory IDs per session (env: SUPERALIGNED_SESSION_DEDUP, default: true)\n  \
+       --session-dedup-turns <N>        Allow re-injecting an unchanged memory or playbook after N prompts, 0 = never (env: SUPERALIGNED_SESSION_DEDUP_TURNS, default: 0)\n  \
        --strict-workspace <BOOL>        Restrict recall to the active workspace (env: SUPERALIGNED_STRICT_WORKSPACE, default: true)\n  \
        --include-playbooks <BOOL>       Include matched ontology composite playbooks during recall (env: SUPERALIGNED_INCLUDE_PLAYBOOKS, default: true)\n  \
        --playbook-index <BOOL>          Inject a compact index of active playbook names at session start (env: SUPERALIGNED_PLAYBOOK_INDEX, default: true)\n  \
@@ -2196,6 +2233,8 @@ main = "personal_main"
         };
         assert_eq!(defaults.inject_max_items, DEFAULT_INJECT_MAX_ITEMS);
         assert_eq!(defaults.inject_max_tokens, DEFAULT_INJECT_MAX_TOKENS);
+        assert_eq!(defaults.inject_playbook_max_tokens, 600);
+        assert_eq!(defaults.session_dedup_turns, 0);
         assert!(defaults.mid_turn_injection);
         assert!(defaults.session_dedup);
         assert!(defaults.strict_workspace);
@@ -2236,6 +2275,8 @@ llm_api_key = "sk-top"
         let (dir_full, args_full) = write_cfg(
             r#"inject_max_items = 6
 inject_max_tokens = 900
+inject_playbook_max_tokens = 700
+session_dedup_turns = 12
 mid_turn_injection = false
 session_dedup = false
 strict_workspace = false
@@ -2259,6 +2300,8 @@ candidate_limit = 12
         };
         assert_eq!(toml_cfg.inject_max_items, 6);
         assert_eq!(toml_cfg.inject_max_tokens, 900);
+        assert_eq!(toml_cfg.inject_playbook_max_tokens, 700);
+        assert_eq!(toml_cfg.session_dedup_turns, 12);
         assert!(!toml_cfg.mid_turn_injection);
         assert!(!toml_cfg.session_dedup);
         assert!(!toml_cfg.strict_workspace);
@@ -2289,6 +2332,14 @@ candidate_limit = 12
             ),
             ("SUPERALIGNED_SESSION_DEDUP".to_owned(), "1".to_owned()),
             (
+                "SUPERALIGNED_INJECT_PLAYBOOK_MAX_TOKENS".to_owned(),
+                "800".to_owned(),
+            ),
+            (
+                "SUPERALIGNED_SESSION_DEDUP_TURNS".to_owned(),
+                "6".to_owned(),
+            ),
+            (
                 "SUPERALIGNED_STRICT_WORKSPACE".to_owned(),
                 "true".to_owned(),
             ),
@@ -2312,6 +2363,8 @@ candidate_limit = 12
         };
         assert_eq!(env_cfg.inject_max_items, 5);
         assert_eq!(env_cfg.inject_max_tokens, 750);
+        assert_eq!(env_cfg.inject_playbook_max_tokens, 800);
+        assert_eq!(env_cfg.session_dedup_turns, 6);
         assert!(env_cfg.mid_turn_injection);
         assert!(env_cfg.session_dedup);
         assert!(env_cfg.strict_workspace);
@@ -2335,6 +2388,10 @@ candidate_limit = 12
                 "false",
                 "--session-dedup",
                 "false",
+                "--inject-playbook-max-tokens",
+                "300",
+                "--session-dedup-turns",
+                "0",
                 "--strict-workspace",
                 "false",
                 "--min-relevance",
@@ -2352,6 +2409,8 @@ candidate_limit = 12
         };
         assert_eq!(cli_cfg.inject_max_items, 3);
         assert_eq!(cli_cfg.inject_max_tokens, 400);
+        assert_eq!(cli_cfg.inject_playbook_max_tokens, 300);
+        assert_eq!(cli_cfg.session_dedup_turns, 0);
         assert!(!cli_cfg.mid_turn_injection);
         assert!(!cli_cfg.session_dedup);
         assert!(!cli_cfg.strict_workspace);
