@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::core::access::{Permit, Read};
+use crate::core::code_anchor::code_anchors;
 use crate::core::json::num;
 use crate::core::rank::{DroppedCandidate, Ranking};
 use crate::core::source::MemorySource;
@@ -68,6 +69,10 @@ pub struct RecalledMemory {
     pub tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub relations: Vec<RecalledRelation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub code_paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub code_symbols: Vec<String>,
 }
 
 fn relation_json(rel: &RecalledRelation) -> Value {
@@ -107,6 +112,17 @@ fn recalled_memory_json(mem: &RecalledMemory) -> Value {
             "relations".to_owned(),
             Value::Array(mem.relations.iter().map(relation_json).collect()),
         );
+    }
+    for (k, v) in [
+        ("codePaths", &mem.code_paths),
+        ("codeSymbols", &mem.code_symbols),
+    ] {
+        if !v.is_empty() {
+            fields.insert(
+                k.to_owned(),
+                Value::Array(v.iter().cloned().map(Value::String).collect()),
+            );
+        }
     }
     Value::Object(fields)
 }
@@ -419,6 +435,7 @@ pub async fn recall<S: StorageLike + 'static>(
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned)
                 };
+                let anchors = code_anchors(&file.content);
                 Some(RecalledMemory {
                     id: m.id.clone(),
                     content: file.content,
@@ -443,6 +460,8 @@ pub async fn recall<S: StorageLike + 'static>(
                         })
                         .unwrap_or_default(),
                     relations: result.relations.get(&m.id).cloned().unwrap_or_default(),
+                    code_paths: anchors.paths,
+                    code_symbols: anchors.symbols,
                 })
             })
             .collect()

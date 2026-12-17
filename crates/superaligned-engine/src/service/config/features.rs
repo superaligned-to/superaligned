@@ -41,6 +41,7 @@ pub fn default_min_cosine_for(mode: EmbeddingMode, model: &str) -> f64 {
 }
 pub const DEFAULT_CORROBORATION_THRESHOLD: u32 = 2;
 pub const DEFAULT_DORMANCY_DAYS_EPHEMERAL: f64 = 14.0;
+pub const DEFAULT_DORMANCY_DAYS_CODE: f64 = 28.0;
 pub const METRICS_ADDRESS_ENV: &str = "SUPERALIGNED_METRICS_ADDRESS";
 pub const OTEL_EXPORTER_OTLP_ENDPOINT_ENV: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
 pub const OTEL_EXPORTER_OTLP_TRACES_ENDPOINT_ENV: &str = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT";
@@ -300,6 +301,7 @@ pub struct LearningConfig {
     pub contradiction_suppression: bool,
     pub corroboration_threshold: u32,
     pub dormancy_days_ephemeral: f64,
+    pub dormancy_days_code: f64,
 }
 
 impl Default for LearningConfig {
@@ -311,6 +313,7 @@ impl Default for LearningConfig {
             contradiction_suppression: true,
             corroboration_threshold: DEFAULT_CORROBORATION_THRESHOLD,
             dormancy_days_ephemeral: DEFAULT_DORMANCY_DAYS_EPHEMERAL,
+            dormancy_days_code: DEFAULT_DORMANCY_DAYS_CODE,
         }
     }
 }
@@ -324,6 +327,7 @@ impl LearningConfig {
             && self.contradiction_suppression
             && self.corroboration_threshold == DEFAULT_CORROBORATION_THRESHOLD
             && (self.dormancy_days_ephemeral - DEFAULT_DORMANCY_DAYS_EPHEMERAL).abs() < f64::EPSILON
+            && (self.dormancy_days_code - DEFAULT_DORMANCY_DAYS_CODE).abs() < f64::EPSILON
     }
 
     #[must_use]
@@ -474,6 +478,7 @@ pub(crate) fn validate_learning(path: &mut Vec<String>, value: &Value, issues: &
         "contradiction_suppression",
         "corroboration_threshold",
         "dormancy_days_ephemeral",
+        "dormancy_days_code",
     ];
     for key in map.keys() {
         if !allowed.contains(&key.as_str()) {
@@ -513,6 +518,14 @@ pub(crate) fn validate_learning(path: &mut Vec<String>, value: &Value, issues: &
         match v.as_f64() {
             Some(n) if n.is_finite() && (1.0..=3650.0).contains(&n) => {}
             _ => issue(issues, path, "must be a number in [1.0, 3650.0]"),
+        }
+        path.pop();
+    }
+    if let Some(v) = map.get("dormancy_days_code") {
+        path.push("dormancy_days_code".to_owned());
+        match v.as_f64() {
+            Some(n) if n.is_finite() && (0.0..=3650.0).contains(&n) => {}
+            _ => issue(issues, path, "must be a number in [0.0, 3650.0]"),
         }
         path.pop();
     }
@@ -815,6 +828,10 @@ pub(crate) fn learning_of(object: &Map<String, Value>) -> LearningConfig {
             .get("dormancy_days_ephemeral")
             .and_then(Value::as_f64)
             .unwrap_or(def.dormancy_days_ephemeral),
+        dormancy_days_code: map
+            .get("dormancy_days_code")
+            .and_then(Value::as_f64)
+            .unwrap_or(def.dormancy_days_code),
     }
 }
 
@@ -838,5 +855,6 @@ pub(crate) fn learning_json(cfg: &LearningConfig) -> Value {
         "dormancy_days_ephemeral".to_owned(),
         num(cfg.dormancy_days_ephemeral),
     );
+    map.insert("dormancy_days_code".to_owned(), num(cfg.dormancy_days_code));
     Value::Object(map)
 }

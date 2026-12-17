@@ -1400,6 +1400,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 patch.set("origin", MemoryOrigin::Explicit.as_str());
             }
             patch.set("confirmedAt", at.clone());
+            if let Some(Value::Object(attrs)) = target.frontmatter.get("structuredAttributes")
+                && attrs.contains_key("dormantReason")
+            {
+                let mut attrs = attrs.clone();
+                attrs.remove("dormantReason");
+                patch.set("structuredAttributes", Value::Object(attrs));
+            }
             changed = true;
         }
 

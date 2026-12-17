@@ -61,6 +61,8 @@ export const RecalledMemory = Schema.Struct({
   agent: Schema.optionalKey(Schema.String),
   tags: Schema.optionalKey(Schema.Array(Schema.String)),
   relations: Schema.optionalKey(Schema.Array(RecalledRelation)),
+  codePaths: Schema.optionalKey(Schema.Array(Schema.String)),
+  codeSymbols: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type RecalledMemory = typeof RecalledMemory.Type
 

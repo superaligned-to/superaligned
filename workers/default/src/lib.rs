@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod agent;
+pub mod anchors;
 pub mod buffer;
 pub mod check;
 pub mod concurrency;

@@ -36,6 +36,7 @@ pub enum DropReason {
     SameSession,
     Role,
     Relevance,
+    Stale,
 }
 
 impl DropReason {
@@ -49,6 +50,7 @@ impl DropReason {
             Self::SameSession => "same_session",
             Self::Role => "role",
             Self::Relevance => "relevance",
+            Self::Stale => "stale",
         }
     }
 }

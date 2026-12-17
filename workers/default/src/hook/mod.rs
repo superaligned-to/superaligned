@@ -12,6 +12,7 @@ use aclp::{CallContext, CallbackError, Callbacks, Discovery, ResultSchema, Serve
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use superaligned::aclp::{DEFAULT_MAX_BYTES, context_result_schema, prompt_text};
+use superaligned::graphs::{ApplyBatch, BatchOp};
 use superaligned::{Client, Recall};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, oneshot};
@@ -2843,6 +2844,18 @@ fn render_session_orientation(workspace: Option<&str>) -> String {
     )
 }
 
+async fn mark_stale(client: &Client, graph: &str, stale: Vec<(String, String)>) {
+    let ops = stale.into_iter().flat_map(|(id, reason)| {
+        [
+            BatchOp::raw(json!({"op": "update_lifecycle", "target_id": id, "status": "dormant"})),
+            BatchOp::update_attributes(id, json!({ "dormantReason": reason })),
+        ]
+    });
+    if let Err(e) = client.graphs().apply(graph, &ApplyBatch::new(ops)).await {
+        eprintln!("superaligned-worker: mark stale memories: {e}");
+    }
+}
+
 fn record_drops(inj: &mut Injection, kind: ItemKind, drops: Vec<(String, DropReason)>) {
     for (id, reason) in drops {
         inj.drop_ids(kind, reason, [id]);
@@ -3276,6 +3289,29 @@ impl Hooks {
                 .filter(|mid| !kept_ids.contains(mid.as_str()))
                 .cloned(),
         );
+        let root = self
+            .sessions
+            .workspace_path(session)
+            .and_then(|p| crate::anchors::repo_root(std::path::Path::new(&p)));
+        let mut stale: Vec<(String, String)> = Vec::new();
+        if let Some(root) = root.as_deref() {
+            memories.retain(|m| {
+                let reason = (m.workspace.is_some() && m.workspace == scope.workspace)
+                    .then(|| crate::anchors::stale_reason(root, &m.code_paths, &m.code_symbols))
+                    .flatten();
+                reason.map(|r| stale.push((m.id.clone(), r))).is_none()
+            });
+        }
+        inj.drop_ids(
+            ItemKind::Memory,
+            DropReason::Stale,
+            stale.iter().map(|(id, _)| id.clone()),
+        );
+        if !stale.is_empty() {
+            let client = crate::telemetry::attach_traceparent(&self.client);
+            let graph = scope.graph.clone();
+            tokio::spawn(async move { mark_stale(&client, &graph, stale).await });
+        }
         let recalled_mem_ids: Vec<String> = memories.iter().map(|m| m.id.clone()).collect();
         let memory_items: Vec<ContextItem> = memories
             .into_iter()

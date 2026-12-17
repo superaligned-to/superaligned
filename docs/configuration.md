@@ -170,7 +170,10 @@ candidate_filtering = true
 contradiction_suppression = true
 corroboration_threshold = 2
 dormancy_days_ephemeral = 14.0
+dormancy_days_code = 28.0
 ```
+
+- `dormancy_days_code`: days before an unused memory that names repository files goes dormant (`28.0` default, `0` turns it off). Recall, `get`, or confirming the memory (`update` with `confirm: true`, the Keep action) resets the clock. The worker also hides a memory whose named file or symbol is gone from the session's repository and marks it dormant with a `dormantReason`.
 
 Toggle the full subsystem with `superaligned config disable learning --restart` / `superaligned config enable learning --restart` (or set `SUPERALIGNED_LEARNING_ENABLED=false`), or toggle individual pieces (`learning-corrections`, `learning-corroboration`, `learning-consolidation`, `learning-decay`). Run consolidation on demand with `superaligned consolidate [--dry-run]`.
 

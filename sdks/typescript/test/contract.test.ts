@@ -92,6 +92,8 @@ describe('documented examples', () => {
         entityRef: 'repository:backend',
         workspace: 'chat:ops',
         relations: [{ edge: 'depends_on', target: 'm1', targetLabel: 'storage layer' }],
+        codePaths: ['src/db.ts'],
+        codeSymbols: ['openPool'],
       }),
     ).toEqual({
       id: 'm2',
@@ -100,6 +102,8 @@ describe('documented examples', () => {
       entityRef: 'repository:backend',
       workspace: 'chat:ops',
       relations: [{ edge: 'depends_on', target: 'm1', targetLabel: 'storage layer' }],
+      codePaths: ['src/db.ts'],
+      codeSymbols: ['openPool'],
     })
   })
 

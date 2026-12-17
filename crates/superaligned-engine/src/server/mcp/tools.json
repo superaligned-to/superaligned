@@ -649,7 +649,7 @@
         },
         "confirm": {
           "type": "boolean",
-          "description": "explicitly confirm a candidate or dormant memory, promoting it to active immediately"
+          "description": "explicitly confirm a candidate or dormant memory, promoting it to active immediately; use it to keep a memory marked stale or expired, which clears its dormantReason"
         },
         "idempotency_key": {
           "type": "string",

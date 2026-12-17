@@ -1046,3 +1046,116 @@ async fn procedure_from_one_observed_command_stays_hidden_until_corroborated() {
         "corroborated procedure must be recalled: {promoted:?}"
     );
 }
+
+async fn consolidate_code_memories(learning: Value) -> Vec<(String, String, Option<String>)> {
+    let dir = temp_dir("memory-code-dormancy-");
+    let cfg = parse_config(
+        &json!({"database_url": dir.database_url(), "learning": learning}),
+        &Env::new(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let storage = Arc::new(dir.storage());
+    let now_iso = "2026-06-30T00:00:00.000Z";
+    let now_ms = crate::core::temporal::parse_instant(now_iso).unwrap_or_else(|| panic!("now"));
+    let mut deps = ServiceDeps::new(cfg, Arc::clone(&storage));
+    deps.clock = fixed_clock(now_iso, now_ms);
+    let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+    let access = Access::full("local");
+    let graph = GraphName::default();
+    let old = "2026-05-01T00:00:00.000Z";
+    let rows = [
+        (
+            "mem-00000000000000000000c0d1",
+            "Retries live in `crates/engine/src/retry.rs` via `run_update()`.",
+            None,
+        ),
+        (
+            "mem-00000000000000000000fac7",
+            "The team prefers short retry loops.",
+            None,
+        ),
+        (
+            "mem-00000000000000000000c0d2",
+            "Backoff is in `src/backoff.ts` as `backoffMs`.",
+            Some("2026-06-20T00:00:00.000Z"),
+        ),
+    ];
+    for (id, content, confirmed) in rows {
+        let mut fm = MemoryFrontmatter::new(id, "fact", old, old, "write", "default");
+        fm.set("status", "active");
+        if let Some(at) = confirmed {
+            fm.set("confirmedAt", at);
+        }
+        storage
+            .write_memory(crate::core::types::MemoryWrite {
+                frontmatter: fm,
+                content: content.to_owned(),
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    svc.consolidate(
+        access
+            .permit::<Write>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        Some(
+            access
+                .permit::<Lifecycle>(&graph)
+                .unwrap_or_else(|e| panic!("{e}")),
+        ),
+        ConsolidateOptions::default(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mut out = Vec::new();
+    for (id, _, _) in rows {
+        let f = storage
+            .get_memory_by_id(id, None)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("missing {id}"));
+        let reason = f
+            .frontmatter
+            .get("structuredAttributes")
+            .and_then(|a| a.get("dormantReason"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let status = f.frontmatter.status().map_or("", |s| s.as_str()).to_owned();
+        out.push((id.to_owned(), status, reason));
+    }
+    out
+}
+
+#[tokio::test]
+async fn consolidate_expires_unused_code_anchored_memories_after_dormancy_days_code() {
+    let got = consolidate_code_memories(json!({})).await;
+    assert_eq!(
+        got,
+        vec![
+            (
+                "mem-00000000000000000000c0d1".to_owned(),
+                "dormant".to_owned(),
+                Some("unused for 28 days".to_owned())
+            ),
+            (
+                "mem-00000000000000000000fac7".to_owned(),
+                "active".to_owned(),
+                None
+            ),
+            (
+                "mem-00000000000000000000c0d2".to_owned(),
+                "active".to_owned(),
+                None
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn consolidate_code_dormancy_zero_turns_expiry_off() {
+    let got = consolidate_code_memories(json!({"dormancy_days_code": 0})).await;
+    assert!(
+        got.iter().all(|(_, s, r)| s == "active" && r.is_none()),
+        "{got:?}"
+    );
+}
