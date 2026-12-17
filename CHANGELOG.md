@@ -4,6 +4,16 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.14] - 2026-12-17
+
+### Changes
+
+- **memory:** Agents no longer get back memories written earlier in the same session, so injected context is new information instead of an echo
+- **memory:** Rules and corrections about a tool now arrive before the tool runs, and nothing is injected after a tool succeeds
+- **curator:** Curated context quotes your memories instead of rewriting them; an item that adds a path, number, name or scope its sources lack is replaced by the source text
+- **learning:** A procedure seen once is kept as a candidate until another session confirms it, and instructions given to a subagent stay with that role instead of becoming workspace rules
+- **reuse:** `superaligned playbooks reuse` reports injection quality per session and harness: same-session echoes, late warnings, age and kind of what was injected
+
 ## [0.6.13] - 2026-12-17
 
 ### Changes
