@@ -663,13 +663,15 @@ async fn handle_native_hook(
                 match &msg.event {
                     AclpEvent::SessionStarted(params) => {
                         hooks.set_session_harness(&params.session_id, harness);
-                        let reply = hooks.on_session_started(
-                            params,
-                            workspace.clone(),
-                            scope.clone(),
-                            allow_session_drain,
-                            allow_curate,
-                        );
+                        let reply = hooks
+                            .on_session_started(
+                                params,
+                                workspace.clone(),
+                                scope.clone(),
+                                allow_session_drain,
+                                allow_curate,
+                            )
+                            .await;
                         outcome
                             .context
                             .extend(reply.context.into_iter().map(|c| c.content));
@@ -889,6 +891,7 @@ fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
                 "session_instructions": hooks.meta.session_instructions,
                 "strict_workspace": hooks.meta.strict_workspace,
                 "include_playbooks": hooks.meta.include_playbooks,
+                "playbook_index": hooks.meta.playbook_index,
                 "min_relevance": hooks.meta.min_relevance,
                 "inject_max_items": hooks.meta.inject_max_items,
                 "inject_max_tokens": hooks.meta.inject_max_tokens,

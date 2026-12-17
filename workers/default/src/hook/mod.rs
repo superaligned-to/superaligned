@@ -189,6 +189,7 @@ pub struct ServeMeta {
     pub session_instructions: bool,
     pub strict_workspace: bool,
     pub include_playbooks: bool,
+    pub playbook_index: bool,
     pub min_relevance: Option<f64>,
     pub curator: CuratorConfig,
     pub learning: crate::config::LearningConfig,
@@ -2783,7 +2784,7 @@ fn render_session_orientation(workspace: Option<&str>) -> String {
         None => "Superaligned persistent memory is active for this session.".to_owned(),
     };
     format!(
-        "<superaligned-memory>\n{scope}\n- Follow injected `<superaligned-memory>` rules silently; hooks surface relevant context on prompts automatically.\n- Call `recall` (with `workspace`) before unfamiliar tasks or architectural decisions; use `search` for exact lookups and `neighbors` for linked entities.\n- Call `correct` immediately on user corrections; call `remember` only for durable decisions, preferences, or constraints (never routine commands or chatter).\n</superaligned-memory>"
+        "<superaligned-memory>\n{scope}\n- Follow injected `<superaligned-memory>` context silently; hooks add it on prompts.\n- Call `recall` (with `workspace`) in an unfamiliar area, before re-deriving a stored fact, and after a tool failure; use `search` for exact names or IDs.\n- Call `remember` only for durable decisions, conventions, or constraints; call `correct` on user corrections.\n- Follow injected playbook steps, then call `playbook_report` with the outcome.\n</superaligned-memory>"
     )
 }
 
@@ -3127,7 +3128,78 @@ impl Hooks {
         }
     }
 
-    fn on_session_started(
+    async fn fetch_active_playbooks(
+        &self,
+        http: &reqwest::Client,
+        graph: &str,
+        workspace: Option<&str>,
+    ) -> Vec<Value> {
+        let base = self.meta.server_url.trim_end_matches('/');
+        let Ok(mut url) = url::Url::parse(&format!("{base}/v1/internal/graphs/{graph}/playbooks"))
+        else {
+            return Vec::new();
+        };
+        url.query_pairs_mut()
+            .append_pair("lifecycle", "active")
+            .append_pair("limit", "200");
+        if let Some(ws) = workspace {
+            url.query_pairs_mut().append_pair("workspace", ws);
+        }
+        let mut req = http.get(url).timeout(std::time::Duration::from_secs(1));
+        if let Some(tok) = self.meta.token.as_deref() {
+            req = req.bearer_auth(tok);
+        }
+        let Ok(resp) = req.send().await else {
+            return Vec::new();
+        };
+        if !resp.status().is_success() {
+            return Vec::new();
+        }
+        let Ok(mut doc) = resp.json::<Value>().await else {
+            return Vec::new();
+        };
+        match doc.get_mut("playbooks").map(Value::take) {
+            Some(Value::Array(items)) => items,
+            _ => Vec::new(),
+        }
+    }
+
+    async fn playbook_index(&self, session: &str) -> Option<ContextItem> {
+        let http = self.playbook_http.as_ref()?;
+        let scope = self.resolve_recall_scope(session);
+        let ws = scope
+            .workspace
+            .as_deref()
+            .map(str::trim)
+            .filter(|w| !w.is_empty());
+        let (scoped, all) = match ws {
+            Some(w) => {
+                tokio::join!(
+                    self.fetch_active_playbooks(http, &scope.graph, Some(w)),
+                    self.fetch_active_playbooks(http, &scope.graph, None)
+                )
+            }
+            None => (
+                Vec::new(),
+                self.fetch_active_playbooks(http, &scope.graph, None).await,
+            ),
+        };
+        let global: Vec<Value> = all
+            .into_iter()
+            .filter(|pb| {
+                pb.get("workspace")
+                    .and_then(Value::as_str)
+                    .is_none_or(|w| w.trim().is_empty())
+            })
+            .collect();
+        let content = crate::playbooks::render_playbook_index(ws, &scoped, &global)?;
+        Some(ContextItem {
+            id: Some("superaligned-playbook-index".to_owned()),
+            content,
+        })
+    }
+
+    async fn on_session_started(
         &self,
         params: &SessionStartedParams,
         workspace: Option<Workspace>,
@@ -3142,12 +3214,22 @@ impl Hooks {
             scope_with_agent(scope, params.agent_id.as_deref()),
         );
         let mut context = Vec::new();
-        if allow_drain && self.meta.session_instructions && self.sessions.claim_orientation(id) {
-            let ws = self.sessions.effective_workspace(id);
-            context.push(ContextItem {
-                id: Some("superaligned-orientation".to_owned()),
-                content: render_session_orientation(ws.as_deref()),
-            });
+        if allow_drain
+            && (self.meta.session_instructions || self.meta.playbook_index)
+            && self.sessions.claim_orientation(id)
+        {
+            if self.meta.session_instructions {
+                let ws = self.sessions.effective_workspace(id);
+                context.push(ContextItem {
+                    id: Some("superaligned-orientation".to_owned()),
+                    content: render_session_orientation(ws.as_deref()),
+                });
+            }
+            if self.meta.playbook_index
+                && let Some(item) = self.playbook_index(id).await
+            {
+                context.push(item);
+            }
         }
         if allow_drain {
             context.extend(
@@ -3586,17 +3668,18 @@ fn callbacks(
         .request_with(
             schema,
             move |params: SessionStartedParams, ctx: CallContext| {
-                start.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
+                let hooks = Arc::clone(&start);
+                hooks.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
                 let allow_drain = aclp_client_supports_session_context(&ctx);
                 let allow_curate = aclp_client_supports_prompt_context(&ctx);
-                let reply = start.on_session_started(
-                    &params,
-                    None,
-                    client_scope(&ctx),
-                    allow_drain,
-                    allow_curate,
-                );
-                async move { Ok::<_, Infallible>(reply) }
+                let scope = client_scope(&ctx);
+                async move {
+                    Ok::<_, Infallible>(
+                        hooks
+                            .on_session_started(&params, None, scope, allow_drain, allow_curate)
+                            .await,
+                    )
+                }
             },
         )
         .request_with(
@@ -4317,6 +4400,7 @@ mod tests {
                 session_instructions: true,
                 strict_workspace: true,
                 include_playbooks: true,
+                playbook_index: false,
                 min_relevance: None,
                 curator: CuratorConfig::default(),
                 learning: crate::config::LearningConfig::default(),

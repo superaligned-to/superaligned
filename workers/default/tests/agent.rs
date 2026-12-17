@@ -165,6 +165,7 @@ fn cfg(url: &str, provider: InferenceProvider, dir: PathBuf) -> WorkerConfig {
         session_dedup: true,
         strict_workspace: true,
         include_playbooks: true,
+        playbook_index: false,
         min_relevance: None,
         curator: superaligned_worker::config::CuratorConfig::default(),
         learning: superaligned_worker::config::LearningConfig::default(),

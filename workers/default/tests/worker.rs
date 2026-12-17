@@ -158,6 +158,7 @@ fn cfg(url: &str, dir: &std::path::Path, idle: Duration) -> WorkerConfig {
         session_dedup: true,
         strict_workspace: true,
         include_playbooks: true,
+        playbook_index: false,
         min_relevance: None,
         curator: superaligned_worker::config::CuratorConfig::default(),
         learning: superaligned_worker::config::LearningConfig::default(),
@@ -1445,6 +1446,87 @@ async fn group_recall_uses_inline_workspace_without_node_fetches_and_formats_enr
     halt(live_legacy).await;
     let _ = std::fs::remove_dir_all(&dir_enriched);
     let _ = std::fs::remove_dir_all(&dir_legacy);
+}
+
+#[tokio::test]
+async fn session_start_injects_capped_playbook_index_for_workspace_and_global() {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let router = Router::new()
+        .route(
+            "/v1/internal/graphs/{graph}/playbooks",
+            get(
+                |State(seen): State<Arc<Mutex<Vec<String>>>>,
+                 axum::extract::RawQuery(q): axum::extract::RawQuery| async move {
+                    let q = q.unwrap_or_default();
+                    if let Ok(mut g) = seen.lock() {
+                        g.push(q.clone());
+                    }
+                    let scoped = json!({"id": "pb_ws", "name": "Deploy Billing", "workspace": "billing", "lifecycle": "active"});
+                    let global = json!({"id": "pb_g", "name": "Cut A Release", "lifecycle": "active"});
+                    let other = json!({"id": "pb_o", "name": "Other Repo Flow", "workspace": "other", "lifecycle": "active"});
+                    let items = if q.contains("workspace=billing") {
+                        vec![scoped]
+                    } else {
+                        vec![scoped, global, other]
+                    };
+                    Json(json!({"graph": "default", "enabled": true, "playbooks": items}))
+                },
+            ),
+        )
+        .with_state(Arc::clone(&seen));
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind: {e}"));
+    let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+
+    let dir = tmp();
+    let mut c = cfg(&format!("http://{addr}"), &dir, Duration::from_secs(600));
+    c.playbook_index = true;
+    let live = start(c).await;
+    let http = test_http();
+    let body: Value = http
+        .post(format!("{}/aclp/hooks/claude-code", live.base_url))
+        .json(&json!({
+            "hook_event_name": "SessionStart",
+            "session_id": "cc-pb-index",
+            "cwd": "/Users/alice/work/billing"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .json()
+        .await
+        .unwrap_or_default();
+    let ctx = body["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(ctx.contains("Playbooks for `billing` and global:"), "{ctx}");
+    assert!(ctx.contains("- Deploy Billing\n"), "{ctx}");
+    assert!(ctx.contains("- Cut A Release [global]\n"), "{ctx}");
+    assert!(!ctx.contains("Other Repo Flow"), "{ctx}");
+    assert!(ctx.contains("`playbook_report`"), "{ctx}");
+    let queries = seen.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(queries.len(), 2, "{queries:?}");
+    assert!(
+        queries.iter().all(|q| q.contains("lifecycle=active")),
+        "{queries:?}"
+    );
+
+    let health: Value = http
+        .get(format!("{}/healthz", live.base_url))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .json()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(health["features"]["playbook_index"], true);
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

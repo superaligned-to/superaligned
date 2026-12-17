@@ -133,6 +133,7 @@ session_instructions = true
 session_dedup = true
 strict_workspace = true
 include_playbooks = true
+playbook_index = true
 min_relevance = 0.42
 
 provider = "claude-code"
@@ -189,6 +190,7 @@ instructions = "Track P0/P1 incidents and affected services."
 | `session_dedup`        | `true`                        | `--session-dedup <bool>`, `SUPERALIGNED_SESSION_DEDUP`                               |
 | `strict_workspace`     | `true`                        | `--strict-workspace <bool>`, `SUPERALIGNED_STRICT_WORKSPACE`                         |
 | `include_playbooks`    | `true`                        | `--include-playbooks <bool>`, `SUPERALIGNED_INCLUDE_PLAYBOOKS`                       |
+| `playbook_index`       | `true`                        | `--playbook-index <bool>`, `SUPERALIGNED_PLAYBOOK_INDEX`                             |
 | `min_relevance`        | unset (engine default `0.42`) | `--min-relevance <0..1>`, `SUPERALIGNED_MIN_RELEVANCE` (`0` disables threshold)      |
 | `provider`             | `passthrough`                 | `--provider`, `SUPERALIGNED_PROVIDER`                                                |
 | `llm_model`            | none                          | `--llm-model`, `SUPERALIGNED_LLM_MODEL`                                              |
@@ -233,7 +235,8 @@ On every `input.submitted` hook, the worker recalls memories from the routed gra
 
 - **Strict workspace scoping (`strict_workspace = true`):** restricts recall to memories in the active workspace plus global memories, preventing cross-project leakage. Group sessions remain isolated to their group scope unless `allow_dm_in_groups = true`.
 - **Minimum relevance threshold (`min_relevance`, engine default `0.42`):** drops low-signal candidates rather than injecting irrelevant noise. Set `min_relevance = 0.0` (or `superaligned config disable relevance-threshold`) to disable threshold filtering.
-- **Session-start orientation (`session_instructions = true`):** emits a single concise `<superaligned-memory>` orientation block on `session.started` (and once more after `context.compaction.requested`) telling the agent which workspace is active and when to call `recall`, `correct`, and `remember`. Toggle with `superaligned config disable session-instructions --restart`.
+- **Session-start orientation (`session_instructions = true`):** emits a single concise `<superaligned-memory>` orientation block on `session.started` (and once more after `context.compaction.requested`) telling the agent which workspace is active, when to call `recall`, `remember`, and `correct`, and to report playbook outcomes with `playbook_report`. Toggle with `superaligned config disable session-instructions --restart`.
+- **Session-start playbook index (`playbook_index = true`):** on the same session start, adds one `<superaligned-memory>` block listing the names of active playbooks for the session's workspace plus global ones (marked `[global]`), deduplicated by name and capped at 150 estimated tokens, with an instruction to `recall` a playbook by name to load its steps. Steps are never inlined here.
 - **Per-session deduplication (`session_dedup = true`):** tracks memory IDs, playbook IDs, and curated `source_ids` already injected in the active session so the same memory or playbook is not repeated across turns or mid-turn hooks.
 - **Cross-harness recall attribution and playbooks (`include_playbooks = true`):** every prompt and curator recall stamps `agent` with the active harness identifier (`claude-code`, `cursor`, `codex`, `antigravity`, `opencode`, `pi`, and so on) so the engine's reuse ledger tracks cross-harness transfers. When the graph's ontology declares `role: composite` and `include_playbooks` is enabled, matched playbooks are rendered into injected context and their IDs are recorded on the session (`delivered_playbook_ids`) for outcome reporting during extraction. Inspect playbooks and cross-harness reuse with `superaligned playbooks list|show|verify|stale|remove|reuse`.
 - **Async context curator (`[curator]`):** runs out-of-band after `session.started`, `input.submitted`, and captured or failed `tool.finished` signals without adding latency to the hook turn. It fetches up to `curator.candidate_limit` candidates (honoring `strict_workspace` and `min_relevance`), calls the configured OpenAI-compatible chat completions endpoint to synthesize up to `curator.max_items` concise guidance notes citing explicit candidate IDs, discards any ungrounded item, and queues results in a per-session outbox with TTL `curator.ttl_secs` and per-session cooldown `curator.min_interval_ms`.

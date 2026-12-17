@@ -1135,6 +1135,7 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
         session_dedup: true,
         strict_workspace: true,
         include_playbooks: true,
+        playbook_index: false,
         min_relevance: None,
         curator: superaligned_worker::config::CuratorConfig::default(),
         learning: superaligned_worker::config::LearningConfig::default(),

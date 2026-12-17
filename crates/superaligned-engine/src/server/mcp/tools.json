@@ -3,7 +3,7 @@
     "name": "recall",
     "title": "Recall Memories",
     "scope": "read",
-    "description": "Return packed memory context for a prompt, under a strict token budget. Use before answering; use search for exact lexical lookups.",
+    "description": "Return ranked memory context (facts, decisions, playbooks) for a prompt under a token budget. Use when entering an unfamiliar area, before re-deriving a fact that may be stored, after a tool or command fails, or to load a named playbook's steps. Not for greetings, self-contained edits, or context already injected this turn; use search for exact names or IDs. Example: {\"prompt\": \"how do we run billing migrations\", \"workspace\": \"billing\"}.",
     "annotations": {
       "title": "Recall Memories",
       "readOnlyHint": true,
@@ -107,7 +107,7 @@
     "name": "search",
     "title": "Search Memories",
     "scope": "read",
-    "description": "Run a lexical BM25 search over nodes in a graph.",
+    "description": "Lexical BM25 search over graph nodes, returning exact keyword matches. Use for a known identifier, file name, error string, or ticket ID. Not for open questions; use recall for those. Example: {\"query\": \"ERR_CONN_RESET\"}.",
     "annotations": {
       "title": "Search Memories",
       "readOnlyHint": true,
@@ -162,7 +162,7 @@
     "name": "remember",
     "title": "Remember Durable Knowledge",
     "scope": "write",
-    "description": "Store a durable memory (fact, decision, preference, commitment, procedure, or correction) in a graph.",
+    "description": "Store one durable memory: a decision, convention, constraint, preference, procedure, or hard-won gotcha. Use when the user states a standing rule or you settle something future sessions need. Not for progress notes, routine commands, or facts already stored; use correct to replace an outdated memory. Example: {\"content\": \"Billing migrations run with sqlx, never raw psql\", \"type\": \"decision\", \"workspace\": \"billing\"}.",
     "annotations": {
       "title": "Remember Durable Knowledge",
       "readOnlyHint": false,
@@ -662,7 +662,7 @@
     "name": "correct",
     "title": "Correct Outdated Memory",
     "scope": "write",
-    "description": "Atomically write a replacement memory, link it with a corrects edge, and retract the outdated memory (unless keep_old is true).",
+    "description": "Replace an outdated or wrong memory: writes the new memory, links it with a corrects edge, and retracts the old one unless keep_old is true. Use as soon as the user corrects you or injected context conflicts with current code. Not for adding unrelated new facts; use remember. Example: {\"id\": \"mem_123\", \"content\": \"The API now listens on port 8787\"}.",
     "annotations": {
       "title": "Correct Outdated Memory",
       "readOnlyHint": false,
@@ -1987,7 +1987,7 @@
     "name": "playbook_report",
     "title": "Report Playbook Outcome",
     "scope": "write",
-    "description": "Report the execution outcome of a structured playbook (succeeded, failed, recovered, stale, or dormant), optionally attaching a guard warning or recovery hint to a failed step.",
+    "description": "Record the outcome of running a structured playbook: succeeded, failed, recovered, stale, or dormant, optionally attaching a guard warning or recovery hint to the failed step. Use once after following an injected or recalled playbook. Not for tasks done without a playbook. Example: {\"id\": \"pb_1\", \"outcome\": \"recovered\", \"failed_step_id\": \"step_2\", \"recovery\": \"codesign the binary, then retry\"}.",
     "annotations": {
       "title": "Report Playbook Outcome",
       "readOnlyHint": false,

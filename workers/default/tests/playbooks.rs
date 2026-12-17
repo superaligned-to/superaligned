@@ -25,8 +25,8 @@ use superaligned_worker::config::{
 use superaligned_worker::hook::{context_schema, is_noisy_shell_command_with_context};
 use superaligned_worker::mcp::{REQUIRED_TOOLS, TOOLS};
 use superaligned_worker::playbooks::{
-    CompositeOntology, parse_composite_ontology, render_composite_prompt_section,
-    render_playbook_block_from_view,
+    CompositeOntology, PLAYBOOK_INDEX_MAX_TOKENS, parse_composite_ontology,
+    render_composite_prompt_section, render_playbook_block_from_view, render_playbook_index,
 };
 use superaligned_worker::telemetry::WorkerTelemetryConfig;
 use tokio::net::TcpListener;
@@ -365,6 +365,7 @@ async fn worker_session_fetches_graph_ontology_caches_and_passes_delivered_playb
         session_instructions: true,
         strict_workspace: true,
         include_playbooks: true,
+        playbook_index: false,
         min_relevance: None,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
@@ -570,6 +571,7 @@ async fn live_hooks_stamp_agent_harness_capture_playbook_ids_and_honor_toggle() 
         session_instructions: false,
         strict_workspace: true,
         include_playbooks: true,
+        playbook_index: false,
         min_relevance: None,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
@@ -759,6 +761,7 @@ async fn live_hooks_stamp_agent_harness_capture_playbook_ids_and_honor_toggle() 
         session_instructions: false,
         strict_workspace: true,
         include_playbooks: false,
+        playbook_index: false,
         min_relevance: None,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
@@ -888,6 +891,7 @@ async fn live_hooks_consume_inline_recalled_playbooks_without_extra_http_call() 
         session_instructions: false,
         strict_workspace: true,
         include_playbooks: true,
+        playbook_index: false,
         min_relevance: None,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
@@ -1053,6 +1057,7 @@ async fn default_600_token_budget_injects_complete_four_step_playbook_first_acro
         session_instructions: false,
         strict_workspace: true,
         include_playbooks: true,
+        playbook_index: false,
         min_relevance: None,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
@@ -1585,6 +1590,7 @@ async fn hooks_preserve_post_tool_failure_errors_and_workflow_build_test_command
         session_instructions: false,
         strict_workspace: true,
         include_playbooks: true,
+        playbook_index: false,
         min_relevance: None,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
@@ -1822,6 +1828,7 @@ async fn document_with_passes_explicit_agent_and_session_surfaces_delivered_play
         session_instructions: true,
         strict_workspace: true,
         include_playbooks: true,
+        playbook_index: false,
         min_relevance: None,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
@@ -1988,6 +1995,7 @@ async fn antigravity_probe_uses_stream_json_stdin_without_bare_p_flag_and_surfac
         session_instructions: true,
         strict_workspace: true,
         include_playbooks: true,
+        playbook_index: false,
         min_relevance: None,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
@@ -2025,4 +2033,33 @@ async fn antigravity_probe_uses_stream_json_stdin_without_bare_p_flag_and_surfac
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn playbook_index_dedupes_names_tags_globals_and_stays_under_token_cap() {
+    let scoped = vec![
+        json!({"id": "a", "name": "Deploy Billing"}),
+        json!({"id": "b", "name": "deploy billing"}),
+    ];
+    let global = vec![json!({"id": "g", "name": "Cut A Release"})];
+    let out = render_playbook_index(Some("billing"), &scoped, &global)
+        .unwrap_or_else(|| panic!("no index"));
+    assert_eq!(out.matches("Deploy Billing").count(), 1, "{out}");
+    assert!(!out.contains("deploy billing"), "{out}");
+    assert!(out.contains("- Cut A Release [global]"), "{out}");
+    assert!(out.starts_with("<superaligned-memory>\n"), "{out}");
+    assert!(out.ends_with("</superaligned-memory>"), "{out}");
+
+    let many: Vec<Value> = (0..60)
+        .map(|i| json!({"id": format!("pb{i}"), "name": format!("Playbook number {i} with a moderately long name")}))
+        .collect();
+    let capped = render_playbook_index(None, &[], &many).unwrap_or_else(|| panic!("no index"));
+    assert!(
+        superaligned_worker::curator::estimate_tokens(&capped) <= PLAYBOOK_INDEX_MAX_TOKENS,
+        "{capped}"
+    );
+    assert!(capped.contains("more\n"), "{capped}");
+    assert!(!capped.contains("[global]"), "{capped}");
+
+    assert!(render_playbook_index(Some("billing"), &[], &[]).is_none());
 }
