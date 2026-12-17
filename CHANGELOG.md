@@ -4,6 +4,14 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.15] - 2026-12-17
+
+### Changes
+
+- **playbooks:** The playbook you asked for now ranks above similarly named ones, including playbooks from your other workspaces
+- **recall:** Recall stops when relevance drops sharply instead of filling the whole budget, so narrow questions get shorter answers
+- **worker:** Rules recalled before a tool runs are matched against the actual command or path, so unrelated preferences are no longer injected
+
 ## [0.6.14] - 2026-12-17
 
 ### Changes
