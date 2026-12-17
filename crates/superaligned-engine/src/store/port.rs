@@ -228,6 +228,53 @@ pub struct InjectionMetrics {
     pub tokens_p95: usize,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InjectionAgeBuckets {
+    pub under_1h: usize,
+    pub under_1d: usize,
+    pub under_7d: usize,
+    pub under_30d: usize,
+    pub older: usize,
+    pub unknown: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InjectionQuality {
+    pub sessions: usize,
+    pub items: usize,
+    pub echo: usize,
+    pub late: usize,
+    pub age: InjectionAgeBuckets,
+    pub kinds: BTreeMap<String, usize>,
+}
+
+impl InjectionQuality {
+    pub fn add(&mut self, other: &Self) {
+        self.sessions += other.sessions;
+        self.items += other.items;
+        self.echo += other.echo;
+        self.late += other.late;
+        self.age.under_1h += other.age.under_1h;
+        self.age.under_1d += other.age.under_1d;
+        self.age.under_7d += other.age.under_7d;
+        self.age.under_30d += other.age.under_30d;
+        self.age.older += other.age.older;
+        self.age.unknown += other.age.unknown;
+        for (kind, n) in &other.kinds {
+            *self.kinds.entry(kind.clone()).or_default() += n;
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionInjectionQuality {
+    pub session_key: String,
+    pub agent: String,
+    pub quality: InjectionQuality,
+}
+
 pub trait StorageLike: Send + Sync {
     fn aliases(
         &self,
@@ -739,6 +786,15 @@ pub trait StorageLike: Send + Sync {
     ) -> impl Future<Output = Result<InjectionMetrics, StoreError>> + Send {
         let _ = (since_iso, workspace);
         std::future::ready(Ok(InjectionMetrics::default()))
+    }
+
+    fn injection_quality(
+        &self,
+        since_iso: &str,
+        workspace: Option<&str>,
+    ) -> impl Future<Output = Result<Vec<SessionInjectionQuality>, StoreError>> + Send {
+        let _ = (since_iso, workspace);
+        std::future::ready(Ok(Vec::new()))
     }
 
     fn record_graph_event(

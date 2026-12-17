@@ -510,7 +510,75 @@ fn format_reuse(graph: &str, doc: &Value) -> Vec<String> {
         }
     }
 
+    let quality = doc.get("injectionQuality").unwrap_or(&Value::Null);
+    let q_totals = quality.get("totals").unwrap_or(&Value::Null);
+    if u64_field(q_totals, "items") > 0 {
+        lines.push("injection quality:".to_owned());
+        lines.push(format!(
+            "  total ({} sessions): {}",
+            u64_field(q_totals, "sessions"),
+            format_quality(q_totals)
+        ));
+        for h in quality
+            .get("byHarness")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            lines.push(format!(
+                "  - {} ({} sessions): {}",
+                str_field(h, "agent").unwrap_or("unknown"),
+                u64_field(h, "sessions"),
+                format_quality(h)
+            ));
+        }
+        for sess in quality
+            .get("bySession")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            lines.push(format!(
+                "  - session {} [{}]: {}",
+                str_field(sess, "sessionKey").unwrap_or("unknown"),
+                str_field(sess, "agent").unwrap_or("unknown"),
+                format_quality(sess)
+            ));
+        }
+    }
+
     lines
+}
+
+fn format_quality(q: &Value) -> String {
+    let items = u64_field(q, "items");
+    let echo = u64_field(q, "echo");
+    let echo_pct = if items == 0 {
+        0.0
+    } else {
+        echo as f64 * 100.0 / items as f64
+    };
+    let age = q.get("age").unwrap_or(&Value::Null);
+    let kinds = q
+        .get("kinds")
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .map(|(k, v)| format!("{k} {}", v.as_u64().unwrap_or(0)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default();
+    format!(
+        "{items} items, echo {echo} ({echo_pct:.1}%), late {}, age <1h {} <1d {} <7d {} <30d {} older {} unknown {}, kinds: {kinds}",
+        u64_field(q, "late"),
+        u64_field(age, "under1h"),
+        u64_field(age, "under1d"),
+        u64_field(age, "under7d"),
+        u64_field(age, "under30d"),
+        u64_field(age, "older"),
+        u64_field(age, "unknown"),
+    )
 }
 
 async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
@@ -1720,7 +1788,28 @@ mod tests {
                                 "toAgent": "cursor",
                                 "actor": "alice"
                             }
-                        ]
+                        ],
+                        "injectionQuality": {
+                            "totals": {
+                                "sessions": 2, "items": 8, "echo": 2, "late": 1,
+                                "age": { "under1h": 2, "under1d": 1, "under7d": 3, "under30d": 1, "older": 0, "unknown": 1 },
+                                "kinds": { "curated": 1, "fact": 4, "playbook": 1, "principle": 2 }
+                            },
+                            "byHarness": [
+                                {
+                                    "agent": "claude-code", "sessions": 2, "items": 8, "echo": 2, "late": 1,
+                                    "age": { "under1h": 2, "under1d": 1, "under7d": 3, "under30d": 1, "older": 0, "unknown": 1 },
+                                    "kinds": { "curated": 1, "fact": 4, "playbook": 1, "principle": 2 }
+                                }
+                            ],
+                            "bySession": [
+                                {
+                                    "sessionKey": "s-1", "agent": "claude-code", "sessions": 1, "items": 5, "echo": 2, "late": 1,
+                                    "age": { "under1h": 2, "under1d": 0, "under7d": 2, "under30d": 1, "older": 0, "unknown": 0 },
+                                    "kinds": { "curated": 1, "fact": 2, "principle": 2 }
+                                }
+                            ]
+                        }
                     })
                     .to_string(),
                 ),
@@ -2009,6 +2098,20 @@ mod tests {
             "{reuse_out}"
         );
         assert!(
+            reuse_out.contains(
+                "  total (2 sessions): 8 items, echo 2 (25.0%), late 1, age <1h 2 <1d 1 <7d 3 <30d 1 older 0 unknown 1, kinds: curated 1, fact 4, playbook 1, principle 2"
+            ),
+            "{reuse_out}"
+        );
+        assert!(
+            reuse_out.contains("  - claude-code (2 sessions): 8 items, echo 2 (25.0%), late 1,"),
+            "{reuse_out}"
+        );
+        assert!(
+            reuse_out.contains("  - session s-1 [claude-code]: 5 items, echo 2 (40.0%), late 1,"),
+            "{reuse_out}"
+        );
+        assert!(
             reuse_out
                 .contains("Deploy Billing Migration (claude-code -> cursor) [workspace: billing]"),
             "{reuse_out}"
@@ -2024,6 +2127,10 @@ mod tests {
             serde_json::from_str(&reuse_json.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(parsed_reuse["totals"]["crossHarnessReuses"], json!(4));
         assert_eq!(parsed_reuse["totals"]["playbooksInjected"], json!(2));
+        assert_eq!(
+            parsed_reuse["injectionQuality"]["bySession"][0]["echo"],
+            json!(2)
+        );
         assert_eq!(parsed_reuse["totals"]["memoriesDelivered"], json!(28));
 
         let reqs = stub.requests();

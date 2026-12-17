@@ -6,8 +6,9 @@ use tokio_postgres::types::ToSql;
 use super::*;
 use crate::store::port::{
     AgentReuseRow, CrossHarnessFlowRow, DailyReuseRow, GraphEventQuery, GraphEventRecord,
-    GraphEventWrite, INJECTION_EVENT_KIND, InjectionMetrics, RecallEventRecord, RecentTransferRow,
-    ReuseMetricsAggregate, StoredRecallEvent,
+    GraphEventWrite, INJECTION_EVENT_KIND, InjectionAgeBuckets, InjectionMetrics, InjectionQuality,
+    RecallEventRecord, RecentTransferRow, ReuseMetricsAggregate, SessionInjectionQuality,
+    StoredRecallEvent,
 };
 
 const LOCK_RECORDS: &str = "select id from nodes \
@@ -231,6 +232,85 @@ fn injection_sql(with_ws: bool) -> String {
         from graph_events ge \
         where ge.kind = $1 and ge.at >= $2::text::timestamptz {ws_pred}\
         {INJECTION_METRICS_TAIL}"
+    )
+}
+
+const INJECTION_QUALITY_TAIL: &str = "), \
+items as (\
+select ev.id as ev_id, ev.at, ev.sk, ev.agent, ev.hook, x.ord, x.it->>'id' as item_id, \
+coalesce(x.it->>'kind', 'memory') as item_kind from ev \
+cross join lateral jsonb_array_elements(\
+case when jsonb_typeof(ev.payload->'items') = 'array' then ev.payload->'items' else '[]'::jsonb end\
+) with ordinality as x(it, ord) where x.it->>'id' is not null\
+), \
+srcs as (\
+select i.ev_id, i.ord, btrim(s.src) as src from items i \
+cross join lateral unnest(\
+case when i.item_kind = 'curator' and i.item_id like 'curated:%' \
+then string_to_array(substr(i.item_id, 9), ',') else array[i.item_id] end\
+) as s(src) where btrim(s.src) <> ''\
+), \
+resolved as (\
+select s.ev_id, s.ord, nd.node_type, nd.thread, nd.created from srcs s \
+join lateral (\
+select n.type as node_type, \
+coalesce(nullif(btrim(n.properties->>'threadId'), ''), nullif(btrim(n.properties->>'sessionKey'), '')) as thread, \
+case when n.properties->>'created' ~ '^\\d{4}-\\d{2}-\\d{2}T' then (n.properties->>'created')::timestamptz end as created \
+from nodes n where n.id = s.src \
+order by (n.revision_to is null) desc, n.revision_from desc limit 1\
+) nd on true\
+), \
+per_item as (\
+select i.sk, i.agent, i.hook, i.item_kind, i.at, \
+coalesce(bool_or(r.thread = i.sk), false) as echo, \
+coalesce(bool_or(r.node_type in ('principle', 'preference', 'correction')), false) as binding, \
+max(r.created) as created, min(r.node_type) as node_type \
+from items i left join resolved r on r.ev_id = i.ev_id and r.ord = i.ord \
+group by i.ev_id, i.ord, i.sk, i.agent, i.hook, i.item_kind, i.at\
+), \
+labeled as (\
+select sk, agent, echo, binding and hook = 'PostToolUse' as late, \
+case item_kind when 'playbook' then 'playbook' when 'curator' then 'curated' \
+else coalesce(nullif(node_type, ''), 'unknown') end as kind, \
+case when created is null then 'unknown' \
+when at - created < interval '1 hour' then 'under1h' \
+when at - created < interval '1 day' then 'under1d' \
+when at - created < interval '7 days' then 'under7d' \
+when at - created < interval '30 days' then 'under30d' \
+else 'older' end as age \
+from per_item\
+), \
+kinds as (\
+select sk, agent, kind, count(*)::bigint as n from labeled group by 1, 2, 3\
+) \
+select l.sk, l.agent, count(*)::bigint, \
+count(*) filter (where l.echo)::bigint, \
+count(*) filter (where l.late)::bigint, \
+count(*) filter (where l.age = 'under1h')::bigint, \
+count(*) filter (where l.age = 'under1d')::bigint, \
+count(*) filter (where l.age = 'under7d')::bigint, \
+count(*) filter (where l.age = 'under30d')::bigint, \
+count(*) filter (where l.age = 'older')::bigint, \
+count(*) filter (where l.age = 'unknown')::bigint, \
+(select jsonb_object_agg(k.kind, k.n) from kinds k where k.sk = l.sk and k.agent = l.agent)::text \
+from labeled l group by l.sk, l.agent \
+order by count(*) desc, l.sk collate \"C\" asc, l.agent collate \"C\" asc";
+
+fn injection_quality_sql(with_ws: bool) -> String {
+    let ws_pred = if with_ws {
+        "and lower(btrim(coalesce(ge.workspace, ''))) = lower(btrim($3))"
+    } else {
+        ""
+    };
+    format!(
+        "with ev as (\
+        select ge.id, ge.at, ge.payload, \
+        coalesce(nullif(btrim(ge.session_key), ''), 'event:' || ge.id::text) as sk, \
+        coalesce(nullif(btrim(ge.agent), ''), 'unknown') as agent, \
+        coalesce(ge.payload->>'hookEvent', '') as hook \
+        from graph_events ge \
+        where ge.kind = $1 and ge.at >= $2::text::timestamptz {ws_pred}\
+        {INJECTION_QUALITY_TAIL}"
     )
 }
 
@@ -559,6 +639,66 @@ impl Backend {
             tokens_p50: to_usize(6),
             tokens_p95: to_usize(7),
         })
+    }
+
+    pub(super) async fn injection_quality(
+        &self,
+        since_iso: &str,
+        workspace: Option<&str>,
+    ) -> Result<Vec<SessionInjectionQuality>, StoreError> {
+        let client = self.work_client().await?;
+        let rows = match workspace.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(ws) => {
+                client
+                    .client()
+                    .query(
+                        &injection_quality_sql(true),
+                        &[&INJECTION_EVENT_KIND, &since_iso, &ws],
+                    )
+                    .await
+            }
+            None => {
+                client
+                    .client()
+                    .query(
+                        &injection_quality_sql(false),
+                        &[&INJECTION_EVENT_KIND, &since_iso],
+                    )
+                    .await
+            }
+        }
+        .map_err(store_error)?;
+        rows.iter()
+            .map(|row| {
+                let n = |col: usize| usize::try_from(row.get::<_, i64>(col)).unwrap_or(0);
+                let kinds: Option<String> = row.get(11);
+                let kinds = match kinds {
+                    Some(raw) => serde_json::from_str(&raw).map_err(|e| {
+                        StoreError::message(format!("injection quality kinds: {e}"))
+                    })?,
+                    None => BTreeMap::new(),
+                };
+                Ok(SessionInjectionQuality {
+                    session_key: row.get(0),
+                    agent: row.get(1),
+                    quality: InjectionQuality {
+                        sessions: 1,
+                        items: n(2),
+                        echo: n(3),
+                        late: n(4),
+                        age: InjectionAgeBuckets {
+                            under_1h: n(5),
+                            under_1d: n(6),
+                            under_7d: n(7),
+                            under_30d: n(8),
+                            older: n(9),
+                            unknown: n(10),
+                        },
+                        kinds,
+                    },
+                })
+            })
+            .collect()
     }
 
     pub(super) async fn record_graph_event(
