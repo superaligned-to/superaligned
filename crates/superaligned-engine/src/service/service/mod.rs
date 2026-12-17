@@ -48,9 +48,10 @@ pub use graphs::{GraphServices, OntologyImportOutcome};
 pub use ids::{memory_id_shape, require_text};
 pub use playbooks::{
     AgentReuseView, CrossHarnessFlowView, DailyReuseView, PlaybookDependencyView,
-    PlaybookGuardInput, PlaybookGuardView, PlaybookListQuery, PlaybookReportRequest,
-    PlaybookSchemaView, PlaybookStepView, PlaybookView, PlaybooksResponse, PlaybooksSummary,
-    RecentTransferView, ReuseQuery, ReuseResponse, ReuseTotalsView,
+    PlaybookDuplicateGroup, PlaybookDuplicateMember, PlaybookDuplicatesQuery,
+    PlaybookDuplicatesResponse, PlaybookGuardInput, PlaybookGuardView, PlaybookListQuery,
+    PlaybookReportRequest, PlaybookSchemaView, PlaybookStepView, PlaybookView, PlaybooksResponse,
+    PlaybooksSummary, RecentTransferView, ReuseQuery, ReuseResponse, ReuseTotalsView,
 };
 pub use rank::{RankIn, RankOut, Stages};
 pub use read::{NodeQuery, NodeView};

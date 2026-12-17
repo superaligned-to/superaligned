@@ -2203,3 +2203,389 @@ async fn reuse_ledger_attributes_playbook_and_custom_runbook_cross_harness_trans
 
     live.stop().await;
 }
+
+#[tokio::test]
+async fn reextracted_playbook_upserts_by_name_and_workspace_and_replaces_steps() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let first = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "operations": [
+                {
+                    "op": "write",
+                    "ref_id": "guard_mem",
+                    "category": "principle",
+                    "content": "Never publish the desktop release before notarization finishes.",
+                    "workspace": "rhighs"
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "pb",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Desktop release",
+                        "intent": "Ship the desktop app",
+                        "workspace": "rhighs",
+                        "success_count": 3
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "s1",
+                    "type": "step",
+                    "properties": {"title": "Tag RC", "action": "git tag v1.0.0-rc.1", "order": 1}
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "s2",
+                    "type": "step",
+                    "properties": {"title": "Promote", "action": "gh release edit --latest", "order": 2}
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb", "to": "s1" },
+                { "op": "add_edge", "type": "next", "from": "s1", "to": "s2" },
+                { "op": "add_edge", "type": "guarded_by", "from": "pb", "to": "guard_mem" }
+            ]
+        })),
+    )
+    .await;
+    let pb_id = first["results"][1]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("pb_id"))
+        .to_owned();
+    let old_steps: Vec<String> = [2, 3]
+        .iter()
+        .map(|i| {
+            first["results"][*i]["id"]
+                .as_str()
+                .unwrap_or_else(|| panic!("step id"))
+                .to_owned()
+        })
+        .collect();
+
+    let second = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "codex",
+            "operations": [
+                {
+                    "op": "add_node",
+                    "ref_id": "$pb",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "  desktop   RELEASE ",
+                        "intent": "Ship the desktop app from RC to production",
+                        "workspace": "rhighs",
+                        "success_count": 0
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "t1",
+                    "type": "step",
+                    "properties": {"title": "Build and notarize", "action": "pnpm run release:mac", "order": 1}
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "$pb", "to": "t1" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(second["results"][0]["kind"], json!("node_added"));
+    assert_eq!(second["results"][0]["id"], json!(pb_id));
+    let new_step = second["results"][1]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("new step"))
+        .to_owned();
+
+    let listed = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks?workspace=rhighs",
+        None,
+    )
+    .await;
+    assert_eq!(listed["summary"]["total"], json!(1), "{listed}");
+    let pb = &listed["playbooks"][0];
+    assert_eq!(pb["id"], json!(pb_id));
+    assert_eq!(
+        pb["intent"],
+        json!("Ship the desktop app from RC to production")
+    );
+    assert_eq!(pb["successCount"], json!(3));
+    assert_eq!(pb["lastAgent"], json!("codex"));
+    assert_eq!(pb["guards"].as_array().map(Vec::len), Some(1));
+    let steps: Vec<&str> = pb["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s["id"].as_str())
+        .collect();
+    assert_eq!(steps, vec![new_step.as_str()]);
+    for sid in &old_steps {
+        let res = req(
+            port,
+            None,
+            "GET",
+            &format!("/v1/graphs/default/nodes/{sid}"),
+            None,
+        )
+        .await;
+        assert_eq!(res.status, 404, "old step {sid} stayed open");
+    }
+
+    let third = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "operations": [
+                {
+                    "op": "add_node",
+                    "type": "playbook",
+                    "properties": {"name": "Desktop Release", "workspace": "rhighs"}
+                },
+                {
+                    "op": "add_node",
+                    "type": "playbook",
+                    "properties": {"name": "Desktop release", "workspace": "superaligned-platform"}
+                }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(third["results"][0]["id"], json!(pb_id));
+    assert_ne!(third["results"][1]["id"], json!(pb_id));
+
+    let after = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks?lifecycle=all",
+        None,
+    )
+    .await;
+    assert_eq!(after["summary"]["total"], json!(2), "{after}");
+    let kept = after["playbooks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["id"] == json!(pb_id))
+        .unwrap_or_else(|| panic!("kept playbook"));
+    assert_eq!(kept["steps"].as_array().map(Vec::len), Some(1));
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn duplicates_report_groups_near_duplicates_and_merge_folds_them() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let applied = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "operations": [
+                {
+                    "op": "write",
+                    "ref_id": "guard_mem",
+                    "category": "principle",
+                    "content": "Wait for notarization before promoting a desktop release.",
+                    "workspace": "rhighs"
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "keep",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Superaligned Desktop release (RC to production)",
+                        "intent": "Promote a desktop release candidate to production",
+                        "workspace": "superaligned-platform",
+                        "success_count": 2,
+                        "failure_count": 1,
+                        "last_verified_at": "2026-12-01T10:00:00Z"
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "ka",
+                    "type": "step",
+                    "properties": {"title": "Tag RC", "action": "git tag v1.0.0-rc.1", "order": 1}
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "keep", "to": "ka" },
+                {
+                    "op": "add_node",
+                    "ref_id": "dup",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Desktop release",
+                        "intent": "Promote the desktop release to production",
+                        "workspace": "rhighs",
+                        "success_count": 1,
+                        "last_verified_at": "2026-12-10T10:00:00Z",
+                        "last_agent": "codex"
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "da",
+                    "type": "step",
+                    "properties": {"title": "Promote", "action": "gh release edit --latest", "order": 1}
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "dup", "to": "da" },
+                { "op": "add_edge", "type": "guarded_by", "from": "dup", "to": "guard_mem" },
+                {
+                    "op": "add_node",
+                    "ref_id": "other",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Rotate database credentials",
+                        "intent": "Rotate Postgres passwords in vault",
+                        "workspace": "rhighs"
+                    }
+                }
+            ]
+        })),
+    )
+    .await;
+    let id_at = |i: usize| {
+        applied["results"][i]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("id {i}"))
+            .to_owned()
+    };
+    let (guard_id, keep_id, dup_id, dup_step, other_id) =
+        (id_at(0), id_at(1), id_at(4), id_at(5), id_at(8));
+
+    let dups = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks/duplicates",
+        None,
+    )
+    .await;
+    assert_eq!(dups["enabled"], json!(true));
+    let groups = dups["groups"].as_array().cloned().unwrap_or_default();
+    assert_eq!(groups.len(), 1, "{dups}");
+    assert_eq!(groups[0]["keepId"], json!(keep_id));
+    let members: Vec<&str> = groups[0]["playbooks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p["id"].as_str())
+        .collect();
+    assert_eq!(members, vec![keep_id.as_str(), dup_id.as_str()]);
+    assert!(!members.contains(&other_id.as_str()));
+    assert!(groups[0]["score"].as_f64().unwrap_or(0.0) >= 0.5, "{dups}");
+
+    let strict = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks/duplicates?threshold=0.95",
+        None,
+    )
+    .await;
+    assert_eq!(strict["groups"], json!([]));
+    let bad = req(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks/duplicates?threshold=2",
+        None,
+    )
+    .await;
+    assert_eq!(bad.status, 400, "{}", bad.body);
+
+    let self_merge = req(
+        port,
+        None,
+        "POST",
+        &format!("/v1/internal/graphs/default/playbooks/{keep_id}/merge"),
+        Some(json!({"duplicateId": keep_id})),
+    )
+    .await;
+    assert_eq!(self_merge.status, 400, "{}", self_merge.body);
+    let missing = req(
+        port,
+        None,
+        "POST",
+        &format!("/v1/internal/graphs/default/playbooks/{keep_id}/merge"),
+        Some(json!({"duplicateId": "pb_missing"})),
+    )
+    .await;
+    assert_eq!(missing.status, 404, "{}", missing.body);
+
+    let merged = json_ok(
+        port,
+        None,
+        "POST",
+        &format!("/v1/internal/graphs/default/playbooks/{keep_id}/merge"),
+        Some(json!({"duplicateId": dup_id})),
+    )
+    .await;
+    assert_eq!(merged["merged"], json!(dup_id));
+    let pb = &merged["playbook"];
+    assert_eq!(pb["id"], json!(keep_id));
+    assert_eq!(pb["successCount"], json!(3));
+    assert_eq!(pb["failureCount"], json!(1));
+    assert_eq!(pb["lastVerifiedAt"], json!("2026-12-10T10:00:00Z"));
+    let agents: Vec<&str> = pb["agents"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(agents.contains(&"codex"), "{pb}");
+    assert!(agents.contains(&"claude-code"), "{pb}");
+    assert_eq!(pb["guards"][0]["id"], json!(guard_id), "{pb}");
+    assert_eq!(pb["steps"].as_array().map(Vec::len), Some(1));
+    assert!(pb["customProperties"].get("agents").is_none(), "{pb}");
+
+    for gone in [&dup_id, &dup_step] {
+        let res = req(
+            port,
+            None,
+            "GET",
+            &format!("/v1/graphs/default/nodes/{gone}"),
+            None,
+        )
+        .await;
+        assert_eq!(res.status, 404, "{gone} stayed open");
+    }
+
+    let after = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks/duplicates",
+        None,
+    )
+    .await;
+    assert_eq!(after["groups"], json!([]));
+    let listed = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks",
+        None,
+    )
+    .await;
+    assert_eq!(listed["summary"]["total"], json!(2));
+
+    live.stop().await;
+}

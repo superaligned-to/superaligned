@@ -24,7 +24,7 @@ superaligned doctor
 - `superaligned config show`: inspect effective engine and worker feature toggles.
 - `superaligned embeddings status`: check optional semantic embeddings coverage.
 - `superaligned consolidate`: run an idempotent memory consolidation and dormancy pass.
-- `superaligned playbooks [list|show|verify|stale|remove|reuse|export-skills]`: inspect, verify, stale, remove, measure cross-harness reuse for, and export structured playbooks.
+- `superaligned playbooks [list|show|verify|stale|remove|duplicates|merge|reuse|export-skills]`: inspect, verify, stale, remove, find and merge likely duplicates, measure cross-harness reuse for, and export structured playbooks.
 - `superaligned events [emit|list]`: emit durable graph events that fold ontology signals, or stream the resumable event log.
 - `superaligned serve`: run the local server.
 - `superaligned doctor`: check the local setup.
@@ -58,7 +58,7 @@ No built-in type is locked: import a replacement or extension into `ontology_def
 - **`rules`:** transitive reactive propagation rules firing on `node_closed`, `node_retracted`, `node_superseded`, and `edge_added`.
 - **`lifecycle_rules`:** consolidation rules transitioning idle nodes based on property conditions and `idle_days_gt`.
 - **`signals`:** atomic event-folding handlers (`inc`, `set`, `clear`, `ewma`, `attach_edge`, `patch_item`) triggered by `POST /v1/graphs/{graph}/events`, MCP `emit_event`, or `superaligned events emit`.
-- **Extraction metadata:** per-type `extract_guidance` and `upsert_by` keys on `node_types` steer workers and agents during extraction and deduplication.
+- **Extraction metadata:** per-type `extract_guidance` and `upsert_by` keys on `node_types` steer workers and agents during extraction and deduplication; the engine enforces `upsert_by` on composite roots, so re-extracting a playbook with the same name and workspace patches it instead of adding a duplicate.
 
 The composite shorthand (`role: composite`, `role: composite_item`, and composite edge roles) remains fully backward-compatible: whenever an ontology omits explicit `channels`, `rules`, `lifecycle_rules`, or `signals`, the engine synthesizes the default playbook channel, staleness rule, dormancy rule, and `playbook.*` signals automatically. Set `extract: false` on all `role: composite` root types to disable worker auto-extraction while keeping manual storage/recall, or omit `role: composite` and `channels` (or use `ontology: "none"`) to disable structured channels on that graph. Individual recall requests and the worker can also opt out via `includePlaybooks: false` / `include_playbooks = false`.
 
