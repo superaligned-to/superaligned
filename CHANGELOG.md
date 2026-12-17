@@ -4,9 +4,16 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
-### Removed
+## [0.6.13] - 2026-12-17
 
-- **sdk:** Remove the Python SDK (`superaligned`) and the native Hermes plugin (`superaligned-hermes`). Hermes is still supported through `superaligned connect hermes`.
+### Changes
+
+- **playbooks:** Playbooks now reach your agents: they get their own context budget, fall back to a compact form instead of being dropped, and are found across workspaces when the current one has none
+- **playbooks:** Saving a playbook with an existing name updates it instead of creating a duplicate; `superaligned playbooks duplicates` and `merge` clean up the ones already there
+- **playbooks:** `superaligned playbooks export-skills` writes your playbooks as agent skills, and sessions start with a short index of the playbooks available
+- **reuse:** Superaligned records what it actually injects into each session, what it left out and why, so `superaligned playbooks reuse` shows delivered versus selected, repeats and tokens per injection
+- **usage:** `superaligned events usage` reports per-session tool calls, edits, failures and time to first useful action
+- **tools:** Clearer tool descriptions and a shorter rules block help agents use memory at the right moment
 
 ## [0.6.12] - 2026-12-16
 
