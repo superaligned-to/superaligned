@@ -2844,6 +2844,23 @@ fn render_session_orientation(workspace: Option<&str>) -> String {
     )
 }
 
+fn memory_stale_reason(
+    cwd: &std::path::Path,
+    root: &std::path::Path,
+    m: &superaligned::RecalledMemory,
+) -> Option<String> {
+    let symbols: &[String] = if m
+        .category
+        .as_deref()
+        .is_some_and(|c| CONSTRAINT_CATEGORIES.contains(&c))
+    {
+        &[]
+    } else {
+        &m.code_symbols
+    };
+    crate::anchors::stale_reason(cwd, root, &m.code_paths, symbols)
+}
+
 async fn mark_stale(client: &Client, graph: &str, stale: Vec<(String, String)>) {
     let ops = stale.into_iter().flat_map(|(id, reason)| {
         [
@@ -3289,15 +3306,16 @@ impl Hooks {
                 .filter(|mid| !kept_ids.contains(mid.as_str()))
                 .cloned(),
         );
-        let root = self
+        let cwd = self
             .sessions
             .workspace_path(session)
-            .and_then(|p| crate::anchors::repo_root(std::path::Path::new(&p)));
+            .map(std::path::PathBuf::from);
+        let root = cwd.as_deref().and_then(crate::anchors::repo_root);
         let mut stale: Vec<(String, String)> = Vec::new();
-        if let Some(root) = root.as_deref() {
+        if let (Some(cwd), Some(root)) = (cwd.as_deref(), root.as_deref()) {
             memories.retain(|m| {
                 let reason = (m.workspace.is_some() && m.workspace == scope.workspace)
-                    .then(|| crate::anchors::stale_reason(root, &m.code_paths, &m.code_symbols))
+                    .then(|| memory_stale_reason(cwd, root, m))
                     .flatten();
                 reason.map(|r| stale.push((m.id.clone(), r))).is_none()
             });
@@ -4350,6 +4368,31 @@ mod tests {
             )
             .is_some()
         );
+    }
+
+    #[test]
+    fn memory_stale_reason_keeps_constraints_naming_absent_symbols() {
+        let dir = std::env::temp_dir().join(format!("sa-stale-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("src/hook")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(dir.join("src/hook/mod.rs"), "fn run() {}\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mem = |category: &str| -> superaligned::RecalledMemory {
+            serde_json::from_value(json!({
+                "id": "m1",
+                "content": "never call `block_on()` in `src/hook/mod.rs`",
+                "category": category,
+                "codePaths": ["src/hook/mod.rs"],
+                "codeSymbols": ["block_on"]
+            }))
+            .unwrap_or_else(|e| panic!("{e}"))
+        };
+        assert_eq!(memory_stale_reason(&dir, &dir, &mem("principle")), None);
+        assert_eq!(memory_stale_reason(&dir, &dir, &mem("preference")), None);
+        assert_eq!(
+            memory_stale_reason(&dir, &dir, &mem("decision")).as_deref(),
+            Some("stale: block_on not found")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
