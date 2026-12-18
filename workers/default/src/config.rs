@@ -1526,7 +1526,7 @@ pub fn usage() -> &'static str {
        --session-dedup-turns <N>        Allow re-injecting an unchanged memory or playbook after N prompts, 0 = never (env: SUPERALIGNED_SESSION_DEDUP_TURNS, default: 0)\n  \
        --strict-workspace <BOOL>        Restrict recall to the active workspace (env: SUPERALIGNED_STRICT_WORKSPACE, default: true)\n  \
        --include-playbooks <BOOL>       Include matched ontology composite playbooks during recall (env: SUPERALIGNED_INCLUDE_PLAYBOOKS, default: true)\n  \
-       --playbook-index <BOOL>          Inject a compact index of active playbook names at session start (env: SUPERALIGNED_PLAYBOOK_INDEX, default: true)\n  \
+       --playbook-index <BOOL>          Inject a compact index of active playbooks and workspace decisions at session start (env: SUPERALIGNED_PLAYBOOK_INDEX, default: true)\n  \
        --min-relevance <0..1>           Minimum relevance threshold for recall (env: SUPERALIGNED_MIN_RELEVANCE)\n  \
        --holdout-rate <0..0.5>          Share of sessions that get no injected context, for measurement (env: SUPERALIGNED_HOLDOUT_RATE, default: 0)\n  \
        --curator-mode <MODE>            Async curator mode: off|async (env: SUPERALIGNED_CURATOR_MODE)\n  \

@@ -25,8 +25,9 @@ use superaligned_worker::config::{
 use superaligned_worker::hook::{context_schema, is_noisy_shell_command_with_context};
 use superaligned_worker::mcp::{REQUIRED_TOOLS, TOOLS};
 use superaligned_worker::playbooks::{
-    CompositeOntology, PLAYBOOK_INDEX_MAX_TOKENS, parse_composite_ontology,
-    render_composite_prompt_section, render_playbook_block_from_view, render_playbook_index,
+    CompositeOntology, PLAYBOOK_INDEX_MAX_DECISIONS, PLAYBOOK_INDEX_MAX_TOKENS,
+    parse_composite_ontology, render_composite_prompt_section, render_playbook_block_from_view,
+    render_playbook_index,
 };
 use superaligned_worker::telemetry::WorkerTelemetryConfig;
 use tokio::net::TcpListener;
@@ -2296,7 +2297,7 @@ fn playbook_index_dedupes_names_tags_globals_and_stays_under_token_cap() {
         json!({"id": "b", "name": "deploy billing"}),
     ];
     let global = vec![json!({"id": "g", "name": "Cut A Release"})];
-    let out = render_playbook_index(Some("billing"), &scoped, &global)
+    let out = render_playbook_index(Some("billing"), &scoped, &global, &[])
         .unwrap_or_else(|| panic!("no index"));
     assert_eq!(out.matches("Deploy Billing").count(), 1, "{out}");
     assert!(!out.contains("deploy billing"), "{out}");
@@ -2307,7 +2308,7 @@ fn playbook_index_dedupes_names_tags_globals_and_stays_under_token_cap() {
     let many: Vec<Value> = (0..60)
         .map(|i| json!({"id": format!("pb{i}"), "name": format!("Playbook number {i} with a moderately long name")}))
         .collect();
-    let capped = render_playbook_index(None, &[], &many).unwrap_or_else(|| panic!("no index"));
+    let capped = render_playbook_index(None, &[], &many, &[]).unwrap_or_else(|| panic!("no index"));
     assert!(
         superaligned_worker::curator::estimate_tokens(&capped) <= PLAYBOOK_INDEX_MAX_TOKENS,
         "{capped}"
@@ -2315,5 +2316,239 @@ fn playbook_index_dedupes_names_tags_globals_and_stays_under_token_cap() {
     assert!(capped.contains("more\n"), "{capped}");
     assert!(!capped.contains("[global]"), "{capped}");
 
-    assert!(render_playbook_index(Some("billing"), &[], &[]).is_none());
+    assert!(render_playbook_index(Some("billing"), &[], &[], &[]).is_none());
+}
+
+#[test]
+fn playbook_index_lists_decisions_shares_the_token_cap_and_skips_empty() {
+    let long = "Use Postgres advisory locks for job leasing instead of Redis because the queue already lives in Postgres and ops wants one store";
+    let decisions = [
+        ("dec_1", long),
+        ("dec_2", "Ship the worker as a single static binary"),
+        ("dec_1", "duplicate id"),
+        ("dec_3", "Route worktrees by git common dir"),
+        ("dec_4", "A fourth decision that must not appear"),
+    ];
+    let only = render_playbook_index(Some("billing"), &[], &[], &decisions)
+        .unwrap_or_else(|| panic!("no index"));
+    assert!(only.contains("Decisions for `billing`:"), "{only}");
+    assert!(!only.contains("Playbooks for"), "{only}");
+    assert!(!only.contains("`playbook_report`"), "{only}");
+    assert!(
+        only.contains("- dec_2: Ship the worker as a single static binary\n"),
+        "{only}"
+    );
+    assert!(
+        only.contains("- dec_3: Route worktrees by git common dir\n"),
+        "{only}"
+    );
+    assert!(
+        !only.contains("dec_4") && !only.contains("duplicate id"),
+        "{only}"
+    );
+    let first = only
+        .lines()
+        .find(|l| l.starts_with("- dec_1: "))
+        .unwrap_or_else(|| panic!("{only}"));
+    assert!(first.ends_with('…'), "{first}");
+    assert_eq!(first.trim_start_matches("- dec_1: ").chars().count(), 80);
+    assert_eq!(
+        only.lines().filter(|l| l.starts_with("- dec_")).count(),
+        PLAYBOOK_INDEX_MAX_DECISIONS
+    );
+    assert!(only.contains("`get`"), "{only}");
+
+    let many: Vec<Value> = (0..40)
+        .map(|i| json!({"id": format!("pb{i}"), "name": format!("Playbook number {i} with a moderately long name")}))
+        .collect();
+    let both = render_playbook_index(Some("billing"), &many[..1], &many[1..], &decisions)
+        .unwrap_or_else(|| panic!("no index"));
+    assert!(
+        superaligned_worker::curator::estimate_tokens(&both) <= PLAYBOOK_INDEX_MAX_TOKENS,
+        "{both}"
+    );
+    assert!(both.contains("- Playbook number 0 with"), "{both}");
+    assert!(both.contains("- dec_1: "), "{both}");
+    assert!(both.contains("more\n"), "{both}");
+    assert!(
+        both.contains("`playbook_report`") && both.contains("`get`"),
+        "{both}"
+    );
+    assert!(both.ends_with("</superaligned-memory>"), "{both}");
+
+    assert!(render_playbook_index(None, &[], &[], &[("", "x"), ("d", " ")]).is_none());
+}
+
+fn index_cfg(url: String, dir: PathBuf) -> WorkerConfig {
+    WorkerConfig {
+        server_url: url,
+        token: None,
+        provider: InferenceProvider::Passthrough,
+        default_graph: DEFAULT_GRAPH.to_owned(),
+        workspace_graphs: BTreeMap::from([("/work/billing".to_owned(), "superaligned".to_owned())]),
+        agent_graphs: BTreeMap::new(),
+        graph_instructions: BTreeMap::new(),
+        aclp_listen_address: DEFAULT_LISTEN_ADDRESS.to_owned(),
+        aclp_port: 0,
+        aclp_token: None,
+        allow_dm_in_groups: false,
+        capture_tools: Vec::new(),
+        state_dir: dir,
+        idle_flush: Duration::from_secs(600),
+        max_concurrency: None,
+        inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
+        inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
+        mid_turn_injection: true,
+        session_dedup: true,
+        session_dedup_turns: 0,
+        session_instructions: false,
+        strict_workspace: true,
+        include_playbooks: true,
+        playbook_index: true,
+        min_relevance: None,
+        holdout_rate: 0.0,
+        curator: CuratorConfig::default(),
+        learning: LearningConfig::default(),
+        telemetry: WorkerTelemetryConfig::default(),
+    }
+}
+
+async fn session_start_index(
+    recall_delay: Duration,
+    playbook_index: bool,
+) -> (String, Duration, Vec<String>) {
+    let recalls: Arc<Mutex<Vec<String>>> = Arc::default();
+    let engine_router = Router::new()
+        .route(
+            "/v1/internal/graphs/{graph}/playbooks",
+            get(|Path(graph): Path<String>, axum::extract::RawQuery(q): axum::extract::RawQuery| async move {
+                let items = if graph == DEFAULT_GRAPH && !q.unwrap_or_default().contains("workspace=") {
+                    vec![json!({"id": "pb_d", "name": "Ship A Release", "lifecycle": "active"})]
+                } else {
+                    Vec::new()
+                };
+                Json(json!({"graph": graph, "enabled": true, "playbooks": items}))
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(
+                move |State(log): State<Arc<Mutex<Vec<String>>>>, Path(graph): Path<String>| async move {
+                    if let Ok(mut g) = log.lock() {
+                        g.push(graph.clone());
+                    }
+                    tokio::time::sleep(recall_delay).await;
+                    let memories = if graph == DEFAULT_GRAPH {
+                        json!([
+                            {"id": "dec_route", "content": "Route worktrees to the repo graph by git common dir", "category": "decision"},
+                            {"id": "pref_tabs", "content": "Prefers tabs over spaces", "category": "preference"}
+                        ])
+                    } else {
+                        json!([])
+                    };
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [],
+                        "omitted": [],
+                        "settings": {},
+                        "memories": memories
+                    }))
+                },
+            ),
+        )
+        .with_state(Arc::clone(&recalls));
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+    let dir = tmp_dir("session-index");
+    let mut cfg = index_cfg(format!("http://{eng_addr}"), dir.clone());
+    cfg.playbook_index = playbook_index;
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+        let _ = stop_rx.await;
+    }));
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let started = std::time::Instant::now();
+    let body: Value = http
+        .post(format!("http://{aclp_addr}/aclp/hooks/claude-code"))
+        .json(&json!({
+            "hook_event_name": "SessionStart",
+            "session_id": "cc-session-index",
+            "cwd": "/work/billing"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("hook: {e}"))
+        .json()
+        .await
+        .unwrap_or_default();
+    let elapsed = started.elapsed();
+    let ctx = body
+        .pointer("/hookSpecificOutput/additionalContext")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let graphs = recalls.lock().map(|g| g.clone()).unwrap_or_default();
+    (ctx, elapsed, graphs)
+}
+
+#[tokio::test]
+async fn claude_code_session_start_indexes_default_graph_playbooks_and_decisions() {
+    let (ctx, _, graphs) = session_start_index(Duration::ZERO, true).await;
+    assert_eq!(ctx.matches("<superaligned-memory>").count(), 1, "{ctx}");
+    assert!(ctx.contains("Playbooks for `billing` and global:"), "{ctx}");
+    assert!(ctx.contains("- Ship A Release [global]\n"), "{ctx}");
+    assert!(ctx.contains("Decisions for `billing`:"), "{ctx}");
+    assert!(
+        ctx.contains("- dec_route: Route worktrees to the repo graph by git common dir\n"),
+        "{ctx}"
+    );
+    assert!(
+        !ctx.contains("pref_tabs") && !ctx.contains("tabs over spaces"),
+        "{ctx}"
+    );
+    assert!(
+        superaligned_worker::curator::estimate_tokens(&ctx) <= PLAYBOOK_INDEX_MAX_TOKENS,
+        "{ctx}"
+    );
+    let mut graphs = graphs;
+    graphs.sort();
+    assert_eq!(
+        graphs,
+        vec![DEFAULT_GRAPH.to_owned(), "superaligned".to_owned()]
+    );
+}
+
+#[tokio::test]
+async fn slow_recall_keeps_session_start_index_playbooks_within_timeout() {
+    let (ctx, elapsed, _) = session_start_index(Duration::from_secs(30), true).await;
+    assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+    assert!(ctx.contains("- Ship A Release [global]\n"), "{ctx}");
+    assert!(!ctx.contains("Decisions for"), "{ctx}");
+}
+
+#[tokio::test]
+async fn disabled_playbook_index_sends_no_session_start_index_or_recall() {
+    let (ctx, _, graphs) = session_start_index(Duration::ZERO, false).await;
+    assert!(
+        !ctx.contains("Ship A Release") && !ctx.contains("dec_route"),
+        "{ctx}"
+    );
+    assert!(graphs.is_empty(), "{graphs:?}");
 }
