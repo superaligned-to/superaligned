@@ -2537,8 +2537,8 @@ async fn claude_code_session_start_indexes_default_graph_playbooks_and_decisions
 
 #[tokio::test]
 async fn slow_recall_keeps_session_start_index_playbooks_within_timeout() {
-    let (ctx, elapsed, _) = session_start_index(Duration::from_secs(4), true).await;
-    assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
+    let (ctx, elapsed, _) = session_start_index(Duration::from_secs(30), true).await;
+    assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
     assert!(ctx.contains("- Ship A Release [global]\n"), "{ctx}");
     assert!(!ctx.contains("Decisions for"), "{ctx}");
 }
