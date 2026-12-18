@@ -1030,6 +1030,13 @@ pub async fn run<O: Ops>(
 }
 
 pub fn exec(program: &str, args: &[&str]) -> Exec {
+    if cfg!(test) {
+        return Exec {
+            status: None,
+            stdout: String::new(),
+            stderr: super::service::DISABLED_IN_TESTS.to_owned(),
+        };
+    }
     match crate::platform::command(program)
         .args(args)
         .stdin(std::process::Stdio::null())
@@ -2174,5 +2181,18 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn exec_runs_nothing_under_test() {
+        let marker =
+            std::env::temp_dir().join(format!("superaligned-exec-{}", uuid::Uuid::new_v4()));
+        let script = format!("touch '{}'", marker.display());
+
+        let done = exec("sh", &["-c", &script]);
+
+        assert_eq!(done.status, None);
+        assert_eq!(done.stderr, super::super::service::DISABLED_IN_TESTS);
+        assert!(!marker.exists());
     }
 }

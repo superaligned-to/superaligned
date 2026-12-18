@@ -1401,6 +1401,9 @@ pub async fn run<O: Ops>(
 }
 
 pub fn spawn_detached(spec: &SpawnSpec) -> Result<u32, String> {
+    if cfg!(test) {
+        return Err(super::service::DISABLED_IN_TESTS.to_owned());
+    }
     if let Some(parent) = Path::new(&spec.log_path).parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
@@ -2533,5 +2536,29 @@ mod tests {
         assert_eq!(ops.waits.load(Ordering::SeqCst), 4);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn spawn_detached_runs_nothing_under_test() {
+        let root =
+            std::env::temp_dir().join(format!("superaligned-spawn-{}", uuid::Uuid::new_v4()));
+        let marker = root.join("ran");
+        let spec = SpawnSpec {
+            exe: "sh".to_owned(),
+            args: vec!["-c".to_owned(), format!("touch '{}'", marker.display())],
+            working_dir: String::new(),
+            env_path: "/usr/bin:/bin".to_owned(),
+            home: String::new(),
+            log_path: root.join("spawn.log").to_string_lossy().into_owned(),
+        };
+
+        let done = spawn_detached(&spec);
+
+        assert_eq!(
+            done,
+            Err(super::super::service::DISABLED_IN_TESTS.to_owned())
+        );
+        assert!(!marker.exists());
+        assert!(!root.exists());
     }
 }
