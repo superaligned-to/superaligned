@@ -1436,3 +1436,59 @@ async fn batch_confirm_keeps_a_dormant_memory_and_clears_dormant_reason() {
         .unwrap_or_else(|| panic!("kept memory not recalled"));
     assert!(m.code_paths.is_empty() && m.code_symbols.is_empty());
 }
+
+#[tokio::test]
+async fn batch_rejects_untagged_task_brief_rules_and_writes_the_rest() {
+    let dir = temp_dir("superaligned-batch-brief-");
+    let svc = open_service(&dir);
+    let access = Access::full("tester");
+    let graph = GraphName::default();
+
+    let brief = BatchWriteOp::new(
+        "For Endurance repository tasks, do not modify files outside the card worktree.",
+        "preference",
+    );
+    let rule = BatchWriteOp::new("Always use pnpm; never npm or yarn.", "principle");
+    let mut role = BatchWriteOp::new(
+        "Reviewer role: do not edit files and report verified findings.",
+        "principle",
+    );
+    role.tags = Some(vec!["role:reviewer".to_owned()]);
+
+    let out = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: Some("sess-brief".to_owned()),
+                agent: None,
+                operations: vec![
+                    BatchOp::Write(brief),
+                    BatchOp::Write(rule),
+                    BatchOp::Write(role),
+                ],
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        out.results[0],
+        BatchOpResult::Rejected {
+            reason: "task_brief".to_owned()
+        }
+    );
+    assert!(matches!(out.results[1], BatchOpResult::Written { .. }));
+    assert!(matches!(out.results[2], BatchOpResult::Written { .. }));
+    let contents: Vec<String> = svc
+        .storage
+        .read_all_memories(Some("default"))
+        .await
+        .unwrap()
+        .iter()
+        .map(|m| m.content.trim().to_owned())
+        .collect();
+    assert_eq!(contents.len(), 2);
+    assert!(!contents.iter().any(|c| c.contains("Endurance repository")));
+}

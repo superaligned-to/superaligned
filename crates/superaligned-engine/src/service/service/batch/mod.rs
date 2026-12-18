@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
 
 use crate::core::access::{Actor, Lifecycle, Permit, Write};
+use crate::core::brief::is_task_brief;
 use crate::core::content_hash::{compute_hash, sha256_hex};
 use crate::core::entity_alias::normalize_entity;
 use crate::core::entity_type::{classify_entity_subtype_in, normalize_entity_name_for_type};
@@ -301,6 +302,9 @@ pub enum BatchOpResult {
     EdgeClosed {
         id: String,
         closed: bool,
+    },
+    Rejected {
+        reason: String,
     },
 }
 
@@ -1074,6 +1078,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         policy: &WritePolicy,
         corpus: &mut Corpus<'_>,
     ) -> Result<BatchOpResult, Fault> {
+        if rejects_task_brief(op) {
+            return Ok(BatchOpResult::Rejected {
+                reason: "task_brief".to_owned(),
+            });
+        }
         let trimmed = op.content.trim();
         let hash = compute_hash(trimmed);
         let at = self.now();
@@ -1949,6 +1958,18 @@ fn check_instant(field: &str, value: Option<&str>) -> Result<(), Fault> {
 fn check_validity(valid_at: Option<&str>, invalid_at: Option<&str>) -> Result<(), Fault> {
     check_instant("valid_at", valid_at)?;
     check_instant("invalid_at", invalid_at)
+}
+
+fn rejects_task_brief(op: &BatchWriteOp) -> bool {
+    let rule = ["principle", "preference", "correction", "constraint"]
+        .iter()
+        .any(|c| op.category.trim().eq_ignore_ascii_case(c));
+    let role = op.tags.iter().flatten().any(|t| {
+        t.trim()
+            .get(..5)
+            .is_some_and(|p| p.eq_ignore_ascii_case("role:"))
+    });
+    rule && !role && is_task_brief(&op.content)
 }
 
 mod corpus;
