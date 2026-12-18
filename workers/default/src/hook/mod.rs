@@ -306,6 +306,127 @@ fn call_terms(args: Option<&Value>) -> String {
         .join(" ")
 }
 
+const ACTION_VALUE_FLAGS: &[&str] = &[
+    "-m",
+    "--message",
+    "--body",
+    "-b",
+    "--title",
+    "-t",
+    "-F",
+    "--body-file",
+    "--notes",
+    "--description",
+    "-d",
+];
+
+fn segment_action(seg: &[ShellWord]) -> Option<&'static str> {
+    let words: Vec<&str> = seg
+        .iter()
+        .map(|w| w.text.as_str())
+        .skip_while(|w| w.contains('=') && !w.starts_with('-'))
+        .collect();
+    let words = match words.as_slice() {
+        ["npx" | "bunx", rest @ ..] | ["pnpm", "exec" | "dlx", rest @ ..] => rest,
+        all => all,
+    };
+    let (&cmd, rest) = words.split_first()?;
+    let sub = rest.first().copied().unwrap_or_default();
+    let sub2 = rest.get(1).copied().unwrap_or_default();
+    match cmd {
+        "git" => {
+            let (sub, rest) = git_subcommand(&seg[seg.len() - rest.len()..])?;
+            match sub {
+                "commit" | "merge" => Some("commit"),
+                "tag"
+                    if rest.iter().any(|w| {
+                        matches!(
+                            w.text.as_str(),
+                            "-a" | "--annotate" | "-m" | "-s" | "--sign"
+                        )
+                    }) =>
+                {
+                    Some("commit")
+                }
+                "push" => Some("push"),
+                _ => None,
+            }
+        }
+        "gh" | "glab" => match (sub, sub2) {
+            ("pr" | "mr", "create" | "edit" | "comment" | "review" | "note")
+            | ("issue", "create" | "comment")
+            | ("release", "create") => Some("pr"),
+            _ => None,
+        },
+        "vercel" | "fly" | "flyctl" | "wrangler" | "cf" | "netlify" | "railway"
+            if matches!(sub, "deploy" | "publish") =>
+        {
+            Some("deploy")
+        }
+        "vercel" if rest.contains(&"--prod") => Some("deploy"),
+        "kubectl" if sub == "apply" => Some("deploy"),
+        "helm" if matches!(sub, "install" | "upgrade") => Some("deploy"),
+        "terraform" if sub == "apply" => Some("deploy"),
+        "docker" if sub == "push" => Some("deploy"),
+        "cargo" | "pnpm" if sub == "publish" => Some("deploy"),
+        _ => None,
+    }
+}
+
+fn action_terms(action: &str) -> &'static str {
+    match action {
+        "commit" => "commit message author trailer attribution",
+        "pr" => "pull request PR title body description attribution",
+        "deploy" => "deploy release publish production environment",
+        _ => "",
+    }
+}
+
+fn call_action(args: Option<&Value>) -> Option<(&'static str, String)> {
+    let cmd = COMMAND_KEYS.iter().find_map(|k| arg(args, k))?;
+    let cleaned = strip_heredoc_bodies(cmd);
+    let segs = tokenize_shell_segments_with(&cleaned, true).or_else(|| {
+        let cut = cleaned
+            .find("$(")
+            .into_iter()
+            .chain(cleaned.find('`'))
+            .min()?;
+        tokenize_shell_segments_with(cleaned[..cut].trim_end_matches(['"', '\'']), true)
+    })?;
+    let action = segs.iter().find_map(|s| segment_action(s))?;
+    let mut words = vec![action_terms(action).to_owned()];
+    for seg in &segs {
+        let mut skip = false;
+        for w in seg {
+            let s = w.text.as_str();
+            if std::mem::take(&mut skip) {
+                continue;
+            }
+            let short_cluster = s.len() > 2
+                && s.starts_with('-')
+                && !s.starts_with("--")
+                && s.ends_with(['m', 'F']);
+            if ACTION_VALUE_FLAGS.contains(&s) || short_cluster {
+                skip = true;
+                continue;
+            }
+            if s.starts_with("--")
+                && ACTION_VALUE_FLAGS
+                    .iter()
+                    .any(|f| s.starts_with(&format!("{f}=")))
+            {
+                continue;
+            }
+            words.push(short_path(s));
+        }
+    }
+    let query = crate::scrub::scrub_text(&words.join(" "));
+    Some((
+        action,
+        query.split_whitespace().collect::<Vec<_>>().join(" "),
+    ))
+}
+
 #[must_use]
 pub fn is_captured_tool(name: &str, extra: &[String]) -> bool {
     let trimmed = name.trim();
@@ -3798,8 +3919,22 @@ impl Hooks {
             && rem_bytes >= 2
             && wants_constraints(&params.call.name, args)
         {
-            let query = call_terms(args);
-            let already = self.effective_injected_ids(id);
+            let action = is_shell_tool(&params.call.name)
+                .then(|| call_action(args))
+                .flatten();
+            let seen = self.effective_injected_ids(id);
+            let (query, already) = match &action {
+                Some((a, q)) => {
+                    let prefix = format!("{a}:");
+                    let keyed = seen
+                        .iter()
+                        .filter_map(|k| k.strip_prefix(&prefix))
+                        .map(str::to_owned)
+                        .collect();
+                    (q.clone(), keyed)
+                }
+                None => (call_terms(args), seen),
+            };
             match self
                 .recall_candidates(id, &query, rem_tokens, &already, &mut inj, true)
                 .await
@@ -3808,7 +3943,14 @@ impl Hooks {
                     let (packed, drops) = pack_tracked(mems, rem_items, rem_tokens, rem_bytes);
                     record_drops(&mut inj, ItemKind::Memory, drops);
                     inj.add(ItemKind::Memory, &packed);
-                    self.mark_delivered(id, delivered_fps(&packed, content_fingerprint));
+                    let fps = delivered_fps(&packed, content_fingerprint);
+                    if let Some((a, _)) = &action {
+                        self.mark_delivered(
+                            id,
+                            fps.iter().map(|(mid, fp)| (format!("{a}:{mid}"), *fp)),
+                        );
+                    }
+                    self.mark_delivered(id, fps);
                     context.extend(packed);
                 }
                 Err(e) => eprintln!("superaligned-worker: aclp: {e}"),
@@ -4432,6 +4574,70 @@ mod tests {
             },
             outcome: ToolCompletion::Succeeded { output: None },
         }
+    }
+
+    #[test]
+    fn call_action_classifies_commit_pr_push_and_deploy_calls() {
+        let action = |cmd: &str| call_action(Some(&json!({"command": cmd})));
+        for (cmd, want) in [
+            ("git commit -m \"fix: thing\"", "commit"),
+            ("git add -A && git commit -am wip", "commit"),
+            ("git -C repo commit -F - <<'EOF'\nfeat: x\nEOF", "commit"),
+            ("git commit -m \"$(cat <<'EOF'\nfeat: x\nEOF\n)\"", "commit"),
+            ("git merge --no-ff topic", "commit"),
+            ("git tag -a v1 -m release", "commit"),
+            ("gh pr create --title t --body b", "pr"),
+            ("glab mr create -t t -d d", "pr"),
+            ("gh issue comment 4 --body hi", "pr"),
+            ("gh release create v1 --notes n", "pr"),
+            ("git push origin main", "push"),
+            ("wrangler deploy", "deploy"),
+            ("npx wrangler deploy --env prod", "deploy"),
+            ("vercel --prod", "deploy"),
+            ("kubectl apply -f k.yaml", "deploy"),
+            ("helm upgrade api ./chart", "deploy"),
+            ("terraform apply", "deploy"),
+            ("docker push img:1", "deploy"),
+            ("cargo publish", "deploy"),
+            ("pnpm publish", "deploy"),
+        ] {
+            assert_eq!(action(cmd).map(|(a, _)| a), Some(want), "{cmd}");
+        }
+        for cmd in [
+            "gh pr view 12",
+            "git log --oneline",
+            "mkdir -p out",
+            "git tag",
+            "cargo build",
+            "kubectl get pods",
+        ] {
+            assert_eq!(action(cmd), None, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn call_action_query_keeps_action_terms_and_drops_free_text() {
+        let query = |cmd: &str| {
+            call_action(Some(&json!({"command": cmd})))
+                .map(|(_, q)| q)
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            query("gh pr create --title \"Add thing\" --body \"Long body text\" --base main"),
+            "pull request PR title body description attribution gh pr create --base main"
+        );
+        assert_eq!(
+            query("git commit -m \"secret plan words\""),
+            "commit message author trailer attribution git commit"
+        );
+        assert_eq!(
+            query("git commit --message=\"inline words\" -q"),
+            "commit message author trailer attribution git commit -q"
+        );
+        assert_eq!(
+            query("git push --force origin main"),
+            "git push --force origin main"
+        );
     }
 
     #[test]
