@@ -78,6 +78,8 @@ curl -fsS -X POST 'http://127.0.0.1:8787/v1/graphs/backend/ontology/import' \
 
 `POST /v1/graphs/{graph}/apply` (requires `write` scope) executes an ordered array of operations atomically in a single transaction, advancing the graph's `revision` by one. Passing `idempotency_key` makes retries safe: a repeated key returns `idempotent_replay: true` with the original results. Optional batch-level `session_key` and `agent` apply as defaults to every `write` operation in the batch (recording `threadId` and writer harness `agent` on written memory nodes).
 
+A `write` whose category is `principle`, `preference`, `correction`, or `constraint`, that carries no `role:<role>` tag, and whose content reads as a subagent role brief or a one-off task order (a role assignment such as "you are the reviewer", a rule scoped to a task, session, or run, a ticket ref, or a card worktree path) is not stored. Its result is `{"kind": "rejected", "reason": "task_brief"}` and the other operations in the batch still apply. Tag a brief that is durable for its role with `role:<role>` to store it.
+
 Supported `operations` entries (`"op"` field):
 
 | `op`                | Key fields                                                                                                                                                                                                                                   | Behavior                                                                                                                                                                                                               |
