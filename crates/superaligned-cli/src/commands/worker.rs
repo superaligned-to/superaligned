@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -98,6 +98,7 @@ pub struct WorkerConfigSummary {
     pub default_graph: String,
     pub allow_dm_in_groups: bool,
     pub workspace_routes: usize,
+    pub workspace_graphs: BTreeMap<String, String>,
     pub agent_routes: usize,
     pub routed_graphs: Vec<String>,
     pub graph_instructions: usize,
@@ -213,6 +214,18 @@ fn table_keys(doc: &Value, key: &str) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
+fn table_pairs(doc: &Value, key: &str) -> BTreeMap<String, String> {
+    doc.get(key)
+        .and_then(Value::as_object)
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.trim().to_owned())))
+                .filter(|(_, v)| !v.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn table_string_values(doc: &Value, key: &str) -> BTreeSet<String> {
     doc.get(key)
         .and_then(Value::as_object)
@@ -305,6 +318,7 @@ pub fn load_worker_config_summary_for(sys: &Sys) -> Result<WorkerConfigSummary, 
             default_graph: env_default_graph.unwrap_or_else(|| DEFAULT_GRAPH.to_owned()),
             allow_dm_in_groups: false,
             workspace_routes: 0,
+            workspace_graphs: BTreeMap::new(),
             agent_routes: 0,
             routed_graphs: Vec::new(),
             graph_instructions: 0,
@@ -382,6 +396,8 @@ pub fn load_worker_config_summary_for(sys: &Sys) -> Result<WorkerConfigSummary, 
     let max_concurrency =
         parse_positive_usize("max_concurrency").or_else(|| parse_positive_usize("concurrency"));
 
+    let mut workspace_graphs = table_pairs(&doc, "workspace_graphs");
+    workspace_graphs.extend(table_pairs(&doc, "workspaces"));
     let mut ws_keys = table_keys(&doc, "workspace_graphs");
     ws_keys.extend(table_keys(&doc, "workspaces"));
     let agent_keys = table_keys(&doc, "agent_graphs");
@@ -410,6 +426,7 @@ pub fn load_worker_config_summary_for(sys: &Sys) -> Result<WorkerConfigSummary, 
         default_graph,
         allow_dm_in_groups,
         workspace_routes: ws_keys.len(),
+        workspace_graphs,
         agent_routes: agent_keys.len(),
         routed_graphs,
         graph_instructions: instr_keys.len(),
@@ -615,6 +632,17 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
             &cfg.server_url,
             true,
         ));
+        out.extend(
+            diagnostics::starved_route_warnings(
+                &cfg.server_url,
+                cfg.token.as_deref(),
+                &cfg.default_graph,
+                &cfg.workspace_graphs,
+                &statuses,
+                true,
+            )
+            .await,
+        );
     }
     let log_summary = inspect_worker_log(home, &cfg.state_dir.to_string_lossy());
     if let Some(warn) = diagnostics::worker_log_warning(&log_summary, true) {
@@ -1574,7 +1602,25 @@ async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
     }
 
     match probe_server_healthz(&cfg.server_url, cfg.token.as_deref()).await {
-        Ok(()) => out.push(format!("server: reachable ({})", cfg.server_url)),
+        Ok(()) => {
+            out.push(format!("server: reachable ({})", cfg.server_url));
+            if let Some(statuses) =
+                inspect_routed_graphs(&cfg.server_url, cfg.token.as_deref(), &cfg.routed_graphs)
+                    .await
+            {
+                out.extend(
+                    diagnostics::starved_route_warnings(
+                        &cfg.server_url,
+                        cfg.token.as_deref(),
+                        &cfg.default_graph,
+                        &cfg.workspace_graphs,
+                        &statuses,
+                        false,
+                    )
+                    .await,
+                );
+            }
+        }
         Err(e) => err.push(format!("server: unreachable ({}): {e}", cfg.server_url)),
     }
 

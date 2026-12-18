@@ -235,6 +235,17 @@ instructions = "Track P0/P1 incidents and affected services."
 
 Flags override `SUPERALIGNED_*` environment variables, which override `~/.superaligned/worker.toml`. Put listener, spool, routing (`[agent_graphs]`, `[workspaces]`), `capture_tools`, `allow_dm_in_groups`, and `[graphs.<g>]` settings in `worker.toml` or CLI flags. An unknown key in `worker.toml` is an error. Session turns go to `default_graph` unless matched by `[agent_graphs]` or `[workspaces]` in `worker.toml`. See [memory-scope.md](memory-scope.md) for the scope model: which graph a session reads and writes, how worktrees route, and which memory kinds cross workspaces.
 
+Routing applies in this order, and recall and extraction use the same route:
+
+1. An `[agent_graphs]` entry for the session's agent id.
+2. The longest `[workspaces]` prefix that matches the session path, then the workspace name.
+3. The session's git repo identity, when no prefix matches. The worker reads the `.git` file or directory above the session path (it never runs `git`). A linked worktree resolves through `gitdir` and `commondir` to the repository's root, and that root is matched against `[workspaces]`, so a worktree under `/private/tmp` routes like the repo. If the root matches no prefix, the repo's `origin` remote is compared with the remotes of the repos the `[workspaces]` paths point to, so a separate clone routes to the same graph.
+4. `default_graph`.
+
+When a session routes to a graph other than `default_graph`, prompt recall also reads `default_graph` and adds only its `preference`, `correction`, `principle`, and `decision` memories, deduplicated by id. Playbooks come only from the routed graph. Group sessions and sessions on `default_graph` send one recall. No stored memory is moved.
+
+`superaligned worker check` and `superaligned doctor` warn when a `[workspaces]` route points to a graph with fewer than a tenth of the nodes that `default_graph` holds for that workspace (the route path's last segment).
+
 ## Retrieval, deduplication, and async context curator
 
 On every `input.submitted` hook, the worker recalls memories from the routed graph under tight injection budgets (`inject_max_items`, `inject_max_tokens`):

@@ -7,6 +7,7 @@ pub mod concurrency;
 pub mod config;
 pub mod curator;
 pub mod document;
+pub mod git_repo;
 pub mod hook;
 pub mod injection;
 pub mod install;

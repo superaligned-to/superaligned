@@ -153,6 +153,7 @@ const SHELL_TOOLS: &[&str] = &[
 
 const COMMAND_KEYS: &[&str] = &["command", "cmd", "command_line", "CommandLine"];
 const CONSTRAINT_CATEGORIES: &[&str] = &["principle", "preference", "correction"];
+const USER_LEVEL_CATEGORIES: &[&str] = &["principle", "preference", "correction", "decision"];
 const CALL_TERM_KEYS: &[&str] = &[
     "command",
     "cmd",
@@ -2628,6 +2629,22 @@ pub fn pack_context_items(
     pack_tracked(memories, max_items, max_tokens, max_bytes).0
 }
 
+fn user_level_memories(res: superaligned::RecallResult) -> Vec<superaligned::RecalledMemory> {
+    let selected: Option<HashSet<String>> = res
+        .trace
+        .map(|t| t.selected.into_iter().map(|s| s.id).collect());
+    res.memories
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|m| selected.as_ref().is_none_or(|s| s.contains(&m.id)))
+        .filter(|m| {
+            m.category
+                .as_deref()
+                .is_some_and(|c| USER_LEVEL_CATEGORIES.contains(&c))
+        })
+        .collect()
+}
+
 #[must_use]
 pub fn format_recalled_memory(mem: &superaligned::RecalledMemory) -> String {
     let category = mem
@@ -3173,11 +3190,17 @@ impl Hooks {
             self.meta.strict_workspace,
         );
         let client = crate::telemetry::attach_traceparent(&self.client);
-        let res = client
-            .graphs()
-            .recall(&scope.graph, &req)
-            .await
-            .map_err(|e| format!("recall: {e}"))?;
+        let default_graph = self.routes.default_graph.as_str();
+        let user_req = (!scope.is_group && scope.graph != default_graph)
+            .then(|| req.clone().include_playbooks(false));
+        let graphs = client.graphs();
+        let (res, user_res) = tokio::join!(graphs.recall(&scope.graph, &req), async {
+            match &user_req {
+                Some(r) => graphs.recall(default_graph, r).await.ok(),
+                None => None,
+            }
+        });
+        let res = res.map_err(|e| format!("recall: {e}"))?;
         let playbook_items: Vec<(ContextItem, String)> = if !res.playbook_ids.is_empty() {
             if !res.playbooks.is_empty() {
                 res.playbooks
@@ -3249,6 +3272,14 @@ impl Hooks {
                     .filter(|d| d["reason"] == BELOW_RELEVANCE)
                     .filter_map(|d| d["id"].as_str().map(str::to_owned))
                     .chain(unselected.into_iter().map(|m| m.id)),
+            );
+        }
+        if let Some(user_res) = user_res {
+            let seen: HashSet<String> = memories.iter().map(|m| m.id.clone()).collect();
+            memories.extend(
+                user_level_memories(user_res)
+                    .into_iter()
+                    .filter(|m| !seen.contains(&m.id)),
             );
         }
         let agent_id = self.sessions.agent_id(session);

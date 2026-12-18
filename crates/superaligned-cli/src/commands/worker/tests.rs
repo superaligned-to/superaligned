@@ -1382,6 +1382,7 @@ async fn worker_check_direct_anthropic_models_fallback_and_401_redaction() {
         default_graph: DEFAULT_GRAPH.to_owned(),
         allow_dm_in_groups: false,
         workspace_routes: 0,
+        workspace_graphs: BTreeMap::new(),
         agent_routes: 0,
         routed_graphs: Vec::new(),
         graph_instructions: 0,
@@ -1435,6 +1436,86 @@ async fn worker_check_direct_anthropic_models_fallback_and_401_redaction() {
     let err = err3.join("\n");
     assert!(err.contains("401"), "{err}");
     assert!(!err.contains(secret), "leaked secret in error: {err}");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn check_warns_when_a_routed_graph_is_starved_by_the_default_graph() {
+    let sys = temp_sys("starved");
+    let server = test_http::serve(|req| {
+        let stats = |nodes: u64| {
+            (
+                200,
+                json!({"graph": "g", "revision": 1, "nodes": nodes, "edges": 0}).to_string(),
+            )
+        };
+        let nodes = |n: usize| {
+            let list: Vec<Value> = (0..n).map(|i| json!({"id": format!("n{i}")})).collect();
+            (
+                200,
+                json!({"graph": "default", "revision": 1, "nodes": list}).to_string(),
+            )
+        };
+        if req.starts_with("GET /healthz ") {
+            (200, r#"{"status":"ok"}"#.to_owned())
+        } else if req.starts_with("GET /v1/graphs/acme/stats ") {
+            stats(3)
+        } else if req.starts_with("GET /v1/graphs/beta/stats ") {
+            stats(500)
+        } else if req.starts_with("GET /v1/graphs/gamma/stats ") {
+            stats(2)
+        } else if req.starts_with("POST /v1/graphs/default/query ") {
+            if req.contains(r#""workspace":"acme""#) || req.contains(r#""workspace":"beta""#) {
+                nodes(50)
+            } else {
+                nodes(0)
+            }
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    let worker = test_http::serve(|req| {
+        if req.starts_with("GET /healthz ") || req.starts_with("GET /readyz ") {
+            (200, r#"{"ok":true}"#.to_owned())
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    let write = |routes: &str| {
+        std::fs::write(
+            sa_dir.join("worker.toml"),
+            format!(
+                "server_url = \"{}\"\naclp_port = {}\nprovider = \"passthrough\"\ndefault_graph = \"default\"\n\n[workspaces]\n{routes}",
+                server.url,
+                port_of(&worker.url),
+            ),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    };
+
+    write(
+        "\"/r/acme\" = \"acme\"\n\"/r/beta\" = \"beta\"\n\"/r/gamma\" = \"gamma\"\n\"/r/home\" = \"default\"\n",
+    );
+    let res = run_worker(&strs(&["check"]), None, &sys).await;
+    let text = res.out.join("\n");
+    assert!(
+        text.contains(
+            "warning: workspace 'acme' routes to graph 'acme' (3 node(s)) while default graph 'default' holds 50 node(s) for it"
+        ),
+        "{text}"
+    );
+    assert_eq!(text.matches("warning: workspace").count(), 1, "{text}");
+
+    write("\"/r/beta\" = \"beta\"\n\"/r/gamma\" = \"gamma\"\n");
+    let res = run_worker(&strs(&["check"]), None, &sys).await;
+    let text = res.out.join("\n");
+    assert!(text.contains("server: reachable"), "{text}");
+    assert!(!text.contains("warning: workspace"), "{text}");
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
