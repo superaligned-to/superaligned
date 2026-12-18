@@ -988,11 +988,24 @@ fn semantic_entity_seeds(
     workspace: Option<&str>,
     include_archived: bool,
     min_cosine: f64,
+    cut_tail: bool,
     as_of_ms: f64,
 ) -> Vec<SearchHit> {
-    hits.iter()
-        .filter(|hit| hit.cosine >= min_cosine)
-        .filter_map(|hit| {
+    let passing: Vec<&EntityVectorHit> =
+        hits.iter().filter(|hit| hit.cosine >= min_cosine).collect();
+    let keep = if cut_tail {
+        margin_cut(
+            &passing.iter().map(|hit| hit.cosine).collect::<Vec<_>>(),
+            min_cosine,
+        )
+    } else {
+        vec![true; passing.len()]
+    };
+    passing
+        .into_iter()
+        .zip(keep)
+        .filter(|&(_, keep)| keep)
+        .filter_map(|(hit, _)| {
             let canon = resolve_entity_ref(&format!("{}:{}", hit.kind, hit.label), aliases);
             if canon.is_empty() {
                 return None;
@@ -1676,6 +1689,29 @@ pub fn rank(mut deps: RankDeps<'_>, request: &RankRequest) -> Result<Ranking, Ra
 
 const RRF_K: f64 = 60.0;
 
+fn margin_cut(cosines: &[f64], min_cosine: f64) -> Vec<bool> {
+    let top = cosines.iter().copied().fold(min_cosine, f64::max);
+    let span = top - min_cosine;
+    let margin = |cos: f64| {
+        if span > 0.0 {
+            ((cos - min_cosine) / span).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    };
+    let mut order: Vec<usize> = (0..cosines.len()).collect();
+    order.sort_by(|&a, &b| cosines[b].total_cmp(&cosines[a]));
+    let cliff = order
+        .windows(2)
+        .position(|w| margin(cosines[w[1]]) < margin(cosines[w[0]]) * RELEVANCE_DROP_RATIO)
+        .map_or(order.len(), |i| i + 1);
+    let mut out = vec![false; cosines.len()];
+    for (rank, &i) in order.iter().enumerate() {
+        out[i] = rank < cliff && margin(cosines[i]) >= RELATIVE_TAIL_RATIO;
+    }
+    out
+}
+
 fn fuse_rrf(lexical: &[SearchHit], vector: &[VectorHit]) -> Vec<SearchHit> {
     let mut scores: HashMap<String, f64> = HashMap::new();
     for (idx, hit) in lexical.iter().enumerate() {
@@ -1800,6 +1836,26 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
                 passing_vector.push(hit.clone());
             }
         }
+        if enforce_similarity {
+            let keep = margin_cut(
+                &passing_vector.iter().map(|h| h.cosine).collect::<Vec<_>>(),
+                seeded.min_cosine,
+            );
+            let mut kept = Vec::with_capacity(passing_vector.len());
+            for (hit, keep) in passing_vector.into_iter().zip(keep) {
+                if keep {
+                    kept.push(hit);
+                } else if !passing_lexical_ids.contains(hit.id.as_str())
+                    && dropped_ids.insert(hit.id.clone())
+                {
+                    dropped.push(DroppedCandidate {
+                        id: hit.id,
+                        reason: "below_relevance_threshold".to_owned(),
+                    });
+                }
+            }
+            passing_vector = kept;
+        }
         if passing_vector.is_empty() {
             scale_hits(&passing_lexical)
         } else {
@@ -1837,6 +1893,7 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             scoped_ws,
             request.include_archived,
             seeded.min_cosine,
+            request.min_relevance > 0.0 && seeded.min_cosine > 0.0,
             as_of_ms,
         );
         if !semantic.is_empty() {
@@ -3362,6 +3419,145 @@ mod tests {
             got.dropped
                 .iter()
                 .all(|d| d.reason == "below_similarity_threshold")
+        );
+    }
+
+    fn vec_hit(id: &str, cosine: f64) -> VectorHit {
+        VectorHit {
+            id: id.to_owned(),
+            cosine,
+        }
+    }
+
+    #[test]
+    fn vector_path_keeps_strong_seeds_and_cuts_the_near_floor_tail() {
+        let names = ["strong", "t1", "t2", "t3", "t4", "p1", "p2", "p3", "p4"];
+        let files: Vec<MemoryFile> = names
+            .iter()
+            .map(|id| mem(id, &format!("rust toolchain note {id}"), "team", &[]))
+            .collect();
+        let mut source = MapSource::new();
+        for f in &files {
+            source.push(f.clone());
+        }
+        let mut search = LocalSearchBackend::new(&source);
+        let deps = RankDeps {
+            source: &source,
+            search: &mut search,
+            now_ms: JUL_MS,
+            graph: None,
+            aliases: None,
+            scope_index: None,
+        };
+        let req = RankRequest {
+            prompt: "which rust toolchain does superaligned pin".to_owned(),
+            min_relevance: DEFAULT_MIN_RELEVANCE,
+            ..request(weights())
+        };
+        let seeded = |lexical: Vec<SearchHit>, vector: Vec<VectorHit>| SeedOutcome {
+            lexical,
+            vector,
+            lexical_cosines: HashMap::new(),
+            entity_vector: Vec::new(),
+            min_cosine: 0.48,
+            vector_used: true,
+            vector_degraded: false,
+            dropped: Vec::new(),
+            as_of_ms: JUL_MS,
+        };
+        let narrow = vec![
+            vec_hit("strong", 0.70),
+            vec_hit("t1", 0.52),
+            vec_hit("t2", 0.51),
+            vec_hit("t3", 0.50),
+            vec_hit("t4", 0.49),
+        ];
+        let tail_cut = |got: &Ranking| {
+            ["t1", "t2", "t3", "t4"].iter().all(|id| {
+                got.dropped
+                    .iter()
+                    .any(|d| d.id == *id && d.reason == "below_relevance_threshold")
+            })
+        };
+
+        let got = rank_seeded(&deps, &req, seeded(Vec::new(), narrow.clone()));
+        assert_eq!(ids(&got.ranked), ["strong"]);
+        assert!(tail_cut(&got), "{:?}", got.dropped);
+
+        let lexical = vec![SearchHit::with_relevance("strong", 4.0, 0.9)];
+        let got = rank_seeded(&deps, &req, seeded(lexical, narrow.clone()));
+        assert_eq!(ids(&got.ranked), ["strong"]);
+        assert!(tail_cut(&got), "{:?}", got.dropped);
+
+        let plateau = vec![
+            vec_hit("p1", 0.62),
+            vec_hit("p2", 0.61),
+            vec_hit("p3", 0.60),
+            vec_hit("p4", 0.59),
+        ];
+        let got = rank_seeded(&deps, &req, seeded(Vec::new(), plateau));
+        let mut kept = ids(&got.ranked);
+        kept.sort_unstable();
+        assert_eq!(kept, ["p1", "p2", "p3", "p4"]);
+
+        let off = RankRequest {
+            min_relevance: 0.0,
+            ..req
+        };
+        let got = rank_seeded(&deps, &off, seeded(Vec::new(), narrow));
+        assert_eq!(ids(&got.ranked).len(), 5);
+        assert!(
+            got.dropped
+                .iter()
+                .all(|d| d.reason != "below_relevance_threshold")
+        );
+    }
+
+    #[test]
+    fn semantic_entity_seeds_cut_the_near_floor_tail_only_when_enforced() {
+        let files: Vec<MemoryFile> = ["strong", "weak"]
+            .iter()
+            .map(|name| {
+                mem(
+                    &format!("m-{name}"),
+                    &format!("note about {name}"),
+                    "team",
+                    &[("entityRef", format!("service:{name}").into())],
+                )
+            })
+            .collect();
+        let graph = crate::core::graph::store::build_view(&files, None, &crate::memory::FIXTURE);
+        let mut source = MapSource::new();
+        for f in &files {
+            source.push(f.clone());
+        }
+        let scope = ScopeIndex::from_corpus(&source, "team", Some(&graph), None);
+        let hits = vec![
+            EntityVectorHit {
+                node_id: "n1".to_owned(),
+                kind: "service".to_owned(),
+                label: "strong".to_owned(),
+                cosine: 0.72,
+            },
+            EntityVectorHit {
+                node_id: "n2".to_owned(),
+                kind: "service".to_owned(),
+                label: "weak".to_owned(),
+                cosine: 0.49,
+            },
+        ];
+        let seeds = |cut_tail: bool| {
+            semantic_entity_seeds(
+                &graph, &hits, None, &scope, None, false, 0.48, cut_tail, JUL_MS,
+            )
+            .into_iter()
+            .map(|h| h.id)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(seeds(true), ["entity:service:strong"]);
+        assert_eq!(
+            seeds(false),
+            ["entity:service:strong", "entity:service:weak"]
         );
     }
 }

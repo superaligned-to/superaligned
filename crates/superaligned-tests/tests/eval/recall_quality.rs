@@ -1381,6 +1381,100 @@ async fn scoped_reach_matches_unscoped_for_user_level_kinds_and_project_decision
     assert_eq!(sx, 0, "strict scoping must exclude off-workspace memories");
 }
 
+const NARROW_QUERY: &str = "which rust toolchain does superaligned pin";
+
+const NARROW_DOCS: [&str; 5] = [
+    "Superaligned pin: rust toolchain 1.98.0 via rust-toolchain.toml so every laptop, runner and docker image builds identical binaries.",
+    "Cargo builds superaligned crates in release mode on CI runners nightly.",
+    "Superaligned rustc warnings fail the nightly lint job on main today.",
+    "The superaligned cargo workspace holds four crates and two plugins now.",
+    "Weekly standup notes about frontend CSS spacing.",
+];
+
+#[tokio::test]
+async fn stub_vector_narrow_query_cuts_the_near_floor_tail() {
+    let dir = temp_dir("recall-narrow-");
+    let storage = dir.storage();
+    let ids: Vec<String> = (0..NARROW_DOCS.len()).map(doc_id).collect();
+    for (text, id) in NARROW_DOCS.iter().zip(&ids) {
+        let mut fm = MemoryFrontmatter::new(id.clone(), "fact", AT, AT, "eval", NS);
+        fm.set("status", "active");
+        storage
+            .write_memory(MemoryWrite {
+                frontmatter: fm,
+                content: (*text).to_owned(),
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let snap = snapshot(&storage, NS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let aliases = read_alias_table(&storage, NS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let vocab = vocab();
+    let mut store = GraphStore::new(&snap, Some(aliases.clone()), &vocab);
+    let view = store.view(NS);
+    let scope = ScopeIndex::from_corpus(&snap, NS, Some(&view), Some(&aliases));
+    let settings = recall_settings(&RecallOverrides::default());
+    let mut search = ArmedSearch::new(&snap);
+    let mut deps = RankDeps {
+        source: &snap,
+        search: &mut search,
+        now_ms: NOW_MS,
+        graph: Some(&view),
+        aliases: Some(&aliases),
+        scope_index: Some(&scope),
+    };
+    let min_cos = default_min_cosine_for(EmbeddingMode::Openai, "stub");
+    let qv = stub_vector(NARROW_QUERY);
+    let dvs: Vec<Vec<f32>> = NARROW_DOCS.iter().map(|t| stub_vector(t)).collect();
+    let vec = vector_hits(&qv, &dvs, &ids, 20, min_cos);
+    assert_eq!(vec.len(), 4, "the tail must clear min_cosine: {vec:?}");
+    let req = RankRequest {
+        prompt: NARROW_QUERY.to_owned(),
+        namespace: NS.to_owned(),
+        as_of_ms: None,
+        width: seed_width(None, BUDGET_TOKENS),
+        depth: mmr_depth(None, BUDGET_TOKENS),
+        include_derived: false,
+        include_archived: false,
+        filter_candidates: true,
+        suppress_contradictions: true,
+        workspace: None,
+        strict_workspace: settings.strict_workspace,
+        min_relevance: settings.min_relevance,
+        principal: None,
+        graph: Some(graph_options_of(&settings, None)),
+        weights: weights(settings.mmr_lambda, None),
+    };
+    let seed = seed_stage(&mut deps, &req).unwrap_or_else(|e| panic!("{e}"));
+    let vector_only = SeedOutcome {
+        lexical: Vec::new(),
+        vector: vec.clone(),
+        lexical_cosines: HashMap::new(),
+        min_cosine: min_cos,
+        vector_used: true,
+        ..seed.clone()
+    };
+    let hybrid = SeedOutcome {
+        vector: vec,
+        min_cosine: min_cos,
+        vector_used: true,
+        ..seed
+    };
+    let picked = |s: SeedOutcome| -> Vec<String> {
+        rank_seeded(&deps, &req, s)
+            .picked
+            .iter()
+            .filter_map(|r| r.file.frontmatter.id().map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(picked(vector_only), [ids[0].clone()]);
+    assert_eq!(picked(hybrid).first(), Some(&ids[0]));
+}
+
 #[test]
 fn metrics_and_stub_embedder_behave() {
     let gold: HashSet<usize> = [1, 2].into_iter().collect();
