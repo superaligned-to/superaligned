@@ -153,6 +153,7 @@ const SHELL_TOOLS: &[&str] = &[
 
 const COMMAND_KEYS: &[&str] = &["command", "cmd", "command_line", "CommandLine"];
 const CONSTRAINT_CATEGORIES: &[&str] = &["principle", "preference", "correction"];
+const SESSION_INDEX_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
 const USER_LEVEL_CATEGORIES: &[&str] = &["principle", "preference", "correction", "decision"];
 const CALL_TERM_KEYS: &[&str] = &[
     "command",
@@ -3517,6 +3518,53 @@ impl Hooks {
         }
     }
 
+    async fn graph_playbooks(
+        &self,
+        http: &reqwest::Client,
+        graph: &str,
+        workspace: Option<&str>,
+    ) -> (Vec<Value>, Vec<Value>) {
+        let (scoped, all) = match workspace {
+            Some(w) => {
+                tokio::join!(
+                    self.fetch_active_playbooks(http, graph, Some(w)),
+                    self.fetch_active_playbooks(http, graph, None)
+                )
+            }
+            None => (
+                Vec::new(),
+                self.fetch_active_playbooks(http, graph, None).await,
+            ),
+        };
+        let global = all
+            .into_iter()
+            .filter(|pb| {
+                pb.get("workspace")
+                    .and_then(Value::as_str)
+                    .is_none_or(|w| w.trim().is_empty())
+            })
+            .collect();
+        (scoped, global)
+    }
+
+    async fn recall_decisions(
+        &self,
+        graph: &str,
+        req: &Recall,
+    ) -> Vec<superaligned::RecalledMemory> {
+        let client = crate::telemetry::attach_traceparent(&self.client);
+        let graphs = client.graphs();
+        match tokio::time::timeout(SESSION_INDEX_TIMEOUT, graphs.recall(graph, req)).await {
+            Ok(Ok(res)) => res
+                .memories
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|m| m.category.as_deref() == Some("decision"))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     async fn playbook_index(&self, session: &str) -> Option<ContextItem> {
         let http = self.playbook_http.as_ref()?;
         let scope = self.resolve_recall_scope(session);
@@ -3525,27 +3573,54 @@ impl Hooks {
             .as_deref()
             .map(str::trim)
             .filter(|w| !w.is_empty());
-        let (scoped, all) = match ws {
-            Some(w) => {
-                tokio::join!(
-                    self.fetch_active_playbooks(http, &scope.graph, Some(w)),
-                    self.fetch_active_playbooks(http, &scope.graph, None)
-                )
+        let default_graph = self.routes.default_graph.as_str();
+        let extra = (!scope.is_group && scope.graph != default_graph).then_some(default_graph);
+        let dec_req = ws.filter(|_| !scope.is_group).map(|w| {
+            apply_recall_workspace_scope(
+                Recall::new(format!("workspace {w} decisions"))
+                    .limit(8)
+                    .budget_tokens(400)
+                    .include_source(false)
+                    .include_context(false)
+                    .include_playbooks(false)
+                    .with_memories(true),
+                Some(w),
+                None,
+                false,
+                self.meta.strict_workspace,
+            )
+        });
+        let ((scoped, global), (extra_scoped, extra_global), routed_dec, extra_dec) = tokio::join!(
+            self.graph_playbooks(http, &scope.graph, ws),
+            async {
+                match extra {
+                    Some(g) => self.graph_playbooks(http, g, ws).await,
+                    None => (Vec::new(), Vec::new()),
+                }
+            },
+            async {
+                match &dec_req {
+                    Some(r) => self.recall_decisions(&scope.graph, r).await,
+                    None => Vec::new(),
+                }
+            },
+            async {
+                match (&dec_req, extra) {
+                    (Some(r), Some(g)) => self.recall_decisions(g, r).await,
+                    _ => Vec::new(),
+                }
             }
-            None => (
-                Vec::new(),
-                self.fetch_active_playbooks(http, &scope.graph, None).await,
-            ),
-        };
-        let global: Vec<Value> = all
-            .into_iter()
-            .filter(|pb| {
-                pb.get("workspace")
-                    .and_then(Value::as_str)
-                    .is_none_or(|w| w.trim().is_empty())
-            })
+        );
+        let scoped = [scoped, extra_scoped].concat();
+        let global = [global, extra_global].concat();
+        let agent_id = self.sessions.agent_id(session);
+        let decisions: Vec<(&str, &str)> = routed_dec
+            .iter()
+            .chain(&extra_dec)
+            .filter(|m| admits_role(&m.tags, agent_id.as_deref()))
+            .map(|m| (m.id.as_str(), m.content.as_str()))
             .collect();
-        let content = crate::playbooks::render_playbook_index(ws, &scoped, &global)?;
+        let content = crate::playbooks::render_playbook_index(ws, &scoped, &global, &decisions)?;
         Some(ContextItem {
             id: Some("superaligned-playbook-index".to_owned()),
             content,
