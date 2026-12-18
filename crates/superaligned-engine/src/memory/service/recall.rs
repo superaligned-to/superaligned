@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::core::access::{Permit, Read};
-use crate::core::code_anchor::code_anchors;
+use crate::core::code_anchor::{CodeAnchors, code_anchors};
 use crate::core::json::num;
 use crate::core::rank::{DroppedCandidate, Ranking};
 use crate::core::source::MemorySource;
@@ -435,7 +435,17 @@ pub async fn recall<S: StorageLike + 'static>(
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned)
                 };
-                let anchors = code_anchors(&file.content);
+                let kept = file
+                    .frontmatter
+                    .get("structuredAttributes")
+                    .and_then(|a| a.get("anchorsKept"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let anchors = if kept {
+                    CodeAnchors::default()
+                } else {
+                    code_anchors(&file.content)
+                };
                 Some(RecalledMemory {
                     id: m.id.clone(),
                     content: file.content,

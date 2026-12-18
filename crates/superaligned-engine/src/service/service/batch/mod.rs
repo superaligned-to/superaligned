@@ -1404,7 +1404,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 && attrs.contains_key("dormantReason")
             {
                 let mut attrs = attrs.clone();
-                attrs.remove("dormantReason");
+                if attrs
+                    .remove("dormantReason")
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .is_some_and(|r| r.starts_with("stale:"))
+                {
+                    attrs.insert("anchorsKept".to_owned(), Value::Bool(true));
+                }
                 patch.set("structuredAttributes", Value::Object(attrs));
             }
             changed = true;

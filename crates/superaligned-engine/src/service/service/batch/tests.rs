@@ -1407,6 +1407,32 @@ async fn batch_confirm_keeps_a_dormant_memory_and_clears_dormant_reason() {
     assert_eq!(kept.frontmatter.status(), Some(MemoryStatus::Active));
     assert_eq!(
         kept.frontmatter.get("structuredAttributes"),
-        Some(&serde_json::json!({"owner": "core"}))
+        Some(&serde_json::json!({"owner": "core", "anchorsKept": true}))
     );
+    let out = crate::memory::service::recall(
+        &svc,
+        access
+            .permit::<crate::core::access::Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &crate::memory::service::RecallIn {
+            prompt: Some(serde_json::Value::String(
+                "where do retries run_update live".to_owned(),
+            )),
+            workspace: None,
+            with_memories: true,
+            overrides: crate::memory::service::RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+            principal: None,
+            agent: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mems = out.memories.unwrap_or_default();
+    let m = mems
+        .iter()
+        .find(|m| m.id == *id)
+        .unwrap_or_else(|| panic!("kept memory not recalled"));
+    assert!(m.code_paths.is_empty() && m.code_symbols.is_empty());
 }
