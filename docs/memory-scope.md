@@ -18,12 +18,23 @@ Routing today, in `GraphRouter::graph_for_scoped` (`workers/default/src/config.r
 
 Recall and extraction use the same route, so a session reads and writes one graph.
 
-Workspace scoping today, with `strict_workspace = true` (`workspace_admits` in `crates/superaligned-engine/src/core/rank.rs`):
+Workspace scoping today, with `strict_workspace = true` (`crates/superaligned-engine/src/core/rank.rs`), has two rules: one for lexical candidates and a stricter one for vector seeds.
+
+Lexical candidates (`workspace_admits`):
 
 - A memory with a `workspace` tag is admitted only when the tag matches the session workspace (or is a `-`/`_` suffixed variant of it).
 - A memory without a `workspace` tag but with an `entityRef` to a project is admitted only in that project's workspace.
-- Any other memory is global and admitted everywhere, except in `openclaw:group:` workspaces.
+- Any other memory is admitted everywhere, except in `openclaw:group:` workspaces.
 - `openclaw:` workspaces never match by prefix. Group sessions recall only their own group scope unless `allow_dm_in_groups = true`.
+
+Vector seeds (`workspace_admits_vector`) must pass `workspace_admits` and then, when they carry no `workspace` tag, one of:
+
+- `scope` is `user` or `org`.
+- `entityRef` is `user`, `person:…` or `workflow:…`.
+- Any other `entityRef` matches the session workspace.
+- With no `entityRef`, the category is `principle`, `preference` or `correction`.
+
+So an untagged `preference`, `correction` or `principle` already reaches every non-group workspace on both paths, while an untagged memory of another kind with no `entityRef`, such as a plain fact, reaches other workspaces only lexically and is scoped out of vector seeds.
 
 Measured on one user's setup (about 35,600 memories, Claude Code, Superaligned 0.6.13 to 0.6.16):
 
@@ -54,7 +65,7 @@ Under `strict_workspace = true`:
 
 - `preference`, `correction` and `principle` memories are user-level and are admitted in every workspace, whatever workspace the writing session ran in.
 - A `decision` about a project (its `entityRef` resolves to that project) is admitted in that project's workspace, whatever workspace the writing session ran in, and stays excluded from other projects' workspaces.
-- Every other memory keeps today's `strict_workspace` rule: admitted only in its tagged workspace, or everywhere when it carries no workspace and no project.
+- Every other memory keeps today's `strict_workspace` rules, lexical and vector, as described above. This decision does not widen the vector-seed rule for untagged memories of other kinds.
 
 ### Unchanged
 
