@@ -406,6 +406,7 @@ async fn workspace_routing_sends_both_recall_and_flushed_writes_to_the_routed_gr
 
     assert!(until(|| seen(&calls, "/v1/graphs/acme/apply").len() == 2).await);
 
+    let personal_before = seen(&calls, "/v1/graphs/personal/recalls").len();
     let input_fallback: InputSubmittedParams = event(json!({
         "sessionId": "s-personal",
         "content": [{"type": "text", "text": "Where does the amber renderer deploy?"}],
@@ -417,7 +418,10 @@ async fn workspace_routing_sends_both_recall_and_flushed_writes_to_the_routed_gr
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(reply.context[0].id.as_deref(), Some("mem-personal"));
-    assert_eq!(seen(&calls, "/v1/graphs/personal/recalls").len(), 1);
+    assert_eq!(
+        seen(&calls, "/v1/graphs/personal/recalls").len(),
+        personal_before + 1
+    );
 
     let end_personal: SessionEndedParams = event(json!({"sessionId": "s-personal"}));
     live.client
@@ -1223,6 +1227,7 @@ async fn openclaw_routes_agent_graphs_and_isolates_group_recall_from_dm_memories
     let dm_apply = &seen(&calls, "/v1/graphs/work_graph/apply")[0];
     assert_eq!(dm_apply["operations"][0]["workspace"], "openclaw:dm:work");
 
+    let personal_before = seen(&calls, "/v1/graphs/personal/recalls").len();
     let group_resp = http
         .post(format!(
             "{}/aclp/hooks/openclaw?event=before_prompt_build",
@@ -1242,9 +1247,9 @@ async fn openclaw_routes_agent_graphs_and_isolates_group_recall_from_dm_memories
     assert!(ctx.contains("Friday team lunch"), "{group_body}");
     assert!(!ctx.contains("PRIVATE DM SECRET"), "{group_body}");
     let group_recalls = seen(&calls, "/v1/graphs/personal/recalls");
-    assert_eq!(group_recalls.len(), 1);
+    assert_eq!(group_recalls.len(), personal_before + 1);
     assert_eq!(
-        group_recalls[0]["workspace"],
+        group_recalls[personal_before]["workspace"],
         "openclaw:group:whatsapp:120363@g.us"
     );
 

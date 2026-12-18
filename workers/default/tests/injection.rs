@@ -304,3 +304,221 @@ async fn user_prompt_submit_reports_injected_items_tokens_and_drop_reasons() {
     let _ = serve_task.await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn routed_session_also_reads_user_level_kinds_from_the_default_graph() {
+    let calls: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let calls_route = Arc::clone(&calls);
+    let events_route = Arc::clone(&events);
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(
+                move |axum::extract::Path(graph): axum::extract::Path<String>,
+                      Json(body): Json<Value>| {
+                    let sink = Arc::clone(&calls_route);
+                    async move {
+                        if let Ok(mut g) = sink.lock() {
+                            g.push((graph.clone(), body));
+                        }
+                        let (memories, playbook) = if graph == "acme" {
+                            (
+                                json!([
+                                    {"id": "mem-routed", "content": "Acme builds with make.", "category": "fact"},
+                                    {"id": "mem-shared", "content": "Shared note.", "category": "preference"}
+                                ]),
+                                "pb-routed",
+                            )
+                        } else {
+                            (
+                                json!([
+                                    {"id": "mem-pref", "content": "User prefers short commit messages.", "category": "preference"},
+                                    {"id": "mem-corr", "content": "Never push to main.", "category": "correction"},
+                                    {"id": "mem-prin", "content": "Prefer small diffs.", "category": "principle"},
+                                    {"id": "mem-dec", "content": "Acme uses Postgres.", "category": "decision", "entityRef": "project:acme"},
+                                    {"id": "mem-fact", "content": "Some default fact.", "category": "fact"},
+                                    {"id": "mem-shared", "content": "Shared note.", "category": "preference"}
+                                ]),
+                                "pb-default",
+                            )
+                        };
+                        Json(json!({
+                            "context": "",
+                            "truncated": false,
+                            "includedMemories": [],
+                            "omitted": [],
+                            "playbookIds": [playbook],
+                            "settings": {},
+                            "memories": memories,
+                            "playbooks": [{
+                                "id": playbook,
+                                "nodeType": "playbook",
+                                "name": playbook,
+                                "lifecycle": "active",
+                                "context": format!("[PLAYBOOK: {playbook}]\n1. step")
+                            }]
+                        }))
+                    }
+                },
+            ),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| {
+                let sink = Arc::clone(&events_route);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(body.clone());
+                    }
+                    Json(json!({
+                        "event": {
+                            "id": 1,
+                            "at": "2026-12-18T00:00:00.000Z",
+                            "kind": body["kind"],
+                            "actor": "worker",
+                            "targets": [],
+                            "payload": {}
+                        },
+                        "updatedNodes": []
+                    }))
+                }
+            }),
+        );
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("user-level");
+    let worker_cfg = WorkerConfig {
+        server_url: format!("http://{eng_addr}"),
+        token: None,
+        provider: InferenceProvider::Passthrough,
+        default_graph: DEFAULT_GRAPH.to_owned(),
+        workspace_graphs: BTreeMap::from([("/work/acme".to_owned(), "acme".to_owned())]),
+        agent_graphs: BTreeMap::new(),
+        graph_instructions: BTreeMap::new(),
+        aclp_listen_address: DEFAULT_LISTEN_ADDRESS.to_owned(),
+        aclp_port: 0,
+        aclp_token: None,
+        allow_dm_in_groups: false,
+        capture_tools: Vec::new(),
+        state_dir: dir.clone(),
+        idle_flush: Duration::from_secs(600),
+        max_concurrency: None,
+        inject_max_items: 20,
+        inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
+        mid_turn_injection: true,
+        session_dedup: true,
+        session_dedup_turns: 0,
+        session_instructions: false,
+        playbook_index: false,
+        strict_workspace: true,
+        include_playbooks: true,
+        min_relevance: None,
+        holdout_rate: 0.0,
+        curator: CuratorConfig::default(),
+        learning: LearningConfig::default(),
+        telemetry: WorkerTelemetryConfig::default(),
+    };
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(
+        worker_cfg,
+        aclp_listener,
+        async {
+            let _ = stop_rx.await;
+        },
+    ));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let url = format!("http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit");
+    let wait_events = |n: usize| {
+        let events = Arc::clone(&events);
+        async move {
+            let mut waited = 0;
+            while events.lock().map_or(0, |g| g.len()) < n && waited < 100 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                waited += 1;
+            }
+        }
+    };
+
+    let resp = http
+        .post(&url)
+        .json(&json!({"session_id": "s-routed", "prompt": "How do we build and deploy acme", "cwd": "/work/acme"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("hook: {e}"));
+    assert!(resp.status().is_success());
+    wait_events(1).await;
+
+    let got = calls.lock().map(|g| g.clone()).unwrap_or_default();
+    let graphs: Vec<&str> = got.iter().map(|(g, _)| g.as_str()).collect();
+    assert_eq!(graphs.len(), 2, "{got:?}");
+    assert!(
+        graphs.contains(&"acme") && graphs.contains(&DEFAULT_GRAPH),
+        "{got:?}"
+    );
+    let (_, default_body) = got
+        .iter()
+        .find(|(g, _)| g == DEFAULT_GRAPH)
+        .unwrap_or_else(|| panic!("{got:?}"));
+    assert_eq!(
+        default_body["includePlaybooks"],
+        json!(false),
+        "{default_body}"
+    );
+
+    let ev = events.lock().map(|g| g.clone()).unwrap_or_default();
+    let p = &ev[0]["payload"];
+    for id in [
+        "pb-routed",
+        "mem-routed",
+        "mem-shared",
+        "mem-pref",
+        "mem-corr",
+        "mem-prin",
+        "mem-dec",
+    ] {
+        assert!(find(&p["items"], "id", id).is_some(), "{id}: {p}");
+    }
+    for id in ["mem-fact", "pb-default"] {
+        assert!(find(&p["items"], "id", id).is_none(), "{id}: {p}");
+    }
+    let shared = p["items"]
+        .as_array()
+        .map_or(0, |a| a.iter().filter(|i| i["id"] == "mem-shared").count());
+    assert_eq!(shared, 1, "{p}");
+
+    if let Ok(mut g) = calls.lock() {
+        g.clear();
+    }
+    let resp = http
+        .post(&url)
+        .json(&json!({"session_id": "s-default", "prompt": "How do we build and deploy elsewhere", "cwd": "/elsewhere/proj"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("hook: {e}"));
+    assert!(resp.status().is_success());
+    wait_events(2).await;
+    let got = calls.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0, DEFAULT_GRAPH);
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

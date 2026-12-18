@@ -465,7 +465,28 @@ fn resolve_graph_session<'a>(
 ) -> &'a str {
     path.and_then(|p| match_workspace(workspace_graphs, p))
         .or_else(|| name.and_then(|n| match_workspace(workspace_graphs, n)))
+        .or_else(|| path.and_then(|p| match_repo(workspace_graphs, p)))
         .unwrap_or(default_graph)
+}
+
+fn match_repo<'a>(workspace_graphs: &'a BTreeMap<String, String>, path: &str) -> Option<&'a str> {
+    if workspace_graphs.is_empty() {
+        return None;
+    }
+    let repo = crate::git_repo::resolve(Path::new(&normalize_workspace(path)))?;
+    match_workspace(workspace_graphs, &repo.root.to_string_lossy()).or_else(|| {
+        let origin = repo.origin.as_deref()?;
+        workspace_graphs
+            .iter()
+            .filter(|(pat, _)| {
+                let pat = PathBuf::from(normalize_workspace(pat));
+                pat.join(".git").exists()
+                    && crate::git_repo::resolve(&pat)
+                        .is_some_and(|r| r.origin.as_deref() == Some(origin))
+            })
+            .max_by_key(|(pat, _)| pat.len())
+            .map(|(_, graph)| graph.as_str())
+    })
 }
 
 fn match_agent<'a>(agent_graphs: &'a BTreeMap<String, String>, agent_id: &str) -> Option<&'a str> {
@@ -1821,6 +1842,105 @@ instructions = "Extract incidents and affected services."
         assert_eq!(cfg.default_graph, "from_sa");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn routes_worktrees_and_clones_by_git_repo_identity() {
+        let base = std::env::temp_dir().join(format!("sa-route-repo-{}", uuid::Uuid::new_v4()));
+        let mkrepo = |dir: &Path, origin: &str| {
+            std::fs::create_dir_all(dir.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(
+                dir.join(".git/config"),
+                format!("[remote \"origin\"]\n\turl = {origin}\n"),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        };
+        let repo = base.join("repos/acme");
+        mkrepo(&repo, "git@github.com:acme/acme.git");
+        let wt_git = repo.join(".git/worktrees/feat");
+        std::fs::create_dir_all(&wt_git).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(wt_git.join("commondir"), "../..").unwrap_or_else(|e| panic!("{e}"));
+        let wt = base.join("tmp/wt/feat");
+        std::fs::create_dir_all(wt.join("crates")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(wt.join(".git"), format!("gitdir: {}", wt_git.display()))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let clone = base.join("elsewhere/acme-copy");
+        mkrepo(&clone, "https://github.com/acme/acme");
+        let other = base.join("elsewhere/other");
+        mkrepo(&other, "https://github.com/acme/other");
+        let plain = base.join("plain/dir");
+        std::fs::create_dir_all(&plain).unwrap_or_else(|e| panic!("{e}"));
+
+        let router = GraphRouter {
+            default_graph: "default".to_owned(),
+            workspace_graphs: BTreeMap::from([
+                (repo.to_string_lossy().into_owned(), "acme".to_owned()),
+                (
+                    base.join("tmp/wt/pinned").to_string_lossy().into_owned(),
+                    "pinned".to_owned(),
+                ),
+            ]),
+            agent_graphs: BTreeMap::from([("ops".to_owned(), "ops_graph".to_owned())]),
+        };
+        let route = |p: &Path| router.graph_for_scoped(None, Some(&p.to_string_lossy()), None);
+        assert_eq!(route(&wt.join("crates")), "acme");
+        assert_eq!(route(&clone), "acme");
+        assert_eq!(route(&other), "default");
+        assert_eq!(route(&plain), "default");
+        assert_eq!(
+            router.graph_for_scoped(Some("ops"), Some(&wt.to_string_lossy()), None),
+            "ops_graph"
+        );
+
+        let pinned = base.join("tmp/wt/pinned");
+        std::fs::create_dir_all(&pinned).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(pinned.join(".git"), format!("gitdir: {}", wt_git.display()))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(route(&pinned), "pinned");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn origin_fallback_ignores_patterns_that_are_not_repo_roots() {
+        let base = std::env::temp_dir().join(format!("sa-route-nonroot-{}", uuid::Uuid::new_v4()));
+        let mkrepo = |dir: &Path, origin: &str| {
+            std::fs::create_dir_all(dir.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(
+                dir.join(".git/config"),
+                format!("[remote \"origin\"]\n\turl = {origin}\n"),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        };
+        let home = base.join("home");
+        mkrepo(&home, "git@github.com:me/dotfiles.git");
+        let mono = home.join("repos/mono");
+        mkrepo(&mono, "git@github.com:acme/mono.git");
+        let api = mono.join("services/api");
+        let web = mono.join("web");
+        let clone = base.join("elsewhere/mono-copy");
+        mkrepo(&clone, "https://github.com/acme/mono");
+        let downloads = home.join("Downloads");
+        for d in [&api, &web, &downloads] {
+            std::fs::create_dir_all(d).unwrap_or_else(|e| panic!("{e}"));
+        }
+
+        let router = GraphRouter {
+            default_graph: "default".to_owned(),
+            workspace_graphs: BTreeMap::from([
+                (api.to_string_lossy().into_owned(), "api".to_owned()),
+                (
+                    home.join("repos").to_string_lossy().into_owned(),
+                    "work".to_owned(),
+                ),
+            ]),
+            agent_graphs: BTreeMap::new(),
+        };
+        let route = |p: &Path| router.graph_for_scoped(None, Some(&p.to_string_lossy()), None);
+        assert_eq!(route(&api), "api");
+        assert_eq!(route(&web), "work");
+        assert_eq!(route(&clone), "default");
+        assert_eq!(route(&downloads), "default");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
