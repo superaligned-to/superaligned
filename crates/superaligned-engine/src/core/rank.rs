@@ -316,6 +316,61 @@ fn workspace_matches(candidate: &str, target: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('-') || rest.starts_with('_'))
 }
 
+fn user_level(file: &MemoryFile) -> bool {
+    matches!(file.frontmatter.scope(), Some("user" | "org"))
+        || matches!(
+            file.frontmatter.category_name(),
+            Some("principle" | "preference" | "correction")
+        )
+}
+
+fn project_workspace(
+    file: &MemoryFile,
+    scope_index: &ScopeIndex,
+    aliases: Option<&AliasTable>,
+) -> Option<String> {
+    let entity_ref = file
+        .frontmatter
+        .get("entityRef")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let lowered = normalize_entity(entity_ref);
+    let resolved = resolve_entity_ref(&lowered, aliases);
+    let canon = canonical_workspace(&resolved, aliases);
+    if lowered.starts_with("project:") || resolved.starts_with("project:") {
+        return Some(canon);
+    }
+    (!resolved.contains(':') && scope_index.known_projects.contains(&canon)).then_some(canon)
+}
+
+fn cross_workspace_verdict(
+    file: &MemoryFile,
+    target: &str,
+    scope_index: &ScopeIndex,
+    aliases: Option<&AliasTable>,
+) -> Option<bool> {
+    const GROUP: &str = "openclaw:group:";
+    let mem_ws = file
+        .frontmatter
+        .get("workspace")
+        .and_then(Value::as_str)
+        .map(|w| canonical_workspace(w, aliases));
+    let grouped =
+        target.starts_with(GROUP) || mem_ws.as_deref().is_some_and(|w| w.starts_with(GROUP));
+    if grouped {
+        return None;
+    }
+    let user = user_level(file);
+    if !user && file.frontmatter.category_name() != Some("decision") {
+        return None;
+    }
+    if let Some(ws) = project_workspace(file, scope_index, aliases) {
+        return Some(workspace_matches(&ws, target));
+    }
+    user.then_some(true)
+}
+
 #[must_use]
 pub fn workspace_admits(
     file: &MemoryFile,
@@ -330,6 +385,9 @@ pub fn workspace_admits(
     if target.is_empty() {
         return false;
     }
+    if let Some(verdict) = cross_workspace_verdict(file, &target, scope_index, aliases) {
+        return verdict;
+    }
     if let Some(mem_ws) = file
         .frontmatter
         .get("workspace")
@@ -342,27 +400,7 @@ pub fn workspace_admits(
     if target.starts_with("openclaw:group:") {
         return false;
     }
-    let Some(entity_ref) = file
-        .frontmatter
-        .get("entityRef")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        return true;
-    };
-    let lowered = normalize_entity(entity_ref);
-    let resolved = resolve_entity_ref(&lowered, aliases);
-    if lowered.starts_with("project:") || resolved.starts_with("project:") {
-        return workspace_matches(&canonical_workspace(&resolved, aliases), &target);
-    }
-    if !resolved.contains(':') {
-        let canon = canonical_workspace(&resolved, aliases);
-        if scope_index.known_projects.contains(&canon) && !workspace_matches(&canon, &target) {
-            return false;
-        }
-    }
-    true
+    project_workspace(file, scope_index, aliases).is_none_or(|ws| workspace_matches(&ws, &target))
 }
 
 #[must_use]
@@ -382,6 +420,9 @@ pub fn workspace_admits_vector(
     if target.is_empty() {
         return false;
     }
+    if let Some(verdict) = cross_workspace_verdict(file, &target, scope_index, aliases) {
+        return verdict;
+    }
     if let Some(mem_ws) = file
         .frontmatter
         .get("workspace")
@@ -393,11 +434,6 @@ pub fn workspace_admits_vector(
     }
     if target.starts_with("openclaw:group:") {
         return false;
-    }
-    if let Some(scope) = file.frontmatter.scope()
-        && matches!(scope, "user" | "org")
-    {
-        return true;
     }
     if let Some(entity_ref) = file
         .frontmatter
@@ -420,10 +456,7 @@ pub fn workspace_admits_vector(
         let canon = canonical_workspace(&resolved, aliases);
         return !canon.is_empty() && workspace_matches(&canon, &target);
     }
-    matches!(
-        file.frontmatter.category_name(),
-        Some("principle" | "preference" | "correction")
-    )
+    false
 }
 
 #[expect(
@@ -2931,6 +2964,82 @@ mod tests {
             None
         ));
         assert!(workspace_admits(&files[1], "superaligned", &scope, None));
+    }
+
+    #[test]
+    fn workspace_admits_user_level_kinds_and_project_decisions_across_workspaces() {
+        let scratch = |id: &str, category: &str, extra: &[(&str, Value)]| {
+            let mut over = vec![
+                ("category", Value::from(category)),
+                ("workspace", Value::from("scratch")),
+            ];
+            over.extend(extra.iter().cloned());
+            mem(id, id, "team", &over)
+        };
+        let files = vec![
+            scratch("pref", "preference", &[]),
+            scratch("corr", "correction", &[]),
+            scratch("prin", "principle", &[]),
+            scratch("user-scope", "fact", &[("scope", "user".into())]),
+            scratch(
+                "decision",
+                "decision",
+                &[("entityRef", "project:superaligned".into())],
+            ),
+            scratch("fact", "fact", &[]),
+            scratch(
+                "fact-about-project",
+                "fact",
+                &[("entityRef", "project:superaligned".into())],
+            ),
+            scratch("decision-no-entity", "decision", &[]),
+            mem(
+                "group-pref",
+                "group-pref",
+                "team",
+                &[
+                    ("category", "preference".into()),
+                    ("workspace", "openclaw:group:slack:eng".into()),
+                ],
+            ),
+            scratch(
+                "pref-about-orbit",
+                "preference",
+                &[("entityRef", "project:orbit".into())],
+            ),
+        ];
+        let mut source = MapSource::new();
+        for f in &files {
+            source.push(f.clone());
+        }
+        let scope = ScopeIndex::from_corpus(&source, "team", None, None);
+        let admits = |i: usize, ws: &str| {
+            let lexical = workspace_admits(&files[i], ws, &scope, None);
+            assert_eq!(
+                lexical,
+                workspace_admits_vector(&files[i], ws, &scope, None),
+                "{} in {ws}",
+                files[i].frontmatter.id().unwrap_or_default()
+            );
+            lexical
+        };
+
+        for i in 0..4 {
+            assert!(admits(i, "superaligned"));
+            assert!(admits(i, "other"));
+            assert!(!admits(i, "openclaw:group:slack:eng"));
+        }
+        assert!(admits(4, "superaligned"));
+        assert!(!admits(4, "other"));
+        assert!(!admits(4, "scratch"));
+        assert!(!admits(5, "superaligned"));
+        assert!(admits(5, "scratch"));
+        assert!(!admits(6, "superaligned"));
+        assert!(!admits(7, "superaligned"));
+        assert!(!admits(8, "superaligned"));
+        assert!(admits(8, "openclaw:group:slack:eng"));
+        assert!(!admits(9, "superaligned"));
+        assert!(admits(9, "orbit"));
     }
 
     #[test]

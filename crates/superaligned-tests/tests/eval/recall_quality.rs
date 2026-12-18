@@ -1177,6 +1177,210 @@ async fn recall_quality_eval() {
     }
 }
 
+struct ScopedDoc {
+    text: &'static str,
+    kind: &'static str,
+    workspace: &'static str,
+    about: Option<&'static str>,
+}
+
+struct ReachQuery {
+    text: &'static str,
+    gold: &'static [usize],
+    excluded: &'static [usize],
+}
+
+const REACH_TARGET: &str = "superaligned";
+
+const REACH_DOCS: [ScopedDoc; 7] = [
+    ScopedDoc {
+        text: "Always install javascript dependencies with pnpm, never with npm or yarn.",
+        kind: "preference",
+        workspace: "scratch",
+        about: None,
+    },
+    ScopedDoc {
+        text: "Correction: the release branch is cut on Tuesdays, not on Fridays.",
+        kind: "correction",
+        workspace: "rhighs",
+        about: None,
+    },
+    ScopedDoc {
+        text: "Keep pull requests small and reviewable instead of batching unrelated changes.",
+        kind: "principle",
+        workspace: "scratch",
+        about: None,
+    },
+    ScopedDoc {
+        text: "Hook recall keeps strict workspace scoping enabled by default.",
+        kind: "decision",
+        workspace: "scratch",
+        about: Some("project:superaligned"),
+    },
+    ScopedDoc {
+        text: "The prototype webhook receiver listens on port 4123.",
+        kind: "fact",
+        workspace: "scratch",
+        about: None,
+    },
+    ScopedDoc {
+        text: "Orbit telemetry exports traces through the otlp collector sidecar.",
+        kind: "decision",
+        workspace: "scratch",
+        about: Some("project:orbit"),
+    },
+    ScopedDoc {
+        text: "The memory server listens on port 8787 for MCP traffic.",
+        kind: "fact",
+        workspace: "superaligned",
+        about: None,
+    },
+];
+
+const REACH_QUERIES: [ReachQuery; 6] = [
+    ReachQuery {
+        text: "which tool installs javascript dependencies pnpm npm yarn",
+        gold: &[0],
+        excluded: &[],
+    },
+    ReachQuery {
+        text: "what day is the release branch cut",
+        gold: &[1],
+        excluded: &[],
+    },
+    ReachQuery {
+        text: "small reviewable pull requests",
+        gold: &[2],
+        excluded: &[],
+    },
+    ReachQuery {
+        text: "strict workspace scoping default for hook recall",
+        gold: &[3],
+        excluded: &[],
+    },
+    ReachQuery {
+        text: "webhook receiver port",
+        gold: &[],
+        excluded: &[4],
+    },
+    ReachQuery {
+        text: "otlp collector sidecar traces telemetry",
+        gold: &[],
+        excluded: &[5],
+    },
+];
+
+async fn reach(strict: bool) -> Vec<HashSet<usize>> {
+    let dir = temp_dir("recall-reach-");
+    let storage = dir.storage();
+    let ids: Vec<String> = (0..REACH_DOCS.len()).map(doc_id).collect();
+    for (d, id) in REACH_DOCS.iter().zip(&ids) {
+        let mut fm = MemoryFrontmatter::new(id.clone(), d.kind, AT, AT, "eval", NS);
+        fm.set("status", "active");
+        fm.set("workspace", d.workspace);
+        if let Some(about) = d.about {
+            fm.set("entityRef", about);
+        }
+        storage
+            .write_memory(MemoryWrite {
+                frontmatter: fm,
+                content: d.text.to_owned(),
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let snap = snapshot(&storage, NS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let aliases = read_alias_table(&storage, NS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let index: HashMap<&str, usize> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.as_str(), i))
+        .collect();
+    let vocab = vocab();
+    let mut store = GraphStore::new(&snap, Some(aliases.clone()), &vocab);
+    let view = store.view(NS);
+    let scope = ScopeIndex::from_corpus(&snap, NS, Some(&view), Some(&aliases));
+    let settings = recall_settings(&RecallOverrides::default());
+    let mut search = ArmedSearch::new(&snap);
+    let mut deps = RankDeps {
+        source: &snap,
+        search: &mut search,
+        now_ms: NOW_MS,
+        graph: Some(&view),
+        aliases: Some(&aliases),
+        scope_index: Some(&scope),
+    };
+    let mut out = Vec::with_capacity(REACH_QUERIES.len());
+    for q in &REACH_QUERIES {
+        let req = RankRequest {
+            prompt: q.text.to_owned(),
+            namespace: NS.to_owned(),
+            as_of_ms: None,
+            width: seed_width(None, BUDGET_TOKENS),
+            depth: mmr_depth(None, BUDGET_TOKENS),
+            include_derived: false,
+            include_archived: false,
+            filter_candidates: true,
+            suppress_contradictions: true,
+            workspace: Some(REACH_TARGET.to_owned()),
+            strict_workspace: strict,
+            min_relevance: settings.min_relevance,
+            principal: None,
+            graph: Some(graph_options_of(&settings, None)),
+            weights: weights(settings.mmr_lambda, None),
+        };
+        let seed = seed_stage(&mut deps, &req).unwrap_or_else(|e| panic!("{e}"));
+        out.push(
+            rank_seeded(&deps, &req, seed)
+                .picked
+                .iter()
+                .filter_map(|r| {
+                    r.file
+                        .frontmatter
+                        .id()
+                        .and_then(|id| index.get(id).copied())
+                })
+                .collect(),
+        );
+    }
+    out
+}
+
+fn reached(got: &[HashSet<usize>], pick: fn(&ReachQuery) -> &'static [usize]) -> usize {
+    REACH_QUERIES
+        .iter()
+        .zip(got)
+        .map(|(q, g)| pick(q).iter().filter(|i| g.contains(i)).count())
+        .sum()
+}
+
+#[tokio::test]
+async fn scoped_reach_matches_unscoped_for_user_level_kinds_and_project_decisions() {
+    let scoped = reach(true).await;
+    let unscoped = reach(false).await;
+    let gold: usize = REACH_QUERIES.iter().map(|q| q.gold.len()).sum();
+    let off: usize = REACH_QUERIES.iter().map(|q| q.excluded.len()).sum();
+    let (sg, ug) = (reached(&scoped, |q| q.gold), reached(&unscoped, |q| q.gold));
+    let (sx, ux) = (
+        reached(&scoped, |q| q.excluded),
+        reached(&unscoped, |q| q.excluded),
+    );
+    println!(
+        "workspace {REACH_TARGET} reach: scoped {sg}/{gold} unscoped {ug}/{gold} | off-workspace: scoped {sx}/{off} unscoped {ux}/{off}"
+    );
+    assert_eq!(ug, gold, "unscoped recall must reach every gold memory");
+    assert_eq!(sg, ug, "scoped reach must equal unscoped reach");
+    assert_eq!(
+        ux, off,
+        "unscoped recall must reach the off-workspace memories"
+    );
+    assert_eq!(sx, 0, "strict scoping must exclude off-workspace memories");
+}
+
 #[test]
 fn metrics_and_stub_embedder_behave() {
     let gold: HashSet<usize> = [1, 2].into_iter().collect();
