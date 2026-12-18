@@ -2695,6 +2695,7 @@ struct Hooks {
     curator: Curator,
     wake: Arc<Notify>,
     meta: ServeMeta,
+    anchors: Arc<crate::anchors::Cache>,
 }
 
 pub(super) fn harness_supports_session_context(harness: aclp_hooks::HarnessId) -> bool {
@@ -2844,21 +2845,21 @@ fn render_session_orientation(workspace: Option<&str>) -> String {
     )
 }
 
-fn memory_stale_reason(
-    cwd: &std::path::Path,
-    root: &std::path::Path,
-    m: &superaligned::RecalledMemory,
-) -> Option<String> {
-    let symbols: &[String] = if m
+fn memory_anchor(m: &superaligned::RecalledMemory) -> crate::anchors::Anchor {
+    let symbols = if m
         .category
         .as_deref()
         .is_some_and(|c| CONSTRAINT_CATEGORIES.contains(&c))
     {
-        &[]
+        Vec::new()
     } else {
-        &m.code_symbols
+        m.code_symbols.clone()
     };
-    crate::anchors::stale_reason(cwd, root, &m.code_paths, symbols)
+    crate::anchors::Anchor {
+        id: m.id.clone(),
+        paths: m.code_paths.clone(),
+        symbols,
+    }
 }
 
 async fn mark_stale(client: &Client, graph: &str, stale: Vec<(String, String)>) {
@@ -3310,16 +3311,24 @@ impl Hooks {
             .sessions
             .workspace_path(session)
             .map(std::path::PathBuf::from);
-        let root = cwd.as_deref().and_then(crate::anchors::repo_root);
-        let mut stale: Vec<(String, String)> = Vec::new();
-        if let (Some(cwd), Some(root)) = (cwd.as_deref(), root.as_deref()) {
-            memories.retain(|m| {
-                let reason = (m.workspace.is_some() && m.workspace == scope.workspace)
-                    .then(|| memory_stale_reason(cwd, root, m))
-                    .flatten();
-                reason.map(|r| stale.push((m.id.clone(), r))).is_none()
-            });
-        }
+        let anchors: Vec<crate::anchors::Anchor> = memories
+            .iter()
+            .filter(|m| {
+                !m.code_paths.is_empty() && m.workspace.is_some() && m.workspace == scope.workspace
+            })
+            .map(memory_anchor)
+            .collect();
+        let stale: Vec<(String, String)> = match cwd {
+            Some(cwd) if !anchors.is_empty() => {
+                let cache = Arc::clone(&self.anchors);
+                tokio::task::spawn_blocking(move || crate::anchors::check(&cache, &cwd, &anchors))
+                    .await
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        let stale_ids: HashSet<&str> = stale.iter().map(|(id, _)| id.as_str()).collect();
+        memories.retain(|m| !stale_ids.contains(m.id.as_str()));
         inj.drop_ids(
             ItemKind::Memory,
             DropReason::Stale,
@@ -4190,6 +4199,7 @@ pub async fn serve(
         curator,
         wake,
         meta,
+        anchors: Arc::default(),
     });
     let server = Server::new(callbacks(&hooks, &schema, &tool_schema), opts)
         .map_err(|e| format!("aclp: {e}"))?;
@@ -4371,26 +4381,32 @@ mod tests {
     }
 
     #[test]
-    fn memory_stale_reason_keeps_constraints_naming_absent_symbols() {
+    fn memory_anchor_keeps_constraints_naming_absent_symbols() {
         let dir = std::env::temp_dir().join(format!("sa-stale-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap_or_else(|e| panic!("{e}"));
         std::fs::create_dir_all(dir.join("src/hook")).unwrap_or_else(|e| panic!("{e}"));
         std::fs::write(dir.join("src/hook/mod.rs"), "fn run() {}\n")
             .unwrap_or_else(|e| panic!("{e}"));
-        let mem = |category: &str| -> superaligned::RecalledMemory {
-            serde_json::from_value(json!({
+        let stale = |category: &str| -> Vec<(String, String)> {
+            let m: superaligned::RecalledMemory = serde_json::from_value(json!({
                 "id": "m1",
                 "content": "never call `block_on()` in `src/hook/mod.rs`",
                 "category": category,
                 "codePaths": ["src/hook/mod.rs"],
                 "codeSymbols": ["block_on"]
             }))
-            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+            crate::anchors::check(
+                &crate::anchors::Cache::default(),
+                &dir,
+                &[memory_anchor(&m)],
+            )
         };
-        assert_eq!(memory_stale_reason(&dir, &dir, &mem("principle")), None);
-        assert_eq!(memory_stale_reason(&dir, &dir, &mem("preference")), None);
+        assert!(stale("principle").is_empty());
+        assert!(stale("preference").is_empty());
         assert_eq!(
-            memory_stale_reason(&dir, &dir, &mem("decision")).as_deref(),
-            Some("stale: block_on not found")
+            stale("decision"),
+            vec![("m1".to_owned(), "stale: block_on not found".to_owned())]
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4825,6 +4841,7 @@ mod tests {
                 learning: crate::config::LearningConfig::default(),
                 telemetry: crate::telemetry::WorkerTelemetry::disabled(),
             },
+            anchors: Arc::default(),
         };
         (hooks, buf)
     }

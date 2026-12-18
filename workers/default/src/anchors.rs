@@ -1,8 +1,66 @@
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const MAX_FILE_BYTES: u64 = 1 << 20;
-const MAX_DIRS: usize = 5000;
-const SKIP_DIRS: [&str; 2] = ["node_modules", "target"];
+const TTL: Duration = Duration::from_secs(60);
+
+pub struct Anchor {
+    pub id: String,
+    pub paths: Vec<String>,
+    pub symbols: Vec<String>,
+}
+
+type Entries = HashMap<(PathBuf, String), (Instant, Option<String>)>;
+
+#[derive(Default)]
+pub struct Cache(Mutex<HashMap<PathBuf, Entries>>);
+
+#[must_use]
+pub fn check(cache: &Cache, cwd: &Path, anchors: &[Anchor]) -> Vec<(String, String)> {
+    let Some(root) = repo_root(cwd) else {
+        return Vec::new();
+    };
+    let now = Instant::now();
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    let mut misses: Vec<&Anchor> = Vec::new();
+    {
+        let map = cache
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entries = map.get(&root);
+        for a in anchors {
+            match entries
+                .and_then(|e| e.get(&(cwd.to_path_buf(), a.id.clone())))
+                .filter(|(t, _)| now.duration_since(*t) < TTL)
+            {
+                Some((_, r)) => out.push((a.id.clone(), r.clone())),
+                None => misses.push(a),
+            }
+        }
+    }
+    let fresh: Vec<(String, Option<String>)> = misses
+        .into_iter()
+        .map(|a| (a.id.clone(), stale_reason(cwd, &root, &a.paths, &a.symbols)))
+        .collect();
+    if !fresh.is_empty() {
+        let mut map = cache
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entries = map.entry(root).or_default();
+        entries.retain(|_, (t, _)| now.duration_since(*t) < TTL);
+        for (id, r) in &fresh {
+            entries.insert((cwd.to_path_buf(), id.clone()), (now, r.clone()));
+        }
+    }
+    out.into_iter()
+        .chain(fresh)
+        .filter_map(|(id, r)| r.map(|r| (id, r)))
+        .collect()
+}
 
 #[must_use]
 pub fn repo_root(workspace_path: &Path) -> Option<PathBuf> {
@@ -29,12 +87,10 @@ pub fn stale_reason(
             .components()
             .all(|c| matches!(c, Component::Normal(_)))
     }) {
-        let found = bases.iter().map(|b| b.join(p)).find(|f| f.exists());
-        match found.map_or_else(|| find_below(root, p), |f| Ok(Some(f))) {
-            Ok(Some(f)) => files.push(f),
-            Ok(None) => return Some(format!("stale: {p} not found")),
-            Err(()) => {}
-        }
+        let Some(f) = bases.iter().map(|b| b.join(p)).find(|f| f.exists()) else {
+            return Some(format!("stale: {p} not found"));
+        };
+        files.push(f);
     }
     let texts: Vec<String> = files
         .into_iter()
@@ -51,35 +107,6 @@ pub fn stale_reason(
         .iter()
         .find(|s| !texts.iter().any(|t| t.contains(s.as_str())))
         .map(|s| format!("stale: {s} not found"))
-}
-
-fn find_below(root: &Path, rel: &str) -> Result<Option<PathBuf>, ()> {
-    let mut queue = std::collections::VecDeque::from([root.to_path_buf()]);
-    let mut seen = 0;
-    while let Some(dir) = queue.pop_front() {
-        seen += 1;
-        if seen > MAX_DIRS {
-            return Err(());
-        }
-        let f = dir.join(rel);
-        if f.exists() {
-            return Ok(Some(f));
-        }
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in entries.flatten() {
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            if e.file_type().is_ok_and(|t| t.is_dir())
-                && !name.starts_with('.')
-                && !SKIP_DIRS.contains(&name.as_ref())
-            {
-                queue.push_back(e.path());
-            }
-        }
-    }
-    Ok(None)
 }
 
 #[cfg(test)]
@@ -153,23 +180,38 @@ mod tests {
     }
 
     #[test]
-    fn stale_reason_finds_paths_below_the_repo_root() {
+    fn stale_reason_reports_paths_only_in_a_sibling_package() {
         let dir = repo();
         let pkg = dir.join("sub/pkg/src");
         std::fs::create_dir_all(&pkg).unwrap_or_else(|e| panic!("{e}"));
         std::fs::write(pkg.join("x.rs"), "pub fn run_x() {}\n").unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
-            stale_reason(&dir, &dir, &v(&["src/x.rs"]), &v(&["run_x"])),
-            None
-        );
-        assert_eq!(
-            stale_reason(&dir, &dir, &v(&["src/x.rs"]), &v(&["run_y"])).as_deref(),
-            Some("stale: run_y not found")
-        );
-        assert_eq!(
-            stale_reason(&dir, &dir, &v(&["src/missing.rs"]), &[]).as_deref(),
-            Some("stale: src/missing.rs not found")
+            stale_reason(&dir, &dir, &v(&["src/x.rs"]), &v(&["run_x"])).as_deref(),
+            Some("stale: src/x.rs not found")
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_reuses_cached_results_per_repo_root() {
+        let a = repo();
+        let b = repo();
+        let anchors = [Anchor {
+            id: "m1".to_owned(),
+            paths: v(&["src/retry.rs"]),
+            symbols: v(&["run_update"]),
+        }];
+        let cache = Cache::default();
+        assert!(check(&cache, &a, &anchors).is_empty());
+        std::fs::remove_file(a.join("src/retry.rs")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::remove_file(b.join("src/retry.rs")).unwrap_or_else(|e| panic!("{e}"));
+        assert!(check(&cache, &a, &anchors).is_empty());
+        assert_eq!(
+            check(&cache, &b, &anchors),
+            vec![("m1".to_owned(), "stale: src/retry.rs not found".to_owned())]
+        );
+        assert_eq!(check(&Cache::default(), &a, &anchors).len(), 1);
+        let _ = std::fs::remove_dir_all(&a);
+        let _ = std::fs::remove_dir_all(&b);
     }
 }
