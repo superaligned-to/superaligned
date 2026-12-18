@@ -321,21 +321,17 @@ const ACTION_VALUE_FLAGS: &[&str] = &[
 ];
 
 fn segment_action(seg: &[ShellWord]) -> Option<&'static str> {
-    let words: Vec<&str> = seg
-        .iter()
-        .map(|w| w.text.as_str())
-        .skip_while(|w| w.contains('=') && !w.starts_with('-'))
-        .collect();
-    let words = match words.as_slice() {
-        ["npx" | "bunx", rest @ ..] | ["pnpm", "exec" | "dlx", rest @ ..] => rest,
-        all => all,
+    let (cmd, rest, _) = unwrap_segment_with_rtk(seg)?;
+    let (cmd, rest) = match (cmd, rest.first().map(|w| w.text.as_str())) {
+        ("npx" | "bunx", Some(c)) => (c, &rest[1..]),
+        ("pnpm", Some("exec" | "dlx")) => (rest.get(1)?.text.as_str(), &rest[2..]),
+        _ => (cmd, rest),
     };
-    let (&cmd, rest) = words.split_first()?;
-    let sub = rest.first().copied().unwrap_or_default();
-    let sub2 = rest.get(1).copied().unwrap_or_default();
+    let sub = rest.first().map_or("", |w| w.text.as_str());
+    let sub2 = rest.get(1).map_or("", |w| w.text.as_str());
     match cmd {
         "git" => {
-            let (sub, rest) = git_subcommand(&seg[seg.len() - rest.len()..])?;
+            let (sub, rest) = git_subcommand(rest)?;
             match sub {
                 "commit" | "merge" => Some("commit"),
                 "tag"
@@ -363,7 +359,7 @@ fn segment_action(seg: &[ShellWord]) -> Option<&'static str> {
         {
             Some("deploy")
         }
-        "vercel" if rest.contains(&"--prod") => Some("deploy"),
+        "vercel" if rest.iter().any(|w| w.text == "--prod") => Some("deploy"),
         "kubectl" if sub == "apply" => Some("deploy"),
         "helm" if matches!(sub, "install" | "upgrade") => Some("deploy"),
         "terraform" if sub == "apply" => Some("deploy"),
@@ -4581,6 +4577,10 @@ mod tests {
         let action = |cmd: &str| call_action(Some(&json!({"command": cmd})));
         for (cmd, want) in [
             ("git commit -m \"fix: thing\"", "commit"),
+            ("rtk git commit -m \"fix: thing\"", "commit"),
+            ("rtk gh pr create --body b", "pr"),
+            ("command git push", "push"),
+            ("/usr/bin/git commit -m x", "commit"),
             ("git add -A && git commit -am wip", "commit"),
             ("git -C repo commit -F - <<'EOF'\nfeat: x\nEOF", "commit"),
             ("git commit -m \"$(cat <<'EOF'\nfeat: x\nEOF\n)\"", "commit"),
@@ -4629,6 +4629,10 @@ mod tests {
         assert_eq!(
             query("git commit -m \"secret plan words\""),
             "commit message author trailer attribution git commit"
+        );
+        assert_eq!(
+            query("rtk git commit -m \"secret plan words\""),
+            "commit message author trailer attribution rtk git commit"
         );
         assert_eq!(
             query("git commit --message=\"inline words\" -q"),
