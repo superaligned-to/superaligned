@@ -67,7 +67,16 @@ pub struct SvcCtx<'a, O: Ops> {
     pub ops: &'a O,
 }
 
+pub const DISABLED_IN_TESTS: &str = "service manager disabled in tests";
+
 pub fn launchctl(args: &[String]) -> Exec {
+    if cfg!(test) {
+        return Exec {
+            status: None,
+            stdout: String::new(),
+            stderr: DISABLED_IN_TESTS.to_owned(),
+        };
+    }
     match crate::platform::command("launchctl").args(args).output() {
         Ok(o) => Exec {
             status: o.status.code(),
@@ -2437,5 +2446,68 @@ mod tests {
         assert!(fake.has(&format!("gui/501/{WORKER_LABEL}")));
 
         let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn launchctl_runs_nothing_under_test() {
+        let done = launchctl(&["print".to_owned(), format!("gui/0/{WORKER_LABEL}")]);
+        assert_eq!(done.status, None);
+        assert_eq!(done.stderr, DISABLED_IN_TESTS);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn real_cloud_worker_install_fails_without_running_the_worker() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root =
+            std::env::temp_dir().join(format!("superaligned-svc-real-{}", uuid::Uuid::new_v4()));
+        let home = root.join("home");
+        let bin = root.join("bin");
+        let marker = root.join("worker-ran");
+        for d in [&home, &bin] {
+            std::fs::create_dir_all(d).unwrap_or_else(|e| panic!("mkdir {}: {e}", d.display()));
+        }
+        let worker = bin.join("superaligned-worker");
+        std::fs::write(
+            &worker,
+            format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let home_s = home.to_string_lossy().into_owned();
+        crate::cloud::save(
+            &home_s,
+            &crate::cloud::CloudProfile {
+                url: "http://127.0.0.1:9".to_owned(),
+                token: "sa_pat_test".to_owned(),
+                user_email: None,
+                user_name: None,
+                graph: None,
+                active: true,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let sys = Sys {
+            home: home_s,
+            cwd: root.to_string_lossy().into_owned(),
+            env: superaligned_engine::core::compat::env_of([(
+                "PATH",
+                bin.to_string_lossy().as_ref(),
+            )]),
+        };
+
+        let done = run_cloud_worker_service(&["install".to_owned()], &sys).await;
+
+        assert_ne!(done.exit_code, 0, "{:?}", done.out);
+        assert!(
+            done.err.join("\n").contains(DISABLED_IN_TESTS),
+            "{:?}",
+            done.err
+        );
+        assert!(!marker.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
