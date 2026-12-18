@@ -361,13 +361,14 @@ fn cross_workspace_verdict(
     if grouped {
         return None;
     }
-    if user_level(file) {
-        return Some(true);
-    }
-    if file.frontmatter.category_name() != Some("decision") {
+    let user = user_level(file);
+    if !user && file.frontmatter.category_name() != Some("decision") {
         return None;
     }
-    project_workspace(file, scope_index, aliases).map(|ws| workspace_matches(&ws, target))
+    if let Some(ws) = project_workspace(file, scope_index, aliases) {
+        return Some(workspace_matches(&ws, target));
+    }
+    user.then_some(true)
 }
 
 #[must_use]
@@ -3001,6 +3002,11 @@ mod tests {
                     ("workspace", "openclaw:group:slack:eng".into()),
                 ],
             ),
+            scratch(
+                "pref-about-orbit",
+                "preference",
+                &[("entityRef", "project:orbit".into())],
+            ),
         ];
         let mut source = MapSource::new();
         for f in &files {
@@ -3032,6 +3038,8 @@ mod tests {
         assert!(!admits(7, "superaligned"));
         assert!(!admits(8, "superaligned"));
         assert!(admits(8, "openclaw:group:slack:eng"));
+        assert!(!admits(9, "superaligned"));
+        assert!(admits(9, "orbit"));
     }
 
     #[test]
