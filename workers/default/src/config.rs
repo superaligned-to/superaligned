@@ -479,8 +479,10 @@ fn match_repo<'a>(workspace_graphs: &'a BTreeMap<String, String>, path: &str) ->
         workspace_graphs
             .iter()
             .filter(|(pat, _)| {
-                crate::git_repo::resolve(Path::new(&normalize_workspace(pat)))
-                    .is_some_and(|r| r.origin.as_deref() == Some(origin))
+                let pat = PathBuf::from(normalize_workspace(pat));
+                pat.join(".git").exists()
+                    && crate::git_repo::resolve(&pat)
+                        .is_some_and(|r| r.origin.as_deref() == Some(origin))
             })
             .max_by_key(|(pat, _)| pat.len())
             .map(|(_, graph)| graph.as_str())
@@ -1895,6 +1897,49 @@ instructions = "Extract incidents and affected services."
         std::fs::write(pinned.join(".git"), format!("gitdir: {}", wt_git.display()))
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(route(&pinned), "pinned");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn origin_fallback_ignores_patterns_that_are_not_repo_roots() {
+        let base = std::env::temp_dir().join(format!("sa-route-nonroot-{}", uuid::Uuid::new_v4()));
+        let mkrepo = |dir: &Path, origin: &str| {
+            std::fs::create_dir_all(dir.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(
+                dir.join(".git/config"),
+                format!("[remote \"origin\"]\n\turl = {origin}\n"),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        };
+        let home = base.join("home");
+        mkrepo(&home, "git@github.com:me/dotfiles.git");
+        let mono = home.join("repos/mono");
+        mkrepo(&mono, "git@github.com:acme/mono.git");
+        let api = mono.join("services/api");
+        let web = mono.join("web");
+        let clone = base.join("elsewhere/mono-copy");
+        mkrepo(&clone, "https://github.com/acme/mono");
+        let downloads = home.join("Downloads");
+        for d in [&api, &web, &downloads] {
+            std::fs::create_dir_all(d).unwrap_or_else(|e| panic!("{e}"));
+        }
+
+        let router = GraphRouter {
+            default_graph: "default".to_owned(),
+            workspace_graphs: BTreeMap::from([
+                (api.to_string_lossy().into_owned(), "api".to_owned()),
+                (
+                    home.join("repos").to_string_lossy().into_owned(),
+                    "work".to_owned(),
+                ),
+            ]),
+            agent_graphs: BTreeMap::new(),
+        };
+        let route = |p: &Path| router.graph_for_scoped(None, Some(&p.to_string_lossy()), None);
+        assert_eq!(route(&api), "api");
+        assert_eq!(route(&web), "work");
+        assert_eq!(route(&clone), "default");
+        assert_eq!(route(&downloads), "default");
         let _ = std::fs::remove_dir_all(&base);
     }
 
