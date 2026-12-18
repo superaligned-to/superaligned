@@ -63,7 +63,9 @@ pub fn is_task_brief(content: &str) -> bool {
         || ephemeral_tmp_path(&text)
         || assigns_role(&text)
         || scoped_imperative(&text)
-        || content.split(|c: char| c.is_whitespace() || ",;()[]`\"'".contains(c)).any(task_ref)
+        || content
+            .split(|c: char| c.is_whitespace() || ",;()[]`\"'".contains(c))
+            .any(task_ref)
         || (text.contains("never push") && text.contains("open a pr"))
 }
 
@@ -73,7 +75,10 @@ fn ephemeral_tmp_path(text: &str) -> bool {
 
 fn has_phrase(text: &str, phrase: &str) -> bool {
     let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-    let (head, tail) = (word(phrase.chars().next()), word(phrase.chars().next_back()));
+    let (head, tail) = (
+        word(phrase.chars().next()),
+        word(phrase.chars().next_back()),
+    );
     text.match_indices(phrase).any(|(i, _)| {
         !(head && word(text[..i].chars().next_back()))
             && !(tail && word(text[i + phrase.len()..].chars().next()))
@@ -112,7 +117,9 @@ fn task_ref(tok: &str) -> bool {
     if let Some((pre, num)) = tok.rsplit_once('#') {
         return num.len() >= 2
             && num.bytes().all(|b| b.is_ascii_digit())
-            && pre.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'/');
+            && pre
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'/');
     }
     if let Some((pre, num)) = tok.split_once('-') {
         return (2..=5).contains(&pre.len())

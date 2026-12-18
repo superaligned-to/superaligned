@@ -1240,7 +1240,10 @@ pub fn page(topic: &str) -> Option<Page> {
                         ("list", "List memories with optional filters"),
                         ("search <query>", "Run BM25 lexical search over memories"),
                         ("neighbors <id>", "Walk connected nodes from a memory"),
-                        ("briefs", "Dry-run list of stored task briefs and one-off orders"),
+                        (
+                            "briefs",
+                            "Dry-run list of stored task briefs and one-off orders",
+                        ),
                     ],
                 ),
                 ("Options", &[HELP_ROW]),
@@ -1458,7 +1461,9 @@ pub fn page(topic: &str) -> Option<Page> {
                     HELP_ROW,
                 ],
             )],
-            note: Some("Memories tagged role:<role> are skipped. Review the list, then retract with `superaligned memory retract <id>`."),
+            note: Some(
+                "Memories tagged role:<role> are skipped. Review the list, then retract with `superaligned memory retract <id>`.",
+            ),
             example: Some("superaligned memory briefs --graph default --limit 50"),
             footer: None,
         },

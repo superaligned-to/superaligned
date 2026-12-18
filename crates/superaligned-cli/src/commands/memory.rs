@@ -2907,7 +2907,9 @@ mod tests {
         );
 
         let j = run(
-            &strs(&["briefs", "--graph", "g", "--limit", "1", "--json", "--url", &stub.url]),
+            &strs(&[
+                "briefs", "--graph", "g", "--limit", "1", "--json", "--url", &stub.url,
+            ]),
             None,
             &s,
         )
@@ -2920,7 +2922,11 @@ mod tests {
 
         let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
         assert!(!calls.is_empty());
-        assert!(calls.iter().all(|(name, args)| name == "list" && args["graph"] == "g"));
+        assert!(
+            calls
+                .iter()
+                .all(|(name, args)| name == "list" && args["graph"] == "g")
+        );
         let _ = std::fs::remove_dir_all(&s.home);
     }
 
