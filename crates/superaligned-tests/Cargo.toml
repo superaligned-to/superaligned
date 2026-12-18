@@ -122,3 +122,7 @@ path = "tests/service/embeddings_warn_log.rs"
 [[test]]
 name = "eval_recall_quality"
 path = "tests/eval/recall_quality.rs"
+
+[[test]]
+name = "eval_task_briefs"
+path = "tests/eval/task_briefs.rs"
