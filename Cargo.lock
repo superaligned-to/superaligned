@@ -27,7 +27,7 @@ dependencies = [
 
 [[package]]
 name = "aclp-hooks"
-version = "0.6.16"
+version = "0.6.17"
 dependencies = [
  "aclp",
  "chrono",
@@ -1691,7 +1691,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "superaligned-cli"
-version = "0.6.16"
+version = "0.6.17"
 dependencies = [
  "aclp-hooks",
  "chrono",
@@ -1716,7 +1716,7 @@ dependencies = [
 
 [[package]]
 name = "superaligned-engine"
-version = "0.6.16"
+version = "0.6.17"
 dependencies = [
  "chrono",
  "futures-util",
@@ -1741,7 +1741,7 @@ dependencies = [
 
 [[package]]
 name = "superaligned-tests"
-version = "0.6.16"
+version = "0.6.17"
 dependencies = [
  "serde_json",
  "superaligned-cli",
