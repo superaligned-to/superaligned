@@ -81,6 +81,7 @@ export const GraphStats = Schema.Struct({
   node_types: countMap,
   edge_types: countMap,
   agents: Schema.optionalKey(countMap),
+  node_statuses: Schema.optionalKey(countMap),
 })
 export type GraphStats = typeof GraphStats.Type
 

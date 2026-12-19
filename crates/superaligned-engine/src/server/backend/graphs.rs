@@ -756,6 +756,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     "node_types": stats.node_types,
                     "edge_types": stats.edge_types,
                     "agents": stats.agents,
+                    "node_statuses": stats.node_statuses,
                 })))
             }
             .await

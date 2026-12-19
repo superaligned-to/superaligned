@@ -387,6 +387,49 @@ async fn graph_stats_aggregates_live_nodes_and_edges_only() {
 }
 
 #[tokio::test]
+async fn graph_stats_groups_live_nodes_by_status() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let storage = store.storage();
+
+    assert!(ok(storage.graph_stats().await).node_statuses.is_empty());
+
+    let with_status = |name: &str, status: &str| {
+        let mut node = entity("fact", name);
+        node.properties
+            .insert("status".to_owned(), Value::from(status));
+        node
+    };
+    ok(storage.add_node(with_status("a", "active")).await);
+    ok(storage.add_node(with_status("b", "Active")).await);
+    let candidate = ok(storage.add_node(with_status("c", "candidate")).await);
+    ok(storage.add_node(with_status("d", "dormant")).await);
+    ok(storage.add_node(with_status("e", " ")).await);
+    ok(storage.add_node(entity("fact", "f")).await);
+
+    let stats = ok(storage.graph_stats().await);
+    assert_eq!(stats.nodes, 6);
+    assert_eq!(stats.node_statuses.len(), 3);
+    assert_eq!(stats.node_statuses.get("active"), Some(&2));
+    assert_eq!(stats.node_statuses.get("candidate"), Some(&1));
+    assert_eq!(stats.node_statuses.get("dormant"), Some(&1));
+
+    let mut promoted = candidate.clone();
+    promoted
+        .properties
+        .insert("status".to_owned(), Value::from("active"));
+    assert!(ok(storage.set_node(&promoted).await));
+
+    let after = ok(storage.graph_stats().await);
+    assert_eq!(after.node_statuses.get("active"), Some(&3));
+    assert_eq!(after.node_statuses.get("candidate"), None);
+
+    finish(&url, &schema, store).await;
+}
+
+#[tokio::test]
 async fn direct_lookups_and_filtered_lists_match_revisions_and_predicates() {
     let Some((url, schema)) = target() else {
         return;

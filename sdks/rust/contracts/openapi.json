@@ -339,6 +339,11 @@
                   "edge_types": {
                     "about": 200,
                     "co_occurs": 140
+                  },
+                  "node_statuses": {
+                    "active": 90,
+                    "candidate": 10,
+                    "dormant": 5
                   }
                 }
               }
@@ -2345,6 +2350,13 @@
             }
           },
           "agents": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "node_statuses": {
             "type": "object",
             "additionalProperties": {
               "type": "integer",
