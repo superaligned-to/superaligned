@@ -4,6 +4,13 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.20] - 2026-12-20
+
+### Changes
+
+- **graphs:** Graphs can now be renamed via `PATCH /v1/graphs/{name}` and the MCP `graph_rename` tool, and the default graph designation can be moved across data graphs cleanly without hardcoded `"default"` restrictions
+- **mcp:** Setting `SUPERALIGNED_MEMORY_READ_ONLY=1` enforces a read-only guard across the MCP bridge and hook runtime so temporary chats can recall memory without writing back
+
 ## [0.6.19] - 2026-12-20
 
 ### Changes
