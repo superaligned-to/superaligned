@@ -164,6 +164,7 @@ fn cfg(url: &str, dir: &std::path::Path, idle: Duration) -> WorkerConfig {
         playbook_index: false,
         min_relevance: None,
         holdout_rate: 0.0,
+        usefulness_signal: true,
         curator: superaligned_worker::config::CuratorConfig::default(),
         learning: superaligned_worker::config::LearningConfig::default(),
         telemetry: superaligned_worker::telemetry::WorkerTelemetryConfig::default(),

@@ -215,6 +215,16 @@ pub struct ReuseMetricsAggregate {
 }
 
 pub const INJECTION_EVENT_KIND: &str = "memory.injected";
+pub const USEFULNESS_EVENT_KIND: &str = "memory.usefulness";
+
+#[must_use]
+pub fn utilization_rate(used: usize, judged: usize) -> f64 {
+    if judged == 0 {
+        0.0
+    } else {
+        used as f64 / judged as f64
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct InjectionMetrics {
@@ -239,13 +249,21 @@ pub struct InjectionAgeBuckets {
     pub unknown: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InjectionQuality {
     pub sessions: usize,
     pub items: usize,
     pub echo: usize,
     pub late: usize,
+    #[serde(default)]
+    pub used: usize,
+    #[serde(default)]
+    pub judged: usize,
+    #[serde(default)]
+    pub misleading: usize,
+    #[serde(default)]
+    pub utilization: f64,
     pub age: InjectionAgeBuckets,
     pub kinds: BTreeMap<String, usize>,
 }
@@ -256,6 +274,10 @@ impl InjectionQuality {
         self.items += other.items;
         self.echo += other.echo;
         self.late += other.late;
+        self.used += other.used;
+        self.judged += other.judged;
+        self.misleading += other.misleading;
+        self.utilization = utilization_rate(self.used, self.judged);
         self.age.under_1h += other.age.under_1h;
         self.age.under_1d += other.age.under_1d;
         self.age.under_7d += other.age.under_7d;
@@ -268,7 +290,7 @@ impl InjectionQuality {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SessionInjectionQuality {
     pub session_key: String,
     pub agent: String,

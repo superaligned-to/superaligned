@@ -255,6 +255,7 @@ pub struct WorkerConfig {
     pub playbook_index: bool,
     pub min_relevance: Option<f64>,
     pub holdout_rate: f64,
+    pub usefulness_signal: bool,
     pub curator: CuratorConfig,
     pub learning: LearningConfig,
     pub telemetry: crate::telemetry::WorkerTelemetryConfig,
@@ -380,6 +381,7 @@ struct WorkerFileConfig {
     playbook_index: Option<bool>,
     min_relevance: Option<f64>,
     holdout_rate: Option<f64>,
+    usefulness_signal: Option<bool>,
     curator: CuratorFileConfig,
     learning: LearningFileConfig,
     telemetry: TelemetryFileConfig,
@@ -953,6 +955,10 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_HOLDOUT_RATE").cloned()) {
         holdout_rate = parse_holdout_rate("SUPERALIGNED_HOLDOUT_RATE", &raw)?;
     }
+    let mut usefulness_signal = file_cfg.usefulness_signal.unwrap_or(true);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_USEFULNESS_SIGNAL").cloned()) {
+        usefulness_signal = parse_bool_flag("SUPERALIGNED_USEFULNESS_SIGNAL", &raw)?;
+    }
     let mut curator_mode: Option<CuratorMode> = match non_empty(file_cfg.curator.mode) {
         Some(raw) => Some(parse_curator_mode("curator.mode", &raw)?),
         None => None,
@@ -1201,6 +1207,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
                 holdout_rate =
                     parse_holdout_rate("--holdout-rate", &next_val(&mut i, "--holdout-rate")?)?;
             }
+            "--usefulness-signal" => {
+                usefulness_signal = parse_bool_flag(
+                    "--usefulness-signal",
+                    &next_val(&mut i, "--usefulness-signal")?,
+                )?;
+            }
             "--curator-mode" => {
                 curator_mode = Some(parse_curator_mode(
                     "--curator-mode",
@@ -1445,6 +1457,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         playbook_index,
         min_relevance,
         holdout_rate,
+        usefulness_signal,
         curator,
         learning,
         telemetry,
@@ -1566,6 +1579,7 @@ pub fn usage() -> &'static str {
        --playbook-index <BOOL>          Inject a compact index of active playbooks and workspace decisions at session start (env: SUPERALIGNED_PLAYBOOK_INDEX, default: true)\n  \
        --min-relevance <0..1>           Minimum relevance threshold for recall (env: SUPERALIGNED_MIN_RELEVANCE)\n  \
        --holdout-rate <0..0.5>          Share of sessions that get no injected context, for measurement (env: SUPERALIGNED_HOLDOUT_RATE, default: 0)\n  \
+       --usefulness-signal <BOOL>       Emit memory.usefulness verdicts at session end (env: SUPERALIGNED_USEFULNESS_SIGNAL, default: true)\n  \
        --curator-mode <MODE>            Async curator mode: off|async (env: SUPERALIGNED_CURATOR_MODE)\n  \
        --curator-base-url <URL>         OpenAI-compatible base URL for curator (env: SUPERALIGNED_CURATOR_BASE_URL)\n  \
        --curator-model <MODEL>          Model name for curator (env: SUPERALIGNED_CURATOR_MODEL)\n  \
@@ -2428,6 +2442,7 @@ main = "personal_main"
         assert!(defaults.strict_workspace);
         assert_eq!(defaults.min_relevance, None);
         assert!(defaults.holdout_rate.abs() < f64::EPSILON);
+        assert!(defaults.usefulness_signal);
         assert_eq!(defaults.curator.mode, CuratorMode::Off);
         assert_eq!(defaults.curator.timeout_ms, DEFAULT_CURATOR_TIMEOUT_MS);
         assert_eq!(defaults.curator.max_items, DEFAULT_CURATOR_MAX_ITEMS);
@@ -2472,6 +2487,7 @@ session_dedup = false
 strict_workspace = false
 min_relevance = 0.35
 holdout_rate = 0.05
+usefulness_signal = false
 
 [curator]
 mode = "on"
@@ -2499,6 +2515,7 @@ candidate_limit = 12
         assert!(!toml_cfg.strict_workspace);
         assert_eq!(toml_cfg.min_relevance, Some(0.35));
         assert!((toml_cfg.holdout_rate - 0.05).abs() < f64::EPSILON);
+        assert!(!toml_cfg.usefulness_signal);
         assert_eq!(toml_cfg.curator.mode, CuratorMode::Async);
         assert_eq!(
             toml_cfg.curator.base_url.as_deref(),
@@ -2542,6 +2559,10 @@ candidate_limit = 12
             ),
             ("SUPERALIGNED_MIN_RELEVANCE".to_owned(), "0.42".to_owned()),
             ("SUPERALIGNED_HOLDOUT_RATE".to_owned(), "0.1".to_owned()),
+            (
+                "SUPERALIGNED_USEFULNESS_SIGNAL".to_owned(),
+                "true".to_owned(),
+            ),
             ("SUPERALIGNED_CURATOR_MODE".to_owned(), "0".to_owned()),
             (
                 "SUPERALIGNED_CURATOR_BASE_URL".to_owned(),
@@ -2569,6 +2590,7 @@ candidate_limit = 12
         assert!(env_cfg.strict_workspace);
         assert_eq!(env_cfg.min_relevance, Some(0.42));
         assert!((env_cfg.holdout_rate - 0.1).abs() < f64::EPSILON);
+        assert!(env_cfg.usefulness_signal);
         assert_eq!(env_cfg.curator.mode, CuratorMode::Off);
         assert_eq!(
             env_cfg.curator.base_url.as_deref(),
@@ -2600,6 +2622,8 @@ candidate_limit = 12
                 "0.0",
                 "--holdout-rate",
                 "0.5",
+                "--usefulness-signal",
+                "false",
                 "--curator-mode",
                 "1",
                 "--curator-min-interval-ms",
@@ -2621,6 +2645,7 @@ candidate_limit = 12
         assert!(!cli_cfg.strict_workspace);
         assert_eq!(cli_cfg.min_relevance, Some(0.0));
         assert!((cli_cfg.holdout_rate - 0.5).abs() < f64::EPSILON);
+        assert!(!cli_cfg.usefulness_signal);
         assert_eq!(cli_cfg.curator.mode, CuratorMode::Async);
         assert_eq!(cli_cfg.curator.min_interval_ms, 0);
         let _ = std::fs::remove_dir_all(&dir_full);

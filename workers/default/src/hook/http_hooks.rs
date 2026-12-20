@@ -896,6 +896,7 @@ fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
                 "playbook_index": hooks.meta.playbook_index,
                 "min_relevance": hooks.meta.min_relevance,
                 "holdout_rate": hooks.meta.holdout_rate,
+                "usefulness_signal": hooks.meta.usefulness_signal,
                 "inject_max_items": hooks.meta.inject_max_items,
                 "inject_max_tokens": hooks.meta.inject_max_tokens,
                 "inject_min_score": hooks.meta.inject_min_score,

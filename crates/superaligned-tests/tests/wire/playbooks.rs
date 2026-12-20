@@ -3147,6 +3147,7 @@ async fn injection_quality_reports_echo_age_kind_and_late_per_session_and_harnes
         q["totals"],
         json!({
             "sessions": 2, "items": 6, "echo": 2, "late": 1,
+            "used": 0, "judged": 0, "misleading": 0, "utilization": 0.0,
             "age": {"under1h": 3, "under1d": 0, "under7d": 1, "under30d": 0, "older": 1, "unknown": 1},
             "kinds": {"curated": 1, "fact": 2, "moment": 1, "playbook": 1, "principle": 1}
         }),
@@ -3156,6 +3157,7 @@ async fn injection_quality_reports_echo_age_kind_and_late_per_session_and_harnes
         q["bySession"][0],
         json!({
             "sessionKey": "s-a", "agent": "claude-code", "sessions": 1, "items": 4, "echo": 2, "late": 1,
+            "used": 0, "judged": 0, "misleading": 0, "utilization": 0.0,
             "age": {"under1h": 2, "under1d": 0, "under7d": 0, "under30d": 0, "older": 1, "unknown": 1},
             "kinds": {"curated": 1, "fact": 1, "moment": 1, "playbook": 1}
         }),
@@ -3181,6 +3183,262 @@ async fn injection_quality_reports_echo_age_kind_and_late_per_session_and_harnes
     assert_eq!(q["totals"]["late"], json!(2), "{all}");
     assert_eq!(q["bySession"].as_array().map(Vec::len), Some(1), "{all}");
     assert_eq!(q["byHarness"][1]["sessions"], json!(2), "{all}");
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn injection_quality_reports_usefulness_utilization_and_misleading() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let injections = [
+        (
+            "s-claude-1",
+            "claude-code",
+            "billing",
+            false,
+            json!([
+                {"id": "m1", "kind": "memory", "tokens": 20},
+                {"id": "m2", "kind": "memory", "tokens": 20},
+                {"id": "m3", "kind": "memory", "tokens": 20}
+            ]),
+        ),
+        (
+            "s-claude-2",
+            "claude-code",
+            "billing",
+            false,
+            json!([
+                {"id": "m4", "kind": "memory", "tokens": 20}
+            ]),
+        ),
+        (
+            "s-codex-1",
+            "codex",
+            "billing",
+            false,
+            json!([
+                {"id": "m5", "kind": "memory", "tokens": 20},
+                {"id": "m6", "kind": "memory", "tokens": 20}
+            ]),
+        ),
+        (
+            "s-holdout",
+            "codex",
+            "billing",
+            true,
+            json!([
+                {"id": "m7", "kind": "memory", "tokens": 20}
+            ]),
+        ),
+        (
+            "s-other-ws",
+            "codex",
+            "elsewhere",
+            false,
+            json!([
+                {"id": "m8", "kind": "memory", "tokens": 20}
+            ]),
+        ),
+    ];
+    for (session, agent, ws, holdout, items) in injections {
+        let mut payload = json!({
+            "hookEvent": "UserPromptSubmit",
+            "tokensInjected": 60,
+            "items": items,
+            "dropped": []
+        });
+        if holdout {
+            payload["holdout"] = json!(true);
+        }
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.injected",
+                "sessionKey": session,
+                "agent": agent,
+                "workspace": ws,
+                "payload": payload
+            })),
+        )
+        .await;
+    }
+
+    let verdicts = [
+        (
+            "s-claude-1",
+            "claude-code",
+            "billing",
+            json!(["m1", "m2", "m3"]),
+            json!({
+                "items": [
+                    {"id": "m1", "kind": "memory", "verdict": "used", "signal": "tool_path"},
+                    {"id": "m2", "kind": "memory", "verdict": "used", "signal": "quote"},
+                    {"id": "m3", "kind": "memory", "verdict": "unused", "signal": null}
+                ],
+                "used": 2,
+                "unused": 1,
+                "misleading": 0
+            }),
+        ),
+        (
+            "s-codex-1",
+            "codex",
+            "billing",
+            json!(["m5", "m6"]),
+            json!({
+                "items": [
+                    {"id": "m5", "kind": "memory", "verdict": "used", "signal": "tool_path"},
+                    {"id": "m6", "kind": "memory", "verdict": "misleading", "signal": "correct"}
+                ],
+                "used": 1,
+                "unused": 0,
+                "misleading": 1
+            }),
+        ),
+        (
+            "s-other-ws",
+            "codex",
+            "elsewhere",
+            json!(["m8"]),
+            json!({
+                "items": [
+                    {"id": "m8", "kind": "memory", "verdict": "misleading", "signal": "correct"}
+                ],
+                "used": 0,
+                "unused": 0,
+                "misleading": 1
+            }),
+        ),
+    ];
+    for (session, agent, ws, targets, payload) in verdicts {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.usefulness",
+                "sessionKey": session,
+                "agent": agent,
+                "workspace": ws,
+                "targets": targets,
+                "payload": payload
+            })),
+        )
+        .await;
+    }
+
+    let reuse = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7&workspace=billing",
+        None,
+    )
+    .await;
+    let q = &reuse["injectionQuality"];
+    assert_eq!(q["totals"]["sessions"], json!(3), "{reuse}");
+    assert_eq!(q["totals"]["items"], json!(6), "{reuse}");
+    assert_eq!(q["totals"]["used"], json!(3), "{reuse}");
+    assert_eq!(q["totals"]["judged"], json!(5), "{reuse}");
+    assert_eq!(q["totals"]["misleading"], json!(1), "{reuse}");
+    let total_util = q["totals"]["utilization"].as_f64().unwrap_or(-1.0);
+    assert!((total_util - 0.6).abs() < 1e-9, "{reuse}");
+
+    let by_harness = q["byHarness"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{reuse}"));
+    let claude = by_harness
+        .iter()
+        .find(|h| h["agent"] == "claude-code")
+        .unwrap_or_else(|| panic!("{reuse}"));
+    assert_eq!(claude["used"], json!(2), "{claude}");
+    assert_eq!(claude["judged"], json!(3), "{claude}");
+    assert_eq!(claude["misleading"], json!(0), "{claude}");
+    assert!(
+        (claude["utilization"].as_f64().unwrap_or(-1.0) - (2.0 / 3.0)).abs() < 1e-9,
+        "{claude}"
+    );
+
+    let codex = by_harness
+        .iter()
+        .find(|h| h["agent"] == "codex")
+        .unwrap_or_else(|| panic!("{reuse}"));
+    assert_eq!(codex["used"], json!(1), "{codex}");
+    assert_eq!(codex["judged"], json!(2), "{codex}");
+    assert_eq!(codex["misleading"], json!(1), "{codex}");
+    assert!(
+        (codex["utilization"].as_f64().unwrap_or(-1.0) - 0.5).abs() < 1e-9,
+        "{codex}"
+    );
+
+    let by_session = q["bySession"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{reuse}"));
+    let s1 = by_session
+        .iter()
+        .find(|s| s["sessionKey"] == "s-claude-1")
+        .unwrap_or_else(|| panic!("{reuse}"));
+    assert_eq!(s1["used"], json!(2), "{s1}");
+    assert_eq!(s1["judged"], json!(3), "{s1}");
+    assert_eq!(s1["misleading"], json!(0), "{s1}");
+
+    let s2 = by_session
+        .iter()
+        .find(|s| s["sessionKey"] == "s-claude-2")
+        .unwrap_or_else(|| panic!("{reuse}"));
+    assert_eq!(s2["used"], json!(0), "{s2}");
+    assert_eq!(s2["judged"], json!(0), "{s2}");
+    assert_eq!(s2["misleading"], json!(0), "{s2}");
+    assert_eq!(s2["utilization"], json!(0.0), "{s2}");
+
+    let s3 = by_session
+        .iter()
+        .find(|s| s["sessionKey"] == "s-codex-1")
+        .unwrap_or_else(|| panic!("{reuse}"));
+    assert_eq!(s3["used"], json!(1), "{s3}");
+    assert_eq!(s3["judged"], json!(2), "{s3}");
+    assert_eq!(s3["misleading"], json!(1), "{s3}");
+    assert_eq!(s3["utilization"], json!(0.5), "{s3}");
+
+    assert!(
+        !by_session.iter().any(|s| s["sessionKey"] == "s-holdout"),
+        "{reuse}"
+    );
+
+    let all = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7",
+        None,
+    )
+    .await;
+    assert_eq!(all["injectionQuality"]["totals"]["used"], json!(3), "{all}");
+    assert_eq!(
+        all["injectionQuality"]["totals"]["judged"],
+        json!(6),
+        "{all}"
+    );
+    assert_eq!(
+        all["injectionQuality"]["totals"]["misleading"],
+        json!(2),
+        "{all}"
+    );
+    assert!(
+        (all["injectionQuality"]["totals"]["utilization"]
+            .as_f64()
+            .unwrap_or(-1.0)
+            - 0.5)
+            .abs()
+            < 1e-9,
+        "{all}"
+    );
 
     live.stop().await;
 }
