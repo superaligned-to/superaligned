@@ -631,3 +631,211 @@ async fn unmatched_prompt_returns_empty_and_limit_caps_packed_memories() {
     assert!(out.result.included_memories.len() <= 5);
     assert!(out.memories.as_ref().map_or(0, Vec::len) <= 5);
 }
+
+#[tokio::test]
+async fn lexical_search_after_write_patches_within_budget_and_matches_rebuild() {
+    use std::time::{Duration, Instant};
+    use superaligned_engine::service::service::NodeView;
+
+    let dir = temp_dir("memory-search-lexical-budget-");
+    let bench = open(dir.path()).await;
+    let total = 1500usize;
+    bench
+        .storage
+        .with_lock(
+            "seed-lexical",
+            Box::pin(async {
+                for i in 0..total {
+                    let content = format!(
+                        "record {i} about {} {} {} {} with operational guidelines and deployment guardrails for service {} in environment {}",
+                        WORDS[i % WORDS.len()],
+                        WORDS[(i * 7 + 3) % WORDS.len()],
+                        WORDS[(i * 5 + 1) % WORDS.len()],
+                        WORDS[(i * 3 + 2) % WORDS.len()],
+                        ENTITIES[i % ENTITIES.len()],
+                        i % 13,
+                    );
+                    bench
+                        .storage
+                        .write_memory(mem(i, &content, ENTITIES[i % ENTITIES.len()]))
+                        .await?;
+                }
+                Ok(())
+            }),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let access = bench.access();
+    let graph = bench.svc.graph().clone();
+    let warm = bench
+        .svc
+        .search_lexical(
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            NodeView::default(),
+            "guidelines guard",
+            10,
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!warm.hits.is_empty());
+
+    let new_id = format!("mem-{:08x}", total + 1);
+    bench
+        .storage
+        .write_memory(mem(
+            total + 1,
+            "fresh guidelines guard entry for incremental patch verification",
+            "svc-api",
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let t_write = Instant::now();
+    let after_write = bench
+        .svc
+        .search_lexical(
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            NodeView::default(),
+            "guidelines guard",
+            10,
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let patch_after_write = t_write.elapsed();
+    assert!(
+        patch_after_write < Duration::from_secs(1),
+        "incremental lexical search after write exceeded budget: {patch_after_write:?}"
+    );
+    assert!(after_write.hits.iter().any(|h| h.node.id == new_id));
+
+    let rev = bench
+        .storage
+        .graph_revision()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("graph revision must exist"));
+    let fresh_after_write = bench
+        .svc
+        .search_lexical(
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            NodeView {
+                revision: Some(rev),
+                as_of_ms: None,
+            },
+            "guidelines guard",
+            10,
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let pairs = |r: &superaligned_engine::service::service::Ranking| {
+        r.hits
+            .iter()
+            .map(|h| (h.node.id.clone(), h.score))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pairs(&after_write), pairs(&fresh_after_write));
+
+    let mut archive = MemoryPatch::new();
+    archive.set("status", "archived");
+    archive.set("updated", AT);
+    bench
+        .storage
+        .update_memory(&new_id, &archive, &[])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let t_retract = Instant::now();
+    let after_retract = bench
+        .svc
+        .search_lexical(
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            NodeView::default(),
+            "guidelines guard",
+            10,
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let patch_after_retract = t_retract.elapsed();
+    assert!(
+        patch_after_retract < Duration::from_secs(1),
+        "incremental lexical search after retraction exceeded budget: {patch_after_retract:?}"
+    );
+    assert!(!after_retract.hits.iter().any(|h| h.node.id == new_id));
+
+    let rev = bench
+        .storage
+        .graph_revision()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("graph revision must exist"));
+    let fresh_after_retract = bench
+        .svc
+        .search_lexical(
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            NodeView {
+                revision: Some(rev),
+                as_of_ms: None,
+            },
+            "guidelines guard",
+            10,
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(pairs(&after_retract), pairs(&fresh_after_retract));
+
+    let erase_id = format!("mem-{:08x}", 0usize);
+    assert!(
+        bench
+            .storage
+            .erase_node(&erase_id)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    );
+
+    let t_erase = Instant::now();
+    let after_erase = bench
+        .svc
+        .search_lexical(
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            NodeView::default(),
+            "guidelines guard",
+            10,
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let patch_after_erase = t_erase.elapsed();
+    assert!(
+        patch_after_erase < Duration::from_secs(1),
+        "incremental lexical search after erase exceeded budget: {patch_after_erase:?}"
+    );
+    assert!(!after_erase.hits.iter().any(|h| h.node.id == erase_id));
+
+    let rev = bench
+        .storage
+        .graph_revision()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("graph revision must exist"));
+    let fresh_after_erase = bench
+        .svc
+        .search_lexical(
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            NodeView {
+                revision: Some(rev),
+                as_of_ms: None,
+            },
+            "guidelines guard",
+            10,
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(pairs(&after_erase), pairs(&fresh_after_erase));
+}

@@ -97,6 +97,16 @@ union all select id, properties::text, 0, cites from hit where session is null";
 
 const SELECT_TOMBSTONE: &str = "select erased_at_revision from node_tombstones where id = $1";
 
+const NODE_CHANGES: &str = "select id from (\
+select id from nodes \
+where (revision_from > $1 and revision_from <= $2) \
+or (revision_to > $1 and revision_to <= $2) \
+union \
+select id from node_tombstones \
+where erased_at_revision > $1 and erased_at_revision <= $2\
+) changed \
+order by id collate \"C\"";
+
 const ERASE_HISTORY: &str = "with gone as (delete from edges where (src = $1 or dst = $1 or properties->>'origin' = $1) and revision_to is not null) \
 delete from nodes where id = $1 and revision_to is not null";
 
@@ -217,6 +227,26 @@ impl PostgresStorage {
         }
         .map_err(store_error)?;
         rows.iter().map(node_of).collect()
+    }
+
+    pub async fn node_changes(
+        &self,
+        from_rev: i64,
+        to_rev: i64,
+    ) -> Result<Option<Vec<String>>, StoreError> {
+        if from_rev < 0 || to_rev < from_rev {
+            return Ok(None);
+        }
+        if to_rev == from_rev {
+            return Ok(Some(Vec::new()));
+        }
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(NODE_CHANGES, &[&from_rev, &to_rev])
+            .await
+            .map_err(store_error)?;
+        Ok(Some(rows.iter().map(|r| r.get(0)).collect()))
     }
 
     pub async fn node_by_id(&self, id: &str, rev: Option<i64>) -> Result<Option<Node>, StoreError> {

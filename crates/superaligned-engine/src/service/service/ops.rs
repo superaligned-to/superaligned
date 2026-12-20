@@ -91,9 +91,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         self.check_graph(p)?;
         let report = self.storage.graph_gc(&self.vocab, dry_run).await?;
         if !dry_run && report.has_changes() {
-            if let Ok(mut guard) = self.node_bm25.lock() {
-                *guard = None;
-            }
+            self.node_bm25.invalidate();
             let namespace = self.graph().as_str();
             self.projections.evict_namespace(namespace).await;
             self.reindex(namespace);
