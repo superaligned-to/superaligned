@@ -276,7 +276,9 @@ select \
 (select count(*)::bigint from items), \
 (select count(*)::bigint from ranked where rn > 1), \
 coalesce((select percentile_disc(0.5) within group (order by tokens) from ev), 0)::bigint, \
-coalesce((select percentile_disc(0.95) within group (order by tokens) from ev), 0)::bigint";
+coalesce((select percentile_disc(0.95) within group (order by tokens) from ev), 0)::bigint, \
+(select percentile_disc(0.50) within group (order by recall_ms) from ev where recall_ms is not null)::double precision, \
+(select percentile_disc(0.95) within group (order by recall_ms) from ev where recall_ms is not null)::double precision";
 
 fn injection_sql(with_ws: bool) -> String {
     let ws_pred = if with_ws {
@@ -289,7 +291,9 @@ fn injection_sql(with_ws: bool) -> String {
         select ge.id, ge.at, ge.payload, \
         coalesce(nullif(btrim(ge.session_key), ''), 'event:' || ge.id::text) as sk, \
         case when jsonb_typeof(ge.payload->'tokensInjected') = 'number' \
-        then (ge.payload->>'tokensInjected')::numeric::bigint else 0 end as tokens \
+        then (ge.payload->>'tokensInjected')::numeric::bigint else 0 end as tokens, \
+        case when jsonb_typeof(ge.payload->'recallMs') = 'number' \
+        then (ge.payload->>'recallMs')::double precision end as recall_ms \
         from graph_events ge \
         where ge.kind = $1 and ge.at >= $2::text::timestamptz \
         and coalesce(ge.payload->>'holdout', '') <> 'true' {ws_pred}\
@@ -374,6 +378,20 @@ coalesce(sum(used_cnt), 0)::bigint as used, \
 coalesce(sum(judged_cnt), 0)::bigint as judged, \
 coalesce(sum(misleading_cnt), 0)::bigint as misleading \
 from usefulness_row group by 1, 2\
+), \
+latency as (\
+select sk, agent, \
+percentile_disc(0.50) within group (order by recall_ms)::double precision as p50, \
+percentile_disc(0.95) within group (order by recall_ms)::double precision as p95, \
+array_agg(recall_ms order by recall_ms) as samples \
+from (\
+select ev.sk, ev.agent, \
+case when jsonb_typeof(ev.payload->'recallMs') = 'number' \
+then (ev.payload->>'recallMs')::double precision end as recall_ms \
+from ev\
+) lat \
+where recall_ms is not null \
+group by 1, 2\
 ) \
 select l.sk, l.agent, count(*)::bigint, \
 count(*) filter (where l.echo)::bigint, \
@@ -387,10 +405,14 @@ count(*) filter (where l.age = 'unknown')::bigint, \
 (select jsonb_object_agg(k.kind, k.n) from kinds k where k.sk = l.sk and k.agent = l.agent)::text, \
 coalesce(u.used, 0)::bigint, \
 coalesce(u.judged, 0)::bigint, \
-coalesce(u.misleading, 0)::bigint \
+coalesce(u.misleading, 0)::bigint, \
+lat.p50, \
+lat.p95, \
+lat.samples \
 from labeled l \
 left join usefulness u on u.sk = l.sk and u.agent = l.agent \
-group by l.sk, l.agent, u.used, u.judged, u.misleading \
+left join latency lat on lat.sk = l.sk and lat.agent = l.agent \
+group by l.sk, l.agent, u.used, u.judged, u.misleading, lat.p50, lat.p95, lat.samples \
 order by count(*) desc, l.sk collate \"C\" asc, l.agent collate \"C\" asc";
 
 fn injection_quality_sql(with_ws: bool) -> String {
@@ -821,6 +843,8 @@ impl Backend {
             in_session_repeats: to_usize(5),
             tokens_p50: to_usize(6),
             tokens_p95: to_usize(7),
+            recall_ms_p50: row.get(8),
+            recall_ms_p95: row.get(9),
         })
     }
 
@@ -869,6 +893,10 @@ impl Backend {
                 let used = n(12);
                 let judged = n(13);
                 let misleading = n(14);
+                let recall_ms_p50: Option<f64> = row.get(15);
+                let recall_ms_p95: Option<f64> = row.get(16);
+                let recall_ms_samples: Vec<f64> =
+                    row.get::<_, Option<Vec<f64>>>(17).unwrap_or_default();
                 Ok(SessionInjectionQuality {
                     session_key: row.get(0),
                     agent: row.get(1),
@@ -881,6 +909,8 @@ impl Backend {
                         judged,
                         misleading,
                         utilization: utilization_rate(used, judged),
+                        recall_ms_p50,
+                        recall_ms_p95,
                         age: InjectionAgeBuckets {
                             under_1h: n(5),
                             under_1d: n(6),
@@ -891,6 +921,7 @@ impl Backend {
                         },
                         kinds,
                     },
+                    recall_ms_samples,
                 })
             })
             .collect()

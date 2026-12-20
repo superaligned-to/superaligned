@@ -88,6 +88,7 @@ struct Tally {
     trap_q: usize,
     trapped: usize,
     toks: Vec<usize>,
+    lat_ms: Vec<f64>,
 }
 
 const FIRST: [&str; 40] = [
@@ -1111,7 +1112,9 @@ async fn run(ds: &Dataset, lane: &Lane) -> Report {
             graph: Some(graph_options_of(&settings, None)),
             weights: weights(settings.mmr_lambda, None),
         };
+        let seed_started = Instant::now();
         let seed = seed_stage(&mut deps, &req).unwrap_or_else(|e| panic!("{e}"));
+        let seed_ms = seed_started.elapsed().as_secs_f64() * 1000.0;
         let vec = vector_hits(qv, &dvs, &ids, (width.max(1) as usize) * 2, min_cos);
         let mut hybrid = seed.clone();
         hybrid.vector = vec.clone();
@@ -1139,8 +1142,9 @@ async fn run(ds: &Dataset, lane: &Lane) -> Report {
             vector_used: true,
             ..seed.clone()
         };
-        let order = |s: SeedOutcome| -> Vec<usize> {
-            rank_seeded(&deps, &req, s)
+        let order = |s: SeedOutcome| -> (Vec<usize>, f64) {
+            let t0 = Instant::now();
+            let picked = rank_seeded(&deps, &req, s)
                 .picked
                 .iter()
                 .filter_map(|r| {
@@ -1149,26 +1153,29 @@ async fn run(ds: &Dataset, lane: &Lane) -> Report {
                         .id()
                         .and_then(|id| index.get(id).copied())
                 })
-                .collect()
+                .collect();
+            (picked, t0.elapsed().as_secs_f64() * 1000.0)
         };
-        let lists: Vec<Vec<usize>> = vec![
+        let arm_runs: Vec<(Vec<usize>, f64)> = vec![
             order(seed.clone()),
             order(vector_only),
             order(hybrid),
             order(rrf),
         ];
-        if order(empty) != lists[0] {
+        if order(empty).0 != arm_runs[0].0 {
             parity_diff += 1;
         }
         let gold: HashSet<usize> = q.gold.iter().copied().collect();
-        let bm25_top: HashSet<usize> = lists[0]
+        let bm25_top: HashSet<usize> = arm_runs[0]
+            .0
             .iter()
             .take(10)
             .filter(|i| gold.contains(i))
             .copied()
             .collect();
-        for (t, got) in tallies.iter_mut().zip(&lists) {
+        for (t, (got, rank_ms)) in tallies.iter_mut().zip(&arm_runs) {
             t.toks.push(packed_tokens(got, &ds.docs));
+            t.lat_ms.push(seed_ms + *rank_ms);
             if gold.is_empty() {
                 t.trap_q += 1;
                 t.trapped += usize::from(!got.is_empty());
@@ -1213,6 +1220,18 @@ fn median(xs: &[usize]) -> usize {
     v.get(v.len() / 2).copied().unwrap_or(0)
 }
 
+fn percentile_f64(xs: &[f64], p: f64) -> f64 {
+    if xs.is_empty() {
+        return 0.0;
+    }
+    let mut v = xs.to_vec();
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let idx = ((p * v.len() as f64).ceil() as usize)
+        .saturating_sub(1)
+        .min(v.len() - 1);
+    v[idx]
+}
+
 fn ratio(n: usize, d: usize) -> String {
     if d == 0 {
         return "-".to_owned();
@@ -1244,16 +1263,31 @@ async fn recall_quality_eval() {
             lane.label, lane.min_cosine, DEFAULT_MIN_RELEVANCE
         );
         println!(
-            "{:<11} {:<7} {:>4} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6} {:>6}",
-            "dataset", "arm", "q", "r@5", "r@10", "r@20", "ndcg10", "disp", "trap", "tok50"
+            "{:<11} {:<7} {:>4} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6} {:>6} {:>7} {:>7}",
+            "dataset",
+            "arm",
+            "q",
+            "r@5",
+            "r@10",
+            "r@20",
+            "ndcg10",
+            "disp",
+            "trap",
+            "tok50",
+            "p50ms",
+            "p95ms"
         );
         let mut parity: Vec<String> = Vec::new();
         let mut diff = 0;
+        let mut lane_bm25_ms: Vec<f64> = Vec::new();
+        let mut lane_hybrid_ms: Vec<f64> = Vec::new();
         for ds in &sets {
             let rep = run(ds, &lane).await;
+            lane_bm25_ms.extend_from_slice(&rep.tallies[0].lat_ms);
+            lane_hybrid_ms.extend_from_slice(&rep.tallies[2].lat_ms);
             for (arm, t) in ARMS.iter().zip(&rep.tallies) {
                 println!(
-                    "{:<11} {:<7} {:>4} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6} {:>6}",
+                    "{:<11} {:<7} {:>4} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6} {:>6} {:>7.2} {:>7.2}",
                     ds.name,
                     arm.name(),
                     t.gold_q,
@@ -1264,6 +1298,8 @@ async fn recall_quality_eval() {
                     ratio(t.displaced, t.disp_q),
                     ratio(t.trapped, t.trap_q),
                     median(&t.toks),
+                    percentile_f64(&t.lat_ms, 0.50),
+                    percentile_f64(&t.lat_ms, 0.95),
                 );
             }
             diff += rep.parity_diff;
@@ -1272,6 +1308,19 @@ async fn recall_quality_eval() {
                 ds.name, rep.parity_diff, rep.queries
             ));
         }
+        let bm25_p50 = percentile_f64(&lane_bm25_ms, 0.50);
+        let bm25_p95 = percentile_f64(&lane_bm25_ms, 0.95);
+        let hybrid_p50 = percentile_f64(&lane_hybrid_ms, 0.50);
+        let hybrid_p95 = percentile_f64(&lane_hybrid_ms, 0.95);
+        println!(
+            "recall latency (seed+rank): bm25 p50 {bm25_p50:.2}ms p95 {bm25_p95:.2}ms | hybrid p50 {hybrid_p50:.2}ms p95 {hybrid_p95:.2}ms (n={})",
+            lane_hybrid_ms.len()
+        );
+        assert!(
+            bm25_p95 < 5_000.0 && hybrid_p95 < 5_000.0,
+            "lane {} seed+rank p95 exceeded 5s sanity guard: bm25={bm25_p95:.2}ms hybrid={hybrid_p95:.2}ms",
+            lane.label
+        );
         println!(
             "empty-vector parity (hybrid with no vector over the floor vs bm25): {} -> {}",
             parity.join(", "),
@@ -1601,6 +1650,9 @@ fn metrics_and_stub_embedder_behave() {
     }];
     let fused = fuse_rank_only(&lex, &vec);
     assert_eq!(fused[0].id, "b");
+    assert!((percentile_f64(&[40.0, 10.0, 30.0, 20.0], 0.50) - 20.0).abs() < 1e-9);
+    assert!((percentile_f64(&[40.0, 10.0, 30.0, 20.0], 0.95) - 40.0).abs() < 1e-9);
+    assert!((percentile_f64(&[], 0.50) - 0.0).abs() < 1e-9);
 }
 
 #[tokio::test]

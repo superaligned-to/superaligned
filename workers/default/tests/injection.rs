@@ -133,10 +133,14 @@ fn injection_payload_counts_tokens_targets_and_grouped_drops() {
         DropReason::Workspace,
         Vec::<String>::new(),
     );
+    assert_eq!(inj.recall_ms(), None);
+    inj.set_recall_ms(42);
+    assert_eq!(inj.recall_ms(), Some(42));
     assert_eq!(inj.targets(), vec!["pb-1", "mem-1", "mem-2"]);
     let payload = Value::Object(inj.payload("UserPromptSubmit").into_iter().collect());
     assert_eq!(payload["hookEvent"], "UserPromptSubmit");
     assert_eq!(payload["tokensInjected"], json!(inj.tokens()));
+    assert_eq!(payload["recallMs"], json!(42));
     assert!(inj.tokens() > 0);
     assert_eq!(payload["items"][0]["kind"], "playbook");
     assert_eq!(payload["items"][1]["kind"], "curator");
@@ -266,6 +270,7 @@ async fn user_prompt_submit_reports_injected_items_tokens_and_drop_reasons() {
     assert!(first["workspace"].is_string(), "{first}");
     let p = &first["payload"];
     assert_eq!(p["hookEvent"], "UserPromptSubmit");
+    assert!(p["recallMs"].is_u64(), "{p}");
     let pb = find(&p["items"], "id", "pb-1").unwrap_or_else(|| panic!("{p}"));
     assert_eq!(pb["kind"], "playbook");
     let mem = find(&p["items"], "id", "mem-1").unwrap_or_else(|| panic!("{p}"));
@@ -288,6 +293,7 @@ async fn user_prompt_submit_reports_injected_items_tokens_and_drop_reasons() {
 
     let second = &got[1]["payload"];
     assert_eq!(second["tokensInjected"], json!(0));
+    assert!(second["recallMs"].is_u64(), "{second}");
     assert!(find(&second["items"], "id", "mem-1").is_none(), "{second}");
     let dedup: Vec<&Value> = second["dropped"]
         .as_array()

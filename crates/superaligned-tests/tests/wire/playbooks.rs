@@ -2887,6 +2887,7 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
                 {"id": "pb1", "kind": "playbook", "tokens": 300}
             ]),
             400,
+            420,
         ),
         (
             "s-a",
@@ -2895,6 +2896,7 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
                 {"id": "m2", "kind": "memory", "tokens": 50}
             ]),
             150,
+            80,
         ),
         (
             "s-b",
@@ -2903,9 +2905,10 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
                 {"id": "curated:m3", "kind": "curator", "tokens": 20}
             ]),
             120,
+            120,
         ),
     ];
-    for (session, items, total) in injections {
+    for (session, items, total, recall_ms) in injections {
         let _ = json_ok(
             port,
             None,
@@ -2920,6 +2923,7 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
                 "payload": {
                     "hookEvent": "UserPromptSubmit",
                     "tokensInjected": total,
+                    "recallMs": recall_ms,
                     "items": items,
                     "dropped": [{"kind": "memory", "reason": "budget", "count": 1, "ids": ["m9"]}]
                 }
@@ -2936,7 +2940,7 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
             "kind": "memory.injected",
             "sessionKey": "s-other",
             "workspace": "elsewhere",
-            "payload": {"tokensInjected": "bogus", "items": "bogus"}
+            "payload": {"tokensInjected": "bogus", "recallMs": "bogus", "items": "bogus"}
         })),
     )
     .await;
@@ -2955,6 +2959,7 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
                 "hookEvent": "UserPromptSubmit",
                 "holdout": true,
                 "tokensInjected": 900,
+                "recallMs": 9999,
                 "items": [{"id": "m1", "kind": "memory", "tokens": 900}],
                 "dropped": []
             }
@@ -2978,6 +2983,25 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
     assert_eq!(t["curatedInjected"], json!(1), "{reuse}");
     assert_eq!(t["tokensInjectedP50"], json!(150), "{reuse}");
     assert_eq!(t["tokensInjectedP95"], json!(400), "{reuse}");
+    assert_eq!(t["recallMsP50"], json!(120.0), "{reuse}");
+    assert_eq!(t["recallMsP95"], json!(420.0), "{reuse}");
+    let q = &reuse["injectionQuality"];
+    assert_eq!(q["totals"]["recallMsP50"], json!(120.0), "{reuse}");
+    assert_eq!(q["totals"]["recallMsP95"], json!(420.0), "{reuse}");
+    assert_eq!(q["byHarness"][0]["recallMsP50"], json!(120.0), "{reuse}");
+    assert_eq!(q["byHarness"][0]["recallMsP95"], json!(420.0), "{reuse}");
+    let sa = q["bySession"]
+        .as_array()
+        .and_then(|a| a.iter().find(|r| r["sessionKey"] == "s-a"))
+        .unwrap_or_else(|| panic!("{reuse}"));
+    assert_eq!(sa["recallMsP50"], json!(80.0), "{sa}");
+    assert_eq!(sa["recallMsP95"], json!(420.0), "{sa}");
+    let sb = q["bySession"]
+        .as_array()
+        .and_then(|a| a.iter().find(|r| r["sessionKey"] == "s-b"))
+        .unwrap_or_else(|| panic!("{reuse}"));
+    assert_eq!(sb["recallMsP50"], json!(120.0), "{sb}");
+    assert_eq!(sb["recallMsP95"], json!(120.0), "{sb}");
     let rate = t["inSessionRepeatRate"].as_f64().unwrap_or(-1.0);
     assert!((rate - 1.0 / 6.0).abs() < 1e-9, "{reuse}");
     assert!(t["memoriesDelivered"].is_u64(), "{reuse}");
