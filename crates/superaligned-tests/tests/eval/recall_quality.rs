@@ -1602,3 +1602,183 @@ fn metrics_and_stub_embedder_behave() {
     let fused = fuse_rank_only(&lex, &vec);
     assert_eq!(fused[0].id, "b");
 }
+
+#[tokio::test]
+async fn expired_one_off_task_instructions_are_absent_while_durable_merge_preference_remains() {
+    use superaligned_engine::core::temporal::parse_instant;
+    use superaligned_engine::core::write_envelope::{
+        EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in, sealed_to_memory_write,
+    };
+
+    let dir = temp_dir("recall-task-ttl-");
+    let storage = dir.storage();
+    let vocab = vocab();
+    let ctx = EnvelopeContext {
+        now: AT.to_owned(),
+        session_key: "sess-release".to_owned(),
+    };
+
+    let one_offs = [
+        (
+            "mem-task-1",
+            "After CI passes, merge Acme PRs #24 and #26, then cut a release.",
+            "task:pr#24",
+        ),
+        (
+            "mem-task-2",
+            "After PR #84 merges, release v0.6.14.",
+            "task:pr#84",
+        ),
+        (
+            "mem-task-3",
+            "Push all changes to main and reinstall.",
+            "task:session-release",
+        ),
+        ("mem-task-4", "Merge ORB-785 PR.", "task:orb-785"),
+    ];
+
+    for (id, text, tag) in one_offs {
+        let sealed = compose_memory_envelope_in(
+            &MemoryWriteInput {
+                id: Some(id.to_owned()),
+                content: text.to_owned(),
+                category: "fact".to_owned(),
+                source: "eval".to_owned(),
+                namespace: NS.to_owned(),
+                scope: Some("task".to_owned()),
+                tags: Some(vec![tag.to_owned()]),
+                ..MemoryWriteInput::default()
+            },
+            &ctx,
+            &vocab,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            sealed.frontmatter.invalid_at(),
+            Some("2026-06-04T00:00:00.000Z")
+        );
+        storage
+            .write_memory(sealed_to_memory_write(&sealed))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    let durable_id = "mem-durable-merge";
+    let durable = compose_memory_envelope_in(
+        &MemoryWriteInput {
+            id: Some(durable_id.to_owned()),
+            content:
+                "The user wants to merge completed PR work to main and push the release branch."
+                    .to_owned(),
+            category: "preference".to_owned(),
+            source: "eval".to_owned(),
+            namespace: NS.to_owned(),
+            scope: Some("user".to_owned()),
+            ..MemoryWriteInput::default()
+        },
+        &ctx,
+        &vocab,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(durable.frontmatter.invalid_at(), None);
+    storage
+        .write_memory(sealed_to_memory_write(&durable))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let snap = snapshot(&storage, NS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let aliases = read_alias_table(&storage, NS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut store = GraphStore::new(&snap, Some(aliases.clone()), &vocab);
+    let view = store.view(NS);
+    let scope = ScopeIndex::from_corpus(&snap, NS, Some(&view), Some(&aliases));
+    let settings = recall_settings(&RecallOverrides::default());
+    let mut search = ArmedSearch::new(&snap);
+    let mut deps = RankDeps {
+        source: &snap,
+        search: &mut search,
+        now_ms: NOW_MS,
+        graph: Some(&view),
+        aliases: Some(&aliases),
+        scope_index: Some(&scope),
+    };
+
+    let req = RankRequest {
+        prompt: "merge the PR and push the release branch".to_owned(),
+        namespace: NS.to_owned(),
+        as_of_ms: None,
+        width: seed_width(None, BUDGET_TOKENS),
+        depth: mmr_depth(None, BUDGET_TOKENS),
+        include_derived: false,
+        include_archived: false,
+        filter_candidates: true,
+        suppress_contradictions: true,
+        workspace: None,
+        strict_workspace: settings.strict_workspace,
+        min_relevance: settings.min_relevance,
+        principal: None,
+        graph: Some(graph_options_of(&settings, None)),
+        weights: weights(settings.mmr_lambda, None),
+    };
+    let seed = seed_stage(&mut deps, &req).unwrap_or_else(|e| panic!("{e}"));
+    let picked: Vec<String> = rank_seeded(&deps, &req, seed)
+        .picked
+        .iter()
+        .filter_map(|r| r.file.frontmatter.id().map(str::to_owned))
+        .collect();
+
+    for (id, _, _) in one_offs {
+        assert!(
+            !picked.iter().any(|got| got == id),
+            "expired one-off {id} must be absent past TTL: {picked:?}"
+        );
+    }
+    assert!(
+        picked.iter().any(|got| got == durable_id),
+        "durable merge preference must be present: {picked:?}"
+    );
+
+    let unfloored_req = RankRequest {
+        min_relevance: 0.0,
+        ..req.clone()
+    };
+    let unfloored_seed = seed_stage(&mut deps, &unfloored_req).unwrap_or_else(|e| panic!("{e}"));
+    let unfloored_picked: Vec<String> = rank_seeded(&deps, &unfloored_req, unfloored_seed)
+        .picked
+        .iter()
+        .filter_map(|r| r.file.frontmatter.id().map(str::to_owned))
+        .collect();
+    for (id, _, _) in one_offs {
+        assert!(
+            !unfloored_picked.iter().any(|got| got == id),
+            "expired one-off {id} must be absent past TTL even at zero min_relevance: {unfloored_picked:?}"
+        );
+    }
+    assert!(
+        unfloored_picked.iter().any(|got| got == durable_id),
+        "durable merge preference must be present: {unfloored_picked:?}"
+    );
+
+    let inside_ttl_ms =
+        parse_instant("2026-06-02T00:00:00.000Z").unwrap_or_else(|| panic!("invalid test instant"));
+    let live_req = RankRequest {
+        as_of_ms: Some(inside_ttl_ms),
+        min_relevance: 0.0,
+        ..req
+    };
+    let live_seed = seed_stage(&mut deps, &live_req).unwrap_or_else(|e| panic!("{e}"));
+    let live_picked: Vec<String> = rank_seeded(&deps, &live_req, live_seed)
+        .picked
+        .iter()
+        .filter_map(|r| r.file.frontmatter.id().map(str::to_owned))
+        .collect();
+    for (id, _, _) in one_offs {
+        assert!(
+            live_picked.iter().any(|got| got == id),
+            "in-TTL query should recall {id} before expiry: {live_picked:?}"
+        );
+    }
+}

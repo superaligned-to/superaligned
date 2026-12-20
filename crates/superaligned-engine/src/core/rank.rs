@@ -317,6 +317,9 @@ fn workspace_matches(candidate: &str, target: &str) -> bool {
 }
 
 fn user_level(file: &MemoryFile) -> bool {
+    if file.frontmatter.scope() == Some("task") {
+        return false;
+    }
     matches!(file.frontmatter.scope(), Some("user" | "org"))
         || matches!(
             file.frontmatter.category_name(),

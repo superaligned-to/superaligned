@@ -1593,3 +1593,144 @@ async fn batch_skips_ops_referencing_rejected_task_brief_ref_ids_without_abortin
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].frontmatter.id(), Some(rule_id.as_str()));
 }
+
+#[tokio::test]
+async fn task_scoped_writes_auto_expire_and_can_be_ended_early_via_update_lifecycle() {
+    let dir = temp_dir("superaligned-batch-task-ttl-");
+    let svc = open_service(&dir);
+    let access = Access::full("tester");
+    let graph = GraphName::default();
+
+    let mut ended_task =
+        BatchWriteOp::new("Merge ORB-785 PR and push the release branch", "preference");
+    ended_task.scope = Some("task".to_owned());
+    ended_task.tags = Some(vec!["task:orb-785".to_owned()]);
+
+    let mut live_task = BatchWriteOp::new("Merge PR #92 and push the release branch", "fact");
+    live_task.scope = Some("task".to_owned());
+    live_task.tags = Some(vec!["task:pr#92".to_owned()]);
+
+    let mut durable = BatchWriteOp::new(
+        "The user wants to merge completed PR work to main and push the release branch",
+        "preference",
+    );
+    durable.scope = Some("user".to_owned());
+
+    let wrote = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            None,
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: Some("sess-task-1".to_owned()),
+                agent: None,
+                operations: vec![
+                    BatchOp::Write(ended_task),
+                    BatchOp::Write(live_task),
+                    BatchOp::Write(durable),
+                ],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let BatchOpResult::Written { id: ended_id, .. } = &wrote.results[0] else {
+        panic!(
+            "task-scoped preference must not be rejected: {:?}",
+            wrote.results[0]
+        );
+    };
+    let BatchOpResult::Written { id: live_id, .. } = &wrote.results[1] else {
+        panic!("expected Written for live task: {:?}", wrote.results[1]);
+    };
+    let BatchOpResult::Written { id: durable_id, .. } = &wrote.results[2] else {
+        panic!(
+            "expected Written for durable preference: {:?}",
+            wrote.results[2]
+        );
+    };
+
+    let stored_ended = svc
+        .storage
+        .get_memory_by_id(ended_id, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("missing ended task memory"));
+    let created_ms = stored_ended
+        .frontmatter
+        .created()
+        .and_then(crate::core::temporal::parse_instant)
+        .unwrap_or_else(|| panic!("missing created timestamp"));
+    let invalid_ms = stored_ended
+        .frontmatter
+        .invalid_at()
+        .and_then(crate::core::temporal::parse_instant)
+        .unwrap_or_else(|| panic!("task-scoped write must get default invalid_at"));
+    assert_eq!(
+        invalid_ms - created_ms,
+        crate::core::write_envelope::TASK_TTL_MS
+    );
+
+    let early_close_at = crate::core::temporal::iso_instant(created_ms - 1_000.0)
+        .unwrap_or_else(|| panic!("invalid instant"));
+    let closed = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            Some(lifecycle_permit(&access, &graph)),
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: Some("sess-task-2".to_owned()),
+                agent: None,
+                operations: vec![BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
+                    target_id: ended_id.clone(),
+                    invalid_at: Some(early_close_at),
+                    ..Default::default()
+                })],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(matches!(
+        closed.results[0],
+        BatchOpResult::LifecycleUpdated { changed: true, .. }
+    ));
+
+    let out = crate::memory::service::recall(
+        &svc,
+        access
+            .permit::<crate::core::access::Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &crate::memory::service::RecallIn {
+            prompt: Some(Value::String(
+                "merge the PR and push the release branch".to_owned(),
+            )),
+            workspace: None,
+            with_memories: true,
+            overrides: crate::memory::service::RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+            principal: None,
+            agent: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let recalled_ids: Vec<String> = out
+        .memories
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    assert!(
+        !recalled_ids.contains(ended_id),
+        "update_lifecycle-ended task must be absent: {recalled_ids:?}"
+    );
+    assert!(
+        recalled_ids.contains(live_id),
+        "live in-TTL task must be present: {recalled_ids:?}"
+    );
+    assert!(
+        recalled_ids.contains(durable_id),
+        "durable preference must be present: {recalled_ids:?}"
+    );
+}
