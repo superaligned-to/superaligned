@@ -550,3 +550,122 @@ async fn reading_the_schema_version_never_creates_the_schema() {
     );
     crate::store::tests_support::drop_schema(&url, &schema).await;
 }
+
+#[tokio::test]
+async fn schema_v16_migrates_to_v17_with_usage_counters() {
+    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
+        eprintln!(
+            "PostgreSQL v16->v17 migration test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset"
+        );
+        return;
+    };
+    let schema = format!("test_mig16_{}", uuid::Uuid::new_v4().simple());
+    let (client, driver) = crate::store::tests_support::connect(&url).await;
+    client
+        .batch_execute(&format!(
+            "drop schema if exists \"{schema}\" cascade; create schema \"{schema}\"; set search_path to \"{schema}\";"
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("create schema: {e}"));
+    client
+        .batch_execute(schema::CREATE_SCHEMA_VERSION_TABLE)
+        .await
+        .unwrap_or_else(|e| panic!("schema_version: {e}"));
+    for stmt in &schema::BASELINE_STATEMENTS[..38] {
+        client
+            .batch_execute(stmt)
+            .await
+            .unwrap_or_else(|e| panic!("v16 stmt: {e}"));
+    }
+    let ident = "00000000-0000-4000-8000-000000000016";
+    client
+        .execute(
+            "insert into schema_version(singleton, version, identity) values (true, 16, $1::text::uuid)",
+            &[&ident],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("seed v16: {e}"));
+    client
+        .batch_execute(
+            "insert into node_ids(id) values ('mem-v16'); \
+             insert into nodes(id, revision_from, type, properties, content) \
+             values ('mem-v16', 1, 'fact', '{\"namespace\":\"default\",\"workspace\":\"alpha\"}'::jsonb, 'legacy v16 memory'); \
+             insert into node_counters(node_id, access_count) values ('mem-v16', 2);",
+        )
+        .await
+        .unwrap_or_else(|e| panic!("seed v16 row: {e}"));
+    drop(client);
+    let _ = driver.await;
+
+    let store = pg_test_store(&url, &schema).await;
+    let st = store.storage();
+    assert_eq!(
+        st.schema_version().await.ok(),
+        Some(Some((
+            i64::from(schema::CURRENT_VERSION),
+            i64::from(schema::CURRENT_VERSION),
+        )))
+    );
+
+    let before = st
+        .get_memory_by_id("mem-v16", None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("mem-v16 missing"));
+    assert_eq!(
+        before.frontmatter.get("accessCount"),
+        Some(&serde_json::json!(2))
+    );
+    assert_eq!(before.frontmatter.get("usage"), None);
+
+    st.bump_usage(
+        &["mem-v16".to_owned()],
+        crate::store::port::UsageField::Delivered,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    for _ in 0..3 {
+        st.bump_usage(
+            &["mem-v16".to_owned()],
+            crate::store::port::UsageField::Judged,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        st.bump_usage(
+            &["mem-v16".to_owned()],
+            crate::store::port::UsageField::Misleading,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    let after = st
+        .get_memory_by_id("mem-v16", None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("mem-v16 missing"));
+    assert_eq!(
+        after.frontmatter.get("usage"),
+        Some(&serde_json::json!({
+            "delivered": 1,
+            "judged": 3,
+            "used": 0,
+            "misleading": 3
+        }))
+    );
+
+    let candidates = st
+        .retraction_candidates(3, Some("alpha"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].id, "mem-v16");
+    assert_eq!(candidates[0].content_preview, "legacy v16 memory");
+    assert_eq!(candidates[0].delivered, 1);
+    assert_eq!(candidates[0].judged, 3);
+    assert_eq!(candidates[0].used, 0);
+    assert_eq!(candidates[0].misleading, 3);
+
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+}

@@ -14,7 +14,8 @@ use crate::core::write_envelope::{
 };
 use crate::service::fault::Fault;
 use crate::store::port::{
-    GraphEventQuery, GraphEventRecord, GraphEventWrite, StorageLike, StoreError,
+    GraphEventQuery, GraphEventRecord, GraphEventWrite, INJECTION_EVENT_KIND, StorageLike,
+    StoreError, USED_EVENT_KIND, USEFULNESS_EVENT_KIND, UsageField,
 };
 
 use super::MemoryService;
@@ -24,6 +25,124 @@ const DEFAULT_EVENTS_LIMIT: usize = 100;
 const MAX_EVENTS_LIMIT: usize = 200;
 const PATCH_ITEM_APPEND_SEP: &str = " | ";
 const MAX_PATCH_ITEM_APPEND_ENTRIES: usize = 5;
+
+#[derive(Default)]
+struct UsageBumps {
+    delivered: Vec<String>,
+    judged: Vec<String>,
+    used: Vec<String>,
+    misleading: Vec<String>,
+}
+
+impl UsageBumps {
+    fn is_empty(&self) -> bool {
+        self.delivered.is_empty()
+            && self.judged.is_empty()
+            && self.used.is_empty()
+            && self.misleading.is_empty()
+    }
+}
+
+pub(crate) struct EmitEventEffects {
+    pub(crate) wrote_memory: bool,
+    pub(crate) usage_changed: bool,
+}
+
+fn expand_usage_ids(raw: &str, out: &mut Vec<String>) {
+    if let Some(rest) = raw.strip_prefix("curated:") {
+        for part in rest.split(',') {
+            let trimmed = part.trim();
+            if !trimmed.is_empty() {
+                out.push(trimmed.to_owned());
+            }
+        }
+    } else {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_owned());
+        }
+    }
+}
+
+fn parse_usage_verdict(raw: &str) -> Result<Option<UsageField>, Fault> {
+    match raw {
+        "used" => Ok(Some(UsageField::Used)),
+        "unused" => Ok(None),
+        "misleading" => Ok(Some(UsageField::Misleading)),
+        _ => Err(Fault::bad_request(format!(
+            "unknown verdict {raw:?}: expected \"used\", \"unused\", or \"misleading\""
+        ))),
+    }
+}
+
+fn plan_usage_bumps(kind: &str, targets: &[String], payload: &Value) -> Result<UsageBumps, Fault> {
+    let mut bumps = UsageBumps::default();
+    if kind == INJECTION_EVENT_KIND {
+        if payload.get("holdout").and_then(Value::as_bool) == Some(true) {
+            return Ok(bumps);
+        }
+        if !targets.is_empty() {
+            for target in targets {
+                expand_usage_ids(target, &mut bumps.delivered);
+            }
+        } else if let Some(items) = payload.get("items").and_then(Value::as_array) {
+            for item in items {
+                if let Some(id) = item.get("id").and_then(Value::as_str) {
+                    expand_usage_ids(id, &mut bumps.delivered);
+                }
+            }
+        }
+        return Ok(bumps);
+    }
+    if kind == USEFULNESS_EVENT_KIND {
+        match payload.get("items") {
+            None | Some(Value::Null) => return Ok(bumps),
+            Some(Value::Array(items)) => {
+                for item in items {
+                    let Some(verdict) = item.get("verdict").and_then(Value::as_str) else {
+                        return Err(Fault::bad_request("memory.usefulness item missing verdict"));
+                    };
+                    let extra = parse_usage_verdict(verdict)?;
+                    if let Some(id) = item.get("id").and_then(Value::as_str) {
+                        let mut expanded = Vec::new();
+                        expand_usage_ids(id, &mut expanded);
+                        bumps.judged.extend(expanded.iter().cloned());
+                        match extra {
+                            Some(UsageField::Used) => bumps.used.extend(expanded),
+                            Some(UsageField::Misleading) => bumps.misleading.extend(expanded),
+                            Some(UsageField::Delivered | UsageField::Judged) | None => {}
+                        }
+                    }
+                }
+                return Ok(bumps);
+            }
+            Some(_) => {
+                return Err(Fault::bad_request(
+                    "memory.usefulness payload.items must be an array",
+                ));
+            }
+        }
+    }
+    if kind == USED_EVENT_KIND {
+        let Some(verdict) = payload.get("verdict").and_then(Value::as_str) else {
+            return Err(Fault::bad_request(
+                "memory.used requires payload.verdict (\"used\", \"unused\", or \"misleading\")",
+            ));
+        };
+        let extra = parse_usage_verdict(verdict)?;
+        for target in targets {
+            let mut expanded = Vec::new();
+            expand_usage_ids(target, &mut expanded);
+            bumps.judged.extend(expanded.iter().cloned());
+            match extra {
+                Some(UsageField::Used) => bumps.used.extend(expanded),
+                Some(UsageField::Misleading) => bumps.misleading.extend(expanded),
+                Some(UsageField::Delivered | UsageField::Judged) | None => {}
+            }
+        }
+    }
+    Ok(bumps)
+}
 
 fn merge_appended_string(existing: &str, addition: &str) -> Option<String> {
     let addition = addition.trim();
@@ -357,7 +476,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             )
             .await;
 
-        let (resp, wrote_memory) = match res {
+        let (resp, effects) = match res {
             Ok(pair) => pair,
             Err(store_err) => {
                 if let Ok(mut guard) = held_fault.lock()
@@ -369,7 +488,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
         };
 
-        if wrote_memory {
+        if effects.usage_changed {
+            self.projections.evict_namespace(&namespace).await;
+        }
+        if effects.wrote_memory {
             self.reindex(&namespace);
         }
 
@@ -382,7 +504,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         namespace: &str,
         actor: &Actor,
         fallback_signal: Option<&SignalSpec>,
-    ) -> Result<(EmitEventResponse, bool), Fault> {
+    ) -> Result<(EmitEventResponse, EmitEventEffects), Fault> {
+        let usage_bumps = plan_usage_bumps(&req.kind, &req.targets, &req.payload)?;
         let now_iso = self.now();
         let mut signals: Vec<&SignalSpec> = self
             .ontology
@@ -749,12 +872,37 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             })
             .await?;
 
+        let usage_changed = !usage_bumps.is_empty();
+        if !usage_bumps.delivered.is_empty() {
+            self.storage
+                .bump_usage(&usage_bumps.delivered, UsageField::Delivered)
+                .await?;
+        }
+        if !usage_bumps.judged.is_empty() {
+            self.storage
+                .bump_usage(&usage_bumps.judged, UsageField::Judged)
+                .await?;
+        }
+        if !usage_bumps.used.is_empty() {
+            self.storage
+                .bump_usage(&usage_bumps.used, UsageField::Used)
+                .await?;
+        }
+        if !usage_bumps.misleading.is_empty() {
+            self.storage
+                .bump_usage(&usage_bumps.misleading, UsageField::Misleading)
+                .await?;
+        }
+
         Ok((
             EmitEventResponse {
                 event,
                 updated_nodes: updated_ids,
             },
-            wrote_memory,
+            EmitEventEffects {
+                wrote_memory,
+                usage_changed,
+            },
         ))
     }
 

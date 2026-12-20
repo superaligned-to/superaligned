@@ -547,6 +547,25 @@ fn format_reuse(graph: &str, doc: &Value) -> Vec<String> {
         }
     }
 
+    if let Some(candidates) = doc.get("retractionCandidates").and_then(Value::as_array)
+        && !candidates.is_empty()
+    {
+        lines.push("retraction candidates (review only; not retracted):".to_owned());
+        for cand in candidates {
+            let id = str_field(cand, "id").unwrap_or("unknown");
+            let preview = str_field(cand, "contentPreview").unwrap_or("");
+            let delivered = i64_field(cand, "delivered");
+            let used = i64_field(cand, "used");
+            let misleading = i64_field(cand, "misleading");
+            let ws_suffix = str_field(cand, "workspace")
+                .map(|w| format!(" [workspace: {w}]"))
+                .unwrap_or_default();
+            lines.push(format!(
+                "  - {id} (misleading {misleading}, used {used}, delivered {delivered}){ws_suffix}: {preview}"
+            ));
+        }
+    }
+
     lines
 }
 
@@ -1826,7 +1845,18 @@ mod tests {
                                     "kinds": { "curated": 1, "fact": 2, "principle": 2 }
                                 }
                             ]
-                        }
+                        },
+                        "retractionCandidates": [
+                            {
+                                "id": "mem-stale-1",
+                                "contentPreview": "Use port 5432 on legacy staging",
+                                "delivered": 6,
+                                "judged": 5,
+                                "used": 0,
+                                "misleading": 3,
+                                "workspace": "billing"
+                            }
+                        ]
                     })
                     .to_string(),
                 ),
@@ -2133,6 +2163,16 @@ mod tests {
                 .contains("Deploy Billing Migration (claude-code -> cursor) [workspace: billing]"),
             "{reuse_out}"
         );
+        assert!(
+            reuse_out.contains("retraction candidates (review only; not retracted):"),
+            "{reuse_out}"
+        );
+        assert!(
+            reuse_out.contains(
+                "  - mem-stale-1 (misleading 3, used 0, delivered 6) [workspace: billing]: Use port 5432 on legacy staging"
+            ),
+            "{reuse_out}"
+        );
 
         let reuse_json = main_fn(
             &strs(&["playbooks", "reuse", "--json", "--url", &stub.url]),
@@ -2158,6 +2198,14 @@ mod tests {
             json!(0.5)
         );
         assert_eq!(parsed_reuse["totals"]["memoriesDelivered"], json!(28));
+        assert_eq!(
+            parsed_reuse["retractionCandidates"][0]["id"],
+            json!("mem-stale-1")
+        );
+        assert_eq!(
+            parsed_reuse["retractionCandidates"][0]["misleading"],
+            json!(3)
+        );
 
         let reqs = stub.requests();
         assert!(

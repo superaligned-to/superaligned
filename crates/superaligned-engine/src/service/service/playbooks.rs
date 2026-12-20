@@ -29,6 +29,7 @@ const DEFAULT_REUSE_DAYS: usize = 7;
 const MAX_REUSE_DAYS: usize = 90;
 const DEFAULT_REUSE_LIMIT: usize = 25;
 const MAX_REUSE_LIMIT: usize = 100;
+const RETRACTION_CANDIDATE_MIN_MISLEADING: i64 = 3;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 const DEFAULT_DUPLICATE_THRESHOLD: f64 = 0.5;
 
@@ -314,6 +315,19 @@ pub struct InjectionQualityView {
     pub by_session: Vec<SessionInjectionQualityView>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetractionCandidateView {
+    pub id: String,
+    pub content_preview: String,
+    pub delivered: i64,
+    pub judged: i64,
+    pub used: i64,
+    pub misleading: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReuseResponse {
@@ -326,6 +340,8 @@ pub struct ReuseResponse {
     pub recent_transfers: Vec<RecentTransferView>,
     #[serde(default)]
     pub injection_quality: InjectionQualityView,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retraction_candidates: Vec<RetractionCandidateView>,
 }
 
 pub(crate) struct LoadedStepChains {
@@ -1629,10 +1645,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             workspace: prop_str(&root.properties, "workspace"),
             payload: Value::Object(payload),
         };
-        let (_, wrote_memory) = self
+        let (_, effects) = self
             .emit_event_tx(&emit_req, namespace, actor, fallback_signal)
             .await?;
-        Ok(wrote_memory)
+        Ok(effects.wrote_memory)
     }
 
     pub async fn delete_playbook(
@@ -2050,6 +2066,22 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 .await?,
             limit,
         );
+        let retraction_candidates: Vec<RetractionCandidateView> = self
+            .storage
+            .retraction_candidates(RETRACTION_CANDIDATE_MIN_MISLEADING, ws_filter)
+            .await?
+            .into_iter()
+            .take(limit)
+            .map(|row| RetractionCandidateView {
+                id: row.id,
+                content_preview: row.content_preview,
+                delivered: row.delivered,
+                judged: row.judged,
+                used: row.used,
+                misleading: row.misleading,
+                workspace: row.workspace,
+            })
+            .collect();
         let in_session_repeat_rate = if inj.items_injected == 0 {
             0.0
         } else {
@@ -2143,6 +2175,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     })
                     .collect(),
                 injection_quality,
+                retraction_candidates,
             });
         }
 
@@ -2296,6 +2329,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             daily,
             recent_transfers,
             injection_quality,
+            retraction_candidates,
         })
     }
 }

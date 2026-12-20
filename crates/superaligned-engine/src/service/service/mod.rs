@@ -52,7 +52,8 @@ pub use playbooks::{
     PlaybookDuplicateGroup, PlaybookDuplicateMember, PlaybookDuplicatesQuery,
     PlaybookDuplicatesResponse, PlaybookGuardInput, PlaybookGuardView, PlaybookListQuery,
     PlaybookReportRequest, PlaybookSchemaView, PlaybookStepView, PlaybookView, PlaybooksResponse,
-    PlaybooksSummary, RecentTransferView, ReuseQuery, ReuseResponse, ReuseTotalsView,
+    PlaybooksSummary, RecentTransferView, RetractionCandidateView, ReuseQuery, ReuseResponse,
+    ReuseTotalsView,
 };
 pub use rank::{RankIn, RankOut, Stages};
 pub use read::{NodeQuery, NodeView};

@@ -7,8 +7,9 @@ use super::*;
 use crate::store::port::{
     AgentReuseRow, CrossHarnessFlowRow, DailyReuseRow, GraphEventQuery, GraphEventRecord,
     GraphEventWrite, INJECTION_EVENT_KIND, InjectionAgeBuckets, InjectionMetrics, InjectionQuality,
-    RecallEventRecord, RecentTransferRow, ReuseMetricsAggregate, SessionInjectionQuality,
-    StoredRecallEvent, USEFULNESS_EVENT_KIND, utilization_rate,
+    RecallEventRecord, RecentTransferRow, RetractionCandidateRow, ReuseMetricsAggregate,
+    SessionInjectionQuality, StoredRecallEvent, USEFULNESS_EVENT_KIND, UsageField,
+    utilization_rate,
 };
 
 const LOCK_RECORDS: &str = "select id from nodes \
@@ -24,6 +25,66 @@ select id, 1, $2::text, $2::text from nodes where id = $1 and revision_to is nul
 on conflict (node_id) do update set recurrence_count = coalesce(node_counters.recurrence_count, 0) + 1, \
 first_seen = coalesce(node_counters.first_seen, excluded.first_seen), \
 last_seen = greatest(coalesce(node_counters.last_seen, ''), excluded.last_seen)";
+
+const BUMP_DELIVERED: &str = "with bumps as (select * from unnest($1::text[], $2::bigint[]) as b(id, n)) \
+insert into node_counters(node_id, delivered_count) select id, n from bumps \
+on conflict (node_id) do update set delivered_count = coalesce(node_counters.delivered_count, 0) + excluded.delivered_count";
+
+const BUMP_JUDGED: &str = "with bumps as (select * from unnest($1::text[], $2::bigint[]) as b(id, n)) \
+insert into node_counters(node_id, judged_count) select id, n from bumps \
+on conflict (node_id) do update set judged_count = coalesce(node_counters.judged_count, 0) + excluded.judged_count";
+
+const BUMP_USED: &str = "with bumps as (select * from unnest($1::text[], $2::bigint[]) as b(id, n)) \
+insert into node_counters(node_id, used_count) select id, n from bumps \
+on conflict (node_id) do update set used_count = coalesce(node_counters.used_count, 0) + excluded.used_count";
+
+const BUMP_MISLEADING: &str = "with bumps as (select * from unnest($1::text[], $2::bigint[]) as b(id, n)) \
+insert into node_counters(node_id, misleading_count) select id, n from bumps \
+on conflict (node_id) do update set misleading_count = coalesce(node_counters.misleading_count, 0) + excluded.misleading_count";
+
+const RETRACTION_CANDIDATES: &str = "select n.id, \
+coalesce(nullif(left(btrim(coalesce(n.content, ''), E' \\t\\r\\n'), 512), ''), n.id), \
+coalesce(c.delivered_count, 0)::bigint, \
+coalesce(c.judged_count, 0)::bigint, \
+coalesce(c.used_count, 0)::bigint, \
+coalesce(c.misleading_count, 0)::bigint, \
+nullif(btrim(n.properties->>'workspace'), '') \
+from nodes n join node_counters c on c.node_id = n.id \
+where n.revision_to is null and n.content is not null and n.invalid_at is null \
+and coalesce(lower(btrim(n.properties->>'status')), '') not in ('archived', 'forgotten', 'retired', 'superseded') \
+and coalesce(lower(btrim(n.properties->>'archived')), '') <> 'true' \
+and coalesce(c.misleading_count, 0) >= $1 \
+order by c.misleading_count desc, coalesce(c.delivered_count, 0) desc, n.id collate \"C\" asc";
+
+const RETRACTION_CANDIDATES_WS: &str = "select n.id, \
+coalesce(nullif(left(btrim(coalesce(n.content, ''), E' \\t\\r\\n'), 512), ''), n.id), \
+coalesce(c.delivered_count, 0)::bigint, \
+coalesce(c.judged_count, 0)::bigint, \
+coalesce(c.used_count, 0)::bigint, \
+coalesce(c.misleading_count, 0)::bigint, \
+nullif(btrim(n.properties->>'workspace'), '') \
+from nodes n join node_counters c on c.node_id = n.id \
+where n.revision_to is null and n.content is not null and n.invalid_at is null \
+and coalesce(lower(btrim(n.properties->>'status')), '') not in ('archived', 'forgotten', 'retired', 'superseded') \
+and coalesce(lower(btrim(n.properties->>'archived')), '') <> 'true' \
+and coalesce(c.misleading_count, 0) >= $1 \
+and lower(btrim(coalesce(n.properties->>'workspace', ''))) = lower(btrim($2)) \
+order by c.misleading_count desc, coalesce(c.delivered_count, 0) desc, n.id collate \"C\" asc";
+
+fn preview_line(raw: &str) -> String {
+    let first = raw
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_else(|| raw.trim());
+    let mut chars = first.chars();
+    let head: String = chars.by_ref().take(160).collect();
+    if chars.next().is_some() {
+        format!("{head}...")
+    } else {
+        head
+    }
+}
 
 const INSERT_RECALL_EVENT: &str = "insert into recall_events(at, actor, agent, session_key, workspace, memory_ids, playbook_ids, telemetry) \
 values (coalesce(nullif($1, '')::timestamptz, now()), $2, $3, $4, $5, $6, $7, $8::text::jsonb)";
@@ -454,6 +515,90 @@ impl Backend {
             Ok(())
         })
         .await
+    }
+
+    pub(super) async fn bump_usage(
+        &self,
+        ids: &[String],
+        field: UsageField,
+    ) -> Result<(), StoreError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut multiplicities = std::collections::BTreeMap::<String, i64>::new();
+        for id in ids {
+            let trimmed = id.trim();
+            if !trimmed.is_empty() {
+                *multiplicities.entry(trimmed.to_owned()).or_default() += 1;
+            }
+        }
+        if multiplicities.is_empty() {
+            return Ok(());
+        }
+        let lookup: Vec<&String> = multiplicities.keys().collect();
+        let sql = match field {
+            UsageField::Delivered => BUMP_DELIVERED,
+            UsageField::Judged => BUMP_JUDGED,
+            UsageField::Used => BUMP_USED,
+            UsageField::Misleading => BUMP_MISLEADING,
+        };
+        self.transaction_result(|| async {
+            let client = self.active_client()?;
+            let locked = client
+                .query(LOCK_RECORDS, &[&lookup])
+                .await
+                .map_err(store_error)?;
+            let found: Vec<String> = locked.iter().map(|r| r.get::<_, String>(0)).collect();
+            if found.is_empty() {
+                return Ok(());
+            }
+            let increments: Vec<i64> = found.iter().map(|id| multiplicities[id]).collect();
+            client
+                .execute(sql, &[&found, &increments])
+                .await
+                .map_err(store_error)?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub(super) async fn retraction_candidates(
+        &self,
+        min_misleading: i64,
+        workspace: Option<&str>,
+    ) -> Result<Vec<RetractionCandidateRow>, StoreError> {
+        let client = self.work_client().await?;
+        let trimmed_ws = workspace.map(str::trim).filter(|s| !s.is_empty());
+        let rows = match trimmed_ws {
+            Some(ws) => {
+                client
+                    .client()
+                    .query(RETRACTION_CANDIDATES_WS, &[&min_misleading, &ws])
+                    .await
+            }
+            None => {
+                client
+                    .client()
+                    .query(RETRACTION_CANDIDATES, &[&min_misleading])
+                    .await
+            }
+        }
+        .map_err(store_error)?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                let raw_preview: String = row.get(1);
+                RetractionCandidateRow {
+                    id: row.get(0),
+                    content_preview: preview_line(&raw_preview),
+                    delivered: row.get(2),
+                    judged: row.get(3),
+                    used: row.get(4),
+                    misleading: row.get(5),
+                    workspace: row.get(6),
+                }
+            })
+            .collect())
     }
 
     pub(super) async fn record_recall_event(

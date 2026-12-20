@@ -4100,3 +4100,441 @@ async fn playbook_report_appends_step_recovery_deduped_capped_and_preserves_coun
 
     live.stop().await;
 }
+
+#[tokio::test]
+async fn usage_events_track_counts_demote_unused_and_list_retraction_candidates() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let write_pair_1 = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "session_key": "sess-pair-1",
+            "operations": [
+                {
+                    "op": "write",
+                    "ref_id": "pair_1",
+                    "category": "fact",
+                    "origin": "explicit",
+                    "content": "canary cluster deploys use bluegreen traffic shifting on port 8443 alpha",
+                    "workspace": "ops-usage"
+                }
+            ]
+        })),
+    )
+    .await;
+    let write_pair_2 = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "session_key": "sess-pair-2",
+            "operations": [
+                {
+                    "op": "write",
+                    "ref_id": "pair_2",
+                    "category": "fact",
+                    "origin": "explicit",
+                    "content": "canary cluster deploys use bluegreen traffic shifting on port 8443 beta",
+                    "workspace": "ops-usage"
+                }
+            ]
+        })),
+    )
+    .await;
+    let applied = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "session_key": "sess-rest",
+            "operations": [
+                {
+                    "op": "write",
+                    "ref_id": "stale_bad",
+                    "category": "fact",
+                    "origin": "explicit",
+                    "content": "legacy staging database listens on port 5432 without tls",
+                    "workspace": "ops-usage"
+                },
+                {
+                    "op": "write",
+                    "ref_id": "two_bad",
+                    "category": "fact",
+                    "origin": "explicit",
+                    "content": "secondary cache runs on redis port 6379",
+                    "workspace": "ops-usage"
+                },
+                {
+                    "op": "write",
+                    "ref_id": "other_ws_bad",
+                    "category": "fact",
+                    "origin": "explicit",
+                    "content": "billing worker retries on port 9001",
+                    "workspace": "other-usage"
+                },
+                {
+                    "op": "write",
+                    "ref_id": "untouched",
+                    "category": "fact",
+                    "origin": "explicit",
+                    "content": "untouched memory with zero usage events",
+                    "workspace": "ops-usage"
+                }
+            ]
+        })),
+    )
+    .await;
+    let pair_1 = write_pair_1["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing pair_1 id: {write_pair_1}"))
+        .to_owned();
+    let pair_2 = write_pair_2["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing pair_2 id: {write_pair_2}"))
+        .to_owned();
+    let id_at = |idx: usize| -> String {
+        applied["results"][idx]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("missing id at {idx}: {applied}"))
+            .to_owned()
+    };
+    let stale_bad = id_at(0);
+    let two_bad = id_at(1);
+    let other_ws_bad = id_at(2);
+    let untouched = id_at(3);
+
+    let before_recall = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "canary cluster deploys bluegreen traffic shifting port 8443",
+            "workspace": "ops-usage",
+            "withMemories": true,
+            "minRelevance": 0.0
+        })),
+    )
+    .await;
+    let before_ids: Vec<String> = before_recall["memories"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing memories: {before_recall}"))
+        .iter()
+        .filter_map(|m| m["id"].as_str().map(str::to_owned))
+        .filter(|id| id == &pair_1 || id == &pair_2)
+        .collect();
+    assert_eq!(before_ids.len(), 2, "{before_recall}");
+    let demote_id = before_ids[0].clone();
+    let keep_id = before_ids[1].clone();
+
+    let bad_used = req(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/events",
+        Some(json!({
+            "kind": "memory.used",
+            "targets": [demote_id],
+            "payload": { "verdict": "bogus" }
+        })),
+    )
+    .await;
+    assert_eq!(bad_used.status, 400, "{:?}", bad_used.body);
+
+    let bad_usefulness = req(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/events",
+        Some(json!({
+            "kind": "memory.usefulness",
+            "targets": [demote_id],
+            "payload": {
+                "items": [{ "id": demote_id, "kind": "memory", "verdict": "nope" }]
+            }
+        })),
+    )
+    .await;
+    assert_eq!(bad_usefulness.status, 400, "{:?}", bad_usefulness.body);
+
+    for _ in 0..3 {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.injected",
+                "sessionKey": "s-live",
+                "agent": "claude-code",
+                "workspace": "ops-usage",
+                "targets": [demote_id, keep_id, stale_bad],
+                "payload": {
+                    "hookEvent": "UserPromptSubmit",
+                    "tokensInjected": 60,
+                    "items": [
+                        { "id": demote_id, "kind": "memory", "tokens": 20 },
+                        { "id": keep_id, "kind": "memory", "tokens": 20 },
+                        { "id": stale_bad, "kind": "memory", "tokens": 20 }
+                    ],
+                    "dropped": []
+                }
+            })),
+        )
+        .await;
+    }
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/events",
+        Some(json!({
+            "kind": "memory.injected",
+            "sessionKey": "s-holdout",
+            "agent": "claude-code",
+            "workspace": "ops-usage",
+            "targets": [demote_id],
+            "payload": {
+                "hookEvent": "UserPromptSubmit",
+                "holdout": true,
+                "tokensInjected": 20,
+                "items": [{ "id": demote_id, "kind": "memory", "tokens": 20 }],
+                "dropped": []
+            }
+        })),
+    )
+    .await;
+
+    for _ in 0..3 {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.usefulness",
+                "sessionKey": "s-live",
+                "agent": "claude-code",
+                "workspace": "ops-usage",
+                "targets": [demote_id, keep_id],
+                "payload": {
+                    "items": [
+                        { "id": demote_id, "kind": "memory", "verdict": "unused", "signal": null },
+                        { "id": keep_id, "kind": "memory", "verdict": "used", "signal": "quote" }
+                    ],
+                    "used": 1,
+                    "unused": 1,
+                    "misleading": 0
+                }
+            })),
+        )
+        .await;
+    }
+
+    for _ in 0..2 {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.used",
+                "workspace": "ops-usage",
+                "targets": [demote_id],
+                "payload": { "verdict": "unused" }
+            })),
+        )
+        .await;
+    }
+
+    for _ in 0..2 {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.usefulness",
+                "sessionKey": "s-mislead",
+                "agent": "codex",
+                "workspace": "ops-usage",
+                "targets": [stale_bad, two_bad],
+                "payload": {
+                    "items": [
+                        { "id": stale_bad, "kind": "memory", "verdict": "misleading", "signal": "correct" },
+                        { "id": two_bad, "kind": "memory", "verdict": "misleading", "signal": "correct" }
+                    ],
+                    "used": 0,
+                    "unused": 0,
+                    "misleading": 2
+                }
+            })),
+        )
+        .await;
+    }
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/events",
+        Some(json!({
+            "kind": "memory.used",
+            "workspace": "ops-usage",
+            "targets": [stale_bad],
+            "payload": { "verdict": "misleading" }
+        })),
+    )
+    .await;
+    for _ in 0..3 {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.used",
+                "workspace": "other-usage",
+                "targets": [other_ws_bad],
+                "payload": { "verdict": "misleading" }
+            })),
+        )
+        .await;
+    }
+
+    let demote_node = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{demote_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        demote_node["properties"]["usage"],
+        json!({ "delivered": 3, "judged": 5, "used": 0, "misleading": 0 }),
+        "{demote_node}"
+    );
+
+    let keep_node = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{keep_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        keep_node["properties"]["usage"],
+        json!({ "delivered": 3, "judged": 3, "used": 3, "misleading": 0 }),
+        "{keep_node}"
+    );
+
+    let untouched_node = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{untouched}"),
+        None,
+    )
+    .await;
+    assert!(
+        untouched_node["properties"].get("usage").is_none(),
+        "{untouched_node}"
+    );
+
+    let after_recall = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "canary cluster deploys bluegreen traffic shifting port 8443",
+            "workspace": "ops-usage",
+            "withMemories": true,
+            "minRelevance": 0.0
+        })),
+    )
+    .await;
+    let after_ids: Vec<String> = after_recall["memories"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing memories: {after_recall}"))
+        .iter()
+        .filter_map(|m| m["id"].as_str().map(str::to_owned))
+        .filter(|id| id == &pair_1 || id == &pair_2)
+        .collect();
+    assert_eq!(
+        after_ids,
+        vec![keep_id.clone(), demote_id.clone()],
+        "expected demoted memory {demote_id} to rank below {keep_id}: {after_recall}"
+    );
+
+    let reuse_ws = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7&workspace=ops-usage",
+        None,
+    )
+    .await;
+    assert_eq!(
+        reuse_ws["retractionCandidates"],
+        json!([{
+            "id": stale_bad,
+            "contentPreview": "legacy staging database listens on port 5432 without tls",
+            "delivered": 3,
+            "judged": 3,
+            "used": 0,
+            "misleading": 3,
+            "workspace": "ops-usage"
+        }]),
+        "{reuse_ws}"
+    );
+
+    let reuse_all = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7",
+        None,
+    )
+    .await;
+    let all_cand_ids: Vec<&str> = reuse_all["retractionCandidates"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing retractionCandidates: {reuse_all}"))
+        .iter()
+        .filter_map(|c| c["id"].as_str())
+        .collect();
+    assert!(all_cand_ids.contains(&stale_bad.as_str()), "{reuse_all}");
+    assert!(all_cand_ids.contains(&other_ws_bad.as_str()), "{reuse_all}");
+    assert!(!all_cand_ids.contains(&two_bad.as_str()), "{reuse_all}");
+
+    let stale_node = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{stale_bad}"),
+        None,
+    )
+    .await;
+    assert!(
+        stale_node.get("invalid_at").is_none() || stale_node["invalid_at"].is_null(),
+        "retraction candidates must never be auto-retracted: {stale_node}"
+    );
+    assert_eq!(
+        stale_node["properties"]["usage"],
+        json!({ "delivered": 3, "judged": 3, "used": 0, "misleading": 3 }),
+        "{stale_node}"
+    );
+
+    live.stop().await;
+}
