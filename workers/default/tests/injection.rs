@@ -1407,3 +1407,185 @@ async fn prompt_recall_records_task_context_while_pre_tool_constraints_do_not() 
     let _ = serve_task.await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn vector_degraded_recall_emits_bm25_warning_on_prompt_and_session_start() {
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/internal/graphs/{graph}/playbooks",
+            get(|| async { Json(json!({"playbooks": []})) }),
+        )
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(|| async {
+                Json(json!({
+                    "context": "",
+                    "truncated": false,
+                    "includedMemories": [{"id": "mem-bm25"}],
+                    "omitted": [],
+                    "settings": {},
+                    "telemetry": {
+                        "vectorUsed": false,
+                        "vectorDegraded": true
+                    },
+                    "memories": [
+                        {
+                            "id": "mem-bm25",
+                            "content": "Always run migrations inside a maintenance window.",
+                            "category": "decision"
+                        }
+                    ]
+                }))
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(|Json(body): Json<Value>| async move {
+                Json(json!({
+                    "event": {
+                        "id": 1,
+                        "at": "2026-12-17T00:00:00.000Z",
+                        "kind": body["kind"],
+                        "actor": "worker",
+                        "targets": [],
+                        "payload": {}
+                    },
+                    "updatedNodes": []
+                }))
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("vector-degraded");
+    let mut cfg = worker_cfg(eng_addr, &dir);
+    cfg.session_instructions = true;
+    cfg.playbook_index = true;
+
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+        let _ = stop_rx.await;
+    }));
+
+    let schema = superaligned_worker::hook::context_schema().unwrap_or_else(|e| panic!("{e}"));
+    let client = aclp::Client::new(aclp::ClientOptions::new(format!("http://{aclp_addr}/aclp")))
+        .unwrap_or_else(|e| panic!("aclp client: {e}"));
+
+    let ws_params: aclp::events::WorkspaceChangedParams = serde_json::from_value(json!({
+        "sessionId": "s-deg-aclp",
+        "change": "opened",
+        "workspace": {"uri": "file:///work/billing", "name": "billing"}
+    }))
+    .unwrap_or_else(|e| panic!("{e}"));
+    client
+        .notify(&ws_params)
+        .unwrap_or_else(|e| panic!("workspace notify: {e}"));
+    client
+        .flush()
+        .await
+        .unwrap_or_else(|e| panic!("workspace flush: {e}"));
+
+    let ss_params: aclp::events::SessionStartedParams = serde_json::from_value(json!({
+        "sessionId": "s-deg-aclp"
+    }))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let ss_reply = client
+        .request(&ss_params, &schema)
+        .await
+        .unwrap_or_else(|e| panic!("session start rpc: {e}"));
+    assert!(
+        ss_reply
+            .warnings
+            .iter()
+            .any(|w| w.contains("BM25") && w.contains("superaligned embeddings status")),
+        "{:?}",
+        ss_reply.warnings
+    );
+    assert!(!ss_reply.context.is_empty(), "{ss_reply:?}");
+
+    let in_params: aclp::events::InputSubmittedParams = serde_json::from_value(json!({
+        "sessionId": "s-deg-aclp",
+        "content": [{"type": "text", "text": "Deploy billing schema migration now"}],
+        "structuredContent": {"cwd": "/work/billing"}
+    }))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let in_reply = client
+        .request(&in_params, &schema)
+        .await
+        .unwrap_or_else(|e| panic!("input submitted rpc: {e}"));
+    assert!(
+        in_reply
+            .warnings
+            .iter()
+            .any(|w| w.contains("BM25") && w.contains("superaligned embeddings status")),
+        "{:?}",
+        in_reply.warnings
+    );
+    assert!(
+        in_reply
+            .context
+            .iter()
+            .any(|c| c.content.contains("maintenance window")),
+        "{in_reply:?}"
+    );
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ss_resp = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=SessionStart"
+        ))
+        .json(&json!({
+            "session_id": "s-deg-http",
+            "cwd": "/work/billing"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("session start http hook: {e}"));
+    assert!(ss_resp.status().is_success());
+    let ss_body: Value = ss_resp.json().await.unwrap_or_else(|e| panic!("{e}"));
+    let ss_sys = ss_body["systemMessage"].as_str().unwrap_or_default();
+    assert!(ss_sys.contains("memory degraded"), "{ss_body}");
+    assert!(ss_sys.contains("BM25"), "{ss_body}");
+
+    let resp = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit"
+        ))
+        .json(&json!({
+            "session_id": "s-deg-http",
+            "prompt": "Deploy billing schema migration now",
+            "cwd": "/work/billing"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("http hook: {e}"));
+    assert!(resp.status().is_success());
+    let body: Value = resp.json().await.unwrap_or_else(|e| panic!("{e}"));
+    let sys = body["systemMessage"].as_str().unwrap_or_default();
+    assert!(sys.contains("memory degraded"), "{body}");
+    assert!(sys.contains("BM25"), "{body}");
+    assert!(
+        body["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .is_some_and(|s| s.contains("maintenance window")),
+        "{body}"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

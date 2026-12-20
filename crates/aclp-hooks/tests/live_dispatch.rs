@@ -110,6 +110,7 @@ async fn live_input_submitted_merges_multiple_servers_and_records_health() {
                     context: vec![ContextItem {
                         content: "Server one memory.".to_owned(),
                     }],
+                    warnings: Vec::new(),
                 })
             }
         }),
@@ -128,6 +129,7 @@ async fn live_input_submitted_merges_multiple_servers_and_records_health() {
                     context: vec![ContextItem {
                         content: "Server two memory.".to_owned(),
                     }],
+                    warnings: Vec::new(),
                 })
             }
         }),
@@ -434,6 +436,7 @@ async fn live_compaction_session_end_and_token_auth_work_end_to_end() {
                     context: vec![ContextItem {
                         content: "Authenticated memory.".to_owned(),
                     }],
+                    warnings: Vec::new(),
                 })
             })
             .notification(move |p: ContextCompactionRequestedParams| {
@@ -486,7 +489,22 @@ async fn live_compaction_session_end_and_token_auth_work_end_to_end() {
     )
     .await;
     assert_eq!(missing_auth.exit_code, 0);
-    assert!(missing_auth.stdout.is_none());
+    let missing_auth_json: Value =
+        serde_json::from_str(missing_auth.stdout.as_deref().unwrap_or_default())
+            .unwrap_or_else(|e| panic!("missing_auth stdout JSON: {e}"));
+    assert!(
+        missing_auth_json["systemMessage"]
+            .as_str()
+            .is_some_and(|s| s.contains("memory offline") && s.contains("no credential")),
+        "{missing_auth_json}"
+    );
+    assert!(
+        !missing_auth
+            .stdout
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Authenticated memory.")
+    );
     let health_no_cred = match load_health(&temp.env) {
         Ok(h) => h,
         Err(err) => panic!("load_health failed: {err}"),
@@ -614,6 +632,7 @@ async fn live_context_cap_and_harness_event_filtering() {
                             content: "tail".to_owned(),
                         },
                     ],
+                    warnings: Vec::new(),
                 })
             }
         }),
@@ -633,6 +652,7 @@ async fn live_context_cap_and_harness_event_filtering() {
                     context: vec![ContextItem {
                         content: "codex only".to_owned(),
                     }],
+                    warnings: Vec::new(),
                 })
             }
         }),
@@ -776,6 +796,7 @@ async fn live_antigravity_install_preserves_siblings_and_delivers_session_turns(
                         context: vec![ContextItem {
                             content: "Antigravity recalled fact.".to_owned(),
                         }],
+                        warnings: Vec::new(),
                     })
                 }
             })
@@ -988,6 +1009,7 @@ async fn live_mid_turn_requests_collect_context_for_session_start_pre_and_post_t
                     context: vec![ContextItem {
                         content: "SessionStart curated note.".to_owned(),
                     }],
+                    warnings: Vec::new(),
                 })
             })
             .request(&tool_schema, |_: ToolRequestedParams| async {
@@ -1010,6 +1032,7 @@ async fn live_mid_turn_requests_collect_context_for_session_start_pre_and_post_t
                     context: vec![ContextItem {
                         content: text.to_owned(),
                     }],
+                    warnings: Vec::new(),
                 })
             }),
         ServerOptions::new(),
@@ -1156,6 +1179,133 @@ async fn live_mid_turn_requests_collect_context_for_session_start_pre_and_post_t
             .is_some_and(|s| s.contains("SessionStart curated note.")),
         "{ag_ss_json}"
     );
+
+    srv.shutdown().await;
+}
+
+#[tokio::test]
+async fn live_offline_prompt_emits_system_message_and_reply_warnings_preserve_health_and_context() {
+    let offline_env = TempEnv::new("offline-prompt");
+    add_server(
+        &offline_env.env,
+        ServerEntry {
+            name: "superaligned".to_owned(),
+            endpoint: "http://127.0.0.1:9/aclp".to_owned(),
+            harnesses: HarnessScope::All,
+            events: vec!["session.started".to_owned(), "input.submitted".to_owned()],
+            requests: vec!["session.started".to_owned(), "input.submitted".to_owned()],
+            auth: ServerAuth::None,
+            on_error: None,
+        },
+    )
+    .unwrap_or_else(|e| panic!("add offline server failed: {e}"));
+
+    for (event, payload) in [
+        (
+            "UserPromptSubmit",
+            r#"{"session_id":"s-off","prompt":"Explain our deploy workflow"}"#,
+        ),
+        ("SessionStart", r#"{"session_id":"s-off"}"#),
+    ] {
+        let out = run_hook(
+            "claude-code",
+            event,
+            payload,
+            RunOptions {
+                env: Some(offline_env.env.clone()),
+                dispatch: DispatchOptions {
+                    request_timeout_ms: Some(1_000),
+                    ..DispatchOptions::default()
+                },
+            },
+        )
+        .await;
+        assert_eq!(out.exit_code, 0, "{event}");
+        let parsed: Value = serde_json::from_str(out.stdout.as_deref().unwrap_or_default())
+            .unwrap_or_else(|e| panic!("{event} invalid stdout JSON: {e}"));
+        let sys = parsed["systemMessage"].as_str().unwrap_or_default();
+        assert!(sys.contains("memory offline"), "{event}: {parsed}");
+        assert!(
+            sys.contains("superaligned service status"),
+            "{event}: {parsed}"
+        );
+        let ctx = parsed["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or_default();
+        assert_eq!(parsed["hookSpecificOutput"]["hookEventName"], event);
+        assert!(ctx.contains("memory offline"), "{event}: {parsed}");
+        assert!(!ctx.contains('\n'), "{event}: {ctx}");
+    }
+
+    let degraded_env = TempEnv::new("degraded-warning");
+    let schema = context_result_schema().unwrap_or_else(|e| panic!("{e}"));
+    let warning = "embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned embeddings status`";
+    let srv = RunningServer::start(
+        Callbacks::new().request(&schema, move |_: InputSubmittedParams| async move {
+            Ok::<_, Infallible>(ContextReply {
+                context: vec![ContextItem {
+                    content: "Keyword recalled fact.".to_owned(),
+                }],
+                warnings: vec![warning.to_owned()],
+            })
+        }),
+        ServerOptions::new(),
+    )
+    .await;
+
+    add_server(
+        &degraded_env.env,
+        ServerEntry {
+            name: "superaligned".to_owned(),
+            endpoint: srv.endpoint.clone(),
+            harnesses: HarnessScope::All,
+            events: vec!["input.submitted".to_owned()],
+            requests: vec!["input.submitted".to_owned()],
+            auth: ServerAuth::None,
+            on_error: None,
+        },
+    )
+    .unwrap_or_else(|e| panic!("add degraded server failed: {e}"));
+
+    let out = run_hook(
+        "claude-code",
+        "UserPromptSubmit",
+        r#"{"session_id":"s-deg","prompt":"Explain our deploy workflow"}"#,
+        RunOptions {
+            env: Some(degraded_env.env.clone()),
+            dispatch: DispatchOptions::default(),
+        },
+    )
+    .await;
+    assert_eq!(out.exit_code, 0);
+    let parsed: Value = serde_json::from_str(out.stdout.as_deref().unwrap_or_default())
+        .unwrap_or_else(|e| panic!("invalid stdout JSON: {e}"));
+    let sys = parsed["systemMessage"].as_str().unwrap_or_default();
+    assert!(sys.starts_with("memory degraded: "), "{parsed}");
+    assert!(sys.contains("superaligned:"), "{parsed}");
+    assert!(sys.contains("BM25"), "{parsed}");
+    assert!(sys.contains("superaligned embeddings status"), "{parsed}");
+    let ctx = parsed["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(ctx.contains("Keyword recalled fact."), "{parsed}");
+
+    let health = load_health(&degraded_env.env).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(health.get("superaligned").map(|e| e.ok), Some(true));
+    assert_eq!(
+        health.get("superaligned").and_then(|e| e.error.as_deref()),
+        None
+    );
+
+    let log_raw = fs::read_to_string(degraded_env.env.hook_log_path())
+        .unwrap_or_else(|e| panic!("read hook log failed: {e}"));
+    let log_entries: Vec<Value> = log_raw
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}")))
+        .collect();
+    assert_eq!(log_entries.len(), 1, "{log_entries:?}");
+    assert_eq!(log_entries[0]["outcome"], "ok");
+    assert!(log_entries[0]["error"].is_null(), "{log_entries:?}");
 
     srv.shutdown().await;
 }

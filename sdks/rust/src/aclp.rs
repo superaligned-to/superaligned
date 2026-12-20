@@ -7,7 +7,7 @@ use crate::client::Client;
 use crate::error::Error;
 use crate::recalls::Recall;
 
-pub const CONTEXT_RESULT_SCHEMA: &str = r#"{"type":"object","properties":{"context":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","minLength":1},"content":{"type":"string"}},"required":["content"],"additionalProperties":false}}},"required":["context"],"additionalProperties":false}"#;
+pub const CONTEXT_RESULT_SCHEMA: &str = r#"{"type":"object","properties":{"context":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","minLength":1},"content":{"type":"string"}},"required":["content"],"additionalProperties":false}},"warnings":{"type":"array","items":{"type":"string"}}},"required":["context"],"additionalProperties":false}"#;
 
 pub const DEFAULT_MAX_ITEMS: usize = 8;
 pub const DEFAULT_MAX_BYTES: usize = 8192;
@@ -46,6 +46,8 @@ impl ContextItem {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextReply {
     pub context: Vec<ContextItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,6 +117,10 @@ pub fn context_result_schema() -> Result<ResultSchema<ContextReply>, SchemaError
                     "required": ["content"],
                     "additionalProperties": false
                 }
+            },
+            "warnings": {
+                "type": "array",
+                "items": { "type": "string" }
             }
         },
         "required": ["context"],
@@ -227,6 +233,7 @@ pub async fn recall_for_input(
     };
     Ok(ContextReply {
         context: build_context_items(items, cfg.max_items, cfg.max_bytes),
+        warnings: Vec::new(),
     })
 }
 

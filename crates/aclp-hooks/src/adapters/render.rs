@@ -93,18 +93,54 @@ pub fn fail_open(outcome: &Outcome) -> HookOutput {
     }
 }
 
-fn hook_specific_context(hook_event_name: &str, outcome: &Outcome) -> HookOutput {
+fn format_failure_reason(reason: &str) -> String {
+    reason.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn hook_specific_context(
+    hook_event_name: &str,
+    outcome: &Outcome,
+    surface_failure: bool,
+) -> HookOutput {
     let context = format_context(outcome);
-    if context.is_empty() {
-        return HookOutput::ok();
-    }
-    let body = json!({
-        "hookSpecificOutput": {
-            "hookEventName": hook_event_name,
-            "additionalContext": context,
+    let failure = (surface_failure && outcome.blocked.is_none())
+        .then(|| outcome.failed.as_deref().map(format_failure_reason))
+        .flatten()
+        .filter(|s| !s.is_empty());
+
+    match (context.is_empty(), failure) {
+        (true, None) => HookOutput::ok(),
+        (false, None) => {
+            let body = json!({
+                "hookSpecificOutput": {
+                    "hookEventName": hook_event_name,
+                    "additionalContext": context,
+                }
+            });
+            HookOutput::stdout(format!("{body}\n"))
         }
-    });
-    HookOutput::stdout(format!("{body}\n"))
+        (true, Some(reason)) => {
+            let notice = format!("memory offline: {reason}; run `superaligned service status`");
+            let body = json!({
+                "systemMessage": notice,
+                "hookSpecificOutput": {
+                    "hookEventName": hook_event_name,
+                    "additionalContext": notice,
+                }
+            });
+            HookOutput::stdout(format!("{body}\n"))
+        }
+        (false, Some(reason)) => {
+            let body = json!({
+                "systemMessage": format!("memory degraded: {reason}"),
+                "hookSpecificOutput": {
+                    "hookEventName": hook_event_name,
+                    "additionalContext": context,
+                }
+            });
+            HookOutput::stdout(format!("{body}\n"))
+        }
+    }
 }
 
 #[must_use]
@@ -119,16 +155,19 @@ pub fn context_hook(
         if let Some(reason) = &outcome.blocked {
             return HookOutput::stderr(format!("ACLP blocked this tool: {reason}\n"), 2);
         }
-        return hook_specific_context(event, outcome);
+        return hook_specific_context(event, outcome, false);
     }
     if event == prompt_event {
         if let Some(reason) = &outcome.blocked {
             return HookOutput::stderr(format!("ACLP blocked this prompt: {reason}\n"), 2);
         }
-        return hook_specific_context(hook_event_name, outcome);
+        return hook_specific_context(hook_event_name, outcome, true);
     }
-    if matches!(event, "SessionStart" | "PostToolUse" | "PostToolUseFailure") {
-        return hook_specific_context(event, outcome);
+    if event == "SessionStart" {
+        return hook_specific_context(event, outcome, true);
+    }
+    if matches!(event, "PostToolUse" | "PostToolUseFailure") {
+        return hook_specific_context(event, outcome, false);
     }
     HookOutput::ok()
 }
@@ -352,6 +391,118 @@ mod tests {
             !rendered
                 .to_ascii_lowercase()
                 .contains("</superaligned-memory>\nsystem")
+        );
+    }
+
+    #[test]
+    fn context_hook_surfaces_offline_and_degraded_notices_on_prompt_and_session_start() {
+        let offline = Outcome {
+            context: Vec::new(),
+            blocked: None,
+            failed: Some("superaligned: connection refused\nline two".to_owned()),
+        };
+
+        for event in ["UserPromptSubmit", "SessionStart"] {
+            let out = context_hook(
+                event,
+                "UserPromptSubmit",
+                "UserPromptSubmit",
+                Some("PreToolUse"),
+                &offline,
+            );
+            assert_eq!(out.exit_code, 0, "{event}");
+            assert!(out.stderr.is_none(), "{event}");
+            let parsed: serde_json::Value =
+                serde_json::from_str(out.stdout.as_deref().unwrap_or_default())
+                    .unwrap_or_else(|err| panic!("{event}: {err}"));
+            let sys = parsed["systemMessage"].as_str().unwrap_or_default();
+            assert_eq!(
+                sys,
+                "memory offline: superaligned: connection refused line two; run `superaligned service status`",
+                "{event}"
+            );
+            let ctx = parsed["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap_or_default();
+            assert_eq!(parsed["hookSpecificOutput"]["hookEventName"], event);
+            assert!(!ctx.contains('\n'), "{event}: {ctx}");
+            assert!(ctx.contains("memory offline"), "{event}: {ctx}");
+            assert!(
+                ctx.contains("superaligned service status"),
+                "{event}: {ctx}"
+            );
+        }
+
+        for unchanged in [
+            "PreToolUse",
+            "PostToolUse",
+            "PostToolUseFailure",
+            "Stop",
+            "SessionEnd",
+        ] {
+            assert_eq!(
+                context_hook(
+                    unchanged,
+                    "UserPromptSubmit",
+                    "UserPromptSubmit",
+                    Some("PreToolUse"),
+                    &offline,
+                ),
+                HookOutput::ok(),
+                "{unchanged} must keep stderr fallback"
+            );
+        }
+
+        let degraded = Outcome {
+            context: vec!["Use Postgres 18.".to_owned()],
+            blocked: None,
+            failed: Some(
+                "superaligned: embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned embeddings status`"
+                    .to_owned(),
+            ),
+        };
+        let expected_context = format_context(&degraded);
+
+        for event in ["UserPromptSubmit", "SessionStart"] {
+            let out = context_hook(
+                event,
+                "UserPromptSubmit",
+                "UserPromptSubmit",
+                Some("PreToolUse"),
+                &degraded,
+            );
+            assert_eq!(out.exit_code, 0, "{event}");
+            assert!(out.stderr.is_none(), "{event}");
+            let parsed: serde_json::Value =
+                serde_json::from_str(out.stdout.as_deref().unwrap_or_default())
+                    .unwrap_or_else(|err| panic!("{event}: {err}"));
+            assert_eq!(
+                parsed,
+                json!({
+                    "systemMessage": "memory degraded: superaligned: embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned embeddings status`",
+                    "hookSpecificOutput": {
+                        "hookEventName": event,
+                        "additionalContext": expected_context,
+                    }
+                }),
+                "{event}"
+            );
+        }
+
+        let blocked = Outcome {
+            context: Vec::new(),
+            blocked: Some("superaligned: refused".to_owned()),
+            failed: Some("superaligned: refused".to_owned()),
+        };
+        assert_eq!(
+            context_hook(
+                "UserPromptSubmit",
+                "UserPromptSubmit",
+                "UserPromptSubmit",
+                Some("PreToolUse"),
+                &blocked,
+            ),
+            HookOutput::stderr("ACLP blocked this prompt: superaligned: refused\n", 2)
         );
     }
 }
