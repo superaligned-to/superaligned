@@ -652,3 +652,170 @@ async fn memory_about_a_deleted_function_is_not_injected_and_is_marked_stale_unl
     let _ = serve_task.await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn stale_repo_memories_are_dropped_before_injection() {
+    let repo = tmp_dir("stale-repo");
+    for d in [".git", ".github/workflows"] {
+        std::fs::create_dir_all(repo.join(d)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    for (f, body) in [
+        (".github/workflows/ci.yml", "name: CI\n"),
+        ("rust-toolchain.toml", "[toolchain]\nchannel = \"1.98.0\"\n"),
+        ("package.json", r#"{"scripts":{"fmt":"cargo fmt"}}"#),
+    ] {
+        std::fs::write(repo.join(f), body).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let ws = repo
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let cwd = repo.to_string_lossy().into_owned();
+
+    let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let applies: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let (events_route, applies_route) = (Arc::clone(&events), Arc::clone(&applies));
+    let memories = json!([
+        {"id": "mem-dotpath", "content": "CI runs .github/workflows/ui.yml on every PR.", "category": "fact", "workspace": ws, "codePaths": [".github/workflows/ui.yml"]},
+        {"id": "mem-uiqa", "content": "The ui-qa workflow must pass before merge.", "category": "fact", "workspace": ws},
+        {"id": "mem-yml", "content": "CI runs ui.yml and telegram.yml on every push.", "category": "fact", "workspace": ws},
+        {"id": "mem-nightly", "content": "Format with the nightly-2026-06-20 toolchain.", "category": "fact", "workspace": ws},
+        {"id": "mem-script", "content": "Before pushing, run `pnpm run check:ui`.", "category": "fact", "workspace": ws},
+        {"id": "mem-ok", "content": "The ci.yml workflow runs `pnpm run fmt` on the 1.98.0 toolchain.", "category": "fact", "workspace": ws, "codePaths": [".github/workflows/ci.yml"]},
+        {"id": "mem-other", "content": "The ui.yml workflow runs the UI checks.", "category": "fact", "workspace": "other-repo"}
+    ]);
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(_body): Json<Value>| {
+                let memories = memories.clone();
+                async move {
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [],
+                        "omitted": [],
+                        "playbookIds": [],
+                        "settings": {},
+                        "memories": memories,
+                        "playbooks": []
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/apply",
+            post(move |Json(body): Json<Value>| {
+                let sink = Arc::clone(&applies_route);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(body);
+                    }
+                    Json(json!({"revision": 1, "results": []}))
+                }
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| {
+                let sink = Arc::clone(&events_route);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(body.clone());
+                    }
+                    Json(json!({
+                        "event": {
+                            "id": 1,
+                            "at": "2026-12-18T00:00:00.000Z",
+                            "kind": body["kind"],
+                            "actor": "worker",
+                            "targets": [],
+                            "payload": {}
+                        },
+                        "updatedNodes": []
+                    }))
+                }
+            }),
+        );
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("stale-state");
+    let mut cfg = worker_cfg(eng_addr, &dir);
+    cfg.inject_max_items = 20;
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+        let _ = stop_rx.await;
+    }));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let url = format!("http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit");
+    let resp = http
+        .post(&url)
+        .json(&json!({"session_id": "s-stale", "prompt": "Fix the failing CI format check", "cwd": cwd}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("hook: {e}"));
+    assert!(resp.status().is_success());
+    let mut waited = 0;
+    while (events.lock().map_or(0, |g| g.len()) < 1 || applies.lock().map_or(0, |g| g.len()) < 1)
+        && waited < 100
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        waited += 1;
+    }
+    let got = events.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(got.len(), 1, "{got:?}");
+    let p = &got[0]["payload"];
+    for id in ["mem-ok", "mem-other"] {
+        assert!(find(&p["items"], "id", id).is_some(), "{id}: {p}");
+    }
+    let stale = find(&p["dropped"], "reason", "stale").unwrap_or_else(|| panic!("{p}"));
+    assert_eq!(stale["kind"], "memory");
+    assert_eq!(
+        stale["ids"],
+        json!([
+            "mem-dotpath",
+            "mem-uiqa",
+            "mem-yml",
+            "mem-nightly",
+            "mem-script"
+        ]),
+        "{p}"
+    );
+    for id in [
+        "mem-dotpath",
+        "mem-uiqa",
+        "mem-yml",
+        "mem-nightly",
+        "mem-script",
+    ] {
+        assert!(find(&p["items"], "id", id).is_none(), "{id}: {p}");
+    }
+    let batches = applies.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(
+        batches,
+        vec![json!({"operations": [
+            {"op": "update_lifecycle", "target_id": "mem-dotpath", "status": "dormant"},
+            {"op": "update_attributes", "target_id": "mem-dotpath", "patch": {"dormantReason": "stale: .github/workflows/ui.yml not found"}}
+        ]})]
+    );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&repo);
+}

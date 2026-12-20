@@ -49,7 +49,11 @@ fn push(list: &mut Vec<String>, v: String) {
 fn code_path(tok: &str) -> Option<String> {
     let tok = tok.trim_matches(|c: char| matches!(c, '`' | '*' | '{' | '}'));
     let tok = tok.trim_end_matches(['.', ':', '!', '?']);
-    if tok.contains("://") || tok.starts_with(['/', '~', '.', '-']) {
+    if tok.contains("://")
+        || tok.starts_with(['/', '~', '-'])
+        || tok.starts_with("./")
+        || tok.starts_with("..")
+    {
         return None;
     }
     let path = tok
@@ -111,9 +115,21 @@ mod tests {
     #[test]
     fn code_anchor_skips_urls_absolute_and_home_paths() {
         let a = code_anchors(
-            "See https://example.com/a/b.html, /etc/hosts.conf, ~/notes/todo.md and ../up/x.rs and and/or 1/2.5",
+            "See https://example.com/a/b.html, /etc/hosts.conf, ~/notes/todo.md, ./a/b.rs, ../up/x.rs, ..hidden/x.rs, -flag/x.rs and and/or 1/2.5",
         );
         assert!(a.is_empty());
+        assert!(a.symbols.is_empty());
+    }
+
+    #[test]
+    fn code_anchor_extracts_dot_prefixed_repo_paths() {
+        let a = code_anchors(
+            "Workflow `.github/workflows/ui.yml:12` and `.cargo/config.toml` run checks.",
+        );
+        assert_eq!(
+            a.paths,
+            vec![".github/workflows/ui.yml", ".cargo/config.toml"]
+        );
         assert!(a.symbols.is_empty());
     }
 
