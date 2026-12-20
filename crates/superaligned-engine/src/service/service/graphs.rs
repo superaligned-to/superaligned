@@ -580,6 +580,7 @@ impl GraphServices {
                     Fault::service(ServiceCode::Conflict, msg)
                 } else if msg.contains("Invalid graph name")
                     || msg.contains("cannot unset default graph")
+                    || msg.contains("ontology graph cannot be set as the default graph")
                 {
                     Fault::bad_request(msg)
                 } else {

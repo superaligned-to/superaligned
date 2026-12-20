@@ -209,3 +209,80 @@ async fn boot_serves_healthz_early_reports_warming_and_recovers_after_derive() {
         .await
         .unwrap_or_else(|e| panic!("drop side graph: {e}"));
 }
+
+#[tokio::test]
+async fn boot_reports_renamed_default_graph_in_startup_warming() {
+    let dir = temp_dir("memory-boot-renamed-default-");
+    let graphs = Graphs::new(dir.store().clone());
+    graphs
+        .update_graph(DEFAULT_GRAPH, Some("personal"), None)
+        .await
+        .unwrap_or_else(|e| panic!("rename default: {e}"));
+
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let entered_hook = Arc::clone(&entered);
+    let release_hook = Arc::clone(&release);
+    let before_derive: DeriveHook = Arc::new(move |name: &str| {
+        let block = name == "personal";
+        let entered = Arc::clone(&entered_hook);
+        let release = Arc::clone(&release_hook);
+        Box::pin(async move {
+            if block {
+                entered.notify_one();
+                release.notified().await;
+            }
+        })
+    });
+
+    let raw = json!({
+        "database_url": dir.database_url(),
+        "listen_address": "127.0.0.1",
+    });
+    let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
+    let live = boot(
+        cfg,
+        BootOpts {
+            port: Some(0),
+            warm_wait: Some(Duration::from_millis(150)),
+            before_derive: Some(before_derive),
+            ..BootOpts::default()
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let port = live.port();
+
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .unwrap_or_else(|_| panic!("renamed default graph never entered derive hook"));
+
+    let (status, healthz) = call(port, "GET", "/healthz", None).await;
+    assert_eq!(status, 200, "{healthz}");
+    let warming: Vec<&str> = healthz["startup"]["warming"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        warming.contains(&"personal"),
+        "expected personal in warming: {healthz}"
+    );
+    assert!(
+        !warming.contains(&DEFAULT_GRAPH),
+        "must not report hardcoded default in warming: {healthz}"
+    );
+
+    release.notify_one();
+    for _ in 0..40 {
+        let (st, _) = call(port, "GET", "/readyz", None).await;
+        if st == 200 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let (st, _) = call(port, "GET", "/readyz", None).await;
+    assert_eq!(st, 200);
+    live.stop().await;
+}

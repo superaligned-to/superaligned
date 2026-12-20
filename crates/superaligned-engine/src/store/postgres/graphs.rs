@@ -22,7 +22,7 @@ const INSERT_GRAPH: &str = "insert into graphs(name, ontology_graph, ontology_re
 const RENAME_GRAPH: &str = "update graphs set name = $2, schema_name = $3 where name = $1";
 const RENAME_GRAPH_ONTOLOGY_REFS: &str =
     "update graphs set ontology_graph = $2 where ontology_graph = $1";
-const RENAME_TOKEN_GRANTS: &str = "update token_grants set graph = $2 where graph = $1";
+const MERGE_TOKEN_GRANTS: &str = "insert into token_grants(token_id, graph, scopes) select token_id, $2, scopes from token_grants where graph = $1 on conflict (token_id, graph) do update set scopes = token_grants.scopes | excluded.scopes";
 const CLEAR_DEFAULT_GRAPH: &str =
     "update graphs set is_default = false where is_default and name <> $1";
 const SET_DEFAULT_GRAPH: &str = "update graphs set is_default = true where name = $1";
@@ -90,7 +90,7 @@ async fn open_with_pool(
         .await
         .map_err(store_error)?;
     let migrated = async {
-        if schema == DEFAULT_SCHEMA && graph == DEFAULT_GRAPH {
+        if owns_pool && schema == DEFAULT_SCHEMA {
             schema::rename_legacy(migration.client()).await?;
         }
         let opened = schema::migrate(&migration.client_arc(), &schema).await?;
@@ -100,7 +100,7 @@ async fn open_with_pool(
                 .vectors
                 .set(super::vectors::VectorBackend::pgvector(vs));
         }
-        if graph == DEFAULT_GRAPH {
+        if owns_pool {
             schema::install_catalog(migration.client()).await?;
         }
         Ok(opened)
@@ -364,9 +364,6 @@ impl Graphs {
         };
         let stored_schema: Option<String> = row.get(5);
         let schema = self.effective_schema(name, stored_schema.as_deref())?;
-        if schema == self.default.schema() && name == self.default.graph() {
-            return Ok(Some(self.default.clone()));
-        }
         let store = self.sibling(name, schema).await?;
         open.insert(name.to_owned(), store.clone());
         Ok(Some(store))
@@ -403,11 +400,16 @@ impl Graphs {
                 else {
                     return Ok(None);
                 };
-                let current_is_default: bool = row.get(4);
+                let current = graph_of(&row);
                 let stored_schema: Option<String> = row.get(5);
-                if is_default == Some(false) && current_is_default {
+                if is_default == Some(false) && current.is_default {
                     return Err(StoreError::message(
                         "cannot unset default graph directly; set is_default: true on another graph",
+                    ));
+                }
+                if is_default == Some(true) && current.ontology_ref.is_metamodel() {
+                    return Err(StoreError::message(
+                        "ontology graph cannot be set as the default graph",
                     ));
                 }
                 let mut active_name = name.to_owned();
@@ -434,7 +436,11 @@ impl Graphs {
                         .await
                         .map_err(store_error)?;
                     client
-                        .execute(RENAME_TOKEN_GRANTS, &[&name, &target])
+                        .execute(MERGE_TOKEN_GRANTS, &[&name, &target])
+                        .await
+                        .map_err(store_error)?;
+                    client
+                        .execute(DELETE_GRANTS, &[&name])
                         .await
                         .map_err(store_error)?;
                     let quoted = quote_schema(&resolved_schema);
@@ -445,6 +451,12 @@ impl Graphs {
                         .map_err(store_error)?
                         .get(0);
                     if has_nodes.is_some() {
+                        let lock_nodes =
+                            format!("lock table {quoted}.nodes in share row exclusive mode");
+                        client
+                            .execute(&lock_nodes, &[])
+                            .await
+                            .map_err(store_error)?;
                         let rename_ns = format!(
                             "update {quoted}.nodes set properties = jsonb_set(properties, '{{namespace}}', to_jsonb($2::text), false) where properties->>'namespace' = $1"
                         );
@@ -476,10 +488,17 @@ impl Graphs {
                 Ok(after.as_ref().map(graph_of))
             })
             .await?;
-        if updated.is_some() {
-            open.remove(name);
-            if let Some(target) = new_name {
-                open.remove(target);
+        if updated.is_some() && new_name.is_some_and(|target| target != name) {
+            if let Some(old_store) = open.remove(name)
+                && !old_store.backend().owns_pool
+            {
+                old_store.close().await?;
+            }
+            if let Some(target) = new_name
+                && let Some(stale) = open.remove(target)
+                && !stale.backend().owns_pool
+            {
+                stale.close().await?;
             }
         }
         Ok(updated)
@@ -540,9 +559,9 @@ impl Graphs {
                 Ok(Some(schema))
             })
             .await?;
-        if let Some(schema) = dropped_schema {
+        if dropped_schema.is_some() {
             if let Some(store) = open.remove(name)
-                && schema != self.default.schema()
+                && !store.backend().owns_pool
             {
                 store.close().await?;
             }

@@ -182,6 +182,11 @@ pub async fn boot(cfg: Config, opts: BootOpts) -> Result<Booted, BootError> {
     record_phase(&startup, "store open", &mut at);
     let storage = Arc::new(store.storage());
     let graphs = Arc::new(Graphs::new(store.clone()));
+    let initial_default = graphs
+        .default_graph_name()
+        .await
+        .unwrap_or_else(|_| DEFAULT_GRAPH.to_owned());
+    startup.set_warming_default(initial_default);
     let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> = Box::new(move || {
         tokio::spawn(async move {
             let _ = store.close().await;

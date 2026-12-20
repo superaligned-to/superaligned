@@ -581,3 +581,141 @@ async fn graph_rename_movable_default_and_base_schema_deletion_preserve_data() {
     crate::store::tests_support::drop_schema(&url, &schema).await;
     crate::store::tests_support::drop_schema(&url, company.schema()).await;
 }
+
+#[tokio::test]
+async fn creating_sibling_named_default_does_not_install_catalog_tables_and_rename_closes_stale_handles()
+ {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let graphs = Graphs::new(store.clone());
+
+    let stale_default = graphs
+        .open_graph("default")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("default open"));
+    put(&stale_default, "mem-a", "original default data").await;
+
+    let work = graphs
+        .create_graph("work")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    graphs
+        .update_graph("work", None, Some(true))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    graphs
+        .update_graph("default", Some("personal"), None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    assert!(
+        stale_default
+            .storage()
+            .get_memory_by_id("mem-a", None)
+            .await
+            .is_err(),
+        "stale handle to renamed graph must be closed"
+    );
+
+    let sibling_default = graphs
+        .create_graph("default")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_ne!(sibling_default.schema(), schema);
+    put(&sibling_default, "mem-b", "sibling default data").await;
+    assert_eq!(
+        content(&sibling_default, "mem-b").await.as_deref(),
+        Some("sibling default data")
+    );
+
+    let catalog_table = format!("\"{}\".graphs", sibling_default.schema());
+    let has_catalog: Option<String> = store
+        .backend()
+        .work_client()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .client()
+        .query_one("select to_regclass($1)::text", &[&catalog_table])
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .get(0);
+    assert_eq!(
+        has_catalog, None,
+        "sibling graph named default must not install catalog tables"
+    );
+
+    assert_eq!(graphs.drop_graph("default").await.ok(), Some(true));
+    assert_eq!(graphs.drop_graph("personal").await.ok(), Some(true));
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+    crate::store::tests_support::drop_schema(&url, work.schema()).await;
+}
+
+#[tokio::test]
+async fn rename_merges_overlapping_token_grants_and_rejects_metamodel_as_default() {
+    use crate::core::ontology::GraphOntology;
+
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let graphs = Graphs::new(store.clone());
+
+    let onto = graphs
+        .create_graph_with("onto_meta", &GraphOntology::Metamodel)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        refusal(graphs.update_graph("onto_meta", None, Some(true)).await)
+            .contains("ontology graph cannot be set as the default graph")
+    );
+
+    let alpha = graphs
+        .create_graph("alpha")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    run(
+        &store,
+        "insert into users(id, kind, name) values ('u1', 'user', 'Ada');
+         insert into tokens(id, hash, user_id) values ('t1', 'h1', 'u1');
+         insert into token_grants(token_id, graph, scopes) values ('t1', 'alpha', 1), ('t1', 'beta', 2);",
+    )
+    .await;
+
+    let renamed = graphs
+        .update_graph("alpha", Some("beta"), None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("beta missing"));
+    assert_eq!(renamed.name, "beta");
+
+    let old_grants = count(
+        &store,
+        "select count(*) from token_grants where graph = $1",
+        "alpha",
+    )
+    .await;
+    assert_eq!(old_grants, 0);
+    let merged_scopes: i16 = store
+        .backend()
+        .work_client()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .client()
+        .query_one(
+            "select scopes from token_grants where token_id = 't1' and graph = 'beta'",
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .get(0);
+    assert_eq!(merged_scopes, 3);
+
+    assert_eq!(graphs.drop_graph("beta").await.ok(), Some(true));
+    assert_eq!(graphs.drop_graph("onto_meta").await.ok(), Some(true));
+    drop((alpha, onto));
+    finish(&url, &schema, store).await;
+}

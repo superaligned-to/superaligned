@@ -81,8 +81,13 @@ fn round_ms(ms: f64) -> f64 {
 impl Startup {
     #[must_use]
     pub fn new() -> Self {
+        Self::with_default_graph(DEFAULT_GRAPH)
+    }
+
+    #[must_use]
+    pub fn with_default_graph(default_graph: impl Into<String>) -> Self {
         let mut warming = BTreeSet::new();
-        warming.insert(DEFAULT_GRAPH.to_owned());
+        warming.insert(default_graph.into());
         let (ontology_tx, ontology_rx) = watch::channel(OntologyStatus::Pending);
         Self {
             inner: Mutex::new(StartupInner {
@@ -94,6 +99,14 @@ impl Startup {
             }),
             ontology_tx,
             ontology_rx,
+        }
+    }
+
+    pub fn set_warming_default(&self, name: impl Into<String>) {
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.state == StartupState::Starting {
+            guard.warming.clear();
+            guard.warming.insert(name.into());
         }
     }
 

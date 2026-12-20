@@ -2066,6 +2066,16 @@ async fn patch_graph_renames_moves_default_and_blocks_deleting_current_default()
     let (st, _, _) = req(port, "DELETE", "/v1/graphs/work", None, None).await;
     assert_eq!(st, 400);
 
+    let (st, v, _) = req(
+        port,
+        "PATCH",
+        "/v1/graphs/ontology_default",
+        Some(&json!({"is_default": true})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 400, "{v}");
+
     let (st, deleted, _) = req(port, "DELETE", "/v1/graphs/personal", None, None).await;
     assert_eq!(st, 200, "{deleted}");
     assert_eq!(deleted["deleted"], true);

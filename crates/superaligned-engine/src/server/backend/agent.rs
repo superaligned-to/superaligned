@@ -181,7 +181,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
             async {
                 let req = recall_in(body)?;
                 let permit = c.permit()?;
-                let svc = b.default_graph().await?;
+                let svc = b.graph_service(c.graph.as_str()).await?;
                 let started = Instant::now();
                 let res = telemetry::in_span_with_outcome(
                     "memory.recall",
@@ -299,7 +299,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
         }
         "GET /v1/health" => {
             async {
-                let svc = b.default_graph().await?;
+                let svc = b.graph_service(c.graph.as_str()).await?;
                 Ok(Out::Json(svc.health().await))
             }
             .await

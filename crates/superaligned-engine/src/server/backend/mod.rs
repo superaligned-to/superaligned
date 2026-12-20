@@ -40,13 +40,6 @@ impl ServiceBackend {
         }
     }
 
-    pub(crate) async fn default_graph_name(&self) -> Result<String, Fail> {
-        self.graphs
-            .default_graph_name()
-            .await
-            .map_err(|f| fail_of(&f))
-    }
-
     pub(crate) async fn is_default_graph(&self, name: &str) -> bool {
         self.graphs
             .default_graph_name()
@@ -57,12 +50,34 @@ impl ServiceBackend {
 
     pub(crate) async fn ensure_ontology_ready(&self) -> Result<(), Fail> {
         let deadline = tokio::time::Instant::now() + self.warm_wait;
-        let default_name = self
-            .graphs
-            .default_graph_name()
-            .await
-            .unwrap_or_else(|_| DEFAULT_GRAPH.to_owned());
-        self.wait_ontology_until(deadline, &default_name).await
+        match self.startup.wait_ontology_until(deadline).await {
+            Ok(()) => Ok(()),
+            Err(WaitOntologyError::Warming) => {
+                let graph = self
+                    .graphs
+                    .default_graph_name()
+                    .await
+                    .unwrap_or_else(|_| DEFAULT_GRAPH.to_owned());
+                Err(Fail::coded(
+                    503,
+                    WARMING,
+                    format!("graph {graph} is warming up; retry shortly"),
+                ))
+            }
+            Err(WaitOntologyError::Failed(msg)) => {
+                Err(Fail::new(503, format!("server startup failed: {msg}")))
+            }
+        }
+    }
+
+    pub(crate) async fn ensure_graph_ontology_ready(&self, name: &str) -> Result<(), Fail> {
+        if self.startup.default_state() == DefaultState::Ready {
+            return Ok(());
+        }
+        if name == DEFAULT_ONTOLOGY_GRAPH || self.is_default_graph(name).await {
+            self.ensure_ontology_ready().await?;
+        }
+        Ok(())
     }
 
     async fn wait_ontology_until(
@@ -88,15 +103,17 @@ impl ServiceBackend {
         name: &str,
     ) -> Result<Arc<MemoryService<PostgresStorage>>, Fail> {
         let deadline = tokio::time::Instant::now() + self.warm_wait;
-        let is_default = self.is_default_graph(name).await;
-        if is_default || name == DEFAULT_ONTOLOGY_GRAPH {
-            self.wait_ontology_until(deadline, name).await?;
-            if is_default && self.startup.default_state() == DefaultState::Failed {
-                let msg = self
-                    .startup
-                    .error()
-                    .unwrap_or_else(|| "default graph startup failed".to_owned());
-                return Err(Fail::new(503, format!("server startup failed: {msg}")));
+        if self.startup.default_state() != DefaultState::Ready {
+            let is_default = self.is_default_graph(name).await;
+            if is_default || name == DEFAULT_ONTOLOGY_GRAPH {
+                self.wait_ontology_until(deadline, name).await?;
+                if is_default && self.startup.default_state() == DefaultState::Failed {
+                    let msg = self
+                        .startup
+                        .error()
+                        .unwrap_or_else(|| "default graph startup failed".to_owned());
+                    return Err(Fail::new(503, format!("server startup failed: {msg}")));
+                }
             }
         }
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -104,11 +121,6 @@ impl ServiceBackend {
             .get_bounded(name, remaining)
             .await
             .map_err(|f| fail_of(&f))
-    }
-
-    pub(crate) async fn default_graph(&self) -> Result<Arc<MemoryService<PostgresStorage>>, Fail> {
-        let name = self.default_graph_name().await?;
-        self.graph_service(&name).await
     }
 }
 
