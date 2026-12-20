@@ -347,8 +347,8 @@
         },
         "scope": {
           "type": "string",
-          "enum": ["user", "workspace", "org"],
-          "description": "optional alignment scope (user, workspace, or org)"
+          "enum": ["user", "workspace", "org", "task"],
+          "description": "optional alignment scope (user, workspace, org, or task; task expires after 3 days unless invalid_at is set)"
         },
         "supersedes": {
           "type": "array",
@@ -701,8 +701,8 @@
         },
         "scope": {
           "type": "string",
-          "enum": ["user", "workspace", "org"],
-          "description": "optional alignment scope (user, workspace, or org)"
+          "enum": ["user", "workspace", "org", "task"],
+          "description": "optional alignment scope (user, workspace, org, or task; task expires after 3 days unless invalid_at is set)"
         },
         "tags": {
           "type": "array",
@@ -1121,7 +1121,7 @@
                   },
                   "scope": {
                     "type": "string",
-                    "enum": ["user", "workspace", "org"]
+                    "enum": ["user", "workspace", "org", "task"]
                   },
                   "derived_from": {
                     "type": "array",

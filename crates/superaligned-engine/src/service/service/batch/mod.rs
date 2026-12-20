@@ -2049,7 +2049,15 @@ fn rejects_task_brief(op: &BatchWriteOp) -> bool {
             .get(..5)
             .is_some_and(|p| p.eq_ignore_ascii_case("role:"))
     });
-    rule && !role && is_task_brief(&op.content)
+    let task_scoped = op
+        .scope
+        .as_deref()
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("task"))
+        || op
+            .tags
+            .as_deref()
+            .is_some_and(crate::core::write_envelope::has_task_tag);
+    rule && !role && !task_scoped && is_task_brief(&op.content)
 }
 
 mod corpus;

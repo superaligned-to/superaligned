@@ -1532,3 +1532,15 @@ async fn anthropic_handles_401_redaction_429_backoff_500_retry_and_write_now() {
     assert_eq!(final_tools[0]["name"], "batch");
     let _ = std::fs::remove_dir_all(&rounds_dir);
 }
+
+#[test]
+fn extraction_prompt_instructs_task_tags_lifecycle_expiry_and_separate_durable_preferences() {
+    let prompt = superaligned_worker::agent::PROMPT;
+    assert!(prompt.contains("scope=\"task\""), "{prompt}");
+    assert!(prompt.contains("task:<ref>"), "{prompt}");
+    assert!(prompt.contains("update_lifecycle"), "{prompt}");
+    assert!(prompt.contains("invalid_at"), "{prompt}");
+    assert!(prompt.contains("merged or closed"), "{prompt}");
+    assert!(prompt.contains("durable user preference"), "{prompt}");
+    assert!(prompt.contains("scope=\"user\""), "{prompt}");
+}

@@ -7,6 +7,20 @@ use crate::core::types::{
 use crate::core::vocab::{NAME_MAX, Vocabulary};
 use serde_json::Value;
 
+pub const TASK_TTL_DAYS: i64 = 3;
+pub const TASK_TTL_MS: f64 = (TASK_TTL_DAYS * 24 * 60 * 60 * 1000) as f64;
+
+#[must_use]
+pub fn has_task_tag(tags: &[String]) -> bool {
+    tags.iter().any(|tag| {
+        let trimmed = tag.trim();
+        trimmed.len() > 5
+            && trimmed
+                .get(..5)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("task:"))
+    })
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct MemoryWriteInput {
     pub content: String,
@@ -141,19 +155,10 @@ pub fn compose_memory_envelope_in(
         None => None,
         Some(value) => Some(require_instant(value, "validAt")?),
     };
-    let invalid_at = match &input.invalid_at {
+    let explicit_invalid_at = match &input.invalid_at {
         None => None,
         Some(value) => Some(require_instant(value, "invalidAt")?),
     };
-    if let (Some(valid), Some(invalid)) = (&valid_at, &invalid_at) {
-        let (valid, invalid) = (
-            crate::core::temporal::parse_instant(valid).unwrap_or(f64::NAN),
-            crate::core::temporal::parse_instant(invalid).unwrap_or(f64::NAN),
-        );
-        if invalid <= valid {
-            return Err(fatal("invalidAt must be strictly after validAt"));
-        }
-    }
 
     let mut observed_at = context.now.clone();
     if let Some(value) = &input.observed_at {
@@ -243,14 +248,31 @@ pub fn compose_memory_envelope_in(
         None => None,
         Some(raw) => {
             let norm = raw.trim().to_ascii_lowercase();
-            if !matches!(norm.as_str(), "user" | "workspace" | "org") {
+            if !matches!(norm.as_str(), "user" | "workspace" | "org" | "task") {
                 return Err(fatal(format!(
-                    "scope must be 'user', 'workspace', or 'org', got {raw:?}"
+                    "scope must be 'user', 'workspace', 'org', or 'task', got {raw:?}"
                 )));
             }
             Some(norm)
         }
     };
+    let is_task_scoped =
+        scope.as_deref() == Some("task") || tags.as_deref().is_some_and(has_task_tag);
+    let invalid_at = match explicit_invalid_at {
+        Some(explicit) => Some(explicit),
+        None if is_task_scoped => crate::core::temporal::parse_instant(&created_at)
+            .and_then(|ms| crate::core::temporal::iso_instant(ms + TASK_TTL_MS)),
+        None => None,
+    };
+    if let (Some(valid), Some(invalid)) = (&valid_at, &invalid_at) {
+        let (valid, invalid) = (
+            crate::core::temporal::parse_instant(valid).unwrap_or(f64::NAN),
+            crate::core::temporal::parse_instant(invalid).unwrap_or(f64::NAN),
+        );
+        if invalid <= valid {
+            return Err(fatal("invalidAt must be strictly after validAt"));
+        }
+    }
     let effective_origin = input.origin.unwrap_or(MemoryOrigin::Explicit);
     let initial_status = match input.status {
         Some(status @ (MemoryStatus::Active | MemoryStatus::Candidate | MemoryStatus::Dormant)) => {
@@ -699,5 +721,63 @@ mod tests {
             .err()
             .unwrap_or_else(|| panic!("refused"));
         assert_eq!(error.message, "invalidAt must be strictly after validAt");
+    }
+
+    #[test]
+    fn task_scoped_writes_default_invalid_at_to_three_days_after_created() {
+        let mut by_scope = input("Merge ORB-785 PR after CI passes");
+        by_scope.scope = Some("task".to_owned());
+        let sealed = compose_memory_envelope_in(&by_scope, &context(), &FIXTURE)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(sealed.frontmatter.scope(), Some("task"));
+        assert_eq!(
+            sealed.frontmatter.invalid_at(),
+            Some("2026-03-04T10:00:00.000Z")
+        );
+
+        let mut by_tag = input("After PR #84 merges, release v0.6.14");
+        by_tag.tags = Some(vec!["task:pr#84".to_owned()]);
+        let sealed_tag = compose_memory_envelope_in(&by_tag, &context(), &FIXTURE)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            sealed_tag.frontmatter.invalid_at(),
+            Some("2026-03-04T10:00:00.000Z")
+        );
+
+        let mut explicit = input("Release after PR #84 merges");
+        explicit.scope = Some("task".to_owned());
+        explicit.tags = Some(vec!["task:pr#84".to_owned()]);
+        explicit.invalid_at = Some("2026-03-02T12:00:00.000Z".to_owned());
+        let sealed_explicit = compose_memory_envelope_in(&explicit, &context(), &FIXTURE)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            sealed_explicit.frontmatter.invalid_at(),
+            Some("2026-03-02T12:00:00.000Z")
+        );
+
+        for durable in ["user", "workspace", "org"] {
+            let mut write = input("Merge completed work to main");
+            write.scope = Some(durable.to_owned());
+            let sealed_durable = compose_memory_envelope_in(&write, &context(), &FIXTURE)
+                .unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(sealed_durable.frontmatter.scope(), Some(durable));
+            assert_eq!(
+                sealed_durable.frontmatter.invalid_at(),
+                None,
+                "durable scope {durable} must not get a default invalid_at"
+            );
+        }
+
+        let mut bad_scope = input("Bad scope");
+        bad_scope.scope = Some("ephemeral".to_owned());
+        let err = compose_memory_envelope_in(&bad_scope, &context(), &FIXTURE)
+            .err()
+            .unwrap_or_else(|| panic!("expected invalid scope error"));
+        assert!(
+            err.message
+                .starts_with("scope must be 'user', 'workspace', 'org', or 'task'"),
+            "{}",
+            err.message
+        );
     }
 }
