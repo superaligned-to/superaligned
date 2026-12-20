@@ -1445,10 +1445,10 @@ async fn batch_rejects_untagged_task_brief_rules_and_writes_the_rest() {
     let graph = GraphName::default();
 
     let brief = BatchWriteOp::new(
-        "For Endurance repository tasks, do not modify files outside the card worktree.",
+        "For Orbit repository tasks, do not modify files outside the card worktree.",
         "preference",
     );
-    let rule = BatchWriteOp::new("Always use pnpm; never npm or yarn.", "principle");
+    let rule = BatchWriteOp::new("Always use yarn workspaces for Acme scripts.", "principle");
     let mut role = BatchWriteOp::new(
         "Reviewer role: do not edit files and report verified findings.",
         "principle",
@@ -1471,7 +1471,7 @@ async fn batch_rejects_untagged_task_brief_rules_and_writes_the_rest() {
             },
         )
         .await
-        .unwrap();
+        .unwrap_or_else(|e| panic!("{e}"));
 
     assert_eq!(
         out.results[0],
@@ -1485,10 +1485,111 @@ async fn batch_rejects_untagged_task_brief_rules_and_writes_the_rest() {
         .storage
         .read_all_memories(Some("default"))
         .await
-        .unwrap()
+        .unwrap_or_else(|e| panic!("{e}"))
         .iter()
         .map(|m| m.content.trim().to_owned())
         .collect();
     assert_eq!(contents.len(), 2);
-    assert!(!contents.iter().any(|c| c.contains("Endurance repository")));
+    assert!(!contents.iter().any(|c| c.contains("Orbit repository")));
+}
+
+#[tokio::test]
+async fn batch_skips_ops_referencing_rejected_task_brief_ref_ids_without_aborting() {
+    let dir = temp_dir("superaligned-batch-brief-refs-");
+    let svc = open_service(&dir);
+    let access = Access::full("tester");
+    let graph = GraphName::default();
+
+    let mut entity_props = Map::new();
+    entity_props.insert("name".to_owned(), Value::String("orbit".to_owned()));
+
+    let mut brief = BatchWriteOp::new(
+        "You are the reviewer of orbit#412; do not edit files.",
+        "preference",
+    );
+    brief.ref_id = Some("m1".to_owned());
+
+    let mut rule = BatchWriteOp::new(
+        "Keep public API response fields in snake_case across Orbit services.",
+        "principle",
+    );
+    rule.ref_id = Some("m2".to_owned());
+    rule.supersedes = vec!["m1".to_owned()];
+
+    let out = svc
+        .apply_batch(
+            Some(write_permit(&access, &graph)),
+            Some(lifecycle_permit(&access, &graph)),
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: Some("sess-brief-refs".to_owned()),
+                agent: None,
+                operations: vec![
+                    BatchOp::AddNode(BatchAddNodeOp {
+                        ref_id: Some("e1".to_owned()),
+                        kind: "project".to_owned(),
+                        properties: entity_props,
+                        ..Default::default()
+                    }),
+                    BatchOp::Write(brief),
+                    BatchOp::AddEdge(BatchAddEdgeOp {
+                        kind: "about".to_owned(),
+                        from: "m1".to_owned(),
+                        to: "e1".to_owned(),
+                        ..Default::default()
+                    }),
+                    BatchOp::AddEdge(BatchAddEdgeOp {
+                        kind: "about".to_owned(),
+                        from: "$m1".to_owned(),
+                        to: "$e1".to_owned(),
+                        ..Default::default()
+                    }),
+                    BatchOp::UpdateAttributes(BatchUpdateAttributesOp {
+                        target_id: "m1".to_owned(),
+                        patch: serde_json::json!({"scope": "task"}),
+                    }),
+                    BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
+                        target_id: "$m1".to_owned(),
+                        confirm: true,
+                        ..Default::default()
+                    }),
+                    BatchOp::Write(rule),
+                    BatchOp::AddEdge(BatchAddEdgeOp {
+                        kind: "about".to_owned(),
+                        from: "m2".to_owned(),
+                        to: "e1".to_owned(),
+                        ..Default::default()
+                    }),
+                ],
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("batch with rejected ref_id must succeed: {e}"));
+
+    let rejected = BatchOpResult::Rejected {
+        reason: "task_brief".to_owned(),
+    };
+    assert!(matches!(out.results[0], BatchOpResult::NodeAdded { .. }));
+    assert_eq!(out.results[1], rejected);
+    assert_eq!(out.results[2], rejected);
+    assert_eq!(out.results[3], rejected);
+    assert_eq!(out.results[4], rejected);
+    assert_eq!(out.results[5], rejected);
+    let BatchOpResult::Written {
+        id: rule_id,
+        superseded_ids,
+    } = &out.results[6]
+    else {
+        panic!("expected Written for m2, got {:?}", out.results[6]);
+    };
+    assert!(superseded_ids.is_empty());
+    assert!(matches!(out.results[7], BatchOpResult::EdgeAdded { .. }));
+
+    let stored = svc
+        .storage
+        .read_all_memories(Some("default"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].frontmatter.id(), Some(rule_id.as_str()));
 }
