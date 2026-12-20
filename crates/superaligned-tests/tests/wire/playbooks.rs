@@ -3480,3 +3480,365 @@ async fn labelled_prompts_rank_intended_playbook_above_similarly_named_siblings(
 
     live.stop().await;
 }
+
+#[tokio::test]
+async fn playbook_report_appends_step_recovery_deduped_capped_and_preserves_counters() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let created = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "operations": [
+                {
+                    "op": "add_node",
+                    "ref_id": "pb_rel",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "OSS Release Pipeline",
+                        "intent": "Cut and verify an OSS release cleanly",
+                        "workspace": "superaligned",
+                        "lifecycle": "active"
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "s1",
+                    "type": "step",
+                    "properties": {
+                        "title": "Sync OpenAPI Contracts",
+                        "action": "cargo run --bin sync-sdk-contracts",
+                        "order": 1
+                    }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb_rel", "to": "s1" }
+            ]
+        })),
+    )
+    .await;
+    let pb_id = created["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("pb_id: {created}"))
+        .to_owned();
+    let step_id = created["results"][1]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("step_id: {created}"))
+        .to_owned();
+
+    let fail_a = mcp_call(
+        port,
+        None,
+        "playbook_report",
+        json!({
+            "id": pb_id,
+            "outcome": "failed",
+            "agent": "codex",
+            "failed_step_id": step_id,
+            "note": "empty OpenAPI output",
+            "recovery": "Unset RUSTUP_TOOLCHAIN and rerun sync-sdk-contracts"
+        }),
+    )
+    .await;
+    assert_eq!(fail_a["ok"], json!(true), "{fail_a}");
+    assert_eq!(fail_a["playbook"]["failureCount"], json!(1), "{fail_a}");
+    assert_eq!(fail_a["playbook"]["successCount"], json!(0), "{fail_a}");
+    assert_eq!(
+        fail_a["playbook"]["steps"][0]["onFailure"],
+        json!("Unset RUSTUP_TOOLCHAIN and rerun sync-sdk-contracts"),
+        "{fail_a}"
+    );
+
+    let rec_b = mcp_call(
+        port,
+        None,
+        "playbook_report",
+        json!({
+            "id": pb_id,
+            "outcome": "recovered",
+            "agent": "codex",
+            "failed_step_id": step_id,
+            "recovery": "Amend commit after sync-sdk-contracts"
+        }),
+    )
+    .await;
+    assert_eq!(rec_b["ok"], json!(true), "{rec_b}");
+    assert_eq!(rec_b["playbook"]["lifecycle"], json!("active"), "{rec_b}");
+    assert_eq!(rec_b["playbook"]["failureCount"], json!(2), "{rec_b}");
+    assert_eq!(rec_b["playbook"]["successCount"], json!(1), "{rec_b}");
+    assert_eq!(
+        rec_b["playbook"]["steps"][0]["onFailure"],
+        json!(
+            "Unset RUSTUP_TOOLCHAIN and rerun sync-sdk-contracts | Amend commit after sync-sdk-contracts"
+        ),
+        "{rec_b}"
+    );
+
+    let dup_b = mcp_call(
+        port,
+        None,
+        "playbook_report",
+        json!({
+            "id": pb_id,
+            "outcome": "recovered",
+            "agent": "codex",
+            "failed_step_id": step_id,
+            "recovery": "  AMEND COMMIT AFTER SYNC-SDK-CONTRACTS  "
+        }),
+    )
+    .await;
+    assert_eq!(dup_b["ok"], json!(true), "{dup_b}");
+    assert_eq!(dup_b["playbook"]["failureCount"], json!(3), "{dup_b}");
+    assert_eq!(dup_b["playbook"]["successCount"], json!(2), "{dup_b}");
+    assert_eq!(
+        dup_b["playbook"]["steps"][0]["onFailure"],
+        json!(
+            "Unset RUSTUP_TOOLCHAIN and rerun sync-sdk-contracts | Amend commit after sync-sdk-contracts"
+        ),
+        "{dup_b}"
+    );
+
+    let dup_event = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/events",
+        Some(json!({
+            "kind": "playbook.recovered",
+            "targets": [pb_id],
+            "itemId": step_id,
+            "agent": "codex",
+            "payload": {
+                "recovery": "  amend commit after sync-sdk-contracts  "
+            }
+        })),
+    )
+    .await;
+    assert_eq!(dup_event["updatedNodes"], json!([pb_id]), "{dup_event}");
+
+    let mut expected_fail = 4;
+    let mut expected_succ = 3;
+    for (recovery, expected_on_failure) in [
+        (
+            "Recovery C",
+            "Unset RUSTUP_TOOLCHAIN and rerun sync-sdk-contracts | Amend commit after sync-sdk-contracts | Recovery C",
+        ),
+        (
+            "Recovery D",
+            "Unset RUSTUP_TOOLCHAIN and rerun sync-sdk-contracts | Amend commit after sync-sdk-contracts | Recovery C | Recovery D",
+        ),
+        (
+            "Recovery E",
+            "Unset RUSTUP_TOOLCHAIN and rerun sync-sdk-contracts | Amend commit after sync-sdk-contracts | Recovery C | Recovery D | Recovery E",
+        ),
+        (
+            "Recovery F",
+            "Amend commit after sync-sdk-contracts | Recovery C | Recovery D | Recovery E | Recovery F",
+        ),
+    ] {
+        let rep = mcp_call(
+            port,
+            None,
+            "playbook_report",
+            json!({
+                "id": pb_id,
+                "outcome": "recovered",
+                "agent": "claude-code",
+                "failed_step_id": step_id,
+                "recovery": recovery
+            }),
+        )
+        .await;
+        expected_fail += 1;
+        expected_succ += 1;
+        assert_eq!(
+            rep["playbook"]["failureCount"],
+            json!(expected_fail),
+            "{rep}"
+        );
+        assert_eq!(
+            rep["playbook"]["successCount"],
+            json!(expected_succ),
+            "{rep}"
+        );
+        assert_eq!(
+            rep["playbook"]["steps"][0]["onFailure"],
+            json!(expected_on_failure),
+            "{rep}"
+        );
+    }
+
+    let step_edit = mcp_call(
+        port,
+        None,
+        "update",
+        json!({
+            "id": step_id,
+            "type": "step",
+            "properties": {
+                "title": "Sync OpenAPI Contracts",
+                "action": "cargo run --bin sync-sdk-contracts",
+                "order": 1,
+                "on_failure": "Curated step guidance"
+            }
+        }),
+    )
+    .await;
+    assert_eq!(step_edit["results"][0]["id"], json!(step_id), "{step_edit}");
+
+    let listed = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks?workspace=superaligned",
+        None,
+    )
+    .await;
+    let pb = listed["playbooks"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|p| p["id"] == pb_id))
+        .unwrap_or_else(|| panic!("playbook missing after step update: {listed}"));
+    assert_eq!(pb["failureCount"], json!(expected_fail), "{pb}");
+    assert_eq!(pb["successCount"], json!(expected_succ), "{pb}");
+    assert_eq!(
+        pb["steps"][0]["onFailure"],
+        json!("Curated step guidance"),
+        "{pb}"
+    );
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({"name": "onto_custom_patch", "ontology": "metamodel"})),
+    )
+    .await;
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/onto_custom_patch/ontology/import",
+        Some(json!({
+            "name": "custom_patch_replace",
+            "node_types": [
+                { "name": "fact", "kind": "category", "fallback": true },
+                {
+                    "name": "runbook",
+                    "properties": [{ "name": "name", "value_type": "string", "required": true }]
+                },
+                {
+                    "name": "task",
+                    "properties": [
+                        { "name": "title", "value_type": "string", "required": true },
+                        { "name": "note", "value_type": "string" }
+                    ]
+                }
+            ],
+            "edge_types": [
+                { "name": "has_task", "domain": ["runbook"], "range": ["task"] }
+            ],
+            "signals": [
+                {
+                    "kind": "runbook.noted",
+                    "target_types": ["runbook"],
+                    "ops": [
+                        { "op": "patch_item", "prop": "note", "payload_field": "note" }
+                    ]
+                }
+            ]
+        })),
+    )
+    .await;
+
+    let exported = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/graphs/onto_custom_patch/ontology",
+        None,
+    )
+    .await;
+    assert_eq!(
+        exported["signals"][0]["ops"][0],
+        json!({ "op": "patch_item", "prop": "note", "payload_field": "note" }),
+        "{exported}"
+    );
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({"name": "custom_patch", "ontology": {"graph": "onto_custom_patch"}})),
+    )
+    .await;
+
+    let custom_nodes = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/custom_patch/apply",
+        Some(json!({
+            "operations": [
+                { "op": "add_node", "ref_id": "rb", "type": "runbook", "properties": { "name": "RB" } },
+                { "op": "add_node", "ref_id": "t1", "type": "task", "properties": { "title": "T1" } },
+                { "op": "add_edge", "type": "has_task", "from": "rb", "to": "t1" }
+            ]
+        })),
+    )
+    .await;
+    let rb_id = custom_nodes["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("rb_id: {custom_nodes}"))
+        .to_owned();
+    let task_id = custom_nodes["results"][1]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("task_id: {custom_nodes}"))
+        .to_owned();
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/custom_patch/events",
+        Some(json!({
+            "kind": "runbook.noted",
+            "targets": [rb_id],
+            "itemId": task_id,
+            "payload": { "note": "First" }
+        })),
+    )
+    .await;
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/custom_patch/events",
+        Some(json!({
+            "kind": "runbook.noted",
+            "targets": [rb_id],
+            "itemId": task_id,
+            "payload": { "note": "Second" }
+        })),
+    )
+    .await;
+    let task_node = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/custom_patch/nodes/{task_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        task_node["properties"]["note"],
+        json!("Second"),
+        "{task_node}"
+    );
+
+    live.stop().await;
+}

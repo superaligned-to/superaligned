@@ -210,6 +210,8 @@ pub enum FoldOp {
     PatchItem {
         prop: String,
         payload_field: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        append: bool,
     },
 }
 
@@ -387,6 +389,7 @@ pub fn synthesize_composite_signals(spec: &CompositeSchema) -> Vec<SignalSpec> {
         FoldOp::PatchItem {
             prop: "on_failure".to_owned(),
             payload_field: "recovery".to_owned(),
+            append: true,
         },
     ];
     if let Some(guard_edge) = spec.guard_edges.first() {
@@ -427,6 +430,7 @@ pub fn synthesize_composite_signals(spec: &CompositeSchema) -> Vec<SignalSpec> {
         FoldOp::PatchItem {
             prop: "on_failure".to_owned(),
             payload_field: "recovery".to_owned(),
+            append: true,
         },
     ];
     if let Some(guard_edge) = spec.guard_edges.first() {
@@ -772,6 +776,7 @@ pub fn validate_mechanisms(
                 FoldOp::PatchItem {
                     prop,
                     payload_field,
+                    ..
                 } => {
                     if prop.trim().is_empty() || payload_field.trim().is_empty() {
                         return Err(format!(
@@ -785,4 +790,109 @@ pub fn validate_mechanisms(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn patch_item_append_defaults_false_and_skips_when_false() {
+        let parsed: FoldOp = serde_json::from_value(json!({
+            "op": "patch_item",
+            "prop": "on_failure",
+            "payload_field": "recovery"
+        }))
+        .unwrap_or_else(|e| panic!("deserialize default patch_item: {e}"));
+        assert_eq!(
+            parsed,
+            FoldOp::PatchItem {
+                prop: "on_failure".to_owned(),
+                payload_field: "recovery".to_owned(),
+                append: false,
+            }
+        );
+
+        let serialized = serde_json::to_value(&parsed)
+            .unwrap_or_else(|e| panic!("serialize default patch_item: {e}"));
+        assert_eq!(
+            serialized,
+            json!({
+                "op": "patch_item",
+                "prop": "on_failure",
+                "payload_field": "recovery"
+            })
+        );
+
+        let appended = FoldOp::PatchItem {
+            prop: "on_failure".to_owned(),
+            payload_field: "recovery".to_owned(),
+            append: true,
+        };
+        let serialized_append = serde_json::to_value(&appended)
+            .unwrap_or_else(|e| panic!("serialize append patch_item: {e}"));
+        assert_eq!(
+            serialized_append,
+            json!({
+                "op": "patch_item",
+                "prop": "on_failure",
+                "payload_field": "recovery",
+                "append": true
+            })
+        );
+        let roundtrip: FoldOp = serde_json::from_value(serialized_append)
+            .unwrap_or_else(|e| panic!("deserialize append patch_item: {e}"));
+        assert_eq!(roundtrip, appended);
+    }
+
+    #[test]
+    fn synthesize_composite_signals_sets_append_on_failure_and_single_recovered_counts() {
+        let spec = CompositeSchema {
+            root_types: vec!["playbook".to_owned()],
+            item_types: vec!["step".to_owned()],
+            entry_edges: vec!["starts_at".to_owned()],
+            sequence_edges: vec!["next".to_owned()],
+            guard_edges: vec!["guarded_by".to_owned()],
+            dependency_edges: vec!["depends_on".to_owned()],
+            recovery_edges: vec!["on_failure".to_owned()],
+            extractable_root_types: vec!["playbook".to_owned()],
+        };
+        let signals = synthesize_composite_signals(&spec);
+        for kind in ["playbook.failed", "playbook.recovered"] {
+            let sig = signals
+                .iter()
+                .find(|s| s.kind == kind)
+                .unwrap_or_else(|| panic!("missing signal {kind}"));
+            let patch_ops: Vec<&FoldOp> = sig
+                .ops
+                .iter()
+                .filter(|op| matches!(op, FoldOp::PatchItem { .. }))
+                .collect();
+            assert_eq!(
+                patch_ops,
+                vec![&FoldOp::PatchItem {
+                    prop: "on_failure".to_owned(),
+                    payload_field: "recovery".to_owned(),
+                    append: true,
+                }],
+                "signal {kind}"
+            );
+        }
+
+        let recovered = signals
+            .iter()
+            .find(|s| s.kind == "playbook.recovered")
+            .unwrap_or_else(|| panic!("missing playbook.recovered"));
+        let inc_props: Vec<(&str, i64)> = recovered
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                FoldOp::Inc { prop, delta } => Some((prop.as_str(), *delta)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(inc_props, vec![("failure_count", 1), ("success_count", 1)]);
+    }
 }

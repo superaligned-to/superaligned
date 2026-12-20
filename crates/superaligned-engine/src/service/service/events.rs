@@ -22,6 +22,37 @@ use super::playbooks::{prop_i64, prop_str};
 
 const DEFAULT_EVENTS_LIMIT: usize = 100;
 const MAX_EVENTS_LIMIT: usize = 200;
+const PATCH_ITEM_APPEND_SEP: &str = " | ";
+const MAX_PATCH_ITEM_APPEND_ENTRIES: usize = 5;
+
+fn merge_appended_string(existing: &str, addition: &str) -> Option<String> {
+    let addition = addition.trim();
+    if addition.is_empty() {
+        return None;
+    }
+    let mut entries: Vec<&str> = existing
+        .split(PATCH_ITEM_APPEND_SEP)
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    if entries
+        .iter()
+        .any(|entry| entry.eq_ignore_ascii_case(addition))
+    {
+        return None;
+    }
+    entries.push(addition);
+    if entries.len() > MAX_PATCH_ITEM_APPEND_ENTRIES {
+        let drop_count = entries.len() - MAX_PATCH_ITEM_APPEND_ENTRIES;
+        entries.drain(..drop_count);
+    }
+    let merged = entries.join(PATCH_ITEM_APPEND_SEP);
+    if merged == existing {
+        None
+    } else {
+        Some(merged)
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -455,6 +486,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             FoldOp::PatchItem {
                                 prop,
                                 payload_field,
+                                append,
                             } => {
                                 let Some(val) = payload_field_value(ctx.payload, payload_field)
                                 else {
@@ -474,7 +506,26 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                                         Fault::not_found(format!("item node {iid} not found"))
                                     })?
                                 };
-                                item.properties.insert(prop.clone(), val);
+                                let next_val = if *append {
+                                    match (item.properties.get(prop), &val) {
+                                        (
+                                            Some(Value::String(existing)),
+                                            Value::String(addition),
+                                        ) if !existing.trim().is_empty() => {
+                                            let Some(merged) =
+                                                merge_appended_string(existing, addition)
+                                            else {
+                                                item_cache = Some(item);
+                                                continue;
+                                            };
+                                            Value::String(merged)
+                                        }
+                                        _ => val,
+                                    }
+                                } else {
+                                    val
+                                };
+                                item.properties.insert(prop.clone(), next_val);
                                 item.provenance.insert(
                                     "updated_at".to_owned(),
                                     Value::String(now_iso.clone()),
@@ -813,5 +864,32 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             events,
             next_cursor,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_appended_string;
+
+    #[test]
+    fn merge_appended_string_appends_dedupes_and_caps_at_five() {
+        assert_eq!(
+            merge_appended_string("Recovery A", "Recovery B"),
+            Some("Recovery A | Recovery B".to_owned())
+        );
+        assert_eq!(
+            merge_appended_string("Recovery A | Recovery B", "  recovery b  "),
+            None
+        );
+        assert_eq!(merge_appended_string("Recovery A", "   "), None);
+        assert_eq!(
+            merge_appended_string("R1 | R2 | R3 | R4 | R5", "R6"),
+            Some("R2 | R3 | R4 | R5 | R6".to_owned())
+        );
+        assert_eq!(merge_appended_string("R1 | R2 | R3 | R4 | R5", "r1"), None);
+        assert_eq!(
+            merge_appended_string("R2 | R3 | R4 | R5 | R6", "R1"),
+            Some("R3 | R4 | R5 | R6 | R1".to_owned())
+        );
     }
 }
