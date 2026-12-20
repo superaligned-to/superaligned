@@ -7,6 +7,7 @@ use crate::store::port::StorageLike;
 use crate::store::schema::DEFAULT_GRAPH;
 
 use super::clock::Clock;
+use super::task_context::TaskContextRegistry;
 use super::{WritePolicy, projection, recorder};
 use crate::service::config::{Config, LearningConfig};
 use crate::service::embeddings::EmbeddingRuntime;
@@ -19,6 +20,7 @@ pub struct ServiceDeps<S: StorageLike + 'static> {
     pub clock: Clock,
     pub ontology: Option<(Arc<CompiledOntology>, GraphOntology)>,
     pub(crate) embeddings: Option<Arc<EmbeddingRuntime>>,
+    pub(crate) task_context: Option<Arc<TaskContextRegistry>>,
 }
 
 impl<S: StorageLike + 'static> ServiceDeps<S> {
@@ -30,6 +32,7 @@ impl<S: StorageLike + 'static> ServiceDeps<S> {
             clock: Clock::system(),
             ontology: None,
             embeddings: None,
+            task_context: None,
         }
     }
 }
@@ -45,6 +48,7 @@ impl<S: StorageLike + 'static> Clone for ServiceDeps<S> {
                 .as_ref()
                 .map(|(compiled, binding)| (Arc::clone(compiled), binding.clone())),
             embeddings: self.embeddings.as_ref().map(Arc::clone),
+            task_context: self.task_context.as_ref().map(Arc::clone),
         }
     }
 }
@@ -60,6 +64,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) node_bm25: std::sync::Mutex<Option<Arc<super::search::CachedNodeBm25>>>,
     pub(crate) recorder: recorder::Recorder,
     pub(crate) embeddings: Arc<EmbeddingRuntime>,
+    pub(crate) task_context: Arc<TaskContextRegistry>,
     pub(crate) learning: LearningConfig,
 }
 
@@ -84,6 +89,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let embeddings = deps
             .embeddings
             .unwrap_or_else(|| Arc::new(EmbeddingRuntime::new(deps.cfg.embeddings.clone())));
+        let task_context = deps
+            .task_context
+            .unwrap_or_else(|| Arc::new(TaskContextRegistry::new()));
         let learning = deps.cfg.learning.clone();
         let composite_spec = ontology.schema.composite_spec();
         let channel_specs = ontology.schema.channels().to_vec();
@@ -103,6 +111,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ontology_binding,
             recorder,
             embeddings,
+            task_context,
             learning,
         })
     }
@@ -163,6 +172,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     #[must_use]
     pub fn embeddings(&self) -> &Arc<EmbeddingRuntime> {
         &self.embeddings
+    }
+
+    #[must_use]
+    pub fn task_context(&self) -> &Arc<TaskContextRegistry> {
+        &self.task_context
     }
 
     #[must_use]

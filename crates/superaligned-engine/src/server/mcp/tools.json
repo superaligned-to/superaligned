@@ -66,6 +66,11 @@
           },
           "description": "optional key-value context tags (for example {\"surface\": \"ui\"}) matched against pinned ontology channels"
         },
+        "taskContext": {
+          "type": "string",
+          "enum": ["use", "off", "record"],
+          "description": "how to use the session's recorded task prompt: \"use\" (default on MCP) combines the current task prompt with the query, \"off\" disables task context for this call, \"record\" stores this prompt as the session's task context (when sessionKey is set)"
+        },
         "strictWorkspace": {
           "type": "boolean",
           "description": "enforce hard workspace scoping when workspace is set (defaults to true); set false to fall back to soft same-workspace ranking boost"
@@ -127,6 +132,18 @@
         "query": {
           "type": "string",
           "description": "lexical search query text"
+        },
+        "session_key": {
+          "type": "string",
+          "description": "optional conversation session key used to look up the current task context"
+        },
+        "workspace": {
+          "type": "string",
+          "description": "optional workspace name used to look up the current task context when session_key is omitted"
+        },
+        "task_context": {
+          "type": "boolean",
+          "description": "combine the session's recorded task prompt with the query (default true); set false to search only the literal query"
         },
         "limit": {
           "type": "integer",

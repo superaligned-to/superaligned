@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use crate::core::telemetry;
 use crate::core::telemetry::otlp::{AttrValue, SpanKind};
-use crate::memory::service::{RecallIn, RecallOverrides, recall};
+use crate::memory::service::{RecallIn, RecallOverrides, TaskContextMode, recall};
 use crate::store::port::StorageLike;
 use serde_json::{Map, Value};
 
@@ -106,6 +106,23 @@ fn opt_str_map_field(
     }
 }
 
+fn opt_task_context(obj: &Map<String, Value>) -> Result<Option<TaskContextMode>, Fail> {
+    match obj.get("taskContext") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => match s.trim() {
+            "record" => Ok(Some(TaskContextMode::Record)),
+            "use" => Ok(Some(TaskContextMode::Use)),
+            "off" => Ok(None),
+            other => Err(Fail::range(format!(
+                "taskContext must be \"off\", \"record\", or \"use\", got {other:?}"
+            ))),
+        },
+        Some(_) => Err(Fail::range(
+            "taskContext must be \"off\", \"record\", or \"use\"",
+        )),
+    }
+}
+
 pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
     let obj = body
         .as_object()
@@ -151,6 +168,7 @@ pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
             include_playbooks: opt_bool_field(obj, "includePlaybooks")?,
             channels: opt_str_list_field(obj, "channels")?,
             context_tags: opt_str_map_field(obj, "contextTags")?,
+            task_context: opt_task_context(obj)?,
         },
         as_of: opt_str_field(obj, "asOf")?,
         with_memories: opt_bool_field(obj, "withMemories")?.unwrap_or(false),
@@ -550,6 +568,8 @@ mod tests {
             serde_json::json!({"prompt": "hi", "channels": [123]}),
             serde_json::json!({"prompt": "hi", "contextTags": ["ui"]}),
             serde_json::json!({"prompt": "hi", "contextTags": {"surface": 42}}),
+            serde_json::json!({"prompt": "hi", "taskContext": "invalid"}),
+            serde_json::json!({"prompt": "hi", "taskContext": true}),
         ] {
             let err = recall_in(&bad)
                 .err()
@@ -558,5 +578,26 @@ mod tests {
         }
         assert!(recall_in(&serde_json::json!({"prompt": "hi", "limit": 0})).is_ok());
         assert!(recall_in(&serde_json::json!({"prompt": "hi", "sessionKey": null})).is_ok());
+        assert_eq!(
+            recall_in(&serde_json::json!({"prompt": "hi", "taskContext": "record"}))
+                .unwrap_or_else(|e| panic!("{e:?}"))
+                .overrides
+                .task_context,
+            Some(TaskContextMode::Record)
+        );
+        assert_eq!(
+            recall_in(&serde_json::json!({"prompt": "hi", "taskContext": "use"}))
+                .unwrap_or_else(|e| panic!("{e:?}"))
+                .overrides
+                .task_context,
+            Some(TaskContextMode::Use)
+        );
+        assert_eq!(
+            recall_in(&serde_json::json!({"prompt": "hi", "taskContext": "off"}))
+                .unwrap_or_else(|e| panic!("{e:?}"))
+                .overrides
+                .task_context,
+            None
+        );
     }
 }

@@ -59,6 +59,8 @@ pub struct Recall {
     channels: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     context_tags: Option<BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    task_context: Option<String>,
 }
 
 impl Recall {
@@ -91,6 +93,7 @@ impl Recall {
             agent: None,
             channels: None,
             context_tags: None,
+            task_context: None,
         }
     }
 
@@ -255,6 +258,12 @@ impl Recall {
         self.context_tags
             .get_or_insert_with(BTreeMap::new)
             .insert(key.into(), value.into());
+        self
+    }
+
+    #[must_use]
+    pub fn task_context(mut self, mode: impl Into<String>) -> Self {
+        self.task_context = Some(mode.into());
         self
     }
 }

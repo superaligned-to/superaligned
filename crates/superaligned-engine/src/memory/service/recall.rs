@@ -8,7 +8,9 @@ use crate::core::source::MemorySource;
 use crate::core::temporal::{iso_instant, parse_as_of_timestamp};
 use crate::core::types::MemoryFile;
 use crate::service::fault::Fault;
-use crate::service::service::{MemoryService, RankIn, RankOut, Stages, require_text};
+use crate::service::service::{
+    MemoryService, RankIn, RankOut, Stages, combine_query_with_task, require_text,
+};
 use crate::store::port::{RecallEventRecord, StorageLike};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -20,7 +22,9 @@ use crate::memory::recall::{
 };
 
 use super::recall_json::recall_json;
-use super::settings::{RecallOverrides, ResolvedSettings, graph_options_of, recall_settings};
+use super::settings::{
+    RecallOverrides, ResolvedSettings, TaskContextMode, graph_options_of, recall_settings,
+};
 
 #[derive(Clone, Debug)]
 pub struct RecallIn {
@@ -242,18 +246,50 @@ pub async fn recall<S: StorageLike + 'static>(
     p: Permit<'_, Read>,
     req: &RecallIn,
 ) -> Result<RecallOut, Fault> {
+    svc.check_graph(p)?;
     let namespace = p.graph().as_str();
     let missing = Value::Null;
     require_text("prompt", req.prompt.as_ref().unwrap_or(&missing))?;
     if let Some(key) = &req.session_key {
         require_text("sessionKey", key)?;
     }
-    let prompt = req
+    let raw_prompt = req
         .prompt
         .as_ref()
         .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+        .unwrap_or_default();
+    let session_key_trimmed = req
+        .session_key
+        .as_ref()
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let actor = p.actor().origin().principal;
+    let now_ms = (svc.clock().wall_ms)();
+    let prompt = match req.overrides.task_context {
+        Some(TaskContextMode::Record) => {
+            if let Some(session) = session_key_trimmed {
+                svc.task_context().note(
+                    &actor,
+                    session,
+                    req.workspace.as_deref(),
+                    raw_prompt,
+                    now_ms,
+                );
+            }
+            raw_prompt.to_owned()
+        }
+        Some(TaskContextMode::Use) => match svc.task_context().latest(
+            &actor,
+            session_key_trimmed,
+            req.workspace.as_deref(),
+            now_ms,
+        ) {
+            Some(task) => combine_query_with_task(raw_prompt, &task),
+            None => raw_prompt.to_owned(),
+        },
+        None => raw_prompt.to_owned(),
+    };
     let settings = recall_settings(&req.overrides);
     let as_of_ms = match &req.as_of {
         None => None,
