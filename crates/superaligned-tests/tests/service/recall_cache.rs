@@ -351,13 +351,13 @@ async fn every_write_path_is_seen_by_the_next_recall() {
         at: AT.to_owned(),
         reason: None,
     };
-    let (before, _) = both(&bench, "postgres replica").await;
+    let (before, _) = both(&bench, "invoice replica").await;
     bench
         .storage
         .add_node(superaligned_engine::store::testing::alias_node(NS, &merge))
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let (after, want) = both(&bench, "postgres replica").await;
+    let (after, want) = both(&bench, "invoice replica").await;
     assert_eq!(after, want);
     assert_ne!(
         before.context, after.context,

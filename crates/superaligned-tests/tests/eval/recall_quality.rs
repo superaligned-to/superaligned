@@ -724,6 +724,108 @@ fn dense_set() -> Dataset {
     }
 }
 
+const BROAD_WEAK: [&str; 48] = [
+    "The python package is published to PyPI from the release workflow",
+    "The package index mirror caches wheels for the build farm",
+    "Each Debian package carries a signed changelog entry",
+    "The package lock is refreshed weekly by the dependency bot",
+    "The Homebrew package formula pins the previous tarball checksum",
+    "A package rename needs a redirect in the registry metadata",
+    "The internal package scope is reserved for platform libraries",
+    "The package size budget is enforced in the bundle report",
+    "Ana is the engineering manager for the billing team",
+    "The password manager holds the shared deploy credentials",
+    "The connection manager retries Postgres sockets with backoff",
+    "The window manager on the kiosk is configured by Ansible",
+    "Bruno replaced Carla as product manager for onboarding",
+    "The secrets manager rotates staging tokens every month",
+    "The release manager signs off on every hotfix tag",
+    "The lease manager expires idle worker claims after fifteen minutes",
+    "The free plan allows three graphs per workspace",
+    "Lunch is free on Fridays for the whole office",
+    "The free tier of the analytics vendor samples events",
+    "Contributors get a free license for the profiler",
+    "The free trial lasts fourteen days before billing starts",
+    "Thursday afternoons are free of meetings for focus work",
+    "Feature flags are free for open source projects",
+    "The conference ticket was free thanks to the speaker slot",
+    "Use two space indentation in YAML files",
+    "The office space on the third floor is booked for the offsite",
+    "The design space for onboarding is documented in Figma",
+    "The vector space uses cosine distance between embeddings",
+    "Leave a space after the colon in commit scopes",
+    "The co-working space in Milan opens at eight",
+    "The parameter space for the ranker sweep has twelve axes",
+    "The search space for the planner is pruned by cost",
+    "The Mac mini runs the nightly integration builds",
+    "The mac keyboard layout swaps the option and command keys",
+    "Bianca prefers a mac laptop for design reviews",
+    "The mac notarization step needs an Apple developer account",
+    "The mac build signs the universal binary with codesign",
+    "The mac menu bar app starts on login",
+    "The old mac is reserved for Safari regression tests",
+    "The mac installer ships as a signed pkg",
+    "The disk encryption policy applies to every laptop",
+    "The disk quota for shared drives is set per team",
+    "The disk benchmark compares NVMe against SATA drives",
+    "The disk image for the kiosk is rebuilt every release",
+    "A disk alert pages the on-call engineer at ninety percent",
+    "The disk layout of the database server uses separate WAL volumes",
+    "The disk snapshot job runs before every migration",
+    "The disk cache for the CI runner is cleared on toolchain bumps",
+];
+
+const BROAD_FILLER: [&str; 12] = [
+    "Owners review the change within one working day and leave notes on the ticket.",
+    "The runbook links the dashboards, the alert rules and the escalation contacts.",
+    "Rollouts go to one region first and widen after an hour without errors.",
+    "The weekly sync covers incidents, roadmap changes and hiring updates.",
+    "Logs are kept for thirty days and metrics for thirteen months.",
+    "Every service exposes a health route that the load balancer polls.",
+    "The team writes a short retrospective after each incident.",
+    "Interns pair with a mentor for their first two weeks.",
+    "The staging environment mirrors production settings except for scale.",
+    "Quarterly planning starts with a review of customer requests.",
+    "Access to production data needs approval from a second engineer.",
+    "Documentation changes ship together with the code they describe.",
+];
+
+fn broad_set() -> Dataset {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let mut docs = vec![
+        doc(
+            "Always install JavaScript dependencies with pnpm, never npm or yarn.",
+            "decision",
+        ),
+        doc(
+            "When the mac runs low on disk, prune docker images and old cargo target dirs.",
+            "procedure",
+        ),
+        doc(
+            "Keep at least 8 GB of disk free on the mac before a cargo build.",
+            "preference",
+        ),
+    ];
+    for w in BROAD_WEAK {
+        let a = BROAD_FILLER[rng.below(BROAD_FILLER.len())];
+        let b = BROAD_FILLER[rng.below(BROAD_FILLER.len())];
+        let c = BROAD_FILLER[rng.below(BROAD_FILLER.len())];
+        let d = BROAD_FILLER[rng.below(BROAD_FILLER.len())];
+        docs.push(doc(&format!("{w}. {a} {b} {c} {d}"), "fact"));
+    }
+    let queries = vec![
+        query("what package manager should I use", &[0]),
+        query("how do I free disk space on this mac", &[1, 2]),
+        query("which package manager do we use?", &[0]),
+        query("how much free disk should the mac keep?", &[2, 1]),
+    ];
+    Dataset {
+        name: "broad",
+        docs,
+        queries,
+    }
+}
+
 fn tokens(text: &str) -> Vec<String> {
     text.to_lowercase()
         .split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '-' || c == ':'))
@@ -1128,7 +1230,13 @@ fn mean(x: f64, d: usize) -> String {
 #[tokio::test]
 #[ignore = "retrieval-quality eval: needs SUPERALIGNED_TEST_DATABASE_URL, run by hand"]
 async fn recall_quality_eval() {
-    let sets = [limit_set(), paraphrase_set(), realistic_set(), dense_set()];
+    let sets = [
+        limit_set(),
+        paraphrase_set(),
+        realistic_set(),
+        dense_set(),
+        broad_set(),
+    ];
     for lane in lanes() {
         let started = Instant::now();
         println!(
