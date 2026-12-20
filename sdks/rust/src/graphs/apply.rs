@@ -661,6 +661,9 @@ pub enum BatchOpResult {
         id: String,
         closed: bool,
     },
+    Rejected {
+        reason: String,
+    },
     #[serde(other)]
     Unknown,
 }

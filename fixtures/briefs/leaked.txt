@@ -1,0 +1,28 @@
+For Orbit repository tasks, do not modify files outside the card worktree and never push.
+Squad lead operational context: coordinate builders and reviewers and merge cards into the integration branch after review.
+For architecture-review sessions, stay read-only and report findings without editing files.
+You are the reviewer of orbit#412 in squad BETA; review the pinned diff and report verified findings.
+You are the builder of zephyr#88; implement the plan and commit on the card branch.
+Work only inside /tmp/agents/wt/orbit-12 and never touch the main checkout.
+Never push and never open a PR; the conductor ships at the end.
+As a subagent, return findings directly as the final message instead of writing report files.
+Move the card's plan steps to doing and done with board_plan_update as you work.
+For this run, set needs_review false for trivial edits and blocked true when you cannot finish.
+Merge target is the staging branch; fast-forward feature branches only after a fresh review.
+Reviewer role: do not edit files and report verified findings ranked by severity.
+Conductor instructions: launch squads in isolated worktrees and gate merges on review.
+The task text was computed by a workflow script; carry out only the computed task step.
+Tests needing Postgres use only databases named orbit_test_412 and drop them when done.
+Set CARGO_TARGET_DIR to /tmp/tgt/412 and delete it when the card is merged.
+For the ZEP-109 mission, keep disk above 8 GB and check memory pressure before builds.
+Builder for ACM-204: implement the smallest complete change and commit on the branch.
+In this session, only read files; do not run build tools or edit anything.
+Fresh-eyes reviewer brief: check the pinned diff against the repository rules and cite rule lines.
+Operational context for the lead: poll the issue tracker every five minutes and nudge stalled builders.
+You work for the Horizon conductor; never touch the main checkout except for git worktree add.
+During this review, treat the branch as frozen and do not commit.
+For benchmark runs on acme#305, use the sealed answer key only after scoring.
+Do not change behavior beyond the card; mention follow-ups as ticket comments.
+Verifier for ORB-518: rerun the acceptance checks and report pass or fail per criterion.
+For release-prep tasks, only bump versions and never edit source files.
+You are a planner; produce ordered units with acceptance checks and do not write code.

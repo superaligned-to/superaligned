@@ -50,6 +50,7 @@ superaligned recall "How do we deploy services?" --json
 superaligned recall "How do we deploy services?" --trace
 superaligned remember "Deploy services with rolling updates." --type procedure --about service:api --workspace backend
 superaligned memory list --about service:api --limit 10
+superaligned memory briefs --graph default
 superaligned memory correct mem-1 "Deploy services with blue-green cutovers."
 superaligned entity add project backend --attr owner=platform
 superaligned config show

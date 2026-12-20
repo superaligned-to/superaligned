@@ -208,7 +208,8 @@ async fn apply_batch_encodes_all_operations_and_decodes_results() {
                 {"kind": "attributes_updated", "id": "mem-1", "changed": true},
                 {"kind": "retracted", "id": "mem-1", "replay": false},
                 {"kind": "edge_closed", "id": "e1", "closed": true},
-                {"kind": "node_closed", "id": "n1", "closed": true}
+                {"kind": "node_closed", "id": "n1", "closed": true},
+                {"kind": "rejected", "reason": "task_brief"}
             ]
         }),
     )])
@@ -252,6 +253,10 @@ async fn apply_batch_encodes_all_operations_and_decodes_results() {
     assert!(matches!(
         out.results[4],
         BatchOpResult::Written { ref id, .. } if id == "mem-1"
+    ));
+    assert!(matches!(
+        out.results[10],
+        BatchOpResult::Rejected { ref reason } if reason == "task_brief"
     ));
 
     let body = mock.only().json();

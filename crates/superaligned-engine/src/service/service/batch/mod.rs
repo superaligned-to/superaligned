@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
 
 use crate::core::access::{Actor, Lifecycle, Permit, Write};
+use crate::core::brief::is_task_brief;
 use crate::core::content_hash::{compute_hash, sha256_hex};
 use crate::core::entity_alias::normalize_entity;
 use crate::core::entity_type::{classify_entity_subtype_in, normalize_entity_name_for_type};
@@ -302,6 +303,9 @@ pub enum BatchOpResult {
         id: String,
         closed: bool,
     },
+    Rejected {
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -484,6 +488,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             self.load_kinds(&mut live_nodes, &mut seen, &ids).await?;
         }
         let mut ref_map: BTreeMap<String, String> = BTreeMap::new();
+        let mut rejected_refs: HashSet<String> = HashSet::new();
         let mut touched_node_kinds: Vec<String> = Vec::new();
         let composite_spec = self.ontology.schema.composite_spec();
         let reactive_rules = self.ontology.schema.rules();
@@ -508,6 +513,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             req.session_key.as_deref(),
                             req.agent.as_deref(),
                             &ref_map,
+                            &rejected_refs,
                             namespace,
                             actor,
                             policy,
@@ -530,19 +536,33 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             Some(id)
                         }
                         BatchOpResult::Deduplicated { kept_id } => Some(kept_id),
+                        BatchOpResult::Rejected { .. } => {
+                            if let Some(ref_id) = &write_op.ref_id {
+                                let bare = bare_ref(ref_id);
+                                if !bare.is_empty() {
+                                    rejected_refs.insert(bare.to_owned());
+                                }
+                            }
+                            None
+                        }
                         _ => None,
                     };
                     if let (Some(ref_id), Some(id)) = (&write_op.ref_id, id) {
-                        let bare = ref_id.strip_prefix('$').unwrap_or(ref_id);
+                        let bare = bare_ref(ref_id);
                         if !bare.is_empty() {
+                            rejected_refs.remove(bare);
                             ref_map.insert(bare.to_owned(), id.clone());
                         }
                     }
                     results.push(res);
                 }
                 BatchOp::Retract(retract_op) => {
+                    if is_rejected_ref(&rejected_refs, &retract_op.target_id) {
+                        results.push(task_brief_rejected());
+                        continue;
+                    }
                     let res = self
-                        .exec_batch_retract(retract_op, namespace, &mut corpus)
+                        .exec_batch_retract(retract_op, &ref_map, namespace, &mut corpus)
                         .await?;
                     if let BatchOpResult::Retracted { id, replay: false } = &res {
                         any_changed = true;
@@ -557,6 +577,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     results.push(res);
                 }
                 BatchOp::UpdateLifecycle(lc_op) => {
+                    if is_rejected_ref(&rejected_refs, &lc_op.target_id)
+                        || lc_op
+                            .superseded_by
+                            .as_deref()
+                            .is_some_and(|id| is_rejected_ref(&rejected_refs, id))
+                    {
+                        results.push(task_brief_rejected());
+                        continue;
+                    }
                     let res = self
                         .exec_batch_update_lifecycle(lc_op, &ref_map, namespace, &mut corpus)
                         .await?;
@@ -588,63 +617,75 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     results.push(res);
                 }
                 BatchOp::AddLinks(links_op) => {
+                    if is_rejected_ref(&rejected_refs, &links_op.target_id) {
+                        results.push(task_brief_rejected());
+                        continue;
+                    }
+                    let target_id = resolve_ref(&ref_map, &links_op.target_id);
                     let target = self
                         .storage
-                        .get_memory_for_update(&links_op.target_id, Some(namespace))
+                        .get_memory_for_update(&target_id, Some(namespace))
                         .await?;
                     if target
                         .as_ref()
                         .and_then(|f| f.frontmatter.get("namespace").and_then(Value::as_str))
                         != Some(namespace)
                     {
-                        return Err(Fault::not_found(format!(
-                            "no such memory: {}",
-                            links_op.target_id
-                        )));
+                        return Err(Fault::not_found(format!("no such memory: {target_id}")));
                     }
                     let parsed = parse_links(&links_op.links, &self.vocab)?;
+                    let parsed: Vec<MemoryLink> = parsed
+                        .into_iter()
+                        .filter(|l| !is_rejected_ref(&rejected_refs, &l.target_id))
+                        .collect();
+                    if parsed.is_empty() {
+                        results.push(task_brief_rejected());
+                        continue;
+                    }
                     for (i, link) in parsed.iter().enumerate() {
-                        if link.target_id == links_op.target_id {
+                        if link.target_id == target_id {
                             return Err(Fault::bad_request(format!(
                                 "links[{i}].targetId names the memory itself"
                             )));
                         }
                         self.link_target(i, link, namespace).await?;
                     }
-                    let (_, changed) = self.append_links(&links_op.target_id, &parsed).await?;
+                    let (_, changed) = self.append_links(&target_id, &parsed).await?;
                     if changed {
                         any_changed = true;
                     }
                     results.push(BatchOpResult::LinksAdded {
-                        id: links_op.target_id.clone(),
+                        id: target_id,
                         changed,
                     });
                 }
                 BatchOp::UpdateAttributes(attr_op) => {
+                    if is_rejected_ref(&rejected_refs, &attr_op.target_id) {
+                        results.push(task_brief_rejected());
+                        continue;
+                    }
+                    let target_id = resolve_ref(&ref_map, &attr_op.target_id);
                     let target = self
                         .storage
-                        .get_memory_for_update(&attr_op.target_id, Some(namespace))
+                        .get_memory_for_update(&target_id, Some(namespace))
                         .await?;
                     if target
                         .as_ref()
                         .and_then(|f| f.frontmatter.get("namespace").and_then(Value::as_str))
                         != Some(namespace)
                     {
-                        return Err(Fault::not_found(format!(
-                            "no such memory: {}",
-                            attr_op.target_id
-                        )));
+                        return Err(Fault::not_found(format!("no such memory: {target_id}")));
                     }
                     let patch = parse_attribute_patch(&attr_op.patch)?;
                     if let Some(f) = &target {
                         corpus.pin(f);
                     }
-                    let (_, changed) = self.patch_attributes(&attr_op.target_id, &patch).await?;
+                    let (_, changed) = self.patch_attributes(&target_id, &patch).await?;
                     if changed {
                         any_changed = true;
                     }
                     results.push(BatchOpResult::AttributesUpdated {
-                        id: attr_op.target_id.clone(),
+                        id: target_id,
                         changed,
                     });
                 }
@@ -720,8 +761,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             .await?;
                         live_nodes.insert(id.clone(), node_op.kind.clone());
                         if let Some(ref_id) = &node_op.ref_id {
-                            let bare = ref_id.strip_prefix('$').unwrap_or(ref_id);
+                            let bare = bare_ref(ref_id);
                             if !bare.is_empty() {
+                                rejected_refs.remove(bare);
                                 ref_map.insert(bare.to_owned(), id.clone());
                             }
                         }
@@ -764,8 +806,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         .await?;
                     live_nodes.insert(added.id.clone(), added.kind.clone());
                     if let Some(ref_id) = &node_op.ref_id {
-                        let bare = ref_id.strip_prefix('$').unwrap_or(ref_id);
+                        let bare = bare_ref(ref_id);
                         if !bare.is_empty() {
+                            rejected_refs.remove(bare);
                             ref_map.insert(bare.to_owned(), added.id.clone());
                         }
                     }
@@ -776,6 +819,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     });
                 }
                 BatchOp::SetNode(node_op) => {
+                    if is_rejected_ref(&rejected_refs, &node_op.id) {
+                        results.push(task_brief_rejected());
+                        continue;
+                    }
                     let resolved_id = resolve_ref(&ref_map, &node_op.id);
                     if has_memory_ops {
                         corpus.pin_id(&*self.storage, &resolved_id).await?;
@@ -833,6 +880,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     });
                 }
                 BatchOp::CloseNode(close_op) => {
+                    if is_rejected_ref(&rejected_refs, &close_op.id) {
+                        results.push(task_brief_rejected());
+                        continue;
+                    }
                     let resolved_id = resolve_ref(&ref_map, &close_op.id);
                     if has_memory_ops {
                         corpus.pin_id(&*self.storage, &resolved_id).await?;
@@ -879,6 +930,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     });
                 }
                 BatchOp::AddEdge(edge_op) => {
+                    if is_rejected_ref(&rejected_refs, &edge_op.from)
+                        || is_rejected_ref(&rejected_refs, &edge_op.to)
+                    {
+                        results.push(task_brief_rejected());
+                        continue;
+                    }
                     let from_id = resolve_ref(&ref_map, &edge_op.from);
                     let to_id = resolve_ref(&ref_map, &edge_op.to);
                     self.load_kinds(&mut live_nodes, &mut seen, &[&from_id, &to_id])
@@ -932,6 +989,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     results.push(BatchOpResult::EdgeAdded { id: added.id });
                 }
                 BatchOp::SetEdge(edge_op) => {
+                    if is_rejected_ref(&rejected_refs, &edge_op.from)
+                        || is_rejected_ref(&rejected_refs, &edge_op.to)
+                    {
+                        results.push(task_brief_rejected());
+                        continue;
+                    }
                     let from_id = resolve_ref(&ref_map, &edge_op.from);
                     let to_id = resolve_ref(&ref_map, &edge_op.to);
                     self.load_kinds(&mut live_nodes, &mut seen, &[&from_id, &to_id])
@@ -1069,11 +1132,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         batch_session: Option<&str>,
         batch_agent: Option<&str>,
         ref_map: &BTreeMap<String, String>,
+        rejected_refs: &HashSet<String>,
         namespace: &str,
         actor: &Actor,
         policy: &WritePolicy,
         corpus: &mut Corpus<'_>,
     ) -> Result<BatchOpResult, Fault> {
+        if rejects_task_brief(op) {
+            return Ok(task_brief_rejected());
+        }
         let trimmed = op.content.trim();
         let hash = compute_hash(trimmed);
         let at = self.now();
@@ -1105,6 +1172,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             Some(raw) => parse_links(raw, &policy.vocab)?,
             None => Vec::new(),
         };
+        links.retain(|link| !is_rejected_ref(rejected_refs, &link.target_id));
         for (i, link) in links.iter().enumerate() {
             self.link_target(i, link, namespace).await?;
         }
@@ -1291,6 +1359,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
         let explicit_invalid_at = op.valid_at.clone().unwrap_or_else(|| at.clone());
         for raw_target in &op.supersedes {
+            if is_rejected_ref(rejected_refs, raw_target) {
+                continue;
+            }
             let resolved_target = resolve_ref(ref_map, raw_target.trim());
             let target_id = resolved_target.as_str();
             if target_id.is_empty()
@@ -1477,45 +1548,41 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     async fn exec_batch_retract(
         &self,
         op: &BatchRetractOp,
+        ref_map: &BTreeMap<String, String>,
         namespace: &str,
         corpus: &mut Corpus<'_>,
     ) -> Result<BatchOpResult, Fault> {
+        let target_id = resolve_ref(ref_map, &op.target_id);
         let at = self.now();
         let now_ms = parse_instant(&at).unwrap_or(f64::NAN);
 
         let Some(target) = self
             .storage
-            .get_memory_for_update(&op.target_id, Some(namespace))
+            .get_memory_for_update(&target_id, Some(namespace))
             .await?
         else {
-            return Err(Fault::not_found(format!(
-                "no such memory: {}",
-                op.target_id
-            )));
+            return Err(Fault::not_found(format!("no such memory: {target_id}")));
         };
         if target.frontmatter.get("namespace").and_then(Value::as_str) != Some(namespace) {
-            return Err(Fault::not_found(format!(
-                "no such memory: {}",
-                op.target_id
-            )));
+            return Err(Fault::not_found(format!("no such memory: {target_id}")));
         }
         if !is_indexable(&target.frontmatter) {
             return Err(Fault::service(
                 ServiceCode::Conflict,
-                format!("memory {} is not indexable", op.target_id),
+                format!("memory {target_id} is not indexable"),
             ));
         }
 
         if !is_current(&target.frontmatter, now_ms) {
             if lifecycle_of(&target.frontmatter).map(|e| e.kind) == Some(LifecycleKind::Retracted) {
                 return Ok(BatchOpResult::Retracted {
-                    id: op.target_id.clone(),
+                    id: target_id,
                     replay: true,
                 });
             }
             return Err(Fault::service(
                 ServiceCode::Conflict,
-                format!("memory {} is not current", op.target_id),
+                format!("memory {target_id} is not current"),
             ));
         }
 
@@ -1526,14 +1593,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         patch.set("updated", at.clone());
 
-        self.storage
-            .update_memory(&op.target_id, &patch, &[])
-            .await?;
+        self.storage.update_memory(&target_id, &patch, &[]).await?;
 
         corpus.retract(&*self.storage, &target).await?;
 
         Ok(BatchOpResult::Retracted {
-            id: op.target_id.clone(),
+            id: target_id,
             replay: false,
         })
     }
@@ -1811,6 +1876,7 @@ fn validate_batch(
         }
     }
 
+    let mut write_refs: BTreeSet<&str> = BTreeSet::new();
     for op in &req.operations {
         match op {
             BatchOp::Write(w) => {
@@ -1846,9 +1912,15 @@ fn validate_batch(
                 if let Some(links) = &w.links {
                     let _ = parse_links(links, vocab)?;
                 }
+                if let Some(ref_id) = &w.ref_id {
+                    let bare = bare_ref(ref_id);
+                    if !bare.is_empty() {
+                        write_refs.insert(bare);
+                    }
+                }
             }
             BatchOp::Retract(r) => {
-                if !memory_id_shape(&r.target_id) {
+                if !memory_id_shape(&r.target_id) && !write_refs.contains(bare_ref(&r.target_id)) {
                     return Err(Fault::bad_request(
                         "target_id must match mem-<hex> or canonical UUID",
                     ));
@@ -1858,7 +1930,7 @@ fn validate_batch(
                 }
             }
             BatchOp::AddLinks(l) => {
-                if !memory_id_shape(&l.target_id) {
+                if !memory_id_shape(&l.target_id) && !write_refs.contains(bare_ref(&l.target_id)) {
                     return Err(Fault::bad_request(
                         "target_id must match mem-<hex> or canonical UUID",
                     ));
@@ -1866,7 +1938,7 @@ fn validate_batch(
                 let _ = parse_links(&l.links, vocab)?;
             }
             BatchOp::UpdateAttributes(a) => {
-                if !memory_id_shape(&a.target_id) {
+                if !memory_id_shape(&a.target_id) && !write_refs.contains(bare_ref(&a.target_id)) {
                     return Err(Fault::bad_request(
                         "target_id must match mem-<hex> or canonical UUID",
                     ));
@@ -1949,6 +2021,35 @@ fn check_instant(field: &str, value: Option<&str>) -> Result<(), Fault> {
 fn check_validity(valid_at: Option<&str>, invalid_at: Option<&str>) -> Result<(), Fault> {
     check_instant("valid_at", valid_at)?;
     check_instant("invalid_at", invalid_at)
+}
+
+const TASK_BRIEF_REASON: &str = "task_brief";
+
+fn bare_ref(id: &str) -> &str {
+    id.strip_prefix('$').unwrap_or(id)
+}
+
+fn is_rejected_ref(rejected_refs: &HashSet<String>, id: &str) -> bool {
+    let bare = bare_ref(id.trim());
+    !bare.is_empty() && rejected_refs.contains(bare)
+}
+
+fn task_brief_rejected() -> BatchOpResult {
+    BatchOpResult::Rejected {
+        reason: TASK_BRIEF_REASON.to_owned(),
+    }
+}
+
+fn rejects_task_brief(op: &BatchWriteOp) -> bool {
+    let rule = ["principle", "preference", "correction", "constraint"]
+        .iter()
+        .any(|c| op.category.trim().eq_ignore_ascii_case(c));
+    let role = op.tags.iter().flatten().any(|t| {
+        t.trim()
+            .get(..5)
+            .is_some_and(|p| p.eq_ignore_ascii_case("role:"))
+    });
+    rule && !role && is_task_brief(&op.content)
 }
 
 mod corpus;
