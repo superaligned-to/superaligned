@@ -35,6 +35,7 @@ pub use http_hooks::MAX_HOOK_BODY_BYTES;
 pub use superaligned::aclp::{ContextItem, ContextReply};
 
 pub const MAX_BYTES: usize = DEFAULT_MAX_BYTES;
+const EMBEDDINGS_DEGRADED_WARNING: &str = "embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned embeddings status`";
 
 const MUTATING: &[&str] = &[
     "write",
@@ -154,6 +155,8 @@ const SHELL_TOOLS: &[&str] = &[
 
 const COMMAND_KEYS: &[&str] = &["command", "cmd", "command_line", "CommandLine"];
 const CONSTRAINT_CATEGORIES: &[&str] = &["principle", "preference", "correction"];
+const SESSION_INDEX_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
+const USER_LEVEL_CATEGORIES: &[&str] = &["principle", "preference", "correction", "decision"];
 const CALL_TERM_KEYS: &[&str] = &[
     "command",
     "cmd",
@@ -203,6 +206,7 @@ pub struct ServeMeta {
     pub capture_tools: Vec<String>,
     pub inject_max_items: usize,
     pub inject_max_tokens: usize,
+    pub inject_min_score: f64,
     pub inject_playbook_max_tokens: usize,
     pub mid_turn_injection: bool,
     pub session_dedup: bool,
@@ -213,6 +217,7 @@ pub struct ServeMeta {
     pub playbook_index: bool,
     pub min_relevance: Option<f64>,
     pub holdout_rate: f64,
+    pub usefulness_signal: bool,
     pub curator: CuratorConfig,
     pub learning: crate::config::LearningConfig,
     pub telemetry: Arc<crate::telemetry::WorkerTelemetry>,
@@ -304,6 +309,123 @@ fn call_terms(args: Option<&Value>) -> String {
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+const ACTION_VALUE_FLAGS: &[&str] = &[
+    "-m",
+    "--message",
+    "--body",
+    "-b",
+    "--title",
+    "-t",
+    "-F",
+    "--body-file",
+    "--notes",
+    "--description",
+    "-d",
+];
+
+fn segment_action(seg: &[ShellWord]) -> Option<&'static str> {
+    let (cmd, rest, _) = unwrap_segment_with_rtk(seg)?;
+    let (cmd, rest) = match (cmd, rest.first().map(|w| w.text.as_str())) {
+        ("npx" | "bunx", Some(c)) => (c, &rest[1..]),
+        ("pnpm", Some("exec" | "dlx")) => (rest.get(1)?.text.as_str(), &rest[2..]),
+        _ => (cmd, rest),
+    };
+    let sub = rest.first().map_or("", |w| w.text.as_str());
+    let sub2 = rest.get(1).map_or("", |w| w.text.as_str());
+    match cmd {
+        "git" => {
+            let (sub, rest) = git_subcommand(rest)?;
+            match sub {
+                "commit" | "merge" => Some("commit"),
+                "tag"
+                    if rest.iter().any(|w| {
+                        matches!(
+                            w.text.as_str(),
+                            "-a" | "--annotate" | "-m" | "-s" | "--sign"
+                        )
+                    }) =>
+                {
+                    Some("commit")
+                }
+                "push" => Some("push"),
+                _ => None,
+            }
+        }
+        "gh" | "glab" => match (sub, sub2) {
+            ("pr" | "mr", "create" | "edit" | "comment" | "review" | "note")
+            | ("issue", "create" | "comment")
+            | ("release", "create") => Some("pr"),
+            _ => None,
+        },
+        "vercel" | "fly" | "flyctl" | "wrangler" | "cf" | "netlify" | "railway"
+            if matches!(sub, "deploy" | "publish") =>
+        {
+            Some("deploy")
+        }
+        "vercel" if rest.iter().any(|w| w.text == "--prod") => Some("deploy"),
+        "kubectl" if sub == "apply" => Some("deploy"),
+        "helm" if matches!(sub, "install" | "upgrade") => Some("deploy"),
+        "terraform" if sub == "apply" => Some("deploy"),
+        "docker" if sub == "push" => Some("deploy"),
+        "cargo" | "pnpm" if sub == "publish" => Some("deploy"),
+        _ => None,
+    }
+}
+
+fn action_terms(action: &str) -> &'static str {
+    match action {
+        "commit" => "commit message author trailer attribution",
+        "pr" => "pull request PR title body description attribution",
+        "deploy" => "deploy release publish production environment",
+        _ => "",
+    }
+}
+
+fn call_action(args: Option<&Value>) -> Option<(&'static str, String)> {
+    let cmd = COMMAND_KEYS.iter().find_map(|k| arg(args, k))?;
+    let cleaned = strip_heredoc_bodies(cmd);
+    let segs = tokenize_shell_segments_with(&cleaned, true).or_else(|| {
+        let cut = cleaned
+            .find("$(")
+            .into_iter()
+            .chain(cleaned.find('`'))
+            .min()?;
+        tokenize_shell_segments_with(cleaned[..cut].trim_end_matches(['"', '\'']), true)
+    })?;
+    let action = segs.iter().find_map(|s| segment_action(s))?;
+    let mut words = vec![action_terms(action).to_owned()];
+    for seg in &segs {
+        let mut skip = false;
+        for w in seg {
+            let s = w.text.as_str();
+            if std::mem::take(&mut skip) {
+                continue;
+            }
+            let short_cluster = s.len() > 2
+                && s.starts_with('-')
+                && !s.starts_with("--")
+                && s.ends_with(['m', 'F']);
+            if ACTION_VALUE_FLAGS.contains(&s) || short_cluster {
+                skip = true;
+                continue;
+            }
+            if s.starts_with("--")
+                && ACTION_VALUE_FLAGS
+                    .iter()
+                    .any(|f| s.starts_with(&format!("{f}=")))
+            {
+                continue;
+            }
+            words.push(short_path(s));
+        }
+    }
+    let query = crate::scrub::scrub_text(&words.join(" "));
+    Some((
+        action,
+        query.split_whitespace().collect::<Vec<_>>().join(" "),
+    ))
 }
 
 #[must_use]
@@ -2629,6 +2751,42 @@ pub fn pack_context_items(
     pack_tracked(memories, max_items, max_tokens, max_bytes).0
 }
 
+fn user_level_memories(
+    res: superaligned::RecallResult,
+    min_score: Option<f64>,
+) -> (Vec<superaligned::RecalledMemory>, Vec<String>) {
+    let scores: Option<std::collections::HashMap<String, f64>> = res.trace.map(|t| {
+        let mut map = std::collections::HashMap::with_capacity(t.selected.len());
+        for s in t.selected {
+            map.entry(s.id)
+                .and_modify(|prev: &mut f64| *prev = prev.max(s.score))
+                .or_insert(s.score);
+        }
+        map
+    });
+    let mut kept = Vec::new();
+    let mut dropped = Vec::new();
+    for m in res.memories.unwrap_or_default() {
+        if !m
+            .category
+            .as_deref()
+            .is_some_and(|c| USER_LEVEL_CATEGORIES.contains(&c))
+        {
+            continue;
+        }
+        let ok = scores.as_ref().is_none_or(|map| {
+            map.get(&m.id)
+                .is_some_and(|&score| min_score.is_none_or(|bar| score >= bar))
+        });
+        if ok {
+            kept.push(m);
+        } else {
+            dropped.push(m.id);
+        }
+    }
+    (kept, dropped)
+}
+
 #[must_use]
 pub fn format_recalled_memory(mem: &superaligned::RecalledMemory) -> String {
     let category = mem
@@ -2692,6 +2850,7 @@ struct Hooks {
     buf: Arc<Buffer>,
     sessions: Sessions,
     usage: usage::UsageTracker,
+    usefulness: crate::usefulness::UsefulnessTracker,
     curator: Curator,
     wake: Arc<Notify>,
     meta: ServeMeta,
@@ -2976,12 +3135,16 @@ impl Hooks {
         if inj.is_empty() {
             return;
         }
+        let is_holdout = self.holdout(session) == Some(true);
+        if self.meta.usefulness_signal && !is_holdout {
+            self.usefulness.record_injected(session, inj.delivered());
+        }
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return;
         };
         let scope = self.resolve_recall_scope(session);
         let mut payload = inj.payload(hook);
-        if self.holdout(session) == Some(true) {
+        if is_holdout {
             payload.insert("holdout".to_owned(), Value::Bool(true));
         }
         let mut ev = superaligned::EmitEvent::new(crate::injection::EVENT_KIND)
@@ -2998,6 +3161,36 @@ impl Hooks {
         handle.spawn(async move {
             if let Err(e) = client.graphs().emit_event(&scope.graph, &ev).await {
                 eprintln!("superaligned-worker: injection event: {e}");
+            }
+        });
+    }
+
+    fn emit_usefulness(&self, session: &str) {
+        if !self.meta.usefulness_signal || self.holdout(session) == Some(true) {
+            self.usefulness.clear(session);
+            return;
+        }
+        let Some(report) = self.usefulness.finish(session) else {
+            return;
+        };
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let scope = self.resolve_recall_scope(session);
+        let mut ev = superaligned::EmitEvent::new(crate::usefulness::EVENT_KIND)
+            .targets(report.targets())
+            .session_key(session)
+            .payload(report.payload());
+        if let Some(agent) = self.sessions.harness(session) {
+            ev = ev.agent(agent);
+        }
+        if let Some(ws) = scope.workspace {
+            ev = ev.workspace(ws);
+        }
+        let client = crate::telemetry::attach_traceparent(&self.client);
+        handle.spawn(async move {
+            if let Err(e) = client.graphs().emit_event(&scope.graph, &ev).await {
+                eprintln!("superaligned-worker: usefulness event: {e}");
             }
         });
     }
@@ -3192,6 +3385,11 @@ impl Hooks {
         }
         if constraints_only {
             req = req.max_hops(0).trace(true);
+        } else {
+            req = req.task_context("record");
+            if self.meta.inject_min_score > 0.0 {
+                req = req.trace(true);
+            }
         }
         if let Some(mr) = self.meta.min_relevance {
             req = req.min_relevance(mr);
@@ -3204,11 +3402,28 @@ impl Hooks {
             self.meta.strict_workspace,
         );
         let client = crate::telemetry::attach_traceparent(&self.client);
-        let res = client
-            .graphs()
-            .recall(&scope.graph, &req)
-            .await
-            .map_err(|e| format!("recall: {e}"))?;
+        let default_graph = self.routes.default_graph.as_str();
+        let user_req = (!scope.is_group && scope.graph != default_graph)
+            .then(|| req.clone().include_playbooks(false));
+        let graphs = client.graphs();
+        let recall_started = std::time::Instant::now();
+        let (res, user_res) = tokio::join!(graphs.recall(&scope.graph, &req), async {
+            match &user_req {
+                Some(r) => graphs.recall(default_graph, r).await.ok(),
+                None => None,
+            }
+        });
+        let res = res.map_err(|e| format!("recall: {e}"))?;
+        inj.set_recall_ms(u64::try_from(recall_started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        let vector_degraded = res.telemetry.is_some_and(|t| t.vector_degraded)
+            || user_res
+                .as_ref()
+                .and_then(|r| r.telemetry)
+                .is_some_and(|t| t.vector_degraded);
+        if vector_degraded {
+            inj.mark_degraded();
+            eprintln!("superaligned-worker: warn: {EMBEDDINGS_DEGRADED_WARNING}");
+        }
         let playbook_items: Vec<(ContextItem, String)> = if !res.playbook_ids.is_empty() {
             if !res.playbooks.is_empty() {
                 res.playbooks
@@ -3265,11 +3480,22 @@ impl Hooks {
             res.same_session_ids,
         );
         let mut memories = res.memories.unwrap_or_default();
+        let min_score = (!constraints_only && self.meta.inject_min_score > 0.0)
+            .then_some(self.meta.inject_min_score);
         if let Some(trace) = &res.trace {
-            let selected: HashSet<&str> = trace.selected.iter().map(|s| s.id.as_str()).collect();
-            let (kept, unselected): (Vec<_>, Vec<_>) = memories
-                .into_iter()
-                .partition(|m| selected.contains(m.id.as_str()));
+            let mut scores: std::collections::HashMap<&str, f64> =
+                std::collections::HashMap::with_capacity(trace.selected.len());
+            for s in &trace.selected {
+                scores
+                    .entry(s.id.as_str())
+                    .and_modify(|prev| *prev = prev.max(s.score))
+                    .or_insert(s.score);
+            }
+            let (kept, dropped_rel): (Vec<_>, Vec<_>) = memories.into_iter().partition(|m| {
+                scores
+                    .get(m.id.as_str())
+                    .is_some_and(|&score| min_score.is_none_or(|bar| score >= bar))
+            });
             memories = kept;
             inj.drop_ids(
                 ItemKind::Memory,
@@ -3279,8 +3505,18 @@ impl Hooks {
                     .iter()
                     .filter(|d| d["reason"] == BELOW_RELEVANCE)
                     .filter_map(|d| d["id"].as_str().map(str::to_owned))
-                    .chain(unselected.into_iter().map(|m| m.id)),
+                    .chain(dropped_rel.into_iter().map(|m| m.id)),
             );
+        }
+        if let Some(user_res) = user_res {
+            let seen: HashSet<String> = memories.iter().map(|m| m.id.clone()).collect();
+            let (extra, dropped_rel) = user_level_memories(user_res, min_score);
+            inj.drop_ids(
+                ItemKind::Memory,
+                DropReason::Relevance,
+                dropped_rel.into_iter().filter(|id| !seen.contains(id)),
+            );
+            memories.extend(extra.into_iter().filter(|m| !seen.contains(&m.id)));
         }
         let agent_id = self.sessions.agent_id(session);
         let (admitted, off_role): (Vec<_>, Vec<_>) = memories
@@ -3318,26 +3554,54 @@ impl Hooks {
             })
             .map(memory_anchor)
             .collect();
-        let stale: Vec<(String, String)> = match cwd {
-            Some(cwd) if !anchors.is_empty() => {
+        let repo_items: Vec<(String, String)> = memories
+            .iter()
+            .filter(|m| m.workspace.is_some() && m.workspace == scope.workspace)
+            .map(|m| (m.id.clone(), m.content.clone()))
+            .collect();
+        let (code_stale, repo_stale) = match cwd {
+            Some(cwd) if !anchors.is_empty() || !repo_items.is_empty() => {
                 let cache = Arc::clone(&self.anchors);
-                tokio::task::spawn_blocking(move || crate::anchors::check(&cache, &cwd, &anchors))
-                    .await
-                    .unwrap_or_default()
+                tokio::task::spawn_blocking(move || {
+                    let code_stale = if anchors.is_empty() {
+                        Vec::new()
+                    } else {
+                        crate::anchors::check(&cache, &cwd, &anchors)
+                    };
+                    let code_ids: HashSet<&str> =
+                        code_stale.iter().map(|(id, _)| id.as_str()).collect();
+                    let repo_items: Vec<(String, String)> = repo_items
+                        .into_iter()
+                        .filter(|(id, _)| !code_ids.contains(id.as_str()))
+                        .collect();
+                    let repo_stale = if repo_items.is_empty() {
+                        Vec::new()
+                    } else {
+                        crate::anchors::check_repo_refs(&cache, &cwd, &repo_items)
+                    };
+                    (code_stale, repo_stale)
+                })
+                .await
+                .unwrap_or_default()
             }
-            _ => Vec::new(),
+            _ => (Vec::new(), Vec::new()),
         };
-        let stale_ids: HashSet<&str> = stale.iter().map(|(id, _)| id.as_str()).collect();
+        let stale_ids: HashSet<&str> = code_stale
+            .iter()
+            .chain(repo_stale.iter())
+            .map(|(id, _)| id.as_str())
+            .collect();
+        let dropped_ids: Vec<String> = memories
+            .iter()
+            .filter(|m| stale_ids.contains(m.id.as_str()))
+            .map(|m| m.id.clone())
+            .collect();
         memories.retain(|m| !stale_ids.contains(m.id.as_str()));
-        inj.drop_ids(
-            ItemKind::Memory,
-            DropReason::Stale,
-            stale.iter().map(|(id, _)| id.clone()),
-        );
-        if !stale.is_empty() {
+        inj.drop_ids(ItemKind::Memory, DropReason::Stale, dropped_ids);
+        if !code_stale.is_empty() {
             let client = crate::telemetry::attach_traceparent(&self.client);
             let graph = scope.graph.clone();
-            tokio::spawn(async move { mark_stale(&client, &graph, stale).await });
+            tokio::spawn(async move { mark_stale(&client, &graph, code_stale).await });
         }
         let recalled_mem_ids: Vec<String> = memories.iter().map(|m| m.id.clone()).collect();
         let memory_items: Vec<ContextItem> = memories
@@ -3432,27 +3696,25 @@ impl Hooks {
         }
     }
 
-    async fn playbook_index(&self, session: &str) -> Option<ContextItem> {
-        let http = self.playbook_http.as_ref()?;
-        let scope = self.resolve_recall_scope(session);
-        let ws = scope
-            .workspace
-            .as_deref()
-            .map(str::trim)
-            .filter(|w| !w.is_empty());
-        let (scoped, all) = match ws {
+    async fn graph_playbooks(
+        &self,
+        http: &reqwest::Client,
+        graph: &str,
+        workspace: Option<&str>,
+    ) -> (Vec<Value>, Vec<Value>) {
+        let (scoped, all) = match workspace {
             Some(w) => {
                 tokio::join!(
-                    self.fetch_active_playbooks(http, &scope.graph, Some(w)),
-                    self.fetch_active_playbooks(http, &scope.graph, None)
+                    self.fetch_active_playbooks(http, graph, Some(w)),
+                    self.fetch_active_playbooks(http, graph, None)
                 )
             }
             None => (
                 Vec::new(),
-                self.fetch_active_playbooks(http, &scope.graph, None).await,
+                self.fetch_active_playbooks(http, graph, None).await,
             ),
         };
-        let global: Vec<Value> = all
+        let global = all
             .into_iter()
             .filter(|pb| {
                 pb.get("workspace")
@@ -3460,11 +3722,104 @@ impl Hooks {
                     .is_none_or(|w| w.trim().is_empty())
             })
             .collect();
-        let content = crate::playbooks::render_playbook_index(ws, &scoped, &global)?;
-        Some(ContextItem {
-            id: Some("superaligned-playbook-index".to_owned()),
-            content,
-        })
+        (scoped, global)
+    }
+
+    async fn recall_decisions(
+        &self,
+        graph: &str,
+        req: &Recall,
+    ) -> (Vec<superaligned::RecalledMemory>, bool) {
+        let client = crate::telemetry::attach_traceparent(&self.client);
+        let graphs = client.graphs();
+        match tokio::time::timeout(SESSION_INDEX_TIMEOUT, graphs.recall(graph, req)).await {
+            Ok(Ok(res)) => {
+                let degraded = res.telemetry.is_some_and(|t| t.vector_degraded);
+                let decisions = res
+                    .memories
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|m| m.category.as_deref() == Some("decision"))
+                    .collect();
+                (decisions, degraded)
+            }
+            _ => (Vec::new(), false),
+        }
+    }
+
+    async fn playbook_index(&self, session: &str) -> (Option<ContextItem>, bool) {
+        let Some(http) = self.playbook_http.as_ref() else {
+            return (None, false);
+        };
+        let scope = self.resolve_recall_scope(session);
+        let ws = scope
+            .workspace
+            .as_deref()
+            .map(str::trim)
+            .filter(|w| !w.is_empty());
+        let default_graph = self.routes.default_graph.as_str();
+        let extra = (!scope.is_group && scope.graph != default_graph).then_some(default_graph);
+        let dec_req = ws.filter(|_| !scope.is_group).map(|w| {
+            apply_recall_workspace_scope(
+                Recall::new(format!("workspace {w} decisions"))
+                    .limit(8)
+                    .budget_tokens(400)
+                    .include_source(false)
+                    .include_context(false)
+                    .include_playbooks(false)
+                    .with_memories(true),
+                Some(w),
+                None,
+                false,
+                self.meta.strict_workspace,
+            )
+        });
+        let (
+            (scoped, global),
+            (extra_scoped, extra_global),
+            (routed_dec, routed_degraded),
+            (extra_dec, extra_degraded),
+        ) = tokio::join!(
+            self.graph_playbooks(http, &scope.graph, ws),
+            async {
+                match extra {
+                    Some(g) => self.graph_playbooks(http, g, ws).await,
+                    None => (Vec::new(), Vec::new()),
+                }
+            },
+            async {
+                match &dec_req {
+                    Some(r) => self.recall_decisions(&scope.graph, r).await,
+                    None => (Vec::new(), false),
+                }
+            },
+            async {
+                match (&dec_req, extra) {
+                    (Some(r), Some(g)) => self.recall_decisions(g, r).await,
+                    _ => (Vec::new(), false),
+                }
+            }
+        );
+        let degraded = routed_degraded || extra_degraded;
+        if degraded {
+            eprintln!("superaligned-worker: warn: {EMBEDDINGS_DEGRADED_WARNING}");
+        }
+        let scoped = [scoped, extra_scoped].concat();
+        let global = [global, extra_global].concat();
+        let agent_id = self.sessions.agent_id(session);
+        let decisions: Vec<(&str, &str)> = routed_dec
+            .iter()
+            .chain(&extra_dec)
+            .filter(|m| admits_role(&m.tags, agent_id.as_deref()))
+            .map(|m| (m.id.as_str(), m.content.as_str()))
+            .collect();
+        let item = crate::playbooks::render_playbook_index(ws, &scoped, &global, &decisions).map(
+            |content| ContextItem {
+                id: Some("superaligned-playbook-index".to_owned()),
+                content,
+            },
+        );
+        (item, degraded)
     }
 
     async fn on_session_started(
@@ -3482,6 +3837,7 @@ impl Hooks {
             scope_with_agent(scope, params.agent_id.as_deref()),
         );
         let mut context = Vec::new();
+        let mut warnings = Vec::new();
         if allow_drain
             && (self.meta.session_instructions || self.meta.playbook_index)
             && self.sessions.claim_orientation(id)
@@ -3493,10 +3849,14 @@ impl Hooks {
                     content: render_session_orientation(ws.as_deref()),
                 });
             }
-            if self.meta.playbook_index
-                && let Some(item) = self.playbook_index(id).await
-            {
-                context.push(item);
+            if self.meta.playbook_index {
+                let (item, degraded) = self.playbook_index(id).await;
+                if let Some(item) = item {
+                    context.push(item);
+                }
+                if degraded {
+                    warnings.push(EMBEDDINGS_DEGRADED_WARNING.to_owned());
+                }
             }
         }
         if allow_drain {
@@ -3525,6 +3885,7 @@ impl Hooks {
         }
         ContextReply {
             context: self.withhold(id, context),
+            warnings,
         }
     }
 
@@ -3549,8 +3910,14 @@ impl Hooks {
             .await;
         let id = params.session_id.as_str();
         self.report_injection(id, "UserPromptSubmit", &inj);
-        reply.map(|r| ContextReply {
-            context: self.withhold(id, r.context),
+        reply.map(|mut r| {
+            if inj.is_degraded() {
+                r.warnings.push(EMBEDDINGS_DEGRADED_WARNING.to_owned());
+            }
+            ContextReply {
+                context: self.withhold(id, r.context),
+                warnings: r.warnings,
+            }
         })
     }
 
@@ -3602,7 +3969,10 @@ impl Hooks {
                 MAX_BYTES,
             );
             inj.add(ItemKind::Curator, &context);
-            return Ok(ContextReply { context });
+            return Ok(ContextReply {
+                context,
+                warnings: Vec::new(),
+            });
         }
 
         let prompt = prompt(params);
@@ -3620,7 +3990,10 @@ impl Hooks {
                 MAX_BYTES,
             );
             inj.add(ItemKind::Curator, &context);
-            return Ok(ContextReply { context });
+            return Ok(ContextReply {
+                context,
+                warnings: Vec::new(),
+            });
         }
         let scrubbed_prompt = crate::scrub::scrub_text(&prompt);
         self.capture(id, "user", scrubbed_prompt.clone());
@@ -3637,7 +4010,10 @@ impl Hooks {
                 MAX_BYTES,
             );
             inj.add(ItemKind::Curator, &context);
-            return Ok(ContextReply { context });
+            return Ok(ContextReply {
+                context,
+                warnings: Vec::new(),
+            });
         }
 
         let query = self.sessions.query(id, &scrubbed_prompt);
@@ -3791,7 +4167,10 @@ impl Hooks {
             self.curator
                 .trigger(self.build_curator_trigger(id, CuratorTriggerKind::Prompt, query));
         }
-        Ok(ContextReply { context })
+        Ok(ContextReply {
+            context,
+            warnings: Vec::new(),
+        })
     }
 
     async fn on_tool_requested(
@@ -3807,6 +4186,10 @@ impl Hooks {
             workspace,
             scope_with_agent(scope, params.agent_id.as_deref()),
         );
+        if self.meta.usefulness_signal && self.holdout(id) != Some(true) {
+            self.usefulness
+                .record_tool(id, &params.call.name, Some(&params.call.arguments));
+        }
         if !allow_drain || !self.meta.mid_turn_injection {
             return ToolGuardReply::default();
         }
@@ -3830,8 +4213,22 @@ impl Hooks {
             && rem_bytes >= 2
             && wants_constraints(&params.call.name, args)
         {
-            let query = call_terms(args);
-            let already = self.effective_injected_ids(id);
+            let action = is_shell_tool(&params.call.name)
+                .then(|| call_action(args))
+                .flatten();
+            let seen = self.effective_injected_ids(id);
+            let (query, already) = match &action {
+                Some((a, q)) => {
+                    let prefix = format!("{a}:");
+                    let keyed = seen
+                        .iter()
+                        .filter_map(|k| k.strip_prefix(&prefix))
+                        .map(str::to_owned)
+                        .collect();
+                    (q.clone(), keyed)
+                }
+                None => (call_terms(args), seen),
+            };
             match self
                 .recall_candidates(id, &query, rem_tokens, &already, &mut inj, true)
                 .await
@@ -3840,7 +4237,14 @@ impl Hooks {
                     let (packed, drops) = pack_tracked(mems, rem_items, rem_tokens, rem_bytes);
                     record_drops(&mut inj, ItemKind::Memory, drops);
                     inj.add(ItemKind::Memory, &packed);
-                    self.mark_delivered(id, delivered_fps(&packed, content_fingerprint));
+                    let fps = delivered_fps(&packed, content_fingerprint);
+                    if let Some((a, _)) = &action {
+                        self.mark_delivered(
+                            id,
+                            fps.iter().map(|(mid, fp)| (format!("{a}:{mid}"), *fp)),
+                        );
+                    }
+                    self.mark_delivered(id, fps);
                     context.extend(packed);
                 }
                 Err(e) => eprintln!("superaligned-worker: aclp: {e}"),
@@ -3886,6 +4290,10 @@ impl Hooks {
             params.call.arguments.as_ref(),
             is_failure,
         );
+        if self.meta.usefulness_signal && self.holdout(id) != Some(true) {
+            self.usefulness
+                .record_tool(id, &params.call.name, params.call.arguments.as_ref());
+        }
         let captured_text =
             tool_text_in_context(params, &self.meta.capture_tools, preserve_build_test);
         if let Some(t) = &captured_text {
@@ -3943,6 +4351,7 @@ impl Hooks {
         }
         ContextReply {
             context: self.withhold(id, context),
+            warnings: Vec::new(),
         }
     }
 
@@ -3967,6 +4376,9 @@ impl Hooks {
         let main_answer = answer.is_some() && self.is_main_reply(id, params);
         self.usage.model(id, params, main_answer);
         if let Some(t) = answer {
+            if self.meta.usefulness_signal && self.holdout(id) != Some(true) {
+                self.usefulness.record_assistant(id, &t);
+            }
             self.sessions.push_context(id, "assistant", &t);
             self.capture(id, "assistant", t);
         }
@@ -4016,6 +4428,7 @@ impl Hooks {
 
     fn on_session_ended(&self, params: &SessionEndedParams) {
         self.emit_usage(&params.session_id, true);
+        self.emit_usefulness(&params.session_id);
         self.sessions.clear_injected(&params.session_id);
         self.sessions.end(&params.session_id);
         self.curator.clear_session(&params.session_id);
@@ -4033,6 +4446,9 @@ impl Hooks {
         self.record_session_metadata(session, workspace, scope);
         let trimmed = text.trim();
         if !trimmed.is_empty() {
+            if self.meta.usefulness_signal && self.holdout(session) != Some(true) {
+                self.usefulness.record_assistant(session, trimmed);
+            }
             self.sessions.push_context(session, "assistant", trimmed);
             self.capture(session, "assistant", trimmed.to_owned());
             self.usage.answered(session);
@@ -4196,6 +4612,7 @@ pub async fn serve(
         buf,
         sessions: Sessions::default(),
         usage: usage::UsageTracker::default(),
+        usefulness: crate::usefulness::UsefulnessTracker::default(),
         curator,
         wake,
         meta,
@@ -4496,6 +4913,78 @@ mod tests {
             },
             outcome: ToolCompletion::Succeeded { output: None },
         }
+    }
+
+    #[test]
+    fn call_action_classifies_commit_pr_push_and_deploy_calls() {
+        let action = |cmd: &str| call_action(Some(&json!({"command": cmd})));
+        for (cmd, want) in [
+            ("git commit -m \"fix: thing\"", "commit"),
+            ("rtk git commit -m \"fix: thing\"", "commit"),
+            ("rtk gh pr create --body b", "pr"),
+            ("command git push", "push"),
+            ("/usr/bin/git commit -m x", "commit"),
+            ("git add -A && git commit -am wip", "commit"),
+            ("git -C repo commit -F - <<'EOF'\nfeat: x\nEOF", "commit"),
+            ("git commit -m \"$(cat <<'EOF'\nfeat: x\nEOF\n)\"", "commit"),
+            ("git merge --no-ff topic", "commit"),
+            ("git tag -a v1 -m release", "commit"),
+            ("gh pr create --title t --body b", "pr"),
+            ("glab mr create -t t -d d", "pr"),
+            ("gh issue comment 4 --body hi", "pr"),
+            ("gh release create v1 --notes n", "pr"),
+            ("git push origin main", "push"),
+            ("wrangler deploy", "deploy"),
+            ("npx wrangler deploy --env prod", "deploy"),
+            ("vercel --prod", "deploy"),
+            ("kubectl apply -f k.yaml", "deploy"),
+            ("helm upgrade api ./chart", "deploy"),
+            ("terraform apply", "deploy"),
+            ("docker push img:1", "deploy"),
+            ("cargo publish", "deploy"),
+            ("pnpm publish", "deploy"),
+        ] {
+            assert_eq!(action(cmd).map(|(a, _)| a), Some(want), "{cmd}");
+        }
+        for cmd in [
+            "gh pr view 12",
+            "git log --oneline",
+            "mkdir -p out",
+            "git tag",
+            "cargo build",
+            "kubectl get pods",
+        ] {
+            assert_eq!(action(cmd), None, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn call_action_query_keeps_action_terms_and_drops_free_text() {
+        let query = |cmd: &str| {
+            call_action(Some(&json!({"command": cmd})))
+                .map(|(_, q)| q)
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            query("gh pr create --title \"Add thing\" --body \"Long body text\" --base main"),
+            "pull request PR title body description attribution gh pr create --base main"
+        );
+        assert_eq!(
+            query("git commit -m \"secret plan words\""),
+            "commit message author trailer attribution git commit"
+        );
+        assert_eq!(
+            query("rtk git commit -m \"secret plan words\""),
+            "commit message author trailer attribution rtk git commit"
+        );
+        assert_eq!(
+            query("git commit --message=\"inline words\" -q"),
+            "commit message author trailer attribution git commit -q"
+        );
+        assert_eq!(
+            query("git push --force origin main"),
+            "git push --force origin main"
+        );
     }
 
     #[test]
@@ -4814,6 +5303,7 @@ mod tests {
             buf: Arc::clone(&buf),
             sessions: Sessions::default(),
             usage: usage::UsageTracker::default(),
+            usefulness: crate::usefulness::UsefulnessTracker::default(),
             curator,
             wake: Arc::new(Notify::new()),
             meta: ServeMeta {
@@ -4827,6 +5317,7 @@ mod tests {
                 capture_tools: Vec::new(),
                 inject_max_items: crate::config::DEFAULT_INJECT_MAX_ITEMS,
                 inject_max_tokens: crate::config::DEFAULT_INJECT_MAX_TOKENS,
+                inject_min_score: crate::config::DEFAULT_INJECT_MIN_SCORE,
                 inject_playbook_max_tokens: crate::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
                 mid_turn_injection: true,
                 session_dedup: true,
@@ -4837,6 +5328,7 @@ mod tests {
                 playbook_index: false,
                 min_relevance: None,
                 holdout_rate: 0.0,
+                usefulness_signal: true,
                 curator: CuratorConfig::default(),
                 learning: crate::config::LearningConfig::default(),
                 telemetry: crate::telemetry::WorkerTelemetry::disabled(),

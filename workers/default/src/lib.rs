@@ -8,6 +8,7 @@ pub mod concurrency;
 pub mod config;
 pub mod curator;
 pub mod document;
+pub mod git_repo;
 pub mod hook;
 pub mod injection;
 pub mod install;
@@ -15,6 +16,7 @@ pub mod mcp;
 pub mod playbooks;
 pub mod scrub;
 pub mod telemetry;
+pub mod usefulness;
 
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
@@ -622,6 +624,7 @@ fn serve_meta(cfg: &WorkerConfig, telemetry: Arc<telemetry::WorkerTelemetry>) ->
         capture_tools: cfg.capture_tools.clone(),
         inject_max_items: cfg.inject_max_items,
         inject_max_tokens: cfg.inject_max_tokens,
+        inject_min_score: cfg.inject_min_score,
         inject_playbook_max_tokens: cfg.inject_playbook_max_tokens,
         mid_turn_injection: cfg.mid_turn_injection,
         session_dedup: cfg.session_dedup,
@@ -632,6 +635,7 @@ fn serve_meta(cfg: &WorkerConfig, telemetry: Arc<telemetry::WorkerTelemetry>) ->
         playbook_index: cfg.playbook_index,
         min_relevance: cfg.min_relevance,
         holdout_rate: cfg.holdout_rate,
+        usefulness_signal: cfg.usefulness_signal,
         curator: cfg.curator.clone(),
         learning: cfg.learning.clone(),
         telemetry,
@@ -1353,8 +1357,9 @@ mod workspace_hint_tests {
             state_dir: std::env::temp_dir().join("superaligned-worker-consolidation-ut"),
             idle_flush: std::time::Duration::from_secs(1),
             max_concurrency: None,
-            inject_max_items: 4,
-            inject_max_tokens: 600,
+            inject_max_items: crate::config::DEFAULT_INJECT_MAX_ITEMS,
+            inject_max_tokens: crate::config::DEFAULT_INJECT_MAX_TOKENS,
+            inject_min_score: crate::config::DEFAULT_INJECT_MIN_SCORE,
             inject_playbook_max_tokens: crate::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
             mid_turn_injection: true,
             session_dedup: true,
@@ -1365,6 +1370,7 @@ mod workspace_hint_tests {
             playbook_index: false,
             min_relevance: None,
             holdout_rate: 0.0,
+            usefulness_signal: true,
             curator: crate::config::CuratorConfig::default(),
             learning: crate::config::LearningConfig::default(),
             telemetry: crate::telemetry::WorkerTelemetryConfig::default(),

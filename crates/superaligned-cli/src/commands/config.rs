@@ -21,8 +21,9 @@ use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
-pub const DEFAULT_INJECT_MAX_ITEMS: usize = 4;
-pub const DEFAULT_INJECT_MAX_TOKENS: usize = 600;
+pub const DEFAULT_INJECT_MAX_ITEMS: usize = 3;
+pub const DEFAULT_INJECT_MAX_TOKENS: usize = 300;
+pub const DEFAULT_INJECT_MIN_SCORE: f64 = 0.85;
 pub const DEFAULT_CURATOR_TIMEOUT_MS: u64 = 8_000;
 pub const DEFAULT_CURATOR_MAX_ITEMS: usize = 3;
 pub const DEFAULT_CURATOR_MAX_TOKENS: usize = 450;
@@ -116,6 +117,7 @@ pub struct ResolvedWorkerConfig {
     pub allow_dm_in_groups: bool,
     pub inject_max_items: usize,
     pub inject_max_tokens: usize,
+    pub inject_min_score: f64,
     pub mid_turn_injection: bool,
     pub session_instructions: bool,
     pub session_dedup: bool,
@@ -201,6 +203,7 @@ enum ConfigKey {
     MinRelevance,
     InjectMaxItems,
     InjectMaxTokens,
+    InjectMinScore,
     StrictWorkspace,
     MidTurnInjection,
     SessionInstructions,
@@ -246,6 +249,7 @@ impl ConfigKey {
             "min-relevance" | "relevance-threshold" => Some(Self::MinRelevance),
             "inject-max-items" => Some(Self::InjectMaxItems),
             "inject-max-tokens" => Some(Self::InjectMaxTokens),
+            "inject-min-score" => Some(Self::InjectMinScore),
             "strict-workspace" | "workspace-scoping" => Some(Self::StrictWorkspace),
             "mid-turn-injection" | "mid-turn" => Some(Self::MidTurnInjection),
             "session-instructions" | "session-orientation" => Some(Self::SessionInstructions),
@@ -291,6 +295,7 @@ impl ConfigKey {
             Self::MinRelevance => "min-relevance",
             Self::InjectMaxItems => "inject-max-items",
             Self::InjectMaxTokens => "inject-max-tokens",
+            Self::InjectMinScore => "inject-min-score",
             Self::StrictWorkspace => "strict-workspace",
             Self::MidTurnInjection => "mid-turn-injection",
             Self::SessionInstructions => "session-instructions",
@@ -335,6 +340,7 @@ impl ConfigKey {
             Self::MinRelevance => (None, "min_relevance"),
             Self::InjectMaxItems => (None, "inject_max_items"),
             Self::InjectMaxTokens => (None, "inject_max_tokens"),
+            Self::InjectMinScore => (None, "inject_min_score"),
             Self::StrictWorkspace => (None, "strict_workspace"),
             Self::MidTurnInjection => (None, "mid_turn_injection"),
             Self::SessionInstructions => (None, "session_instructions"),
@@ -436,6 +442,19 @@ pub(crate) fn parse_min_relevance(label: &str, raw: &str) -> Result<f64, String>
         .map_err(|_| format!("{label} takes a number between 0.0 and 1.0, got {raw:?}"))?;
     if !val.is_finite() || !(0.0..=1.0).contains(&val) {
         return Err(format!("{label} must be between 0.0 and 1.0, got {raw:?}"));
+    }
+    Ok(val)
+}
+
+pub(crate) fn parse_inject_min_score(label: &str, raw: &str) -> Result<f64, String> {
+    let val = raw
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| format!("{label} takes a non-negative finite number, got {raw:?}"))?;
+    if !val.is_finite() || val < 0.0 {
+        return Err(format!(
+            "{label} must be a non-negative finite number, got {raw:?}"
+        ));
     }
     Ok(val)
 }
@@ -764,6 +783,21 @@ pub fn load_effective_worker_config(
         note_env("SUPERALIGNED_INJECT_MAX_TOKENS".to_owned());
     }
 
+    let mut inject_min_score = match doc.get("inject_min_score").and_then(Value::as_f64) {
+        Some(v) if v.is_finite() && v >= 0.0 => v,
+        Some(v) => {
+            return Err(format!(
+                "inject_min_score in {} must be a non-negative finite number, got {v}",
+                path.display()
+            ));
+        }
+        None => DEFAULT_INJECT_MIN_SCORE,
+    };
+    if let Some(raw) = env_trimmed(env, "SUPERALIGNED_INJECT_MIN_SCORE") {
+        inject_min_score = parse_inject_min_score("SUPERALIGNED_INJECT_MIN_SCORE", &raw)?;
+        note_env("SUPERALIGNED_INJECT_MIN_SCORE".to_owned());
+    }
+
     let mut mid_turn_injection = doc
         .get("mid_turn_injection")
         .and_then(Value::as_bool)
@@ -941,6 +975,7 @@ pub fn load_effective_worker_config(
         allow_dm_in_groups,
         inject_max_items,
         inject_max_tokens,
+        inject_min_score,
         mid_turn_injection,
         session_instructions,
         session_dedup,
@@ -1283,6 +1318,12 @@ fn live_differs_from_config(cfg: &ResolvedWorkerConfig, health: &WorkerHealth) -
     {
         return true;
     }
+    if live
+        .inject_min_score
+        .is_some_and(|v| (v - cfg.inject_min_score).abs() > 1e-9)
+    {
+        return true;
+    }
     match (live.min_relevance, cfg.min_relevance) {
         (None, None) => false,
         (Some(a), Some(b)) => (a - b).abs() > 1e-9,
@@ -1337,6 +1378,7 @@ async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -
                 "relevance_threshold_enabled": effective_min_rel > 0.0,
                 "inject_max_items": cfg.inject_max_items,
                 "inject_max_tokens": cfg.inject_max_tokens,
+                "inject_min_score": cfg.inject_min_score,
                 "allow_dm_in_groups": cfg.allow_dm_in_groups,
                 "embeddings": emb_cfg.enabled,
                 "learning": cfg.learning.enabled && engine_learning.enabled,
@@ -1468,6 +1510,17 @@ async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -
             tag_env(
                 cfg.inject_max_tokens.to_string(),
                 &["SUPERALIGNED_INJECT_MAX_TOKENS"],
+            ),
+        ),
+        (
+            "inject-min-score",
+            tag_env(
+                if cfg.inject_min_score <= 0.0 {
+                    "off (0.0)".to_owned()
+                } else {
+                    format!("{}", cfg.inject_min_score)
+                },
+                &["SUPERALIGNED_INJECT_MIN_SCORE"],
             ),
         ),
         ("dm-in-groups", on_off(cfg.allow_dm_in_groups).to_owned()),
@@ -2122,6 +2175,14 @@ async fn run_set(
             let n = i64::try_from(v).unwrap_or(i64::MAX);
             doc["inject_max_tokens"] = toml_edit::value(n);
             v.to_string()
+        }
+        ConfigKey::InjectMinScore => {
+            let v = match parse_inject_min_score(key.display_name(), raw_val) {
+                Ok(v) => v,
+                Err(e) => return CommandResult::fail(vec![e]),
+            };
+            doc["inject_min_score"] = toml_edit::value(v);
+            format!("{v}")
         }
         ConfigKey::StrictWorkspace => {
             let v = match parse_bool_value(key.display_name(), raw_val) {

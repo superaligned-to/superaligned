@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::core::graph::types::Node;
@@ -11,15 +11,84 @@ use crate::core::temporal::is_indexable;
 use crate::store::port::{StorageLike, StoreError};
 
 use super::read::check_deadline;
+use super::task_context::combine_query_with_task;
 use super::{MemoryService, NodeView};
 use crate::service::fault::Fault;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SearchTaskContext<'a> {
+    pub use_task_context: bool,
+    pub session_key: Option<&'a str>,
+    pub workspace: Option<&'a str>,
+}
+
+type BuildOutcome = Result<Arc<CachedNodeBm25>, Fault>;
+
+pub(crate) struct NodeBm25Cache {
+    state: std::sync::Mutex<NodeBm25State>,
+}
+
+#[derive(Default)]
+struct NodeBm25State {
+    generation: u64,
+    cached: Option<Arc<CachedNodeBm25>>,
+    in_flight: Option<tokio::sync::watch::Receiver<Option<BuildOutcome>>>,
+}
+
+impl NodeBm25Cache {
+    pub(crate) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: std::sync::Mutex::new(NodeBm25State::default()),
+        })
+    }
+
+    pub(crate) fn invalidate(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.generation = state.generation.wrapping_add(1);
+        state.cached = None;
+        state.in_flight = None;
+    }
+}
+
+struct InFlightGuard {
+    cache: Arc<NodeBm25Cache>,
+    generation: u64,
+    armed: bool,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let mut state = self
+                .cache
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.generation == self.generation {
+                state.in_flight = None;
+            }
+        }
+    }
+}
 
 pub(crate) struct CachedNodeBm25 {
     revision: i64,
     built_at_ms: f64,
     next_boundary_ms: Option<f64>,
-    index: Bm25Index,
-    nodes: HashMap<String, Node>,
+    boundaries: HashMap<String, f64>,
+    index: Arc<Bm25Index>,
+    nodes: Arc<HashMap<String, Node>>,
+}
+
+impl CachedNodeBm25 {
+    fn is_fresh(&self, revision: i64, at_ms: f64) -> bool {
+        self.revision >= revision
+            && at_ms >= self.built_at_ms
+            && self.next_boundary_ms.is_none_or(|b| at_ms < b)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -35,6 +104,33 @@ pub struct Ranking {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
+    pub async fn search_lexical_with_task_context(
+        &self,
+        p: crate::core::access::Permit<'_, crate::core::access::Read>,
+        view: NodeView,
+        text: &str,
+        limit: usize,
+        deadline: Option<tokio::time::Instant>,
+        task_ctx: SearchTaskContext<'_>,
+    ) -> Result<Ranking, Fault> {
+        self.check_graph(p)?;
+        let effective = if task_ctx.use_task_context {
+            let now_ms = (self.clock.wall_ms)();
+            let actor = p.actor().origin().principal;
+            match self
+                .task_context
+                .latest(&actor, task_ctx.session_key, task_ctx.workspace, now_ms)
+            {
+                Some(task) => combine_query_with_task(text, &task),
+                None => text.to_owned(),
+            }
+        } else {
+            text.to_owned()
+        };
+        self.search_lexical(p, view, &effective, limit, deadline)
+            .await
+    }
+
     pub async fn search_lexical(
         &self,
         p: crate::core::access::Permit<'_, crate::core::access::Read>,
@@ -75,65 +171,252 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         revision: i64,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<Arc<CachedNodeBm25>, Fault> {
-        let at = (self.clock.wall_ms)();
-        {
-            let guard = self
-                .node_bm25
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(cached) = guard.as_ref()
-                && cached.revision == revision
-                && at >= cached.built_at_ms
-                && cached.next_boundary_ms.is_none_or(|b| at < b)
-            {
-                return Ok(Arc::clone(cached));
+        loop {
+            check_deadline(deadline)?;
+            let at = (self.clock.wall_ms)();
+            let (mut rx, is_owner) = {
+                let mut state = self
+                    .node_bm25
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(cached) = state.cached.as_ref()
+                    && cached.is_fresh(revision, at)
+                {
+                    return Ok(Arc::clone(cached));
+                }
+                if let Some(existing) = state.in_flight.as_ref() {
+                    (existing.clone(), false)
+                } else {
+                    let generation = state.generation;
+                    let prev = state.cached.take();
+                    let (tx, rx) = tokio::sync::watch::channel(None);
+                    state.in_flight = Some(rx.clone());
+                    let cache = Arc::clone(&self.node_bm25);
+                    let storage = Arc::clone(&self.storage);
+                    tokio::spawn(async move {
+                        let mut guard = InFlightGuard {
+                            cache: Arc::clone(&cache),
+                            generation,
+                            armed: true,
+                        };
+                        let (outcome, restore) =
+                            build_or_patch_node_bm25(storage, prev, revision, at).await;
+                        {
+                            let mut state = cache
+                                .state
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if state.generation == generation {
+                                match &outcome {
+                                    Ok(built) => {
+                                        if state
+                                            .cached
+                                            .as_ref()
+                                            .is_none_or(|cur| cur.revision <= built.revision)
+                                        {
+                                            state.cached = Some(Arc::clone(built));
+                                        }
+                                    }
+                                    Err(_) => {
+                                        if state.cached.is_none()
+                                            && let Some(prev) = restore
+                                        {
+                                            state.cached = Some(prev);
+                                        }
+                                    }
+                                }
+                                state.in_flight = None;
+                            }
+                        }
+                        guard.armed = false;
+                        let _ = tx.send(Some(outcome));
+                    });
+                    (rx, true)
+                }
+            };
+            let built = wait_for_flight(&mut rx, deadline).await?;
+            if is_owner {
+                return Ok(built);
+            }
+            let now = (self.clock.wall_ms)();
+            if built.is_fresh(revision, now) {
+                return Ok(built);
             }
         }
-        let nodes = self.storage.nodes_at(None).await?;
-        let mut next_boundary_ms: Option<f64> = None;
-        let mut visible = Vec::with_capacity(nodes.len());
-        for (idx, node) in nodes.into_iter().enumerate() {
-            if idx & 255 == 0 {
-                check_deadline(deadline)?;
+    }
+}
+
+async fn wait_for_flight(
+    rx: &mut tokio::sync::watch::Receiver<Option<BuildOutcome>>,
+    deadline: Option<tokio::time::Instant>,
+) -> BuildOutcome {
+    let wait = async {
+        loop {
+            if let Some(res) = rx.borrow_and_update().clone() {
+                return res;
             }
-            if let Some(change) = next_visibility_change_ms(&node, at) {
-                next_boundary_ms = Some(match next_boundary_ms {
-                    Some(cur) => cur.min(change),
-                    None => change,
+            if rx.changed().await.is_err() {
+                return rx.borrow().clone().unwrap_or_else(|| {
+                    Err(Fault::internal("node bm25 build terminated unexpectedly"))
                 });
             }
+        }
+    };
+    match deadline {
+        Some(limit) => tokio::time::timeout_at(limit, wait)
+            .await
+            .map_err(|_| Fault::unavailable("query exceeded timeout_ms"))?,
+        None => wait.await,
+    }
+}
+
+async fn build_or_patch_node_bm25<S: StorageLike + 'static>(
+    storage: Arc<S>,
+    prev: Option<Arc<CachedNodeBm25>>,
+    revision: i64,
+    at: f64,
+) -> (BuildOutcome, Option<Arc<CachedNodeBm25>>) {
+    if let Some(cached) = prev
+        && at >= cached.built_at_ms
+        && cached.next_boundary_ms.is_none_or(|b| at < b)
+        && revision >= cached.revision
+    {
+        match storage.node_changes(cached.revision, revision).await {
+            Ok(Some(changed_ids)) => {
+                return patch_node_bm25(&*storage, cached, &changed_ids, revision, at).await;
+            }
+            Ok(None) => drop(cached),
+            Err(err) => return (Err(Fault::from(err)), Some(cached)),
+        }
+    }
+    (rebuild_node_bm25(&*storage, revision, at).await, None)
+}
+
+async fn rebuild_node_bm25<S: StorageLike>(storage: &S, revision: i64, at: f64) -> BuildOutcome {
+    let nodes = storage.nodes_at(None).await?;
+    tokio::task::spawn_blocking(move || {
+        let mut boundaries: HashMap<String, f64> = HashMap::new();
+        let mut visible: HashMap<String, Node> = HashMap::with_capacity(nodes.len());
+        for node in nodes {
+            if let Some(change) = next_visibility_change_ms(&node, at) {
+                boundaries.insert(node.id.clone(), change);
+            }
             if is_visible(&node, at) {
-                visible.push(node);
+                visible.insert(node.id.clone(), node);
             }
         }
-        let mut docs: Vec<(&str, Cow<'_, str>)> = Vec::new();
-        for (idx, node) in visible.iter().enumerate() {
-            if idx & 255 == 0 {
-                check_deadline(deadline)?;
-            }
-            if let Some(body) = text_of(node) {
-                docs.push((node.id.as_str(), body));
-            }
-        }
-        let mut index = Bm25Index::new();
-        index.replace(&docs);
-        let by_id: HashMap<String, Node> = visible.into_iter().map(|n| (n.id.clone(), n)).collect();
-        let built = Arc::new(CachedNodeBm25 {
+        let next_boundary_ms = boundaries.values().copied().reduce(f64::min);
+        let index = build_bm25(&visible);
+        Arc::new(CachedNodeBm25 {
             revision,
             built_at_ms: at,
             next_boundary_ms,
-            index,
-            nodes: by_id,
-        });
-        let mut guard = self
-            .node_bm25
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.as_ref().is_none_or(|cur| cur.revision <= revision) {
-            *guard = Some(Arc::clone(&built));
+            boundaries,
+            index: Arc::new(index),
+            nodes: Arc::new(visible),
+        })
+    })
+    .await
+    .map_err(|e| Fault::internal(e.to_string()))
+}
+
+async fn patch_node_bm25<S: StorageLike>(
+    storage: &S,
+    cached: Arc<CachedNodeBm25>,
+    changed_ids: &[String],
+    revision: i64,
+    at: f64,
+) -> (BuildOutcome, Option<Arc<CachedNodeBm25>>) {
+    let mut unique_ids: Vec<String> = Vec::with_capacity(changed_ids.len());
+    let mut seen: HashSet<&str> = HashSet::with_capacity(changed_ids.len());
+    for id in changed_ids {
+        if seen.insert(id.as_str()) {
+            unique_ids.push(id.clone());
         }
-        Ok(built)
     }
+    if unique_ids.is_empty() {
+        let updated = match Arc::try_unwrap(cached) {
+            Ok(mut owned) => {
+                owned.revision = revision;
+                owned.built_at_ms = at;
+                owned
+            }
+            Err(shared) => CachedNodeBm25 {
+                revision,
+                built_at_ms: at,
+                next_boundary_ms: shared.next_boundary_ms,
+                boundaries: shared.boundaries.clone(),
+                index: Arc::clone(&shared.index),
+                nodes: Arc::clone(&shared.nodes),
+            },
+        };
+        return (Ok(Arc::new(updated)), None);
+    }
+    let fresh = match storage.nodes_by_ids(&unique_ids).await {
+        Ok(nodes) => nodes,
+        Err(err) => return (Err(Fault::from(err)), Some(cached)),
+    };
+    let patched = tokio::task::spawn_blocking(move || {
+        let mut owned = match Arc::try_unwrap(cached) {
+            Ok(owned) => owned,
+            Err(shared) => CachedNodeBm25 {
+                revision: shared.revision,
+                built_at_ms: shared.built_at_ms,
+                next_boundary_ms: shared.next_boundary_ms,
+                boundaries: shared.boundaries.clone(),
+                index: Arc::new((*shared.index).clone()),
+                nodes: Arc::new((*shared.nodes).clone()),
+            },
+        };
+        let index = Arc::make_mut(&mut owned.index);
+        let nodes = Arc::make_mut(&mut owned.nodes);
+        for id in &unique_ids {
+            owned.boundaries.remove(id);
+            if let Some(old) = nodes.remove(id)
+                && let Some(old_text) = text_of(&old)
+            {
+                index.remove(id, &old_text);
+            }
+        }
+        for node in fresh {
+            if let Some(old) = nodes.remove(&node.id)
+                && let Some(old_text) = text_of(&old)
+            {
+                index.remove(&node.id, &old_text);
+            }
+            owned.boundaries.remove(&node.id);
+            if let Some(change) = next_visibility_change_ms(&node, at) {
+                owned.boundaries.insert(node.id.clone(), change);
+            }
+            if is_visible(&node, at) {
+                if let Some(body) = text_of(&node) {
+                    index.add(&node.id, &body);
+                }
+                nodes.insert(node.id.clone(), node);
+            }
+        }
+        if index.dead() > index.size() / 4 {
+            *index = build_bm25(nodes);
+        }
+        owned.revision = revision;
+        owned.built_at_ms = at;
+        owned.next_boundary_ms = owned.boundaries.values().copied().reduce(f64::min);
+        Arc::new(owned)
+    })
+    .await
+    .map_err(|e| Fault::internal(e.to_string()));
+    (patched, None)
+}
+
+fn build_bm25(nodes: &HashMap<String, Node>) -> Bm25Index {
+    let docs: Vec<(&str, Cow<'_, str>)> = nodes
+        .values()
+        .filter_map(|node| text_of(node).map(|body| (node.id.as_str(), body)))
+        .collect();
+    let mut index = Bm25Index::new();
+    index.replace(&docs);
+    index
 }
 
 fn rank_from_index(
@@ -524,5 +807,571 @@ mod tests {
             .collect();
         boundary_ids.sort_unstable();
         assert_eq!(boundary_ids, ["n1", "n2", "n3"]);
+    }
+
+    struct TrackedState {
+        revision: i64,
+        nodes: BTreeMap<String, Node>,
+        changes: Vec<(i64, Vec<String>)>,
+    }
+
+    struct TrackedNodeStorage {
+        state: std::sync::Mutex<TrackedState>,
+        live_nodes_at_calls: std::sync::atomic::AtomicUsize,
+        nodes_by_ids_calls: std::sync::atomic::AtomicUsize,
+        gate: Option<(Arc<tokio::sync::Notify>, tokio::sync::watch::Sender<bool>)>,
+    }
+
+    impl TrackedNodeStorage {
+        fn new(revision: i64, nodes: Vec<Node>) -> Self {
+            let map = nodes.into_iter().map(|n| (n.id.clone(), n)).collect();
+            Self {
+                state: std::sync::Mutex::new(TrackedState {
+                    revision,
+                    nodes: map,
+                    changes: Vec::new(),
+                }),
+                live_nodes_at_calls: std::sync::atomic::AtomicUsize::new(0),
+                nodes_by_ids_calls: std::sync::atomic::AtomicUsize::new(0),
+                gate: None,
+            }
+        }
+
+        fn gated(
+            revision: i64,
+            nodes: Vec<Node>,
+        ) -> (
+            Arc<Self>,
+            Arc<tokio::sync::Notify>,
+            tokio::sync::watch::Sender<bool>,
+        ) {
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let (tx, _rx) = tokio::sync::watch::channel(false);
+            let mut s = Self::new(revision, nodes);
+            s.gate = Some((Arc::clone(&entered), tx.clone()));
+            (Arc::new(s), entered, tx)
+        }
+
+        fn revision(&self) -> i64 {
+            self.state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .revision
+        }
+
+        fn put_node(&self, node: Node) {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.revision += 1;
+            let rev = guard.revision;
+            let id = node.id.clone();
+            guard.nodes.insert(id.clone(), node);
+            guard.changes.push((rev, vec![id]));
+        }
+
+        fn remove_node(&self, id: &str) {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.revision += 1;
+            let rev = guard.revision;
+            guard.nodes.remove(id);
+            guard.changes.push((rev, vec![id.to_owned()]));
+        }
+
+        fn bump_empty_revision(&self) {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.revision += 1;
+            let rev = guard.revision;
+            guard.changes.push((rev, Vec::new()));
+        }
+
+        fn live_nodes_at_calls(&self) -> usize {
+            self.live_nodes_at_calls
+                .load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        fn nodes_by_ids_calls(&self) -> usize {
+            self.nodes_by_ids_calls
+                .load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl StorageLike for TrackedNodeStorage {
+        async fn aliases(
+            &self,
+            _namespace: &str,
+        ) -> Result<Vec<crate::core::entity_alias::AliasEntry>, StoreError> {
+            Ok(Vec::new())
+        }
+
+        async fn idem_get(&self, _fp: &str) -> Result<Option<String>, StoreError> {
+            Ok(None)
+        }
+
+        async fn idem_put(&self, _fp: &str, _body: &str) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        fn with_lock<'a, T: Send + 'a>(
+            &'a self,
+            _key: &'a str,
+            work: crate::store::port::LockedWork<'a, T>,
+        ) -> crate::store::port::LockedWork<'a, T> {
+            work
+        }
+
+        async fn write_memory(
+            &self,
+            _write: crate::core::types::MemoryWrite,
+        ) -> Result<std::path::PathBuf, StoreError> {
+            Ok(std::path::PathBuf::new())
+        }
+
+        async fn get_memory_by_id(
+            &self,
+            _id: &str,
+            _namespace: Option<&str>,
+        ) -> Result<Option<crate::core::types::MemoryFile>, StoreError> {
+            Ok(None)
+        }
+
+        async fn read_all_memories(
+            &self,
+            _namespace: Option<&str>,
+        ) -> Result<Vec<crate::core::types::MemoryFile>, StoreError> {
+            Ok(Vec::new())
+        }
+
+        async fn update_memory(
+            &self,
+            _id: &str,
+            _patch: &crate::store::port::MemoryPatch,
+            _clear: &[&str],
+        ) -> Result<Option<crate::core::types::MemoryFile>, StoreError> {
+            Ok(None)
+        }
+
+        async fn record_access(&self, _id: &str, _at_iso: &str) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        async fn record_recurrence(&self, _id: &str, _at_iso: &str) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        async fn graph_revision(&self) -> Result<Option<i64>, StoreError> {
+            Ok(Some(self.revision()))
+        }
+
+        async fn nodes_at(&self, rev: Option<i64>) -> Result<Vec<Node>, StoreError> {
+            if rev.is_none() {
+                self.live_nodes_at_calls
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if let Some((entered, tx)) = &self.gate {
+                    entered.notify_waiters();
+                    let mut rx = tx.subscribe();
+                    let _ = rx.wait_for(|open| *open).await;
+                }
+            }
+            let guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            Ok(guard.nodes.values().cloned().collect())
+        }
+
+        async fn node_changes(
+            &self,
+            from_rev: i64,
+            to_rev: i64,
+        ) -> Result<Option<Vec<String>>, StoreError> {
+            if from_rev < 0 || to_rev < from_rev {
+                return Ok(None);
+            }
+            let guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut ids: Vec<String> = Vec::new();
+            for (rev, changed) in &guard.changes {
+                if *rev > from_rev && *rev <= to_rev {
+                    ids.extend(changed.iter().cloned());
+                }
+            }
+            ids.sort();
+            ids.dedup();
+            Ok(Some(ids))
+        }
+
+        async fn nodes_by_ids(&self, ids: &[String]) -> Result<Vec<Node>, StoreError> {
+            self.nodes_by_ids_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            Ok(ids
+                .iter()
+                .filter_map(|id| guard.nodes.get(id).cloned())
+                .collect())
+        }
+    }
+
+    fn ranking_pairs(r: &Ranking) -> Vec<(String, f64)> {
+        r.hits
+            .iter()
+            .map(|h| (h.node.id.clone(), h.score))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn live_lexical_search_patches_incrementally_and_matches_full_rebuild() {
+        use crate::core::access::{Access, GraphName, Read};
+        use crate::core::compat::Env;
+        use crate::service::config::parse_config;
+        use crate::service::service::{Clock, ServiceDeps};
+
+        let storage = Arc::new(TrackedNodeStorage::new(
+            1,
+            vec![
+                text_node("n1", "amber renderer deploys to fly", None, None),
+                text_node("n2", "amber router balances traffic", None, None),
+                text_node(
+                    "n3",
+                    "amber canary rolls out next week",
+                    Some("2026-06-10T00:00:00.000Z"),
+                    None,
+                ),
+                text_node(
+                    "n4",
+                    "amber legacy proxy expires soon",
+                    None,
+                    Some("2026-06-08T00:00:00.000Z"),
+                ),
+                text_node("n5", "cobalt ledger runs migrations", None, None),
+            ],
+        ));
+        let now_ms = Arc::new(std::sync::atomic::AtomicU64::new(
+            crate::core::temporal::parse_instant("2026-06-01T00:00:00.000Z")
+                .unwrap_or_else(|| panic!("valid instant")) as u64,
+        ));
+        let clock_ms = Arc::clone(&now_ms);
+        let cfg =
+            parse_config(&serde_json::json!({}), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        let mut deps = ServiceDeps::new(cfg, Arc::clone(&storage));
+        deps.clock = Clock {
+            now: Arc::new(|| "2026-06-01T00:00:00.000Z".to_owned()),
+            wall_ms: Arc::new(move || clock_ms.load(std::sync::atomic::Ordering::SeqCst) as f64),
+            mono_ms: Arc::new(|| 0.0),
+        };
+        let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+        let access = Access::full("test");
+        let graph = GraphName::parse("default").unwrap_or_else(|| panic!("graph"));
+        let permit = || -> crate::core::access::Permit<'_, Read> {
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))
+        };
+
+        let assert_matches_rebuild = |query: &str| {
+            let svc = &svc;
+            let storage = &storage;
+            let access = &access;
+            let graph = &graph;
+            let q = query.to_owned();
+            async move {
+                let live = svc
+                    .search_lexical(
+                        access.permit(graph).unwrap_or_else(|e| panic!("{e}")),
+                        NodeView::default(),
+                        &q,
+                        20,
+                        None,
+                    )
+                    .await
+                    .unwrap_or_else(|e| panic!("{e}"));
+                let fresh = svc
+                    .search_lexical(
+                        access.permit(graph).unwrap_or_else(|e| panic!("{e}")),
+                        NodeView {
+                            revision: Some(storage.revision()),
+                            as_of_ms: None,
+                        },
+                        &q,
+                        20,
+                        None,
+                    )
+                    .await
+                    .unwrap_or_else(|e| panic!("{e}"));
+                assert_eq!(ranking_pairs(&live), ranking_pairs(&fresh), "query={q}");
+                live
+            }
+        };
+
+        let initial = assert_matches_rebuild("amber").await;
+        assert_eq!(storage.live_nodes_at_calls(), 1);
+        assert_eq!(storage.nodes_by_ids_calls(), 0);
+        assert_eq!(initial.hits.len(), 3);
+
+        storage.put_node(text_node(
+            "n6",
+            "amber scheduler retries failed jobs",
+            None,
+            None,
+        ));
+        let after_write = assert_matches_rebuild("amber").await;
+        assert_eq!(storage.live_nodes_at_calls(), 1);
+        assert_eq!(storage.nodes_by_ids_calls(), 1);
+        assert!(after_write.hits.iter().any(|h| h.node.id == "n6"));
+
+        storage.bump_empty_revision();
+        assert_matches_rebuild("amber").await;
+        assert_eq!(storage.live_nodes_at_calls(), 1);
+        assert_eq!(storage.nodes_by_ids_calls(), 1);
+
+        storage.put_node(text_node(
+            "n1",
+            "amber renderer switched to kubernetes",
+            None,
+            None,
+        ));
+        let after_update = assert_matches_rebuild("kubernetes").await;
+        assert_eq!(storage.live_nodes_at_calls(), 1);
+        assert_eq!(
+            after_update
+                .hits
+                .iter()
+                .map(|h| h.node.id.as_str())
+                .collect::<Vec<_>>(),
+            ["n1"]
+        );
+        assert!(assert_matches_rebuild("fly").await.hits.is_empty());
+
+        let mut retracted = text_node(
+            "n2",
+            "amber router balances traffic",
+            None,
+            Some("2026-05-01T00:00:00.000Z"),
+        );
+        retracted
+            .properties
+            .insert("status".to_owned(), serde_json::json!("superseded"));
+        storage.put_node(retracted);
+        let after_retract = assert_matches_rebuild("amber router").await;
+        assert_eq!(storage.live_nodes_at_calls(), 1);
+        assert!(!after_retract.hits.iter().any(|h| h.node.id == "n2"));
+
+        storage.remove_node("n6");
+        let after_delete = assert_matches_rebuild("scheduler").await;
+        assert_eq!(storage.live_nodes_at_calls(), 1);
+        assert!(after_delete.hits.is_empty());
+
+        storage.put_node(text_node(
+            "n7",
+            "amber early release window opens",
+            Some("2026-06-04T00:00:00.000Z"),
+            None,
+        ));
+        let before_n7 = assert_matches_rebuild("release window").await;
+        assert_eq!(storage.live_nodes_at_calls(), 1);
+        assert!(before_n7.hits.is_empty());
+
+        let day5 = crate::core::temporal::parse_instant("2026-06-05T00:00:00.000Z")
+            .unwrap_or_else(|| panic!("valid instant")) as u64;
+        now_ms.store(day5, std::sync::atomic::Ordering::SeqCst);
+        let after_n7_boundary = assert_matches_rebuild("release window").await;
+        assert_eq!(storage.live_nodes_at_calls(), 2);
+        assert_eq!(
+            after_n7_boundary
+                .hits
+                .iter()
+                .map(|h| h.node.id.as_str())
+                .collect::<Vec<_>>(),
+            ["n7"]
+        );
+
+        let day9 = crate::core::temporal::parse_instant("2026-06-09T00:00:00.000Z")
+            .unwrap_or_else(|| panic!("valid instant")) as u64;
+        now_ms.store(day9, std::sync::atomic::Ordering::SeqCst);
+        let after_n4_expiry = assert_matches_rebuild("legacy proxy").await;
+        assert_eq!(storage.live_nodes_at_calls(), 3);
+        assert!(after_n4_expiry.hits.is_empty());
+
+        for step in 0..6 {
+            storage.put_node(text_node(
+                "n1",
+                &format!("amber renderer revision {step}"),
+                None,
+                None,
+            ));
+            let _ = svc
+                .search_lexical(permit(), NodeView::default(), "amber", 20, None)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        assert_eq!(storage.live_nodes_at_calls(), 3);
+        assert_matches_rebuild("amber").await;
+        let dead = svc
+            .node_bm25
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cached
+            .as_ref()
+            .map_or(usize::MAX, |c| c.index.dead());
+        let size = svc
+            .node_bm25
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cached
+            .as_ref()
+            .map_or(0, |c| c.index.size());
+        assert!(dead <= size / 4, "dead={dead} size={size}");
+    }
+
+    #[tokio::test]
+    async fn caller_timeout_keeps_single_flight_build_warming_the_cache() {
+        use std::time::Duration;
+
+        use crate::core::access::{Access, GraphName, Read};
+        use crate::core::compat::Env;
+        use crate::service::config::parse_config;
+        use crate::service::fault::ServiceCode;
+        use crate::service::service::{Clock, ServiceDeps};
+
+        let (storage, entered, release) = TrackedNodeStorage::gated(
+            1,
+            vec![
+                text_node("n1", "amber guidelines guardrails", None, None),
+                text_node("n2", "cobalt storage pool", None, None),
+            ],
+        );
+        let cfg =
+            parse_config(&serde_json::json!({}), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        let mut deps = ServiceDeps::new(cfg, Arc::clone(&storage));
+        deps.clock = Clock::fixed("2026-06-01T00:00:00.000Z", 1_780_272_000_000.0);
+        let svc = Arc::new(MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}")));
+        let access = Arc::new(Access::full("test"));
+        let graph = GraphName::parse("default").unwrap_or_else(|| panic!("graph"));
+        let permit = || -> crate::core::access::Permit<'_, Read> {
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}"))
+        };
+
+        let svc_waiter = Arc::clone(&svc);
+        let access_waiter = Arc::clone(&access);
+        let graph_waiter = graph.clone();
+
+        let short_deadline = tokio::time::Instant::now() + Duration::from_millis(50);
+        let timed_out_task = tokio::spawn({
+            let svc = Arc::clone(&svc);
+            let access = Arc::clone(&access);
+            let graph = graph.clone();
+            async move {
+                svc.search_lexical(
+                    access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+                    NodeView::default(),
+                    "guidelines",
+                    10,
+                    Some(short_deadline),
+                )
+                .await
+            }
+        });
+
+        entered.notified().await;
+
+        let shared_caller = tokio::spawn(async move {
+            svc_waiter
+                .search_lexical(
+                    access_waiter
+                        .permit(&graph_waiter)
+                        .unwrap_or_else(|e| panic!("{e}")),
+                    NodeView::default(),
+                    "guidelines",
+                    10,
+                    None,
+                )
+                .await
+        });
+
+        let timed_out = timed_out_task
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .err()
+            .unwrap_or_else(|| panic!("expected caller timeout"));
+        assert!(
+            matches!(timed_out, Fault::Service(ref err) if err.code == ServiceCode::Unavailable),
+            "expected Unavailable timeout, got {timed_out:?}"
+        );
+
+        release.send_replace(true);
+
+        let shared = shared_caller
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            shared
+                .hits
+                .iter()
+                .map(|h| h.node.id.as_str())
+                .collect::<Vec<_>>(),
+            ["n1"]
+        );
+        assert_eq!(storage.live_nodes_at_calls(), 1);
+
+        let cached_hit = svc
+            .search_lexical(permit(), NodeView::default(), "guidelines", 10, None)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            cached_hit
+                .hits
+                .iter()
+                .map(|h| h.node.id.as_str())
+                .collect::<Vec<_>>(),
+            ["n1"]
+        );
+        assert_eq!(storage.live_nodes_at_calls(), 1);
+
+        svc.node_bm25.invalidate();
+        release.send_replace(false);
+        let short_deadline = tokio::time::Instant::now() + Duration::from_millis(50);
+        let timed_out_solo = svc
+            .search_lexical(
+                permit(),
+                NodeView::default(),
+                "guidelines",
+                10,
+                Some(short_deadline),
+            )
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("expected solo caller timeout"));
+        assert!(
+            matches!(timed_out_solo, Fault::Service(ref err) if err.code == ServiceCode::Unavailable),
+            "expected Unavailable timeout, got {timed_out_solo:?}"
+        );
+
+        release.send_replace(true);
+        let warmed = svc
+            .search_lexical(permit(), NodeView::default(), "guidelines", 10, None)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            warmed
+                .hits
+                .iter()
+                .map(|h| h.node.id.as_str())
+                .collect::<Vec<_>>(),
+            ["n1"]
+        );
+        assert_eq!(storage.live_nodes_at_calls(), 2);
     }
 }

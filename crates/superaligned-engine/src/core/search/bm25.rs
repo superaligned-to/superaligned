@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 const K1: f64 = 1.2;
 const B: f64 = 0.75;
+const RARE_ANCHOR_RATIO: f64 = 0.8;
 
 pub(crate) fn words(text: &str) -> Vec<&str> {
     text.split(|c: char| !c.is_alphanumeric())
@@ -520,6 +521,8 @@ impl Bm25Index {
         let mut total_query_idf = 0.0_f64;
         let mut bm25: Vec<f64> = vec![0.0; self.docs.len()];
         let mut matched_idf: Vec<f64> = vec![0.0; self.docs.len()];
+        let mut matched: Vec<usize> = vec![0; self.docs.len()];
+        let mut top_idf: Vec<f64> = vec![0.0; self.docs.len()];
         let mut touched: Vec<usize> = Vec::new();
         for term in &terms {
             let df = *self.df.get(term).unwrap_or(&0) as f64;
@@ -541,11 +544,14 @@ impl Bm25Index {
                 bm25[i] +=
                     idf * ((tf as f64 * (K1 + 1.0)) / (tf as f64 + K1 * (1.0 - B + B * norm)));
                 matched_idf[i] += idf;
+                matched[i] += 1;
+                top_idf[i] = top_idf[i].max(idf);
             }
         }
         touched.sort_unstable();
         touched.dedup();
         let scale = (idf_rare / 3.0).clamp(0.0, 1.0);
+        let anchor_terms = terms.len().div_ceil(2).max(2);
         let mut scored: Vec<ScoredHit> = touched
             .into_iter()
             .filter_map(|i| {
@@ -580,6 +586,14 @@ impl Bm25Index {
                 } else {
                     let sat = score_units / (score_units + 1.8);
                     ((1.0 - scale) * coverage + scale * sat).clamp(0.0, 1.0)
+                };
+                let anchored = terms.len() == 1
+                    || matched[i] >= anchor_terms
+                    || top_idf[i] >= RARE_ANCHOR_RATIO * idf_rare;
+                let relevance = if anchored {
+                    relevance
+                } else {
+                    relevance * matched[i] as f64 / terms.len() as f64
                 };
                 Some(ScoredHit {
                     id: self.docs[i].id.clone(),
@@ -891,5 +905,63 @@ mod tests {
         let two_term = index.search_scored_where("pipeline results", 5, None);
         assert!(!two_term.is_empty());
         assert!(two_term[0].relevance >= 0.42, "{:?}", two_term[0]);
+    }
+
+    #[test]
+    fn common_word_partial_matches_stay_below_threshold_unless_full_or_rare_anchored() {
+        let words = ["package", "manager", "free", "disk", "space", "mac"];
+        let mut entries: Vec<(String, String)> = (0..48)
+            .map(|i| {
+                (
+                    format!("weak-{i:02}"),
+                    format!(
+                        "the {} note {i} covers team process",
+                        words[i % words.len()]
+                    ),
+                )
+            })
+            .collect();
+        entries.extend((0..20).map(|i| {
+            (
+                format!("filler-{i:02}"),
+                format!("rollout {i} widened after an hour without errors"),
+            )
+        }));
+        entries.push((
+            "full-pkg".to_owned(),
+            "pnpm is the package manager for every project".to_owned(),
+        ));
+        entries.push((
+            "full-disk".to_owned(),
+            "free disk space on the mac by pruning docker images".to_owned(),
+        ));
+        entries.push((
+            "rare".to_owned(),
+            "zephyrctl builds the release binaries".to_owned(),
+        ));
+        let mut index = Bm25Index::new();
+        index.replace(&entries);
+
+        for q in [
+            "what package manager should I use",
+            "how do I free disk space on this mac",
+        ] {
+            let hits = index.search_scored_where(q, 100, None);
+            let weak: Vec<&ScoredHit> = hits.iter().filter(|h| h.id.starts_with("weak-")).collect();
+            assert!(weak.len() >= 8, "{q}: {hits:?}");
+            assert!(weak.iter().all(|h| h.relevance < 0.42), "{q}: {weak:?}");
+            let full = hits.iter().find(|h| h.id.starts_with("full-"));
+            assert!(full.is_some_and(|h| h.relevance >= 0.42), "{q}: {hits:?}");
+        }
+
+        let rare = index.search_scored_where("zephyrctl package", 100, None);
+        assert_eq!(rare[0].id, "rare");
+        assert!(rare[0].relevance >= 0.42, "{:?}", rare[0]);
+        assert!(
+            rare.iter()
+                .filter(|h| h.id.starts_with("weak-"))
+                .all(|h| h.relevance < 0.42),
+            "{rare:?}"
+        );
     }
 }

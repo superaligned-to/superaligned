@@ -651,6 +651,7 @@ async fn handle_native_hook(
             let messages = adapter.map_event(&event, &effective_payload, None);
 
             let mut outcome = Outcome::default();
+            let mut warnings: Vec<String> = Vec::new();
             let mut captured_model_output = false;
             let mut run_finished_session: Option<String> = None;
 
@@ -675,6 +676,13 @@ async fn handle_native_hook(
                         outcome
                             .context
                             .extend(reply.context.into_iter().map(|c| c.content));
+                        warnings.extend(
+                            reply
+                                .warnings
+                                .into_iter()
+                                .map(|w| w.trim().to_owned())
+                                .filter(|w| !w.is_empty()),
+                        );
                     }
                     AclpEvent::InputSubmitted(params) => {
                         hooks.set_session_harness(&params.session_id, harness);
@@ -692,6 +700,13 @@ async fn handle_native_hook(
                                 outcome
                                     .context
                                     .extend(reply.context.into_iter().map(|c| c.content));
+                                warnings.extend(
+                                    reply
+                                        .warnings
+                                        .into_iter()
+                                        .map(|w| w.trim().to_owned())
+                                        .filter(|w| !w.is_empty()),
+                                );
                             }
                             Err(e) => {
                                 eprintln!("superaligned-worker: http hook {harness_name}: {e}");
@@ -780,6 +795,9 @@ async fn handle_native_hook(
                 }
             }
 
+            if !warnings.is_empty() {
+                outcome.failed = Some(warnings.join("; "));
+            }
             let rendered = adapter.render(&event, &outcome, Some(&effective_payload));
             (
                 json_response(StatusCode::OK, &render_json_body(rendered)),
@@ -896,8 +914,10 @@ fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
                 "playbook_index": hooks.meta.playbook_index,
                 "min_relevance": hooks.meta.min_relevance,
                 "holdout_rate": hooks.meta.holdout_rate,
+                "usefulness_signal": hooks.meta.usefulness_signal,
                 "inject_max_items": hooks.meta.inject_max_items,
                 "inject_max_tokens": hooks.meta.inject_max_tokens,
+                "inject_min_score": hooks.meta.inject_min_score,
                 "inject_playbook_max_tokens": hooks.meta.inject_playbook_max_tokens,
                 "session_dedup_turns": hooks.meta.session_dedup_turns,
                 "learning": hooks.meta.learning.enabled,

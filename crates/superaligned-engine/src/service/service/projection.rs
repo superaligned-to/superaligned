@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, PoisonError, Weak};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock, Weak};
 
 use crate::core::entity_alias::AliasTable;
 use crate::core::entity_index::EntityIndex;
@@ -16,7 +16,7 @@ use crate::core::types::MemoryFile;
 use crate::core::vocab::Vocabulary;
 use crate::store::port::StorageLike;
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::watch;
 
 use crate::service::entity_alias::read_alias_table;
 use crate::service::fault::Fault;
@@ -32,6 +32,7 @@ const RECORD_BYTES: usize = 2048;
 const CONTENT_FACTOR: usize = 3;
 const NODE_BYTES: usize = 256;
 const EDGE_BYTES: usize = 384;
+const NO_GRAPH_REV: i64 = i64::MIN;
 
 pub struct Projection {
     pub rev: Option<String>,
@@ -46,8 +47,8 @@ pub struct Projection {
     pub live: LiveGraph,
     pub channels: Option<Arc<ChannelIndex>>,
     pub bytes: u64,
-    entities: OnceLock<EntityIndex>,
-    scope: OnceLock<ScopeIndex>,
+    entities: Arc<OnceLock<EntityIndex>>,
+    scope: Arc<OnceLock<ScopeIndex>>,
 }
 
 impl Projection {
@@ -89,10 +90,139 @@ impl Projection {
     }
 }
 
+struct Entry {
+    used: AtomicU64,
+    verified_graph_rev: AtomicI64,
+    proj: Arc<Projection>,
+}
+
 #[derive(Default)]
 struct Held {
-    tick: u64,
-    sets: HashMap<String, (u64, Arc<Projection>)>,
+    sets: HashMap<String, Entry>,
+}
+
+#[derive(Clone)]
+enum FlightState<T> {
+    Pending,
+    Ready(Result<T, Fault>),
+    Cancelled,
+}
+
+struct Flight<T> {
+    tx: watch::Sender<FlightState<T>>,
+}
+
+impl<T: Clone> Flight<T> {
+    fn new() -> Arc<Self> {
+        let (tx, _) = watch::channel(FlightState::Pending);
+        Arc::new(Self { tx })
+    }
+
+    async fn wait(&self) -> FlightState<T> {
+        let mut rx = self.tx.subscribe();
+        let _ = rx.wait_for(|s| !matches!(s, FlightState::Pending)).await;
+        rx.borrow().clone()
+    }
+}
+
+struct ProjectionFlightGuard<'a> {
+    projections: &'a Projections,
+    ns: String,
+    flight: Arc<Flight<Arc<Projection>>>,
+    finished: bool,
+}
+
+impl ProjectionFlightGuard<'_> {
+    fn finish(mut self, res: Result<Arc<Projection>, Fault>) {
+        self.release(FlightState::Ready(res));
+        self.finished = true;
+    }
+
+    fn release(&mut self, state: FlightState<Arc<Projection>>) {
+        let mut map = self
+            .projections
+            .inflight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if map
+            .get(&self.ns)
+            .is_some_and(|f| Arc::ptr_eq(f, &self.flight))
+        {
+            map.remove(&self.ns);
+        }
+        drop(map);
+        self.projections
+            .active_builds
+            .fetch_sub(1, Ordering::AcqRel);
+        let _ = self.flight.tx.send(state);
+    }
+}
+
+impl Drop for ProjectionFlightGuard<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.release(FlightState::Cancelled);
+        }
+    }
+}
+
+struct ChannelFlightGuard<'a> {
+    projections: &'a Projections,
+    rev: i64,
+    flight: Arc<Flight<Arc<ChannelIndex>>>,
+    finished: bool,
+}
+
+impl ChannelFlightGuard<'_> {
+    fn finish(mut self, res: Result<Arc<ChannelIndex>, Fault>) {
+        self.release(FlightState::Ready(res));
+        self.finished = true;
+    }
+
+    fn release(&mut self, state: FlightState<Arc<ChannelIndex>>) {
+        let mut map = self
+            .projections
+            .channel_inflight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if map
+            .get(&self.rev)
+            .is_some_and(|f| Arc::ptr_eq(f, &self.flight))
+        {
+            map.remove(&self.rev);
+        }
+        drop(map);
+        let _ = self.flight.tx.send(state);
+    }
+}
+
+impl Drop for ChannelFlightGuard<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.release(FlightState::Cancelled);
+        }
+    }
+}
+
+enum BuildOutcome {
+    VerifiedOnly(Arc<Projection>, Option<i64>),
+    Replaced(Arc<Projection>, Option<i64>),
+    Uncached(Arc<Projection>),
+}
+
+fn graph_rev_raw(rev: Option<i64>) -> i64 {
+    rev.unwrap_or(NO_GRAPH_REV)
+}
+
+fn channels_are_empty(ch: Option<&ChannelIndex>) -> bool {
+    let Some(c) = ch else {
+        return true;
+    };
+    let composite_empty = c
+        .composite
+        .as_deref()
+        .is_none_or(|co| co.playbooks.is_empty());
+    composite_empty && c.channels.iter().all(|ch| ch.items.is_empty())
 }
 
 pub struct Budget {
@@ -139,11 +269,14 @@ impl Budget {
             .collect();
         rest.sort_by_key(|g| g.used.load(Ordering::Acquire));
         for g in rest {
-            let Ok(mut held) = g.held.try_lock() else {
+            if g.active_builds.load(Ordering::Acquire) > 0 {
+                continue;
+            }
+            let Ok(mut held) = g.held.try_write() else {
                 continue;
             };
             held.sets.clear();
-            if let Ok(mut cached) = g.channel_cache.try_lock() {
+            if let Ok(mut cached) = g.channel_cache.try_write() {
                 *cached = None;
             }
             total = total.saturating_sub(g.bytes.swap(0, Ordering::AcqRel));
@@ -155,8 +288,12 @@ impl Budget {
 }
 
 pub struct Projections {
-    held: Mutex<Held>,
-    channel_cache: Mutex<Option<(i64, Arc<ChannelIndex>)>>,
+    held: RwLock<Held>,
+    tick: AtomicU64,
+    inflight: std::sync::Mutex<HashMap<String, Arc<Flight<Arc<Projection>>>>>,
+    active_builds: AtomicUsize,
+    channel_cache: RwLock<Option<(i64, Arc<ChannelIndex>)>>,
+    channel_inflight: std::sync::Mutex<HashMap<i64, Arc<Flight<Arc<ChannelIndex>>>>>,
     channel_specs: Vec<ChannelSpec>,
     composite_spec: Option<CompositeSchema>,
     busy: AtomicBool,
@@ -193,8 +330,12 @@ impl Projections {
         composite_spec: Option<CompositeSchema>,
     ) -> Arc<Self> {
         let own = Arc::new(Self {
-            held: Mutex::default(),
-            channel_cache: Mutex::new(None),
+            held: RwLock::default(),
+            tick: AtomicU64::new(0),
+            inflight: std::sync::Mutex::default(),
+            active_builds: AtomicUsize::new(0),
+            channel_cache: RwLock::new(None),
+            channel_inflight: std::sync::Mutex::default(),
             channel_specs,
             composite_spec,
             busy: AtomicBool::new(false),
@@ -205,6 +346,10 @@ impl Projections {
         });
         own.budget.join(&own);
         own
+    }
+
+    fn next_tick(&self) -> u64 {
+        self.tick.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     fn has_channel_work(&self) -> bool {
@@ -241,24 +386,78 @@ impl Projections {
         if !self.has_channel_work() {
             return Ok(None);
         }
-        if let Some(rev) = graph_rev {
-            let mut cache = self.channel_cache.lock().await;
-            if let Some((cached_rev, idx)) = cache.as_ref()
-                && *cached_rev == rev
-            {
-                return Ok(Some(Arc::clone(idx)));
-            }
+        let Some(rev) = graph_rev else {
             let built = Arc::new(
                 ChannelIndex::build(storage, &self.channel_specs, self.composite_spec.as_ref())
                     .await?,
             );
-            *cache = Some((rev, Arc::clone(&built)));
             return Ok(Some(built));
+        };
+        loop {
+            if let Some((cached_rev, idx)) = self
+                .channel_cache
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                && *cached_rev == rev
+            {
+                return Ok(Some(Arc::clone(idx)));
+            }
+            let leader = {
+                let mut map = self
+                    .channel_inflight
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if let Some(existing) = map.get(&rev) {
+                    Err(Arc::clone(existing))
+                } else {
+                    if let Some((cached_rev, idx)) = self
+                        .channel_cache
+                        .read()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .as_ref()
+                        && *cached_rev == rev
+                    {
+                        return Ok(Some(Arc::clone(idx)));
+                    }
+                    let flight = Flight::new();
+                    map.insert(rev, Arc::clone(&flight));
+                    Ok(ChannelFlightGuard {
+                        projections: self,
+                        rev,
+                        flight,
+                        finished: false,
+                    })
+                }
+            };
+            match leader {
+                Err(existing) => match existing.wait().await {
+                    FlightState::Ready(res) => return res.map(Some),
+                    FlightState::Cancelled | FlightState::Pending => continue,
+                },
+                Ok(guard) => {
+                    let res = ChannelIndex::build(
+                        storage,
+                        &self.channel_specs,
+                        self.composite_spec.as_ref(),
+                    )
+                    .await
+                    .map(Arc::new)
+                    .map_err(Fault::from);
+                    if let Ok(ref built) = res {
+                        let mut cache = self
+                            .channel_cache
+                            .write()
+                            .unwrap_or_else(PoisonError::into_inner);
+                        if cache.as_ref().is_none_or(|(r, _)| *r <= rev) {
+                            *cache = Some((rev, Arc::clone(built)));
+                        }
+                    }
+                    guard.finish(res.clone());
+                    return res.map(Some);
+                }
+            }
         }
-        let built = Arc::new(
-            ChannelIndex::build(storage, &self.channel_specs, self.composite_spec.as_ref()).await?,
-        );
-        Ok(Some(built))
     }
 
     pub async fn get<S: StorageLike>(
@@ -271,77 +470,259 @@ impl Projections {
         self.fetch(storage, ns).await
     }
 
-    async fn fetch<S: StorageLike>(&self, storage: &S, ns: &str) -> Result<Arc<Projection>, Fault> {
-        let p = {
-            let mut held = self.held.lock().await;
-            let p = self.load(&mut held, storage, ns).await;
-            let bytes = held.sets.values().map(|(_, p)| p.bytes).sum();
-            self.bytes.store(bytes, Ordering::Release);
-            p
-        }?;
-        self.budget.trim(self);
-        Ok(p)
+    fn cached_fresh(
+        &self,
+        ns: &str,
+        rev: Option<&str>,
+        graph_rev: Option<i64>,
+        meta: Option<&(AliasTable, Option<String>)>,
+    ) -> Option<Arc<Projection>> {
+        let rev = rev?;
+        let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+        let entry = held.sets.get(ns)?;
+        if let Some(g_rev) = graph_rev {
+            let vgr = entry.verified_graph_rev.load(Ordering::Acquire);
+            if vgr != NO_GRAPH_REV && vgr > g_rev {
+                entry.used.store(self.next_tick(), Ordering::Relaxed);
+                return Some(Arc::clone(&entry.proj));
+            }
+            if entry.proj.rev.as_deref() == Some(rev) && vgr == g_rev {
+                entry.used.store(self.next_tick(), Ordering::Relaxed);
+                return Some(Arc::clone(&entry.proj));
+            }
+            return None;
+        }
+        let (aliases, principal) = meta?;
+        if entry.proj.rev.as_deref() == Some(rev)
+            && entry.proj.aliases == *aliases
+            && entry.proj.principal == *principal
+            && !self.has_channel_work()
+        {
+            entry.used.store(self.next_tick(), Ordering::Relaxed);
+            return Some(Arc::clone(&entry.proj));
+        }
+        None
     }
 
-    async fn load<S: StorageLike>(
+    fn flight_satisfies(
+        &self,
+        ns: &str,
+        built: &Arc<Projection>,
+        rev: Option<&str>,
+        graph_rev: Option<i64>,
+        meta: Option<&(AliasTable, Option<String>)>,
+    ) -> bool {
+        let Some(rev) = rev else {
+            return true;
+        };
+        if let Some(g_rev) = graph_rev {
+            if built.channel_rev.is_some_and(|c| c > g_rev) {
+                return true;
+            }
+            if built.rev.as_deref() != Some(rev) {
+                return false;
+            }
+            if built.channel_rev == Some(g_rev) {
+                return true;
+            }
+            let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
+            return held.sets.get(ns).is_some_and(|e| {
+                Arc::ptr_eq(&e.proj, built) && e.verified_graph_rev.load(Ordering::Acquire) >= g_rev
+            });
+        }
+        if built.rev.as_deref() != Some(rev) {
+            return false;
+        }
+        if let Some((aliases, principal)) = meta {
+            return built.aliases == *aliases
+                && built.principal == *principal
+                && !self.has_channel_work();
+        }
+        !self.has_channel_work()
+    }
+
+    async fn fetch<S: StorageLike>(&self, storage: &S, ns: &str) -> Result<Arc<Projection>, Fault> {
+        loop {
+            let (rev, graph_rev) = storage.revisions().await?;
+            let meta = if graph_rev.is_none() {
+                Some(tokio::try_join!(
+                    read_alias_table(storage, ns),
+                    storage.principal_entity(),
+                )?)
+            } else {
+                None
+            };
+            if let Some(p) = self.cached_fresh(ns, rev.as_deref(), graph_rev, meta.as_ref()) {
+                return Ok(p);
+            }
+            let leader = {
+                let mut map = self.inflight.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(existing) = map.get(ns) {
+                    Err(Arc::clone(existing))
+                } else {
+                    if let Some(p) = self.cached_fresh(ns, rev.as_deref(), graph_rev, meta.as_ref())
+                    {
+                        return Ok(p);
+                    }
+                    let flight = Flight::new();
+                    map.insert(ns.to_owned(), Arc::clone(&flight));
+                    self.active_builds.fetch_add(1, Ordering::AcqRel);
+                    Ok(ProjectionFlightGuard {
+                        projections: self,
+                        ns: ns.to_owned(),
+                        flight,
+                        finished: false,
+                    })
+                }
+            };
+            match leader {
+                Err(existing) => match existing.wait().await {
+                    FlightState::Ready(Ok(p)) => {
+                        if self.flight_satisfies(ns, &p, rev.as_deref(), graph_rev, meta.as_ref()) {
+                            return Ok(p);
+                        }
+                    }
+                    FlightState::Ready(Err(fault)) => return Err(fault),
+                    FlightState::Cancelled | FlightState::Pending => {}
+                },
+                Ok(guard) => {
+                    let built = self
+                        .build_projection(storage, ns, rev, graph_rev, meta)
+                        .await;
+                    let res = match built {
+                        Ok(outcome) => {
+                            let p = self.commit_outcome(ns, outcome);
+                            Ok(p)
+                        }
+                        Err(fault) => Err(fault),
+                    };
+                    guard.finish(res.clone());
+                    if res.is_ok() {
+                        self.budget.trim(self);
+                    }
+                    return res;
+                }
+            }
+        }
+    }
+
+    fn commit_outcome(&self, ns: &str, outcome: BuildOutcome) -> Arc<Projection> {
+        let tick = self.next_tick();
+        let mut held = self.held.write().unwrap_or_else(PoisonError::into_inner);
+        let p = match outcome {
+            BuildOutcome::VerifiedOnly(p, graph_rev) => {
+                if let Some(entry) = held.sets.get(ns)
+                    && Arc::ptr_eq(&entry.proj, &p)
+                {
+                    entry
+                        .verified_graph_rev
+                        .store(graph_rev_raw(graph_rev), Ordering::Release);
+                    entry.used.store(tick, Ordering::Relaxed);
+                } else {
+                    self.insert_held(&mut held, ns, Arc::clone(&p), graph_rev, tick);
+                }
+                p
+            }
+            BuildOutcome::Replaced(p, graph_rev) => {
+                self.insert_held(&mut held, ns, Arc::clone(&p), graph_rev, tick);
+                p
+            }
+            BuildOutcome::Uncached(p) => {
+                held.sets.remove(ns);
+                p
+            }
+        };
+        let bytes = held.sets.values().map(|e| e.proj.bytes).sum();
+        drop(held);
+        self.bytes.store(bytes, Ordering::Release);
+        p
+    }
+
+    fn insert_held(
         &self,
         held: &mut Held,
+        ns: &str,
+        proj: Arc<Projection>,
+        graph_rev: Option<i64>,
+        tick: u64,
+    ) {
+        if !held.sets.contains_key(ns)
+            && held.sets.len() >= HELD_MAX
+            && let Some(old) = held
+                .sets
+                .iter()
+                .min_by_key(|(_, e)| e.used.load(Ordering::Acquire))
+                .map(|(k, _)| k.clone())
+        {
+            held.sets.remove(&old);
+        }
+        held.sets.insert(
+            ns.to_owned(),
+            Entry {
+                used: AtomicU64::new(tick),
+                verified_graph_rev: AtomicI64::new(graph_rev_raw(graph_rev)),
+                proj,
+            },
+        );
+    }
+
+    async fn build_projection<S: StorageLike>(
+        &self,
         storage: &S,
         ns: &str,
-    ) -> Result<Arc<Projection>, Fault> {
-        held.tick += 1;
-        let tick = held.tick;
-        let ((rev, graph_rev), aliases, principal) = tokio::try_join!(
-            storage.revisions(),
-            read_alias_table(storage, ns),
-            storage.principal_entity(),
-        )?;
-        let channels_fresh = |p: &Projection| {
-            !self.has_channel_work() || (graph_rev.is_some() && p.channel_rev == graph_rev)
+        rev: Option<String>,
+        graph_rev: Option<i64>,
+        prefetched_meta: Option<(AliasTable, Option<String>)>,
+    ) -> Result<BuildOutcome, Fault> {
+        let prev = self
+            .held
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sets
+            .get(ns)
+            .map(|e| Arc::clone(&e.proj));
+        let (aliases, principal) = match prefetched_meta {
+            Some(pair) => pair,
+            None => tokio::try_join!(read_alias_table(storage, ns), storage.principal_entity())?,
         };
-        if let Some((used, p)) = held.sets.get_mut(ns)
-            && rev.is_some()
-            && p.rev == rev
-            && p.aliases == aliases
-            && p.principal == principal
-            && channels_fresh(p)
-        {
-            *used = tick;
-            return Ok(p.clone());
-        }
-        if let Some((_, existing)) = held.sets.get(ns)
+        if let Some(existing) = prev.as_ref()
             && rev.is_some()
             && existing.rev == rev
             && existing.aliases == aliases
             && existing.principal == principal
         {
-            let channels = self.channels_at(storage, graph_rev).await?;
-            if let Some((_, prev)) = held.sets.remove(ns) {
-                let mut updated = Arc::try_unwrap(prev).unwrap_or_else(|shared| Projection {
-                    rev: shared.rev.clone(),
-                    channel_rev: shared.channel_rev,
-                    ns: shared.ns.clone(),
-                    snap: shared.snap.clone(),
-                    versions: shared.versions.clone(),
-                    aliases: shared.aliases.clone(),
-                    principal: shared.principal.clone(),
-                    bm25: Arc::clone(&shared.bm25),
-                    facts: shared.facts.clone(),
-                    live: shared.live.clone(),
-                    channels: shared.channels.clone(),
-                    bytes: shared.bytes,
-                    entities: OnceLock::new(),
-                    scope: OnceLock::new(),
-                });
-                updated.channel_rev = graph_rev;
-                updated.channels = channels;
-                updated.bytes = weigh(&updated);
-                let p = Arc::new(updated);
-                held.sets.insert(ns.to_owned(), (tick, p.clone()));
-                return Ok(p);
+            if !self.has_channel_work() {
+                return Ok(BuildOutcome::VerifiedOnly(Arc::clone(existing), graph_rev));
             }
+            let channels = self.channels_at(storage, graph_rev).await?;
+            let unchanged = match (&existing.channels, &channels) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            } || (channels_are_empty(existing.channels.as_deref())
+                && channels_are_empty(channels.as_deref()));
+            if unchanged {
+                return Ok(BuildOutcome::VerifiedOnly(Arc::clone(existing), graph_rev));
+            }
+            let mut updated = Projection {
+                rev: existing.rev.clone(),
+                channel_rev: graph_rev,
+                ns: existing.ns.clone(),
+                snap: existing.snap.clone(),
+                versions: existing.versions.clone(),
+                aliases: existing.aliases.clone(),
+                principal: existing.principal.clone(),
+                bm25: Arc::clone(&existing.bm25),
+                facts: existing.facts.clone(),
+                live: existing.live.clone(),
+                channels,
+                bytes: existing.bytes,
+                entities: Arc::clone(&existing.entities),
+                scope: Arc::clone(&existing.scope),
+            };
+            updated.bytes = weigh(&updated);
+            return Ok(BuildOutcome::Replaced(Arc::new(updated), graph_rev));
         }
-        let prev = held.sets.remove(ns).map(|(_, p)| p);
         let changes = prev.as_ref().and_then(|p| {
             let (from, to) = (p.rev.as_deref()?, rev.as_deref()?);
             (p.aliases == aliases)
@@ -384,8 +765,8 @@ impl Projections {
                         live,
                         channels: None,
                         bytes: 0,
-                        entities: OnceLock::new(),
-                        scope: OnceLock::new(),
+                        entities: Arc::new(OnceLock::new()),
+                        scope: Arc::new(OnceLock::new()),
                     },
                     channels,
                 )
@@ -403,21 +784,9 @@ impl Projections {
         .await
         .map_err(|e| Fault::internal(e.to_string()))?;
         if p.rev.is_none() {
-            held.sets.remove(ns);
-            return Ok(p);
+            return Ok(BuildOutcome::Uncached(p));
         }
-        if !held.sets.contains_key(ns)
-            && held.sets.len() >= HELD_MAX
-            && let Some(old) = held
-                .sets
-                .iter()
-                .min_by_key(|(_, (used, _))| *used)
-                .map(|(k, _)| k.clone())
-        {
-            held.sets.remove(&old);
-        }
-        held.sets.insert(ns.to_owned(), (tick, p.clone()));
-        Ok(p)
+        Ok(BuildOutcome::Replaced(p, graph_rev))
     }
 
     pub fn spawn_refresh<S: StorageLike + 'static>(
@@ -436,7 +805,12 @@ impl Projections {
     }
 
     pub async fn refresh<S: StorageLike>(&self, storage: &S, namespace: &str) -> Result<(), Fault> {
-        let held = self.held.lock().await.sets.contains_key(namespace);
+        let held = self
+            .held
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sets
+            .contains_key(namespace);
         if held {
             self.fetch(storage, namespace).await?;
         }
@@ -444,8 +818,16 @@ impl Projections {
     }
 
     pub(crate) async fn evict_namespace(&self, namespace: &str) {
-        self.held.lock().await.sets.remove(namespace);
-        *self.channel_cache.lock().await = None;
+        let bytes = {
+            let mut held = self.held.write().unwrap_or_else(PoisonError::into_inner);
+            held.sets.remove(namespace);
+            held.sets.values().map(|e| e.proj.bytes).sum()
+        };
+        self.bytes.store(bytes, Ordering::Release);
+        *self
+            .channel_cache
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 
@@ -553,14 +935,14 @@ async fn patched<S: StorageLike>(
         live: shared.live.clone(),
         channels: shared.channels.clone(),
         bytes: shared.bytes,
-        entities: OnceLock::new(),
-        scope: OnceLock::new(),
+        entities: Arc::clone(&shared.entities),
+        scope: Arc::clone(&shared.scope),
     });
     if ids.is_empty() {
         return Ok(p);
     }
-    p.entities = OnceLock::new();
-    p.scope = OnceLock::new();
+    p.entities = Arc::new(OnceLock::new());
+    p.scope = Arc::new(OnceLock::new());
     let in_read = |n: &str| n == ns;
     let fresh: Vec<MemoryFile> = storage
         .memories_by_ids(ids)
@@ -686,8 +1068,8 @@ mod tests {
     }
 
     async fn kept(g: &Projections) -> Vec<Arc<Projection>> {
-        let held = g.held.lock().await;
-        held.sets.values().map(|(_, p)| p.clone()).collect()
+        let held = g.held.read().unwrap_or_else(PoisonError::into_inner);
+        held.sets.values().map(|e| e.proj.clone()).collect()
     }
 
     struct Gated {
@@ -788,7 +1170,8 @@ mod tests {
             tokio::spawn(async move { a.get(&*slow, "team").await })
         };
         slow.entered.notified().await;
-        assert!(a.held.try_lock().is_err());
+        assert!(a.active_builds.load(Ordering::Acquire) > 0);
+        assert!(a.held.try_read().is_ok());
         let read = tokio::time::timeout(LIMIT, proj(&b, &st))
             .await
             .unwrap_or_else(|_| panic!("a read in one graph waited on a build in another"));
@@ -954,6 +1337,13 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &kept(&b).await[0]));
 
         slow.open.send_replace(true);
+        tokio::time::timeout(LIMIT, async {
+            while a.busy.load(Ordering::Acquire) {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("spawn_refresh did not finish"));
         assert!(has(&kept(&a).await[0], "mem-0000006a"));
         assert!(Arc::ptr_eq(&first, &kept(&b).await[0]));
     }
@@ -1037,11 +1427,16 @@ mod tests {
         p.refresh(&st, "other")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        assert!(Arc::ptr_eq(&empty, &p.held.lock().await.sets[&empty.ns].1));
+        assert!(Arc::ptr_eq(
+            &empty,
+            &p.held.read().unwrap_or_else(PoisonError::into_inner).sets[&empty.ns].proj
+        ));
         p.refresh(&st, "team")
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        let held = p.held.lock().await.sets[&empty.ns].1.clone();
+        let held = p.held.read().unwrap_or_else(PoisonError::into_inner).sets[&empty.ns]
+            .proj
+            .clone();
         assert!(has(&held, "mem-0000002a"));
         assert!(Arc::ptr_eq(&held, &proj(&p, &st).await));
     }
@@ -1135,5 +1530,207 @@ mod tests {
             .batch_execute(&format!("drop schema {schema} cascade"))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    struct SlowRevisions {
+        inner: PostgresStorage,
+        revisions_delay: Duration,
+        read_delay: Duration,
+        reads: AtomicUsize,
+    }
+
+    impl SlowRevisions {
+        fn new(
+            inner: PostgresStorage,
+            revisions_delay: Duration,
+            read_delay: Duration,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                inner,
+                revisions_delay,
+                read_delay,
+                reads: AtomicUsize::new(0),
+            })
+        }
+    }
+
+    impl StorageLike for SlowRevisions {
+        async fn aliases(&self, ns: &str) -> Result<Vec<AliasEntry>, StoreError> {
+            self.inner.aliases(ns).await
+        }
+        async fn principal_entity(&self) -> Result<Option<String>, StoreError> {
+            self.inner.principal_entity().await
+        }
+        async fn idem_get(&self, fp: &str) -> Result<Option<String>, StoreError> {
+            self.inner.idem_get(fp).await
+        }
+        async fn idem_put(&self, fp: &str, body: &str) -> Result<(), StoreError> {
+            self.inner.idem_put(fp, body).await
+        }
+        fn with_lock<'a, T: Send + 'a>(
+            &'a self,
+            key: &'a str,
+            work: LockedWork<'a, T>,
+        ) -> LockedWork<'a, T> {
+            self.inner.with_lock(key, work)
+        }
+        async fn write_memory(&self, write: MemoryWrite) -> Result<PathBuf, StoreError> {
+            self.inner.write_memory(write).await
+        }
+        async fn get_memory_by_id(
+            &self,
+            id: &str,
+            namespace: Option<&str>,
+        ) -> Result<Option<MemoryFile>, StoreError> {
+            self.inner.get_memory_by_id(id, namespace).await
+        }
+        async fn read_all_memories(
+            &self,
+            namespace: Option<&str>,
+        ) -> Result<Vec<MemoryFile>, StoreError> {
+            self.reads.fetch_add(1, Ordering::AcqRel);
+            if !self.read_delay.is_zero() {
+                tokio::time::sleep(self.read_delay).await;
+            }
+            self.inner.read_all_memories(namespace).await
+        }
+        async fn update_memory(
+            &self,
+            id: &str,
+            patch: &MemoryPatch,
+            clear: &[&str],
+        ) -> Result<Option<MemoryFile>, StoreError> {
+            self.inner.update_memory(id, patch, clear).await
+        }
+        async fn record_access(&self, id: &str, at: &str) -> Result<(), StoreError> {
+            self.inner.record_access(id, at).await
+        }
+        async fn record_recurrence(&self, id: &str, at: &str) -> Result<(), StoreError> {
+            self.inner.record_recurrence(id, at).await
+        }
+        async fn memory_revision(&self) -> Result<Option<String>, StoreError> {
+            self.inner.memory_revision().await
+        }
+        async fn graph_revision(&self) -> Result<Option<i64>, StoreError> {
+            self.inner.graph_revision().await
+        }
+        async fn revisions(&self) -> Result<(Option<String>, Option<i64>), StoreError> {
+            if !self.revisions_delay.is_zero() {
+                tokio::time::sleep(self.revisions_delay).await;
+            }
+            self.inner.revisions().await
+        }
+        async fn graph_stats(&self) -> Result<crate::core::graph::types::GraphStats, StoreError> {
+            self.inner.graph_stats().await
+        }
+        async fn graph_gc(
+            &self,
+            vocab: &Vocabulary,
+            dry_run: bool,
+        ) -> Result<crate::core::graph::types::GraphGcReport, StoreError> {
+            self.inner.graph_gc(vocab, dry_run).await
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_gets_on_fresh_projection_do_not_serialize_and_stale_rebuilds_are_single_flighted()
+     {
+        let dir = temp_dir("memory-projection-concurrent-");
+        let slow = SlowRevisions::new(
+            dir.storage(),
+            Duration::from_millis(50),
+            Duration::from_millis(80),
+        );
+        ok(slow
+            .inner
+            .write_memory(mem("mem-000000a1", "team", "alpha", "svc"))
+            .await);
+        let p = graph(&roomy());
+        let first = p
+            .get(&*slow, "team")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(slow.reads.load(Ordering::Acquire), 1);
+
+        let k = 8usize;
+        let fresh_started = std::time::Instant::now();
+        let mut set = tokio::task::JoinSet::new();
+        for _ in 0..k {
+            let (p, slow) = (Arc::clone(&p), Arc::clone(&slow));
+            set.spawn(async move { p.get(&*slow, "team").await });
+        }
+        let mut fresh_got = Vec::with_capacity(k);
+        while let Some(res) = set.join_next().await {
+            fresh_got.push(
+                res.unwrap_or_else(|e| panic!("{e}"))
+                    .unwrap_or_else(|e| panic!("{e}")),
+            );
+        }
+        let fresh_elapsed = fresh_started.elapsed();
+        for got in &fresh_got {
+            assert!(Arc::ptr_eq(&first, got));
+            assert_eq!(got.rev, first.rev);
+        }
+        assert_eq!(slow.reads.load(Ordering::Acquire), 1);
+        assert!(
+            fresh_elapsed < Duration::from_millis(300),
+            "fresh concurrent gets serialized: {fresh_elapsed:?}"
+        );
+
+        slow.reads.store(0, Ordering::Release);
+        ok(slow
+            .inner
+            .write_memory(mem("mem-000000a2", "team", "beta", "svc"))
+            .await);
+        let stale_started = std::time::Instant::now();
+        let mut set2 = tokio::task::JoinSet::new();
+        for _ in 0..k {
+            let (p, slow) = (Arc::clone(&p), Arc::clone(&slow));
+            set2.spawn(async move { p.get(&*slow, "team").await });
+        }
+        let mut stale_got = Vec::with_capacity(k);
+        while let Some(res) = set2.join_next().await {
+            stale_got.push(
+                res.unwrap_or_else(|e| panic!("{e}"))
+                    .unwrap_or_else(|e| panic!("{e}")),
+            );
+        }
+        let stale_elapsed = stale_started.elapsed();
+        let rebuilt = &stale_got[0];
+        assert!(has(rebuilt, "mem-000000a2"));
+        assert!(!Arc::ptr_eq(&first, rebuilt));
+        for got in &stale_got[1..] {
+            assert!(Arc::ptr_eq(rebuilt, got));
+            assert_eq!(got.rev, rebuilt.rev);
+        }
+        assert_eq!(
+            slow.reads.load(Ordering::Acquire),
+            1,
+            "concurrent stale gets should share a single rebuild"
+        );
+        assert!(
+            stale_elapsed < Duration::from_millis(450),
+            "stale concurrent gets serialized rebuilds: {stale_elapsed:?}"
+        );
+
+        slow.reads.store(0, Ordering::Release);
+        ok(slow
+            .inner
+            .add_node(crate::core::graph::types::Node {
+                id: "turn-non-mem-1".to_owned(),
+                kind: "turn".to_owned(),
+                properties: serde_json::Map::new(),
+                content: None,
+                valid_at: Some(AT.to_owned()),
+                invalid_at: None,
+                provenance: serde_json::Map::new(),
+            })
+            .await);
+        let after_turn = p
+            .get(&*slow, "team")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(Arc::ptr_eq(rebuilt, &after_turn));
+        assert_eq!(slow.reads.load(Ordering::Acquire), 0);
     }
 }

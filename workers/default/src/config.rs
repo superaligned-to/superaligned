@@ -13,8 +13,9 @@ pub const DEFAULT_GRAPH: &str = "default";
 pub const DEFAULT_CONFIG: &str = "~/.superaligned/worker.toml";
 pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
 pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5";
-pub const DEFAULT_INJECT_MAX_ITEMS: usize = 4;
-pub const DEFAULT_INJECT_MAX_TOKENS: usize = 600;
+pub const DEFAULT_INJECT_MAX_ITEMS: usize = 3;
+pub const DEFAULT_INJECT_MAX_TOKENS: usize = 300;
+pub const DEFAULT_INJECT_MIN_SCORE: f64 = 0.85;
 pub const DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS: usize = 600;
 pub const DEFAULT_SESSION_DEDUP_TURNS: u64 = 0;
 pub const DEFAULT_CURATOR_TIMEOUT_MS: u64 = 8_000;
@@ -243,6 +244,7 @@ pub struct WorkerConfig {
     pub max_concurrency: Option<usize>,
     pub inject_max_items: usize,
     pub inject_max_tokens: usize,
+    pub inject_min_score: f64,
     pub inject_playbook_max_tokens: usize,
     pub mid_turn_injection: bool,
     pub session_dedup: bool,
@@ -253,6 +255,7 @@ pub struct WorkerConfig {
     pub playbook_index: bool,
     pub min_relevance: Option<f64>,
     pub holdout_rate: f64,
+    pub usefulness_signal: bool,
     pub curator: CuratorConfig,
     pub learning: LearningConfig,
     pub telemetry: crate::telemetry::WorkerTelemetryConfig,
@@ -367,6 +370,7 @@ struct WorkerFileConfig {
     concurrency: Option<usize>,
     inject_max_items: Option<usize>,
     inject_max_tokens: Option<usize>,
+    inject_min_score: Option<f64>,
     inject_playbook_max_tokens: Option<usize>,
     mid_turn_injection: Option<bool>,
     session_dedup: Option<bool>,
@@ -377,6 +381,7 @@ struct WorkerFileConfig {
     playbook_index: Option<bool>,
     min_relevance: Option<f64>,
     holdout_rate: Option<f64>,
+    usefulness_signal: Option<bool>,
     curator: CuratorFileConfig,
     learning: LearningFileConfig,
     telemetry: TelemetryFileConfig,
@@ -465,7 +470,28 @@ fn resolve_graph_session<'a>(
 ) -> &'a str {
     path.and_then(|p| match_workspace(workspace_graphs, p))
         .or_else(|| name.and_then(|n| match_workspace(workspace_graphs, n)))
+        .or_else(|| path.and_then(|p| match_repo(workspace_graphs, p)))
         .unwrap_or(default_graph)
+}
+
+fn match_repo<'a>(workspace_graphs: &'a BTreeMap<String, String>, path: &str) -> Option<&'a str> {
+    if workspace_graphs.is_empty() {
+        return None;
+    }
+    let repo = crate::git_repo::resolve(Path::new(&normalize_workspace(path)))?;
+    match_workspace(workspace_graphs, &repo.root.to_string_lossy()).or_else(|| {
+        let origin = repo.origin.as_deref()?;
+        workspace_graphs
+            .iter()
+            .filter(|(pat, _)| {
+                let pat = PathBuf::from(normalize_workspace(pat));
+                pat.join(".git").exists()
+                    && crate::git_repo::resolve(&pat)
+                        .is_some_and(|r| r.origin.as_deref() == Some(origin))
+            })
+            .max_by_key(|(pat, _)| pat.len())
+            .map(|(_, graph)| graph.as_str())
+    })
 }
 
 fn match_agent<'a>(agent_graphs: &'a BTreeMap<String, String>, agent_id: &str) -> Option<&'a str> {
@@ -554,6 +580,19 @@ fn parse_min_relevance(flag: &str, raw: &str) -> Result<f64, String> {
         .map_err(|_| format!("{flag} takes a number between 0.0 and 1.0, got {raw:?}"))?;
     if !val.is_finite() || !(0.0..=1.0).contains(&val) {
         return Err(format!("{flag} must be between 0.0 and 1.0, got {raw:?}"));
+    }
+    Ok(val)
+}
+
+fn parse_inject_min_score(flag: &str, raw: &str) -> Result<f64, String> {
+    let val = raw
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| format!("{flag} takes a non-negative finite number, got {raw:?}"))?;
+    if !val.is_finite() || val < 0.0 {
+        return Err(format!(
+            "{flag} must be a non-negative finite number, got {raw:?}"
+        ));
     }
     Ok(val)
 }
@@ -769,6 +808,13 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if file_cfg.inject_max_tokens == Some(0) {
         return Err("inject_max_tokens must be a positive integer".to_owned());
     }
+    if let Some(val) = file_cfg.inject_min_score
+        && (!val.is_finite() || val < 0.0)
+    {
+        return Err(format!(
+            "inject_min_score must be a non-negative finite number, got {val}"
+        ));
+    }
     if file_cfg.inject_playbook_max_tokens == Some(0) {
         return Err("inject_playbook_max_tokens must be a positive integer".to_owned());
     }
@@ -859,6 +905,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_INJECT_MAX_TOKENS").cloned()) {
         inject_max_tokens = positive("SUPERALIGNED_INJECT_MAX_TOKENS", &raw)?;
     }
+    let mut inject_min_score = file_cfg
+        .inject_min_score
+        .unwrap_or(DEFAULT_INJECT_MIN_SCORE);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_INJECT_MIN_SCORE").cloned()) {
+        inject_min_score = parse_inject_min_score("SUPERALIGNED_INJECT_MIN_SCORE", &raw)?;
+    }
     let mut inject_playbook_max_tokens = file_cfg
         .inject_playbook_max_tokens
         .unwrap_or(DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS);
@@ -902,6 +954,10 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     let mut holdout_rate = file_cfg.holdout_rate.unwrap_or(0.0);
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_HOLDOUT_RATE").cloned()) {
         holdout_rate = parse_holdout_rate("SUPERALIGNED_HOLDOUT_RATE", &raw)?;
+    }
+    let mut usefulness_signal = file_cfg.usefulness_signal.unwrap_or(true);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_USEFULNESS_SIGNAL").cloned()) {
+        usefulness_signal = parse_bool_flag("SUPERALIGNED_USEFULNESS_SIGNAL", &raw)?;
     }
     let mut curator_mode: Option<CuratorMode> = match non_empty(file_cfg.curator.mode) {
         Some(raw) => Some(parse_curator_mode("curator.mode", &raw)?),
@@ -1091,6 +1147,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
                     &next_val(&mut i, "--inject-max-tokens")?,
                 )?;
             }
+            "--inject-min-score" => {
+                inject_min_score = parse_inject_min_score(
+                    "--inject-min-score",
+                    &next_val(&mut i, "--inject-min-score")?,
+                )?;
+            }
             "--inject-playbook-max-tokens" => {
                 inject_playbook_max_tokens = positive(
                     "--inject-playbook-max-tokens",
@@ -1144,6 +1206,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
             "--holdout-rate" => {
                 holdout_rate =
                     parse_holdout_rate("--holdout-rate", &next_val(&mut i, "--holdout-rate")?)?;
+            }
+            "--usefulness-signal" => {
+                usefulness_signal = parse_bool_flag(
+                    "--usefulness-signal",
+                    &next_val(&mut i, "--usefulness-signal")?,
+                )?;
             }
             "--curator-mode" => {
                 curator_mode = Some(parse_curator_mode(
@@ -1378,6 +1446,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         max_concurrency,
         inject_max_items,
         inject_max_tokens,
+        inject_min_score,
         inject_playbook_max_tokens,
         mid_turn_injection,
         session_dedup,
@@ -1388,6 +1457,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         playbook_index,
         min_relevance,
         holdout_rate,
+        usefulness_signal,
         curator,
         learning,
         telemetry,
@@ -1497,17 +1567,19 @@ pub fn usage() -> &'static str {
        --llm-base-url <URL>             Anthropic or OpenAI-compatible API base URL (env: SUPERALIGNED_LLM_BASE_URL)\n  \
        --llm-model <MODEL>              Model name for the anthropic, openai, or harness provider (env: SUPERALIGNED_LLM_MODEL)\n  \
        --llm-api-key <KEY>              API key for the anthropic or openai provider (env: SUPERALIGNED_LLM_API_KEY, ANTHROPIC_API_KEY)\n  \
-       --inject-max-items <N>           Max memory items injected per hook (env: SUPERALIGNED_INJECT_MAX_ITEMS, default: 4)\n  \
-       --inject-max-tokens <N>          Max token budget injected per hook (env: SUPERALIGNED_INJECT_MAX_TOKENS, default: 600)\n  \
+       --inject-max-items <N>           Max memory items injected per hook (env: SUPERALIGNED_INJECT_MAX_ITEMS, default: 3)\n  \
+       --inject-max-tokens <N>          Max token budget injected per hook (env: SUPERALIGNED_INJECT_MAX_TOKENS, default: 300)\n  \
+       --inject-min-score <SCORE>       Minimum ranked score for prompt-time memory injection, 0 disables (env: SUPERALIGNED_INJECT_MIN_SCORE, default: 0.85)\n  \
        --inject-playbook-max-tokens <N> Extra token budget for matched playbooks per prompt (env: SUPERALIGNED_INJECT_PLAYBOOK_MAX_TOKENS, default: 600)\n  \
        --mid-turn-injection <BOOL>      Enable mid-turn outbox injection on tool/re-invocation hooks (env: SUPERALIGNED_MID_TURN_INJECTION, default: true)\n  \
        --session-dedup <BOOL>           Deduplicate injected memory IDs per session (env: SUPERALIGNED_SESSION_DEDUP, default: true)\n  \
        --session-dedup-turns <N>        Allow re-injecting an unchanged memory or playbook after N prompts, 0 = never (env: SUPERALIGNED_SESSION_DEDUP_TURNS, default: 0)\n  \
        --strict-workspace <BOOL>        Restrict recall to the active workspace (env: SUPERALIGNED_STRICT_WORKSPACE, default: true)\n  \
        --include-playbooks <BOOL>       Include matched ontology composite playbooks during recall (env: SUPERALIGNED_INCLUDE_PLAYBOOKS, default: true)\n  \
-       --playbook-index <BOOL>          Inject a compact index of active playbook names at session start (env: SUPERALIGNED_PLAYBOOK_INDEX, default: true)\n  \
+       --playbook-index <BOOL>          Inject a compact index of active playbooks and workspace decisions at session start (env: SUPERALIGNED_PLAYBOOK_INDEX, default: true)\n  \
        --min-relevance <0..1>           Minimum relevance threshold for recall (env: SUPERALIGNED_MIN_RELEVANCE)\n  \
        --holdout-rate <0..0.5>          Share of sessions that get no injected context, for measurement (env: SUPERALIGNED_HOLDOUT_RATE, default: 0)\n  \
+       --usefulness-signal <BOOL>       Emit memory.usefulness verdicts at session end (env: SUPERALIGNED_USEFULNESS_SIGNAL, default: true)\n  \
        --curator-mode <MODE>            Async curator mode: off|async (env: SUPERALIGNED_CURATOR_MODE)\n  \
        --curator-base-url <URL>         OpenAI-compatible base URL for curator (env: SUPERALIGNED_CURATOR_BASE_URL)\n  \
        --curator-model <MODEL>          Model name for curator (env: SUPERALIGNED_CURATOR_MODEL)\n  \
@@ -1821,6 +1893,105 @@ instructions = "Extract incidents and affected services."
         assert_eq!(cfg.default_graph, "from_sa");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn routes_worktrees_and_clones_by_git_repo_identity() {
+        let base = std::env::temp_dir().join(format!("sa-route-repo-{}", uuid::Uuid::new_v4()));
+        let mkrepo = |dir: &Path, origin: &str| {
+            std::fs::create_dir_all(dir.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(
+                dir.join(".git/config"),
+                format!("[remote \"origin\"]\n\turl = {origin}\n"),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        };
+        let repo = base.join("repos/acme");
+        mkrepo(&repo, "git@github.com:acme/acme.git");
+        let wt_git = repo.join(".git/worktrees/feat");
+        std::fs::create_dir_all(&wt_git).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(wt_git.join("commondir"), "../..").unwrap_or_else(|e| panic!("{e}"));
+        let wt = base.join("tmp/wt/feat");
+        std::fs::create_dir_all(wt.join("crates")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(wt.join(".git"), format!("gitdir: {}", wt_git.display()))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let clone = base.join("elsewhere/acme-copy");
+        mkrepo(&clone, "https://github.com/acme/acme");
+        let other = base.join("elsewhere/other");
+        mkrepo(&other, "https://github.com/acme/other");
+        let plain = base.join("plain/dir");
+        std::fs::create_dir_all(&plain).unwrap_or_else(|e| panic!("{e}"));
+
+        let router = GraphRouter {
+            default_graph: "default".to_owned(),
+            workspace_graphs: BTreeMap::from([
+                (repo.to_string_lossy().into_owned(), "acme".to_owned()),
+                (
+                    base.join("tmp/wt/pinned").to_string_lossy().into_owned(),
+                    "pinned".to_owned(),
+                ),
+            ]),
+            agent_graphs: BTreeMap::from([("ops".to_owned(), "ops_graph".to_owned())]),
+        };
+        let route = |p: &Path| router.graph_for_scoped(None, Some(&p.to_string_lossy()), None);
+        assert_eq!(route(&wt.join("crates")), "acme");
+        assert_eq!(route(&clone), "acme");
+        assert_eq!(route(&other), "default");
+        assert_eq!(route(&plain), "default");
+        assert_eq!(
+            router.graph_for_scoped(Some("ops"), Some(&wt.to_string_lossy()), None),
+            "ops_graph"
+        );
+
+        let pinned = base.join("tmp/wt/pinned");
+        std::fs::create_dir_all(&pinned).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(pinned.join(".git"), format!("gitdir: {}", wt_git.display()))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(route(&pinned), "pinned");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn origin_fallback_ignores_patterns_that_are_not_repo_roots() {
+        let base = std::env::temp_dir().join(format!("sa-route-nonroot-{}", uuid::Uuid::new_v4()));
+        let mkrepo = |dir: &Path, origin: &str| {
+            std::fs::create_dir_all(dir.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(
+                dir.join(".git/config"),
+                format!("[remote \"origin\"]\n\turl = {origin}\n"),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        };
+        let home = base.join("home");
+        mkrepo(&home, "git@github.com:me/dotfiles.git");
+        let mono = home.join("repos/mono");
+        mkrepo(&mono, "git@github.com:acme/mono.git");
+        let api = mono.join("services/api");
+        let web = mono.join("web");
+        let clone = base.join("elsewhere/mono-copy");
+        mkrepo(&clone, "https://github.com/acme/mono");
+        let downloads = home.join("Downloads");
+        for d in [&api, &web, &downloads] {
+            std::fs::create_dir_all(d).unwrap_or_else(|e| panic!("{e}"));
+        }
+
+        let router = GraphRouter {
+            default_graph: "default".to_owned(),
+            workspace_graphs: BTreeMap::from([
+                (api.to_string_lossy().into_owned(), "api".to_owned()),
+                (
+                    home.join("repos").to_string_lossy().into_owned(),
+                    "work".to_owned(),
+                ),
+            ]),
+            agent_graphs: BTreeMap::new(),
+        };
+        let route = |p: &Path| router.graph_for_scoped(None, Some(&p.to_string_lossy()), None);
+        assert_eq!(route(&api), "api");
+        assert_eq!(route(&web), "work");
+        assert_eq!(route(&clone), "default");
+        assert_eq!(route(&downloads), "default");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -2261,8 +2432,9 @@ main = "personal_main"
         let Ok(ParseOutcome::Run(defaults)) = parse_args(&[], &empty) else {
             panic!("expected Run");
         };
-        assert_eq!(defaults.inject_max_items, DEFAULT_INJECT_MAX_ITEMS);
-        assert_eq!(defaults.inject_max_tokens, DEFAULT_INJECT_MAX_TOKENS);
+        assert_eq!(defaults.inject_max_items, 3);
+        assert_eq!(defaults.inject_max_tokens, 300);
+        assert!((defaults.inject_min_score - DEFAULT_INJECT_MIN_SCORE).abs() < f64::EPSILON);
         assert_eq!(defaults.inject_playbook_max_tokens, 600);
         assert_eq!(defaults.session_dedup_turns, 0);
         assert!(defaults.mid_turn_injection);
@@ -2270,6 +2442,7 @@ main = "personal_main"
         assert!(defaults.strict_workspace);
         assert_eq!(defaults.min_relevance, None);
         assert!(defaults.holdout_rate.abs() < f64::EPSILON);
+        assert!(defaults.usefulness_signal);
         assert_eq!(defaults.curator.mode, CuratorMode::Off);
         assert_eq!(defaults.curator.timeout_ms, DEFAULT_CURATOR_TIMEOUT_MS);
         assert_eq!(defaults.curator.max_items, DEFAULT_CURATOR_MAX_ITEMS);
@@ -2306,6 +2479,7 @@ llm_api_key = "sk-top"
         let (dir_full, args_full) = write_cfg(
             r#"inject_max_items = 6
 inject_max_tokens = 900
+inject_min_score = 1.1
 inject_playbook_max_tokens = 700
 session_dedup_turns = 12
 mid_turn_injection = false
@@ -2313,6 +2487,7 @@ session_dedup = false
 strict_workspace = false
 min_relevance = 0.35
 holdout_rate = 0.05
+usefulness_signal = false
 
 [curator]
 mode = "on"
@@ -2332,6 +2507,7 @@ candidate_limit = 12
         };
         assert_eq!(toml_cfg.inject_max_items, 6);
         assert_eq!(toml_cfg.inject_max_tokens, 900);
+        assert!((toml_cfg.inject_min_score - 1.1).abs() < f64::EPSILON);
         assert_eq!(toml_cfg.inject_playbook_max_tokens, 700);
         assert_eq!(toml_cfg.session_dedup_turns, 12);
         assert!(!toml_cfg.mid_turn_injection);
@@ -2339,6 +2515,7 @@ candidate_limit = 12
         assert!(!toml_cfg.strict_workspace);
         assert_eq!(toml_cfg.min_relevance, Some(0.35));
         assert!((toml_cfg.holdout_rate - 0.05).abs() < f64::EPSILON);
+        assert!(!toml_cfg.usefulness_signal);
         assert_eq!(toml_cfg.curator.mode, CuratorMode::Async);
         assert_eq!(
             toml_cfg.curator.base_url.as_deref(),
@@ -2360,6 +2537,10 @@ candidate_limit = 12
                 "750".to_owned(),
             ),
             (
+                "SUPERALIGNED_INJECT_MIN_SCORE".to_owned(),
+                "1.25".to_owned(),
+            ),
+            (
                 "SUPERALIGNED_MID_TURN_INJECTION".to_owned(),
                 "true".to_owned(),
             ),
@@ -2378,6 +2559,10 @@ candidate_limit = 12
             ),
             ("SUPERALIGNED_MIN_RELEVANCE".to_owned(), "0.42".to_owned()),
             ("SUPERALIGNED_HOLDOUT_RATE".to_owned(), "0.1".to_owned()),
+            (
+                "SUPERALIGNED_USEFULNESS_SIGNAL".to_owned(),
+                "true".to_owned(),
+            ),
             ("SUPERALIGNED_CURATOR_MODE".to_owned(), "0".to_owned()),
             (
                 "SUPERALIGNED_CURATOR_BASE_URL".to_owned(),
@@ -2397,6 +2582,7 @@ candidate_limit = 12
         };
         assert_eq!(env_cfg.inject_max_items, 5);
         assert_eq!(env_cfg.inject_max_tokens, 750);
+        assert!((env_cfg.inject_min_score - 1.25).abs() < f64::EPSILON);
         assert_eq!(env_cfg.inject_playbook_max_tokens, 800);
         assert_eq!(env_cfg.session_dedup_turns, 6);
         assert!(env_cfg.mid_turn_injection);
@@ -2404,6 +2590,7 @@ candidate_limit = 12
         assert!(env_cfg.strict_workspace);
         assert_eq!(env_cfg.min_relevance, Some(0.42));
         assert!((env_cfg.holdout_rate - 0.1).abs() < f64::EPSILON);
+        assert!(env_cfg.usefulness_signal);
         assert_eq!(env_cfg.curator.mode, CuratorMode::Off);
         assert_eq!(
             env_cfg.curator.base_url.as_deref(),
@@ -2419,6 +2606,8 @@ candidate_limit = 12
                 "3",
                 "--inject-max-tokens",
                 "400",
+                "--inject-min-score",
+                "0.0",
                 "--mid-turn-injection",
                 "false",
                 "--session-dedup",
@@ -2433,6 +2622,8 @@ candidate_limit = 12
                 "0.0",
                 "--holdout-rate",
                 "0.5",
+                "--usefulness-signal",
+                "false",
                 "--curator-mode",
                 "1",
                 "--curator-min-interval-ms",
@@ -2446,6 +2637,7 @@ candidate_limit = 12
         };
         assert_eq!(cli_cfg.inject_max_items, 3);
         assert_eq!(cli_cfg.inject_max_tokens, 400);
+        assert!(cli_cfg.inject_min_score.abs() < f64::EPSILON);
         assert_eq!(cli_cfg.inject_playbook_max_tokens, 300);
         assert_eq!(cli_cfg.session_dedup_turns, 0);
         assert!(!cli_cfg.mid_turn_injection);
@@ -2453,6 +2645,7 @@ candidate_limit = 12
         assert!(!cli_cfg.strict_workspace);
         assert_eq!(cli_cfg.min_relevance, Some(0.0));
         assert!((cli_cfg.holdout_rate - 0.5).abs() < f64::EPSILON);
+        assert!(!cli_cfg.usefulness_signal);
         assert_eq!(cli_cfg.curator.mode, CuratorMode::Async);
         assert_eq!(cli_cfg.curator.min_interval_ms, 0);
         let _ = std::fs::remove_dir_all(&dir_full);
@@ -2467,6 +2660,18 @@ candidate_limit = 12
 
         assert!(parse_args(&["--min-relevance".to_owned(), "1.5".to_owned()], &empty).is_err());
         assert!(parse_args(&["--min-relevance".to_owned(), "-0.1".to_owned()], &empty).is_err());
+        assert!(
+            parse_args(
+                &["--inject-min-score".to_owned(), "-0.1".to_owned()],
+                &empty
+            )
+            .is_err()
+        );
+        assert!(parse_args(&["--inject-min-score".to_owned(), "NaN".to_owned()], &empty).is_err());
+        assert!(parse_args(&["--inject-min-score".to_owned(), "inf".to_owned()], &empty).is_err());
+        let (dir_bad_score, args_bad_score) = write_cfg("inject_min_score = -0.5\n");
+        assert!(parse_args(&args_bad_score, &empty).is_err());
+        let _ = std::fs::remove_dir_all(&dir_bad_score);
         assert!(parse_args(&["--holdout-rate".to_owned(), "0.6".to_owned()], &empty).is_err());
         let (dir_bad, args_bad) = write_cfg("holdout_rate = 0.9\n");
         assert!(parse_args(&args_bad, &empty).is_err());

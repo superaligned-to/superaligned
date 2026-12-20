@@ -20,6 +20,7 @@ mod read;
 mod recorder;
 mod rules;
 mod search;
+pub(crate) mod task_context;
 mod warm;
 mod write;
 
@@ -44,15 +45,20 @@ pub use consolidate::{ConsolidateOptions, ConsolidateReport};
 pub use deps::{MemoryService, ServiceDeps};
 pub use events::{EmitEventRequest, EmitEventResponse, ListEventsQuery, ListEventsResponse};
 pub use graph_ops::{GraphTraverseOutcome, GraphTraverseRequest};
-pub use graphs::{GraphServices, OntologyImportOutcome};
+pub use graphs::{DeriveHook, GraphServices, OntologyImportOutcome, OpenLimits, OpenTimings};
 pub use ids::{memory_id_shape, require_text};
 pub use playbooks::{
     AgentReuseView, CrossHarnessFlowView, DailyReuseView, PlaybookDependencyView,
     PlaybookDuplicateGroup, PlaybookDuplicateMember, PlaybookDuplicatesQuery,
     PlaybookDuplicatesResponse, PlaybookGuardInput, PlaybookGuardView, PlaybookListQuery,
     PlaybookReportRequest, PlaybookSchemaView, PlaybookStepView, PlaybookView, PlaybooksResponse,
-    PlaybooksSummary, RecentTransferView, ReuseQuery, ReuseResponse, ReuseTotalsView,
+    PlaybooksSummary, RecentTransferView, RetractionCandidateView, ReuseQuery, ReuseResponse,
+    ReuseTotalsView,
 };
 pub use rank::{RankIn, RankOut, Stages};
 pub use read::{NodeQuery, NodeView};
-pub use search::{ArmedSearch, Ranked, Ranking, snapshot};
+pub use search::{ArmedSearch, Ranked, Ranking, SearchTaskContext, snapshot};
+pub use task_context::{
+    MAX_ENTRIES_PER_ACTOR, MAX_TASK_PROMPT_CHARS, TASK_CONTEXT_TTL_MS, TaskContextRegistry,
+    combine_query_with_task,
+};

@@ -213,18 +213,16 @@ impl<G: Auth> Server<G> {
         };
 
         if url.pathname == "/healthz" && (method == "GET" || method == "HEAD") {
-            let ok = Value::Object(
-                vec![
-                    ("ok".to_owned(), Value::Bool(true)),
-                    (
-                        "product".to_owned(),
-                        Value::String(HEALTHZ_PRODUCT.to_owned()),
-                    ),
-                ]
-                .into_iter()
-                .collect(),
+            let mut body = Map::new();
+            body.insert("ok".to_owned(), Value::Bool(true));
+            body.insert(
+                "product".to_owned(),
+                Value::String(HEALTHZ_PRODUCT.to_owned()),
             );
-            return Reply::json(200, &ok);
+            if let Some(startup) = self.backend.startup() {
+                body.insert("startup".to_owned(), startup);
+            }
+            return Reply::json(200, &Value::Object(body));
         }
 
         if url.pathname == "/readyz" && (method == "GET" || method == "HEAD") {
@@ -239,19 +237,18 @@ impl<G: Auth> Server<G> {
                     ),
                 );
             }
+            let warming = why.contains(&"warming");
             let why = why
                 .into_iter()
                 .map(|r| Value::String(r.to_owned()))
                 .collect();
             log::warn("server", "not ready", &[("reasons", Value::Array(why))]);
-            return Reply::json(
-                503,
-                &Value::Object(
-                    vec![("ok".to_owned(), Value::Bool(false))]
-                        .into_iter()
-                        .collect(),
-                ),
-            );
+            let mut body = Map::new();
+            body.insert("ok".to_owned(), Value::Bool(false));
+            if warming {
+                body.insert("reason".to_owned(), Value::String("warming".to_owned()));
+            }
+            return Reply::json(503, &Value::Object(body));
         }
 
         if self.auth.claims(&method, &url.pathname) {

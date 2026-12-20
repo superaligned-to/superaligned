@@ -88,6 +88,7 @@ struct Tally {
     trap_q: usize,
     trapped: usize,
     toks: Vec<usize>,
+    lat_ms: Vec<f64>,
 }
 
 const FIRST: [&str; 40] = [
@@ -724,6 +725,108 @@ fn dense_set() -> Dataset {
     }
 }
 
+const BROAD_WEAK: [&str; 48] = [
+    "The python package is published to PyPI from the release workflow",
+    "The package index mirror caches wheels for the build farm",
+    "Each Debian package carries a signed changelog entry",
+    "The package lock is refreshed weekly by the dependency bot",
+    "The Homebrew package formula pins the previous tarball checksum",
+    "A package rename needs a redirect in the registry metadata",
+    "The internal package scope is reserved for platform libraries",
+    "The package size budget is enforced in the bundle report",
+    "Ana is the engineering manager for the billing team",
+    "The password manager holds the shared deploy credentials",
+    "The connection manager retries Postgres sockets with backoff",
+    "The window manager on the kiosk is configured by Ansible",
+    "Bruno replaced Carla as product manager for onboarding",
+    "The secrets manager rotates staging tokens every month",
+    "The release manager signs off on every hotfix tag",
+    "The lease manager expires idle worker claims after fifteen minutes",
+    "The free plan allows three graphs per workspace",
+    "Lunch is free on Fridays for the whole office",
+    "The free tier of the analytics vendor samples events",
+    "Contributors get a free license for the profiler",
+    "The free trial lasts fourteen days before billing starts",
+    "Thursday afternoons are free of meetings for focus work",
+    "Feature flags are free for open source projects",
+    "The conference ticket was free thanks to the speaker slot",
+    "Use two space indentation in YAML files",
+    "The office space on the third floor is booked for the offsite",
+    "The design space for onboarding is documented in Figma",
+    "The vector space uses cosine distance between embeddings",
+    "Leave a space after the colon in commit scopes",
+    "The co-working space in Milan opens at eight",
+    "The parameter space for the ranker sweep has twelve axes",
+    "The search space for the planner is pruned by cost",
+    "The Mac mini runs the nightly integration builds",
+    "The mac keyboard layout swaps the option and command keys",
+    "Bianca prefers a mac laptop for design reviews",
+    "The mac notarization step needs an Apple developer account",
+    "The mac build signs the universal binary with codesign",
+    "The mac menu bar app starts on login",
+    "The old mac is reserved for Safari regression tests",
+    "The mac installer ships as a signed pkg",
+    "The disk encryption policy applies to every laptop",
+    "The disk quota for shared drives is set per team",
+    "The disk benchmark compares NVMe against SATA drives",
+    "The disk image for the kiosk is rebuilt every release",
+    "A disk alert pages the on-call engineer at ninety percent",
+    "The disk layout of the database server uses separate WAL volumes",
+    "The disk snapshot job runs before every migration",
+    "The disk cache for the CI runner is cleared on toolchain bumps",
+];
+
+const BROAD_FILLER: [&str; 12] = [
+    "Owners review the change within one working day and leave notes on the ticket.",
+    "The runbook links the dashboards, the alert rules and the escalation contacts.",
+    "Rollouts go to one region first and widen after an hour without errors.",
+    "The weekly sync covers incidents, roadmap changes and hiring updates.",
+    "Logs are kept for thirty days and metrics for thirteen months.",
+    "Every service exposes a health route that the load balancer polls.",
+    "The team writes a short retrospective after each incident.",
+    "Interns pair with a mentor for their first two weeks.",
+    "The staging environment mirrors production settings except for scale.",
+    "Quarterly planning starts with a review of customer requests.",
+    "Access to production data needs approval from a second engineer.",
+    "Documentation changes ship together with the code they describe.",
+];
+
+fn broad_set() -> Dataset {
+    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let mut docs = vec![
+        doc(
+            "Always install JavaScript dependencies with pnpm, never npm or yarn.",
+            "decision",
+        ),
+        doc(
+            "When the mac runs low on disk, prune docker images and old cargo target dirs.",
+            "procedure",
+        ),
+        doc(
+            "Keep at least 8 GB of disk free on the mac before a cargo build.",
+            "preference",
+        ),
+    ];
+    for w in BROAD_WEAK {
+        let a = BROAD_FILLER[rng.below(BROAD_FILLER.len())];
+        let b = BROAD_FILLER[rng.below(BROAD_FILLER.len())];
+        let c = BROAD_FILLER[rng.below(BROAD_FILLER.len())];
+        let d = BROAD_FILLER[rng.below(BROAD_FILLER.len())];
+        docs.push(doc(&format!("{w}. {a} {b} {c} {d}"), "fact"));
+    }
+    let queries = vec![
+        query("what package manager should I use", &[0]),
+        query("how do I free disk space on this mac", &[1, 2]),
+        query("which package manager do we use?", &[0]),
+        query("how much free disk should the mac keep?", &[2, 1]),
+    ];
+    Dataset {
+        name: "broad",
+        docs,
+        queries,
+    }
+}
+
 fn tokens(text: &str) -> Vec<String> {
     text.to_lowercase()
         .split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '-' || c == ':'))
@@ -1009,7 +1112,9 @@ async fn run(ds: &Dataset, lane: &Lane) -> Report {
             graph: Some(graph_options_of(&settings, None)),
             weights: weights(settings.mmr_lambda, None),
         };
+        let seed_started = Instant::now();
         let seed = seed_stage(&mut deps, &req).unwrap_or_else(|e| panic!("{e}"));
+        let seed_ms = seed_started.elapsed().as_secs_f64() * 1000.0;
         let vec = vector_hits(qv, &dvs, &ids, (width.max(1) as usize) * 2, min_cos);
         let mut hybrid = seed.clone();
         hybrid.vector = vec.clone();
@@ -1037,8 +1142,9 @@ async fn run(ds: &Dataset, lane: &Lane) -> Report {
             vector_used: true,
             ..seed.clone()
         };
-        let order = |s: SeedOutcome| -> Vec<usize> {
-            rank_seeded(&deps, &req, s)
+        let order = |s: SeedOutcome| -> (Vec<usize>, f64) {
+            let t0 = Instant::now();
+            let picked = rank_seeded(&deps, &req, s)
                 .picked
                 .iter()
                 .filter_map(|r| {
@@ -1047,26 +1153,29 @@ async fn run(ds: &Dataset, lane: &Lane) -> Report {
                         .id()
                         .and_then(|id| index.get(id).copied())
                 })
-                .collect()
+                .collect();
+            (picked, t0.elapsed().as_secs_f64() * 1000.0)
         };
-        let lists: Vec<Vec<usize>> = vec![
+        let arm_runs: Vec<(Vec<usize>, f64)> = vec![
             order(seed.clone()),
             order(vector_only),
             order(hybrid),
             order(rrf),
         ];
-        if order(empty) != lists[0] {
+        if order(empty).0 != arm_runs[0].0 {
             parity_diff += 1;
         }
         let gold: HashSet<usize> = q.gold.iter().copied().collect();
-        let bm25_top: HashSet<usize> = lists[0]
+        let bm25_top: HashSet<usize> = arm_runs[0]
+            .0
             .iter()
             .take(10)
             .filter(|i| gold.contains(i))
             .copied()
             .collect();
-        for (t, got) in tallies.iter_mut().zip(&lists) {
+        for (t, (got, rank_ms)) in tallies.iter_mut().zip(&arm_runs) {
             t.toks.push(packed_tokens(got, &ds.docs));
+            t.lat_ms.push(seed_ms + *rank_ms);
             if gold.is_empty() {
                 t.trap_q += 1;
                 t.trapped += usize::from(!got.is_empty());
@@ -1111,6 +1220,18 @@ fn median(xs: &[usize]) -> usize {
     v.get(v.len() / 2).copied().unwrap_or(0)
 }
 
+fn percentile_f64(xs: &[f64], p: f64) -> f64 {
+    if xs.is_empty() {
+        return 0.0;
+    }
+    let mut v = xs.to_vec();
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let idx = ((p * v.len() as f64).ceil() as usize)
+        .saturating_sub(1)
+        .min(v.len() - 1);
+    v[idx]
+}
+
 fn ratio(n: usize, d: usize) -> String {
     if d == 0 {
         return "-".to_owned();
@@ -1128,7 +1249,13 @@ fn mean(x: f64, d: usize) -> String {
 #[tokio::test]
 #[ignore = "retrieval-quality eval: needs SUPERALIGNED_TEST_DATABASE_URL, run by hand"]
 async fn recall_quality_eval() {
-    let sets = [limit_set(), paraphrase_set(), realistic_set(), dense_set()];
+    let sets = [
+        limit_set(),
+        paraphrase_set(),
+        realistic_set(),
+        dense_set(),
+        broad_set(),
+    ];
     for lane in lanes() {
         let started = Instant::now();
         println!(
@@ -1136,16 +1263,31 @@ async fn recall_quality_eval() {
             lane.label, lane.min_cosine, DEFAULT_MIN_RELEVANCE
         );
         println!(
-            "{:<11} {:<7} {:>4} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6} {:>6}",
-            "dataset", "arm", "q", "r@5", "r@10", "r@20", "ndcg10", "disp", "trap", "tok50"
+            "{:<11} {:<7} {:>4} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6} {:>6} {:>7} {:>7}",
+            "dataset",
+            "arm",
+            "q",
+            "r@5",
+            "r@10",
+            "r@20",
+            "ndcg10",
+            "disp",
+            "trap",
+            "tok50",
+            "p50ms",
+            "p95ms"
         );
         let mut parity: Vec<String> = Vec::new();
         let mut diff = 0;
+        let mut lane_bm25_ms: Vec<f64> = Vec::new();
+        let mut lane_hybrid_ms: Vec<f64> = Vec::new();
         for ds in &sets {
             let rep = run(ds, &lane).await;
+            lane_bm25_ms.extend_from_slice(&rep.tallies[0].lat_ms);
+            lane_hybrid_ms.extend_from_slice(&rep.tallies[2].lat_ms);
             for (arm, t) in ARMS.iter().zip(&rep.tallies) {
                 println!(
-                    "{:<11} {:<7} {:>4} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6} {:>6}",
+                    "{:<11} {:<7} {:>4} {:>6} {:>6} {:>6} {:>7} {:>6} {:>6} {:>6} {:>7.2} {:>7.2}",
                     ds.name,
                     arm.name(),
                     t.gold_q,
@@ -1156,6 +1298,8 @@ async fn recall_quality_eval() {
                     ratio(t.displaced, t.disp_q),
                     ratio(t.trapped, t.trap_q),
                     median(&t.toks),
+                    percentile_f64(&t.lat_ms, 0.50),
+                    percentile_f64(&t.lat_ms, 0.95),
                 );
             }
             diff += rep.parity_diff;
@@ -1164,6 +1308,19 @@ async fn recall_quality_eval() {
                 ds.name, rep.parity_diff, rep.queries
             ));
         }
+        let bm25_p50 = percentile_f64(&lane_bm25_ms, 0.50);
+        let bm25_p95 = percentile_f64(&lane_bm25_ms, 0.95);
+        let hybrid_p50 = percentile_f64(&lane_hybrid_ms, 0.50);
+        let hybrid_p95 = percentile_f64(&lane_hybrid_ms, 0.95);
+        println!(
+            "recall latency (seed+rank): bm25 p50 {bm25_p50:.2}ms p95 {bm25_p95:.2}ms | hybrid p50 {hybrid_p50:.2}ms p95 {hybrid_p95:.2}ms (n={})",
+            lane_hybrid_ms.len()
+        );
+        assert!(
+            bm25_p95 < 5_000.0 && hybrid_p95 < 5_000.0,
+            "lane {} seed+rank p95 exceeded 5s sanity guard: bm25={bm25_p95:.2}ms hybrid={hybrid_p95:.2}ms",
+            lane.label
+        );
         println!(
             "empty-vector parity (hybrid with no vector over the floor vs bm25): {} -> {}",
             parity.join(", "),
@@ -1175,6 +1332,304 @@ async fn recall_quality_eval() {
         );
         println!("elapsed {:.1}s", started.elapsed().as_secs_f64());
     }
+}
+
+struct ScopedDoc {
+    text: &'static str,
+    kind: &'static str,
+    workspace: &'static str,
+    about: Option<&'static str>,
+}
+
+struct ReachQuery {
+    text: &'static str,
+    gold: &'static [usize],
+    excluded: &'static [usize],
+}
+
+const REACH_TARGET: &str = "superaligned";
+
+const REACH_DOCS: [ScopedDoc; 7] = [
+    ScopedDoc {
+        text: "Always install javascript dependencies with pnpm, never with npm or yarn.",
+        kind: "preference",
+        workspace: "scratch",
+        about: None,
+    },
+    ScopedDoc {
+        text: "Correction: the release branch is cut on Tuesdays, not on Fridays.",
+        kind: "correction",
+        workspace: "rhighs",
+        about: None,
+    },
+    ScopedDoc {
+        text: "Keep pull requests small and reviewable instead of batching unrelated changes.",
+        kind: "principle",
+        workspace: "scratch",
+        about: None,
+    },
+    ScopedDoc {
+        text: "Hook recall keeps strict workspace scoping enabled by default.",
+        kind: "decision",
+        workspace: "scratch",
+        about: Some("project:superaligned"),
+    },
+    ScopedDoc {
+        text: "The prototype webhook receiver listens on port 4123.",
+        kind: "fact",
+        workspace: "scratch",
+        about: None,
+    },
+    ScopedDoc {
+        text: "Orbit telemetry exports traces through the otlp collector sidecar.",
+        kind: "decision",
+        workspace: "scratch",
+        about: Some("project:orbit"),
+    },
+    ScopedDoc {
+        text: "The memory server listens on port 8787 for MCP traffic.",
+        kind: "fact",
+        workspace: "superaligned",
+        about: None,
+    },
+];
+
+const REACH_QUERIES: [ReachQuery; 6] = [
+    ReachQuery {
+        text: "which tool installs javascript dependencies pnpm npm yarn",
+        gold: &[0],
+        excluded: &[],
+    },
+    ReachQuery {
+        text: "what day is the release branch cut",
+        gold: &[1],
+        excluded: &[],
+    },
+    ReachQuery {
+        text: "small reviewable pull requests",
+        gold: &[2],
+        excluded: &[],
+    },
+    ReachQuery {
+        text: "strict workspace scoping default for hook recall",
+        gold: &[3],
+        excluded: &[],
+    },
+    ReachQuery {
+        text: "webhook receiver port",
+        gold: &[],
+        excluded: &[4],
+    },
+    ReachQuery {
+        text: "otlp collector sidecar traces telemetry",
+        gold: &[],
+        excluded: &[5],
+    },
+];
+
+async fn reach(strict: bool) -> Vec<HashSet<usize>> {
+    let dir = temp_dir("recall-reach-");
+    let storage = dir.storage();
+    let ids: Vec<String> = (0..REACH_DOCS.len()).map(doc_id).collect();
+    for (d, id) in REACH_DOCS.iter().zip(&ids) {
+        let mut fm = MemoryFrontmatter::new(id.clone(), d.kind, AT, AT, "eval", NS);
+        fm.set("status", "active");
+        fm.set("workspace", d.workspace);
+        if let Some(about) = d.about {
+            fm.set("entityRef", about);
+        }
+        storage
+            .write_memory(MemoryWrite {
+                frontmatter: fm,
+                content: d.text.to_owned(),
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let snap = snapshot(&storage, NS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let aliases = read_alias_table(&storage, NS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let index: HashMap<&str, usize> = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.as_str(), i))
+        .collect();
+    let vocab = vocab();
+    let mut store = GraphStore::new(&snap, Some(aliases.clone()), &vocab);
+    let view = store.view(NS);
+    let scope = ScopeIndex::from_corpus(&snap, NS, Some(&view), Some(&aliases));
+    let settings = recall_settings(&RecallOverrides::default());
+    let mut search = ArmedSearch::new(&snap);
+    let mut deps = RankDeps {
+        source: &snap,
+        search: &mut search,
+        now_ms: NOW_MS,
+        graph: Some(&view),
+        aliases: Some(&aliases),
+        scope_index: Some(&scope),
+    };
+    let mut out = Vec::with_capacity(REACH_QUERIES.len());
+    for q in &REACH_QUERIES {
+        let req = RankRequest {
+            prompt: q.text.to_owned(),
+            namespace: NS.to_owned(),
+            as_of_ms: None,
+            width: seed_width(None, BUDGET_TOKENS),
+            depth: mmr_depth(None, BUDGET_TOKENS),
+            include_derived: false,
+            include_archived: false,
+            filter_candidates: true,
+            suppress_contradictions: true,
+            workspace: Some(REACH_TARGET.to_owned()),
+            strict_workspace: strict,
+            min_relevance: settings.min_relevance,
+            principal: None,
+            graph: Some(graph_options_of(&settings, None)),
+            weights: weights(settings.mmr_lambda, None),
+        };
+        let seed = seed_stage(&mut deps, &req).unwrap_or_else(|e| panic!("{e}"));
+        out.push(
+            rank_seeded(&deps, &req, seed)
+                .picked
+                .iter()
+                .filter_map(|r| {
+                    r.file
+                        .frontmatter
+                        .id()
+                        .and_then(|id| index.get(id).copied())
+                })
+                .collect(),
+        );
+    }
+    out
+}
+
+fn reached(got: &[HashSet<usize>], pick: fn(&ReachQuery) -> &'static [usize]) -> usize {
+    REACH_QUERIES
+        .iter()
+        .zip(got)
+        .map(|(q, g)| pick(q).iter().filter(|i| g.contains(i)).count())
+        .sum()
+}
+
+#[tokio::test]
+async fn scoped_reach_matches_unscoped_for_user_level_kinds_and_project_decisions() {
+    let scoped = reach(true).await;
+    let unscoped = reach(false).await;
+    let gold: usize = REACH_QUERIES.iter().map(|q| q.gold.len()).sum();
+    let off: usize = REACH_QUERIES.iter().map(|q| q.excluded.len()).sum();
+    let (sg, ug) = (reached(&scoped, |q| q.gold), reached(&unscoped, |q| q.gold));
+    let (sx, ux) = (
+        reached(&scoped, |q| q.excluded),
+        reached(&unscoped, |q| q.excluded),
+    );
+    println!(
+        "workspace {REACH_TARGET} reach: scoped {sg}/{gold} unscoped {ug}/{gold} | off-workspace: scoped {sx}/{off} unscoped {ux}/{off}"
+    );
+    assert_eq!(ug, gold, "unscoped recall must reach every gold memory");
+    assert_eq!(sg, ug, "scoped reach must equal unscoped reach");
+    assert_eq!(
+        ux, off,
+        "unscoped recall must reach the off-workspace memories"
+    );
+    assert_eq!(sx, 0, "strict scoping must exclude off-workspace memories");
+}
+
+const NARROW_QUERY: &str = "which rust toolchain does superaligned pin";
+
+const NARROW_DOCS: [&str; 5] = [
+    "Superaligned pin: rust toolchain 1.98.0 via rust-toolchain.toml so every laptop, runner and docker image builds identical binaries.",
+    "Cargo builds superaligned crates in release mode on CI runners nightly.",
+    "Superaligned rustc warnings fail the nightly lint job on main today.",
+    "The superaligned cargo workspace holds four crates and two plugins now.",
+    "Weekly standup notes about frontend CSS spacing.",
+];
+
+#[tokio::test]
+async fn stub_vector_narrow_query_cuts_the_near_floor_tail() {
+    let dir = temp_dir("recall-narrow-");
+    let storage = dir.storage();
+    let ids: Vec<String> = (0..NARROW_DOCS.len()).map(doc_id).collect();
+    for (text, id) in NARROW_DOCS.iter().zip(&ids) {
+        let mut fm = MemoryFrontmatter::new(id.clone(), "fact", AT, AT, "eval", NS);
+        fm.set("status", "active");
+        storage
+            .write_memory(MemoryWrite {
+                frontmatter: fm,
+                content: (*text).to_owned(),
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let snap = snapshot(&storage, NS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let aliases = read_alias_table(&storage, NS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let vocab = vocab();
+    let mut store = GraphStore::new(&snap, Some(aliases.clone()), &vocab);
+    let view = store.view(NS);
+    let scope = ScopeIndex::from_corpus(&snap, NS, Some(&view), Some(&aliases));
+    let settings = recall_settings(&RecallOverrides::default());
+    let mut search = ArmedSearch::new(&snap);
+    let mut deps = RankDeps {
+        source: &snap,
+        search: &mut search,
+        now_ms: NOW_MS,
+        graph: Some(&view),
+        aliases: Some(&aliases),
+        scope_index: Some(&scope),
+    };
+    let min_cos = default_min_cosine_for(EmbeddingMode::Openai, "stub");
+    let qv = stub_vector(NARROW_QUERY);
+    let dvs: Vec<Vec<f32>> = NARROW_DOCS.iter().map(|t| stub_vector(t)).collect();
+    let vec = vector_hits(&qv, &dvs, &ids, 20, min_cos);
+    assert_eq!(vec.len(), 4, "the tail must clear min_cosine: {vec:?}");
+    let req = RankRequest {
+        prompt: NARROW_QUERY.to_owned(),
+        namespace: NS.to_owned(),
+        as_of_ms: None,
+        width: seed_width(None, BUDGET_TOKENS),
+        depth: mmr_depth(None, BUDGET_TOKENS),
+        include_derived: false,
+        include_archived: false,
+        filter_candidates: true,
+        suppress_contradictions: true,
+        workspace: None,
+        strict_workspace: settings.strict_workspace,
+        min_relevance: settings.min_relevance,
+        principal: None,
+        graph: Some(graph_options_of(&settings, None)),
+        weights: weights(settings.mmr_lambda, None),
+    };
+    let seed = seed_stage(&mut deps, &req).unwrap_or_else(|e| panic!("{e}"));
+    let vector_only = SeedOutcome {
+        lexical: Vec::new(),
+        vector: vec.clone(),
+        lexical_cosines: HashMap::new(),
+        min_cosine: min_cos,
+        vector_used: true,
+        ..seed.clone()
+    };
+    let hybrid = SeedOutcome {
+        vector: vec,
+        min_cosine: min_cos,
+        vector_used: true,
+        ..seed
+    };
+    let picked = |s: SeedOutcome| -> Vec<String> {
+        rank_seeded(&deps, &req, s)
+            .picked
+            .iter()
+            .filter_map(|r| r.file.frontmatter.id().map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(picked(vector_only), [ids[0].clone()]);
+    assert_eq!(picked(hybrid).first(), Some(&ids[0]));
 }
 
 #[test]
@@ -1195,4 +1650,187 @@ fn metrics_and_stub_embedder_behave() {
     }];
     let fused = fuse_rank_only(&lex, &vec);
     assert_eq!(fused[0].id, "b");
+    assert!((percentile_f64(&[40.0, 10.0, 30.0, 20.0], 0.50) - 20.0).abs() < 1e-9);
+    assert!((percentile_f64(&[40.0, 10.0, 30.0, 20.0], 0.95) - 40.0).abs() < 1e-9);
+    assert!((percentile_f64(&[], 0.50) - 0.0).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn expired_one_off_task_instructions_are_absent_while_durable_merge_preference_remains() {
+    use superaligned_engine::core::temporal::parse_instant;
+    use superaligned_engine::core::write_envelope::{
+        EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in, sealed_to_memory_write,
+    };
+
+    let dir = temp_dir("recall-task-ttl-");
+    let storage = dir.storage();
+    let vocab = vocab();
+    let ctx = EnvelopeContext {
+        now: AT.to_owned(),
+        session_key: "sess-release".to_owned(),
+    };
+
+    let one_offs = [
+        (
+            "mem-task-1",
+            "After CI passes, merge Acme PRs #24 and #26, then cut a release.",
+            "task:pr#24",
+        ),
+        (
+            "mem-task-2",
+            "After PR #84 merges, release v0.6.14.",
+            "task:pr#84",
+        ),
+        (
+            "mem-task-3",
+            "Push all changes to main and reinstall.",
+            "task:session-release",
+        ),
+        ("mem-task-4", "Merge ORB-785 PR.", "task:orb-785"),
+    ];
+
+    for (id, text, tag) in one_offs {
+        let sealed = compose_memory_envelope_in(
+            &MemoryWriteInput {
+                id: Some(id.to_owned()),
+                content: text.to_owned(),
+                category: "fact".to_owned(),
+                source: "eval".to_owned(),
+                namespace: NS.to_owned(),
+                scope: Some("task".to_owned()),
+                tags: Some(vec![tag.to_owned()]),
+                ..MemoryWriteInput::default()
+            },
+            &ctx,
+            &vocab,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            sealed.frontmatter.invalid_at(),
+            Some("2026-06-04T00:00:00.000Z")
+        );
+        storage
+            .write_memory(sealed_to_memory_write(&sealed))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    let durable_id = "mem-durable-merge";
+    let durable = compose_memory_envelope_in(
+        &MemoryWriteInput {
+            id: Some(durable_id.to_owned()),
+            content:
+                "The user wants to merge completed PR work to main and push the release branch."
+                    .to_owned(),
+            category: "preference".to_owned(),
+            source: "eval".to_owned(),
+            namespace: NS.to_owned(),
+            scope: Some("user".to_owned()),
+            ..MemoryWriteInput::default()
+        },
+        &ctx,
+        &vocab,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(durable.frontmatter.invalid_at(), None);
+    storage
+        .write_memory(sealed_to_memory_write(&durable))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let snap = snapshot(&storage, NS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let aliases = read_alias_table(&storage, NS)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut store = GraphStore::new(&snap, Some(aliases.clone()), &vocab);
+    let view = store.view(NS);
+    let scope = ScopeIndex::from_corpus(&snap, NS, Some(&view), Some(&aliases));
+    let settings = recall_settings(&RecallOverrides::default());
+    let mut search = ArmedSearch::new(&snap);
+    let mut deps = RankDeps {
+        source: &snap,
+        search: &mut search,
+        now_ms: NOW_MS,
+        graph: Some(&view),
+        aliases: Some(&aliases),
+        scope_index: Some(&scope),
+    };
+
+    let req = RankRequest {
+        prompt: "merge the PR and push the release branch".to_owned(),
+        namespace: NS.to_owned(),
+        as_of_ms: None,
+        width: seed_width(None, BUDGET_TOKENS),
+        depth: mmr_depth(None, BUDGET_TOKENS),
+        include_derived: false,
+        include_archived: false,
+        filter_candidates: true,
+        suppress_contradictions: true,
+        workspace: None,
+        strict_workspace: settings.strict_workspace,
+        min_relevance: settings.min_relevance,
+        principal: None,
+        graph: Some(graph_options_of(&settings, None)),
+        weights: weights(settings.mmr_lambda, None),
+    };
+    let seed = seed_stage(&mut deps, &req).unwrap_or_else(|e| panic!("{e}"));
+    let picked: Vec<String> = rank_seeded(&deps, &req, seed)
+        .picked
+        .iter()
+        .filter_map(|r| r.file.frontmatter.id().map(str::to_owned))
+        .collect();
+
+    for (id, _, _) in one_offs {
+        assert!(
+            !picked.iter().any(|got| got == id),
+            "expired one-off {id} must be absent past TTL: {picked:?}"
+        );
+    }
+    assert!(
+        picked.iter().any(|got| got == durable_id),
+        "durable merge preference must be present: {picked:?}"
+    );
+
+    let unfloored_req = RankRequest {
+        min_relevance: 0.0,
+        ..req.clone()
+    };
+    let unfloored_seed = seed_stage(&mut deps, &unfloored_req).unwrap_or_else(|e| panic!("{e}"));
+    let unfloored_picked: Vec<String> = rank_seeded(&deps, &unfloored_req, unfloored_seed)
+        .picked
+        .iter()
+        .filter_map(|r| r.file.frontmatter.id().map(str::to_owned))
+        .collect();
+    for (id, _, _) in one_offs {
+        assert!(
+            !unfloored_picked.iter().any(|got| got == id),
+            "expired one-off {id} must be absent past TTL even at zero min_relevance: {unfloored_picked:?}"
+        );
+    }
+    assert!(
+        unfloored_picked.iter().any(|got| got == durable_id),
+        "durable merge preference must be present: {unfloored_picked:?}"
+    );
+
+    let inside_ttl_ms =
+        parse_instant("2026-06-02T00:00:00.000Z").unwrap_or_else(|| panic!("invalid test instant"));
+    let live_req = RankRequest {
+        as_of_ms: Some(inside_ttl_ms),
+        min_relevance: 0.0,
+        ..req
+    };
+    let live_seed = seed_stage(&mut deps, &live_req).unwrap_or_else(|e| panic!("{e}"));
+    let live_picked: Vec<String> = rank_seeded(&deps, &live_req, live_seed)
+        .picked
+        .iter()
+        .filter_map(|r| r.file.frontmatter.id().map(str::to_owned))
+        .collect();
+    for (id, _, _) in one_offs {
+        assert!(
+            live_picked.iter().any(|got| got == id),
+            "in-TTL query should recall {id} before expiry: {live_picked:?}"
+        );
+    }
 }

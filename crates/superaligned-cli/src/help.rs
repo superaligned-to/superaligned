@@ -750,6 +750,10 @@ pub fn page(topic: &str) -> Option<Page> {
                         ("min-relevance", "Recall relevance threshold (0.0..=1.0)"),
                         ("inject-max-items", "Max memory items injected per hook"),
                         ("inject-max-tokens", "Max token budget injected per hook"),
+                        (
+                            "inject-min-score",
+                            "Minimum ranked score for prompt-time injection (0 disables)",
+                        ),
                         ("strict-workspace", "Restrict recall to active workspace"),
                         (
                             "mid-turn-injection",
@@ -1240,6 +1244,10 @@ pub fn page(topic: &str) -> Option<Page> {
                         ("list", "List memories with optional filters"),
                         ("search <query>", "Run BM25 lexical search over memories"),
                         ("neighbors <id>", "Walk connected nodes from a memory"),
+                        (
+                            "briefs",
+                            "Dry-run list of stored task briefs and one-off orders",
+                        ),
                     ],
                 ),
                 ("Options", &[HELP_ROW]),
@@ -1441,6 +1449,26 @@ pub fn page(topic: &str) -> Option<Page> {
             )],
             note: None,
             example: Some("superaligned memory retract mem-abc123 --reason \"outdated\""),
+            footer: None,
+        },
+        "memory briefs" => Page {
+            usage: &["memory briefs [options]"],
+            about: "List active principle, preference, correction, and constraint memories that read as subagent role briefs or one-off task orders. Read-only: nothing is retracted.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--limit <n>", "Maximum memories to list (default: 20)"),
+                    ("--graph <name>", "Target graph (default: active graph)"),
+                    JSON_ROW,
+                    URL_ROW,
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: Some(
+                "Memories tagged role:<role> are skipped. Review the list, then retract with `superaligned memory retract <id>`.",
+            ),
+            example: Some("superaligned memory briefs --graph default --limit 50"),
             footer: None,
         },
         "memory forget" => Page {
@@ -2331,6 +2359,7 @@ mod tests {
         "memory correct",
         "memory retract",
         "memory forget",
+        "memory briefs",
         "memory link",
         "memory neighbors",
         "entity",

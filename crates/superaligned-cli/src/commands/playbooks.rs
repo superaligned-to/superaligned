@@ -28,6 +28,14 @@ fn i64_field(v: &Value, key: &str) -> i64 {
     v.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
 
+fn format_ms(ms: f64) -> String {
+    if (ms - ms.round()).abs() < 0.05 {
+        format!("{:.0}ms", ms.round())
+    } else {
+        format!("{ms:.1}ms")
+    }
+}
+
 fn build_url(base_url: &str, segments: &[&str], query: &[(&str, String)]) -> Result<Url, String> {
     let mut url =
         Url::parse(base_url).map_err(|e| format!("invalid server url {base_url}: {e}"))?;
@@ -456,11 +464,23 @@ fn format_reuse(graph: &str, doc: &Value) -> Vec<String> {
         ),
         format!("  in-session repeat rate:  {repeat_pct:.1}%"),
         format!("  tokens per injection:    p50 {tokens_p50}, p95 {tokens_p95}"),
+    ];
+    if let (Some(p50), Some(p95)) = (
+        totals.get("recallMsP50").and_then(Value::as_f64),
+        totals.get("recallMsP95").and_then(Value::as_f64),
+    ) {
+        lines.push(format!(
+            "  recall latency:          p50 {}, p95 {}",
+            format_ms(p50),
+            format_ms(p95)
+        ));
+    }
+    lines.extend([
         format!("  cross-harness reuses:    {cross_harness}"),
         format!("  playbook recalls:        {playbook_recalls}"),
         format!("  playbooks injected:      {playbooks_injected}"),
         format!("  playbooks:               {active_playbooks} active, {stale_playbooks} stale"),
-    ];
+    ]);
 
     if let Some(by_agent) = doc.get("byAgent").and_then(Value::as_array)
         && !by_agent.is_empty()
@@ -547,6 +567,25 @@ fn format_reuse(graph: &str, doc: &Value) -> Vec<String> {
         }
     }
 
+    if let Some(candidates) = doc.get("retractionCandidates").and_then(Value::as_array)
+        && !candidates.is_empty()
+    {
+        lines.push("retraction candidates (review only; not retracted):".to_owned());
+        for cand in candidates {
+            let id = str_field(cand, "id").unwrap_or("unknown");
+            let preview = str_field(cand, "contentPreview").unwrap_or("");
+            let delivered = i64_field(cand, "delivered");
+            let used = i64_field(cand, "used");
+            let misleading = i64_field(cand, "misleading");
+            let ws_suffix = str_field(cand, "workspace")
+                .map(|w| format!(" [workspace: {w}]"))
+                .unwrap_or_default();
+            lines.push(format!(
+                "  - {id} (misleading {misleading}, used {used}, delivered {delivered}){ws_suffix}: {preview}"
+            ));
+        }
+    }
+
     lines
 }
 
@@ -558,6 +597,20 @@ fn format_quality(q: &Value) -> String {
     } else {
         echo as f64 * 100.0 / items as f64
     };
+    let used = u64_field(q, "used");
+    let judged = u64_field(q, "judged");
+    let misleading = u64_field(q, "misleading");
+    let util_pct = q
+        .get("utilization")
+        .and_then(Value::as_f64)
+        .unwrap_or_else(|| {
+            if judged == 0 {
+                0.0
+            } else {
+                used as f64 / judged as f64
+            }
+        })
+        * 100.0;
     let age = q.get("age").unwrap_or(&Value::Null);
     let kinds = q
         .get("kinds")
@@ -569,8 +622,17 @@ fn format_quality(q: &Value) -> String {
                 .join(", ")
         })
         .unwrap_or_default();
+    let latency = match (
+        q.get("recallMsP50").and_then(Value::as_f64),
+        q.get("recallMsP95").and_then(Value::as_f64),
+    ) {
+        (Some(p50), Some(p95)) => {
+            format!(", recall p50 {} p95 {}", format_ms(p50), format_ms(p95))
+        }
+        _ => String::new(),
+    };
     format!(
-        "{items} items, echo {echo} ({echo_pct:.1}%), late {}, age <1h {} <1d {} <7d {} <30d {} older {} unknown {}, kinds: {kinds}",
+        "{items} items, echo {echo} ({echo_pct:.1}%), late {}, used {used}/{judged} ({util_pct:.1}%), misleading {misleading}{latency}, age <1h {} <1d {} <7d {} <30d {} older {} unknown {}, kinds: {kinds}",
         u64_field(q, "late"),
         u64_field(age, "under1h"),
         u64_field(age, "under1d"),
@@ -1765,7 +1827,9 @@ mod tests {
                             "curatedInjected": 1,
                             "inSessionRepeatRate": 0.25,
                             "tokensInjectedP50": 180,
-                            "tokensInjectedP95": 540
+                            "tokensInjectedP95": 540,
+                            "recallMsP50": 42.0,
+                            "recallMsP95": 180.0
                         },
                         "byAgent": [
                             { "agent": "cursor", "recalls": 7, "memoriesDelivered": 16, "playbookRecalls": 2 },
@@ -1792,12 +1856,16 @@ mod tests {
                         "injectionQuality": {
                             "totals": {
                                 "sessions": 2, "items": 8, "echo": 2, "late": 1,
+                                "used": 4, "judged": 8, "misleading": 1, "utilization": 0.5,
+                                "recallMsP50": 42.0, "recallMsP95": 180.0,
                                 "age": { "under1h": 2, "under1d": 1, "under7d": 3, "under30d": 1, "older": 0, "unknown": 1 },
                                 "kinds": { "curated": 1, "fact": 4, "playbook": 1, "principle": 2 }
                             },
                             "byHarness": [
                                 {
                                     "agent": "claude-code", "sessions": 2, "items": 8, "echo": 2, "late": 1,
+                                    "used": 4, "judged": 8, "misleading": 1, "utilization": 0.5,
+                                    "recallMsP50": 42.0, "recallMsP95": 180.0,
                                     "age": { "under1h": 2, "under1d": 1, "under7d": 3, "under30d": 1, "older": 0, "unknown": 1 },
                                     "kinds": { "curated": 1, "fact": 4, "playbook": 1, "principle": 2 }
                                 }
@@ -1805,11 +1873,24 @@ mod tests {
                             "bySession": [
                                 {
                                     "sessionKey": "s-1", "agent": "claude-code", "sessions": 1, "items": 5, "echo": 2, "late": 1,
+                                    "used": 3, "judged": 5, "misleading": 1, "utilization": 0.6,
+                                    "recallMsP50": 35.0, "recallMsP95": 120.0,
                                     "age": { "under1h": 2, "under1d": 0, "under7d": 2, "under30d": 1, "older": 0, "unknown": 0 },
                                     "kinds": { "curated": 1, "fact": 2, "principle": 2 }
                                 }
                             ]
-                        }
+                        },
+                        "retractionCandidates": [
+                            {
+                                "id": "mem-stale-1",
+                                "contentPreview": "Use port 5432 on legacy staging",
+                                "delivered": 6,
+                                "judged": 5,
+                                "used": 0,
+                                "misleading": 3,
+                                "workspace": "billing"
+                            }
+                        ]
                     })
                     .to_string(),
                 ),
@@ -2094,26 +2175,40 @@ mod tests {
             "{reuse_out}"
         );
         assert!(
+            reuse_out.contains("recall latency:          p50 42ms, p95 180ms"),
+            "{reuse_out}"
+        );
+        assert!(
             reuse_out.contains("playbooks injected:      2"),
             "{reuse_out}"
         );
         assert!(
             reuse_out.contains(
-                "  total (2 sessions): 8 items, echo 2 (25.0%), late 1, age <1h 2 <1d 1 <7d 3 <30d 1 older 0 unknown 1, kinds: curated 1, fact 4, playbook 1, principle 2"
+                "  total (2 sessions): 8 items, echo 2 (25.0%), late 1, used 4/8 (50.0%), misleading 1, recall p50 42ms p95 180ms, age <1h 2 <1d 1 <7d 3 <30d 1 older 0 unknown 1, kinds: curated 1, fact 4, playbook 1, principle 2"
             ),
             "{reuse_out}"
         );
         assert!(
-            reuse_out.contains("  - claude-code (2 sessions): 8 items, echo 2 (25.0%), late 1,"),
+            reuse_out.contains("  - claude-code (2 sessions): 8 items, echo 2 (25.0%), late 1, used 4/8 (50.0%), misleading 1, recall p50 42ms p95 180ms,"),
             "{reuse_out}"
         );
         assert!(
-            reuse_out.contains("  - session s-1 [claude-code]: 5 items, echo 2 (40.0%), late 1,"),
+            reuse_out.contains("  - session s-1 [claude-code]: 5 items, echo 2 (40.0%), late 1, used 3/5 (60.0%), misleading 1, recall p50 35ms p95 120ms,"),
             "{reuse_out}"
         );
         assert!(
             reuse_out
                 .contains("Deploy Billing Migration (claude-code -> cursor) [workspace: billing]"),
+            "{reuse_out}"
+        );
+        assert!(
+            reuse_out.contains("retraction candidates (review only; not retracted):"),
+            "{reuse_out}"
+        );
+        assert!(
+            reuse_out.contains(
+                "  - mem-stale-1 (misleading 3, used 0, delivered 6) [workspace: billing]: Use port 5432 on legacy staging"
+            ),
             "{reuse_out}"
         );
 
@@ -2131,7 +2226,34 @@ mod tests {
             parsed_reuse["injectionQuality"]["bySession"][0]["echo"],
             json!(2)
         );
+        assert_eq!(parsed_reuse["injectionQuality"]["totals"]["used"], json!(4));
+        assert_eq!(
+            parsed_reuse["injectionQuality"]["totals"]["misleading"],
+            json!(1)
+        );
+        assert_eq!(
+            parsed_reuse["injectionQuality"]["totals"]["utilization"],
+            json!(0.5)
+        );
+        assert_eq!(
+            parsed_reuse["injectionQuality"]["totals"]["recallMsP50"],
+            json!(42.0)
+        );
+        assert_eq!(
+            parsed_reuse["injectionQuality"]["totals"]["recallMsP95"],
+            json!(180.0)
+        );
+        assert_eq!(parsed_reuse["totals"]["recallMsP50"], json!(42.0));
+        assert_eq!(parsed_reuse["totals"]["recallMsP95"], json!(180.0));
         assert_eq!(parsed_reuse["totals"]["memoriesDelivered"], json!(28));
+        assert_eq!(
+            parsed_reuse["retractionCandidates"][0]["id"],
+            json!("mem-stale-1")
+        );
+        assert_eq!(
+            parsed_reuse["retractionCandidates"][0]["misleading"],
+            json!(3)
+        );
 
         let reqs = stub.requests();
         assert!(

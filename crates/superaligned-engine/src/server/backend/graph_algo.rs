@@ -6,7 +6,6 @@ use crate::core::json::num;
 use crate::core::temporal::parse_instant;
 use crate::service::fault::Fault;
 use crate::service::service::{GraphTraverseOutcome, GraphTraverseRequest};
-use crate::store::port::StorageLike;
 use serde_json::{Map, Value, json};
 
 use super::{ServiceBackend, fail_of};
@@ -246,10 +245,7 @@ fn traverse_json(outcome: GraphTraverseOutcome) -> Value {
     })
 }
 
-pub(super) async fn handle<S: StorageLike + 'static>(
-    b: &ServiceBackend<S>,
-    c: &Call<'_>,
-) -> Option<Result<Out, Fail>> {
+pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Out, Fail>> {
     let fault = |f: Fault| fail_of(&f);
     let graph_name = c.graph.as_str();
     let out: Result<Out, Fail> = match c.key {
@@ -271,7 +267,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     revision: parse_revision(obj, c)?,
                     as_of_ms: parse_as_of(obj, c)?,
                 };
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let outcome = svc.traverse_graph(read, &req, None).await.map_err(fault)?;
                 Ok(Out::Json(traverse_json(outcome)))
             }

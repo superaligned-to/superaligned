@@ -1119,6 +1119,24 @@ impl StorageLike for PostgresStorage {
         self.backend.record_recurrence(id, at_iso).await
     }
 
+    async fn bump_usage(
+        &self,
+        ids: &[String],
+        field: crate::store::port::UsageField,
+    ) -> Result<(), StoreError> {
+        self.backend.bump_usage(ids, field).await
+    }
+
+    async fn retraction_candidates(
+        &self,
+        min_misleading: i64,
+        workspace: Option<&str>,
+    ) -> Result<Vec<crate::store::port::RetractionCandidateRow>, StoreError> {
+        self.backend
+            .retraction_candidates(min_misleading, workspace)
+            .await
+    }
+
     async fn erase_node(&self, id: &str) -> Result<bool, StoreError> {
         self.erase_node(id).await
     }
@@ -1164,6 +1182,14 @@ impl StorageLike for PostgresStorage {
         rev: Option<i64>,
     ) -> Result<Vec<crate::core::graph::types::Node>, StoreError> {
         self.nodes_at(rev).await
+    }
+
+    async fn node_changes(
+        &self,
+        from_rev: i64,
+        to_rev: i64,
+    ) -> Result<Option<Vec<String>>, StoreError> {
+        self.node_changes(from_rev, to_rev).await
     }
 
     async fn edges_at(

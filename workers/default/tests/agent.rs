@@ -160,6 +160,7 @@ fn cfg(url: &str, provider: InferenceProvider, dir: PathBuf) -> WorkerConfig {
         max_concurrency: None,
         inject_max_items: superaligned_worker::config::DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: superaligned_worker::config::DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_instructions: true,
@@ -170,6 +171,7 @@ fn cfg(url: &str, provider: InferenceProvider, dir: PathBuf) -> WorkerConfig {
         playbook_index: false,
         min_relevance: None,
         holdout_rate: 0.0,
+        usefulness_signal: true,
         curator: superaligned_worker::config::CuratorConfig::default(),
         learning: superaligned_worker::config::LearningConfig::default(),
         telemetry: superaligned_worker::telemetry::WorkerTelemetryConfig::default(),
@@ -1530,4 +1532,16 @@ async fn anthropic_handles_401_redaction_429_backoff_500_retry_and_write_now() {
     assert_eq!(final_tools.len(), 1);
     assert_eq!(final_tools[0]["name"], "batch");
     let _ = std::fs::remove_dir_all(&rounds_dir);
+}
+
+#[test]
+fn extraction_prompt_instructs_task_tags_lifecycle_expiry_and_separate_durable_preferences() {
+    let prompt = superaligned_worker::agent::PROMPT;
+    assert!(prompt.contains("scope=\"task\""), "{prompt}");
+    assert!(prompt.contains("task:<ref>"), "{prompt}");
+    assert!(prompt.contains("update_lifecycle"), "{prompt}");
+    assert!(prompt.contains("invalid_at"), "{prompt}");
+    assert!(prompt.contains("merged or closed"), "{prompt}");
+    assert!(prompt.contains("durable user preference"), "{prompt}");
+    assert!(prompt.contains("scope=\"user\""), "{prompt}");
 }

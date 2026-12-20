@@ -2887,6 +2887,7 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
                 {"id": "pb1", "kind": "playbook", "tokens": 300}
             ]),
             400,
+            420,
         ),
         (
             "s-a",
@@ -2895,6 +2896,7 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
                 {"id": "m2", "kind": "memory", "tokens": 50}
             ]),
             150,
+            80,
         ),
         (
             "s-b",
@@ -2903,9 +2905,10 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
                 {"id": "curated:m3", "kind": "curator", "tokens": 20}
             ]),
             120,
+            120,
         ),
     ];
-    for (session, items, total) in injections {
+    for (session, items, total, recall_ms) in injections {
         let _ = json_ok(
             port,
             None,
@@ -2920,6 +2923,7 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
                 "payload": {
                     "hookEvent": "UserPromptSubmit",
                     "tokensInjected": total,
+                    "recallMs": recall_ms,
                     "items": items,
                     "dropped": [{"kind": "memory", "reason": "budget", "count": 1, "ids": ["m9"]}]
                 }
@@ -2936,7 +2940,7 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
             "kind": "memory.injected",
             "sessionKey": "s-other",
             "workspace": "elsewhere",
-            "payload": {"tokensInjected": "bogus", "items": "bogus"}
+            "payload": {"tokensInjected": "bogus", "recallMs": "bogus", "items": "bogus"}
         })),
     )
     .await;
@@ -2955,6 +2959,7 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
                 "hookEvent": "UserPromptSubmit",
                 "holdout": true,
                 "tokensInjected": 900,
+                "recallMs": 9999,
                 "items": [{"id": "m1", "kind": "memory", "tokens": 900}],
                 "dropped": []
             }
@@ -2978,6 +2983,25 @@ async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
     assert_eq!(t["curatedInjected"], json!(1), "{reuse}");
     assert_eq!(t["tokensInjectedP50"], json!(150), "{reuse}");
     assert_eq!(t["tokensInjectedP95"], json!(400), "{reuse}");
+    assert_eq!(t["recallMsP50"], json!(120.0), "{reuse}");
+    assert_eq!(t["recallMsP95"], json!(420.0), "{reuse}");
+    let q = &reuse["injectionQuality"];
+    assert_eq!(q["totals"]["recallMsP50"], json!(120.0), "{reuse}");
+    assert_eq!(q["totals"]["recallMsP95"], json!(420.0), "{reuse}");
+    assert_eq!(q["byHarness"][0]["recallMsP50"], json!(120.0), "{reuse}");
+    assert_eq!(q["byHarness"][0]["recallMsP95"], json!(420.0), "{reuse}");
+    let sa = q["bySession"]
+        .as_array()
+        .and_then(|a| a.iter().find(|r| r["sessionKey"] == "s-a"))
+        .unwrap_or_else(|| panic!("{reuse}"));
+    assert_eq!(sa["recallMsP50"], json!(80.0), "{sa}");
+    assert_eq!(sa["recallMsP95"], json!(420.0), "{sa}");
+    let sb = q["bySession"]
+        .as_array()
+        .and_then(|a| a.iter().find(|r| r["sessionKey"] == "s-b"))
+        .unwrap_or_else(|| panic!("{reuse}"));
+    assert_eq!(sb["recallMsP50"], json!(120.0), "{sb}");
+    assert_eq!(sb["recallMsP95"], json!(120.0), "{sb}");
     let rate = t["inSessionRepeatRate"].as_f64().unwrap_or(-1.0);
     assert!((rate - 1.0 / 6.0).abs() < 1e-9, "{reuse}");
     assert!(t["memoriesDelivered"].is_u64(), "{reuse}");
@@ -3147,6 +3171,7 @@ async fn injection_quality_reports_echo_age_kind_and_late_per_session_and_harnes
         q["totals"],
         json!({
             "sessions": 2, "items": 6, "echo": 2, "late": 1,
+            "used": 0, "judged": 0, "misleading": 0, "utilization": 0.0,
             "age": {"under1h": 3, "under1d": 0, "under7d": 1, "under30d": 0, "older": 1, "unknown": 1},
             "kinds": {"curated": 1, "fact": 2, "moment": 1, "playbook": 1, "principle": 1}
         }),
@@ -3156,6 +3181,7 @@ async fn injection_quality_reports_echo_age_kind_and_late_per_session_and_harnes
         q["bySession"][0],
         json!({
             "sessionKey": "s-a", "agent": "claude-code", "sessions": 1, "items": 4, "echo": 2, "late": 1,
+            "used": 0, "judged": 0, "misleading": 0, "utilization": 0.0,
             "age": {"under1h": 2, "under1d": 0, "under7d": 0, "under30d": 0, "older": 1, "unknown": 1},
             "kinds": {"curated": 1, "fact": 1, "moment": 1, "playbook": 1}
         }),
@@ -3181,6 +3207,262 @@ async fn injection_quality_reports_echo_age_kind_and_late_per_session_and_harnes
     assert_eq!(q["totals"]["late"], json!(2), "{all}");
     assert_eq!(q["bySession"].as_array().map(Vec::len), Some(1), "{all}");
     assert_eq!(q["byHarness"][1]["sessions"], json!(2), "{all}");
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn injection_quality_reports_usefulness_utilization_and_misleading() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let injections = [
+        (
+            "s-claude-1",
+            "claude-code",
+            "billing",
+            false,
+            json!([
+                {"id": "m1", "kind": "memory", "tokens": 20},
+                {"id": "m2", "kind": "memory", "tokens": 20},
+                {"id": "m3", "kind": "memory", "tokens": 20}
+            ]),
+        ),
+        (
+            "s-claude-2",
+            "claude-code",
+            "billing",
+            false,
+            json!([
+                {"id": "m4", "kind": "memory", "tokens": 20}
+            ]),
+        ),
+        (
+            "s-codex-1",
+            "codex",
+            "billing",
+            false,
+            json!([
+                {"id": "m5", "kind": "memory", "tokens": 20},
+                {"id": "m6", "kind": "memory", "tokens": 20}
+            ]),
+        ),
+        (
+            "s-holdout",
+            "codex",
+            "billing",
+            true,
+            json!([
+                {"id": "m7", "kind": "memory", "tokens": 20}
+            ]),
+        ),
+        (
+            "s-other-ws",
+            "codex",
+            "elsewhere",
+            false,
+            json!([
+                {"id": "m8", "kind": "memory", "tokens": 20}
+            ]),
+        ),
+    ];
+    for (session, agent, ws, holdout, items) in injections {
+        let mut payload = json!({
+            "hookEvent": "UserPromptSubmit",
+            "tokensInjected": 60,
+            "items": items,
+            "dropped": []
+        });
+        if holdout {
+            payload["holdout"] = json!(true);
+        }
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.injected",
+                "sessionKey": session,
+                "agent": agent,
+                "workspace": ws,
+                "payload": payload
+            })),
+        )
+        .await;
+    }
+
+    let verdicts = [
+        (
+            "s-claude-1",
+            "claude-code",
+            "billing",
+            json!(["m1", "m2", "m3"]),
+            json!({
+                "items": [
+                    {"id": "m1", "kind": "memory", "verdict": "used", "signal": "tool_path"},
+                    {"id": "m2", "kind": "memory", "verdict": "used", "signal": "quote"},
+                    {"id": "m3", "kind": "memory", "verdict": "unused", "signal": null}
+                ],
+                "used": 2,
+                "unused": 1,
+                "misleading": 0
+            }),
+        ),
+        (
+            "s-codex-1",
+            "codex",
+            "billing",
+            json!(["m5", "m6"]),
+            json!({
+                "items": [
+                    {"id": "m5", "kind": "memory", "verdict": "used", "signal": "tool_path"},
+                    {"id": "m6", "kind": "memory", "verdict": "misleading", "signal": "correct"}
+                ],
+                "used": 1,
+                "unused": 0,
+                "misleading": 1
+            }),
+        ),
+        (
+            "s-other-ws",
+            "codex",
+            "elsewhere",
+            json!(["m8"]),
+            json!({
+                "items": [
+                    {"id": "m8", "kind": "memory", "verdict": "misleading", "signal": "correct"}
+                ],
+                "used": 0,
+                "unused": 0,
+                "misleading": 1
+            }),
+        ),
+    ];
+    for (session, agent, ws, targets, payload) in verdicts {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.usefulness",
+                "sessionKey": session,
+                "agent": agent,
+                "workspace": ws,
+                "targets": targets,
+                "payload": payload
+            })),
+        )
+        .await;
+    }
+
+    let reuse = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7&workspace=billing",
+        None,
+    )
+    .await;
+    let q = &reuse["injectionQuality"];
+    assert_eq!(q["totals"]["sessions"], json!(3), "{reuse}");
+    assert_eq!(q["totals"]["items"], json!(6), "{reuse}");
+    assert_eq!(q["totals"]["used"], json!(3), "{reuse}");
+    assert_eq!(q["totals"]["judged"], json!(5), "{reuse}");
+    assert_eq!(q["totals"]["misleading"], json!(1), "{reuse}");
+    let total_util = q["totals"]["utilization"].as_f64().unwrap_or(-1.0);
+    assert!((total_util - 0.6).abs() < 1e-9, "{reuse}");
+
+    let by_harness = q["byHarness"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{reuse}"));
+    let claude = by_harness
+        .iter()
+        .find(|h| h["agent"] == "claude-code")
+        .unwrap_or_else(|| panic!("{reuse}"));
+    assert_eq!(claude["used"], json!(2), "{claude}");
+    assert_eq!(claude["judged"], json!(3), "{claude}");
+    assert_eq!(claude["misleading"], json!(0), "{claude}");
+    assert!(
+        (claude["utilization"].as_f64().unwrap_or(-1.0) - (2.0 / 3.0)).abs() < 1e-9,
+        "{claude}"
+    );
+
+    let codex = by_harness
+        .iter()
+        .find(|h| h["agent"] == "codex")
+        .unwrap_or_else(|| panic!("{reuse}"));
+    assert_eq!(codex["used"], json!(1), "{codex}");
+    assert_eq!(codex["judged"], json!(2), "{codex}");
+    assert_eq!(codex["misleading"], json!(1), "{codex}");
+    assert!(
+        (codex["utilization"].as_f64().unwrap_or(-1.0) - 0.5).abs() < 1e-9,
+        "{codex}"
+    );
+
+    let by_session = q["bySession"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{reuse}"));
+    let s1 = by_session
+        .iter()
+        .find(|s| s["sessionKey"] == "s-claude-1")
+        .unwrap_or_else(|| panic!("{reuse}"));
+    assert_eq!(s1["used"], json!(2), "{s1}");
+    assert_eq!(s1["judged"], json!(3), "{s1}");
+    assert_eq!(s1["misleading"], json!(0), "{s1}");
+
+    let s2 = by_session
+        .iter()
+        .find(|s| s["sessionKey"] == "s-claude-2")
+        .unwrap_or_else(|| panic!("{reuse}"));
+    assert_eq!(s2["used"], json!(0), "{s2}");
+    assert_eq!(s2["judged"], json!(0), "{s2}");
+    assert_eq!(s2["misleading"], json!(0), "{s2}");
+    assert_eq!(s2["utilization"], json!(0.0), "{s2}");
+
+    let s3 = by_session
+        .iter()
+        .find(|s| s["sessionKey"] == "s-codex-1")
+        .unwrap_or_else(|| panic!("{reuse}"));
+    assert_eq!(s3["used"], json!(1), "{s3}");
+    assert_eq!(s3["judged"], json!(2), "{s3}");
+    assert_eq!(s3["misleading"], json!(1), "{s3}");
+    assert_eq!(s3["utilization"], json!(0.5), "{s3}");
+
+    assert!(
+        !by_session.iter().any(|s| s["sessionKey"] == "s-holdout"),
+        "{reuse}"
+    );
+
+    let all = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7",
+        None,
+    )
+    .await;
+    assert_eq!(all["injectionQuality"]["totals"]["used"], json!(3), "{all}");
+    assert_eq!(
+        all["injectionQuality"]["totals"]["judged"],
+        json!(6),
+        "{all}"
+    );
+    assert_eq!(
+        all["injectionQuality"]["totals"]["misleading"],
+        json!(2),
+        "{all}"
+    );
+    assert!(
+        (all["injectionQuality"]["totals"]["utilization"]
+            .as_f64()
+            .unwrap_or(-1.0)
+            - 0.5)
+            .abs()
+            < 1e-9,
+        "{all}"
+    );
 
     live.stop().await;
 }
@@ -3477,6 +3759,806 @@ async fn labelled_prompts_rank_intended_playbook_above_similarly_named_siblings(
     }
     assert_eq!(hits, 9, "{misses:#?}");
     assert!(false_positives.is_empty(), "{false_positives:#?}");
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn playbook_report_appends_step_recovery_deduped_capped_and_preserves_counters() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let created = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "operations": [
+                {
+                    "op": "add_node",
+                    "ref_id": "pb_rel",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "OSS Release Pipeline",
+                        "intent": "Cut and verify an OSS release cleanly",
+                        "workspace": "superaligned",
+                        "lifecycle": "active"
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "s1",
+                    "type": "step",
+                    "properties": {
+                        "title": "Sync OpenAPI Contracts",
+                        "action": "cargo run --bin sync-sdk-contracts",
+                        "order": 1
+                    }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb_rel", "to": "s1" }
+            ]
+        })),
+    )
+    .await;
+    let pb_id = created["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("pb_id: {created}"))
+        .to_owned();
+    let step_id = created["results"][1]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("step_id: {created}"))
+        .to_owned();
+
+    let fail_a = mcp_call(
+        port,
+        None,
+        "playbook_report",
+        json!({
+            "id": pb_id,
+            "outcome": "failed",
+            "agent": "codex",
+            "failed_step_id": step_id,
+            "note": "empty OpenAPI output",
+            "recovery": "Unset RUSTUP_TOOLCHAIN and rerun sync-sdk-contracts"
+        }),
+    )
+    .await;
+    assert_eq!(fail_a["ok"], json!(true), "{fail_a}");
+    assert_eq!(fail_a["playbook"]["failureCount"], json!(1), "{fail_a}");
+    assert_eq!(fail_a["playbook"]["successCount"], json!(0), "{fail_a}");
+    assert_eq!(
+        fail_a["playbook"]["steps"][0]["onFailure"],
+        json!("Unset RUSTUP_TOOLCHAIN and rerun sync-sdk-contracts"),
+        "{fail_a}"
+    );
+
+    let rec_b = mcp_call(
+        port,
+        None,
+        "playbook_report",
+        json!({
+            "id": pb_id,
+            "outcome": "recovered",
+            "agent": "codex",
+            "failed_step_id": step_id,
+            "recovery": "Amend commit after sync-sdk-contracts"
+        }),
+    )
+    .await;
+    assert_eq!(rec_b["ok"], json!(true), "{rec_b}");
+    assert_eq!(rec_b["playbook"]["lifecycle"], json!("active"), "{rec_b}");
+    assert_eq!(rec_b["playbook"]["failureCount"], json!(2), "{rec_b}");
+    assert_eq!(rec_b["playbook"]["successCount"], json!(1), "{rec_b}");
+    assert_eq!(
+        rec_b["playbook"]["steps"][0]["onFailure"],
+        json!(
+            "Unset RUSTUP_TOOLCHAIN and rerun sync-sdk-contracts | Amend commit after sync-sdk-contracts"
+        ),
+        "{rec_b}"
+    );
+
+    let dup_b = mcp_call(
+        port,
+        None,
+        "playbook_report",
+        json!({
+            "id": pb_id,
+            "outcome": "recovered",
+            "agent": "codex",
+            "failed_step_id": step_id,
+            "recovery": "  AMEND COMMIT AFTER SYNC-SDK-CONTRACTS  "
+        }),
+    )
+    .await;
+    assert_eq!(dup_b["ok"], json!(true), "{dup_b}");
+    assert_eq!(dup_b["playbook"]["failureCount"], json!(3), "{dup_b}");
+    assert_eq!(dup_b["playbook"]["successCount"], json!(2), "{dup_b}");
+    assert_eq!(
+        dup_b["playbook"]["steps"][0]["onFailure"],
+        json!(
+            "Unset RUSTUP_TOOLCHAIN and rerun sync-sdk-contracts | Amend commit after sync-sdk-contracts"
+        ),
+        "{dup_b}"
+    );
+
+    let dup_event = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/events",
+        Some(json!({
+            "kind": "playbook.recovered",
+            "targets": [pb_id],
+            "itemId": step_id,
+            "agent": "codex",
+            "payload": {
+                "recovery": "  amend commit after sync-sdk-contracts  "
+            }
+        })),
+    )
+    .await;
+    assert_eq!(dup_event["updatedNodes"], json!([pb_id]), "{dup_event}");
+
+    let mut expected_fail = 4;
+    let mut expected_succ = 3;
+    for (recovery, expected_on_failure) in [
+        (
+            "Recovery C",
+            "Unset RUSTUP_TOOLCHAIN and rerun sync-sdk-contracts | Amend commit after sync-sdk-contracts | Recovery C",
+        ),
+        (
+            "Recovery D",
+            "Unset RUSTUP_TOOLCHAIN and rerun sync-sdk-contracts | Amend commit after sync-sdk-contracts | Recovery C | Recovery D",
+        ),
+        (
+            "Recovery E",
+            "Unset RUSTUP_TOOLCHAIN and rerun sync-sdk-contracts | Amend commit after sync-sdk-contracts | Recovery C | Recovery D | Recovery E",
+        ),
+        (
+            "Recovery F",
+            "Amend commit after sync-sdk-contracts | Recovery C | Recovery D | Recovery E | Recovery F",
+        ),
+    ] {
+        let rep = mcp_call(
+            port,
+            None,
+            "playbook_report",
+            json!({
+                "id": pb_id,
+                "outcome": "recovered",
+                "agent": "claude-code",
+                "failed_step_id": step_id,
+                "recovery": recovery
+            }),
+        )
+        .await;
+        expected_fail += 1;
+        expected_succ += 1;
+        assert_eq!(
+            rep["playbook"]["failureCount"],
+            json!(expected_fail),
+            "{rep}"
+        );
+        assert_eq!(
+            rep["playbook"]["successCount"],
+            json!(expected_succ),
+            "{rep}"
+        );
+        assert_eq!(
+            rep["playbook"]["steps"][0]["onFailure"],
+            json!(expected_on_failure),
+            "{rep}"
+        );
+    }
+
+    let step_edit = mcp_call(
+        port,
+        None,
+        "update",
+        json!({
+            "id": step_id,
+            "type": "step",
+            "properties": {
+                "title": "Sync OpenAPI Contracts",
+                "action": "cargo run --bin sync-sdk-contracts",
+                "order": 1,
+                "on_failure": "Curated step guidance"
+            }
+        }),
+    )
+    .await;
+    assert_eq!(step_edit["results"][0]["id"], json!(step_id), "{step_edit}");
+
+    let listed = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks?workspace=superaligned",
+        None,
+    )
+    .await;
+    let pb = listed["playbooks"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|p| p["id"] == pb_id))
+        .unwrap_or_else(|| panic!("playbook missing after step update: {listed}"));
+    assert_eq!(pb["failureCount"], json!(expected_fail), "{pb}");
+    assert_eq!(pb["successCount"], json!(expected_succ), "{pb}");
+    assert_eq!(
+        pb["steps"][0]["onFailure"],
+        json!("Curated step guidance"),
+        "{pb}"
+    );
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({"name": "onto_custom_patch", "ontology": "metamodel"})),
+    )
+    .await;
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/onto_custom_patch/ontology/import",
+        Some(json!({
+            "name": "custom_patch_replace",
+            "node_types": [
+                { "name": "fact", "kind": "category", "fallback": true },
+                {
+                    "name": "runbook",
+                    "properties": [{ "name": "name", "value_type": "string", "required": true }]
+                },
+                {
+                    "name": "task",
+                    "properties": [
+                        { "name": "title", "value_type": "string", "required": true },
+                        { "name": "note", "value_type": "string" }
+                    ]
+                }
+            ],
+            "edge_types": [
+                { "name": "has_task", "domain": ["runbook"], "range": ["task"] }
+            ],
+            "signals": [
+                {
+                    "kind": "runbook.noted",
+                    "target_types": ["runbook"],
+                    "ops": [
+                        { "op": "patch_item", "prop": "note", "payload_field": "note" }
+                    ]
+                }
+            ]
+        })),
+    )
+    .await;
+
+    let exported = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/graphs/onto_custom_patch/ontology",
+        None,
+    )
+    .await;
+    assert_eq!(
+        exported["signals"][0]["ops"][0],
+        json!({ "op": "patch_item", "prop": "note", "payload_field": "note" }),
+        "{exported}"
+    );
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({"name": "custom_patch", "ontology": {"graph": "onto_custom_patch"}})),
+    )
+    .await;
+
+    let custom_nodes = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/custom_patch/apply",
+        Some(json!({
+            "operations": [
+                { "op": "add_node", "ref_id": "rb", "type": "runbook", "properties": { "name": "RB" } },
+                { "op": "add_node", "ref_id": "t1", "type": "task", "properties": { "title": "T1" } },
+                { "op": "add_edge", "type": "has_task", "from": "rb", "to": "t1" }
+            ]
+        })),
+    )
+    .await;
+    let rb_id = custom_nodes["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("rb_id: {custom_nodes}"))
+        .to_owned();
+    let task_id = custom_nodes["results"][1]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("task_id: {custom_nodes}"))
+        .to_owned();
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/custom_patch/events",
+        Some(json!({
+            "kind": "runbook.noted",
+            "targets": [rb_id],
+            "itemId": task_id,
+            "payload": { "note": "First" }
+        })),
+    )
+    .await;
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/custom_patch/events",
+        Some(json!({
+            "kind": "runbook.noted",
+            "targets": [rb_id],
+            "itemId": task_id,
+            "payload": { "note": "Second" }
+        })),
+    )
+    .await;
+    let task_node = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/custom_patch/nodes/{task_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        task_node["properties"]["note"],
+        json!("Second"),
+        "{task_node}"
+    );
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn usage_events_track_counts_demote_unused_and_list_retraction_candidates() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let write_pair_1 = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "session_key": "sess-pair-1",
+            "operations": [
+                {
+                    "op": "write",
+                    "ref_id": "pair_1",
+                    "category": "fact",
+                    "origin": "explicit",
+                    "content": "canary cluster deploys use bluegreen traffic shifting on port 8443 alpha",
+                    "workspace": "ops-usage"
+                }
+            ]
+        })),
+    )
+    .await;
+    let write_pair_2 = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "session_key": "sess-pair-2",
+            "operations": [
+                {
+                    "op": "write",
+                    "ref_id": "pair_2",
+                    "category": "fact",
+                    "origin": "explicit",
+                    "content": "canary cluster deploys use bluegreen traffic shifting on port 8443 beta",
+                    "workspace": "ops-usage"
+                }
+            ]
+        })),
+    )
+    .await;
+    let applied = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "session_key": "sess-rest",
+            "operations": [
+                {
+                    "op": "write",
+                    "ref_id": "stale_bad",
+                    "category": "fact",
+                    "origin": "explicit",
+                    "content": "legacy staging database listens on port 5432 without tls",
+                    "workspace": "ops-usage"
+                },
+                {
+                    "op": "write",
+                    "ref_id": "two_bad",
+                    "category": "fact",
+                    "origin": "explicit",
+                    "content": "secondary cache runs on redis port 6379",
+                    "workspace": "ops-usage"
+                },
+                {
+                    "op": "write",
+                    "ref_id": "other_ws_bad",
+                    "category": "fact",
+                    "origin": "explicit",
+                    "content": "billing worker retries on port 9001",
+                    "workspace": "other-usage"
+                },
+                {
+                    "op": "write",
+                    "ref_id": "untouched",
+                    "category": "fact",
+                    "origin": "explicit",
+                    "content": "untouched memory with zero usage events",
+                    "workspace": "ops-usage"
+                }
+            ]
+        })),
+    )
+    .await;
+    let pair_1 = write_pair_1["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing pair_1 id: {write_pair_1}"))
+        .to_owned();
+    let pair_2 = write_pair_2["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing pair_2 id: {write_pair_2}"))
+        .to_owned();
+    let id_at = |idx: usize| -> String {
+        applied["results"][idx]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("missing id at {idx}: {applied}"))
+            .to_owned()
+    };
+    let stale_bad = id_at(0);
+    let two_bad = id_at(1);
+    let other_ws_bad = id_at(2);
+    let untouched = id_at(3);
+
+    let before_recall = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "canary cluster deploys bluegreen traffic shifting port 8443",
+            "workspace": "ops-usage",
+            "withMemories": true,
+            "minRelevance": 0.0
+        })),
+    )
+    .await;
+    let before_ids: Vec<String> = before_recall["memories"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing memories: {before_recall}"))
+        .iter()
+        .filter_map(|m| m["id"].as_str().map(str::to_owned))
+        .filter(|id| id == &pair_1 || id == &pair_2)
+        .collect();
+    assert_eq!(before_ids.len(), 2, "{before_recall}");
+    let demote_id = before_ids[0].clone();
+    let keep_id = before_ids[1].clone();
+
+    let bad_used = req(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/events",
+        Some(json!({
+            "kind": "memory.used",
+            "targets": [demote_id],
+            "payload": { "verdict": "bogus" }
+        })),
+    )
+    .await;
+    assert_eq!(bad_used.status, 400, "{:?}", bad_used.body);
+
+    let bad_usefulness = req(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/events",
+        Some(json!({
+            "kind": "memory.usefulness",
+            "targets": [demote_id],
+            "payload": {
+                "items": [{ "id": demote_id, "kind": "memory", "verdict": "nope" }]
+            }
+        })),
+    )
+    .await;
+    assert_eq!(bad_usefulness.status, 400, "{:?}", bad_usefulness.body);
+
+    for _ in 0..3 {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.injected",
+                "sessionKey": "s-live",
+                "agent": "claude-code",
+                "workspace": "ops-usage",
+                "targets": [demote_id, keep_id, stale_bad],
+                "payload": {
+                    "hookEvent": "UserPromptSubmit",
+                    "tokensInjected": 60,
+                    "items": [
+                        { "id": demote_id, "kind": "memory", "tokens": 20 },
+                        { "id": keep_id, "kind": "memory", "tokens": 20 },
+                        { "id": stale_bad, "kind": "memory", "tokens": 20 }
+                    ],
+                    "dropped": []
+                }
+            })),
+        )
+        .await;
+    }
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/events",
+        Some(json!({
+            "kind": "memory.injected",
+            "sessionKey": "s-holdout",
+            "agent": "claude-code",
+            "workspace": "ops-usage",
+            "targets": [demote_id],
+            "payload": {
+                "hookEvent": "UserPromptSubmit",
+                "holdout": true,
+                "tokensInjected": 20,
+                "items": [{ "id": demote_id, "kind": "memory", "tokens": 20 }],
+                "dropped": []
+            }
+        })),
+    )
+    .await;
+
+    for _ in 0..3 {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.usefulness",
+                "sessionKey": "s-live",
+                "agent": "claude-code",
+                "workspace": "ops-usage",
+                "targets": [demote_id, keep_id],
+                "payload": {
+                    "items": [
+                        { "id": demote_id, "kind": "memory", "verdict": "unused", "signal": null },
+                        { "id": keep_id, "kind": "memory", "verdict": "used", "signal": "quote" }
+                    ],
+                    "used": 1,
+                    "unused": 1,
+                    "misleading": 0
+                }
+            })),
+        )
+        .await;
+    }
+
+    for _ in 0..2 {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.used",
+                "workspace": "ops-usage",
+                "targets": [demote_id],
+                "payload": { "verdict": "unused" }
+            })),
+        )
+        .await;
+    }
+
+    for _ in 0..2 {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.usefulness",
+                "sessionKey": "s-mislead",
+                "agent": "codex",
+                "workspace": "ops-usage",
+                "targets": [stale_bad, two_bad],
+                "payload": {
+                    "items": [
+                        { "id": stale_bad, "kind": "memory", "verdict": "misleading", "signal": "correct" },
+                        { "id": two_bad, "kind": "memory", "verdict": "misleading", "signal": "correct" }
+                    ],
+                    "used": 0,
+                    "unused": 0,
+                    "misleading": 2
+                }
+            })),
+        )
+        .await;
+    }
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/events",
+        Some(json!({
+            "kind": "memory.used",
+            "workspace": "ops-usage",
+            "targets": [stale_bad],
+            "payload": { "verdict": "misleading" }
+        })),
+    )
+    .await;
+    for _ in 0..3 {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/default/events",
+            Some(json!({
+                "kind": "memory.used",
+                "workspace": "other-usage",
+                "targets": [other_ws_bad],
+                "payload": { "verdict": "misleading" }
+            })),
+        )
+        .await;
+    }
+
+    let demote_node = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{demote_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        demote_node["properties"]["usage"],
+        json!({ "delivered": 3, "judged": 5, "used": 0, "misleading": 0 }),
+        "{demote_node}"
+    );
+
+    let keep_node = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{keep_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        keep_node["properties"]["usage"],
+        json!({ "delivered": 3, "judged": 3, "used": 3, "misleading": 0 }),
+        "{keep_node}"
+    );
+
+    let untouched_node = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{untouched}"),
+        None,
+    )
+    .await;
+    assert!(
+        untouched_node["properties"].get("usage").is_none(),
+        "{untouched_node}"
+    );
+
+    let after_recall = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "canary cluster deploys bluegreen traffic shifting port 8443",
+            "workspace": "ops-usage",
+            "withMemories": true,
+            "minRelevance": 0.0
+        })),
+    )
+    .await;
+    let after_ids: Vec<String> = after_recall["memories"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing memories: {after_recall}"))
+        .iter()
+        .filter_map(|m| m["id"].as_str().map(str::to_owned))
+        .filter(|id| id == &pair_1 || id == &pair_2)
+        .collect();
+    assert_eq!(
+        after_ids,
+        vec![keep_id.clone(), demote_id.clone()],
+        "expected demoted memory {demote_id} to rank below {keep_id}: {after_recall}"
+    );
+
+    let reuse_ws = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7&workspace=ops-usage",
+        None,
+    )
+    .await;
+    assert_eq!(
+        reuse_ws["retractionCandidates"],
+        json!([{
+            "id": stale_bad,
+            "contentPreview": "legacy staging database listens on port 5432 without tls",
+            "delivered": 3,
+            "judged": 3,
+            "used": 0,
+            "misleading": 3,
+            "workspace": "ops-usage"
+        }]),
+        "{reuse_ws}"
+    );
+
+    let reuse_all = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/reuse?days=7",
+        None,
+    )
+    .await;
+    let all_cand_ids: Vec<&str> = reuse_all["retractionCandidates"]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing retractionCandidates: {reuse_all}"))
+        .iter()
+        .filter_map(|c| c["id"].as_str())
+        .collect();
+    assert!(all_cand_ids.contains(&stale_bad.as_str()), "{reuse_all}");
+    assert!(all_cand_ids.contains(&other_ws_bad.as_str()), "{reuse_all}");
+    assert!(!all_cand_ids.contains(&two_bad.as_str()), "{reuse_all}");
+
+    let stale_node = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{stale_bad}"),
+        None,
+    )
+    .await;
+    assert!(
+        stale_node.get("invalid_at").is_none() || stale_node["invalid_at"].is_null(),
+        "retraction candidates must never be auto-retracted: {stale_node}"
+    );
+    assert_eq!(
+        stale_node["properties"]["usage"],
+        json!({ "delivered": 3, "judged": 3, "used": 0, "misleading": 3 }),
+        "{stale_node}"
+    );
 
     live.stop().await;
 }

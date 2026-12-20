@@ -174,6 +174,9 @@ export const LexicalSearchRequest = Schema.Struct({
   limit: Schema.optionalKey(limitBounded),
   offset: Schema.optionalKey(offsetBounded),
   timeout_ms: Schema.optionalKey(timeoutBounded),
+  taskContext: Schema.optionalKey(Schema.Literals(['off', 'use'])),
+  sessionKey: Schema.optionalKey(Schema.String),
+  workspace: Schema.optionalKey(Schema.String),
 })
 export type LexicalSearchRequest = typeof LexicalSearchRequest.Type
 

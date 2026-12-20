@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::Path;
@@ -12,6 +13,8 @@ use crate::http::{client, failure_text};
 
 const GRAPH_STATS_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_LOG_SCAN_BYTES: u64 = 512 * 1024;
+const STARVED_ROUTE_RATIO: u64 = 10;
+const WORKSPACE_COUNT_LIMIT: u64 = 1000;
 
 const HARD_ERROR_MARKERS: &[&str] = &[
     "parse extraction json",
@@ -228,6 +231,99 @@ pub fn inspect_worker_log(home: &str, state_dir: &str) -> WorkerLogSummary {
     }
 
     WorkerLogSummary::default()
+}
+
+fn route_workspace(key: &str) -> Option<String> {
+    key.trim()
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|s| !s.is_empty() && *s != "~")
+        .map(str::to_owned)
+}
+
+async fn count_workspace_nodes(
+    http: &reqwest::Client,
+    base: &str,
+    token: Option<&str>,
+    graph: &str,
+    workspace: &str,
+) -> Option<(u64, bool)> {
+    let mut req = http
+        .post(format!("{base}/v1/graphs/{graph}/query"))
+        .timeout(GRAPH_STATS_TIMEOUT)
+        .json(&serde_json::json!({
+            "where": {"workspace": workspace},
+            "limit": WORKSPACE_COUNT_LIMIT
+        }));
+    if let Some(tok) = token.map(str::trim).filter(|t| !t.is_empty()) {
+        req = req.bearer_auth(tok);
+    }
+    let res = req.send().await.ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let body: Value = res.json().await.ok()?;
+    let n = body.get("nodes").and_then(Value::as_array)?.len();
+    let more = body
+        .get("has_more")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    Some((u64::try_from(n).unwrap_or(u64::MAX), more))
+}
+
+pub async fn starved_route_warnings(
+    server_url: &str,
+    token: Option<&str>,
+    default_graph: &str,
+    routes: &BTreeMap<String, String>,
+    statuses: &[RoutedGraphStatus],
+    doctor_prefix: bool,
+) -> Vec<String> {
+    let Ok(http) = client() else {
+        return Vec::new();
+    };
+    let base = server_url.trim_end_matches('/');
+    let prefix = if doctor_prefix {
+        "worker: warning"
+    } else {
+        "warning"
+    };
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for (key, graph) in routes {
+        if graph == default_graph {
+            continue;
+        }
+        let Some(ws) = route_workspace(key) else {
+            continue;
+        };
+        if !seen.insert((ws.clone(), graph.clone())) {
+            continue;
+        }
+        let routed = match statuses
+            .iter()
+            .find(|s| &s.graph == graph)
+            .map(|s| &s.state)
+        {
+            Some(RoutedGraphState::Active { nodes, .. }) => *nodes,
+            Some(RoutedGraphState::Empty | RoutedGraphState::Missing) => 0,
+            _ => continue,
+        };
+        let Some((held, more)) =
+            count_workspace_nodes(&http, base, token, default_graph, &ws).await
+        else {
+            continue;
+        };
+        if held == 0 || routed.saturating_mul(STARVED_ROUTE_RATIO) >= held {
+            continue;
+        }
+        let plus = if more { "+" } else { "" };
+        out.push(format!(
+            "{prefix}: workspace '{ws}' routes to graph '{graph}' ({routed} node(s)) while default graph '{default_graph}' holds {held}{plus} node(s) for it; sessions there recall only user-level kinds from '{default_graph}'"
+        ));
+    }
+    out
 }
 
 #[must_use]

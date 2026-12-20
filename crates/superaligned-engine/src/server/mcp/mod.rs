@@ -54,6 +54,7 @@ impl McpError {
             ErrKind::Service(ServiceCode::TooLarge) => "too_large",
             ErrKind::Service(ServiceCode::CursorInvalid) => "cursor_invalid",
             ErrKind::Service(ServiceCode::Unavailable) => "unavailable",
+            ErrKind::Service(ServiceCode::Warming) => "warming",
             ErrKind::Internal => "internal",
         }
     }

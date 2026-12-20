@@ -7,8 +7,9 @@ use super::*;
 use crate::store::port::{
     AgentReuseRow, CrossHarnessFlowRow, DailyReuseRow, GraphEventQuery, GraphEventRecord,
     GraphEventWrite, INJECTION_EVENT_KIND, InjectionAgeBuckets, InjectionMetrics, InjectionQuality,
-    RecallEventRecord, RecentTransferRow, ReuseMetricsAggregate, SessionInjectionQuality,
-    StoredRecallEvent,
+    RecallEventRecord, RecentTransferRow, RetractionCandidateRow, ReuseMetricsAggregate,
+    SessionInjectionQuality, StoredRecallEvent, USEFULNESS_EVENT_KIND, UsageField,
+    utilization_rate,
 };
 
 const LOCK_RECORDS: &str = "select id from nodes \
@@ -24,6 +25,66 @@ select id, 1, $2::text, $2::text from nodes where id = $1 and revision_to is nul
 on conflict (node_id) do update set recurrence_count = coalesce(node_counters.recurrence_count, 0) + 1, \
 first_seen = coalesce(node_counters.first_seen, excluded.first_seen), \
 last_seen = greatest(coalesce(node_counters.last_seen, ''), excluded.last_seen)";
+
+const BUMP_DELIVERED: &str = "with bumps as (select * from unnest($1::text[], $2::bigint[]) as b(id, n)) \
+insert into node_counters(node_id, delivered_count) select id, n from bumps \
+on conflict (node_id) do update set delivered_count = coalesce(node_counters.delivered_count, 0) + excluded.delivered_count";
+
+const BUMP_JUDGED: &str = "with bumps as (select * from unnest($1::text[], $2::bigint[]) as b(id, n)) \
+insert into node_counters(node_id, judged_count) select id, n from bumps \
+on conflict (node_id) do update set judged_count = coalesce(node_counters.judged_count, 0) + excluded.judged_count";
+
+const BUMP_USED: &str = "with bumps as (select * from unnest($1::text[], $2::bigint[]) as b(id, n)) \
+insert into node_counters(node_id, used_count) select id, n from bumps \
+on conflict (node_id) do update set used_count = coalesce(node_counters.used_count, 0) + excluded.used_count";
+
+const BUMP_MISLEADING: &str = "with bumps as (select * from unnest($1::text[], $2::bigint[]) as b(id, n)) \
+insert into node_counters(node_id, misleading_count) select id, n from bumps \
+on conflict (node_id) do update set misleading_count = coalesce(node_counters.misleading_count, 0) + excluded.misleading_count";
+
+const RETRACTION_CANDIDATES: &str = "select n.id, \
+coalesce(nullif(left(btrim(coalesce(n.content, ''), E' \\t\\r\\n'), 512), ''), n.id), \
+coalesce(c.delivered_count, 0)::bigint, \
+coalesce(c.judged_count, 0)::bigint, \
+coalesce(c.used_count, 0)::bigint, \
+coalesce(c.misleading_count, 0)::bigint, \
+nullif(btrim(n.properties->>'workspace'), '') \
+from nodes n join node_counters c on c.node_id = n.id \
+where n.revision_to is null and n.content is not null and n.invalid_at is null \
+and coalesce(lower(btrim(n.properties->>'status')), '') not in ('archived', 'forgotten', 'retired', 'superseded') \
+and coalesce(lower(btrim(n.properties->>'archived')), '') <> 'true' \
+and coalesce(c.misleading_count, 0) >= $1 \
+order by c.misleading_count desc, coalesce(c.delivered_count, 0) desc, n.id collate \"C\" asc";
+
+const RETRACTION_CANDIDATES_WS: &str = "select n.id, \
+coalesce(nullif(left(btrim(coalesce(n.content, ''), E' \\t\\r\\n'), 512), ''), n.id), \
+coalesce(c.delivered_count, 0)::bigint, \
+coalesce(c.judged_count, 0)::bigint, \
+coalesce(c.used_count, 0)::bigint, \
+coalesce(c.misleading_count, 0)::bigint, \
+nullif(btrim(n.properties->>'workspace'), '') \
+from nodes n join node_counters c on c.node_id = n.id \
+where n.revision_to is null and n.content is not null and n.invalid_at is null \
+and coalesce(lower(btrim(n.properties->>'status')), '') not in ('archived', 'forgotten', 'retired', 'superseded') \
+and coalesce(lower(btrim(n.properties->>'archived')), '') <> 'true' \
+and coalesce(c.misleading_count, 0) >= $1 \
+and lower(btrim(coalesce(n.properties->>'workspace', ''))) = lower(btrim($2)) \
+order by c.misleading_count desc, coalesce(c.delivered_count, 0) desc, n.id collate \"C\" asc";
+
+fn preview_line(raw: &str) -> String {
+    let first = raw
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_else(|| raw.trim());
+    let mut chars = first.chars();
+    let head: String = chars.by_ref().take(160).collect();
+    if chars.next().is_some() {
+        format!("{head}...")
+    } else {
+        head
+    }
+}
 
 const INSERT_RECALL_EVENT: &str = "insert into recall_events(at, actor, agent, session_key, workspace, memory_ids, playbook_ids, telemetry) \
 values (coalesce(nullif($1, '')::timestamptz, now()), $2, $3, $4, $5, $6, $7, $8::text::jsonb)";
@@ -215,7 +276,9 @@ select \
 (select count(*)::bigint from items), \
 (select count(*)::bigint from ranked where rn > 1), \
 coalesce((select percentile_disc(0.5) within group (order by tokens) from ev), 0)::bigint, \
-coalesce((select percentile_disc(0.95) within group (order by tokens) from ev), 0)::bigint";
+coalesce((select percentile_disc(0.95) within group (order by tokens) from ev), 0)::bigint, \
+(select percentile_disc(0.50) within group (order by recall_ms) from ev where recall_ms is not null)::double precision, \
+(select percentile_disc(0.95) within group (order by recall_ms) from ev where recall_ms is not null)::double precision";
 
 fn injection_sql(with_ws: bool) -> String {
     let ws_pred = if with_ws {
@@ -228,7 +291,9 @@ fn injection_sql(with_ws: bool) -> String {
         select ge.id, ge.at, ge.payload, \
         coalesce(nullif(btrim(ge.session_key), ''), 'event:' || ge.id::text) as sk, \
         case when jsonb_typeof(ge.payload->'tokensInjected') = 'number' \
-        then (ge.payload->>'tokensInjected')::numeric::bigint else 0 end as tokens \
+        then (ge.payload->>'tokensInjected')::numeric::bigint else 0 end as tokens, \
+        case when jsonb_typeof(ge.payload->'recallMs') = 'number' \
+        then (ge.payload->>'recallMs')::double precision end as recall_ms \
         from graph_events ge \
         where ge.kind = $1 and ge.at >= $2::text::timestamptz \
         and coalesce(ge.payload->>'holdout', '') <> 'true' {ws_pred}\
@@ -283,6 +348,50 @@ from per_item\
 ), \
 kinds as (\
 select sk, agent, kind, count(*)::bigint as n from labeled group by 1, 2, 3\
+), \
+usefulness_ev as (\
+select coalesce(nullif(btrim(ge.session_key), ''), 'event:' || ge.id::text) as sk, \
+coalesce(nullif(btrim(ge.agent), ''), 'unknown') as agent, \
+case when jsonb_typeof(ge.payload->'used') = 'number' then (ge.payload->>'used')::numeric::bigint else 0 end as used_n, \
+case when jsonb_typeof(ge.payload->'unused') = 'number' then (ge.payload->>'unused')::numeric::bigint else 0 end as unused_n, \
+case when jsonb_typeof(ge.payload->'misleading') = 'number' then (ge.payload->>'misleading')::numeric::bigint else 0 end as misleading_n, \
+ge.payload->'items' as items_arr \
+from graph_events ge \
+where ge.kind = $2 and ge.at >= $3::text::timestamptz $WS_PRED$\
+), \
+usefulness_row as (\
+select ue.sk, ue.agent, \
+case when jsonb_typeof(ue.items_arr) = 'array' and jsonb_array_length(ue.items_arr) > 0 then \
+(select count(*)::bigint from jsonb_array_elements(ue.items_arr) it where it->>'verdict' = 'used') \
+else ue.used_n end as used_cnt, \
+case when jsonb_typeof(ue.items_arr) = 'array' and jsonb_array_length(ue.items_arr) > 0 then \
+(select count(*)::bigint from jsonb_array_elements(ue.items_arr) it where it->>'verdict' = 'misleading') \
+else ue.misleading_n end as misleading_cnt, \
+case when jsonb_typeof(ue.items_arr) = 'array' and jsonb_array_length(ue.items_arr) > 0 then \
+(select count(*)::bigint from jsonb_array_elements(ue.items_arr) it where it->>'verdict' in ('used', 'unused', 'misleading')) \
+else ue.used_n + ue.unused_n + ue.misleading_n end as judged_cnt \
+from usefulness_ev ue\
+), \
+usefulness as (\
+select sk, agent, \
+coalesce(sum(used_cnt), 0)::bigint as used, \
+coalesce(sum(judged_cnt), 0)::bigint as judged, \
+coalesce(sum(misleading_cnt), 0)::bigint as misleading \
+from usefulness_row group by 1, 2\
+), \
+latency as (\
+select sk, agent, \
+percentile_disc(0.50) within group (order by recall_ms)::double precision as p50, \
+percentile_disc(0.95) within group (order by recall_ms)::double precision as p95, \
+array_agg(recall_ms order by recall_ms) as samples \
+from (\
+select ev.sk, ev.agent, \
+case when jsonb_typeof(ev.payload->'recallMs') = 'number' \
+then (ev.payload->>'recallMs')::double precision end as recall_ms \
+from ev\
+) lat \
+where recall_ms is not null \
+group by 1, 2\
 ) \
 select l.sk, l.agent, count(*)::bigint, \
 count(*) filter (where l.echo)::bigint, \
@@ -293,16 +402,26 @@ count(*) filter (where l.age = 'under7d')::bigint, \
 count(*) filter (where l.age = 'under30d')::bigint, \
 count(*) filter (where l.age = 'older')::bigint, \
 count(*) filter (where l.age = 'unknown')::bigint, \
-(select jsonb_object_agg(k.kind, k.n) from kinds k where k.sk = l.sk and k.agent = l.agent)::text \
-from labeled l group by l.sk, l.agent \
+(select jsonb_object_agg(k.kind, k.n) from kinds k where k.sk = l.sk and k.agent = l.agent)::text, \
+coalesce(u.used, 0)::bigint, \
+coalesce(u.judged, 0)::bigint, \
+coalesce(u.misleading, 0)::bigint, \
+lat.p50, \
+lat.p95, \
+lat.samples \
+from labeled l \
+left join usefulness u on u.sk = l.sk and u.agent = l.agent \
+left join latency lat on lat.sk = l.sk and lat.agent = l.agent \
+group by l.sk, l.agent, u.used, u.judged, u.misleading, lat.p50, lat.p95, lat.samples \
 order by count(*) desc, l.sk collate \"C\" asc, l.agent collate \"C\" asc";
 
 fn injection_quality_sql(with_ws: bool) -> String {
     let ws_pred = if with_ws {
-        "and lower(btrim(coalesce(ge.workspace, ''))) = lower(btrim($3))"
+        "and lower(btrim(coalesce(ge.workspace, ''))) = lower(btrim($4))"
     } else {
         ""
     };
+    let tail = INJECTION_QUALITY_TAIL.replace("$WS_PRED$", ws_pred);
     format!(
         "with ev as (\
         select ge.id, ge.at, ge.payload, \
@@ -310,9 +429,9 @@ fn injection_quality_sql(with_ws: bool) -> String {
         coalesce(nullif(btrim(ge.agent), ''), 'unknown') as agent, \
         coalesce(ge.payload->>'hookEvent', '') as hook \
         from graph_events ge \
-        where ge.kind = $1 and ge.at >= $2::text::timestamptz \
+        where ge.kind = $1 and ge.at >= $3::text::timestamptz \
         and coalesce(ge.payload->>'holdout', '') <> 'true' {ws_pred}\
-        {INJECTION_QUALITY_TAIL}"
+        {tail}"
     )
 }
 
@@ -418,6 +537,90 @@ impl Backend {
             Ok(())
         })
         .await
+    }
+
+    pub(super) async fn bump_usage(
+        &self,
+        ids: &[String],
+        field: UsageField,
+    ) -> Result<(), StoreError> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let mut multiplicities = std::collections::BTreeMap::<String, i64>::new();
+        for id in ids {
+            let trimmed = id.trim();
+            if !trimmed.is_empty() {
+                *multiplicities.entry(trimmed.to_owned()).or_default() += 1;
+            }
+        }
+        if multiplicities.is_empty() {
+            return Ok(());
+        }
+        let lookup: Vec<&String> = multiplicities.keys().collect();
+        let sql = match field {
+            UsageField::Delivered => BUMP_DELIVERED,
+            UsageField::Judged => BUMP_JUDGED,
+            UsageField::Used => BUMP_USED,
+            UsageField::Misleading => BUMP_MISLEADING,
+        };
+        self.transaction_result(|| async {
+            let client = self.active_client()?;
+            let locked = client
+                .query(LOCK_RECORDS, &[&lookup])
+                .await
+                .map_err(store_error)?;
+            let found: Vec<String> = locked.iter().map(|r| r.get::<_, String>(0)).collect();
+            if found.is_empty() {
+                return Ok(());
+            }
+            let increments: Vec<i64> = found.iter().map(|id| multiplicities[id]).collect();
+            client
+                .execute(sql, &[&found, &increments])
+                .await
+                .map_err(store_error)?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub(super) async fn retraction_candidates(
+        &self,
+        min_misleading: i64,
+        workspace: Option<&str>,
+    ) -> Result<Vec<RetractionCandidateRow>, StoreError> {
+        let client = self.work_client().await?;
+        let trimmed_ws = workspace.map(str::trim).filter(|s| !s.is_empty());
+        let rows = match trimmed_ws {
+            Some(ws) => {
+                client
+                    .client()
+                    .query(RETRACTION_CANDIDATES_WS, &[&min_misleading, &ws])
+                    .await
+            }
+            None => {
+                client
+                    .client()
+                    .query(RETRACTION_CANDIDATES, &[&min_misleading])
+                    .await
+            }
+        }
+        .map_err(store_error)?;
+        Ok(rows
+            .iter()
+            .map(|row| {
+                let raw_preview: String = row.get(1);
+                RetractionCandidateRow {
+                    id: row.get(0),
+                    content_preview: preview_line(&raw_preview),
+                    delivered: row.get(2),
+                    judged: row.get(3),
+                    used: row.get(4),
+                    misleading: row.get(5),
+                    workspace: row.get(6),
+                }
+            })
+            .collect())
     }
 
     pub(super) async fn record_recall_event(
@@ -640,6 +843,8 @@ impl Backend {
             in_session_repeats: to_usize(5),
             tokens_p50: to_usize(6),
             tokens_p95: to_usize(7),
+            recall_ms_p50: row.get(8),
+            recall_ms_p95: row.get(9),
         })
     }
 
@@ -655,7 +860,12 @@ impl Backend {
                     .client()
                     .query(
                         &injection_quality_sql(true),
-                        &[&INJECTION_EVENT_KIND, &since_iso, &ws],
+                        &[
+                            &INJECTION_EVENT_KIND,
+                            &USEFULNESS_EVENT_KIND,
+                            &since_iso,
+                            &ws,
+                        ],
                     )
                     .await
             }
@@ -664,7 +874,7 @@ impl Backend {
                     .client()
                     .query(
                         &injection_quality_sql(false),
-                        &[&INJECTION_EVENT_KIND, &since_iso],
+                        &[&INJECTION_EVENT_KIND, &USEFULNESS_EVENT_KIND, &since_iso],
                     )
                     .await
             }
@@ -680,6 +890,13 @@ impl Backend {
                     })?,
                     None => BTreeMap::new(),
                 };
+                let used = n(12);
+                let judged = n(13);
+                let misleading = n(14);
+                let recall_ms_p50: Option<f64> = row.get(15);
+                let recall_ms_p95: Option<f64> = row.get(16);
+                let recall_ms_samples: Vec<f64> =
+                    row.get::<_, Option<Vec<f64>>>(17).unwrap_or_default();
                 Ok(SessionInjectionQuality {
                     session_key: row.get(0),
                     agent: row.get(1),
@@ -688,6 +905,12 @@ impl Backend {
                         items: n(2),
                         echo: n(3),
                         late: n(4),
+                        used,
+                        judged,
+                        misleading,
+                        utilization: utilization_rate(used, judged),
+                        recall_ms_p50,
+                        recall_ms_p95,
                         age: InjectionAgeBuckets {
                             under_1h: n(5),
                             under_1d: n(6),
@@ -698,6 +921,7 @@ impl Backend {
                         },
                         kinds,
                     },
+                    recall_ms_samples,
                 })
             })
             .collect()

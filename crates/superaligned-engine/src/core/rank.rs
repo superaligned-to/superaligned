@@ -316,6 +316,64 @@ fn workspace_matches(candidate: &str, target: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('-') || rest.starts_with('_'))
 }
 
+fn user_level(file: &MemoryFile) -> bool {
+    if file.frontmatter.scope() == Some("task") {
+        return false;
+    }
+    matches!(file.frontmatter.scope(), Some("user" | "org"))
+        || matches!(
+            file.frontmatter.category_name(),
+            Some("principle" | "preference" | "correction")
+        )
+}
+
+fn project_workspace(
+    file: &MemoryFile,
+    scope_index: &ScopeIndex,
+    aliases: Option<&AliasTable>,
+) -> Option<String> {
+    let entity_ref = file
+        .frontmatter
+        .get("entityRef")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let lowered = normalize_entity(entity_ref);
+    let resolved = resolve_entity_ref(&lowered, aliases);
+    let canon = canonical_workspace(&resolved, aliases);
+    if lowered.starts_with("project:") || resolved.starts_with("project:") {
+        return Some(canon);
+    }
+    (!resolved.contains(':') && scope_index.known_projects.contains(&canon)).then_some(canon)
+}
+
+fn cross_workspace_verdict(
+    file: &MemoryFile,
+    target: &str,
+    scope_index: &ScopeIndex,
+    aliases: Option<&AliasTable>,
+) -> Option<bool> {
+    const GROUP: &str = "openclaw:group:";
+    let mem_ws = file
+        .frontmatter
+        .get("workspace")
+        .and_then(Value::as_str)
+        .map(|w| canonical_workspace(w, aliases));
+    let grouped =
+        target.starts_with(GROUP) || mem_ws.as_deref().is_some_and(|w| w.starts_with(GROUP));
+    if grouped {
+        return None;
+    }
+    let user = user_level(file);
+    if !user && file.frontmatter.category_name() != Some("decision") {
+        return None;
+    }
+    if let Some(ws) = project_workspace(file, scope_index, aliases) {
+        return Some(workspace_matches(&ws, target));
+    }
+    user.then_some(true)
+}
+
 #[must_use]
 pub fn workspace_admits(
     file: &MemoryFile,
@@ -330,6 +388,9 @@ pub fn workspace_admits(
     if target.is_empty() {
         return false;
     }
+    if let Some(verdict) = cross_workspace_verdict(file, &target, scope_index, aliases) {
+        return verdict;
+    }
     if let Some(mem_ws) = file
         .frontmatter
         .get("workspace")
@@ -342,27 +403,7 @@ pub fn workspace_admits(
     if target.starts_with("openclaw:group:") {
         return false;
     }
-    let Some(entity_ref) = file
-        .frontmatter
-        .get("entityRef")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        return true;
-    };
-    let lowered = normalize_entity(entity_ref);
-    let resolved = resolve_entity_ref(&lowered, aliases);
-    if lowered.starts_with("project:") || resolved.starts_with("project:") {
-        return workspace_matches(&canonical_workspace(&resolved, aliases), &target);
-    }
-    if !resolved.contains(':') {
-        let canon = canonical_workspace(&resolved, aliases);
-        if scope_index.known_projects.contains(&canon) && !workspace_matches(&canon, &target) {
-            return false;
-        }
-    }
-    true
+    project_workspace(file, scope_index, aliases).is_none_or(|ws| workspace_matches(&ws, &target))
 }
 
 #[must_use]
@@ -382,6 +423,9 @@ pub fn workspace_admits_vector(
     if target.is_empty() {
         return false;
     }
+    if let Some(verdict) = cross_workspace_verdict(file, &target, scope_index, aliases) {
+        return verdict;
+    }
     if let Some(mem_ws) = file
         .frontmatter
         .get("workspace")
@@ -393,11 +437,6 @@ pub fn workspace_admits_vector(
     }
     if target.starts_with("openclaw:group:") {
         return false;
-    }
-    if let Some(scope) = file.frontmatter.scope()
-        && matches!(scope, "user" | "org")
-    {
-        return true;
     }
     if let Some(entity_ref) = file
         .frontmatter
@@ -420,10 +459,7 @@ pub fn workspace_admits_vector(
         let canon = canonical_workspace(&resolved, aliases);
         return !canon.is_empty() && workspace_matches(&canon, &target);
     }
-    matches!(
-        file.frontmatter.category_name(),
-        Some("principle" | "preference" | "correction")
-    )
+    false
 }
 
 #[expect(
@@ -955,11 +991,24 @@ fn semantic_entity_seeds(
     workspace: Option<&str>,
     include_archived: bool,
     min_cosine: f64,
+    cut_tail: bool,
     as_of_ms: f64,
 ) -> Vec<SearchHit> {
-    hits.iter()
-        .filter(|hit| hit.cosine >= min_cosine)
-        .filter_map(|hit| {
+    let passing: Vec<&EntityVectorHit> =
+        hits.iter().filter(|hit| hit.cosine >= min_cosine).collect();
+    let keep = if cut_tail {
+        margin_cut(
+            &passing.iter().map(|hit| hit.cosine).collect::<Vec<_>>(),
+            min_cosine,
+        )
+    } else {
+        vec![true; passing.len()]
+    };
+    passing
+        .into_iter()
+        .zip(keep)
+        .filter(|&(_, keep)| keep)
+        .filter_map(|(hit, _)| {
             let canon = resolve_entity_ref(&format!("{}:{}", hit.kind, hit.label), aliases);
             if canon.is_empty() {
                 return None;
@@ -1511,6 +1560,34 @@ pub fn is_generic_recall_excluded(memory_path: &str) -> bool {
     })
 }
 
+const UNUSED_DEMOTION_MIN_JUDGED: u64 = 5;
+const UNUSED_DEMOTION_FACTOR: f64 = 0.6;
+
+fn usage_count(usage: &serde_json::Map<String, Value>, key: &str) -> u64 {
+    let Some(val) = usage.get(key) else {
+        return 0;
+    };
+    if let Some(n) = val.as_u64() {
+        return n;
+    }
+    val.as_f64()
+        .filter(|x| x.is_finite() && *x >= 0.0 && x.fract() == 0.0)
+        .map_or(0, |x| x as u64)
+}
+
+fn usage_factor(fm: &MemoryFrontmatter) -> f64 {
+    let Some(usage) = fm.get("usage").and_then(Value::as_object) else {
+        return 1.0;
+    };
+    let judged = usage_count(usage, "judged");
+    let used = usage_count(usage, "used");
+    if judged >= UNUSED_DEMOTION_MIN_JUDGED && used == 0 {
+        UNUSED_DEMOTION_FACTOR
+    } else {
+        1.0
+    }
+}
+
 #[must_use]
 pub fn boost(file: &MemoryFile, base: f64, now_ms: f64, weights: &Weights) -> f64 {
     let importance = match file
@@ -1539,6 +1616,7 @@ pub fn boost(file: &MemoryFile, base: f64, now_ms: f64, weights: &Weights) -> f6
         weights.undated
     };
     base * (1.0 + weights.importance * importance + weights.recency * recency)
+        * usage_factor(&file.frontmatter)
 }
 
 fn matched(file: &MemoryFile, boosts: &[FieldBoost], aliases: Option<&AliasTable>) -> f64 {
@@ -1642,6 +1720,29 @@ pub fn rank(mut deps: RankDeps<'_>, request: &RankRequest) -> Result<Ranking, Ra
 }
 
 const RRF_K: f64 = 60.0;
+
+fn margin_cut(cosines: &[f64], min_cosine: f64) -> Vec<bool> {
+    let top = cosines.iter().copied().fold(min_cosine, f64::max);
+    let span = top - min_cosine;
+    let margin = |cos: f64| {
+        if span > 0.0 {
+            ((cos - min_cosine) / span).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    };
+    let mut order: Vec<usize> = (0..cosines.len()).collect();
+    order.sort_by(|&a, &b| cosines[b].total_cmp(&cosines[a]));
+    let cliff = order
+        .windows(2)
+        .position(|w| margin(cosines[w[1]]) < margin(cosines[w[0]]) * RELEVANCE_DROP_RATIO)
+        .map_or(order.len(), |i| i + 1);
+    let mut out = vec![false; cosines.len()];
+    for (rank, &i) in order.iter().enumerate() {
+        out[i] = rank < cliff && margin(cosines[i]) >= RELATIVE_TAIL_RATIO;
+    }
+    out
+}
 
 fn fuse_rrf(lexical: &[SearchHit], vector: &[VectorHit]) -> Vec<SearchHit> {
     let mut scores: HashMap<String, f64> = HashMap::new();
@@ -1767,6 +1868,26 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
                 passing_vector.push(hit.clone());
             }
         }
+        if enforce_similarity {
+            let keep = margin_cut(
+                &passing_vector.iter().map(|h| h.cosine).collect::<Vec<_>>(),
+                seeded.min_cosine,
+            );
+            let mut kept = Vec::with_capacity(passing_vector.len());
+            for (hit, keep) in passing_vector.into_iter().zip(keep) {
+                if keep {
+                    kept.push(hit);
+                } else if !passing_lexical_ids.contains(hit.id.as_str())
+                    && dropped_ids.insert(hit.id.clone())
+                {
+                    dropped.push(DroppedCandidate {
+                        id: hit.id,
+                        reason: "below_relevance_threshold".to_owned(),
+                    });
+                }
+            }
+            passing_vector = kept;
+        }
         if passing_vector.is_empty() {
             scale_hits(&passing_lexical)
         } else {
@@ -1804,6 +1925,7 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             scoped_ws,
             request.include_archived,
             seeded.min_cosine,
+            request.min_relevance > 0.0 && seeded.min_cosine > 0.0,
             as_of_ms,
         );
         if !semantic.is_empty() {
@@ -2434,6 +2556,59 @@ mod tests {
     }
 
     #[test]
+    fn boost_demotes_repeatedly_judged_unused_memories_only() {
+        let w = weights();
+        let plain = mem("x", "x", "team", &[]);
+        let base_score = boost(&plain, 1.0, APR_MS, &w);
+
+        let delivered_only = mem(
+            "x",
+            "x",
+            "team",
+            &[(
+                "usage",
+                serde_json::json!({"delivered": 10, "judged": 0, "used": 0, "misleading": 0}),
+            )],
+        );
+        assert_eq!(boost(&delivered_only, 1.0, APR_MS, &w), base_score);
+
+        let below_threshold = mem(
+            "x",
+            "x",
+            "team",
+            &[(
+                "usage",
+                serde_json::json!({"delivered": 10, "judged": 4, "used": 0, "misleading": 0}),
+            )],
+        );
+        assert_eq!(boost(&below_threshold, 1.0, APR_MS, &w), base_score);
+
+        let used_once = mem(
+            "x",
+            "x",
+            "team",
+            &[(
+                "usage",
+                serde_json::json!({"delivered": 10, "judged": 5, "used": 1, "misleading": 0}),
+            )],
+        );
+        assert_eq!(boost(&used_once, 1.0, APR_MS, &w), base_score);
+
+        let demoted = mem(
+            "x",
+            "x",
+            "team",
+            &[(
+                "usage",
+                serde_json::json!({"delivered": 5, "judged": 5, "used": 0, "misleading": 0}),
+            )],
+        );
+        assert!(
+            (boost(&demoted, 1.0, APR_MS, &w) - base_score * UNUSED_DEMOTION_FACTOR).abs() < 1e-12
+        );
+    }
+
+    #[test]
     fn diversification_prefers_a_different_memory_over_a_near_duplicate() {
         let ranked = vec![
             Ranked {
@@ -2934,6 +3109,82 @@ mod tests {
     }
 
     #[test]
+    fn workspace_admits_user_level_kinds_and_project_decisions_across_workspaces() {
+        let scratch = |id: &str, category: &str, extra: &[(&str, Value)]| {
+            let mut over = vec![
+                ("category", Value::from(category)),
+                ("workspace", Value::from("scratch")),
+            ];
+            over.extend(extra.iter().cloned());
+            mem(id, id, "team", &over)
+        };
+        let files = vec![
+            scratch("pref", "preference", &[]),
+            scratch("corr", "correction", &[]),
+            scratch("prin", "principle", &[]),
+            scratch("user-scope", "fact", &[("scope", "user".into())]),
+            scratch(
+                "decision",
+                "decision",
+                &[("entityRef", "project:superaligned".into())],
+            ),
+            scratch("fact", "fact", &[]),
+            scratch(
+                "fact-about-project",
+                "fact",
+                &[("entityRef", "project:superaligned".into())],
+            ),
+            scratch("decision-no-entity", "decision", &[]),
+            mem(
+                "group-pref",
+                "group-pref",
+                "team",
+                &[
+                    ("category", "preference".into()),
+                    ("workspace", "openclaw:group:slack:eng".into()),
+                ],
+            ),
+            scratch(
+                "pref-about-orbit",
+                "preference",
+                &[("entityRef", "project:orbit".into())],
+            ),
+        ];
+        let mut source = MapSource::new();
+        for f in &files {
+            source.push(f.clone());
+        }
+        let scope = ScopeIndex::from_corpus(&source, "team", None, None);
+        let admits = |i: usize, ws: &str| {
+            let lexical = workspace_admits(&files[i], ws, &scope, None);
+            assert_eq!(
+                lexical,
+                workspace_admits_vector(&files[i], ws, &scope, None),
+                "{} in {ws}",
+                files[i].frontmatter.id().unwrap_or_default()
+            );
+            lexical
+        };
+
+        for i in 0..4 {
+            assert!(admits(i, "superaligned"));
+            assert!(admits(i, "other"));
+            assert!(!admits(i, "openclaw:group:slack:eng"));
+        }
+        assert!(admits(4, "superaligned"));
+        assert!(!admits(4, "other"));
+        assert!(!admits(4, "scratch"));
+        assert!(!admits(5, "superaligned"));
+        assert!(admits(5, "scratch"));
+        assert!(!admits(6, "superaligned"));
+        assert!(!admits(7, "superaligned"));
+        assert!(!admits(8, "superaligned"));
+        assert!(admits(8, "openclaw:group:slack:eng"));
+        assert!(!admits(9, "superaligned"));
+        assert!(admits(9, "orbit"));
+    }
+
+    #[test]
     fn semantic_only_match_above_min_cosine_survives_default_min_relevance() {
         let files = vec![
             mem(
@@ -3253,6 +3504,145 @@ mod tests {
             got.dropped
                 .iter()
                 .all(|d| d.reason == "below_similarity_threshold")
+        );
+    }
+
+    fn vec_hit(id: &str, cosine: f64) -> VectorHit {
+        VectorHit {
+            id: id.to_owned(),
+            cosine,
+        }
+    }
+
+    #[test]
+    fn vector_path_keeps_strong_seeds_and_cuts_the_near_floor_tail() {
+        let names = ["strong", "t1", "t2", "t3", "t4", "p1", "p2", "p3", "p4"];
+        let files: Vec<MemoryFile> = names
+            .iter()
+            .map(|id| mem(id, &format!("rust toolchain note {id}"), "team", &[]))
+            .collect();
+        let mut source = MapSource::new();
+        for f in &files {
+            source.push(f.clone());
+        }
+        let mut search = LocalSearchBackend::new(&source);
+        let deps = RankDeps {
+            source: &source,
+            search: &mut search,
+            now_ms: JUL_MS,
+            graph: None,
+            aliases: None,
+            scope_index: None,
+        };
+        let req = RankRequest {
+            prompt: "which rust toolchain does superaligned pin".to_owned(),
+            min_relevance: DEFAULT_MIN_RELEVANCE,
+            ..request(weights())
+        };
+        let seeded = |lexical: Vec<SearchHit>, vector: Vec<VectorHit>| SeedOutcome {
+            lexical,
+            vector,
+            lexical_cosines: HashMap::new(),
+            entity_vector: Vec::new(),
+            min_cosine: 0.48,
+            vector_used: true,
+            vector_degraded: false,
+            dropped: Vec::new(),
+            as_of_ms: JUL_MS,
+        };
+        let narrow = vec![
+            vec_hit("strong", 0.70),
+            vec_hit("t1", 0.52),
+            vec_hit("t2", 0.51),
+            vec_hit("t3", 0.50),
+            vec_hit("t4", 0.49),
+        ];
+        let tail_cut = |got: &Ranking| {
+            ["t1", "t2", "t3", "t4"].iter().all(|id| {
+                got.dropped
+                    .iter()
+                    .any(|d| d.id == *id && d.reason == "below_relevance_threshold")
+            })
+        };
+
+        let got = rank_seeded(&deps, &req, seeded(Vec::new(), narrow.clone()));
+        assert_eq!(ids(&got.ranked), ["strong"]);
+        assert!(tail_cut(&got), "{:?}", got.dropped);
+
+        let lexical = vec![SearchHit::with_relevance("strong", 4.0, 0.9)];
+        let got = rank_seeded(&deps, &req, seeded(lexical, narrow.clone()));
+        assert_eq!(ids(&got.ranked), ["strong"]);
+        assert!(tail_cut(&got), "{:?}", got.dropped);
+
+        let plateau = vec![
+            vec_hit("p1", 0.62),
+            vec_hit("p2", 0.61),
+            vec_hit("p3", 0.60),
+            vec_hit("p4", 0.59),
+        ];
+        let got = rank_seeded(&deps, &req, seeded(Vec::new(), plateau));
+        let mut kept = ids(&got.ranked);
+        kept.sort_unstable();
+        assert_eq!(kept, ["p1", "p2", "p3", "p4"]);
+
+        let off = RankRequest {
+            min_relevance: 0.0,
+            ..req
+        };
+        let got = rank_seeded(&deps, &off, seeded(Vec::new(), narrow));
+        assert_eq!(ids(&got.ranked).len(), 5);
+        assert!(
+            got.dropped
+                .iter()
+                .all(|d| d.reason != "below_relevance_threshold")
+        );
+    }
+
+    #[test]
+    fn semantic_entity_seeds_cut_the_near_floor_tail_only_when_enforced() {
+        let files: Vec<MemoryFile> = ["strong", "weak"]
+            .iter()
+            .map(|name| {
+                mem(
+                    &format!("m-{name}"),
+                    &format!("note about {name}"),
+                    "team",
+                    &[("entityRef", format!("service:{name}").into())],
+                )
+            })
+            .collect();
+        let graph = crate::core::graph::store::build_view(&files, None, &crate::memory::FIXTURE);
+        let mut source = MapSource::new();
+        for f in &files {
+            source.push(f.clone());
+        }
+        let scope = ScopeIndex::from_corpus(&source, "team", Some(&graph), None);
+        let hits = vec![
+            EntityVectorHit {
+                node_id: "n1".to_owned(),
+                kind: "service".to_owned(),
+                label: "strong".to_owned(),
+                cosine: 0.72,
+            },
+            EntityVectorHit {
+                node_id: "n2".to_owned(),
+                kind: "service".to_owned(),
+                label: "weak".to_owned(),
+                cosine: 0.49,
+            },
+        ];
+        let seeds = |cut_tail: bool| {
+            semantic_entity_seeds(
+                &graph, &hits, None, &scope, None, false, 0.48, cut_tail, JUL_MS,
+            )
+            .into_iter()
+            .map(|h| h.id)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(seeds(true), ["entity:service:strong"]);
+        assert_eq!(
+            seeds(false),
+            ["entity:service:strong", "entity:service:weak"]
         );
     }
 }

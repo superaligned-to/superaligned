@@ -8,8 +8,7 @@ use crate::store::port::StoreError;
 pub(super) const NODE_COLUMNS: &str =
     "id, type, properties::text, content, valid_at, invalid_at, provenance::text";
 
-pub(super) const COUNTER_COLUMNS: &str =
-    "access_count, last_accessed, recurrence_count, first_seen, last_seen";
+pub(super) const COUNTER_COLUMNS: &str = "access_count, last_accessed, recurrence_count, first_seen, last_seen, delivered_count, judged_count, used_count, misleading_count";
 
 pub(super) const RECORDS: &str = "nodes left join node_counters on node_id = id where revision_to is null and content is not null";
 
@@ -30,6 +29,10 @@ pub(super) struct Counters {
     pub(super) recurrence_count: Option<i64>,
     pub(super) first_seen: Option<String>,
     pub(super) last_seen: Option<String>,
+    pub(super) delivered_count: Option<i64>,
+    pub(super) judged_count: Option<i64>,
+    pub(super) used_count: Option<i64>,
+    pub(super) misleading_count: Option<i64>,
 }
 
 fn whole(val: &Value) -> Option<i64> {
@@ -56,18 +59,49 @@ fn recurrence(val: &Value) -> Option<(Option<i64>, Option<String>, Option<String
     Some(out)
 }
 
+fn usage(val: &Value) -> Option<[i64; 4]> {
+    let fields = val.as_object().filter(|fields| !fields.is_empty())?;
+    let mut delivered = 0i64;
+    let mut judged = 0i64;
+    let mut used = 0i64;
+    let mut misleading = 0i64;
+    for (key, val) in fields {
+        let n = whole(val).filter(|&n| n >= 0)?;
+        match key.as_str() {
+            "delivered" => delivered = n,
+            "judged" => judged = n,
+            "used" => used = n,
+            "misleading" => misleading = n,
+            _ => return None,
+        }
+    }
+    if delivered == 0 && judged == 0 && used == 0 && misleading == 0 {
+        return None;
+    }
+    Some([delivered, judged, used, misleading])
+}
+
 impl Counters {
     pub(super) fn read(fm: &MemoryFrontmatter) -> Self {
         let (recurrence_count, first_seen, last_seen) = fm
             .get("recurrence")
             .and_then(recurrence)
             .unwrap_or_default();
+        let (delivered_count, judged_count, used_count, misleading_count) =
+            match fm.get("usage").and_then(usage) {
+                Some([d, j, u, m]) => (Some(d), Some(j), Some(u), Some(m)),
+                None => (None, None, None, None),
+            };
         Self {
             access_count: fm.get("accessCount").and_then(whole),
             last_accessed: fm.get("lastAccessed").and_then(text),
             recurrence_count,
             first_seen,
             last_seen,
+            delivered_count,
+            judged_count,
+            used_count,
+            misleading_count,
         }
     }
 
@@ -78,11 +112,22 @@ impl Counters {
             recurrence_count: row.get(at + 2),
             first_seen: row.get(at + 3),
             last_seen: row.get(at + 4),
+            delivered_count: row.get(at + 5),
+            judged_count: row.get(at + 6),
+            used_count: row.get(at + 7),
+            misleading_count: row.get(at + 8),
         }
     }
 
     fn recurs(&self) -> bool {
         self.recurrence_count.is_some() || self.first_seen.is_some() || self.last_seen.is_some()
+    }
+
+    fn has_usage(&self) -> bool {
+        self.delivered_count.unwrap_or(0) > 0
+            || self.judged_count.unwrap_or(0) > 0
+            || self.used_count.unwrap_or(0) > 0
+            || self.misleading_count.unwrap_or(0) > 0
     }
 
     pub(super) fn apply(&self, fm: &mut MemoryFrontmatter) {
@@ -92,20 +137,36 @@ impl Counters {
         if let Some(at) = &self.last_accessed {
             fm.set("lastAccessed", at.clone());
         }
-        if !self.recurs() {
-            return;
+        if self.recurs() {
+            let mut fields = Map::new();
+            if let Some(n) = self.recurrence_count {
+                fields.insert("count".to_owned(), Value::from(n));
+            }
+            if let Some(at) = &self.first_seen {
+                fields.insert("firstSeen".to_owned(), Value::from(at.clone()));
+            }
+            if let Some(at) = &self.last_seen {
+                fields.insert("lastSeen".to_owned(), Value::from(at.clone()));
+            }
+            fm.set("recurrence", Value::Object(fields));
         }
-        let mut fields = Map::new();
-        if let Some(n) = self.recurrence_count {
-            fields.insert("count".to_owned(), Value::from(n));
+        if self.has_usage() {
+            let mut fields = Map::new();
+            fields.insert(
+                "delivered".to_owned(),
+                Value::from(self.delivered_count.unwrap_or(0)),
+            );
+            fields.insert(
+                "judged".to_owned(),
+                Value::from(self.judged_count.unwrap_or(0)),
+            );
+            fields.insert("used".to_owned(), Value::from(self.used_count.unwrap_or(0)));
+            fields.insert(
+                "misleading".to_owned(),
+                Value::from(self.misleading_count.unwrap_or(0)),
+            );
+            fm.set("usage", Value::Object(fields));
         }
-        if let Some(at) = &self.first_seen {
-            fields.insert("firstSeen".to_owned(), Value::from(at.clone()));
-        }
-        if let Some(at) = &self.last_seen {
-            fields.insert("lastSeen".to_owned(), Value::from(at.clone()));
-        }
-        fm.set("recurrence", Value::Object(fields));
     }
 }
 
@@ -144,6 +205,9 @@ pub(super) fn split(fm: &MemoryFrontmatter, content: &str) -> (Node, Counters) {
     }
     if counters.recurs() {
         props.remove("recurrence");
+    }
+    if counters.has_usage() {
+        props.remove("usage");
     }
     let node = Node {
         id,
@@ -225,7 +289,9 @@ mod tests {
             "valid_at":"2026-02-01T00:00:00.000Z","invalid_at":"2026-05-01T00:00:00.000Z",
             "source":"test","sources":[{"sessionKey":"s","observedAt":"t"}],
             "accessCount":3,"lastAccessed":"2026-04-01T00:00:00.000Z",
-            "recurrence":{"count":2,"firstSeen":"a","lastSeen":"b"},"links":[{"kind":"supports","targetId":"mem-2"}]}"#,
+            "recurrence":{"count":2,"firstSeen":"a","lastSeen":"b"},
+            "usage":{"delivered":6,"judged":5,"used":1,"misleading":2},
+            "links":[{"kind":"supports","targetId":"mem-2"}]}"#,
         );
         let (node, counters) = split(&record, "body");
         assert_eq!(node.id, "mem-1");
@@ -243,6 +309,10 @@ mod tests {
                 recurrence_count: Some(2),
                 first_seen: Some("a".to_owned()),
                 last_seen: Some("b".to_owned()),
+                delivered_count: Some(6),
+                judged_count: Some(5),
+                used_count: Some(1),
+                misleading_count: Some(2),
             }
         );
         assert_eq!(frontmatter(node, &counters), record);
@@ -259,6 +329,10 @@ mod tests {
             r#"{"id":"m","recurrence":{"count":"1"}}"#,
             r#"{"id":"m","recurrence":{"firstSeen":null}}"#,
             r#"{"id":"m","accessCount":0,"recurrence":{"lastSeen":"b"}}"#,
+            r#"{"id":"m","usage":{}}"#,
+            r#"{"id":"m","usage":{"delivered":1,"extra":true}}"#,
+            r#"{"id":"m","usage":{"delivered":-1}}"#,
+            r#"{"id":"m","usage":{"delivered":0,"judged":0,"used":0,"misleading":0}}"#,
             r#"{"id":"m","source":7,"sources":null}"#,
         ] {
             let record = fm(text);

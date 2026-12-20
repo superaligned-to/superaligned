@@ -1,5 +1,4 @@
 use crate::core::access::GraphName;
-use crate::store::port::StorageLike;
 use serde_json::Value;
 
 use super::ServiceBackend;
@@ -8,17 +7,20 @@ use crate::server::mcp::{
     Ctx, ErrKind, McpBackend, McpError, McpResult, RouteCall, ServiceCode, dispatch_mcp,
 };
 use crate::server::routes::match_route;
-use crate::server::seam::{Backend, CURSOR_INVALID, Call, Fail, McpCall, Out};
+use crate::server::seam::{Backend, CURSOR_INVALID, Call, Fail, McpCall, Out, WARMING};
 use crate::server::transport::ParsedUrl;
 
-struct Adapter<'a, S: StorageLike + 'static, P: Send + Sync + 'static> {
-    b: &'a ServiceBackend<S>,
+struct Adapter<'a, P: Send + Sync + 'static> {
+    b: &'a ServiceBackend,
     principal: &'a P,
 }
 
 fn fail_err(f: Fail) -> McpError {
     if f.code == CURSOR_INVALID {
         return McpError::new(ErrKind::Service(ServiceCode::CursorInvalid), f.message);
+    }
+    if f.code == WARMING {
+        return McpError::new(ErrKind::Service(ServiceCode::Warming), f.message);
     }
     let kind = match f.status {
         400 => ErrKind::Service(ServiceCode::BadRequest),
@@ -52,7 +54,7 @@ fn invalid_id_segment(id: &str) -> bool {
         || id.bytes().any(|b| b < 0x20 || b == 0x7f)
 }
 
-impl<S: StorageLike + 'static, P: Send + Sync + 'static> Adapter<'_, S, P> {
+impl<P: Send + Sync + 'static> Adapter<'_, P> {
     async fn call(&self, ctx: &Ctx<'_>, rc: &RouteCall<'_>) -> McpResult {
         let Some((method, pattern_path)) = rc.key.split_once(' ') else {
             return Err(McpError::internal("bad route"));
@@ -81,12 +83,12 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Adapter<'_, S, P> {
             .ok_or_else(|| McpError::bad_request("invalid route parameters"))?;
         let concrete_key = format!("{method} {}", url.pathname);
         let (route, params) = match_route(
-            <ServiceBackend<S> as Backend<P>>::routes(self.b),
+            <ServiceBackend as Backend<P>>::routes(self.b),
             &concrete_key,
         )
         .or_else(|| {
             match_route(
-                <ServiceBackend<S> as Backend<P>>::internal_routes(self.b),
+                <ServiceBackend as Backend<P>>::internal_routes(self.b),
                 &concrete_key,
             )
         })
@@ -115,7 +117,7 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Adapter<'_, S, P> {
             body: &rc.body,
             url: &url,
         };
-        match <ServiceBackend<S> as Backend<P>>::call(self.b, &call)
+        match <ServiceBackend as Backend<P>>::call(self.b, &call)
             .await
             .map_err(fail_err)?
         {
@@ -124,14 +126,14 @@ impl<S: StorageLike + 'static, P: Send + Sync + 'static> Adapter<'_, S, P> {
     }
 }
 
-impl<S: StorageLike + 'static, P: Send + Sync + 'static> McpBackend for Adapter<'_, S, P> {
+impl<P: Send + Sync + 'static> McpBackend for Adapter<'_, P> {
     async fn route(&self, ctx: &Ctx<'_>, call: &RouteCall<'_>) -> McpResult {
         self.call(ctx, call).await
     }
 }
 
-pub(super) async fn dispatch<S: StorageLike + 'static, P: Send + Sync + 'static>(
-    b: &ServiceBackend<S>,
+pub(super) async fn dispatch<P: Send + Sync + 'static>(
+    b: &ServiceBackend,
     call: &McpCall<'_, P>,
 ) -> Result<Value, Fail> {
     let adapter = Adapter {

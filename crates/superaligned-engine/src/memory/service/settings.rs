@@ -57,6 +57,12 @@ impl ResolvedSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskContextMode {
+    Record,
+    Use,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RecallOverrides {
     pub limit: Option<f64>,
@@ -79,6 +85,7 @@ pub struct RecallOverrides {
     pub include_playbooks: Option<bool>,
     pub channels: Option<Vec<String>>,
     pub context_tags: Option<BTreeMap<String, String>>,
+    pub task_context: Option<TaskContextMode>,
 }
 
 fn range_of(key: &str) -> (f64, f64) {

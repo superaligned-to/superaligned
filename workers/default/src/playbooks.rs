@@ -959,27 +959,35 @@ pub fn summarize_recalled_playbook(id: &str, name: &str, context: &str) -> Strin
 }
 
 pub const PLAYBOOK_INDEX_MAX_TOKENS: usize = 150;
+pub const PLAYBOOK_INDEX_MAX_DECISIONS: usize = 3;
 const PLAYBOOK_INDEX_NAME_CHARS: usize = 80;
+const PLAYBOOK_INDEX_DECISION_CHARS: usize = 80;
+
+fn clip(text: &str, max: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    let mut out: String = flat.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
 
 #[must_use]
 pub fn render_playbook_index(
     workspace: Option<&str>,
     scoped: &[Value],
     global: &[Value],
+    decisions: &[(&str, &str)],
 ) -> Option<String> {
     let ws = workspace.map(str::trim).filter(|w| !w.is_empty());
-    let header = match ws {
-        Some(w) => format!("<superaligned-memory>\nPlaybooks for `{w}` and global:"),
-        None => "<superaligned-memory>\nGlobal playbooks:".to_owned(),
-    };
-    let footer = "Before one of these tasks, call `recall` with its name to load the steps, follow them, then call `playbook_report`.\n</superaligned-memory>";
     let tagged = scoped.iter().map(|pb| (pb, "")).chain(
         global
             .iter()
             .map(|pb| (pb, if ws.is_some() { " [global]" } else { "" })),
     );
     let mut seen = HashSet::new();
-    let mut entries = Vec::new();
+    let mut playbooks = Vec::new();
     for (pb, tag) in tagged {
         let Some(name) = view_str(pb, "name") else {
             continue;
@@ -988,32 +996,95 @@ pub fn render_playbook_index(
             continue;
         }
         let short: String = name.chars().take(PLAYBOOK_INDEX_NAME_CHARS).collect();
-        entries.push(format!("- {short}{tag}"));
+        playbooks.push(format!("- {short}{tag}"));
     }
-    if entries.is_empty() {
+    let mut seen_ids = HashSet::new();
+    let decs: Vec<String> = decisions
+        .iter()
+        .map(|(id, content)| (id.trim(), content.trim()))
+        .filter(|(id, content)| !id.is_empty() && !content.is_empty() && seen_ids.insert(*id))
+        .take(PLAYBOOK_INDEX_MAX_DECISIONS)
+        .map(|(id, content)| format!("- {id}: {}", clip(content, PLAYBOOK_INDEX_DECISION_CHARS)))
+        .collect();
+    if playbooks.is_empty() && decs.is_empty() {
         return None;
     }
+    let pb_header = match ws {
+        Some(w) => format!("Playbooks for `{w}` and global:"),
+        None => "Global playbooks:".to_owned(),
+    };
+    let dec_header = match ws {
+        Some(w) => format!("Decisions for `{w}`:"),
+        None => "Decisions:".to_owned(),
+    };
+    let pb_footer = "Before one of these tasks, call `recall` with its name to load the steps, then call `playbook_report`.";
+    let dec_footer = "Call `get` with a decision id for its full text.";
     let cost = |line: &str| crate::curator::estimate_tokens(line) + 1;
-    let total = entries.len();
-    let mut used = cost(&header) + cost(footer) + cost(&format!("- +{total} more"));
-    let mut lines = vec![header];
-    let mut shown = 0;
-    for entry in entries {
-        let cost = cost(&entry);
-        if used + cost > PLAYBOOK_INDEX_MAX_TOKENS {
-            break;
-        }
-        used += cost;
-        lines.push(entry);
-        shown += 1;
+    let total = playbooks.len() + decs.len();
+    let mut used = cost("<superaligned-memory>")
+        + cost("</superaligned-memory>")
+        + cost(&format!("- +{total} more"));
+    if !playbooks.is_empty() {
+        used += cost(&pb_header) + cost(pb_footer);
     }
+    if !decs.is_empty() {
+        used += cost(&dec_header) + cost(dec_footer);
+    }
+    let n = playbooks.len().max(decs.len());
+    let order = (0..n).flat_map(|i| [(true, i), (false, i)]);
+    let mut keep_pb = vec![false; playbooks.len()];
+    let mut keep_dec = vec![false; decs.len()];
+    for (is_pb, i) in order {
+        let (list, keep) = if is_pb {
+            (&playbooks, &mut keep_pb)
+        } else {
+            (&decs, &mut keep_dec)
+        };
+        let Some(entry) = list.get(i) else {
+            continue;
+        };
+        let c = cost(entry);
+        if used + c > PLAYBOOK_INDEX_MAX_TOKENS {
+            continue;
+        }
+        used += c;
+        keep[i] = true;
+    }
+    let shown_pb: Vec<&String> = playbooks
+        .iter()
+        .zip(&keep_pb)
+        .filter(|(_, k)| **k)
+        .map(|(e, _)| e)
+        .collect();
+    let shown_dec: Vec<&String> = decs
+        .iter()
+        .zip(&keep_dec)
+        .filter(|(_, k)| **k)
+        .map(|(e, _)| e)
+        .collect();
+    let shown = shown_pb.len() + shown_dec.len();
     if shown == 0 {
         return None;
+    }
+    let mut lines = vec!["<superaligned-memory>".to_owned()];
+    if !shown_pb.is_empty() {
+        lines.push(pb_header);
+        lines.extend(shown_pb.into_iter().cloned());
+    }
+    if !shown_dec.is_empty() {
+        lines.push(dec_header);
+        lines.extend(shown_dec.into_iter().cloned());
     }
     if shown < total {
         lines.push(format!("- +{} more", total - shown));
     }
-    lines.push(footer.to_owned());
+    if keep_pb.contains(&true) {
+        lines.push(pb_footer.to_owned());
+    }
+    if keep_dec.contains(&true) {
+        lines.push(dec_footer.to_owned());
+    }
+    lines.push("</superaligned-memory>".to_owned());
     Some(lines.join("\n"))
 }
 

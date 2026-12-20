@@ -6,7 +6,7 @@ use crate::core::search::nodes::parse_where;
 use crate::core::telemetry;
 use crate::core::telemetry::otlp::{AttrValue, SpanKind};
 use crate::service::fault::Fault;
-use crate::service::service::{NodeQuery, NodeView, Ranked};
+use crate::service::service::{NodeQuery, NodeView, Ranked, SearchTaskContext};
 use crate::store::port::StorageLike;
 use serde_json::{Map, Value, json};
 
@@ -86,6 +86,20 @@ fn parse_window(obj: &Map<String, Value>, default_limit: usize) -> Result<Window
 
 fn req_text(obj: &Map<String, Value>) -> Result<&str, Fail> {
     req_str(obj, "text", "search")
+}
+
+fn parse_search_task_context(obj: &Map<String, Value>) -> Result<bool, Fail> {
+    match obj.get("taskContext") {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::String(s)) => match s.trim() {
+            "use" => Ok(true),
+            "off" => Ok(false),
+            other => Err(Fail::range(format!(
+                "taskContext must be \"off\" or \"use\", got {other:?}"
+            ))),
+        },
+        Some(_) => Err(Fail::range("taskContext must be \"off\" or \"use\"")),
+    }
 }
 
 fn parse_query(obj: &Map<String, Value>, limit: usize) -> Result<NodeQuery, Fail> {
@@ -206,10 +220,7 @@ async fn timed<T>(
     }
 }
 
-pub(super) async fn handle<S: StorageLike + 'static>(
-    b: &ServiceBackend<S>,
-    c: &Call<'_>,
-) -> Option<Result<Out, Fail>> {
+pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Out, Fail>> {
     let fault = |f: Fault| fail_of(&f);
     let graph_name = c.graph.as_str();
     let out: Result<Out, Fail> = match c.key {
@@ -219,8 +230,11 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let obj = body_object(c)?;
                 let window = parse_window(obj, 10)?;
                 let text = req_text(obj)?;
+                let use_task_context = parse_search_task_context(obj)?;
+                let session_key = opt_str(obj, "sessionKey")?;
+                let workspace = opt_str(obj, "workspace")?;
                 let fetch_cap = window.offset.saturating_add(window.limit).saturating_add(1);
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let deadline = tokio::time::Instant::now() + window.timeout;
                 let (ranking, revision) = telemetry::in_span_with_outcome(
                     "memory.search_lexical",
@@ -237,7 +251,18 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     },
                     timed(&window, deadline, async {
                         let ranking = svc
-                            .search_lexical(read, window.view, text, fetch_cap, Some(deadline))
+                            .search_lexical_with_task_context(
+                                read,
+                                window.view,
+                                text,
+                                fetch_cap,
+                                Some(deadline),
+                                SearchTaskContext {
+                                    use_task_context,
+                                    session_key: session_key.as_deref(),
+                                    workspace: workspace.as_deref(),
+                                },
+                            )
                             .await
                             .map_err(fault)?;
                         let revision = current_revision(&svc, window.view).await?;
@@ -268,7 +293,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let window = parse_window(obj, 100)?;
                 let fetch_cap = window.offset.saturating_add(window.limit).saturating_add(1);
                 let query = parse_query(obj, fetch_cap)?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let deadline = tokio::time::Instant::now() + window.timeout;
                 let (outcome, revision) = telemetry::in_span_with_outcome(
                     "memory.query",

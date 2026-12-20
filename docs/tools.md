@@ -32,6 +32,8 @@ Superaligned exposes elemental MCP tools and the MCP prompts (`memory-brief`, `c
 
 Every tool command also takes `--input <object|@file|->` for all arguments at once, `--url <base>`, and global `--config <path>`. For authenticated servers, set `SUPERALIGNED_TOKEN` in the environment. `recall` also takes `--json` to print the full JSON payload instead of formatted memories. Array and object arguments take JSON, `@file`, or `-` for stdin; an array also takes `a,b,c`.
 
+Over MCP, `recall` defaults `taskContext` to `"use"` (pass `"off"` to disable or `"record"` with `sessionKey` to note the prompt) and `search` defaults `task_context` to `true` (accepting optional `session_key` and `workspace` for lookup, or `task_context: false` for a literal query), combining the actor's recent in-memory task prompt with the query.
+
 ## Active graph commands
 
 | Command                      | What it does                                                                                                     |

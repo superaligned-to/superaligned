@@ -221,6 +221,7 @@ fn base_cfg(engine_url: &str, dir: &std::path::Path) -> WorkerConfig {
         max_concurrency: None,
         inject_max_items: 4,
         inject_max_tokens: 600,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_instructions: true,
@@ -231,6 +232,7 @@ fn base_cfg(engine_url: &str, dir: &std::path::Path) -> WorkerConfig {
         playbook_index: false,
         min_relevance: None,
         holdout_rate: 0.0,
+        usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: superaligned_worker::config::LearningConfig::default(),
         telemetry: superaligned_worker::telemetry::WorkerTelemetryConfig::default(),
@@ -2289,6 +2291,90 @@ async fn pre_tool_use_injects_only_constraints_about_the_call() {
         .await,
         "{:?}",
         bodies(&engine.calls, "/events")
+    );
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn pre_tool_use_recalls_rules_for_the_action_once_per_action() {
+    let attribution = "Never add AI attribution to commits or pull requests.";
+    let deploy = "Deploy to production only from the release branch.";
+    let engine = mock_engine(vec![
+        json!({"id": "mem-attr", "category": "preference", "content": attribution, "matches": ["attribution"]}),
+        json!({"id": "mem-deploy", "category": "principle", "content": deploy, "matches": ["production"]}),
+    ])
+    .await;
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.session_instructions = false;
+    let live = start(cfg).await;
+    let http = test_http();
+    let pre = |command: &str| {
+        let req = http
+            .post(format!("{}/aclp/hooks/claude-code", live.base_url))
+            .json(&json!({
+                "hook_event_name": "PreToolUse",
+                "session_id": "s-action",
+                "cwd": "/Users/alice/repos/superaligned",
+                "tool_name": "Bash",
+                "tool_input": {"command": command}
+            }))
+            .send();
+        async move {
+            let body: Value = req
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .json()
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            body["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        }
+    };
+
+    assert!(pre("git log --oneline").await.is_empty());
+    assert_eq!(recall_count(&engine.calls), 0);
+    assert!(pre("gh pr view 12").await.is_empty());
+
+    let commit = pre("git commit -m \"Refactor the zebra loader\"").await;
+    assert!(commit.contains(attribution), "{commit}");
+    let pr = pre("gh pr create --title \"Zebra loader\" --body \"Moves the zebra loader into its own module and drops the legacy path.\"").await;
+    assert!(pr.contains(attribution), "{pr}");
+    let commit_again = pre("git commit -m \"Fix zebra typo\"").await;
+    assert!(!commit_again.contains(attribution), "{commit_again}");
+    let pr_again = pre("gh pr edit 12 --body \"Updated zebra notes\"").await;
+    assert!(!pr_again.contains(attribution), "{pr_again}");
+
+    let deployed = pre("wrangler deploy").await;
+    assert!(deployed.contains(deploy), "{deployed}");
+    assert!(!deployed.contains(attribution), "{deployed}");
+
+    let prompts: Vec<String> = bodies(&engine.calls, "/recalls")
+        .iter()
+        .filter_map(|r| r["prompt"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        prompts.iter().all(|p| !p.to_lowercase().contains("zebra")),
+        "{prompts:?}"
+    );
+    assert!(
+        prompts.contains(&"commit message author trailer attribution git commit".to_owned()),
+        "{prompts:?}"
+    );
+    assert!(
+        prompts.contains(
+            &"pull request PR title body description attribution gh pr create".to_owned()
+        ),
+        "{prompts:?}"
+    );
+    assert!(
+        prompts
+            .contains(&"deploy release publish production environment wrangler deploy".to_owned()),
+        "{prompts:?}"
     );
 
     halt(live).await;

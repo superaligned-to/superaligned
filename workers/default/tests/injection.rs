@@ -43,6 +43,7 @@ fn worker_cfg(eng_addr: std::net::SocketAddr, dir: &std::path::Path) -> WorkerCo
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
@@ -53,6 +54,7 @@ fn worker_cfg(eng_addr: std::net::SocketAddr, dir: &std::path::Path) -> WorkerCo
         include_playbooks: true,
         min_relevance: None,
         holdout_rate: 0.0,
+        usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
         telemetry: WorkerTelemetryConfig::default(),
@@ -131,10 +133,14 @@ fn injection_payload_counts_tokens_targets_and_grouped_drops() {
         DropReason::Workspace,
         Vec::<String>::new(),
     );
+    assert_eq!(inj.recall_ms(), None);
+    inj.set_recall_ms(42);
+    assert_eq!(inj.recall_ms(), Some(42));
     assert_eq!(inj.targets(), vec!["pb-1", "mem-1", "mem-2"]);
     let payload = Value::Object(inj.payload("UserPromptSubmit").into_iter().collect());
     assert_eq!(payload["hookEvent"], "UserPromptSubmit");
     assert_eq!(payload["tokensInjected"], json!(inj.tokens()));
+    assert_eq!(payload["recallMs"], json!(42));
     assert!(inj.tokens() > 0);
     assert_eq!(payload["items"][0]["kind"], "playbook");
     assert_eq!(payload["items"][1]["kind"], "curator");
@@ -264,6 +270,7 @@ async fn user_prompt_submit_reports_injected_items_tokens_and_drop_reasons() {
     assert!(first["workspace"].is_string(), "{first}");
     let p = &first["payload"];
     assert_eq!(p["hookEvent"], "UserPromptSubmit");
+    assert!(p["recallMs"].is_u64(), "{p}");
     let pb = find(&p["items"], "id", "pb-1").unwrap_or_else(|| panic!("{p}"));
     assert_eq!(pb["kind"], "playbook");
     let mem = find(&p["items"], "id", "mem-1").unwrap_or_else(|| panic!("{p}"));
@@ -286,6 +293,7 @@ async fn user_prompt_submit_reports_injected_items_tokens_and_drop_reasons() {
 
     let second = &got[1]["payload"];
     assert_eq!(second["tokensInjected"], json!(0));
+    assert!(second["recallMs"].is_u64(), "{second}");
     assert!(find(&second["items"], "id", "mem-1").is_none(), "{second}");
     let dedup: Vec<&Value> = second["dropped"]
         .as_array()
@@ -303,6 +311,226 @@ async fn user_prompt_submit_reports_injected_items_tokens_and_drop_reasons() {
             .any(|d| d["kind"] == "memory" && d["ids"] == json!(["mem-1"])),
         "{second}"
     );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn routed_session_also_reads_user_level_kinds_from_the_default_graph() {
+    let calls: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let calls_route = Arc::clone(&calls);
+    let events_route = Arc::clone(&events);
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(
+                move |axum::extract::Path(graph): axum::extract::Path<String>,
+                      Json(body): Json<Value>| {
+                    let sink = Arc::clone(&calls_route);
+                    async move {
+                        if let Ok(mut g) = sink.lock() {
+                            g.push((graph.clone(), body));
+                        }
+                        let (memories, playbook) = if graph == "acme" {
+                            (
+                                json!([
+                                    {"id": "mem-routed", "content": "Acme builds with make.", "category": "fact"},
+                                    {"id": "mem-shared", "content": "Shared note.", "category": "preference"}
+                                ]),
+                                "pb-routed",
+                            )
+                        } else {
+                            (
+                                json!([
+                                    {"id": "mem-pref", "content": "User prefers short commit messages.", "category": "preference"},
+                                    {"id": "mem-corr", "content": "Never push to main.", "category": "correction"},
+                                    {"id": "mem-prin", "content": "Prefer small diffs.", "category": "principle"},
+                                    {"id": "mem-dec", "content": "Acme uses Postgres.", "category": "decision", "entityRef": "project:acme"},
+                                    {"id": "mem-fact", "content": "Some default fact.", "category": "fact"},
+                                    {"id": "mem-shared", "content": "Shared note.", "category": "preference"}
+                                ]),
+                                "pb-default",
+                            )
+                        };
+                        Json(json!({
+                            "context": "",
+                            "truncated": false,
+                            "includedMemories": [],
+                            "omitted": [],
+                            "playbookIds": [playbook],
+                            "settings": {},
+                            "memories": memories,
+                            "playbooks": [{
+                                "id": playbook,
+                                "nodeType": "playbook",
+                                "name": playbook,
+                                "lifecycle": "active",
+                                "context": format!("[PLAYBOOK: {playbook}]\n1. step")
+                            }]
+                        }))
+                    }
+                },
+            ),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| {
+                let sink = Arc::clone(&events_route);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(body.clone());
+                    }
+                    Json(json!({
+                        "event": {
+                            "id": 1,
+                            "at": "2026-12-18T00:00:00.000Z",
+                            "kind": body["kind"],
+                            "actor": "worker",
+                            "targets": [],
+                            "payload": {}
+                        },
+                        "updatedNodes": []
+                    }))
+                }
+            }),
+        );
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("user-level");
+    let worker_cfg = WorkerConfig {
+        server_url: format!("http://{eng_addr}"),
+        token: None,
+        provider: InferenceProvider::Passthrough,
+        default_graph: DEFAULT_GRAPH.to_owned(),
+        workspace_graphs: BTreeMap::from([("/work/acme".to_owned(), "acme".to_owned())]),
+        agent_graphs: BTreeMap::new(),
+        graph_instructions: BTreeMap::new(),
+        aclp_listen_address: DEFAULT_LISTEN_ADDRESS.to_owned(),
+        aclp_port: 0,
+        aclp_token: None,
+        allow_dm_in_groups: false,
+        capture_tools: Vec::new(),
+        state_dir: dir.clone(),
+        idle_flush: Duration::from_secs(600),
+        max_concurrency: None,
+        inject_max_items: 20,
+        inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
+        inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
+        mid_turn_injection: true,
+        session_dedup: true,
+        session_dedup_turns: 0,
+        session_instructions: false,
+        playbook_index: false,
+        strict_workspace: true,
+        include_playbooks: true,
+        min_relevance: None,
+        holdout_rate: 0.0,
+        usefulness_signal: true,
+        curator: CuratorConfig::default(),
+        learning: LearningConfig::default(),
+        telemetry: WorkerTelemetryConfig::default(),
+    };
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(
+        worker_cfg,
+        aclp_listener,
+        async {
+            let _ = stop_rx.await;
+        },
+    ));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let url = format!("http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit");
+    let wait_events = |n: usize| {
+        let events = Arc::clone(&events);
+        async move {
+            let mut waited = 0;
+            while events.lock().map_or(0, |g| g.len()) < n && waited < 100 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                waited += 1;
+            }
+        }
+    };
+
+    let resp = http
+        .post(&url)
+        .json(&json!({"session_id": "s-routed", "prompt": "How do we build and deploy acme", "cwd": "/work/acme"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("hook: {e}"));
+    assert!(resp.status().is_success());
+    wait_events(1).await;
+
+    let got = calls.lock().map(|g| g.clone()).unwrap_or_default();
+    let graphs: Vec<&str> = got.iter().map(|(g, _)| g.as_str()).collect();
+    assert_eq!(graphs.len(), 2, "{got:?}");
+    assert!(
+        graphs.contains(&"acme") && graphs.contains(&DEFAULT_GRAPH),
+        "{got:?}"
+    );
+    let (_, default_body) = got
+        .iter()
+        .find(|(g, _)| g == DEFAULT_GRAPH)
+        .unwrap_or_else(|| panic!("{got:?}"));
+    assert_eq!(
+        default_body["includePlaybooks"],
+        json!(false),
+        "{default_body}"
+    );
+
+    let ev = events.lock().map(|g| g.clone()).unwrap_or_default();
+    let p = &ev[0]["payload"];
+    for id in [
+        "pb-routed",
+        "mem-routed",
+        "mem-shared",
+        "mem-pref",
+        "mem-corr",
+        "mem-prin",
+        "mem-dec",
+    ] {
+        assert!(find(&p["items"], "id", id).is_some(), "{id}: {p}");
+    }
+    for id in ["mem-fact", "pb-default"] {
+        assert!(find(&p["items"], "id", id).is_none(), "{id}: {p}");
+    }
+    let shared = p["items"]
+        .as_array()
+        .map_or(0, |a| a.iter().filter(|i| i["id"] == "mem-shared").count());
+    assert_eq!(shared, 1, "{p}");
+
+    if let Ok(mut g) = calls.lock() {
+        g.clear();
+    }
+    let resp = http
+        .post(&url)
+        .json(&json!({"session_id": "s-default", "prompt": "How do we build and deploy elsewhere", "cwd": "/elsewhere/proj"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("hook: {e}"));
+    assert!(resp.status().is_success());
+    wait_events(2).await;
+    let got = calls.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0, DEFAULT_GRAPH);
 
     let _ = stop_tx.send(());
     let _ = serve_task.await;
@@ -428,6 +656,1351 @@ async fn memory_about_a_deleted_function_is_not_injected_and_is_marked_stale_unl
             {"op": "update_lifecycle", "target_id": "mem-gone", "status": "dormant"},
             {"op": "update_attributes", "target_id": "mem-gone", "patch": {"dormantReason": "stale: refund_invoice not found"}}
         ]})]
+    );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn user_prompt_submit_caps_strong_candidates_at_default_items_and_tokens() {
+    let calls: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let calls_route = Arc::clone(&calls);
+    let events_route = Arc::clone(&events);
+
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(body): Json<Value>| {
+                let calls_sink = Arc::clone(&calls_route);
+                async move {
+                    if let Ok(mut g) = calls_sink.lock() {
+                        g.push(body.clone());
+                    }
+                    let prompt = body["prompt"].as_str().unwrap_or_default();
+                    let (memories, selected) = if prompt.contains("verbose") {
+                        let long_chunk = "architecture decision record for billing ledger ".repeat(11);
+                        let mems: Vec<Value> = (1..=6)
+                            .map(|i| {
+                                json!({
+                                    "id": format!("mem-long-{i}"),
+                                    "content": format!("Rule {i}: {long_chunk}"),
+                                    "category": "decision"
+                                })
+                            })
+                            .collect();
+                        let sel: Vec<Value> = (1..=6)
+                            .map(|i| json!({"id": format!("mem-long-{i}"), "score": 2.0 - f64::from(i) * 0.1}))
+                            .collect();
+                        (mems, sel)
+                    } else {
+                        let mems: Vec<Value> = (1..=6)
+                            .map(|i| {
+                                json!({
+                                    "id": format!("mem-strong-{i}"),
+                                    "content": format!("Strong billing rule number {i} for deployment checks."),
+                                    "category": "principle"
+                                })
+                            })
+                            .collect();
+                        let sel: Vec<Value> = (1..=6)
+                            .map(|i| json!({"id": format!("mem-strong-{i}"), "score": 2.0 - f64::from(i) * 0.1}))
+                            .collect();
+                        (mems, sel)
+                    };
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [],
+                        "omitted": [],
+                        "settings": {},
+                        "memories": memories,
+                        "trace": {
+                            "dropped": [],
+                            "selected": selected
+                        }
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| {
+                let sink = Arc::clone(&events_route);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(body.clone());
+                    }
+                    Json(json!({
+                        "event": {
+                            "id": 1,
+                            "at": "2026-12-20T00:00:00.000Z",
+                            "kind": body["kind"],
+                            "actor": "worker",
+                            "targets": [],
+                            "payload": {}
+                        },
+                        "updatedNodes": []
+                    }))
+                }
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("cap");
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(
+        worker_cfg(eng_addr, &dir),
+        aclp_listener,
+        async {
+            let _ = stop_rx.await;
+        },
+    ));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let url = format!("http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit");
+
+    let resp = http
+        .post(&url)
+        .json(&json!({"session_id": "s-cap-items", "prompt": "Deploy billing service checks now", "cwd": "/work/billing"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("hook: {e}"));
+    assert!(resp.status().is_success());
+
+    let resp_tok = http
+        .post(&url)
+        .json(&json!({"session_id": "s-cap-tokens", "prompt": "Review verbose billing architecture records", "cwd": "/work/billing"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("hook: {e}"));
+    assert!(resp_tok.status().is_success());
+
+    let mut waited = 0;
+    while events.lock().map_or(0, |g| g.len()) < 2 && waited < 100 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        waited += 1;
+    }
+
+    let recall_bodies = calls.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(recall_bodies.len(), 2, "{recall_bodies:?}");
+    assert!(
+        recall_bodies.iter().all(|b| b["trace"] == json!(true)),
+        "{recall_bodies:?}"
+    );
+
+    let got = events.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(got.len(), 2, "{got:?}");
+
+    let item_ev = got
+        .iter()
+        .find(|e| e["sessionKey"] == "s-cap-items")
+        .unwrap_or_else(|| panic!("{got:?}"));
+    let item_items = item_ev["payload"]["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{item_ev}"));
+    assert_eq!(item_items.len(), 3, "{item_ev}");
+    assert!(
+        item_ev["payload"]["tokensInjected"].as_u64().unwrap_or(999) <= 300,
+        "{item_ev}"
+    );
+    let item_budget = find(&item_ev["payload"]["dropped"], "reason", "budget")
+        .unwrap_or_else(|| panic!("{item_ev}"));
+    assert_eq!(
+        item_budget["ids"],
+        json!(["mem-strong-4", "mem-strong-5", "mem-strong-6"])
+    );
+
+    let tok_ev = got
+        .iter()
+        .find(|e| e["sessionKey"] == "s-cap-tokens")
+        .unwrap_or_else(|| panic!("{got:?}"));
+    let tok_items = tok_ev["payload"]["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{tok_ev}"));
+    assert!(tok_items.len() <= 2, "{tok_ev}");
+    assert!(
+        tok_ev["payload"]["tokensInjected"].as_u64().unwrap_or(999) <= 300,
+        "{tok_ev}"
+    );
+
+    let hz: Value = http
+        .get(format!("http://{aclp_addr}/healthz"))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("healthz: {e}"))
+        .json()
+        .await
+        .unwrap_or_else(|e| panic!("healthz json: {e}"));
+    assert_eq!(hz["features"]["inject_max_items"], json!(3));
+    assert_eq!(hz["features"]["inject_max_tokens"], json!(300));
+    assert_eq!(
+        hz["features"]["inject_min_score"],
+        json!(superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE)
+    );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn user_prompt_submit_injects_nothing_when_all_candidates_fall_below_inject_min_score() {
+    let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let events_route = Arc::clone(&events);
+
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(_body): Json<Value>| async move {
+                Json(json!({
+                    "context": "",
+                    "truncated": false,
+                    "includedMemories": [],
+                    "omitted": [],
+                    "settings": {},
+                    "memories": [
+                        {"id": "mem-weak-1", "content": "Tangential fact about billing queues.", "category": "fact"},
+                        {"id": "mem-weak-2", "content": "Unrelated 2-hop note about staging.", "category": "fact"}
+                    ],
+                    "trace": {
+                        "dropped": [],
+                        "selected": [
+                            {"id": "mem-weak-1", "score": 0.62},
+                            {"id": "mem-weak-2", "score": 0.41}
+                        ]
+                    }
+                }))
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| {
+                let sink = Arc::clone(&events_route);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(body.clone());
+                    }
+                    Json(json!({
+                        "event": {
+                            "id": 1,
+                            "at": "2026-12-20T00:00:00.000Z",
+                            "kind": body["kind"],
+                            "actor": "worker",
+                            "targets": [],
+                            "payload": {}
+                        },
+                        "updatedNodes": []
+                    }))
+                }
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("below-bar");
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(
+        worker_cfg(eng_addr, &dir),
+        aclp_listener,
+        async {
+            let _ = stop_rx.await;
+        },
+    ));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let resp = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit"
+        ))
+        .json(&json!({"session_id": "s-below-bar", "prompt": "Explain billing reconciliation architecture", "cwd": "/work/billing"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("hook: {e}"));
+    assert!(resp.status().is_success());
+    let body = resp.text().await.unwrap_or_default();
+    assert!(!body.contains("Tangential fact"), "{body}");
+    assert!(!body.contains("Unrelated 2-hop"), "{body}");
+
+    let mut waited = 0;
+    while events.lock().map_or(0, |g| g.len()) < 1 && waited < 100 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        waited += 1;
+    }
+    let got = events.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(got.len(), 1, "{got:?}");
+    let p = &got[0]["payload"];
+    assert_eq!(p["tokensInjected"], json!(0), "{p}");
+    assert_eq!(p["items"], json!([]), "{p}");
+    let rel = find(&p["dropped"], "reason", "relevance").unwrap_or_else(|| panic!("{p}"));
+    assert_eq!(rel["kind"], "memory");
+    assert_eq!(rel["ids"], json!(["mem-weak-1", "mem-weak-2"]));
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn toml_env_and_cli_overrides_control_inject_min_score_and_budgets() {
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(_body): Json<Value>| async move {
+                let mems: Vec<Value> = (1..=5)
+                    .map(|i| {
+                        json!({
+                            "id": format!("mem-ov-{i}"),
+                            "content": format!("Override candidate {i} for billing service."),
+                            "category": "fact"
+                        })
+                    })
+                    .collect();
+                let sel: Vec<Value> = [0.60, 0.70, 0.90, 1.10, 1.30]
+                    .into_iter()
+                    .enumerate()
+                    .map(
+                        |(idx, score)| json!({"id": format!("mem-ov-{}", idx + 1), "score": score}),
+                    )
+                    .collect();
+                Json(json!({
+                    "context": "",
+                    "truncated": false,
+                    "includedMemories": [],
+                    "omitted": [],
+                    "settings": {},
+                    "memories": mems,
+                    "trace": {
+                        "dropped": [],
+                        "selected": sel
+                    }
+                }))
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(|Json(body): Json<Value>| async move {
+                Json(json!({
+                    "event": {
+                        "id": 1,
+                        "at": "2026-12-20T00:00:00.000Z",
+                        "kind": body["kind"],
+                        "actor": "worker",
+                        "targets": [],
+                        "payload": {}
+                    },
+                    "updatedNodes": []
+                }))
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("overrides");
+    let cfg_path = dir.join("worker.toml");
+    let state_toml = serde_json::to_string(&dir.join("state-toml").to_string_lossy())
+        .unwrap_or_else(|e| panic!("encode state_dir: {e}"));
+    std::fs::write(
+        &cfg_path,
+        format!(
+            "server_url = \"http://{eng_addr}\"\nstate_dir = {state_toml}\nsession_instructions = false\nplaybook_index = false\ninject_max_items = 2\ninject_max_tokens = 250\ninject_min_score = 1.0\n",
+        ),
+    )
+    .unwrap_or_else(|e| panic!("write toml: {e}"));
+    let cfg_str = cfg_path.to_string_lossy().into_owned();
+
+    let run_probe = |cfg: WorkerConfig, session_id: &'static str| async move {
+        let aclp_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+        let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        let (stop_tx, stop_rx) = oneshot::channel::<()>();
+        let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+            let _ = stop_rx.await;
+        }));
+        let http = reqwest::Client::builder()
+            .tls_backend_preconfigured(superaligned_worker::tls_config())
+            .build()
+            .unwrap_or_else(|e| panic!("{e}"));
+        let resp = http
+            .post(format!(
+                "http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit"
+            ))
+            .json(&json!({"session_id": session_id, "prompt": "Check billing overrides for deployment", "cwd": "/work/billing"}))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("hook: {e}"));
+        assert!(resp.status().is_success());
+        let body = resp.text().await.unwrap_or_default();
+        let _ = stop_tx.send(());
+        let _ = serve_task.await;
+        body
+    };
+
+    let empty_env = BTreeMap::new();
+    let superaligned_worker::config::ParseOutcome::Run(toml_cfg) =
+        superaligned_worker::config::parse_args(
+            &["--config".to_owned(), cfg_str.clone()],
+            &empty_env,
+        )
+        .unwrap_or_else(|e| panic!("parse toml: {e}"))
+    else {
+        panic!("expected Run");
+    };
+    let toml_body = run_probe(*toml_cfg, "s-ov-toml").await;
+    assert!(toml_body.contains("Override candidate 4"), "{toml_body}");
+    assert!(toml_body.contains("Override candidate 5"), "{toml_body}");
+    assert!(!toml_body.contains("Override candidate 3"), "{toml_body}");
+
+    let env = BTreeMap::from([
+        ("SUPERALIGNED_INJECT_MAX_ITEMS".to_owned(), "5".to_owned()),
+        (
+            "SUPERALIGNED_INJECT_MAX_TOKENS".to_owned(),
+            "600".to_owned(),
+        ),
+        ("SUPERALIGNED_INJECT_MIN_SCORE".to_owned(), "0.0".to_owned()),
+    ]);
+    let superaligned_worker::config::ParseOutcome::Run(env_cfg) =
+        superaligned_worker::config::parse_args(&["--config".to_owned(), cfg_str.clone()], &env)
+            .unwrap_or_else(|e| panic!("parse env: {e}"))
+    else {
+        panic!("expected Run");
+    };
+    let env_body = run_probe(*env_cfg, "s-ov-env").await;
+    for i in 1..=5 {
+        assert!(
+            env_body.contains(&format!("Override candidate {i}")),
+            "missing {i}: {env_body}"
+        );
+    }
+
+    let superaligned_worker::config::ParseOutcome::Run(cli_cfg) =
+        superaligned_worker::config::parse_args(
+            &[
+                "--config".to_owned(),
+                cfg_str,
+                "--inject-max-items".to_owned(),
+                "1".to_owned(),
+                "--inject-max-tokens".to_owned(),
+                "120".to_owned(),
+                "--inject-min-score".to_owned(),
+                "1.2".to_owned(),
+            ],
+            &env,
+        )
+        .unwrap_or_else(|e| panic!("parse cli: {e}"))
+    else {
+        panic!("expected Run");
+    };
+    let cli_body = run_probe(*cli_cfg, "s-ov-cli").await;
+    assert!(cli_body.contains("Override candidate 5"), "{cli_body}");
+    assert!(!cli_body.contains("Override candidate 4"), "{cli_body}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn stale_repo_memories_are_dropped_before_injection() {
+    let repo = tmp_dir("stale-repo");
+    for d in [".git", ".github/workflows"] {
+        std::fs::create_dir_all(repo.join(d)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    for (f, body) in [
+        (".github/workflows/ci.yml", "name: CI\n"),
+        ("rust-toolchain.toml", "[toolchain]\nchannel = \"1.98.0\"\n"),
+        ("package.json", r#"{"scripts":{"fmt":"cargo fmt"}}"#),
+    ] {
+        std::fs::write(repo.join(f), body).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let ws = repo
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let cwd = repo.to_string_lossy().into_owned();
+
+    let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let applies: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let (events_route, applies_route) = (Arc::clone(&events), Arc::clone(&applies));
+    let memories = json!([
+        {"id": "mem-dotpath", "content": "CI runs .github/workflows/ui.yml on every PR.", "category": "fact", "workspace": ws, "codePaths": [".github/workflows/ui.yml"]},
+        {"id": "mem-uiqa", "content": "The ui-qa workflow must pass before merge.", "category": "fact", "workspace": ws},
+        {"id": "mem-yml", "content": "CI runs ui.yml and telegram.yml on every push.", "category": "fact", "workspace": ws},
+        {"id": "mem-nightly", "content": "Format with the nightly-2026-06-20 toolchain.", "category": "fact", "workspace": ws},
+        {"id": "mem-script", "content": "Before pushing, run `pnpm run check:ui`.", "category": "fact", "workspace": ws},
+        {"id": "mem-ok", "content": "The ci.yml workflow runs `pnpm run fmt` on the 1.98.0 toolchain.", "category": "fact", "workspace": ws, "codePaths": [".github/workflows/ci.yml"]},
+        {"id": "mem-other", "content": "The ui.yml workflow runs the UI checks.", "category": "fact", "workspace": "other-repo"}
+    ]);
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(_body): Json<Value>| {
+                let memories = memories.clone();
+                async move {
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [],
+                        "omitted": [],
+                        "playbookIds": [],
+                        "settings": {},
+                        "memories": memories,
+                        "playbooks": []
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/apply",
+            post(move |Json(body): Json<Value>| {
+                let sink = Arc::clone(&applies_route);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(body);
+                    }
+                    Json(json!({"revision": 1, "results": []}))
+                }
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| {
+                let sink = Arc::clone(&events_route);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(body.clone());
+                    }
+                    Json(json!({
+                        "event": {
+                            "id": 1,
+                            "at": "2026-12-18T00:00:00.000Z",
+                            "kind": body["kind"],
+                            "actor": "worker",
+                            "targets": [],
+                            "payload": {}
+                        },
+                        "updatedNodes": []
+                    }))
+                }
+            }),
+        );
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("stale-state");
+    let mut cfg = worker_cfg(eng_addr, &dir);
+    cfg.inject_max_items = 20;
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+        let _ = stop_rx.await;
+    }));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let url = format!("http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit");
+    let resp = http
+        .post(&url)
+        .json(&json!({"session_id": "s-stale", "prompt": "Fix the failing CI format check", "cwd": cwd}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("hook: {e}"));
+    assert!(resp.status().is_success());
+    let mut waited = 0;
+    while (events.lock().map_or(0, |g| g.len()) < 1 || applies.lock().map_or(0, |g| g.len()) < 1)
+        && waited < 100
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        waited += 1;
+    }
+    let got = events.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(got.len(), 1, "{got:?}");
+    let p = &got[0]["payload"];
+    for id in ["mem-ok", "mem-other"] {
+        assert!(find(&p["items"], "id", id).is_some(), "{id}: {p}");
+    }
+    let stale = find(&p["dropped"], "reason", "stale").unwrap_or_else(|| panic!("{p}"));
+    assert_eq!(stale["kind"], "memory");
+    assert_eq!(
+        stale["ids"],
+        json!([
+            "mem-dotpath",
+            "mem-uiqa",
+            "mem-yml",
+            "mem-nightly",
+            "mem-script"
+        ]),
+        "{p}"
+    );
+    for id in [
+        "mem-dotpath",
+        "mem-uiqa",
+        "mem-yml",
+        "mem-nightly",
+        "mem-script",
+    ] {
+        assert!(find(&p["items"], "id", id).is_none(), "{id}: {p}");
+    }
+    let batches = applies.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(
+        batches,
+        vec![json!({"operations": [
+            {"op": "update_lifecycle", "target_id": "mem-dotpath", "status": "dormant"},
+            {"op": "update_attributes", "target_id": "mem-dotpath", "patch": {"dormantReason": "stale: .github/workflows/ui.yml not found"}}
+        ]})]
+    );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&repo);
+}
+
+#[tokio::test]
+async fn session_end_emits_memory_usefulness_and_respects_flag_and_holdout() {
+    let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let events_route = Arc::clone(&events);
+
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(_body): Json<Value>| async move {
+                Json(json!({
+                    "context": "",
+                    "truncated": false,
+                    "includedMemories": [],
+                    "omitted": [],
+                    "settings": {},
+                    "memories": [
+                        {
+                            "id": "mem-path",
+                            "content": "Always validate billing inputs in src/foo.rs before writing.",
+                            "category": "fact"
+                        },
+                        {
+                            "id": "mem-quote",
+                            "content": "Use `pg_dump --format=custom` before running schema migrations.",
+                            "category": "procedure"
+                        },
+                        {
+                            "id": "mem-unused",
+                            "content": "Redis sentinel failover runs on port 26379 in staging.",
+                            "category": "fact"
+                        },
+                        {
+                            "id": "mem-wrong",
+                            "content": "Legacy billing deploys use heroku pipelines.",
+                            "category": "fact"
+                        }
+                    ],
+                    "trace": {
+                        "dropped": [],
+                        "selected": [
+                            {"id": "mem-path", "score": 1.35},
+                            {"id": "mem-quote", "score": 1.25},
+                            {"id": "mem-unused", "score": 1.15},
+                            {"id": "mem-wrong", "score": 1.05}
+                        ]
+                    }
+                }))
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| {
+                let sink = Arc::clone(&events_route);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(body.clone());
+                    }
+                    Json(json!({
+                        "event": {
+                            "id": 1,
+                            "at": "2026-12-20T00:00:00.000Z",
+                            "kind": body["kind"],
+                            "actor": "worker",
+                            "targets": [],
+                            "payload": {}
+                        },
+                        "updatedNodes": []
+                    }))
+                }
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("usefulness");
+    let mut cfg = worker_cfg(eng_addr, &dir);
+    cfg.inject_max_items = 5;
+    cfg.inject_max_tokens = 800;
+
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+        let _ = stop_rx.await;
+    }));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let hook = |event: &str| format!("http://{aclp_addr}/aclp/hooks/claude-code?event={event}");
+
+    let hz: Value = http
+        .get(format!("http://{aclp_addr}/healthz"))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("healthz: {e}"))
+        .json()
+        .await
+        .unwrap_or_else(|e| panic!("healthz json: {e}"));
+    assert_eq!(hz["features"]["usefulness_signal"], json!(true));
+
+    assert!(
+        http.post(hook("UserPromptSubmit"))
+            .json(&json!({
+                "session_id": "s-use-1",
+                "prompt": "Update billing validation and run migration checks",
+                "cwd": "/work/billing"
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook("PreToolUse"))
+            .json(&json!({
+                "session_id": "s-use-1",
+                "tool_name": "Read",
+                "tool_input": {"file_path": "/work/billing/src/foo.rs"}
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook("PreToolUse"))
+            .json(&json!({
+                "session_id": "s-use-1",
+                "tool_name": "mcp__superaligned__correct",
+                "tool_input": {"replaces": "mem-wrong", "content": "Billing deploys use flyctl."}
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook("Stop"))
+            .json(&json!({
+                "session_id": "s-use-1",
+                "last_assistant_message": "I ran `pg_dump --format=custom` before applying the schema update."
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook("SessionEnd"))
+            .json(&json!({"session_id": "s-use-1"}))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook("SessionEnd"))
+            .json(&json!({"session_id": "s-empty"}))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+
+    let mut waited = 0;
+    while waited < 100 {
+        let has_usefulness = events.lock().is_ok_and(|g| {
+            g.iter()
+                .any(|e| e["kind"] == "memory.usefulness" && e["sessionKey"] == "s-use-1")
+        });
+        if has_usefulness {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        waited += 1;
+    }
+
+    let got = events.lock().map(|g| g.clone()).unwrap_or_default();
+    let usefulness_events: Vec<&Value> = got
+        .iter()
+        .filter(|e| e["kind"] == "memory.usefulness")
+        .collect();
+    assert_eq!(usefulness_events.len(), 1, "{got:?}");
+    let u = usefulness_events[0];
+    assert_eq!(u["sessionKey"], json!("s-use-1"));
+    assert_eq!(u["agent"], json!("claude-code"));
+    assert_eq!(u["workspace"], json!("billing"));
+    assert_eq!(
+        u["targets"],
+        json!(["mem-path", "mem-quote", "mem-unused", "mem-wrong"])
+    );
+    assert_eq!(u["payload"]["used"], json!(2), "{u}");
+    assert_eq!(u["payload"]["unused"], json!(1), "{u}");
+    assert_eq!(u["payload"]["misleading"], json!(1), "{u}");
+    assert_eq!(
+        u["payload"]["items"],
+        json!([
+            {"id": "mem-path", "kind": "memory", "verdict": "used", "signal": "tool_path"},
+            {"id": "mem-quote", "kind": "memory", "verdict": "used", "signal": "quote"},
+            {"id": "mem-unused", "kind": "memory", "verdict": "unused", "signal": null},
+            {"id": "mem-wrong", "kind": "memory", "verdict": "misleading", "signal": "correct"}
+        ]),
+        "{u}"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+
+    if let Ok(mut g) = events.lock() {
+        g.clear();
+    }
+    let dir_off = tmp_dir("usefulness-off");
+    let mut cfg_off = worker_cfg(eng_addr, &dir_off);
+    cfg_off.inject_max_items = 5;
+    cfg_off.inject_max_tokens = 800;
+    cfg_off.usefulness_signal = false;
+
+    let aclp_off = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp off: {e}"));
+    let aclp_off_addr = aclp_off.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_off_tx, stop_off_rx) = oneshot::channel::<()>();
+    let serve_off = tokio::spawn(superaligned_worker::serve(cfg_off, aclp_off, async {
+        let _ = stop_off_rx.await;
+    }));
+    let hook_off =
+        |event: &str| format!("http://{aclp_off_addr}/aclp/hooks/claude-code?event={event}");
+
+    let hz_off: Value = http
+        .get(format!("http://{aclp_off_addr}/healthz"))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("healthz off: {e}"))
+        .json()
+        .await
+        .unwrap_or_else(|e| panic!("healthz off json: {e}"));
+    assert_eq!(hz_off["features"]["usefulness_signal"], json!(false));
+
+    assert!(
+        http.post(hook_off("UserPromptSubmit"))
+            .json(&json!({
+                "session_id": "s-off",
+                "prompt": "Update billing validation in src/foo.rs",
+                "cwd": "/work/billing"
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook_off("PreToolUse"))
+            .json(&json!({
+                "session_id": "s-off",
+                "tool_name": "Read",
+                "tool_input": {"file_path": "src/foo.rs"}
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook_off("SessionEnd"))
+            .json(&json!({"session_id": "s-off"}))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+
+    let mut waited_off = 0;
+    while waited_off < 50 {
+        let has_inj = events
+            .lock()
+            .is_ok_and(|g| g.iter().any(|e| e["kind"] == "memory.injected"));
+        if has_inj {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        waited_off += 1;
+    }
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let got_off = events.lock().map(|g| g.clone()).unwrap_or_default();
+    assert!(
+        got_off.iter().any(|e| e["kind"] == "memory.injected"),
+        "{got_off:?}"
+    );
+    assert!(
+        !got_off.iter().any(|e| e["kind"] == "memory.usefulness"),
+        "{got_off:?}"
+    );
+
+    let _ = stop_off_tx.send(());
+    let _ = serve_off.await;
+
+    if let Ok(mut g) = events.lock() {
+        g.clear();
+    }
+    let dir_hold = tmp_dir("usefulness-holdout");
+    let mut cfg_hold = worker_cfg(eng_addr, &dir_hold);
+    cfg_hold.inject_max_items = 5;
+    cfg_hold.inject_max_tokens = 800;
+    cfg_hold.holdout_rate = 0.5;
+
+    let holdout_session = (0..200)
+        .map(|i| format!("s-hold-{i}"))
+        .find(|s| superaligned_worker::injection::in_holdout(s, 0.5))
+        .unwrap_or_else(|| panic!("expected a holdout session id"));
+
+    let aclp_hold = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp holdout: {e}"));
+    let aclp_hold_addr = aclp_hold.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_hold_tx, stop_hold_rx) = oneshot::channel::<()>();
+    let serve_hold = tokio::spawn(superaligned_worker::serve(cfg_hold, aclp_hold, async {
+        let _ = stop_hold_rx.await;
+    }));
+    let hook_hold =
+        |event: &str| format!("http://{aclp_hold_addr}/aclp/hooks/claude-code?event={event}");
+
+    assert!(
+        http.post(hook_hold("UserPromptSubmit"))
+            .json(&json!({
+                "session_id": holdout_session,
+                "prompt": "Update billing validation in src/foo.rs",
+                "cwd": "/work/billing"
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook_hold("PreToolUse"))
+            .json(&json!({
+                "session_id": holdout_session,
+                "tool_name": "Read",
+                "tool_input": {"file_path": "src/foo.rs"}
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook_hold("SessionEnd"))
+            .json(&json!({"session_id": holdout_session}))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+
+    let mut waited_hold = 0;
+    while waited_hold < 50 {
+        let has_inj = events.lock().is_ok_and(|g| {
+            g.iter()
+                .any(|e| e["kind"] == "memory.injected" && e["payload"]["holdout"] == json!(true))
+        });
+        if has_inj {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        waited_hold += 1;
+    }
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let got_hold = events.lock().map(|g| g.clone()).unwrap_or_default();
+    assert!(
+        got_hold
+            .iter()
+            .any(|e| e["kind"] == "memory.injected" && e["payload"]["holdout"] == json!(true)),
+        "{got_hold:?}"
+    );
+    assert!(
+        !got_hold.iter().any(|e| e["kind"] == "memory.usefulness"),
+        "{got_hold:?}"
+    );
+
+    let _ = stop_hold_tx.send(());
+    let _ = serve_hold.await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir_off);
+    let _ = std::fs::remove_dir_all(&dir_hold);
+}
+
+#[tokio::test]
+async fn prompt_recall_records_task_context_while_pre_tool_constraints_do_not() {
+    let recalls: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let recalls_route = Arc::clone(&recalls);
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(body): Json<Value>| {
+                let sink = Arc::clone(&recalls_route);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(body);
+                    }
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [],
+                        "omitted": [],
+                        "playbookIds": [],
+                        "settings": {},
+                        "memories": [],
+                        "playbooks": []
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| async move {
+                Json(json!({
+                    "event": {
+                        "id": 1,
+                        "at": "2026-12-18T00:00:00.000Z",
+                        "kind": body["kind"],
+                        "actor": "worker",
+                        "targets": [],
+                        "payload": {}
+                    },
+                    "updatedNodes": []
+                }))
+            }),
+        );
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("task-context-record");
+    let cfg = worker_cfg(eng_addr, &dir);
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+        let _ = stop_rx.await;
+    }));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("client: {e}"));
+
+    let prompt_url = format!("http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit");
+    let resp = http
+        .post(&prompt_url)
+        .json(&json!({
+            "session_id": "s-taskctx",
+            "prompt": "Investigate billing_v2 migration lock contention on postgres",
+            "cwd": "/tmp/billing"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("prompt hook: {e}"));
+    assert!(resp.status().is_success());
+
+    let pre_tool_url = format!("http://{aclp_addr}/aclp/hooks/claude-code?event=PreToolUse");
+    let resp = http
+        .post(&pre_tool_url)
+        .json(&json!({
+            "session_id": "s-taskctx",
+            "tool_name": "Edit",
+            "tool_input": {"file_path": "/tmp/billing/src/migrate.rs"},
+            "cwd": "/tmp/billing"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("pre-tool hook: {e}"));
+    assert!(resp.status().is_success());
+
+    let got = recalls.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert_eq!(
+        got[0]["taskContext"], "record",
+        "prompt recall: {:?}",
+        got[0]
+    );
+    assert_eq!(got[0]["sessionKey"], "s-taskctx");
+    assert!(
+        got[1].get("taskContext").is_none(),
+        "PreToolUse constraints recall must not set taskContext: {:?}",
+        got[1]
+    );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn vector_degraded_recall_emits_bm25_warning_on_prompt_and_session_start() {
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/internal/graphs/{graph}/playbooks",
+            get(|| async { Json(json!({"playbooks": []})) }),
+        )
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(|| async {
+                Json(json!({
+                    "context": "",
+                    "truncated": false,
+                    "includedMemories": [{"id": "mem-bm25"}],
+                    "omitted": [],
+                    "settings": {},
+                    "telemetry": {
+                        "vectorUsed": false,
+                        "vectorDegraded": true
+                    },
+                    "memories": [
+                        {
+                            "id": "mem-bm25",
+                            "content": "Always run migrations inside a maintenance window.",
+                            "category": "decision"
+                        }
+                    ]
+                }))
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(|Json(body): Json<Value>| async move {
+                Json(json!({
+                    "event": {
+                        "id": 1,
+                        "at": "2026-12-17T00:00:00.000Z",
+                        "kind": body["kind"],
+                        "actor": "worker",
+                        "targets": [],
+                        "payload": {}
+                    },
+                    "updatedNodes": []
+                }))
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("vector-degraded");
+    let mut cfg = worker_cfg(eng_addr, &dir);
+    cfg.session_instructions = true;
+    cfg.playbook_index = true;
+
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+        let _ = stop_rx.await;
+    }));
+
+    let schema = superaligned_worker::hook::context_schema().unwrap_or_else(|e| panic!("{e}"));
+    let client = aclp::Client::new(aclp::ClientOptions::new(format!("http://{aclp_addr}/aclp")))
+        .unwrap_or_else(|e| panic!("aclp client: {e}"));
+
+    let ws_params: aclp::events::WorkspaceChangedParams = serde_json::from_value(json!({
+        "sessionId": "s-deg-aclp",
+        "change": "opened",
+        "workspace": {"uri": "file:///work/billing", "name": "billing"}
+    }))
+    .unwrap_or_else(|e| panic!("{e}"));
+    client
+        .notify(&ws_params)
+        .unwrap_or_else(|e| panic!("workspace notify: {e}"));
+    client
+        .flush()
+        .await
+        .unwrap_or_else(|e| panic!("workspace flush: {e}"));
+
+    let ss_params: aclp::events::SessionStartedParams = serde_json::from_value(json!({
+        "sessionId": "s-deg-aclp"
+    }))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let ss_reply = client
+        .request(&ss_params, &schema)
+        .await
+        .unwrap_or_else(|e| panic!("session start rpc: {e}"));
+    assert!(
+        ss_reply
+            .warnings
+            .iter()
+            .any(|w| w.contains("BM25") && w.contains("superaligned embeddings status")),
+        "{:?}",
+        ss_reply.warnings
+    );
+    assert!(!ss_reply.context.is_empty(), "{ss_reply:?}");
+
+    let in_params: aclp::events::InputSubmittedParams = serde_json::from_value(json!({
+        "sessionId": "s-deg-aclp",
+        "content": [{"type": "text", "text": "Deploy billing schema migration now"}],
+        "structuredContent": {"cwd": "/work/billing"}
+    }))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let in_reply = client
+        .request(&in_params, &schema)
+        .await
+        .unwrap_or_else(|e| panic!("input submitted rpc: {e}"));
+    assert!(
+        in_reply
+            .warnings
+            .iter()
+            .any(|w| w.contains("BM25") && w.contains("superaligned embeddings status")),
+        "{:?}",
+        in_reply.warnings
+    );
+    assert!(
+        in_reply
+            .context
+            .iter()
+            .any(|c| c.content.contains("maintenance window")),
+        "{in_reply:?}"
+    );
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ss_resp = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=SessionStart"
+        ))
+        .json(&json!({
+            "session_id": "s-deg-http",
+            "cwd": "/work/billing"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("session start http hook: {e}"));
+    assert!(ss_resp.status().is_success());
+    let ss_body: Value = ss_resp.json().await.unwrap_or_else(|e| panic!("{e}"));
+    let ss_sys = ss_body["systemMessage"].as_str().unwrap_or_default();
+    assert!(ss_sys.contains("memory degraded"), "{ss_body}");
+    assert!(ss_sys.contains("BM25"), "{ss_body}");
+
+    let resp = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit"
+        ))
+        .json(&json!({
+            "session_id": "s-deg-http",
+            "prompt": "Deploy billing schema migration now",
+            "cwd": "/work/billing"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("http hook: {e}"));
+    assert!(resp.status().is_success());
+    let body: Value = resp.json().await.unwrap_or_else(|e| panic!("{e}"));
+    let sys = body["systemMessage"].as_str().unwrap_or_default();
+    assert!(sys.contains("memory degraded"), "{body}");
+    assert!(sys.contains("BM25"), "{body}");
+    assert!(
+        body["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .is_some_and(|s| s.contains("maintenance window")),
+        "{body}"
     );
 
     let _ = stop_tx.send(());

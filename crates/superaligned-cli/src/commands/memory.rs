@@ -1,6 +1,7 @@
 use std::io::Read as _;
 
 use serde_json::{Map, Value, json};
+use superaligned_engine::core::brief::is_task_brief;
 use superaligned_engine::core::entity_alias::normalize_entity;
 
 use crate::args::{has, last_of, parse_mixed};
@@ -17,6 +18,7 @@ const DEFAULT_LIST_LIMIT: u64 = 20;
 const DEFAULT_SEARCH_LIMIT: u64 = 10;
 const SNIPPET_LIMIT: usize = 140;
 const DEFAULT_CORRECTION_REASON: &str = "corrected by newer memory";
+const BRIEF_KINDS: [&str; 4] = ["principle", "preference", "correction", "constraint"];
 
 pub(crate) fn resolve_graph(flags: &[(String, String)], sys: &Sys) -> Result<String, String> {
     let raw = match last_of(flags, "--graph") {
@@ -353,6 +355,24 @@ fn non_empty_flag_any(
     }
 }
 
+fn rejected_reason(body: &str) -> Option<String> {
+    let doc = serde_json::from_str::<Value>(body).ok()?;
+    let first = doc.pointer("/results/0")?;
+    (first.get("kind").and_then(Value::as_str) == Some("rejected")).then(|| {
+        first
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("rejected")
+            .to_owned()
+    })
+}
+
+fn rejection_warning(reason: &str) -> String {
+    format!(
+        "warning: memory was not stored (rejected: {reason}); pass --tag role:<role> for durable role instructions"
+    )
+}
+
 fn format_remember_result(
     body: &str,
     category: &str,
@@ -372,6 +392,13 @@ fn format_remember_result(
         .and_then(|r| r.get("kind"))
         .and_then(Value::as_str)
         .unwrap_or_default();
+    if kind == "rejected" {
+        let reason = first
+            .and_then(|r| r.get("reason"))
+            .and_then(Value::as_str)
+            .unwrap_or("rejected");
+        return format!("not stored (rejected: {reason})");
+    }
     if kind == "deduplicated" {
         let kept = first
             .and_then(|r| r.get("kept_id"))
@@ -605,15 +632,24 @@ async fn run_remember_with_topic(
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
-    if want_json {
-        return CommandResult::ok(vec![pretty_body(&body)]);
+    let out = if want_json {
+        vec![pretty_body(&body)]
+    } else {
+        vec![format_remember_result(
+            &body,
+            &category,
+            about.as_deref(),
+            workspace.as_deref(),
+        )]
+    };
+    let err = rejected_reason(&body)
+        .map(|reason| vec![rejection_warning(&reason)])
+        .unwrap_or_default();
+    CommandResult {
+        exit_code: 0,
+        out,
+        err,
     }
-    CommandResult::ok(vec![format_remember_result(
-        &body,
-        &category,
-        about.as_deref(),
-        workspace.as_deref(),
-    )])
 }
 
 fn format_memory_card(body: &str) -> Vec<String> {
@@ -1262,6 +1298,18 @@ async fn run_correct(rest: &[String], explicit_config: Option<&str>, sys: &Sys) 
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
+    if let Some(reason) = rejected_reason(&body) {
+        let out = if want_json {
+            vec![pretty_body(&body)]
+        } else {
+            vec![format!("not stored (rejected: {reason})")]
+        };
+        return CommandResult {
+            exit_code: 0,
+            out,
+            err: vec![rejection_warning(&reason)],
+        };
+    }
     if want_json {
         return CommandResult::ok(vec![pretty_body(&body)]);
     }
@@ -1592,6 +1640,149 @@ async fn run_neighbors(rest: &[String], explicit_config: Option<&str>, sys: &Sys
     CommandResult::ok(format_neighbors(&doc, id))
 }
 
+fn is_brief_node(node: &Value) -> bool {
+    let props = node.get("properties");
+    let prop = |k: &str| props.and_then(|p| p.get(k));
+    let live = prop("status")
+        .and_then(Value::as_str)
+        .is_none_or(|s| matches!(s, "active" | "candidate"))
+        && node.get("invalid_at").is_none_or(Value::is_null);
+    let role = prop("tags")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .any(|t| t.trim().to_ascii_lowercase().starts_with("role:"));
+    let content = node
+        .get("content")
+        .or_else(|| prop("content"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    live && !role && is_task_brief(content)
+}
+
+async fn run_briefs(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let hint = || "see superaligned memory briefs --help".to_owned();
+    let (pos, flags) = match parse_mixed(rest, &["--graph", "--limit", "--url"], &[JSON_OUT, HELP])
+    {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(crate::help::for_topic("memory briefs"));
+    }
+    if !pos.is_empty() {
+        return CommandResult::fail(vec![
+            "superaligned memory briefs takes no positional arguments".to_owned(),
+            hint(),
+        ]);
+    }
+    let limit = match last_of(&flags, "--limit").map(parse_limit_flag).transpose() {
+        Ok(v) => v.unwrap_or(DEFAULT_LIST_LIMIT),
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    let graph = match resolve_graph(&flags, sys) {
+        Ok(g) => g,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = token_of(&base, sys);
+    let max_briefs = usize::try_from(limit).unwrap_or(usize::MAX);
+
+    let mut briefs: Vec<Value> = Vec::new();
+    for kind in BRIEF_KINDS {
+        if briefs.len() >= max_briefs {
+            break;
+        }
+        let mut offset = 0u64;
+        loop {
+            let mut args = Map::new();
+            args.insert("graph".to_owned(), json!(graph));
+            args.insert("type".to_owned(), json!(kind));
+            args.insert(
+                "where".to_owned(),
+                json!({ "contentHash": { "$exists": true } }),
+            );
+            args.insert("order_by".to_owned(), json!("created"));
+            args.insert("order".to_owned(), json!("desc"));
+            args.insert("limit".to_owned(), Value::from(ALL_PAGE_SIZE));
+            args.insert("offset".to_owned(), Value::from(offset));
+            let body = match call_mcp_raw(&base, token.as_deref(), "list", args).await {
+                Ok(b) => b,
+                Err(e) => return CommandResult::fail(vec![e.into_message()]),
+            };
+            let doc: Value = match serde_json::from_str(&body) {
+                Ok(v) => v,
+                Err(e) => {
+                    return CommandResult::fail(vec![format!("invalid server response: {e}")]);
+                }
+            };
+            let page = doc
+                .get("nodes")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            for node in page {
+                if !is_brief_node(node) {
+                    continue;
+                }
+                let content = node
+                    .get("content")
+                    .or_else(|| node.pointer("/properties/content"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let first = content.lines().map(str::trim).find(|l| !l.is_empty());
+                briefs.push(json!({
+                    "id": node.get("id").and_then(Value::as_str).unwrap_or("unknown"),
+                    "type": kind,
+                    "first_line": truncate_snippet(first.unwrap_or_default(), SNIPPET_LIMIT),
+                }));
+                if briefs.len() >= max_briefs {
+                    break;
+                }
+            }
+            if briefs.len() >= max_briefs {
+                break;
+            }
+            let has_more = doc.get("has_more").and_then(Value::as_bool) == Some(true);
+            let next_offset = doc
+                .get("next_offset")
+                .and_then(Value::as_u64)
+                .unwrap_or_else(|| offset.saturating_add(page.len() as u64));
+            if !has_more || page.is_empty() || next_offset <= offset {
+                break;
+            }
+            offset = next_offset;
+        }
+    }
+
+    if flags.iter().any(|(k, _)| k == JSON_OUT) {
+        let doc = json!({ "graph": graph, "dry_run": true, "briefs": briefs });
+        return CommandResult::ok(vec![
+            serde_json::to_string_pretty(&doc).unwrap_or_else(|_| doc.to_string()),
+        ]);
+    }
+    if briefs.is_empty() {
+        return CommandResult::ok(vec!["No task-brief memories found.".to_owned()]);
+    }
+    CommandResult::ok(
+        briefs
+            .iter()
+            .map(|b| {
+                format!(
+                    "{} [{}] {}",
+                    b["id"].as_str().unwrap_or_default(),
+                    b["type"].as_str().unwrap_or_default(),
+                    b["first_line"].as_str().unwrap_or_default()
+                )
+            })
+            .collect(),
+    )
+}
+
 pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
     let Some(sub) = rest.first().map(String::as_str) else {
         return CommandResult {
@@ -1613,6 +1804,7 @@ pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
         "correct" => run_correct(tail, explicit_config, sys).await,
         "retract" => run_retract(tail, explicit_config, sys).await,
         "forget" => run_forget(tail, explicit_config, sys).await,
+        "briefs" => run_briefs(tail, explicit_config, sys).await,
         "link" => {
             run_link_edge(
                 tail,
@@ -2722,6 +2914,156 @@ mod tests {
         assert!(
             superseded.contains("status:     active (superseded by mem-r5)"),
             "{superseded}"
+        );
+    }
+
+    #[tokio::test]
+    async fn memory_briefs_lists_matching_memories_without_writing() {
+        let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_srv = Arc::clone(&seen);
+        let stub = super::super::test_http::serve(move |req| {
+            let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+            let rpc: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+            let name = rpc
+                .pointer("/params/name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let args = rpc
+                .pointer("/params/arguments")
+                .cloned()
+                .unwrap_or(Value::Null);
+            if let Ok(mut g) = seen_srv.lock() {
+                g.push((name, args.clone()));
+            }
+            let nodes = match args["type"].as_str() {
+                Some("principle") => json!([
+                    {"id": "mem-b1", "type": "principle", "content": "For Orbit repository tasks, do not modify files.\nSecond line.", "properties": {"status": "active"}},
+                    {"id": "mem-k1", "type": "principle", "content": "Always use yarn workspaces for Acme packages.", "properties": {"status": "active"}},
+                    {"id": "mem-r1", "type": "principle", "content": "Reviewer role: do not edit files.", "properties": {"status": "active", "tags": ["role:reviewer"]}}
+                ]),
+                Some("preference") => json!([
+                    {"id": "mem-b2", "type": "preference", "content": "You are the builder of zephyr#88.", "properties": {}},
+                    {"id": "mem-x1", "type": "preference", "content": "In this session, only read files.", "properties": {"status": "superseded"}}
+                ]),
+                _ => json!([]),
+            };
+            let has_more = args["type"].as_str() == Some("principle")
+                && args["offset"].as_u64().unwrap_or(0) == 0;
+            ok_rpc(json!({
+                "graph": "g",
+                "revision": 1,
+                "nodes": if args["offset"].as_u64().unwrap_or(0) == 0 { nodes } else { json!([]) },
+                "has_more": has_more,
+                "next_offset": 3
+            }))
+        })
+        .await;
+
+        let s = temp_sys("briefs");
+        let r = run(
+            &strs(&["briefs", "--graph", "g", "--url", &stub.url]),
+            None,
+            &s,
+        )
+        .await;
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        assert_eq!(
+            r.out,
+            [
+                "mem-b1 [principle] For Orbit repository tasks, do not modify files.",
+                "mem-b2 [preference] You are the builder of zephyr#88.",
+            ]
+        );
+
+        if let Ok(mut g) = seen.lock() {
+            g.clear();
+        }
+        let j = run(
+            &strs(&[
+                "briefs", "--graph", "g", "--limit", "1", "--json", "--url", &stub.url,
+            ]),
+            None,
+            &s,
+        )
+        .await;
+        assert_eq!(j.exit_code, 0, "{:?}", j.err);
+        let doc: Value = serde_json::from_str(&j.out[0]).unwrap_or(Value::Null);
+        assert_eq!(doc["dry_run"], true);
+        assert_eq!(doc["briefs"].as_array().map(Vec::len), Some(1));
+        assert_eq!(doc["briefs"][0]["id"], "mem-b1");
+
+        let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
+        assert_eq!(calls.len(), 1);
+        assert!(
+            calls
+                .iter()
+                .all(|(name, args)| name == "list" && args["graph"] == "g")
+        );
+        let _ = std::fs::remove_dir_all(&s.home);
+    }
+
+    #[tokio::test]
+    async fn rejected_remember_prints_reason_and_emits_stderr_warning() {
+        let stub = super::super::test_http::serve(|_| {
+            ok_rpc(json!({
+                "revision": 1,
+                "idempotent_replay": false,
+                "results": [{"kind": "rejected", "reason": "task_brief"}]
+            }))
+        })
+        .await;
+
+        let s = temp_sys("remember-rejected");
+        let r = run_remember(
+            &strs(&[
+                "You are the reviewer of orbit#412.",
+                "--type",
+                "principle",
+                "--url",
+                &stub.url,
+            ]),
+            None,
+            &s,
+        )
+        .await;
+        assert_eq!(r.exit_code, 0);
+        assert_eq!(r.out, ["not stored (rejected: task_brief)"]);
+        assert_eq!(r.err.len(), 1);
+        assert!(r.err[0].contains("task_brief"), "{:?}", r.err);
+
+        let j = run_remember(
+            &strs(&[
+                "You are the reviewer of orbit#412.",
+                "--type",
+                "principle",
+                "--json",
+                "--url",
+                &stub.url,
+            ]),
+            None,
+            &s,
+        )
+        .await;
+        assert_eq!(j.exit_code, 0);
+        let doc: Value = serde_json::from_str(&j.out[0]).unwrap_or(Value::Null);
+        assert_eq!(doc["results"][0]["kind"], "rejected");
+        assert_eq!(j.err.len(), 1);
+        assert!(j.err[0].contains("task_brief"), "{:?}", j.err);
+        let _ = std::fs::remove_dir_all(&s.home);
+    }
+
+    #[test]
+    fn rejected_remember_result_reports_reason() {
+        let body = json!({
+            "revision": 1,
+            "idempotent_replay": false,
+            "results": [{"kind": "rejected", "reason": "task_brief"}]
+        })
+        .to_string();
+        assert_eq!(
+            format_remember_result(&body, "principle", None, None),
+            "not stored (rejected: task_brief)"
         );
     }
 }

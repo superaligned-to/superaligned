@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use crate::core::telemetry;
 use crate::core::telemetry::otlp::{AttrValue, SpanKind};
-use crate::memory::service::{RecallIn, RecallOverrides, recall};
-use crate::store::port::StorageLike;
+use crate::memory::service::{RecallIn, RecallOverrides, TaskContextMode, recall};
+use crate::store::schema::DEFAULT_GRAPH;
 use serde_json::{Map, Value};
 
 use super::agent_conv::{bflag, bstr};
@@ -106,6 +106,23 @@ fn opt_str_map_field(
     }
 }
 
+fn opt_task_context(obj: &Map<String, Value>) -> Result<Option<TaskContextMode>, Fail> {
+    match obj.get("taskContext") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => match s.trim() {
+            "record" => Ok(Some(TaskContextMode::Record)),
+            "use" => Ok(Some(TaskContextMode::Use)),
+            "off" => Ok(None),
+            other => Err(Fail::range(format!(
+                "taskContext must be \"off\", \"record\", or \"use\", got {other:?}"
+            ))),
+        },
+        Some(_) => Err(Fail::range(
+            "taskContext must be \"off\", \"record\", or \"use\"",
+        )),
+    }
+}
+
 pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
     let obj = body
         .as_object()
@@ -151,22 +168,21 @@ pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
             include_playbooks: opt_bool_field(obj, "includePlaybooks")?,
             channels: opt_str_list_field(obj, "channels")?,
             context_tags: opt_str_map_field(obj, "contextTags")?,
+            task_context: opt_task_context(obj)?,
         },
         as_of: opt_str_field(obj, "asOf")?,
         with_memories: opt_bool_field(obj, "withMemories")?.unwrap_or(false),
     })
 }
 
-pub(super) async fn handle<S: StorageLike + 'static>(
-    b: &ServiceBackend<S>,
-    c: &Call<'_>,
-) -> Option<Result<Out, Fail>> {
-    let svc = &*b.svc;
+pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Out, Fail>> {
     let body = c.body;
     let out: Result<Out, Fail> = match c.key {
         "POST /v1/recalls" => {
             async {
                 let req = recall_in(body)?;
+                let permit = c.permit()?;
+                let svc = b.default_graph().await?;
                 let started = Instant::now();
                 let res = telemetry::in_span_with_outcome(
                     "memory.recall",
@@ -201,7 +217,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                             ),
                         ]
                     },
-                    recall(svc, c.permit()?, &req),
+                    recall(&*svc, permit, &req),
                 )
                 .await;
                 let elapsed = started.elapsed().as_secs_f64();
@@ -226,11 +242,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             async {
                 let permit = c.permit()?;
                 let req = recall_in(body)?;
-                let graph_svc = b
-                    .graphs
-                    .get(c.graph.as_str())
-                    .await
-                    .map_err(|f| fail_of(&f))?;
+                let graph_svc = b.graph_service(c.graph.as_str()).await?;
                 let started = Instant::now();
                 let res = telemetry::in_span_with_outcome(
                     "memory.recall",
@@ -286,7 +298,13 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             }
             .await
         }
-        "GET /v1/health" => Ok(Out::Json(svc.health().await)),
+        "GET /v1/health" => {
+            async {
+                let svc = b.default_graph().await?;
+                Ok(Out::Json(svc.health().await))
+            }
+            .await
+        }
         "GET /v1/internal/embeddings/status" => {
             async {
                 let target_name = c
@@ -294,17 +312,13 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     .get("graph")
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .unwrap_or(svc.graph().as_str());
+                    .unwrap_or(DEFAULT_GRAPH);
                 let graph_name = crate::core::access::GraphName::parse(target_name)
                     .ok_or_else(|| Fail::range(format!("Invalid graph name: {target_name}")))?;
                 c.access
                     .require(crate::core::access::Scope::Read, &graph_name)?;
-                let status = if target_name == svc.graph().as_str() {
-                    svc.embeddings().status_for(svc.storage()).await
-                } else {
-                    let g = b.graphs.get(target_name).await.map_err(|f| fail_of(&f))?;
-                    g.embeddings().status_for(g.storage()).await
-                };
+                let g = b.graph_service(target_name).await?;
+                let status = g.embeddings().status_for(g.storage()).await;
                 let json = serde_json::to_value(&status)
                     .map_err(|e| Fail::other(format!("serialize embeddings status: {e}")))?;
                 Ok(Out::Json(json))
@@ -313,8 +327,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         }
         "POST /v1/internal/embeddings/backfill" => {
             async {
-                let target_name =
-                    bstr(body, "graph").unwrap_or_else(|| svc.graph().as_str().to_owned());
+                let target_name = bstr(body, "graph").unwrap_or_else(|| DEFAULT_GRAPH.to_owned());
                 let graph_name = crate::core::access::GraphName::parse(&target_name)
                     .ok_or_else(|| Fail::range(format!("Invalid graph name: {target_name}")))?;
                 c.access
@@ -325,75 +338,44 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                         .require(crate::core::access::Scope::Erase, &graph_name)?;
                 }
                 let sync = bflag(body, "sync");
-                if target_name == svc.graph().as_str() {
-                    if rebuild {
-                        svc.embeddings()
-                            .clear_graph(&target_name, svc.storage())
-                            .await
-                            .map_err(|e| Fail::other(e.to_string()))?;
-                    }
-                    if sync {
-                        let _ = svc
-                            .embeddings()
-                            .backfill_once(
-                                &target_name,
-                                svc.storage(),
-                                crate::service::embeddings::indexer::DEFAULT_BACKFILL_BATCH_SIZE,
-                            )
-                            .await;
-                    }
-                    svc.embeddings().notify_work();
-                    let status = svc.embeddings().status_for(svc.storage()).await;
-                    let json = serde_json::to_value(&status)
-                        .map_err(|e| Fail::other(format!("serialize embeddings status: {e}")))?;
-                    Ok(Out::Json(json))
-                } else {
-                    let g = b.graphs.get(&target_name).await.map_err(|f| fail_of(&f))?;
-                    if rebuild {
-                        g.embeddings()
-                            .clear_graph(&target_name, g.storage())
-                            .await
-                            .map_err(|e| Fail::other(e.to_string()))?;
-                    }
-                    if sync {
-                        let _ = g
-                            .embeddings()
-                            .backfill_once(
-                                &target_name,
-                                g.storage(),
-                                crate::service::embeddings::indexer::DEFAULT_BACKFILL_BATCH_SIZE,
-                            )
-                            .await;
-                    }
-                    g.embeddings().notify_work();
-                    let status = g.embeddings().status_for(g.storage()).await;
-                    let json = serde_json::to_value(&status)
-                        .map_err(|e| Fail::other(format!("serialize embeddings status: {e}")))?;
-                    Ok(Out::Json(json))
+                let g = b.graph_service(&target_name).await?;
+                if rebuild {
+                    g.embeddings()
+                        .clear_graph(&target_name, g.storage())
+                        .await
+                        .map_err(|e| Fail::other(e.to_string()))?;
                 }
+                if sync {
+                    let _ = g
+                        .embeddings()
+                        .backfill_once(
+                            &target_name,
+                            g.storage(),
+                            crate::service::embeddings::indexer::DEFAULT_BACKFILL_BATCH_SIZE,
+                        )
+                        .await;
+                }
+                g.embeddings().notify_work();
+                let status = g.embeddings().status_for(g.storage()).await;
+                let json = serde_json::to_value(&status)
+                    .map_err(|e| Fail::other(format!("serialize embeddings status: {e}")))?;
+                Ok(Out::Json(json))
             }
             .await
         }
         "POST /v1/internal/embeddings/clear" => {
             async {
-                let target_name =
-                    bstr(body, "graph").unwrap_or_else(|| svc.graph().as_str().to_owned());
+                let target_name = bstr(body, "graph").unwrap_or_else(|| DEFAULT_GRAPH.to_owned());
                 let graph_name = crate::core::access::GraphName::parse(&target_name)
                     .ok_or_else(|| Fail::range(format!("Invalid graph name: {target_name}")))?;
                 c.access
                     .require(crate::core::access::Scope::Erase, &graph_name)?;
-                let removed = if target_name == svc.graph().as_str() {
-                    svc.embeddings()
-                        .clear_graph(&target_name, svc.storage())
-                        .await
-                        .map_err(|e| Fail::other(e.to_string()))?
-                } else {
-                    let g = b.graphs.get(&target_name).await.map_err(|f| fail_of(&f))?;
-                    g.embeddings()
-                        .clear_graph(&target_name, g.storage())
-                        .await
-                        .map_err(|e| Fail::other(e.to_string()))?
-                };
+                let g = b.graph_service(&target_name).await?;
+                let removed = g
+                    .embeddings()
+                    .clear_graph(&target_name, g.storage())
+                    .await
+                    .map_err(|e| Fail::other(e.to_string()))?;
                 Ok(Out::Json(serde_json::json!({
                     "graph": target_name,
                     "removed": removed,
@@ -424,20 +406,10 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     ],
                     |_| Vec::new(),
                     async {
-                        if c.graph.as_str() == svc.graph().as_str() {
-                            svc.consolidate(write_p, lifecycle_p, opts)
-                                .await
-                                .map_err(|f| fail_of(&f))
-                        } else {
-                            let g = b
-                                .graphs
-                                .get(c.graph.as_str())
-                                .await
-                                .map_err(|f| fail_of(&f))?;
-                            g.consolidate(write_p, lifecycle_p, opts)
-                                .await
-                                .map_err(|f| fail_of(&f))
-                        }
+                        let g = b.graph_service(c.graph.as_str()).await?;
+                        g.consolidate(write_p, lifecycle_p, opts)
+                            .await
+                            .map_err(|f| fail_of(&f))
                     },
                 )
                 .await?;
@@ -550,6 +522,8 @@ mod tests {
             serde_json::json!({"prompt": "hi", "channels": [123]}),
             serde_json::json!({"prompt": "hi", "contextTags": ["ui"]}),
             serde_json::json!({"prompt": "hi", "contextTags": {"surface": 42}}),
+            serde_json::json!({"prompt": "hi", "taskContext": "invalid"}),
+            serde_json::json!({"prompt": "hi", "taskContext": true}),
         ] {
             let err = recall_in(&bad)
                 .err()
@@ -558,5 +532,26 @@ mod tests {
         }
         assert!(recall_in(&serde_json::json!({"prompt": "hi", "limit": 0})).is_ok());
         assert!(recall_in(&serde_json::json!({"prompt": "hi", "sessionKey": null})).is_ok());
+        assert_eq!(
+            recall_in(&serde_json::json!({"prompt": "hi", "taskContext": "record"}))
+                .unwrap_or_else(|e| panic!("{e:?}"))
+                .overrides
+                .task_context,
+            Some(TaskContextMode::Record)
+        );
+        assert_eq!(
+            recall_in(&serde_json::json!({"prompt": "hi", "taskContext": "use"}))
+                .unwrap_or_else(|e| panic!("{e:?}"))
+                .overrides
+                .task_context,
+            Some(TaskContextMode::Use)
+        );
+        assert_eq!(
+            recall_in(&serde_json::json!({"prompt": "hi", "taskContext": "off"}))
+                .unwrap_or_else(|e| panic!("{e:?}"))
+                .overrides
+                .task_context,
+            None
+        );
     }
 }

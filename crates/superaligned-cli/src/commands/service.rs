@@ -4,7 +4,9 @@ use superaligned_engine::core::compat::{home_config, legacy_home_config};
 use superaligned_engine::service::config::Config;
 
 use crate::commands::init;
-use crate::daemon::{Health, Ops, RealOps, await_answer, server_log_path, worker_log_path};
+use crate::daemon::{
+    Health, Ops, RealOps, await_answer, format_startup_lines, server_log_path, worker_log_path,
+};
 use crate::harness::aclp::{
     read_worker_aclp_listen_address, read_worker_aclp_port, worker_config_path,
 };
@@ -67,7 +69,16 @@ pub struct SvcCtx<'a, O: Ops> {
     pub ops: &'a O,
 }
 
+pub const DISABLED_IN_TESTS: &str = "service manager disabled in tests";
+
 pub fn launchctl(args: &[String]) -> Exec {
+    if cfg!(test) {
+        return Exec {
+            status: None,
+            stdout: String::new(),
+            stderr: DISABLED_IN_TESTS.to_owned(),
+        };
+    }
     match crate::platform::command("launchctl").args(args).output() {
         Ok(o) => Exec {
             status: o.status.code(),
@@ -865,16 +876,46 @@ async fn append_worker_status<O: Ops>(c: &SvcCtx<'_, O>, out: &mut Vec<String>) 
     Some(running)
 }
 
+fn has_gui_session<O: Ops>(c: &SvcCtx<'_, O>) -> bool {
+    ok(&printed(c.run, &gui(&c.uid)))
+}
+
+fn missing_gui_session_lines(uid: &str) -> [String; 2] {
+    [
+        format!(
+            "no macOS GUI login session for uid {uid} (gui/{uid} is unavailable, e.g. only SSH/tmux is left after logout); LaunchAgents stopped with it"
+        ),
+        format!(
+            "run `superaligned service install` to load them into user/{uid} now ({BOOT_NOTE}), or log in at the desktop and run `superaligned service start`"
+        ),
+    ]
+}
+
 async fn status<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
     let Some((domain, label)) = find(c) else {
         let mut out = vec![
             format!("{LABEL} is not loaded"),
             format!("agent: {}", plist_path(&c.home)),
         ];
-        if Path::new(&plist_path(&c.home)).exists() {
-            out.push("it is installed; run `superaligned service install`".to_owned());
+        let server_installed = Path::new(&plist_path(&c.home)).exists();
+        let gui_missing = !has_gui_session(c);
+        let mut gui_hint_printed = false;
+        if server_installed {
+            if gui_missing {
+                out.extend(missing_gui_session_lines(&c.uid));
+                gui_hint_printed = true;
+            } else {
+                out.push("it is installed; run `superaligned service install`".to_owned());
+            }
         }
-        let _ = append_worker_status(c, &mut out).await;
+        let worker_ok = append_worker_status(c, &mut out).await;
+        if !gui_hint_printed
+            && worker_ok == Some(false)
+            && locate_worker(&c.uid, c.run).is_none()
+            && gui_missing
+        {
+            out.extend(missing_gui_session_lines(&c.uid));
+        }
         return res(1, out, Vec::new());
     };
     let (state, pid) = parse_print(&printed(c.run, &format!("{domain}/{label}")).stdout);
@@ -898,10 +939,19 @@ async fn status<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
         format!("address: {}:{}", cfg.listen_address, cfg.listen_port),
         format!("log: {}", server_log_path(&c.home)),
     ];
+    if up
+        && let Ok(port) = u16::try_from(cfg.listen_port)
+        && let Some(info) = c.ops.startup(&cfg.listen_address, port).await
+    {
+        out.extend(format_startup_lines(&info));
+    }
     if domain.starts_with("user/") {
         out.push(BOOT_NOTE.to_owned());
     }
     let worker_ok = append_worker_status(c, &mut out).await.unwrap_or(true);
+    if !worker_ok && locate_worker(&c.uid, c.run).is_none() && !has_gui_session(c) {
+        out.extend(missing_gui_session_lines(&c.uid));
+    }
     res(u32::from(!up || !worker_ok), out, Vec::new())
 }
 
@@ -915,14 +965,41 @@ fn print_plist_path(stdout: &str) -> Option<String> {
     })
 }
 
+fn doctor_unloaded_error<O: Ops>(c: &SvcCtx<'_, O>, detail: &str) -> Vec<String> {
+    if has_gui_session(c) {
+        vec![format!(
+            "service: {detail}; run `superaligned service install`"
+        )]
+    } else {
+        let [why, how] = missing_gui_session_lines(&c.uid);
+        vec![
+            format!("service: {detail}; {why}"),
+            format!("service: {how}"),
+        ]
+    }
+}
+
 pub async fn doctor_report<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> (Vec<String>, Vec<String>) {
     let plist = plist_path(&c.home);
     let legacy_plist = plist_of(&c.home, LEGACY_LABEL);
+    let worker_plist = worker_plist_path(&c.home);
+    let legacy_worker_plist = plist_of(&c.home, LEGACY_WORKER_LABEL);
+    let worker_installed =
+        Path::new(&worker_plist).exists() || Path::new(&legacy_worker_plist).exists();
     let active_plist = if Path::new(&plist).exists() {
-        plist
+        Some(plist)
     } else if Path::new(&legacy_plist).exists() {
-        legacy_plist
+        Some(legacy_plist)
     } else {
+        None
+    };
+    let Some(active_plist) = active_plist else {
+        if worker_installed && locate_worker(&c.uid, c.run).is_none() {
+            return (
+                Vec::new(),
+                doctor_unloaded_error(c, &format!("{WORKER_LABEL} is installed but not loaded")),
+            );
+        }
         return (Vec::new(), Vec::new());
     };
     let expected = Path::new(&active_plist)
@@ -936,16 +1013,21 @@ pub async fn doctor_report<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> (Vec<Stri
     let Some((domain, label)) = loaded else {
         return (
             Vec::new(),
-            vec![format!(
-                "service: {LABEL} is installed but not loaded, so agents get no memory; run `superaligned service install`"
-            )],
+            doctor_unloaded_error(
+                c,
+                &format!("{LABEL} is installed but not loaded, so agents get no memory"),
+            ),
         );
     };
     let Ok(port) = u16::try_from(cfg.listen_port) else {
-        return (
-            vec![format!("service: {label} is loaded in {domain}")],
-            Vec::new(),
-        );
+        let mut err = Vec::new();
+        if worker_installed && locate_worker(&c.uid, c.run).is_none() {
+            err.extend(doctor_unloaded_error(
+                c,
+                &format!("{WORKER_LABEL} is installed but not loaded"),
+            ));
+        }
+        return (vec![format!("service: {label} is loaded in {domain}")], err);
     };
     let listening = !c.ops.free(&cfg.listen_address, port).await;
     let mut out = Vec::new();
@@ -964,6 +1046,12 @@ pub async fn doctor_report<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> (Vec<Stri
     }
     if domain.starts_with("user/") {
         out.push(format!("service: {BOOT_NOTE}"));
+    }
+    if worker_installed && locate_worker(&c.uid, c.run).is_none() {
+        err.extend(doctor_unloaded_error(
+            c,
+            &format!("{WORKER_LABEL} is installed but not loaded"),
+        ));
     }
     (out, err)
 }
@@ -1268,6 +1356,13 @@ pub async fn run_cloud_worker_service_with<O: Ops>(
                 ));
                 false
             });
+            if !worker_ok
+                && Path::new(&worker_plist_path(&c.home)).exists()
+                && locate_worker(&c.uid, c.run).is_none()
+                && !has_gui_session(c)
+            {
+                out.extend(missing_gui_session_lines(&c.uid));
+            }
             res(u32::from(!worker_ok), out, Vec::new())
         }
         _ => {
@@ -2435,6 +2530,245 @@ mod tests {
                 .await;
         assert_eq!(cw_start.exit_code, 0, "{:?}", cw_start.err);
         assert!(fake.has(&format!("gui/501/{WORKER_LABEL}")));
+
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn launchctl_runs_nothing_under_test() {
+        let done = launchctl(&["print".to_owned(), format!("gui/0/{WORKER_LABEL}")]);
+        assert_eq!(done.status, None);
+        assert_eq!(done.stderr, DISABLED_IN_TESTS);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn real_cloud_worker_install_fails_without_running_the_worker() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root =
+            std::env::temp_dir().join(format!("superaligned-svc-real-{}", uuid::Uuid::new_v4()));
+        let home = root.join("home");
+        let bin = root.join("bin");
+        let marker = root.join("worker-ran");
+        for d in [&home, &bin] {
+            std::fs::create_dir_all(d).unwrap_or_else(|e| panic!("mkdir {}: {e}", d.display()));
+        }
+        let worker = bin.join("superaligned-worker");
+        std::fs::write(
+            &worker,
+            format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let home_s = home.to_string_lossy().into_owned();
+        crate::cloud::save(
+            &home_s,
+            &crate::cloud::CloudProfile {
+                url: "http://127.0.0.1:9".to_owned(),
+                token: "sa_pat_test".to_owned(),
+                user_email: None,
+                user_name: None,
+                graph: None,
+                active: true,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let sys = Sys {
+            home: home_s,
+            cwd: root.to_string_lossy().into_owned(),
+            env: superaligned_engine::core::compat::env_of([(
+                "PATH",
+                bin.to_string_lossy().as_ref(),
+            )]),
+        };
+
+        let done = run_cloud_worker_service(&["install".to_owned()], &sys).await;
+
+        assert_ne!(done.exit_code, 0, "{:?}", done.out);
+        assert!(
+            done.err.join("\n").contains(DISABLED_IN_TESTS),
+            "{:?}",
+            done.err
+        );
+        assert!(!marker.exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn status_prints_startup_state_and_phase_timings() {
+        use crate::daemon::{StartupInfo, StartupPhase};
+
+        struct StartupOps;
+        impl Ops for StartupOps {
+            async fn probe(&self, _: &str, _: u16) -> Health {
+                Health::Answering
+            }
+            async fn free(&self, _: &str, _: u16) -> bool {
+                false
+            }
+            fn now(&self) -> f64 {
+                0.0
+            }
+            async fn wait(&self, _: u64) {}
+            async fn startup(&self, _: &str, _: u16) -> Option<StartupInfo> {
+                Some(StartupInfo {
+                    state: "ready".to_owned(),
+                    phases: vec![
+                        StartupPhase {
+                            name: "store open".to_owned(),
+                            ms: 23500.0,
+                        },
+                        StartupPhase {
+                            name: "listen".to_owned(),
+                            ms: 15.0,
+                        },
+                        StartupPhase {
+                            name: "derive".to_owned(),
+                            ms: 4200.0,
+                        },
+                        StartupPhase {
+                            name: "warm projection".to_owned(),
+                            ms: 1850.0,
+                        },
+                    ],
+                    warming: Vec::new(),
+                    error: None,
+                })
+            }
+        }
+
+        let h = temp();
+        let fake = Fake::new(true, &[format!("gui/501/{LABEL}")]);
+        let run = |a: &[String]| fake.call(a);
+        let ops = StartupOps;
+        let c = SvcCtx {
+            home: h.clone(),
+            uid: "501".to_owned(),
+            exe: "/opt/bin/superaligned".to_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &run,
+            ops: &ops,
+        };
+        let st = run_service_with(&cfg(), &argv(&["status"]), "/x.toml", &c).await;
+        assert_eq!(st.exit_code, 0, "{:?}", st.out);
+        assert!(st.out.iter().any(|l| l == "startup: ready"), "{:?}", st.out);
+        assert!(
+            st.out.iter().any(|l| l == "  store open: 23.5s"),
+            "{:?}",
+            st.out
+        );
+        assert!(st.out.iter().any(|l| l == "  derive: 4.2s"), "{:?}", st.out);
+        assert!(
+            st.out.iter().any(|l| l == "  warm projection: 1.9s"),
+            "{:?}",
+            st.out
+        );
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[tokio::test]
+    async fn status_and_doctor_explain_missing_macos_gui_session_and_recovery() {
+        let h = temp();
+        std::fs::write(plist_path(&h), "<plist><dict/></plist>").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(worker_plist_path(&h), "<plist><dict/></plist>")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let ops = NoOps::default();
+
+        let no_gui = Fake::new(false, &[]);
+        let run_no_gui = |a: &[String]| no_gui.call(a);
+        let c_no_gui = ctx(&h, &run_no_gui, &ops);
+
+        let st = run_service_with(&cfg(), &argv(&["status"]), "/x.toml", &c_no_gui).await;
+        assert_eq!(st.exit_code, 1, "{:?}", st.out);
+        let st_text = st.out.join("\n");
+        assert!(st_text.contains("GUI"), "{st_text}");
+        assert!(st_text.contains("gui/501"), "{st_text}");
+        assert!(st_text.contains("SSH/tmux"), "{st_text}");
+        assert!(
+            st_text.contains("superaligned service install"),
+            "{st_text}"
+        );
+        assert!(st_text.contains("user/501"), "{st_text}");
+        assert!(st_text.contains("superaligned service start"), "{st_text}");
+        assert_eq!(
+            st.out
+                .iter()
+                .filter(|l| l.contains("no macOS GUI login session"))
+                .count(),
+            1,
+            "{st_text}"
+        );
+
+        let (doc_out, doc_err) = doctor_report(&cfg(), &c_no_gui).await;
+        assert!(doc_out.is_empty(), "{doc_out:?}");
+        let doc_text = doc_err.join("\n");
+        assert!(doc_text.contains("installed but not loaded"), "{doc_text}");
+        assert!(doc_text.contains("GUI"), "{doc_text}");
+        assert!(doc_text.contains("gui/501"), "{doc_text}");
+        assert!(
+            doc_text.contains("superaligned service install"),
+            "{doc_text}"
+        );
+        assert!(doc_text.contains("user/501"), "{doc_text}");
+        assert!(
+            doc_text.contains("superaligned service start"),
+            "{doc_text}"
+        );
+
+        let cloud_st = run_cloud_worker_service_with(
+            &argv(&["status"]),
+            "https://app.superaligned.to",
+            &c_no_gui,
+        )
+        .await;
+        assert_eq!(cloud_st.exit_code, 1, "{:?}", cloud_st.out);
+        let cloud_text = cloud_st.out.join("\n");
+        assert!(cloud_text.contains("GUI"), "{cloud_text}");
+        assert!(
+            cloud_text.contains("superaligned service install"),
+            "{cloud_text}"
+        );
+
+        let srv_only_user = Fake::new(false, &[format!("user/501/{LABEL}")]);
+        let run_srv_only = |a: &[String]| srv_only_user.call(a);
+        let c_srv_only = ctx(&h, &run_srv_only, &ops);
+        let (_, worker_doc_err) = doctor_report(&cfg(), &c_srv_only).await;
+        let worker_doc_text = worker_doc_err.join("\n");
+        assert!(worker_doc_text.contains(WORKER_LABEL), "{worker_doc_text}");
+        assert!(worker_doc_text.contains("GUI"), "{worker_doc_text}");
+        assert!(
+            worker_doc_text.contains("superaligned service install"),
+            "{worker_doc_text}"
+        );
+
+        let with_gui = Fake::new(true, &[]);
+        let run_with_gui = |a: &[String]| with_gui.call(a);
+        let c_with_gui = ctx(&h, &run_with_gui, &ops);
+        let st_gui = run_service_with(&cfg(), &argv(&["status"]), "/x.toml", &c_with_gui).await;
+        assert_eq!(st_gui.exit_code, 1, "{:?}", st_gui.out);
+        let st_gui_text = st_gui.out.join("\n");
+        assert!(
+            st_gui_text.contains("it is installed; run `superaligned service install`"),
+            "{st_gui_text}"
+        );
+        assert!(
+            !st_gui_text.contains("no macOS GUI login session"),
+            "{st_gui_text}"
+        );
+
+        let (_, doc_gui_err) = doctor_report(&cfg(), &c_with_gui).await;
+        let doc_gui_text = doc_gui_err.join("\n");
+        assert!(
+            doc_gui_text.contains("installed but not loaded"),
+            "{doc_gui_text}"
+        );
+        assert!(
+            !doc_gui_text.contains("no macOS GUI login session"),
+            "{doc_gui_text}"
+        );
 
         let _ = std::fs::remove_dir_all(&h);
     }

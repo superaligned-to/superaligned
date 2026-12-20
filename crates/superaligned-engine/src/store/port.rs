@@ -215,8 +215,53 @@ pub struct ReuseMetricsAggregate {
 }
 
 pub const INJECTION_EVENT_KIND: &str = "memory.injected";
+pub const USEFULNESS_EVENT_KIND: &str = "memory.usefulness";
+pub const USED_EVENT_KIND: &str = "memory.used";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsageField {
+    Delivered,
+    Judged,
+    Used,
+    Misleading,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetractionCandidateRow {
+    pub id: String,
+    pub content_preview: String,
+    pub delivered: i64,
+    pub judged: i64,
+    pub used: i64,
+    pub misleading: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+}
+
+#[must_use]
+pub fn utilization_rate(used: usize, judged: usize) -> f64 {
+    if judged == 0 {
+        0.0
+    } else {
+        used as f64 / judged as f64
+    }
+}
+
+#[must_use]
+pub fn percentile_disc(samples: &[f64], p: f64) -> Option<f64> {
+    let mut sorted: Vec<f64> = samples.iter().copied().filter(|v| v.is_finite()).collect();
+    if sorted.is_empty() {
+        return None;
+    }
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let idx = ((p * sorted.len() as f64).ceil() as usize)
+        .saturating_sub(1)
+        .min(sorted.len() - 1);
+    sorted.get(idx).copied()
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct InjectionMetrics {
     pub injections: usize,
     pub memories_injected: usize,
@@ -226,6 +271,8 @@ pub struct InjectionMetrics {
     pub in_session_repeats: usize,
     pub tokens_p50: usize,
     pub tokens_p95: usize,
+    pub recall_ms_p50: Option<f64>,
+    pub recall_ms_p95: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,13 +286,25 @@ pub struct InjectionAgeBuckets {
     pub unknown: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InjectionQuality {
     pub sessions: usize,
     pub items: usize,
     pub echo: usize,
     pub late: usize,
+    #[serde(default)]
+    pub used: usize,
+    #[serde(default)]
+    pub judged: usize,
+    #[serde(default)]
+    pub misleading: usize,
+    #[serde(default)]
+    pub utilization: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_ms_p50: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_ms_p95: Option<f64>,
     pub age: InjectionAgeBuckets,
     pub kinds: BTreeMap<String, usize>,
 }
@@ -256,6 +315,10 @@ impl InjectionQuality {
         self.items += other.items;
         self.echo += other.echo;
         self.late += other.late;
+        self.used += other.used;
+        self.judged += other.judged;
+        self.misleading += other.misleading;
+        self.utilization = utilization_rate(self.used, self.judged);
         self.age.under_1h += other.age.under_1h;
         self.age.under_1d += other.age.under_1d;
         self.age.under_7d += other.age.under_7d;
@@ -268,11 +331,12 @@ impl InjectionQuality {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SessionInjectionQuality {
     pub session_key: String,
     pub agent: String,
     pub quality: InjectionQuality,
+    pub recall_ms_samples: Vec<f64>,
 }
 
 pub trait StorageLike: Send + Sync {
@@ -426,6 +490,24 @@ pub trait StorageLike: Send + Sync {
         id: &str,
         at_iso: &str,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    fn bump_usage(
+        &self,
+        ids: &[String],
+        field: UsageField,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        let _ = (ids, field);
+        std::future::ready(Ok(()))
+    }
+
+    fn retraction_candidates(
+        &self,
+        min_misleading: i64,
+        workspace: Option<&str>,
+    ) -> impl Future<Output = Result<Vec<RetractionCandidateRow>, StoreError>> + Send {
+        let _ = (min_misleading, workspace);
+        std::future::ready(Ok(Vec::new()))
+    }
     fn erase_node(&self, id: &str) -> impl Future<Output = Result<bool, StoreError>> + Send {
         let _ = id;
         std::future::ready(Ok(false))
@@ -468,6 +550,15 @@ pub trait StorageLike: Send + Sync {
     ) -> impl Future<Output = Result<Vec<Node>, StoreError>> + Send {
         let _ = rev;
         std::future::ready(Ok(Vec::new()))
+    }
+
+    fn node_changes(
+        &self,
+        from_rev: i64,
+        to_rev: i64,
+    ) -> impl Future<Output = Result<Option<Vec<String>>, StoreError>> + Send {
+        let _ = (from_rev, to_rev);
+        std::future::ready(Ok(None))
     }
 
     fn edges_at(

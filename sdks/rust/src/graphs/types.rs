@@ -427,6 +427,12 @@ pub struct LexicalSearch {
     offset: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     timeout_ms: Option<u32>,
+    #[serde(rename = "taskContext", skip_serializing_if = "Option::is_none")]
+    task_context: Option<String>,
+    #[serde(rename = "sessionKey", skip_serializing_if = "Option::is_none")]
+    session_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace: Option<String>,
 }
 
 impl LexicalSearch {
@@ -438,6 +444,9 @@ impl LexicalSearch {
             limit: None,
             offset: None,
             timeout_ms: None,
+            task_context: None,
+            session_key: None,
+            workspace: None,
         }
     }
 
@@ -468,6 +477,24 @@ impl LexicalSearch {
     #[must_use]
     pub fn timeout_ms(mut self, timeout_ms: u32) -> Self {
         self.timeout_ms = Some(timeout_ms);
+        self
+    }
+
+    #[must_use]
+    pub fn task_context(mut self, mode: impl Into<String>) -> Self {
+        self.task_context = Some(mode.into());
+        self
+    }
+
+    #[must_use]
+    pub fn session_key(mut self, key: impl Into<String>) -> Self {
+        self.session_key = Some(key.into());
+        self
+    }
+
+    #[must_use]
+    pub fn workspace(mut self, workspace: impl Into<String>) -> Self {
+        self.workspace = Some(workspace.into());
         self
     }
 }

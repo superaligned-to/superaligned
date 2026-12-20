@@ -9,7 +9,9 @@ use super::service::{
     Exec, absolute, find_worker_binary, is_legacy_binary_path, res, unit_uses_legacy_home_config,
 };
 use super::systemd::exec;
-use crate::daemon::{Health, Ops, RealOps, await_answer, server_log_path, worker_log_path};
+use crate::daemon::{
+    Health, Ops, RealOps, await_answer, format_startup_lines, server_log_path, worker_log_path,
+};
 use crate::harness::aclp::{
     read_worker_aclp_listen_address, read_worker_aclp_port, worker_config_path,
 };
@@ -1093,6 +1095,12 @@ async fn status<O: Ops>(cfg: &Config, c: &WinCtx<'_, O>) -> CommandResult {
         format!("address: {}:{}", cfg.listen_address, cfg.listen_port),
         format!("log: {}", server_log_path(&c.home)),
     ];
+    if up
+        && let Ok(port) = u16::try_from(cfg.listen_port)
+        && let Some(info) = c.ops.startup(&cfg.listen_address, port).await
+    {
+        out.extend(format_startup_lines(&info));
+    }
     let worker_ok = append_worker_status(c, &mut out).await.unwrap_or(true);
     res(u32::from(!up || !worker_ok), out, Vec::new())
 }
@@ -1401,6 +1409,9 @@ pub async fn run<O: Ops>(
 }
 
 pub fn spawn_detached(spec: &SpawnSpec) -> Result<u32, String> {
+    if cfg!(test) {
+        return Err(super::service::DISABLED_IN_TESTS.to_owned());
+    }
     if let Some(parent) = Path::new(&spec.log_path).parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
@@ -2533,5 +2544,29 @@ mod tests {
         assert_eq!(ops.waits.load(Ordering::SeqCst), 4);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn spawn_detached_runs_nothing_under_test() {
+        let root =
+            std::env::temp_dir().join(format!("superaligned-spawn-{}", uuid::Uuid::new_v4()));
+        let marker = root.join("ran");
+        let spec = SpawnSpec {
+            exe: "sh".to_owned(),
+            args: vec!["-c".to_owned(), format!("touch '{}'", marker.display())],
+            working_dir: String::new(),
+            env_path: "/usr/bin:/bin".to_owned(),
+            home: String::new(),
+            log_path: root.join("spawn.log").to_string_lossy().into_owned(),
+        };
+
+        let done = spawn_detached(&spec);
+
+        assert_eq!(
+            done,
+            Err(super::super::service::DISABLED_IN_TESTS.to_owned())
+        );
+        assert!(!marker.exists());
+        assert!(!root.exists());
     }
 }

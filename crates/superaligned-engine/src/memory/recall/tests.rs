@@ -1055,3 +1055,113 @@ fn subcomponent_retired_attribute_does_not_archive_entire_project_entity() {
     );
     assert_eq!(res.telemetry.filtered_by_archived, 0);
 }
+
+#[test]
+fn recall_drops_expired_and_ended_task_memories_while_keeping_live_task_and_durable_preference() {
+    use crate::core::temporal::parse_instant;
+    use crate::core::write_envelope::{
+        EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in,
+    };
+
+    let seal = |id: &str,
+                content: &str,
+                category: &str,
+                created: &str,
+                scope: Option<&str>,
+                tags: Option<Vec<&str>>,
+                invalid_at: Option<&str>| {
+        let env = compose_memory_envelope_in(
+            &MemoryWriteInput {
+                id: Some(id.to_owned()),
+                content: content.to_owned(),
+                category: category.to_owned(),
+                source: "write".to_owned(),
+                namespace: "team".to_owned(),
+                scope: scope.map(str::to_owned),
+                tags: tags.map(|list| list.into_iter().map(str::to_owned).collect()),
+                invalid_at: invalid_at.map(str::to_owned),
+                ..MemoryWriteInput::default()
+            },
+            &EnvelopeContext {
+                now: created.to_owned(),
+                session_key: "sess-1".to_owned(),
+            },
+            &crate::memory::FIXTURE,
+        )
+        .unwrap_or_else(|err| panic!("{err}"));
+        MemoryFile {
+            locator: format!("team/memories/{id}.md"),
+            frontmatter: env.frontmatter,
+            content: env.content,
+        }
+    };
+
+    let expired_task = seal(
+        "task-expired",
+        "Merge ORB-785 PR and push the release branch after CI passes",
+        "fact",
+        "2026-06-01T00:00:00.000Z",
+        Some("task"),
+        Some(vec!["task:orb-785"]),
+        None,
+    );
+    let mut ended_early = seal(
+        "task-ended",
+        "Merge PR #84 and push the release branch v0.6.14",
+        "fact",
+        "2026-06-04T00:00:00.000Z",
+        Some("task"),
+        Some(vec!["task:pr#84"]),
+        None,
+    );
+    ended_early.frontmatter.set(
+        "invalid_at",
+        Value::String("2026-06-04T12:00:00.000Z".into()),
+    );
+    let live_task = seal(
+        "task-live",
+        "Merge PR #92 and push the release branch once staging turns green",
+        "fact",
+        "2026-06-04T00:00:00.000Z",
+        Some("task"),
+        Some(vec!["task:pr#92"]),
+        None,
+    );
+    let durable_pref = seal(
+        "durable-pref",
+        "The user wants completed PR work merged to main before pushing the release branch",
+        "preference",
+        "2026-06-01T00:00:00.000Z",
+        Some("user"),
+        None,
+        None,
+    );
+
+    let source = source_of(&[expired_task, ended_early, live_task, durable_pref]);
+    let as_of_ms =
+        parse_instant("2026-06-05T00:00:00.000Z").unwrap_or_else(|| panic!("invalid test instant"));
+    let req = RecallRequest {
+        as_of_ms: Some(as_of_ms),
+        ..RecallRequest::new("merge the PR and push the release branch", "team")
+            .with_limit(10)
+            .with_budget(4000, 1000)
+    };
+    let res = run(&source, &req).unwrap_or_else(|e| panic!("{e}"));
+    let got = ids(&res);
+    assert!(
+        !got.iter().any(|id| id == "task-expired"),
+        "expired task memory must be dropped: {got:?}"
+    );
+    assert!(
+        !got.iter().any(|id| id == "task-ended"),
+        "early-ended task memory must be dropped: {got:?}"
+    );
+    assert!(
+        got.iter().any(|id| id == "task-live"),
+        "in-TTL task memory must be returned: {got:?}"
+    );
+    assert!(
+        got.iter().any(|id| id == "durable-pref"),
+        "durable preference must be returned: {got:?}"
+    );
+}

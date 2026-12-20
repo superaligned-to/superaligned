@@ -21,7 +21,7 @@ pub const PROMPT: &str = "You keep a knowledge graph up to date from what an age
 
 Keep only: durable facts, architectural or product decisions with their reasons, explicit user preferences, constraints, and corrections, canonical named entities (people, projects, companies, tools, topics, resources), reusable procedures, and updates or corrections to what the graph already holds.
 Discard by default: routine coding, debugging steps, temporary branches or worktrees, PIDs, command or test output, changes already recorded in git, chatter, greetings, acknowledgements, tool noise, transient status, and secrets such as keys, tokens, and passwords. If a session contains only those, write nothing.
-Scope what you keep to where it holds. A procedure you derive from commands or tool calls the agent ran, rather than one the user stated, is origin=\"inferred\": one run shows what happened once, not a rule for every checkout, worktree, or session. Instructions addressed to a delegated agent or role (a subagent, Task, or Agent brief, a prompt that assigns a role such as \"you are a read-only reviewer\", or a user message telling a reviewer, worker, or subagent how to behave) are not workspace or user rules: keep them only if they are durable for that role, name the role in the content, and tag the write \"role:<role>\" in lowercase (such as role:reviewer).
+Scope what you keep to where it holds. A procedure you derive from commands or tool calls the agent ran, rather than one the user stated, is origin=\"inferred\": one run shows what happened once, not a rule for every checkout, worktree, or session. Instructions addressed to a delegated agent or role (a subagent, Task, or Agent brief, a prompt that assigns a role such as \"you are a read-only reviewer\", or a user message telling a reviewer, worker, or subagent how to behave) are not workspace or user rules: keep them only if they are durable for that role, name the role in the content, and tag the write \"role:<role>\" in lowercase (such as role:reviewer). Prompts that open a subagent, Task, or automation session (workflow harness or computed task text, squad, lead, builder, or reviewer briefs) and imperative orders for a single task, card, ticket, run, or session are task-scoped: never store them as a durable principle, preference, correction, or constraint, and write nothing for them unless they hold a durable fact or active task instruction worth recalling while the task is open. The engine rejects untagged rule writes that read as task briefs. When you do record an active one-off task instruction, write it with scope=\"task\" and tag it \"task:<ref>\" naming its PR, ticket, or session (such as task:pr#84 or task:orb-785) so it auto-expires after 3 days. When a later session shows that task merged or closed, search for its task:<ref> memories and end them via {\"op\":\"update_lifecycle\",\"target_id\":\"<memory id>\",\"invalid_at\":\"<now>\"}. If a one-off task instruction also reflects a durable user preference underneath (for example, that the user wants work merged to main), store that durable preference as a separate scope=\"user\" write.
 
 1. Call ontology_get first and use only the node and edge types it declares. Pick the best-fitting entity type (such as project, tool, resource, topic, person, or company) rather than defaulting everything to project. Use canonical repository or project names (for example superaligned), never ephemeral worktree paths or folder names (such as superaligned-release-3276) or ticket IDs (such as END-3844) as project entities.
 2. Read before you write: search for what the graph already holds (search, list) and inspect matches (get, neighbors). If nothing new is worth keeping, stop and write nothing.
@@ -2704,6 +2704,13 @@ mod tests {
             copilot_prompt(Path::new("/tmp/copilot.cmd"), multiline),
             multiline
         );
+    }
+
+    #[test]
+    fn prompt_marks_subagent_and_single_task_orders_as_task_scoped() {
+        assert!(PROMPT.contains("subagent, Task, or automation session"));
+        assert!(PROMPT.contains("imperative orders for a single task"));
+        assert!(PROMPT.contains("are task-scoped"));
     }
 
     #[test]

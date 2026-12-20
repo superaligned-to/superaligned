@@ -5,7 +5,9 @@ use superaligned_engine::service::config::Config;
 
 use super::init;
 use super::service::{Exec, absolute, find_worker_binary, res};
-use crate::daemon::{Health, Ops, RealOps, await_answer, server_log_path, worker_log_path};
+use crate::daemon::{
+    Health, Ops, RealOps, await_answer, format_startup_lines, server_log_path, worker_log_path,
+};
 use crate::harness::aclp::{
     read_worker_aclp_listen_address, read_worker_aclp_port, worker_config_path,
 };
@@ -755,6 +757,12 @@ async fn status<O: Ops>(cfg: &Config, c: &Linux<'_, O>) -> CommandResult {
         format!("address: {}:{}", cfg.listen_address, cfg.listen_port),
         format!("log: {}", server_log_path(&c.home)),
     ];
+    if up
+        && let Ok(port) = u16::try_from(cfg.listen_port)
+        && let Some(info) = c.ops.startup(&cfg.listen_address, port).await
+    {
+        out.extend(format_startup_lines(&info));
+    }
 
     out.extend(linger_note(c));
     let worker_ok = append_worker_status(c, &mut out).await.unwrap_or(true);
@@ -1030,6 +1038,13 @@ pub async fn run<O: Ops>(
 }
 
 pub fn exec(program: &str, args: &[&str]) -> Exec {
+    if cfg!(test) {
+        return Exec {
+            status: None,
+            stdout: String::new(),
+            stderr: super::service::DISABLED_IN_TESTS.to_owned(),
+        };
+    }
     match crate::platform::command(program)
         .args(args)
         .stdin(std::process::Stdio::null())
@@ -2173,6 +2188,125 @@ mod tests {
                 .any(|l| l == "systemctl --user restart superaligned-worker.service")
         );
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn exec_runs_nothing_under_test() {
+        let marker =
+            std::env::temp_dir().join(format!("superaligned-exec-{}", uuid::Uuid::new_v4()));
+        let script = format!("touch '{}'", marker.display());
+
+        let done = exec("sh", &["-c", &script]);
+
+        assert_eq!(done.status, None);
+        assert_eq!(done.stderr, super::super::service::DISABLED_IN_TESTS);
+        assert!(!marker.exists());
+    }
+
+    #[tokio::test]
+    async fn status_prints_startup_state_and_phase_timings() {
+        use crate::daemon::{StartupInfo, StartupPhase};
+
+        struct StartupOps;
+        impl Ops for StartupOps {
+            async fn probe(&self, _: &str, _: u16) -> Health {
+                Health::Answering
+            }
+            async fn free(&self, _: &str, _: u16) -> bool {
+                false
+            }
+            fn now(&self) -> f64 {
+                0.0
+            }
+            async fn wait(&self, _: u64) {}
+            async fn startup(&self, _: &str, _: u16) -> Option<StartupInfo> {
+                Some(StartupInfo {
+                    state: "starting".to_owned(),
+                    phases: vec![
+                        StartupPhase {
+                            name: "store open".to_owned(),
+                            ms: 1200.0,
+                        },
+                        StartupPhase {
+                            name: "listen".to_owned(),
+                            ms: 50.0,
+                        },
+                        StartupPhase {
+                            name: "ontology".to_owned(),
+                            ms: 300.0,
+                        },
+                    ],
+                    warming: vec!["default".to_owned()],
+                    error: None,
+                })
+            }
+        }
+
+        let root =
+            std::env::temp_dir().join(format!("superaligned-systemd-st-{}", uuid::Uuid::new_v4()));
+        let home = root.to_string_lossy().into_owned();
+        let unit = unit_path(&home);
+        if let Some(parent) = Path::new(&unit).parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(&unit, "[Unit]\n");
+        let run = |cmd: &str, args: &[&str]| {
+            if cmd == "systemctl" && args.contains(&"is-active") {
+                return Exec {
+                    status: Some(0),
+                    stdout: "active\n".to_owned(),
+                    stderr: String::new(),
+                };
+            }
+            if cmd == "systemctl" && args.contains(&"--property=MainPID") {
+                return Exec {
+                    status: Some(0),
+                    stdout: "4242\n".to_owned(),
+                    stderr: String::new(),
+                };
+            }
+            Exec {
+                status: Some(0),
+                stdout: "yes\n".to_owned(),
+                stderr: String::new(),
+            }
+        };
+        let ops = StartupOps;
+        let c = Linux {
+            home: home.clone(),
+            xdg_config_home: None,
+            user: "alice".to_owned(),
+            exe: "/usr/local/bin/superaligned".to_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &run,
+            ops: &ops,
+        };
+        let cfg =
+            superaligned_engine::service::config::parse_config(&serde_json::json!({}), &Env::new())
+                .unwrap_or_else(|e| panic!("{e:?}"));
+        let st = super::status(&cfg, &c).await;
+        assert_eq!(st.exit_code, 0, "{:?}", st.out);
+        assert!(
+            st.out.iter().any(|l| l == "startup: starting"),
+            "{:?}",
+            st.out
+        );
+        assert!(
+            st.out.iter().any(|l| l == "  warming: default"),
+            "{:?}",
+            st.out
+        );
+        assert!(
+            st.out.iter().any(|l| l == "  store open: 1.2s"),
+            "{:?}",
+            st.out
+        );
+        assert!(
+            st.out.iter().any(|l| l == "  ontology: 0.3s"),
+            "{:?}",
+            st.out
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

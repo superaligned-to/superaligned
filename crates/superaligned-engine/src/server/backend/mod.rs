@@ -8,25 +8,84 @@ mod mcp;
 mod playbooks;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::server::routes::Route;
-use crate::server::seam::{Backend, CURSOR_INVALID, Call, Fail, Fut, McpCall, Out};
+use crate::server::seam::{Backend, CURSOR_INVALID, Call, Fail, Fut, McpCall, Out, WARMING};
+use crate::server::startup::{DefaultState, Startup, WaitOntologyError};
 use crate::service::fault::Fault;
+use crate::service::ontology::DEFAULT_ONTOLOGY_GRAPH;
 use crate::service::service::{GraphServices, MemoryService};
-use crate::store::port::StorageLike;
+use crate::store::postgres::PostgresStorage;
+use crate::store::schema::DEFAULT_GRAPH;
 use serde_json::Value;
 
-pub struct ServiceBackend<S: StorageLike + 'static> {
-    pub svc: Arc<MemoryService<S>>,
+pub const DEFAULT_WARM_WAIT: Duration = Duration::from_secs(5);
+
+#[derive(Clone)]
+pub struct ServiceBackend {
     pub graphs: Arc<GraphServices>,
+    pub startup: Arc<Startup>,
+    pub warm_wait: Duration,
 }
 
-impl<S: StorageLike + 'static> Clone for ServiceBackend<S> {
-    fn clone(&self) -> Self {
+impl ServiceBackend {
+    #[must_use]
+    pub fn new(graphs: Arc<GraphServices>, startup: Arc<Startup>, warm_wait: Duration) -> Self {
         Self {
-            svc: Arc::clone(&self.svc),
-            graphs: Arc::clone(&self.graphs),
+            graphs,
+            startup,
+            warm_wait,
         }
+    }
+
+    pub(crate) async fn ensure_ontology_ready(&self) -> Result<(), Fail> {
+        let deadline = tokio::time::Instant::now() + self.warm_wait;
+        self.wait_ontology_until(deadline, DEFAULT_GRAPH).await
+    }
+
+    async fn wait_ontology_until(
+        &self,
+        deadline: tokio::time::Instant,
+        graph: &str,
+    ) -> Result<(), Fail> {
+        match self.startup.wait_ontology_until(deadline).await {
+            Ok(()) => Ok(()),
+            Err(WaitOntologyError::Warming) => Err(Fail::coded(
+                503,
+                WARMING,
+                format!("graph {graph} is warming up; retry shortly"),
+            )),
+            Err(WaitOntologyError::Failed(msg)) => {
+                Err(Fail::new(503, format!("server startup failed: {msg}")))
+            }
+        }
+    }
+
+    pub(crate) async fn graph_service(
+        &self,
+        name: &str,
+    ) -> Result<Arc<MemoryService<PostgresStorage>>, Fail> {
+        let deadline = tokio::time::Instant::now() + self.warm_wait;
+        if name == DEFAULT_GRAPH || name == DEFAULT_ONTOLOGY_GRAPH {
+            self.wait_ontology_until(deadline, name).await?;
+            if name == DEFAULT_GRAPH && self.startup.default_state() == DefaultState::Failed {
+                let msg = self
+                    .startup
+                    .error()
+                    .unwrap_or_else(|| "default graph startup failed".to_owned());
+                return Err(Fail::new(503, format!("server startup failed: {msg}")));
+            }
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        self.graphs
+            .get_bounded(name, remaining)
+            .await
+            .map_err(|f| fail_of(&f))
+    }
+
+    pub(crate) async fn default_graph(&self) -> Result<Arc<MemoryService<PostgresStorage>>, Fail> {
+        self.graph_service(DEFAULT_GRAPH).await
     }
 }
 
@@ -42,6 +101,7 @@ pub fn fail_of(fault: &Fault) -> Fail {
             ServiceCode::BadRequest => Fail::new(400, e.msg.clone()),
             ServiceCode::CursorInvalid => Fail::coded(400, CURSOR_INVALID, e.msg.clone()),
             ServiceCode::Unavailable => Fail::new(503, e.msg.clone()),
+            ServiceCode::Warming => Fail::coded(503, WARMING, e.msg.clone()),
         },
         Fault::Range(m) => Fail::range(m.clone()),
         Fault::NotAllowed(m) | Fault::Internal(m) => Fail::other(m.clone()),
@@ -94,9 +154,22 @@ fn reject_nul<P>(call: &Call<'_, P>) -> Result<(), Fail> {
     }
 }
 
-impl<S: StorageLike + 'static, P: Send + Sync + 'static> Backend<P> for ServiceBackend<S> {
+impl<P: Send + Sync + 'static> Backend<P> for ServiceBackend {
     fn ready(&self) -> Fut<'_, Vec<&'static str>> {
-        Box::pin(self.svc.readiness())
+        Box::pin(async move {
+            match self.startup.default_state() {
+                DefaultState::Starting => vec![WARMING],
+                DefaultState::Failed => vec!["startup_failed"],
+                DefaultState::Ready => match self.graphs.held_service(DEFAULT_GRAPH) {
+                    Some(svc) => svc.readiness().await,
+                    None => vec![WARMING],
+                },
+            }
+        })
+    }
+
+    fn startup(&self) -> Option<Value> {
+        Some(self.startup.to_json(&self.graphs.warming_names()))
     }
 
     fn routes(&self) -> &[Route] {
