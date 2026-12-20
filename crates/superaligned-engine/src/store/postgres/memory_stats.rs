@@ -8,7 +8,7 @@ use crate::store::port::{
     AgentReuseRow, CrossHarnessFlowRow, DailyReuseRow, GraphEventQuery, GraphEventRecord,
     GraphEventWrite, INJECTION_EVENT_KIND, InjectionAgeBuckets, InjectionMetrics, InjectionQuality,
     RecallEventRecord, RecentTransferRow, ReuseMetricsAggregate, SessionInjectionQuality,
-    StoredRecallEvent,
+    StoredRecallEvent, USEFULNESS_EVENT_KIND, utilization_rate,
 };
 
 const LOCK_RECORDS: &str = "select id from nodes \
@@ -283,6 +283,36 @@ from per_item\
 ), \
 kinds as (\
 select sk, agent, kind, count(*)::bigint as n from labeled group by 1, 2, 3\
+), \
+usefulness_ev as (\
+select coalesce(nullif(btrim(ge.session_key), ''), 'event:' || ge.id::text) as sk, \
+coalesce(nullif(btrim(ge.agent), ''), 'unknown') as agent, \
+case when jsonb_typeof(ge.payload->'used') = 'number' then (ge.payload->>'used')::numeric::bigint else 0 end as used_n, \
+case when jsonb_typeof(ge.payload->'unused') = 'number' then (ge.payload->>'unused')::numeric::bigint else 0 end as unused_n, \
+case when jsonb_typeof(ge.payload->'misleading') = 'number' then (ge.payload->>'misleading')::numeric::bigint else 0 end as misleading_n, \
+ge.payload->'items' as items_arr \
+from graph_events ge \
+where ge.kind = $2 and ge.at >= $3::text::timestamptz $WS_PRED$\
+), \
+usefulness_row as (\
+select ue.sk, ue.agent, \
+case when jsonb_typeof(ue.items_arr) = 'array' and jsonb_array_length(ue.items_arr) > 0 then \
+(select count(*)::bigint from jsonb_array_elements(ue.items_arr) it where it->>'verdict' = 'used') \
+else ue.used_n end as used_cnt, \
+case when jsonb_typeof(ue.items_arr) = 'array' and jsonb_array_length(ue.items_arr) > 0 then \
+(select count(*)::bigint from jsonb_array_elements(ue.items_arr) it where it->>'verdict' = 'misleading') \
+else ue.misleading_n end as misleading_cnt, \
+case when jsonb_typeof(ue.items_arr) = 'array' and jsonb_array_length(ue.items_arr) > 0 then \
+(select count(*)::bigint from jsonb_array_elements(ue.items_arr) it where it->>'verdict' in ('used', 'unused', 'misleading')) \
+else ue.used_n + ue.unused_n + ue.misleading_n end as judged_cnt \
+from usefulness_ev ue\
+), \
+usefulness as (\
+select sk, agent, \
+coalesce(sum(used_cnt), 0)::bigint as used, \
+coalesce(sum(judged_cnt), 0)::bigint as judged, \
+coalesce(sum(misleading_cnt), 0)::bigint as misleading \
+from usefulness_row group by 1, 2\
 ) \
 select l.sk, l.agent, count(*)::bigint, \
 count(*) filter (where l.echo)::bigint, \
@@ -293,16 +323,22 @@ count(*) filter (where l.age = 'under7d')::bigint, \
 count(*) filter (where l.age = 'under30d')::bigint, \
 count(*) filter (where l.age = 'older')::bigint, \
 count(*) filter (where l.age = 'unknown')::bigint, \
-(select jsonb_object_agg(k.kind, k.n) from kinds k where k.sk = l.sk and k.agent = l.agent)::text \
-from labeled l group by l.sk, l.agent \
+(select jsonb_object_agg(k.kind, k.n) from kinds k where k.sk = l.sk and k.agent = l.agent)::text, \
+coalesce(u.used, 0)::bigint, \
+coalesce(u.judged, 0)::bigint, \
+coalesce(u.misleading, 0)::bigint \
+from labeled l \
+left join usefulness u on u.sk = l.sk and u.agent = l.agent \
+group by l.sk, l.agent, u.used, u.judged, u.misleading \
 order by count(*) desc, l.sk collate \"C\" asc, l.agent collate \"C\" asc";
 
 fn injection_quality_sql(with_ws: bool) -> String {
     let ws_pred = if with_ws {
-        "and lower(btrim(coalesce(ge.workspace, ''))) = lower(btrim($3))"
+        "and lower(btrim(coalesce(ge.workspace, ''))) = lower(btrim($4))"
     } else {
         ""
     };
+    let tail = INJECTION_QUALITY_TAIL.replace("$WS_PRED$", ws_pred);
     format!(
         "with ev as (\
         select ge.id, ge.at, ge.payload, \
@@ -310,9 +346,9 @@ fn injection_quality_sql(with_ws: bool) -> String {
         coalesce(nullif(btrim(ge.agent), ''), 'unknown') as agent, \
         coalesce(ge.payload->>'hookEvent', '') as hook \
         from graph_events ge \
-        where ge.kind = $1 and ge.at >= $2::text::timestamptz \
+        where ge.kind = $1 and ge.at >= $3::text::timestamptz \
         and coalesce(ge.payload->>'holdout', '') <> 'true' {ws_pred}\
-        {INJECTION_QUALITY_TAIL}"
+        {tail}"
     )
 }
 
@@ -655,7 +691,12 @@ impl Backend {
                     .client()
                     .query(
                         &injection_quality_sql(true),
-                        &[&INJECTION_EVENT_KIND, &since_iso, &ws],
+                        &[
+                            &INJECTION_EVENT_KIND,
+                            &USEFULNESS_EVENT_KIND,
+                            &since_iso,
+                            &ws,
+                        ],
                     )
                     .await
             }
@@ -664,7 +705,7 @@ impl Backend {
                     .client()
                     .query(
                         &injection_quality_sql(false),
-                        &[&INJECTION_EVENT_KIND, &since_iso],
+                        &[&INJECTION_EVENT_KIND, &USEFULNESS_EVENT_KIND, &since_iso],
                     )
                     .await
             }
@@ -680,6 +721,9 @@ impl Backend {
                     })?,
                     None => BTreeMap::new(),
                 };
+                let used = n(12);
+                let judged = n(13);
+                let misleading = n(14);
                 Ok(SessionInjectionQuality {
                     session_key: row.get(0),
                     agent: row.get(1),
@@ -688,6 +732,10 @@ impl Backend {
                         items: n(2),
                         echo: n(3),
                         late: n(4),
+                        used,
+                        judged,
+                        misleading,
+                        utilization: utilization_rate(used, judged),
                         age: InjectionAgeBuckets {
                             under_1h: n(5),
                             under_1d: n(6),

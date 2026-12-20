@@ -54,6 +54,7 @@ fn worker_cfg(eng_addr: std::net::SocketAddr, dir: &std::path::Path) -> WorkerCo
         include_playbooks: true,
         min_relevance: None,
         holdout_rate: 0.0,
+        usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
         telemetry: WorkerTelemetryConfig::default(),
@@ -429,6 +430,7 @@ async fn routed_session_also_reads_user_level_kinds_from_the_default_graph() {
         include_playbooks: true,
         min_relevance: None,
         holdout_rate: 0.0,
+        usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
         telemetry: WorkerTelemetryConfig::default(),
@@ -1293,6 +1295,415 @@ async fn stale_repo_memories_are_dropped_before_injection() {
     let _ = serve_task.await;
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&repo);
+}
+
+#[tokio::test]
+async fn session_end_emits_memory_usefulness_and_respects_flag_and_holdout() {
+    let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let events_route = Arc::clone(&events);
+
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(_body): Json<Value>| async move {
+                Json(json!({
+                    "context": "",
+                    "truncated": false,
+                    "includedMemories": [],
+                    "omitted": [],
+                    "settings": {},
+                    "memories": [
+                        {
+                            "id": "mem-path",
+                            "content": "Always validate billing inputs in src/foo.rs before writing.",
+                            "category": "fact"
+                        },
+                        {
+                            "id": "mem-quote",
+                            "content": "Use `pg_dump --format=custom` before running schema migrations.",
+                            "category": "procedure"
+                        },
+                        {
+                            "id": "mem-unused",
+                            "content": "Redis sentinel failover runs on port 26379 in staging.",
+                            "category": "fact"
+                        },
+                        {
+                            "id": "mem-wrong",
+                            "content": "Legacy billing deploys use heroku pipelines.",
+                            "category": "fact"
+                        }
+                    ],
+                    "trace": {
+                        "dropped": [],
+                        "selected": [
+                            {"id": "mem-path", "score": 1.35},
+                            {"id": "mem-quote", "score": 1.25},
+                            {"id": "mem-unused", "score": 1.15},
+                            {"id": "mem-wrong", "score": 1.05}
+                        ]
+                    }
+                }))
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| {
+                let sink = Arc::clone(&events_route);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(body.clone());
+                    }
+                    Json(json!({
+                        "event": {
+                            "id": 1,
+                            "at": "2026-12-20T00:00:00.000Z",
+                            "kind": body["kind"],
+                            "actor": "worker",
+                            "targets": [],
+                            "payload": {}
+                        },
+                        "updatedNodes": []
+                    }))
+                }
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("usefulness");
+    let mut cfg = worker_cfg(eng_addr, &dir);
+    cfg.inject_max_items = 5;
+    cfg.inject_max_tokens = 800;
+
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+        let _ = stop_rx.await;
+    }));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let hook = |event: &str| format!("http://{aclp_addr}/aclp/hooks/claude-code?event={event}");
+
+    let hz: Value = http
+        .get(format!("http://{aclp_addr}/healthz"))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("healthz: {e}"))
+        .json()
+        .await
+        .unwrap_or_else(|e| panic!("healthz json: {e}"));
+    assert_eq!(hz["features"]["usefulness_signal"], json!(true));
+
+    assert!(
+        http.post(hook("UserPromptSubmit"))
+            .json(&json!({
+                "session_id": "s-use-1",
+                "prompt": "Update billing validation and run migration checks",
+                "cwd": "/work/billing"
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook("PreToolUse"))
+            .json(&json!({
+                "session_id": "s-use-1",
+                "tool_name": "Read",
+                "tool_input": {"file_path": "/work/billing/src/foo.rs"}
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook("PreToolUse"))
+            .json(&json!({
+                "session_id": "s-use-1",
+                "tool_name": "mcp__superaligned__correct",
+                "tool_input": {"replaces": "mem-wrong", "content": "Billing deploys use flyctl."}
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook("Stop"))
+            .json(&json!({
+                "session_id": "s-use-1",
+                "last_assistant_message": "I ran `pg_dump --format=custom` before applying the schema update."
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook("SessionEnd"))
+            .json(&json!({"session_id": "s-use-1"}))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook("SessionEnd"))
+            .json(&json!({"session_id": "s-empty"}))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+
+    let mut waited = 0;
+    while waited < 100 {
+        let has_usefulness = events.lock().is_ok_and(|g| {
+            g.iter()
+                .any(|e| e["kind"] == "memory.usefulness" && e["sessionKey"] == "s-use-1")
+        });
+        if has_usefulness {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        waited += 1;
+    }
+
+    let got = events.lock().map(|g| g.clone()).unwrap_or_default();
+    let usefulness_events: Vec<&Value> = got
+        .iter()
+        .filter(|e| e["kind"] == "memory.usefulness")
+        .collect();
+    assert_eq!(usefulness_events.len(), 1, "{got:?}");
+    let u = usefulness_events[0];
+    assert_eq!(u["sessionKey"], json!("s-use-1"));
+    assert_eq!(u["agent"], json!("claude-code"));
+    assert_eq!(u["workspace"], json!("billing"));
+    assert_eq!(
+        u["targets"],
+        json!(["mem-path", "mem-quote", "mem-unused", "mem-wrong"])
+    );
+    assert_eq!(u["payload"]["used"], json!(2), "{u}");
+    assert_eq!(u["payload"]["unused"], json!(1), "{u}");
+    assert_eq!(u["payload"]["misleading"], json!(1), "{u}");
+    assert_eq!(
+        u["payload"]["items"],
+        json!([
+            {"id": "mem-path", "kind": "memory", "verdict": "used", "signal": "tool_path"},
+            {"id": "mem-quote", "kind": "memory", "verdict": "used", "signal": "quote"},
+            {"id": "mem-unused", "kind": "memory", "verdict": "unused", "signal": null},
+            {"id": "mem-wrong", "kind": "memory", "verdict": "misleading", "signal": "correct"}
+        ]),
+        "{u}"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+
+    if let Ok(mut g) = events.lock() {
+        g.clear();
+    }
+    let dir_off = tmp_dir("usefulness-off");
+    let mut cfg_off = worker_cfg(eng_addr, &dir_off);
+    cfg_off.inject_max_items = 5;
+    cfg_off.inject_max_tokens = 800;
+    cfg_off.usefulness_signal = false;
+
+    let aclp_off = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp off: {e}"));
+    let aclp_off_addr = aclp_off.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_off_tx, stop_off_rx) = oneshot::channel::<()>();
+    let serve_off = tokio::spawn(superaligned_worker::serve(cfg_off, aclp_off, async {
+        let _ = stop_off_rx.await;
+    }));
+    let hook_off =
+        |event: &str| format!("http://{aclp_off_addr}/aclp/hooks/claude-code?event={event}");
+
+    let hz_off: Value = http
+        .get(format!("http://{aclp_off_addr}/healthz"))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("healthz off: {e}"))
+        .json()
+        .await
+        .unwrap_or_else(|e| panic!("healthz off json: {e}"));
+    assert_eq!(hz_off["features"]["usefulness_signal"], json!(false));
+
+    assert!(
+        http.post(hook_off("UserPromptSubmit"))
+            .json(&json!({
+                "session_id": "s-off",
+                "prompt": "Update billing validation in src/foo.rs",
+                "cwd": "/work/billing"
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook_off("PreToolUse"))
+            .json(&json!({
+                "session_id": "s-off",
+                "tool_name": "Read",
+                "tool_input": {"file_path": "src/foo.rs"}
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook_off("SessionEnd"))
+            .json(&json!({"session_id": "s-off"}))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+
+    let mut waited_off = 0;
+    while waited_off < 50 {
+        let has_inj = events
+            .lock()
+            .is_ok_and(|g| g.iter().any(|e| e["kind"] == "memory.injected"));
+        if has_inj {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        waited_off += 1;
+    }
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let got_off = events.lock().map(|g| g.clone()).unwrap_or_default();
+    assert!(
+        got_off.iter().any(|e| e["kind"] == "memory.injected"),
+        "{got_off:?}"
+    );
+    assert!(
+        !got_off.iter().any(|e| e["kind"] == "memory.usefulness"),
+        "{got_off:?}"
+    );
+
+    let _ = stop_off_tx.send(());
+    let _ = serve_off.await;
+
+    if let Ok(mut g) = events.lock() {
+        g.clear();
+    }
+    let dir_hold = tmp_dir("usefulness-holdout");
+    let mut cfg_hold = worker_cfg(eng_addr, &dir_hold);
+    cfg_hold.inject_max_items = 5;
+    cfg_hold.inject_max_tokens = 800;
+    cfg_hold.holdout_rate = 0.5;
+
+    let holdout_session = (0..200)
+        .map(|i| format!("s-hold-{i}"))
+        .find(|s| superaligned_worker::injection::in_holdout(s, 0.5))
+        .unwrap_or_else(|| panic!("expected a holdout session id"));
+
+    let aclp_hold = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp holdout: {e}"));
+    let aclp_hold_addr = aclp_hold.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_hold_tx, stop_hold_rx) = oneshot::channel::<()>();
+    let serve_hold = tokio::spawn(superaligned_worker::serve(cfg_hold, aclp_hold, async {
+        let _ = stop_hold_rx.await;
+    }));
+    let hook_hold =
+        |event: &str| format!("http://{aclp_hold_addr}/aclp/hooks/claude-code?event={event}");
+
+    assert!(
+        http.post(hook_hold("UserPromptSubmit"))
+            .json(&json!({
+                "session_id": holdout_session,
+                "prompt": "Update billing validation in src/foo.rs",
+                "cwd": "/work/billing"
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook_hold("PreToolUse"))
+            .json(&json!({
+                "session_id": holdout_session,
+                "tool_name": "Read",
+                "tool_input": {"file_path": "src/foo.rs"}
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+    assert!(
+        http.post(hook_hold("SessionEnd"))
+            .json(&json!({"session_id": holdout_session}))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .status()
+            .is_success()
+    );
+
+    let mut waited_hold = 0;
+    while waited_hold < 50 {
+        let has_inj = events.lock().is_ok_and(|g| {
+            g.iter()
+                .any(|e| e["kind"] == "memory.injected" && e["payload"]["holdout"] == json!(true))
+        });
+        if has_inj {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        waited_hold += 1;
+    }
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let got_hold = events.lock().map(|g| g.clone()).unwrap_or_default();
+    assert!(
+        got_hold
+            .iter()
+            .any(|e| e["kind"] == "memory.injected" && e["payload"]["holdout"] == json!(true)),
+        "{got_hold:?}"
+    );
+    assert!(
+        !got_hold.iter().any(|e| e["kind"] == "memory.usefulness"),
+        "{got_hold:?}"
+    );
+
+    let _ = stop_hold_tx.send(());
+    let _ = serve_hold.await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir_off);
+    let _ = std::fs::remove_dir_all(&dir_hold);
 }
 
 #[tokio::test]

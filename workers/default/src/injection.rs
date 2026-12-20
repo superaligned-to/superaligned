@@ -7,7 +7,34 @@ use crate::curator::estimate_tokens;
 
 pub const EVENT_KIND: &str = "memory.injected";
 
-const CURATED_PREFIX: &str = "curated:";
+pub const CURATED_PREFIX: &str = "curated:";
+
+#[must_use]
+pub fn expand_item_ids(id: &str) -> Vec<&str> {
+    match id.strip_prefix(CURATED_PREFIX) {
+        Some(srcs) => srcs
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect(),
+        None => {
+            let trimmed = id.trim();
+            if trimmed.is_empty() {
+                Vec::new()
+            } else {
+                vec![trimmed]
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InjectedItem {
+    pub id: String,
+    pub kind: ItemKind,
+    pub tokens: usize,
+    pub content: String,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ItemKind {
@@ -57,7 +84,7 @@ impl DropReason {
 
 #[derive(Debug, Default)]
 pub struct Injection {
-    items: Vec<(String, ItemKind, usize)>,
+    items: Vec<InjectedItem>,
     dropped: BTreeMap<(ItemKind, DropReason), Vec<String>>,
 }
 
@@ -65,10 +92,19 @@ impl Injection {
     pub fn add(&mut self, kind: ItemKind, items: &[ContextItem]) {
         for item in items {
             if let Some(id) = item.id.as_deref() {
-                self.items
-                    .push((id.to_owned(), kind, estimate_tokens(&item.content)));
+                self.items.push(InjectedItem {
+                    id: id.to_owned(),
+                    kind,
+                    tokens: estimate_tokens(&item.content),
+                    content: item.content.clone(),
+                });
             }
         }
+    }
+
+    #[must_use]
+    pub fn delivered(&self) -> &[InjectedItem] {
+        &self.items
     }
 
     pub fn drop_ids(
@@ -90,17 +126,14 @@ impl Injection {
 
     #[must_use]
     pub fn tokens(&self) -> usize {
-        self.items.iter().map(|(_, _, t)| t).sum()
+        self.items.iter().map(|i| i.tokens).sum()
     }
 
     #[must_use]
     pub fn targets(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for (id, _, _) in &self.items {
-            match id.strip_prefix(CURATED_PREFIX) {
-                Some(srcs) => out.extend(srcs.split(',').map(str::to_owned)),
-                None => out.push(id.clone()),
-            }
+        for item in &self.items {
+            out.extend(expand_item_ids(&item.id).into_iter().map(str::to_owned));
         }
         let mut seen = HashSet::new();
         out.retain(|id| !id.is_empty() && seen.insert(id.clone()));
@@ -112,7 +145,13 @@ impl Injection {
         let items: Vec<Value> = self
             .items
             .iter()
-            .map(|(id, kind, tokens)| json!({"id": id, "kind": kind.as_str(), "tokens": tokens}))
+            .map(|item| {
+                json!({
+                    "id": item.id,
+                    "kind": item.kind.as_str(),
+                    "tokens": item.tokens,
+                })
+            })
             .collect();
         let dropped: Vec<Value> = self
             .dropped

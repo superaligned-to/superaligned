@@ -558,6 +558,20 @@ fn format_quality(q: &Value) -> String {
     } else {
         echo as f64 * 100.0 / items as f64
     };
+    let used = u64_field(q, "used");
+    let judged = u64_field(q, "judged");
+    let misleading = u64_field(q, "misleading");
+    let util_pct = q
+        .get("utilization")
+        .and_then(Value::as_f64)
+        .unwrap_or_else(|| {
+            if judged == 0 {
+                0.0
+            } else {
+                used as f64 / judged as f64
+            }
+        })
+        * 100.0;
     let age = q.get("age").unwrap_or(&Value::Null);
     let kinds = q
         .get("kinds")
@@ -570,7 +584,7 @@ fn format_quality(q: &Value) -> String {
         })
         .unwrap_or_default();
     format!(
-        "{items} items, echo {echo} ({echo_pct:.1}%), late {}, age <1h {} <1d {} <7d {} <30d {} older {} unknown {}, kinds: {kinds}",
+        "{items} items, echo {echo} ({echo_pct:.1}%), late {}, used {used}/{judged} ({util_pct:.1}%), misleading {misleading}, age <1h {} <1d {} <7d {} <30d {} older {} unknown {}, kinds: {kinds}",
         u64_field(q, "late"),
         u64_field(age, "under1h"),
         u64_field(age, "under1d"),
@@ -1792,12 +1806,14 @@ mod tests {
                         "injectionQuality": {
                             "totals": {
                                 "sessions": 2, "items": 8, "echo": 2, "late": 1,
+                                "used": 4, "judged": 8, "misleading": 1, "utilization": 0.5,
                                 "age": { "under1h": 2, "under1d": 1, "under7d": 3, "under30d": 1, "older": 0, "unknown": 1 },
                                 "kinds": { "curated": 1, "fact": 4, "playbook": 1, "principle": 2 }
                             },
                             "byHarness": [
                                 {
                                     "agent": "claude-code", "sessions": 2, "items": 8, "echo": 2, "late": 1,
+                                    "used": 4, "judged": 8, "misleading": 1, "utilization": 0.5,
                                     "age": { "under1h": 2, "under1d": 1, "under7d": 3, "under30d": 1, "older": 0, "unknown": 1 },
                                     "kinds": { "curated": 1, "fact": 4, "playbook": 1, "principle": 2 }
                                 }
@@ -1805,6 +1821,7 @@ mod tests {
                             "bySession": [
                                 {
                                     "sessionKey": "s-1", "agent": "claude-code", "sessions": 1, "items": 5, "echo": 2, "late": 1,
+                                    "used": 3, "judged": 5, "misleading": 1, "utilization": 0.6,
                                     "age": { "under1h": 2, "under1d": 0, "under7d": 2, "under30d": 1, "older": 0, "unknown": 0 },
                                     "kinds": { "curated": 1, "fact": 2, "principle": 2 }
                                 }
@@ -2099,16 +2116,16 @@ mod tests {
         );
         assert!(
             reuse_out.contains(
-                "  total (2 sessions): 8 items, echo 2 (25.0%), late 1, age <1h 2 <1d 1 <7d 3 <30d 1 older 0 unknown 1, kinds: curated 1, fact 4, playbook 1, principle 2"
+                "  total (2 sessions): 8 items, echo 2 (25.0%), late 1, used 4/8 (50.0%), misleading 1, age <1h 2 <1d 1 <7d 3 <30d 1 older 0 unknown 1, kinds: curated 1, fact 4, playbook 1, principle 2"
             ),
             "{reuse_out}"
         );
         assert!(
-            reuse_out.contains("  - claude-code (2 sessions): 8 items, echo 2 (25.0%), late 1,"),
+            reuse_out.contains("  - claude-code (2 sessions): 8 items, echo 2 (25.0%), late 1, used 4/8 (50.0%), misleading 1,"),
             "{reuse_out}"
         );
         assert!(
-            reuse_out.contains("  - session s-1 [claude-code]: 5 items, echo 2 (40.0%), late 1,"),
+            reuse_out.contains("  - session s-1 [claude-code]: 5 items, echo 2 (40.0%), late 1, used 3/5 (60.0%), misleading 1,"),
             "{reuse_out}"
         );
         assert!(
@@ -2130,6 +2147,15 @@ mod tests {
         assert_eq!(
             parsed_reuse["injectionQuality"]["bySession"][0]["echo"],
             json!(2)
+        );
+        assert_eq!(parsed_reuse["injectionQuality"]["totals"]["used"], json!(4));
+        assert_eq!(
+            parsed_reuse["injectionQuality"]["totals"]["misleading"],
+            json!(1)
+        );
+        assert_eq!(
+            parsed_reuse["injectionQuality"]["totals"]["utilization"],
+            json!(0.5)
         );
         assert_eq!(parsed_reuse["totals"]["memoriesDelivered"], json!(28));
 

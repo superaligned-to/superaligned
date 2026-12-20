@@ -16,6 +16,7 @@ pub mod mcp;
 pub mod playbooks;
 pub mod scrub;
 pub mod telemetry;
+pub mod usefulness;
 
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
@@ -634,6 +635,7 @@ fn serve_meta(cfg: &WorkerConfig, telemetry: Arc<telemetry::WorkerTelemetry>) ->
         playbook_index: cfg.playbook_index,
         min_relevance: cfg.min_relevance,
         holdout_rate: cfg.holdout_rate,
+        usefulness_signal: cfg.usefulness_signal,
         curator: cfg.curator.clone(),
         learning: cfg.learning.clone(),
         telemetry,
@@ -1368,6 +1370,7 @@ mod workspace_hint_tests {
             playbook_index: false,
             min_relevance: None,
             holdout_rate: 0.0,
+            usefulness_signal: true,
             curator: crate::config::CuratorConfig::default(),
             learning: crate::config::LearningConfig::default(),
             telemetry: crate::telemetry::WorkerTelemetryConfig::default(),

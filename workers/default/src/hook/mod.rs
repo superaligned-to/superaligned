@@ -216,6 +216,7 @@ pub struct ServeMeta {
     pub playbook_index: bool,
     pub min_relevance: Option<f64>,
     pub holdout_rate: f64,
+    pub usefulness_signal: bool,
     pub curator: CuratorConfig,
     pub learning: crate::config::LearningConfig,
     pub telemetry: Arc<crate::telemetry::WorkerTelemetry>,
@@ -2848,6 +2849,7 @@ struct Hooks {
     buf: Arc<Buffer>,
     sessions: Sessions,
     usage: usage::UsageTracker,
+    usefulness: crate::usefulness::UsefulnessTracker,
     curator: Curator,
     wake: Arc<Notify>,
     meta: ServeMeta,
@@ -3132,12 +3134,16 @@ impl Hooks {
         if inj.is_empty() {
             return;
         }
+        let is_holdout = self.holdout(session) == Some(true);
+        if self.meta.usefulness_signal && !is_holdout {
+            self.usefulness.record_injected(session, inj.delivered());
+        }
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return;
         };
         let scope = self.resolve_recall_scope(session);
         let mut payload = inj.payload(hook);
-        if self.holdout(session) == Some(true) {
+        if is_holdout {
             payload.insert("holdout".to_owned(), Value::Bool(true));
         }
         let mut ev = superaligned::EmitEvent::new(crate::injection::EVENT_KIND)
@@ -3154,6 +3160,36 @@ impl Hooks {
         handle.spawn(async move {
             if let Err(e) = client.graphs().emit_event(&scope.graph, &ev).await {
                 eprintln!("superaligned-worker: injection event: {e}");
+            }
+        });
+    }
+
+    fn emit_usefulness(&self, session: &str) {
+        if !self.meta.usefulness_signal || self.holdout(session) == Some(true) {
+            self.usefulness.clear(session);
+            return;
+        }
+        let Some(report) = self.usefulness.finish(session) else {
+            return;
+        };
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let scope = self.resolve_recall_scope(session);
+        let mut ev = superaligned::EmitEvent::new(crate::usefulness::EVENT_KIND)
+            .targets(report.targets())
+            .session_key(session)
+            .payload(report.payload());
+        if let Some(agent) = self.sessions.harness(session) {
+            ev = ev.agent(agent);
+        }
+        if let Some(ws) = scope.workspace {
+            ev = ev.workspace(ws);
+        }
+        let client = crate::telemetry::attach_traceparent(&self.client);
+        handle.spawn(async move {
+            if let Err(e) = client.graphs().emit_event(&scope.graph, &ev).await {
+                eprintln!("superaligned-worker: usefulness event: {e}");
             }
         });
     }
@@ -4097,6 +4133,10 @@ impl Hooks {
             workspace,
             scope_with_agent(scope, params.agent_id.as_deref()),
         );
+        if self.meta.usefulness_signal && self.holdout(id) != Some(true) {
+            self.usefulness
+                .record_tool(id, &params.call.name, Some(&params.call.arguments));
+        }
         if !allow_drain || !self.meta.mid_turn_injection {
             return ToolGuardReply::default();
         }
@@ -4197,6 +4237,10 @@ impl Hooks {
             params.call.arguments.as_ref(),
             is_failure,
         );
+        if self.meta.usefulness_signal && self.holdout(id) != Some(true) {
+            self.usefulness
+                .record_tool(id, &params.call.name, params.call.arguments.as_ref());
+        }
         let captured_text =
             tool_text_in_context(params, &self.meta.capture_tools, preserve_build_test);
         if let Some(t) = &captured_text {
@@ -4278,6 +4322,9 @@ impl Hooks {
         let main_answer = answer.is_some() && self.is_main_reply(id, params);
         self.usage.model(id, params, main_answer);
         if let Some(t) = answer {
+            if self.meta.usefulness_signal && self.holdout(id) != Some(true) {
+                self.usefulness.record_assistant(id, &t);
+            }
             self.sessions.push_context(id, "assistant", &t);
             self.capture(id, "assistant", t);
         }
@@ -4327,6 +4374,7 @@ impl Hooks {
 
     fn on_session_ended(&self, params: &SessionEndedParams) {
         self.emit_usage(&params.session_id, true);
+        self.emit_usefulness(&params.session_id);
         self.sessions.clear_injected(&params.session_id);
         self.sessions.end(&params.session_id);
         self.curator.clear_session(&params.session_id);
@@ -4344,6 +4392,9 @@ impl Hooks {
         self.record_session_metadata(session, workspace, scope);
         let trimmed = text.trim();
         if !trimmed.is_empty() {
+            if self.meta.usefulness_signal && self.holdout(session) != Some(true) {
+                self.usefulness.record_assistant(session, trimmed);
+            }
             self.sessions.push_context(session, "assistant", trimmed);
             self.capture(session, "assistant", trimmed.to_owned());
             self.usage.answered(session);
@@ -4507,6 +4558,7 @@ pub async fn serve(
         buf,
         sessions: Sessions::default(),
         usage: usage::UsageTracker::default(),
+        usefulness: crate::usefulness::UsefulnessTracker::default(),
         curator,
         wake,
         meta,
@@ -5197,6 +5249,7 @@ mod tests {
             buf: Arc::clone(&buf),
             sessions: Sessions::default(),
             usage: usage::UsageTracker::default(),
+            usefulness: crate::usefulness::UsefulnessTracker::default(),
             curator,
             wake: Arc::new(Notify::new()),
             meta: ServeMeta {
@@ -5221,6 +5274,7 @@ mod tests {
                 playbook_index: false,
                 min_relevance: None,
                 holdout_rate: 0.0,
+                usefulness_signal: true,
                 curator: CuratorConfig::default(),
                 learning: crate::config::LearningConfig::default(),
                 telemetry: crate::telemetry::WorkerTelemetry::disabled(),

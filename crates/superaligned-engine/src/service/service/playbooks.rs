@@ -289,7 +289,7 @@ pub struct RecentTransferView {
     pub actor: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessInjectionQualityView {
     pub agent: String,
@@ -297,7 +297,7 @@ pub struct HarnessInjectionQualityView {
     pub quality: InjectionQuality,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInjectionQualityView {
     pub session_key: String,
@@ -306,7 +306,7 @@ pub struct SessionInjectionQualityView {
     pub quality: InjectionQuality,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InjectionQualityView {
     pub totals: InjectionQuality,
