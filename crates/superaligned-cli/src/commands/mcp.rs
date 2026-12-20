@@ -1,6 +1,10 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use superaligned_engine::server::mcp::{
+    MEMORY_READ_ONLY_ENV, is_read_only_tool, is_read_only_tool_name, is_read_only_value,
+    read_only_tool_message,
+};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader};
 
 use crate::args::has;
@@ -72,6 +76,71 @@ fn jsonrpc_error(id: Value, code: i64, message: &str) -> String {
         },
     })
     .to_string()
+}
+
+fn read_only_error_value(id: Value, tool_name: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": ERR_SERVER,
+            "message": read_only_tool_message(tool_name),
+            "data": {
+                "code": "forbidden",
+            },
+        },
+    })
+}
+
+fn blocked_tool_call(val: &Value) -> Option<(Option<Value>, String)> {
+    if val.get("method").and_then(Value::as_str) != Some("tools/call") {
+        return None;
+    }
+    let name = val.pointer("/params/name").and_then(Value::as_str)?;
+    if is_read_only_tool_name(name) {
+        return None;
+    }
+    Some((val.get("id").cloned(), name.to_owned()))
+}
+
+fn filter_read_only_tools_response(val: &mut Value) {
+    match val {
+        Value::Object(map) => {
+            if let Some(tools) = map
+                .get_mut("result")
+                .and_then(Value::as_object_mut)
+                .and_then(|res| res.get_mut("tools"))
+                .and_then(Value::as_array_mut)
+            {
+                tools.retain(|tool| {
+                    is_read_only_tool(tool)
+                        || tool
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .is_some_and(is_read_only_tool_name)
+                });
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                filter_read_only_tools_response(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn transform_read_only_frame(frame: &str, read_only: bool) -> String {
+    if !read_only {
+        return frame.to_owned();
+    }
+    match serde_json::from_str::<Value>(frame) {
+        Ok(mut val) => {
+            filter_read_only_tools_response(&mut val);
+            serde_json::to_string(&val).unwrap_or_else(|_| frame.to_owned())
+        }
+        Err(_) => frame.to_owned(),
+    }
 }
 
 fn is_jsonrpc_response(val: &Value) -> bool {
@@ -160,10 +229,24 @@ async fn write_line<W: AsyncWrite + Unpin>(writer: &mut W, line: &str) -> Result
 }
 
 pub async fn bridge_io<R, W>(
+    reader: R,
+    writer: W,
+    endpoint: &str,
+    token: Option<&str>,
+) -> Result<(), String>
+where
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    bridge_io_with_options(reader, writer, endpoint, token, false).await
+}
+
+pub async fn bridge_io_with_options<R, W>(
     mut reader: R,
     mut writer: W,
     endpoint: &str,
     token: Option<&str>,
+    read_only: bool,
 ) -> Result<(), String>
 where
     R: AsyncBufRead + Unpin,
@@ -197,6 +280,56 @@ where
                 continue;
             }
         };
+
+        let mut local_batch_errors: Vec<Value> = Vec::new();
+        let mut forward_body = trimmed.to_owned();
+        let mut forward_expects_response = true;
+
+        if read_only {
+            match &parsed {
+                Value::Object(_) => {
+                    if let Some((id_opt, tool_name)) = blocked_tool_call(&parsed) {
+                        if let Some(id) = id_opt {
+                            let err_line = read_only_error_value(id, &tool_name).to_string();
+                            if !write_line(&mut writer, &err_line).await? {
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                }
+                Value::Array(items) => {
+                    let mut allowed_items: Vec<Value> = Vec::new();
+                    for item in items {
+                        if let Some((id_opt, tool_name)) = blocked_tool_call(item) {
+                            if let Some(id) = id_opt {
+                                local_batch_errors.push(read_only_error_value(id, &tool_name));
+                            }
+                        } else {
+                            allowed_items.push(item.clone());
+                        }
+                    }
+                    if allowed_items.is_empty() {
+                        if !local_batch_errors.is_empty() {
+                            let err_line = Value::Array(local_batch_errors).to_string();
+                            if !write_line(&mut writer, &err_line).await? {
+                                break;
+                            }
+                        }
+                        continue;
+                    }
+                    if !local_batch_errors.is_empty() {
+                        forward_expects_response = allowed_items
+                            .iter()
+                            .any(|item| item.as_object().is_some_and(|m| m.contains_key("id")));
+                        forward_body = serde_json::to_string(&Value::Array(allowed_items))
+                            .unwrap_or_else(|_| trimmed.to_owned());
+                    }
+                }
+                _ => {}
+            }
+        }
+
         let (expects_response, request_id) = match &parsed {
             Value::Object(map) => (
                 map.contains_key("id"),
@@ -216,7 +349,7 @@ where
             .header("content-type", "application/json")
             .header("accept", "application/json, text/event-stream")
             .timeout(REQUEST_TIMEOUT)
-            .body(trimmed.to_owned());
+            .body(forward_body);
         if let Some(tok) = bearer {
             req = req.bearer_auth(tok);
         }
@@ -264,6 +397,14 @@ where
             continue;
         }
 
+        if !local_batch_errors.is_empty() && !forward_expects_response {
+            let err_line = Value::Array(local_batch_errors).to_string();
+            if !write_line(&mut writer, &err_line).await? {
+                break;
+            }
+            continue;
+        }
+
         if status == reqwest::StatusCode::ACCEPTED
             || status == reqwest::StatusCode::NO_CONTENT
             || body.trim().is_empty()
@@ -300,7 +441,8 @@ where
             }
             let mut open = true;
             for frame in frames {
-                if !write_line(&mut writer, &frame).await? {
+                let out = transform_read_only_frame(&frame, read_only);
+                if !write_line(&mut writer, &out).await? {
                     open = false;
                     break;
                 }
@@ -312,14 +454,36 @@ where
         }
 
         let out_line = match serde_json::from_str::<Value>(body.trim()) {
-            Ok(val) if is_jsonrpc_response(&val) => serde_json::to_string(&val)
-                .unwrap_or_else(|_| jsonrpc_error(request_id, ERR_SERVER, "serialization failed")),
+            Ok(mut val) if is_jsonrpc_response(&val) => {
+                if read_only {
+                    filter_read_only_tools_response(&mut val);
+                }
+                if !local_batch_errors.is_empty() {
+                    match &mut val {
+                        Value::Array(items) => items.extend(local_batch_errors),
+                        other => {
+                            let mut merged = vec![other.clone()];
+                            merged.extend(local_batch_errors);
+                            val = Value::Array(merged);
+                        }
+                    }
+                }
+                serde_json::to_string(&val).unwrap_or_else(|_| {
+                    jsonrpc_error(request_id, ERR_SERVER, "serialization failed")
+                })
+            }
             Ok(val) if !status.is_success() => {
                 let detail = extract_http_error_detail(&val, status.as_u16(), &body);
                 jsonrpc_error(request_id, ERR_SERVER, &detail)
             }
-            Ok(val) => serde_json::to_string(&val)
-                .unwrap_or_else(|_| jsonrpc_error(request_id, ERR_SERVER, "serialization failed")),
+            Ok(mut val) => {
+                if read_only {
+                    filter_read_only_tools_response(&mut val);
+                }
+                serde_json::to_string(&val).unwrap_or_else(|_| {
+                    jsonrpc_error(request_id, ERR_SERVER, "serialization failed")
+                })
+            }
             Err(_) => {
                 let trimmed_body = body.trim();
                 let detail = if trimmed_body.is_empty() {
@@ -359,9 +523,13 @@ pub async fn run_mcp(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
         Err(e) => return CommandResult::fail(vec![e.0]),
     };
     let token = token_of(&base, sys);
+    let read_only = sys
+        .env
+        .get(MEMORY_READ_ONLY_ENV)
+        .is_some_and(|v| is_read_only_value(v));
     let reader = BufReader::new(tokio::io::stdin());
     let writer = tokio::io::stdout();
-    match bridge_io(reader, writer, &endpoint, token.as_deref()).await {
+    match bridge_io_with_options(reader, writer, &endpoint, token.as_deref(), read_only).await {
         Ok(()) => CommandResult::ok(Vec::new()),
         Err(e) => CommandResult::fail(vec![e]),
     }
@@ -678,5 +846,182 @@ mod tests {
                 .is_some_and(|m| m.contains("HTTP 401") && m.contains("unauthorized")),
             "{err_401}"
         );
+    }
+
+    #[tokio::test]
+    async fn bridge_read_only_filters_tools_list_allows_reads_and_blocks_writes() {
+        let srv = start_mock_mcp(|_, body| {
+            let rpc: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+            if let Some(items) = rpc.as_array() {
+                let responses: Vec<Value> = items
+                    .iter()
+                    .filter_map(|item| {
+                        let id = item.get("id")?.clone();
+                        let tool = item
+                            .pointer("/params/name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown");
+                        Some(json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {"content": [{"type": "text", "text": format!("ok:{tool}")}]}
+                        }))
+                    })
+                    .collect();
+                return (
+                    200,
+                    "application/json",
+                    None,
+                    Value::Array(responses).to_string(),
+                );
+            }
+            let method = rpc
+                .get("method")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let id = rpc.get("id").cloned().unwrap_or(Value::Null);
+            if method == "tools/list" {
+                let res = json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "tools": [
+                            {"name": "recall", "annotations": {"readOnlyHint": true}},
+                            {"name": "search", "annotations": {"readOnlyHint": true}},
+                            {"name": "remember", "annotations": {"readOnlyHint": false}},
+                            {"name": "correct", "annotations": {"readOnlyHint": false}},
+                            {"name": "graph_rename", "annotations": {"readOnlyHint": false}}
+                        ]
+                    }
+                })
+                .to_string();
+                return (200, "application/json", None, res);
+            }
+            let tool = rpc
+                .pointer("/params/name")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
+            let res = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {"content": [{"type": "text", "text": format!("ok:{tool}")}]}
+            })
+            .to_string();
+            (200, "application/json", None, res)
+        })
+        .await;
+
+        let mut lines = vec![
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#.to_owned(),
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"recall","arguments":{"prompt":"hi"}}}"#.to_owned(),
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search","arguments":{"query":"hi"}}}"#.to_owned(),
+            r#"[{"jsonrpc":"2.0","id":"b1","method":"tools/call","params":{"name":"search","arguments":{"query":"x"}}},{"jsonrpc":"2.0","id":"b2","method":"tools/call","params":{"name":"remember","arguments":{"content":"secret"}}}]"#.to_owned(),
+        ];
+        let blocked_tools = [
+            "remember",
+            "correct",
+            "forget",
+            "retract",
+            "update",
+            "batch",
+            "link",
+            "entity_create",
+            "entity_close",
+            "graph_create",
+            "graph_delete",
+            "graph_gc",
+            "graph_rename",
+            "ontology_import",
+            "ontology_bind",
+            "playbook_report",
+            "emit_event",
+        ];
+        for (idx, tool) in blocked_tools.iter().enumerate() {
+            lines.push(
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 100 + idx,
+                    "method": "tools/call",
+                    "params": {"name": tool, "arguments": {}}
+                })
+                .to_string(),
+            );
+        }
+        let input = format!("{}\n", lines.join("\n"));
+
+        let mut output = Vec::new();
+        bridge_io_with_options(
+            BufReader::new(Cursor::new(input.into_bytes())),
+            &mut output,
+            &srv.url,
+            None,
+            true,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let text = String::from_utf8(output).unwrap_or_else(|e| panic!("{e}"));
+        let out_lines: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+            .collect();
+        assert_eq!(out_lines.len(), 4 + blocked_tools.len());
+
+        let listed_names: Vec<&str> = out_lines[0]["result"]["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(listed_names, vec!["recall", "search"]);
+
+        assert_eq!(out_lines[1]["result"]["content"][0]["text"], "ok:recall");
+        assert_eq!(out_lines[2]["result"]["content"][0]["text"], "ok:search");
+
+        let batch = out_lines[3]
+            .as_array()
+            .unwrap_or_else(|| panic!("expected batch response array: {}", out_lines[3]));
+        assert_eq!(batch.len(), 2);
+        assert!(
+            batch
+                .iter()
+                .any(|r| r["id"] == "b1" && r["result"]["content"][0]["text"] == "ok:search")
+        );
+        assert!(batch.iter().any(|r| {
+            r["id"] == "b2"
+                && r["error"]["data"]["code"] == "forbidden"
+                && r["error"]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("read-only"))
+        }));
+
+        for (idx, tool) in blocked_tools.iter().enumerate() {
+            let reply = &out_lines[4 + idx];
+            assert_eq!(reply["id"], 100 + idx);
+            assert_eq!(reply["error"]["code"], ERR_SERVER, "{tool}: {reply}");
+            assert_eq!(
+                reply["error"]["data"]["code"], "forbidden",
+                "{tool}: {reply}"
+            );
+            assert!(
+                reply["error"]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("read-only") && m.contains(tool)),
+                "{tool}: {reply}"
+            );
+        }
+
+        let seen = srv.reqs.lock().map(|g| g.clone()).unwrap_or_default();
+        assert_eq!(
+            seen.len(),
+            4,
+            "blocked write calls must never hit the HTTP MCP server"
+        );
+        for req in &seen {
+            assert!(
+                !req.contains("remember") && !req.contains("graph_rename"),
+                "write tool leaked to HTTP server: {req}"
+            );
+        }
     }
 }

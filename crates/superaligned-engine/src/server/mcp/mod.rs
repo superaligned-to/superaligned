@@ -7,8 +7,11 @@ pub mod dispatch;
 pub mod tools;
 
 pub use crate::service::fault::ServiceCode;
-pub use dispatch::dispatch_mcp;
-pub use tools::tools;
+pub use dispatch::{dispatch_mcp, dispatch_mcp_with_read_only};
+pub use tools::{
+    MEMORY_READ_ONLY_ENV, is_memory_read_only_env, is_read_only_tool, is_read_only_tool_name,
+    is_read_only_value, read_only_tool_message, tools,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrKind {

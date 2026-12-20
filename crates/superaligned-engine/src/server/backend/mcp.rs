@@ -4,7 +4,8 @@ use serde_json::Value;
 use super::ServiceBackend;
 use super::agent_conv::form_escape;
 use crate::server::mcp::{
-    Ctx, ErrKind, McpBackend, McpError, McpResult, RouteCall, ServiceCode, dispatch_mcp,
+    Ctx, ErrKind, McpBackend, McpError, McpResult, RouteCall, ServiceCode,
+    dispatch_mcp_with_read_only, is_memory_read_only_env,
 };
 use crate::server::routes::match_route;
 use crate::server::seam::{Backend, CURSOR_INVALID, Call, Fail, McpCall, Out, WARMING};
@@ -151,5 +152,13 @@ pub(super) async fn dispatch<P: Send + Sync + 'static>(
         access: call.access,
         graph: call.graph,
     };
-    Ok(dispatch_mcp(&adapter, &ctx, &id, method, params).await)
+    Ok(dispatch_mcp_with_read_only(
+        &adapter,
+        &ctx,
+        &id,
+        method,
+        params,
+        is_memory_read_only_env(),
+    )
+    .await)
 }

@@ -271,4 +271,147 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }
+
+    #[tokio::test]
+    async fn read_only_mode_skips_capture_hooks_while_allowing_recall_injection() {
+        let mut sys = temp_sys("read-only");
+        sys.env
+            .insert(aclp_hooks::MEMORY_READ_ONLY_ENV.to_owned(), "1".to_owned());
+        let env = hook_env_from_sys(&sys);
+
+        let hits = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = std::sync::Arc::clone(&hits);
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let seen = std::sync::Arc::clone(&seen);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 16_384];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let raw = String::from_utf8_lossy(&buf[..n]);
+                    let body_in = raw.split("\r\n\r\n").nth(1).unwrap_or_default();
+                    let rpc: Value = serde_json::from_str(body_in).unwrap_or(Value::Null);
+                    let method = rpc
+                        .get("method")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    if let Ok(mut guard) = seen.lock() {
+                        guard.push(method);
+                    }
+                    let response = match rpc.get("id").cloned() {
+                        Some(req_id) => {
+                            let body = json!({
+                                "jsonrpc": "2.0",
+                                "id": req_id,
+                                "result": {"context": [{"content": "Read-only recall works."}]}
+                            })
+                            .to_string();
+                            format!(
+                                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                                body.len()
+                            )
+                        }
+                        None => "HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                            .to_owned(),
+                    };
+                    let _ = sock.write_all(response.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                });
+            }
+        });
+        let endpoint = format!("http://{addr}/aclp");
+
+        add_server(
+            &env,
+            ServerEntry {
+                name: "superaligned".to_owned(),
+                endpoint: endpoint.clone(),
+                harnesses: HarnessScope::Only(vec![HarnessId::ClaudeCode]),
+                events: vec![
+                    "session.started".to_owned(),
+                    "session.ended".to_owned(),
+                    "input.submitted".to_owned(),
+                    "tool.requested".to_owned(),
+                    "tool.finished".to_owned(),
+                    "model.finished".to_owned(),
+                ],
+                requests: vec!["input.submitted".to_owned()],
+                auth: ServerAuth::None,
+                on_error: None,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        add_server(
+            &env,
+            ServerEntry {
+                name: "notify-only-capture".to_owned(),
+                endpoint,
+                harnesses: HarnessScope::Only(vec![HarnessId::ClaudeCode]),
+                events: vec!["input.submitted".to_owned()],
+                requests: Vec::new(),
+                auth: ServerAuth::None,
+                on_error: None,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        for (event, stdin) in [
+            ("SessionStart", r#"{"session_id":"s-ro"}"#),
+            (
+                "PreToolUse",
+                r#"{"session_id":"s-ro","tool_name":"Bash","tool_input":{}}"#,
+            ),
+            (
+                "PostToolUse",
+                r#"{"session_id":"s-ro","tool_name":"Bash","tool_input":{},"tool_response":"ok"}"#,
+            ),
+            ("Stop", r#"{"session_id":"s-ro"}"#),
+            ("SessionEnd", r#"{"session_id":"s-ro"}"#),
+        ] {
+            let skipped = run_hook_with_stdin(&strs(&["claude-code", event]), stdin, &sys).await;
+            assert_eq!(skipped.exit_code, 0, "{event}: {:?}", skipped.err);
+            assert!(skipped.out.is_empty(), "{event}: {:?}", skipped.out);
+            assert!(skipped.err.is_empty(), "{event}: {:?}", skipped.err);
+        }
+        assert!(
+            hits.lock()
+                .map(|g| g.clone())
+                .unwrap_or_default()
+                .is_empty(),
+            "capture hooks must not reach the server in read-only mode"
+        );
+
+        sys.env.insert(
+            aclp_hooks::MEMORY_READ_ONLY_ENV.to_owned(),
+            "true".to_owned(),
+        );
+        let recalled = run_hook_with_stdin(
+            &strs(&["claude-code", "UserPromptSubmit"]),
+            r#"{"session_id":"s-ro","prompt":"hello"}"#,
+            &sys,
+        )
+        .await;
+        assert_eq!(recalled.exit_code, 0, "{:?}", recalled.err);
+        assert_eq!(recalled.out.len(), 1);
+        assert!(
+            recalled.out[0].contains("Read-only recall works."),
+            "{}",
+            recalled.out[0]
+        );
+        assert_eq!(
+            hits.lock().map(|g| g.clone()).unwrap_or_default(),
+            vec!["input.submitted".to_owned()],
+            "only guarded recall request should be sent, never notify-only capture"
+        );
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
 }

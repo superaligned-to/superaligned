@@ -4,7 +4,41 @@ use serde_json::Value;
 
 use crate::server::routes::Need;
 
+pub const MEMORY_READ_ONLY_ENV: &str = "SUPERALIGNED_MEMORY_READ_ONLY";
+
 const TOOLS_JSON: &str = include_str!("tools.json");
+
+#[must_use]
+pub fn is_read_only_value(raw: &str) -> bool {
+    matches!(raw.trim().to_ascii_lowercase().as_str(), "1" | "true")
+}
+
+#[must_use]
+pub fn is_memory_read_only_env() -> bool {
+    std::env::var(MEMORY_READ_ONLY_ENV)
+        .ok()
+        .is_some_and(|val| is_read_only_value(&val))
+}
+
+#[must_use]
+pub fn is_read_only_tool(tool: &Value) -> bool {
+    tool.get("annotations")
+        .and_then(|a| a.get("readOnlyHint"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+#[must_use]
+pub fn is_read_only_tool_name(name: &str) -> bool {
+    find_tool(name).is_some_and(is_read_only_tool)
+}
+
+#[must_use]
+pub fn read_only_tool_message(tool_name: &str) -> String {
+    format!(
+        "memory is in read-only mode ({MEMORY_READ_ONLY_ENV}=1): tool \"{tool_name}\" is disabled"
+    )
+}
 
 pub fn tools() -> &'static [Value] {
     static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
@@ -190,5 +224,56 @@ mod tests {
                 "retired tool still exposed: {retired}"
             );
         }
+    }
+
+    #[test]
+    fn read_only_helpers_match_env_values_and_read_only_tool_allowlist() {
+        for truthy in ["1", "true", "TRUE", " True ", " 1 "] {
+            assert!(is_read_only_value(truthy), "{truthy:?}");
+        }
+        for falsy in ["", "0", "false", "FALSE", "no", "2", "yes"] {
+            assert!(!is_read_only_value(falsy), "{falsy:?}");
+        }
+        let allowed = [
+            "recall",
+            "search",
+            "get",
+            "list",
+            "neighbors",
+            "graph_list",
+            "graph_get",
+            "graph_stats",
+            "ontology_get",
+        ];
+        let blocked = [
+            "remember",
+            "correct",
+            "forget",
+            "retract",
+            "update",
+            "batch",
+            "link",
+            "entity_create",
+            "entity_close",
+            "graph_create",
+            "graph_delete",
+            "graph_gc",
+            "graph_rename",
+            "ontology_import",
+            "ontology_bind",
+            "playbook_report",
+            "emit_event",
+        ];
+        assert_eq!(allowed.len() + blocked.len(), tools().len());
+        for name in allowed {
+            assert!(is_read_only_tool_name(name), "{name} should be read-only");
+        }
+        for name in blocked {
+            assert!(
+                !is_read_only_tool_name(name),
+                "{name} should be blocked in read-only mode"
+            );
+        }
+        assert!(!is_read_only_tool_name("unknown_tool"));
     }
 }

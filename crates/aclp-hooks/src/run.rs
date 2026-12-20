@@ -18,6 +18,17 @@ use crate::types::{ALL_HARNESSES, AclpEvent, HarnessId, HookMessage, HookOutput,
 
 pub const CLIENT_NAME: &str = "aclp";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const MEMORY_READ_ONLY_ENV: &str = "SUPERALIGNED_MEMORY_READ_ONLY";
+
+#[must_use]
+pub fn is_memory_read_only(env: &HookEnv) -> bool {
+    env.var(MEMORY_READ_ONLY_ENV)
+        .is_some_and(|raw| matches!(raw.trim().to_ascii_lowercase().as_str(), "1" | "true"))
+}
+
+fn allowed_in_read_only(message: &HookMessage) -> bool {
+    message.guarded && matches!(message.event, AclpEvent::InputSubmitted(_))
+}
 
 pub const NOTIFY_TIMEOUT_MS: u64 = 5_000;
 pub const REQUEST_TIMEOUT_MS: u64 = 10_000;
@@ -204,6 +215,7 @@ struct ServerDispatchContext {
     tool_schema: ResultSchema<ToolGuardReply>,
     notify_timeout_ms: u64,
     request_timeout_ms: u64,
+    read_only: bool,
 }
 
 fn record_request_failure(
@@ -243,7 +255,11 @@ async fn run_for_server(
     let wanted: Vec<&HookMessage> = ctx
         .messages
         .iter()
-        .filter(|m| server.events.iter().any(|e| e == m.method()))
+        .filter(|m| {
+            server.events.iter().any(|e| e == m.method())
+                && (!ctx.read_only
+                    || (m.guarded && server.requests.iter().any(|r| r == m.method())))
+        })
         .collect();
     if wanted.is_empty() {
         return None;
@@ -358,6 +374,20 @@ pub async fn dispatch(
         return Ok(Outcome::default());
     }
 
+    let read_only = is_memory_read_only(env);
+    let filtered: Vec<HookMessage> = if read_only {
+        messages
+            .iter()
+            .filter(|m| allowed_in_read_only(m))
+            .cloned()
+            .collect()
+    } else {
+        messages.to_vec()
+    };
+    if filtered.is_empty() {
+        return Ok(Outcome::default());
+    }
+
     let servers = match &opts.servers {
         Some(list) => list.clone(),
         None => servers_for_harness(env, harness)?,
@@ -369,11 +399,12 @@ pub async fn dispatch(
     let base_ctx = ServerDispatchContext {
         env: env.clone(),
         info: client_info(harness, opts.harness_version.as_deref()),
-        messages: Arc::from(messages.to_vec()),
+        messages: Arc::from(filtered),
         context_schema: context_result_schema()?,
         tool_schema: tool_guard_result_schema()?,
         notify_timeout_ms: deadline(opts.notify_timeout_ms, NOTIFY_TIMEOUT_MS, opts),
         request_timeout_ms: deadline(opts.request_timeout_ms, REQUEST_TIMEOUT_MS, opts),
+        read_only,
     };
     let event = opts
         .event
@@ -556,5 +587,19 @@ mod tests {
 
         assert_eq!(claude.timeout_ms("UserPromptSubmit"), Some(15_000));
         assert_eq!(claude.timeout_ms("PreToolUse"), Some(5_000));
+    }
+
+    #[test]
+    fn memory_read_only_env_flag_parses_truthy_and_falsy_values() {
+        let base = HookEnv::with_paths("/tmp", "/tmp");
+        assert!(!is_memory_read_only(&base));
+        for truthy in ["1", "true", "TRUE", " True "] {
+            let env = base.clone().with_var(MEMORY_READ_ONLY_ENV, truthy);
+            assert!(is_memory_read_only(&env), "{truthy:?}");
+        }
+        for falsy in ["", "0", "false", "FALSE", "no"] {
+            let env = base.clone().with_var(MEMORY_READ_ONLY_ENV, falsy);
+            assert!(!is_memory_read_only(&env), "{falsy:?}");
+        }
     }
 }

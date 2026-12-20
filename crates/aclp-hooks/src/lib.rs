@@ -34,8 +34,9 @@ pub use registry::{
     validate_endpoint, validate_name,
 };
 pub use run::{
-    ContextItem, ContextReply, DispatchOptions, MAX_STDIN_BYTES, RunOptions, ToolDecision,
-    ToolGuardReply, VERSION, context_result_schema, dispatch, run_hook, tool_guard_result_schema,
+    ContextItem, ContextReply, DispatchOptions, MAX_STDIN_BYTES, MEMORY_READ_ONLY_ENV, RunOptions,
+    ToolDecision, ToolGuardReply, VERSION, context_result_schema, dispatch, is_memory_read_only,
+    run_hook, tool_guard_result_schema,
 };
 pub use types::{
     ALL_HARNESSES, AclpEvent, BlockEdit, Edit, FileEdit, HarnessId, HookMessage, HookOutput,

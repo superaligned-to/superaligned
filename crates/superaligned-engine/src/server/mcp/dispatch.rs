@@ -4,7 +4,10 @@ use crate::core::json::obj;
 use crate::core::temporal::{iso_instant, parse_instant};
 use serde_json::{Map, Value, json};
 
-use super::tools::{find_tool, has_graph_arg, known_args, need_of, public_tool, tools};
+use super::tools::{
+    find_tool, has_graph_arg, is_read_only_tool, known_args, need_of, public_tool,
+    read_only_tool_message, tools,
+};
 use super::{Ctx, ErrKind, McpBackend, McpError, McpResult, RouteCall, ServiceCode};
 
 const INVALID_PARAMS: i64 = -32602;
@@ -1362,6 +1365,17 @@ pub async fn dispatch_mcp<B: McpBackend>(
     method: &str,
     params: Option<&Value>,
 ) -> Value {
+    dispatch_mcp_with_read_only(backend, principal, id, method, params, false).await
+}
+
+pub async fn dispatch_mcp_with_read_only<B: McpBackend>(
+    backend: &B,
+    principal: &Ctx<'_>,
+    id: &Value,
+    method: &str,
+    params: Option<&Value>,
+    read_only: bool,
+) -> Value {
     if method == "initialize" {
         let negotiated = negotiate_protocol_version(params);
         return reply(
@@ -1466,6 +1480,9 @@ pub async fn dispatch_mcp<B: McpBackend>(
         let listed: Vec<Value> = tools()
             .iter()
             .filter(|tool| {
+                if read_only && !is_read_only_tool(tool) {
+                    return false;
+                }
                 let target = if has_graph_arg(tool) {
                     requested_graph.as_ref().unwrap_or(principal.graph)
                 } else {
@@ -1502,6 +1519,9 @@ pub async fn dispatch_mcp<B: McpBackend>(
             "not_found",
         );
     };
+    if read_only && !is_read_only_tool(tool) {
+        return fail(id, REFUSED, &read_only_tool_message(canonical), "forbidden");
+    }
     let raw_args = params_obj.and_then(|p| p.get("arguments"));
     if !matches!(raw_args, None | Some(Value::Null) | Some(Value::Object(_))) {
         return fail(
@@ -2514,5 +2534,108 @@ mod tests {
             })
         );
         assert_eq!(calls[4].body, json!({"text": "config"}));
+    }
+
+    #[tokio::test]
+    async fn read_only_mode_filters_tools_list_and_blocks_all_write_tools() {
+        let backend = CaptureBackend::new();
+        let default = GraphName::default();
+        let access = Access::full("ada");
+        let ctx = Ctx {
+            access: &access,
+            graph: &default,
+        };
+
+        let listed =
+            dispatch_mcp_with_read_only(&backend, &ctx, &Value::from(1), "tools/list", None, true)
+                .await;
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        let expected_ro = [
+            "recall",
+            "search",
+            "get",
+            "list",
+            "neighbors",
+            "graph_list",
+            "graph_get",
+            "graph_stats",
+            "ontology_get",
+        ];
+        assert_eq!(names.len(), expected_ro.len(), "{names:?}");
+        for ro in expected_ro {
+            assert!(names.contains(&ro), "missing read-only tool {ro}");
+        }
+
+        let ok_recall = dispatch_mcp_with_read_only(
+            &backend,
+            &ctx,
+            &Value::from(2),
+            "tools/call",
+            Some(&json!({"name": "recall", "arguments": {"prompt": "deploy"}})),
+            true,
+        )
+        .await;
+        assert!(ok_recall.get("error").is_none(), "{ok_recall}");
+        let ok_search = dispatch_mcp_with_read_only(
+            &backend,
+            &ctx,
+            &Value::from(3),
+            "tools/call",
+            Some(&json!({"name": "search", "arguments": {"query": "deploy"}})),
+            true,
+        )
+        .await;
+        assert!(ok_search.get("error").is_none(), "{ok_search}");
+        assert_eq!(backend.take().len(), 2);
+
+        for write_tool in [
+            "remember",
+            "correct",
+            "forget",
+            "retract",
+            "update",
+            "batch",
+            "link",
+            "entity_create",
+            "entity_close",
+            "graph_create",
+            "graph_delete",
+            "graph_gc",
+            "graph_rename",
+            "ontology_import",
+            "ontology_bind",
+            "playbook_report",
+            "emit_event",
+        ] {
+            let blocked = dispatch_mcp_with_read_only(
+                &backend,
+                &ctx,
+                &Value::from(10),
+                "tools/call",
+                Some(&json!({"name": write_tool, "arguments": {}})),
+                true,
+            )
+            .await;
+            assert_eq!(blocked["error"]["code"], REFUSED, "{write_tool}: {blocked}");
+            assert_eq!(
+                blocked["error"]["data"]["code"], "forbidden",
+                "{write_tool}: {blocked}"
+            );
+            assert!(
+                blocked["error"]["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("read-only") && m.contains(write_tool)),
+                "{write_tool}: {blocked}"
+            );
+        }
+        assert!(
+            backend.take().is_empty(),
+            "blocked write tools must never reach the backend"
+        );
     }
 }
