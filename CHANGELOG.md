@@ -4,6 +4,12 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.18] - 2026-12-20
+
+### Changes
+
+- **engine:** Graph statistics now include per-status node counts (`node_statuses`) so dashboards and clients can show exact candidate and active memory totals
+
 ## [0.6.17] - 2026-12-19
 
 ### Changes
