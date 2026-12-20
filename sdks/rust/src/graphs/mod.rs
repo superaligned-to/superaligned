@@ -18,7 +18,7 @@ pub use types::{
     GraphList, GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit, GraphOntologyTarget,
     GraphSearchHit, GraphSearchResponse, GraphStats, GraphView, LexicalSearch, ListEventsQuery,
     ListEventsResponse, NodeErased, NodeList, NodeListQuery, NodeQuery, OntologyDocument,
-    OntologyImportOutcome, QueryOrder,
+    OntologyImportOutcome, QueryOrder, UpdateGraph,
 };
 
 use crate::client::Client;
@@ -65,6 +65,12 @@ impl Graphs<'_> {
     pub async fn get(&self, graph: &str) -> Result<GraphInfo, Error> {
         self.client
             .send(Call::new(ops::GRAPHS_GET).param(graph))
+            .await
+    }
+
+    pub async fn update(&self, graph: &str, req: &UpdateGraph) -> Result<GraphInfo, Error> {
+        self.client
+            .send(Call::new(ops::GRAPHS_UPDATE).param(graph).json(req)?)
             .await
     }
 

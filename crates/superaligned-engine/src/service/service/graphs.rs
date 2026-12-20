@@ -14,7 +14,6 @@ use crate::core::ontology::{
     compile_ontology,
 };
 use crate::store::postgres::{DERIVED, Graph, Graphs, PostgresStorage, Standing};
-use crate::store::schema::DEFAULT_GRAPH;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{Mutex, watch};
@@ -242,14 +241,12 @@ impl GraphServicesInner {
         let mut deps = self.deps.clone();
         deps.embeddings = Some(Arc::clone(&self.embeddings));
         deps.task_context = Some(Arc::clone(&self.task_context));
-        if name != DEFAULT_GRAPH {
-            let store = self
-                .graphs
-                .open_graph(name)
-                .await?
-                .ok_or_else(|| Fault::not_found(format!("graph {name} does not exist")))?;
-            deps.storage = Arc::new(store.storage());
-        }
+        let store = self
+            .graphs
+            .open_graph(name)
+            .await?
+            .ok_or_else(|| Fault::not_found(format!("graph {name} does not exist")))?;
+        deps.storage = Arc::new(store.storage());
         deps.ontology = match &meta.ontology_ref {
             GraphOntology::Unset => None,
             GraphOntology::None => Some((
@@ -317,7 +314,7 @@ impl GraphServicesInner {
         let mut evicted: Vec<String> = open
             .iter()
             .filter(|(name, held)| {
-                name.as_str() != DEFAULT_GRAPH
+                !held.standing.graph.is_default
                     && !opening.contains(name.as_str())
                     && now.saturating_duration_since(held.used) >= self.limits.idle
             })
@@ -328,7 +325,9 @@ impl GraphServicesInner {
         }
         let mut by_age: Vec<(Instant, String)> = open
             .iter()
-            .filter(|(name, _)| name.as_str() != DEFAULT_GRAPH && !opening.contains(name.as_str()))
+            .filter(|(name, held)| {
+                !held.standing.graph.is_default && !opening.contains(name.as_str())
+            })
             .map(|(name, held)| (held.used, name.clone()))
             .collect();
         let excess = open.len().saturating_sub(self.limits.max);
@@ -406,6 +405,14 @@ impl GraphServices {
     #[must_use]
     pub fn graphs(&self) -> &Arc<Graphs> {
         &self.inner.graphs
+    }
+
+    pub async fn default_graph_name(&self) -> Result<String, Fault> {
+        self.inner
+            .graphs
+            .default_graph_name()
+            .await
+            .map_err(Fault::from)
     }
 
     #[must_use]
@@ -533,20 +540,106 @@ impl GraphServices {
             .ok_or_else(|| Fault::not_found(format!("graph {graph} does not exist")))
     }
 
-    pub async fn drop_graph(&self, name: &str) -> Result<bool, Fault> {
-        if name == crate::store::schema::DEFAULT_GRAPH {
-            return Err(Fault::bad_request("default graph cannot be dropped"));
+    pub async fn update_graph(
+        &self,
+        name: &str,
+        new_name: Option<&str>,
+        is_default: Option<bool>,
+    ) -> Result<Graph, Fault> {
+        if GraphName::parse(name).is_none() {
+            return Err(Fault::bad_request(format!("Invalid graph name: {name}")));
         }
+        if let Some(target) = new_name
+            && GraphName::parse(target).is_none()
+        {
+            return Err(Fault::bad_request(format!("Invalid graph name: {target}")));
+        }
+        let (first_gate, second_gate) = match new_name {
+            Some(target) if target != name => {
+                if name < target {
+                    (self.inner.gate(name), Some(self.inner.gate(target)))
+                } else {
+                    (self.inner.gate(target), Some(self.inner.gate(name)))
+                }
+            }
+            _ => (self.inner.gate(name), None),
+        };
+        let _first = first_gate.lock().await;
+        let _second = match &second_gate {
+            Some(gate) => Some(gate.lock().await),
+            None => None,
+        };
+        let updated = self
+            .inner
+            .graphs
+            .update_graph(name, new_name, is_default)
+            .await
+            .map_err(|err| {
+                let msg = err.to_string();
+                if msg.contains("already exists") {
+                    Fault::service(ServiceCode::Conflict, msg)
+                } else if msg.contains("Invalid graph name")
+                    || msg.contains("cannot unset default graph")
+                {
+                    Fault::bad_request(msg)
+                } else {
+                    Fault::from(err)
+                }
+            })?
+            .ok_or_else(|| Fault::not_found(format!("graph {name} does not exist")))?;
+
+        let renamed = new_name.is_some_and(|target| target != name);
+        let moved_default = is_default == Some(true);
+        let to_forget: Vec<String> = {
+            let mut open = self
+                .inner
+                .open
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let mut drop_keys: Vec<String> = Vec::new();
+            for (held_name, held) in open.iter() {
+                let stale_name = held_name == name || new_name == Some(held_name.as_str());
+                let stale_default = moved_default && held.standing.graph.is_default;
+                let stale_onto = renamed
+                    && matches!(
+                        &held.standing.graph.ontology_ref,
+                        GraphOntology::Pinned(r) if r.graph == name
+                    );
+                if stale_name || stale_default || stale_onto {
+                    drop_keys.push(held_name.clone());
+                }
+            }
+            for key in &drop_keys {
+                open.remove(key);
+            }
+            drop_keys
+        };
+        for key in to_forget {
+            self.inner.graphs.forget(&key).await;
+        }
+        if renamed {
+            self.inner
+                .ontology_cache
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(onto_graph, _), _| onto_graph != name);
+        }
+        Ok(updated)
+    }
+
+    pub async fn drop_graph(&self, name: &str) -> Result<bool, Fault> {
         if crate::core::access::GraphName::parse(name).is_none() {
             return Err(Fault::bad_request(format!("Invalid graph name: {name}")));
         }
         let gate = self.inner.gate(name);
         let _one = gate.lock().await;
-        let pinned: Vec<String> = self
-            .inner
-            .graphs
-            .list()
-            .await?
+        let all = self.inner.graphs.list().await?;
+        if let Some(target) = all.iter().find(|g| g.name == name)
+            && target.is_default
+        {
+            return Err(Fault::bad_request("default graph cannot be dropped"));
+        }
+        let pinned: Vec<String> = all
             .into_iter()
             .filter(|g| {
                 g.name != name
@@ -563,11 +656,6 @@ impl GraphServices {
                 ),
             ));
         }
-        self.inner
-            .open
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(name);
         let dropped = self.inner.graphs.drop_graph(name).await.map_err(|err| {
             let msg = err.to_string();
             if msg.contains("default graph cannot be dropped") || msg.contains("Invalid graph name")
@@ -577,6 +665,13 @@ impl GraphServices {
                 Fault::from(err)
             }
         })?;
+        if dropped {
+            self.inner
+                .open
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(name);
+        }
         Ok(dropped)
     }
 
@@ -964,6 +1059,7 @@ mod tests {
     use crate::core::compat::Env;
     use crate::core::types::{MemoryFrontmatter, MemoryWrite};
     use crate::store::port::StorageLike;
+    use crate::store::schema::DEFAULT_GRAPH;
     use crate::store::testing::TempDir;
 
     use super::*;

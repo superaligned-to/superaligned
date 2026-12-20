@@ -6,19 +6,21 @@ use superaligned::{
     BatchSetNode, BatchWrite, BatchWriteCondition, BindGraphOntology, Client, CreateGraph,
     EdgeListQuery, GraphDirection, GraphGc, GraphOntologyInit, GraphSeed, GraphTraverse, GraphView,
     LexicalSearch, Link, LinkKind, NodeListQuery, NodeQuery, OntologyDocument, QueryOrder, Recall,
-    Source, SupersessionCause,
+    Source, SupersessionCause, UpdateGraph,
 };
 
 use crate::support::{Mock, Reply, client};
 
 #[tokio::test]
 async fn graph_catalog_crud_routes_and_statuses() {
-    let info = json!({"name": "team", "ontology": {"mode": "metamodel"}, "revision": 0});
+    let info = json!({"name": "team", "ontology": {"mode": "metamodel"}, "is_default": false, "revision": 0});
+    let updated_info = json!({"name": "work", "ontology": {"mode": "metamodel"}, "is_default": true, "revision": 0});
     let mock = Mock::start(vec![
         Reply::json(200, &json!({"graphs": [info]})),
         Reply::json(201, &info),
         Reply::json(200, &info),
-        Reply::json(200, &json!({"name": "team", "deleted": true})),
+        Reply::json(200, &updated_info),
+        Reply::json(200, &json!({"name": "work", "deleted": true})),
     ])
     .await;
     let c = client(&mock);
@@ -26,6 +28,7 @@ async fn graph_catalog_crud_routes_and_statuses() {
     let list = c.graphs().list().await.unwrap();
     assert_eq!(list.graphs.len(), 1);
     assert_eq!(list.graphs[0].ontology.mode, "metamodel");
+    assert!(!list.graphs[0].is_default);
 
     let created = c
         .graphs()
@@ -42,7 +45,15 @@ async fn graph_catalog_crud_routes_and_statuses() {
     let fetched = c.graphs().get("team/a").await.unwrap();
     assert_eq!(fetched.name, "team");
 
-    let deleted = c.graphs().delete("team").await.unwrap();
+    let updated = c
+        .graphs()
+        .update("team", &UpdateGraph::new().name("work").is_default(true))
+        .await
+        .unwrap();
+    assert_eq!(updated.name, "work");
+    assert!(updated.is_default);
+
+    let deleted = c.graphs().delete("work").await.unwrap();
     assert!(deleted.deleted);
 
     let seen = mock.seen();
@@ -58,7 +69,12 @@ async fn graph_catalog_crud_routes_and_statuses() {
     assert_eq!(seen[2].path, "/v1/graphs/team%2Fa");
     assert_eq!(
         (seen[3].method.as_str(), seen[3].path.as_str()),
-        ("DELETE", "/v1/graphs/team")
+        ("PATCH", "/v1/graphs/team")
+    );
+    assert_eq!(seen[3].json(), json!({"name": "work", "is_default": true}));
+    assert_eq!(
+        (seen[4].method.as_str(), seen[4].path.as_str()),
+        ("DELETE", "/v1/graphs/work")
     );
 }
 

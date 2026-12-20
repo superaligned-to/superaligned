@@ -1928,3 +1928,147 @@ async fn internal_embedding_routes_check_scope_on_the_requested_graph() {
 
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn patch_graph_renames_moves_default_and_blocks_deleting_current_default() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+
+    let (st, list, _) = req(port, "GET", "/v1/graphs", None, None).await;
+    assert_eq!(st, 200, "{list}");
+    let default_entry = list["graphs"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|g| g["name"] == "default"))
+        .unwrap_or_else(|| panic!("default missing: {list}"));
+    assert_eq!(default_entry["is_default"], true);
+
+    let (st, _, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [{"op": "write", "content": "Default graph uses PostgreSQL.", "category": "fact"}]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200);
+
+    let (st, created, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "work", "ontology": "default"})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 201, "{created}");
+    assert_eq!(created["is_default"], false);
+
+    let (st, _, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/work/apply",
+        Some(&json!({
+            "operations": [{"op": "write", "content": "Work graph uses ClickHouse analytics.", "category": "fact"}]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200);
+
+    for bad_body in [
+        json!({}),
+        json!({"name": ""}),
+        json!({"name": "   "}),
+        json!({"name": "Invalid-Name"}),
+        json!({"is_default": false}),
+    ] {
+        let (st, v, _) = req(port, "PATCH", "/v1/graphs/default", Some(&bad_body), None).await;
+        assert_eq!(st, 400, "{bad_body}: {v}");
+    }
+
+    let (st, v, _) = req(
+        port,
+        "PATCH",
+        "/v1/graphs/default",
+        Some(&json!({"name": "work"})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 409, "{v}");
+
+    let (st, renamed, _) = req(
+        port,
+        "PATCH",
+        "/v1/graphs/default",
+        Some(&json!({"name": "personal"})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{renamed}");
+    assert_eq!(renamed["name"], "personal");
+    assert_eq!(renamed["is_default"], true);
+
+    let (st, _, _) = req(port, "GET", "/v1/graphs/default", None, None).await;
+    assert_eq!(st, 404);
+    let (st, got_personal, _) = req(port, "GET", "/v1/graphs/personal", None, None).await;
+    assert_eq!(st, 200, "{got_personal}");
+    assert_eq!(got_personal["is_default"], true);
+
+    let (st, rec_personal, _) = req(
+        port,
+        "POST",
+        "/v1/recalls",
+        Some(&json!({"prompt": "PostgreSQL", "withMemories": true})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{rec_personal}");
+    assert!(
+        rec_personal["context"]
+            .as_str()
+            .is_some_and(|c| c.contains("PostgreSQL")),
+        "{rec_personal}"
+    );
+
+    let (st, _, _) = req(port, "DELETE", "/v1/graphs/personal", None, None).await;
+    assert_eq!(st, 400);
+
+    let (st, moved, _) = req(
+        port,
+        "PATCH",
+        "/v1/graphs/work",
+        Some(&json!({"is_default": true})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{moved}");
+    assert_eq!(moved["name"], "work");
+    assert_eq!(moved["is_default"], true);
+
+    let (st, rec_work, _) = req(
+        port,
+        "POST",
+        "/v1/recalls",
+        Some(&json!({"prompt": "ClickHouse", "withMemories": true})),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{rec_work}");
+    assert!(
+        rec_work["context"]
+            .as_str()
+            .is_some_and(|c| c.contains("ClickHouse")),
+        "{rec_work}"
+    );
+
+    let (st, _, _) = req(port, "DELETE", "/v1/graphs/work", None, None).await;
+    assert_eq!(st, 400);
+
+    let (st, deleted, _) = req(port, "DELETE", "/v1/graphs/personal", None, None).await;
+    assert_eq!(st, 200, "{deleted}");
+    assert_eq!(deleted["deleted"], true);
+
+    live.stop().await;
+}

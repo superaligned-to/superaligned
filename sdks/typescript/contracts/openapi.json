@@ -252,6 +252,66 @@
         },
         "x-coverage": "full"
       },
+      "patch": {
+        "operationId": "graphs.update",
+        "tags": [
+          "graphs"
+        ],
+        "summary": "Rename a graph or move the default graph pointer",
+        "description": "Renames a graph in place and/or moves the single default graph pointer to it. The current default graph cannot be deleted until another graph is set as default.",
+        "parameters": [
+          {
+            "name": "graph",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateGraphRequest"
+              },
+              "example": {
+                "name": "work",
+                "is_default": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "x-coverage": "full"
+      },
       "delete": {
         "operationId": "graphs.delete",
         "tags": [
@@ -2197,7 +2257,8 @@
         "type": "object",
         "required": [
           "name",
-          "ontology"
+          "ontology",
+          "is_default"
         ],
         "properties": {
           "name": {
@@ -2206,8 +2267,23 @@
           "ontology": {
             "$ref": "#/components/schemas/GraphOntologyBinding"
           },
+          "is_default": {
+            "type": "boolean"
+          },
           "revision": {
             "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateGraphRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "is_default": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false

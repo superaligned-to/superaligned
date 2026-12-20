@@ -25,7 +25,7 @@ pub use graphs::{
     GraphTraversalTelemetry, GraphTraverse, GraphTraverseResponse, GraphView, Graphs,
     LexicalSearch, Link, LinkKind, ListEventsQuery, ListEventsResponse, NodeErased, NodeList,
     NodeListQuery, NodeQuery, OntologyDocument, OntologyImportOutcome, QueryOrder, Source,
-    SupersessionCause,
+    SupersessionCause, UpdateGraph,
 };
 pub use health::Health;
 pub use recalls::{

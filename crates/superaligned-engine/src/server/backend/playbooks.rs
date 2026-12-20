@@ -8,7 +8,6 @@ use crate::service::service::{
     PlaybookDuplicatesQuery, PlaybookGuardInput, PlaybookListQuery, PlaybookReportRequest,
     ReuseQuery, StructureListQuery,
 };
-use crate::store::schema::DEFAULT_GRAPH;
 
 use super::{ServiceBackend, fail_of};
 use crate::server::seam::{Call, Fail, Out};
@@ -123,7 +122,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     limit: parse_usize_param(c.url.get("limit"), "limit", 1, 200)?,
                 };
                 let svc = b.graph_service(graph_name).await?;
-                if graph_name == DEFAULT_GRAPH {
+                if b.is_default_graph(graph_name).await {
                     svc.drain_records(DRAIN_TIMEOUT).await;
                 }
                 let resp = svc.list_playbooks(read, &query).await.map_err(fault)?;
@@ -191,7 +190,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     .report_playbook_outcome(write, id, &req)
                     .await
                     .map_err(fault)?;
-                if graph_name == DEFAULT_GRAPH {
+                if b.is_default_graph(graph_name).await {
                     svc.reindex(graph_name);
                 }
                 Ok(Out::Json(json!({
@@ -249,7 +248,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     limit,
                 };
                 let svc = b.graph_service(graph_name).await?;
-                if graph_name == DEFAULT_GRAPH {
+                if b.is_default_graph(graph_name).await {
                     svc.drain_records(DRAIN_TIMEOUT).await;
                 }
                 let resp = svc.query_reuse_metrics(read, &query).await.map_err(fault)?;
@@ -283,7 +282,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     limit: parse_usize_param(c.url.get("limit"), "limit", 1, 200)?,
                 };
                 let svc = b.graph_service(graph_name).await?;
-                if graph_name == DEFAULT_GRAPH {
+                if b.is_default_graph(graph_name).await {
                     svc.drain_records(DRAIN_TIMEOUT).await;
                 }
                 let resp = svc.list_structures(read, &query).await.map_err(fault)?;

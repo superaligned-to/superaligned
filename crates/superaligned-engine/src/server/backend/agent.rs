@@ -4,7 +4,6 @@ use std::time::Instant;
 use crate::core::telemetry;
 use crate::core::telemetry::otlp::{AttrValue, SpanKind};
 use crate::memory::service::{RecallIn, RecallOverrides, TaskContextMode, recall};
-use crate::store::schema::DEFAULT_GRAPH;
 use serde_json::{Map, Value};
 
 use super::agent_conv::{bflag, bstr};
@@ -312,7 +311,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     .get("graph")
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .unwrap_or(DEFAULT_GRAPH);
+                    .unwrap_or(c.graph.as_str());
                 let graph_name = crate::core::access::GraphName::parse(target_name)
                     .ok_or_else(|| Fail::range(format!("Invalid graph name: {target_name}")))?;
                 c.access
@@ -327,7 +326,8 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
         }
         "POST /v1/internal/embeddings/backfill" => {
             async {
-                let target_name = bstr(body, "graph").unwrap_or_else(|| DEFAULT_GRAPH.to_owned());
+                let target_name =
+                    bstr(body, "graph").unwrap_or_else(|| c.graph.as_str().to_owned());
                 let graph_name = crate::core::access::GraphName::parse(&target_name)
                     .ok_or_else(|| Fail::range(format!("Invalid graph name: {target_name}")))?;
                 c.access
@@ -365,7 +365,8 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
         }
         "POST /v1/internal/embeddings/clear" => {
             async {
-                let target_name = bstr(body, "graph").unwrap_or_else(|| DEFAULT_GRAPH.to_owned());
+                let target_name =
+                    bstr(body, "graph").unwrap_or_else(|| c.graph.as_str().to_owned());
                 let graph_name = crate::core::access::GraphName::parse(&target_name)
                     .ok_or_else(|| Fail::range(format!("Invalid graph name: {target_name}")))?;
                 c.access

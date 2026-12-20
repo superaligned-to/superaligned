@@ -10,6 +10,7 @@ mod playbooks;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::core::access::GraphName;
 use crate::server::routes::Route;
 use crate::server::seam::{Backend, CURSOR_INVALID, Call, Fail, Fut, McpCall, Out, WARMING};
 use crate::server::startup::{DefaultState, Startup, WaitOntologyError};
@@ -39,9 +40,29 @@ impl ServiceBackend {
         }
     }
 
+    pub(crate) async fn default_graph_name(&self) -> Result<String, Fail> {
+        self.graphs
+            .default_graph_name()
+            .await
+            .map_err(|f| fail_of(&f))
+    }
+
+    pub(crate) async fn is_default_graph(&self, name: &str) -> bool {
+        self.graphs
+            .default_graph_name()
+            .await
+            .map(|current| current == name)
+            .unwrap_or_else(|_| name == DEFAULT_GRAPH)
+    }
+
     pub(crate) async fn ensure_ontology_ready(&self) -> Result<(), Fail> {
         let deadline = tokio::time::Instant::now() + self.warm_wait;
-        self.wait_ontology_until(deadline, DEFAULT_GRAPH).await
+        let default_name = self
+            .graphs
+            .default_graph_name()
+            .await
+            .unwrap_or_else(|_| DEFAULT_GRAPH.to_owned());
+        self.wait_ontology_until(deadline, &default_name).await
     }
 
     async fn wait_ontology_until(
@@ -67,9 +88,10 @@ impl ServiceBackend {
         name: &str,
     ) -> Result<Arc<MemoryService<PostgresStorage>>, Fail> {
         let deadline = tokio::time::Instant::now() + self.warm_wait;
-        if name == DEFAULT_GRAPH || name == DEFAULT_ONTOLOGY_GRAPH {
+        let is_default = self.is_default_graph(name).await;
+        if is_default || name == DEFAULT_ONTOLOGY_GRAPH {
             self.wait_ontology_until(deadline, name).await?;
-            if name == DEFAULT_GRAPH && self.startup.default_state() == DefaultState::Failed {
+            if is_default && self.startup.default_state() == DefaultState::Failed {
                 let msg = self
                     .startup
                     .error()
@@ -85,7 +107,8 @@ impl ServiceBackend {
     }
 
     pub(crate) async fn default_graph(&self) -> Result<Arc<MemoryService<PostgresStorage>>, Fail> {
-        self.graph_service(DEFAULT_GRAPH).await
+        let name = self.default_graph_name().await?;
+        self.graph_service(&name).await
     }
 }
 
@@ -160,16 +183,37 @@ impl<P: Send + Sync + 'static> Backend<P> for ServiceBackend {
             match self.startup.default_state() {
                 DefaultState::Starting => vec![WARMING],
                 DefaultState::Failed => vec!["startup_failed"],
-                DefaultState::Ready => match self.graphs.held_service(DEFAULT_GRAPH) {
-                    Some(svc) => svc.readiness().await,
-                    None => vec![WARMING],
-                },
+                DefaultState::Ready => {
+                    let default_name = self
+                        .graphs
+                        .default_graph_name()
+                        .await
+                        .unwrap_or_else(|_| DEFAULT_GRAPH.to_owned());
+                    match self.graphs.held_service(&default_name) {
+                        Some(svc) => svc.readiness().await,
+                        None => match self.graphs.get(&default_name).await {
+                            Ok(svc) => svc.readiness().await,
+                            Err(_) => vec![WARMING],
+                        },
+                    }
+                }
             }
         })
     }
 
     fn startup(&self) -> Option<Value> {
         Some(self.startup.to_json(&self.graphs.warming_names()))
+    }
+
+    fn default_graph(&self) -> Fut<'_, GraphName> {
+        Box::pin(async move {
+            self.graphs
+                .default_graph_name()
+                .await
+                .ok()
+                .and_then(|name| GraphName::parse(&name))
+                .unwrap_or_default()
+        })
     }
 
     fn routes(&self) -> &[Route] {

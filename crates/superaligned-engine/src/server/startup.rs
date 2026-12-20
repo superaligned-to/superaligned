@@ -118,7 +118,7 @@ impl Startup {
 
     pub fn mark_ready(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.warming.remove(DEFAULT_GRAPH);
+        guard.warming.clear();
         if guard.state == StartupState::Starting {
             guard.state = StartupState::Ready;
         }

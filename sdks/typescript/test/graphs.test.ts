@@ -31,6 +31,13 @@ describe('graphs API', () => {
     const info = {
       name: 'team',
       ontology: { mode: 'pinned', graph: 'onto', revision: 1 },
+      is_default: false,
+      revision: 0,
+    }
+    const updatedInfo = {
+      name: 'work',
+      ontology: { mode: 'pinned', graph: 'onto', revision: 1 },
+      is_default: true,
       revision: 0,
     }
     const m = mockFetch((s) => {
@@ -40,8 +47,11 @@ describe('graphs API', () => {
       if (s.method === 'POST' && s.url.pathname === '/v1/graphs') {
         return json(info, { status: 201 })
       }
+      if (s.method === 'PATCH') {
+        return json(updatedInfo)
+      }
       if (s.method === 'DELETE') {
-        return json({ name: 'team', deleted: true })
+        return json({ name: 'work', deleted: true })
       }
       return json(info)
     })
@@ -56,10 +66,17 @@ describe('graphs API', () => {
       ).ontology.mode,
     ).toBe('pinned')
     expect((await Effect.runPromise(c.graphs.get('team/a'))).name).toBe('team')
-    expect((await Effect.runPromise(c.graphs.delete('team'))).deleted).toBe(true)
+    const patched = await Effect.runPromise(
+      c.graphs.update('team', { name: 'work', is_default: true }),
+    )
+    expect(patched.name).toBe('work')
+    expect(patched.is_default).toBe(true)
+    expect((await Effect.runPromise(c.graphs.delete('work'))).deleted).toBe(true)
 
     expect(m.calls[1]?.body).toEqual({ name: 'team', ontology: { graph: 'onto', revision: 1 } })
     expect(m.calls[2]?.url.pathname).toBe('/v1/graphs/team%2Fa')
+    expect(m.calls[3]?.method).toBe('PATCH')
+    expect(m.calls[3]?.body).toEqual({ name: 'work', is_default: true })
   })
 
   it('accepts profile and profile@rev ontology strings when creating graphs', async () => {

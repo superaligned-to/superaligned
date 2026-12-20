@@ -53,9 +53,16 @@ export const GraphOntologyBinding = Schema.Struct({
 })
 export type GraphOntologyBinding = typeof GraphOntologyBinding.Type
 
+export const UpdateGraphRequest = Schema.Struct({
+  name: Schema.optionalKey(Schema.String),
+  is_default: Schema.optionalKey(Schema.Boolean),
+})
+export type UpdateGraphRequest = typeof UpdateGraphRequest.Type
+
 export const GraphInfo = Schema.Struct({
   name: Schema.String,
   ontology: GraphOntologyBinding,
+  is_default: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   revision: Schema.optionalKey(Schema.Int),
 })
 export type GraphInfo = typeof GraphInfo.Type

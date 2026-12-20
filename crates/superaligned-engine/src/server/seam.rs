@@ -118,6 +118,10 @@ pub trait Backend<P = ()>: Send + Sync + 'static {
         None
     }
 
+    fn default_graph(&self) -> Fut<'_, GraphName> {
+        Box::pin(std::future::ready(GraphName::default()))
+    }
+
     fn routes(&self) -> &[Route];
 
     fn internal_routes(&self) -> &[Route] {

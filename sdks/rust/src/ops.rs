@@ -3,6 +3,7 @@ pub(crate) enum Verb {
     Get,
     Post,
     Put,
+    Patch,
     Delete,
 }
 
@@ -12,6 +13,7 @@ impl Verb {
             Self::Get => reqwest::Method::GET,
             Self::Post => reqwest::Method::POST,
             Self::Put => reqwest::Method::PUT,
+            Self::Patch => reqwest::Method::PATCH,
             Self::Delete => reqwest::Method::DELETE,
         }
     }
@@ -33,6 +35,7 @@ pub(crate) const RECALLS_RUN: Op = op("recalls.run", Verb::Post, "/v1/recalls");
 pub(crate) const GRAPHS_LIST: Op = op("graphs.list", Verb::Get, "/v1/graphs");
 pub(crate) const GRAPHS_CREATE: Op = op("graphs.create", Verb::Post, "/v1/graphs");
 pub(crate) const GRAPHS_GET: Op = op("graphs.get", Verb::Get, "/v1/graphs/{graph}");
+pub(crate) const GRAPHS_UPDATE: Op = op("graphs.update", Verb::Patch, "/v1/graphs/{graph}");
 pub(crate) const GRAPHS_DELETE: Op = op("graphs.delete", Verb::Delete, "/v1/graphs/{graph}");
 pub(crate) const GRAPHS_STATS: Op = op("graphs.stats", Verb::Get, "/v1/graphs/{graph}/stats");
 pub(crate) const GRAPHS_GC: Op = op("graphs.gc", Verb::Post, "/v1/graphs/{graph}/gc");
@@ -95,6 +98,7 @@ pub(crate) const ALL: &[Op] = &[
     GRAPHS_LIST,
     GRAPHS_CREATE,
     GRAPHS_GET,
+    GRAPHS_UPDATE,
     GRAPHS_DELETE,
     GRAPHS_STATS,
     GRAPHS_GC,

@@ -123,7 +123,8 @@ mod tests {
 
     #[test]
     fn structured_schemas_cover_batch_ops_ontology_import_and_list_where() {
-        assert_eq!(tools().len(), 25);
+        assert_eq!(tools().len(), 26);
+        assert!(find_tool("graph_rename").is_some());
         assert!(find_tool("playbook_report").is_some());
         assert!(find_tool("emit_event").is_some());
         let batch = find_tool("batch").unwrap_or_else(|| panic!("batch missing"));

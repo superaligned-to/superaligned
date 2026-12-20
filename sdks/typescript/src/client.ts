@@ -64,6 +64,7 @@ import type {
   OntologyImportOutcome,
   RecallRequest,
   RecallResult,
+  UpdateGraphRequest,
 } from './schemas/index.ts'
 
 type VerbsApi = ReturnType<typeof verbs>
@@ -94,6 +95,7 @@ export interface SuperalignedPromiseGraphs {
   list(opts?: RequestOptions): Promise<GraphList>
   create(input: CreateGraphRequest, opts?: RequestOptions): Promise<GraphInfo>
   get(graph: string, opts?: RequestOptions): Promise<GraphInfo>
+  update(graph: string, input: UpdateGraphRequest, opts?: RequestOptions): Promise<GraphInfo>
   delete(graph: string, opts?: RequestOptions): Promise<GraphDeleted>
   stats(graph: string, opts?: RequestOptions): Promise<GraphStats>
   gc(graph: string, input?: GraphGcRequest, opts?: RequestOptions): Promise<GraphGcResponse>
@@ -190,6 +192,7 @@ const wrapPromiseClient = (client: SuperalignedClient): SuperalignedPromiseClien
     list: (opts) => run(client.graphs.list(opts), opts),
     create: (input, opts) => run(client.graphs.create(input, opts), opts),
     get: (graph, opts) => run(client.graphs.get(graph, opts), opts),
+    update: (graph, input, opts) => run(client.graphs.update(graph, input, opts), opts),
     delete: (graph, opts) => run(client.graphs.delete(graph, opts), opts),
     stats: (graph, opts) => run(client.graphs.stats(graph, opts), opts),
     gc: (graph, input, opts) => run(client.graphs.gc(graph, input, opts), opts),

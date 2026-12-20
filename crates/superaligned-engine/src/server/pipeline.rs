@@ -467,7 +467,7 @@ impl<G: Auth> Server<G> {
         let effective_graph = match path_graph {
             Some(raw) => GraphName::parse(raw)
                 .ok_or_else(|| Fail::range(format!("invalid graph name: {raw}")))?,
-            None => GraphName::default(),
+            None => self.backend.default_graph().await,
         };
         let deferred = internal && path_graph.is_none();
         if let Some((route, _)) = &hit
@@ -491,7 +491,7 @@ impl<G: Auth> Server<G> {
             let target = match raw.map(str::trim).filter(|s| !s.is_empty()) {
                 Some(raw) => GraphName::parse(raw)
                     .ok_or_else(|| Fail::range(format!("invalid graph name: {raw}")))?,
-                None => GraphName::default(),
+                None => effective_graph.clone(),
             };
             route.need.check(&admitted.access, &target)?;
         }

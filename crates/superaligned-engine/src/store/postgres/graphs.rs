@@ -8,16 +8,30 @@ use crate::core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologyRef};
 
 use super::{BEGIN, Backend, COMMIT, Pool, PostgresStorage, PostgresStore, ROLLBACK, store_error};
 use crate::store::port::StoreError;
-use crate::store::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA, graph_schema, quote_schema};
+use crate::store::schema::{
+    self, ADVISORY_XACT_LOCK, DEFAULT_GRAPH, DEFAULT_SCHEMA, catalog_lock_key, graph_schema,
+    quote_schema,
+};
 
-const SELECT_GRAPHS: &str = "select name, ontology_graph, ontology_revision, schemaless from graphs order by name collate \"C\"";
-const SELECT_GRAPH_ROW: &str =
-    "select name, ontology_graph, ontology_revision, schemaless from graphs where name = $1";
+const SELECT_GRAPHS: &str = "select name, ontology_graph, ontology_revision, schemaless, is_default from graphs order by name collate \"C\"";
+const SELECT_GRAPH_ROW: &str = "select name, ontology_graph, ontology_revision, schemaless, is_default, schema_name from graphs where name = $1";
 const SELECT_GRAPH: &str = "select 1 from graphs where name = $1";
-const INSERT_GRAPH: &str = "insert into graphs(name, ontology_graph, ontology_revision, schemaless) values ($1, $2, $3, $4) on conflict do nothing";
+const SELECT_DEFAULT_GRAPH: &str = "select name from graphs where is_default limit 1";
+const SELECT_NAMESPACE_OR_SCHEMA: &str = "select 1 from pg_namespace where nspname = $1 union all select 1 from graphs where schema_name = $1 limit 1";
+const INSERT_GRAPH: &str = "insert into graphs(name, ontology_graph, ontology_revision, schemaless, is_default, schema_name) values ($1, $2, $3, $4, false, $5) on conflict do nothing";
+const RENAME_GRAPH: &str = "update graphs set name = $2, schema_name = $3 where name = $1";
+const RENAME_GRAPH_ONTOLOGY_REFS: &str =
+    "update graphs set ontology_graph = $2 where ontology_graph = $1";
+const RENAME_TOKEN_GRANTS: &str = "update token_grants set graph = $2 where graph = $1";
+const CLEAR_DEFAULT_GRAPH: &str =
+    "update graphs set is_default = false where is_default and name <> $1";
+const SET_DEFAULT_GRAPH: &str = "update graphs set is_default = true where name = $1";
 const DELETE_GRAPH: &str = "delete from graphs where name = $1";
 const DELETE_GRANTS: &str = "delete from token_grants where graph = $1";
-const RECORD_DEFAULT_BINDING: &str = "update graphs set ontology_graph = $2, ontology_revision = $3, schemaless = $4 where name = $1 and ontology_graph is null and not schemaless";
+const CLEAR_BASE_GRAPH_DATA: &str =
+    "truncate table idempotency, node_ids, node_tombstones, recall_events, graph_events cascade";
+const RESET_BASE_SCHEMA_VERSION: &str = "update schema_version set identity = $1::text::uuid, revision = 0, projection_revision = 0, derived_revision = null, derived_ontology = null where singleton";
+const RECORD_DEFAULT_BINDING: &str = "update graphs set ontology_graph = $1, ontology_revision = $2, schemaless = $3 where is_default and ontology_graph is null and not schemaless";
 const UPDATE_GRAPH_ONTOLOGY: &str = "update graphs set ontology_graph = $2, ontology_revision = $3, schemaless = $4 where name = $1";
 
 fn encode_binding(binding: &GraphOntology) -> (Option<&str>, Option<i64>, bool) {
@@ -48,6 +62,7 @@ fn graph_of(row: &tokio_postgres::Row) -> Graph {
     Graph {
         name: row.get(0),
         ontology_ref: decode_binding(row.get(1), row.get(2), row.get(3)),
+        is_default: row.get(4),
     }
 }
 
@@ -128,6 +143,7 @@ async fn open_with_pool(
 pub struct Graph {
     pub name: String,
     pub ontology_ref: GraphOntology,
+    pub is_default: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,6 +164,73 @@ impl Graphs {
             default,
             open: tokio::sync::Mutex::new(HashMap::new()),
         }
+    }
+
+    fn effective_schema(
+        &self,
+        name: &str,
+        stored_schema: Option<&str>,
+    ) -> Result<String, StoreError> {
+        match stored_schema {
+            Some(schema) => {
+                schema::validate_schema_name(schema)?;
+                Ok(schema.to_owned())
+            }
+            None => graph_schema(self.default.schema(), name),
+        }
+    }
+
+    async fn allocate_schema(
+        &self,
+        client: &tokio_postgres::Client,
+        name: &str,
+    ) -> Result<String, StoreError> {
+        let base = self.default.schema();
+        let preferred = format!("{base}_g_{name}");
+        if !schema::schema_name_is_valid(name) || !schema::schema_name_is_valid(&preferred) {
+            return Err(StoreError::message("Invalid graph name"));
+        }
+        let taken = client
+            .query_opt(SELECT_NAMESPACE_OR_SCHEMA, &[&preferred])
+            .await
+            .map_err(store_error)?;
+        if taken.is_none() {
+            return Ok(preferred);
+        }
+        let prefix = format!("{base}_g_g");
+        let avail = 63usize.saturating_sub(prefix.len());
+        if avail < 6 {
+            return Err(StoreError::message("Invalid graph name"));
+        }
+        for _ in 0..16 {
+            let hex = uuid::Uuid::new_v4().simple().to_string();
+            let candidate = format!("{prefix}{}", &hex[..avail.min(12)]);
+            let used = client
+                .query_opt(SELECT_NAMESPACE_OR_SCHEMA, &[&candidate])
+                .await
+                .map_err(store_error)?;
+            if used.is_none() {
+                return Ok(candidate);
+            }
+        }
+        Err(StoreError::message(format!(
+            "failed to allocate schema for graph {name}"
+        )))
+    }
+
+    pub async fn default_graph_name(&self) -> Result<String, StoreError> {
+        let row = self
+            .default
+            .backend()
+            .work_client()
+            .await?
+            .client()
+            .query_opt(SELECT_DEFAULT_GRAPH, &[])
+            .await
+            .map_err(store_error)?;
+        Ok(row
+            .map(|r| r.get::<_, String>(0))
+            .unwrap_or_else(|| DEFAULT_GRAPH.to_owned()))
     }
 
     pub async fn list(&self) -> Result<Vec<Graph>, StoreError> {
@@ -177,7 +260,7 @@ impl Graphs {
     }
 
     pub async fn standing(&self, name: &str) -> Result<Option<Standing>, StoreError> {
-        let schema = graph_schema(self.default.schema(), name)?;
+        let _ = graph_schema(self.default.schema(), name)?;
         let work = self.default.backend().work_client().await?;
         let client = work.client();
         let Some(row) = client
@@ -187,6 +270,8 @@ impl Graphs {
         else {
             return Ok(None);
         };
+        let stored_schema: Option<String> = row.get(5);
+        let schema = self.effective_schema(name, stored_schema.as_deref())?;
         let sql = format!(
             "select identity::text from {}.schema_version",
             quote_schema(&schema)
@@ -215,16 +300,33 @@ impl Graphs {
         name: &str,
         binding: &GraphOntology,
     ) -> Result<PostgresStore, StoreError> {
-        let schema = graph_schema(self.default.schema(), name)?;
+        let _ = graph_schema(self.default.schema(), name)?;
         let (onto_graph, onto_rev, schemaless) = encode_binding(binding);
         let onto_graph = onto_graph.map(str::to_owned);
         let mut open = self.open.lock().await;
         let backend = self.default.backend();
-        backend
+        let lock_key = catalog_lock_key(self.default.schema());
+        let schema = backend
             .transaction_result(|| async {
                 let client = backend.active_client()?;
+                client
+                    .execute(ADVISORY_XACT_LOCK, &[&lock_key])
+                    .await
+                    .map_err(store_error)?;
+                if client
+                    .query_opt(SELECT_GRAPH, &[&name])
+                    .await
+                    .map_err(store_error)?
+                    .is_some()
+                {
+                    return Err(StoreError::message(format!("graph {name} already exists")));
+                }
+                let schema = self.allocate_schema(&client, name).await?;
                 let added = client
-                    .execute(INSERT_GRAPH, &[&name, &onto_graph, &onto_rev, &schemaless])
+                    .execute(
+                        INSERT_GRAPH,
+                        &[&name, &onto_graph, &onto_rev, &schemaless, &schema],
+                    )
                     .await
                     .map_err(store_error)?;
                 if added == 0 {
@@ -234,7 +336,7 @@ impl Graphs {
                     .execute(&format!("create schema {}", quote_schema(&schema)), &[])
                     .await
                     .map_err(store_error)?;
-                Ok(())
+                Ok(schema)
             })
             .await?;
         let store = self.sibling(name, schema).await?;
@@ -243,25 +345,27 @@ impl Graphs {
     }
 
     pub async fn open_graph(&self, name: &str) -> Result<Option<PostgresStore>, StoreError> {
-        if name == DEFAULT_GRAPH {
-            return Ok(Some(self.default.clone()));
-        }
-        let schema = graph_schema(self.default.schema(), name)?;
+        let _ = graph_schema(self.default.schema(), name)?;
         let mut open = self.open.lock().await;
         if let Some(store) = open.get(name) {
             return Ok(Some(store.clone()));
         }
-        let listed = self
+        let Some(row) = self
             .default
             .backend()
             .work_client()
             .await?
             .client()
-            .query_opt(SELECT_GRAPH, &[&name])
+            .query_opt(SELECT_GRAPH_ROW, &[&name])
             .await
-            .map_err(store_error)?;
-        if listed.is_none() {
+            .map_err(store_error)?
+        else {
             return Ok(None);
+        };
+        let stored_schema: Option<String> = row.get(5);
+        let schema = self.effective_schema(name, stored_schema.as_deref())?;
+        if schema == self.default.schema() && name == self.default.graph() {
+            return Ok(Some(self.default.clone()));
         }
         let store = self.sibling(name, schema).await?;
         open.insert(name.to_owned(), store.clone());
@@ -272,40 +376,179 @@ impl Graphs {
         self.open.lock().await.remove(name);
     }
 
-    pub async fn drop_graph(&self, name: &str) -> Result<bool, StoreError> {
-        if name == DEFAULT_GRAPH {
-            return Err(StoreError::message("the default graph cannot be dropped"));
+    pub async fn update_graph(
+        &self,
+        name: &str,
+        new_name: Option<&str>,
+        is_default: Option<bool>,
+    ) -> Result<Option<Graph>, StoreError> {
+        let _ = graph_schema(self.default.schema(), name)?;
+        if let Some(target) = new_name {
+            let _ = graph_schema(self.default.schema(), target)?;
         }
-        let schema = graph_schema(self.default.schema(), name)?;
         let mut open = self.open.lock().await;
-        if let Some(store) = open.remove(name) {
-            store.close().await?;
-        }
         let backend = self.default.backend();
-        backend
+        let lock_key = catalog_lock_key(self.default.schema());
+        let updated = backend
             .transaction_result(|| async {
                 let client = backend.active_client()?;
-                let removed = client
+                client
+                    .execute(ADVISORY_XACT_LOCK, &[&lock_key])
+                    .await
+                    .map_err(store_error)?;
+                let Some(row) = client
+                    .query_opt(SELECT_GRAPH_ROW, &[&name])
+                    .await
+                    .map_err(store_error)?
+                else {
+                    return Ok(None);
+                };
+                let current_is_default: bool = row.get(4);
+                let stored_schema: Option<String> = row.get(5);
+                if is_default == Some(false) && current_is_default {
+                    return Err(StoreError::message(
+                        "cannot unset default graph directly; set is_default: true on another graph",
+                    ));
+                }
+                let mut active_name = name.to_owned();
+                if let Some(target) = new_name
+                    && target != name
+                {
+                    if client
+                        .query_opt(SELECT_GRAPH, &[&target])
+                        .await
+                        .map_err(store_error)?
+                        .is_some()
+                    {
+                        return Err(StoreError::message(format!(
+                            "graph {target} already exists"
+                        )));
+                    }
+                    let resolved_schema = self.effective_schema(name, stored_schema.as_deref())?;
+                    client
+                        .execute(RENAME_GRAPH, &[&name, &target, &resolved_schema])
+                        .await
+                        .map_err(store_error)?;
+                    client
+                        .execute(RENAME_GRAPH_ONTOLOGY_REFS, &[&name, &target])
+                        .await
+                        .map_err(store_error)?;
+                    client
+                        .execute(RENAME_TOKEN_GRANTS, &[&name, &target])
+                        .await
+                        .map_err(store_error)?;
+                    let quoted = quote_schema(&resolved_schema);
+                    let nodes_table = format!("{quoted}.nodes");
+                    let has_nodes: Option<String> = client
+                        .query_one("select to_regclass($1)::text", &[&nodes_table])
+                        .await
+                        .map_err(store_error)?
+                        .get(0);
+                    if has_nodes.is_some() {
+                        let rename_ns = format!(
+                            "update {quoted}.nodes set properties = jsonb_set(properties, '{{namespace}}', to_jsonb($2::text), false) where properties->>'namespace' = $1"
+                        );
+                        client
+                            .execute(&rename_ns, &[&name, &target])
+                            .await
+                            .map_err(store_error)?;
+                        let bump_proj = format!(
+                            "update {quoted}.schema_version set projection_revision = projection_revision + 1 where singleton"
+                        );
+                        client.execute(&bump_proj, &[]).await.map_err(store_error)?;
+                    }
+                    active_name = target.to_owned();
+                }
+                if is_default == Some(true) {
+                    client
+                        .execute(CLEAR_DEFAULT_GRAPH, &[&active_name])
+                        .await
+                        .map_err(store_error)?;
+                    client
+                        .execute(SET_DEFAULT_GRAPH, &[&active_name])
+                        .await
+                        .map_err(store_error)?;
+                }
+                let after = client
+                    .query_opt(SELECT_GRAPH_ROW, &[&active_name])
+                    .await
+                    .map_err(store_error)?;
+                Ok(after.as_ref().map(graph_of))
+            })
+            .await?;
+        if updated.is_some() {
+            open.remove(name);
+            if let Some(target) = new_name {
+                open.remove(target);
+            }
+        }
+        Ok(updated)
+    }
+
+    pub async fn drop_graph(&self, name: &str) -> Result<bool, StoreError> {
+        let _ = graph_schema(self.default.schema(), name)?;
+        let mut open = self.open.lock().await;
+        let backend = self.default.backend();
+        let lock_key = catalog_lock_key(self.default.schema());
+        let dropped_schema = backend
+            .transaction_result(|| async {
+                let client = backend.active_client()?;
+                client
+                    .execute(ADVISORY_XACT_LOCK, &[&lock_key])
+                    .await
+                    .map_err(store_error)?;
+                let Some(row) = client
+                    .query_opt(SELECT_GRAPH_ROW, &[&name])
+                    .await
+                    .map_err(store_error)?
+                else {
+                    return Ok(None);
+                };
+                let is_default: bool = row.get(4);
+                if is_default {
+                    return Err(StoreError::message("the default graph cannot be dropped"));
+                }
+                let stored_schema: Option<String> = row.get(5);
+                let schema = self.effective_schema(name, stored_schema.as_deref())?;
+                client
                     .execute(DELETE_GRAPH, &[&name])
                     .await
                     .map_err(store_error)?;
-                if removed == 0 {
-                    return Ok(false);
-                }
                 client
                     .execute(DELETE_GRANTS, &[&name])
                     .await
                     .map_err(store_error)?;
-                client
-                    .execute(
-                        &format!("drop schema if exists {} cascade", quote_schema(&schema)),
-                        &[],
-                    )
-                    .await
-                    .map_err(store_error)?;
-                Ok(true)
+                if schema == self.default.schema() {
+                    client
+                        .batch_execute(CLEAR_BASE_GRAPH_DATA)
+                        .await
+                        .map_err(store_error)?;
+                    let fresh_identity = uuid::Uuid::new_v4().to_string();
+                    client
+                        .execute(RESET_BASE_SCHEMA_VERSION, &[&fresh_identity])
+                        .await
+                        .map_err(store_error)?;
+                } else {
+                    client
+                        .execute(
+                            &format!("drop schema if exists {} cascade", quote_schema(&schema)),
+                            &[],
+                        )
+                        .await
+                        .map_err(store_error)?;
+                }
+                Ok(Some(schema))
             })
-            .await
+            .await?;
+        if let Some(schema) = dropped_schema {
+            if let Some(store) = open.remove(name)
+                && schema != self.default.schema()
+            {
+                store.close().await?;
+            }
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     pub async fn set_graph_ontology(
@@ -343,7 +586,7 @@ impl Graphs {
             .client()
             .execute(
                 RECORD_DEFAULT_BINDING,
-                &[&DEFAULT_GRAPH, &onto_graph, &onto_rev, &schemaless],
+                &[&onto_graph, &onto_rev, &schemaless],
             )
             .await
             .map_err(store_error)?;

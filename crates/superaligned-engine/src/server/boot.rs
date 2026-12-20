@@ -271,10 +271,15 @@ fn spawn_startup(
         record_phase(&startup, "ontology", &mut at);
         startup.mark_ontology_ready();
 
+        let default_name = graphs
+            .default_graph_name()
+            .await
+            .unwrap_or_else(|_| DEFAULT_GRAPH.to_owned());
+
         let opened = tokio::select! {
             biased;
             () = stopped(&mut stop_rx) => return,
-            res = graphs.get_with_timings(DEFAULT_GRAPH) => res,
+            res = graphs.get_with_timings(&default_name) => res,
         };
         let (svc, timings) = match opened {
             Ok(pair) => pair,
@@ -300,7 +305,7 @@ fn spawn_startup(
         let laps = tokio::select! {
             biased;
             () = stopped(&mut stop_rx) => return,
-            laps = svc.warm(DEFAULT_GRAPH) => laps,
+            laps = svc.warm(&default_name) => laps,
         };
         for (name, ms) in laps {
             record_phase_ms(&startup, &format!("warm {name}"), ms);

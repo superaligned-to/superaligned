@@ -3,7 +3,6 @@ use serde_json::{Map, Value};
 use crate::core::access::{Read, Write};
 use crate::service::fault::Fault;
 use crate::service::service::{EmitEventRequest, ListEventsQuery};
-use crate::store::schema::DEFAULT_GRAPH;
 
 use super::{ServiceBackend, fail_of};
 use crate::server::seam::{Call, Fail, Out};
@@ -112,7 +111,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                 let req = parse_emit_request(c.body)?;
                 let svc = b.graph_service(graph_name).await?;
                 let resp = svc.emit_event(write, &req).await.map_err(fault)?;
-                if !resp.updated_nodes.is_empty() && graph_name == DEFAULT_GRAPH {
+                if !resp.updated_nodes.is_empty() && b.is_default_graph(graph_name).await {
                     svc.reindex(graph_name);
                 }
                 let val = serde_json::to_value(&resp)

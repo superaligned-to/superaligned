@@ -13,7 +13,6 @@ use crate::service::service::{
 };
 use crate::store::port::StorageLike;
 use crate::store::postgres::Graph;
-use crate::store::schema::DEFAULT_GRAPH;
 use serde_json::{Map, Value, json};
 
 use super::{ServiceBackend, fail_of};
@@ -39,6 +38,7 @@ fn graph_json(graph: &Graph, revision: Option<i64>) -> Value {
         "ontology".to_owned(),
         ontology_binding_json(&graph.ontology_ref),
     );
+    out.insert("is_default".to_owned(), Value::Bool(graph.is_default));
     if let Some(rev) = revision {
         out.insert("revision".to_owned(), Value::from(rev));
     }
@@ -692,7 +692,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
         "GET /v1/graphs/{graph}" => {
             async {
                 let _read = c.permit::<Read>()?;
-                if graph_name == DEFAULT_GRAPH || graph_name == DEFAULT_ONTOLOGY_GRAPH {
+                if graph_name == DEFAULT_ONTOLOGY_GRAPH || b.is_default_graph(graph_name).await {
                     b.ensure_ontology_ready().await?;
                 }
                 let meta = b
@@ -710,6 +710,55 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     .map_err(|e| fault(Fault::from(e)))?
                     .unwrap_or(0);
                 Ok(Out::Json(graph_json(&meta, Some(rev))))
+            }
+            .await
+        }
+        "PATCH /v1/graphs/{graph}" => {
+            async {
+                let _admin = c
+                    .admin()
+                    .ok_or_else(|| Fail::new(403, "missing catalog scope: admin"))?;
+                let body = c
+                    .body
+                    .as_object()
+                    .ok_or_else(|| Fail::range("request body must be a JSON object"))?;
+                let new_name = match body.get("name") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(raw)) => {
+                        let trimmed = raw.trim();
+                        if trimmed.is_empty() {
+                            return Err(Fail::range("name must be a non-empty string"));
+                        }
+                        if GraphName::parse(trimmed).is_none() {
+                            return Err(Fail::range(format!("invalid graph name: {trimmed}")));
+                        }
+                        Some(trimmed.to_owned())
+                    }
+                    Some(_) => return Err(Fail::range("name must be a non-empty string")),
+                };
+                let is_default = match body.get("is_default") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::Bool(flag)) => Some(*flag),
+                    Some(_) => return Err(Fail::range("is_default must be a boolean")),
+                };
+                if new_name.is_none() && is_default.is_none() {
+                    return Err(Fail::range(
+                        "at least one of name or is_default must be provided",
+                    ));
+                }
+                let updated = b
+                    .graphs
+                    .update_graph(graph_name, new_name.as_deref(), is_default)
+                    .await
+                    .map_err(fault)?;
+                let svc = b.graph_service(&updated.name).await?;
+                let rev = svc
+                    .storage()
+                    .graph_revision()
+                    .await
+                    .map_err(|e| fault(Fault::from(e)))?
+                    .unwrap_or(0);
+                Ok(Out::Json(graph_json(&updated, Some(rev))))
             }
             .await
         }
@@ -732,7 +781,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
         "GET /v1/graphs/{graph}/stats" => {
             async {
                 let _read = c.permit::<Read>()?;
-                if graph_name == DEFAULT_GRAPH || graph_name == DEFAULT_ONTOLOGY_GRAPH {
+                if graph_name == DEFAULT_ONTOLOGY_GRAPH || b.is_default_graph(graph_name).await {
                     b.ensure_ontology_ready().await?;
                 }
                 let meta = b
@@ -1013,7 +1062,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
         "GET /v1/graphs/{graph}/ontology" => {
             async {
                 let _read = c.permit::<Read>()?;
-                if graph_name == DEFAULT_GRAPH || graph_name == DEFAULT_ONTOLOGY_GRAPH {
+                if graph_name == DEFAULT_ONTOLOGY_GRAPH || b.is_default_graph(graph_name).await {
                     b.ensure_ontology_ready().await?;
                 }
                 let revision = parse_revision_param(c.url.get("revision"))?;

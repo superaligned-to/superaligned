@@ -493,7 +493,7 @@
   },
   "GraphInfo": {
     "type": "object",
-    "required": ["name", "ontology"],
+    "required": ["name", "ontology", "is_default"],
     "properties": {
       "name": {
         "type": "string"
@@ -501,8 +501,23 @@
       "ontology": {
         "$ref": "#/components/schemas/GraphOntologyBinding"
       },
+      "is_default": {
+        "type": "boolean"
+      },
       "revision": {
         "type": "integer"
+      }
+    },
+    "additionalProperties": false
+  },
+  "UpdateGraphRequest": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string"
+      },
+      "is_default": {
+        "type": "boolean"
       }
     },
     "additionalProperties": false

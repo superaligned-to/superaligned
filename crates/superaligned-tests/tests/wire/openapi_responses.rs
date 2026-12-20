@@ -286,6 +286,17 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
     run(
+        "PATCH /v1/graphs/{graph}",
+        call(
+            port,
+            "PATCH",
+            "/v1/graphs/data_oapi",
+            Some(&json!({"name": "data_oapi"})),
+        )
+        .await,
+        &d,
+    );
+    run(
         "PUT /v1/graphs/{graph}/ontology",
         call(
             port,

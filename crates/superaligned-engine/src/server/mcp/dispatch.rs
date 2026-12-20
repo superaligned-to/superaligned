@@ -273,7 +273,7 @@ const fn opt_graph_route(
     }
 }
 
-const ROUTE_TOOLS: [RouteTool; 13] = [
+const ROUTE_TOOLS: [RouteTool; 14] = [
     opt_graph_route(
         "recall",
         "POST /v1/graphs/{graph}/recalls",
@@ -324,6 +324,13 @@ const ROUTE_TOOLS: [RouteTool; 13] = [
         &["name", "ontology"],
     ),
     graph_route("graph_get", "GET /v1/graphs/{graph}", None, &[], &[]),
+    graph_route(
+        "graph_rename",
+        "PATCH /v1/graphs/{graph}",
+        None,
+        &[],
+        &["name", "is_default"],
+    ),
     graph_route("graph_delete", "DELETE /v1/graphs/{graph}", None, &[], &[]),
     opt_graph_route(
         "graph_stats",
@@ -1793,6 +1800,7 @@ mod tests {
             "ontology_import",
             "graph_list",
             "graph_create",
+            "graph_rename",
             "graph_delete",
             "recall_run",
             "graph_apply",

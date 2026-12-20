@@ -91,14 +91,15 @@ async fn a_graph_is_created_listed_opened_and_dropped_with_its_schema() {
     };
     let store = open(&url, &schema).await;
     let graphs = Graphs::new(store.clone());
-    let named = |name: &str| Graph {
+    let named = |name: &str, is_default: bool| Graph {
         name: name.to_owned(),
         ontology_ref: crate::core::ontology::GraphOntology::Unset,
+        is_default,
     };
     assert_eq!(store.graph(), "default");
     assert_eq!(
         graphs.list().await.unwrap_or_else(|e| panic!("{e}")),
-        [named("default")]
+        [named("default", true)]
     );
 
     let research = graphs
@@ -117,7 +118,7 @@ async fn a_graph_is_created_listed_opened_and_dropped_with_its_schema() {
     );
     assert_eq!(
         graphs.list().await.unwrap_or_else(|e| panic!("{e}")),
-        [named("default"), named("research")]
+        [named("default", true), named("research", false)]
     );
     assert_eq!(
         refusal(graphs.create_graph("research").await),
@@ -156,7 +157,7 @@ async fn a_graph_is_created_listed_opened_and_dropped_with_its_schema() {
     assert_eq!(count(&store, SCHEMAS, research.schema()).await, 0);
     assert_eq!(
         graphs.list().await.unwrap_or_else(|e| panic!("{e}")),
-        [named("default")]
+        [named("default", true)]
     );
     assert!(
         research
@@ -443,4 +444,140 @@ async fn many_graphs_share_a_bounded_pool_without_exhaustion_or_leakage() {
         1
     );
     finish(&url, &schema, store).await;
+}
+
+#[tokio::test]
+async fn graph_rename_movable_default_and_base_schema_deletion_preserve_data() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let graphs = Graphs::new(store.clone());
+
+    put(&store, "mem-orig", "stored in original default").await;
+    let work = graphs
+        .create_graph("work")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    put(&work, "mem-work", "stored in work").await;
+
+    let renamed_default = graphs
+        .update_graph("default", Some("personal"), None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("personal missing"));
+    assert_eq!(renamed_default.name, "personal");
+    assert!(renamed_default.is_default);
+    assert_eq!(
+        graphs.default_graph_name().await.ok().as_deref(),
+        Some("personal")
+    );
+    assert!(
+        graphs
+            .open_graph("default")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .is_none()
+    );
+    let personal = graphs
+        .open_graph("personal")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("personal store missing"));
+    assert_eq!(personal.graph(), "personal");
+    assert_eq!(
+        content(&personal, "mem-orig").await.as_deref(),
+        Some("stored in original default")
+    );
+
+    assert_eq!(
+        refusal(graphs.drop_graph("personal").await),
+        "the default graph cannot be dropped"
+    );
+    assert_eq!(
+        refusal(graphs.update_graph("personal", Some("work"), None).await),
+        "graph work already exists"
+    );
+    assert_eq!(
+        refusal(
+            graphs
+                .update_graph("personal", Some("Bad-Name"), None)
+                .await
+        ),
+        "Invalid graph name"
+    );
+    assert!(
+        refusal(graphs.update_graph("personal", None, Some(false)).await)
+            .contains("cannot unset default graph")
+    );
+
+    let moved = graphs
+        .update_graph("work", Some("company"), Some(true))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("company missing"));
+    assert_eq!(moved.name, "company");
+    assert!(moved.is_default);
+    assert_eq!(
+        graphs.default_graph_name().await.ok().as_deref(),
+        Some("company")
+    );
+    assert_eq!(
+        graphs
+            .get("personal")
+            .await
+            .ok()
+            .flatten()
+            .map(|g| g.is_default),
+        Some(false)
+    );
+    assert_eq!(
+        refusal(graphs.drop_graph("company").await),
+        "the default graph cannot be dropped"
+    );
+
+    assert_eq!(graphs.drop_graph("personal").await.ok(), Some(true));
+    let recreated_work = graphs
+        .create_graph("work")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    put(&recreated_work, "mem-new-work", "new work slot").await;
+    assert_eq!(
+        content(&recreated_work, "mem-new-work").await.as_deref(),
+        Some("new work slot")
+    );
+
+    let company = graphs
+        .open_graph("company")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("company store missing"));
+    assert_eq!(
+        content(&company, "mem-work").await.as_deref(),
+        Some("stored in work")
+    );
+
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    let reopened = open(&url, &schema).await;
+    let reopened_graphs = Graphs::new(reopened.clone());
+    assert_eq!(
+        reopened_graphs.default_graph_name().await.ok().as_deref(),
+        Some("company")
+    );
+    let listed: Vec<(String, bool)> = reopened_graphs
+        .list()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .map(|g| (g.name, g.is_default))
+        .collect();
+    assert_eq!(
+        listed,
+        vec![("company".to_owned(), true), ("work".to_owned(), false)]
+    );
+
+    assert_eq!(reopened_graphs.drop_graph("work").await.ok(), Some(true));
+    reopened.close().await.unwrap_or_else(|e| panic!("{e}"));
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+    crate::store::tests_support::drop_schema(&url, company.schema()).await;
 }

@@ -1,6 +1,6 @@
 export interface Operation {
   readonly id: string
-  readonly method: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   readonly path: string
 }
 
@@ -16,6 +16,7 @@ export const OPERATIONS = {
   graphsList: op('graphs.list', 'GET', '/v1/graphs'),
   graphsCreate: op('graphs.create', 'POST', '/v1/graphs'),
   graphsGet: op('graphs.get', 'GET', '/v1/graphs/{graph}'),
+  graphsUpdate: op('graphs.update', 'PATCH', '/v1/graphs/{graph}'),
   graphsDelete: op('graphs.delete', 'DELETE', '/v1/graphs/{graph}'),
   graphsStats: op('graphs.stats', 'GET', '/v1/graphs/{graph}/stats'),
   graphsGc: op('graphs.gc', 'POST', '/v1/graphs/{graph}/gc'),

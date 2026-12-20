@@ -54,6 +54,11 @@ pub fn migrate_lock_key(schema: &str) -> String {
 }
 
 #[must_use]
+pub fn catalog_lock_key(schema: &str) -> String {
+    format!("memory:catalog:{schema}")
+}
+
+#[must_use]
 pub fn unsupported_version_message(version: i32) -> String {
     format!("Unsupported PostgreSQL storage schema version: {version}")
 }
@@ -70,9 +75,13 @@ pub const SELECT_SCHEMA_VERSION: &str = "select version, identity::text from sch
 pub const INSERT_SCHEMA_VERSION: &str =
     "insert into schema_version(singleton, version, identity) values (true, 17, $1::text::uuid)";
 
-pub const CATALOG_STATEMENTS: [&str; 5] = [
-    "create table if not exists graphs (name text primary key, ontology_graph text, ontology_revision bigint, schemaless boolean not null default false)",
-    "insert into graphs(name) values ('default') on conflict do nothing",
+pub const CATALOG_STATEMENTS: [&str; 9] = [
+    "create table if not exists graphs (name text primary key, ontology_graph text, ontology_revision bigint, schemaless boolean not null default false, is_default boolean not null default false, schema_name text)",
+    "alter table graphs add column if not exists is_default boolean not null default false",
+    "alter table graphs add column if not exists schema_name text",
+    "insert into graphs(name, is_default) select 'default', true where not exists (select 1 from graphs)",
+    "update graphs set is_default = true where name = 'default' and not exists (select 1 from graphs where is_default)",
+    "create unique index if not exists graphs_single_default on graphs(is_default) where is_default",
     "create table if not exists users (id text primary key, kind text not null check (kind in ('user', 'service')), name text not null, email text, disabled_at timestamptz)",
     "create table if not exists tokens (id text primary key, hash text not null unique, user_id text not null references users(id) on delete cascade, catalog smallint not null default 0, delegate boolean not null default false, created_at timestamptz not null default now(), revoked_at timestamptz)",
     "create table if not exists token_grants (token_id text not null references tokens(id) on delete cascade, graph text not null, scopes smallint not null check (scopes between 1 and 31), primary key (token_id, graph))",
@@ -321,12 +330,12 @@ pub async fn rename_legacy(client: &Client) -> Result<(), StoreError> {
         })?;
         renames.push((name.clone(), to));
     }
-    for (from, to) in renames {
+    for (from, to) in &renames {
         client
             .batch_execute(&format!(
                 "alter schema {} rename to {}",
-                quote_schema(&from),
-                quote_schema(&to)
+                quote_schema(from),
+                quote_schema(to)
             ))
             .await
             .map_err(|error| {
@@ -335,6 +344,26 @@ pub async fn rename_legacy(client: &Client) -> Result<(), StoreError> {
                     describe_error(&error)
                 ))
             })?;
+    }
+    let has_schema_col: bool = client
+        .query_one(
+            "select exists (select 1 from information_schema.columns where table_schema = $1 and table_name = 'graphs' and column_name = 'schema_name')",
+            &[&DEFAULT_SCHEMA],
+        )
+        .await
+        .map_err(store_error)?
+        .get(0);
+    if has_schema_col {
+        let update_sql = format!(
+            "update {}.graphs set schema_name = $2 where schema_name = $1",
+            quote_schema(DEFAULT_SCHEMA)
+        );
+        for (from, to) in &renames {
+            client
+                .execute(&update_sql, &[from, to])
+                .await
+                .map_err(store_error)?;
+        }
     }
     Ok(())
 }

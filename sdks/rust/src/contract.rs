@@ -15,6 +15,7 @@ fn verb_key(verb: Verb) -> &'static str {
         Verb::Get => "get",
         Verb::Post => "post",
         Verb::Put => "put",
+        Verb::Patch => "patch",
         Verb::Delete => "delete",
     }
 }
@@ -124,6 +125,12 @@ fn request_examples_are_what_the_builders_produce() {
     assert_eq!(
         serde_json::to_value(bind).ok(),
         Some(request_example("graphs.ontology.bind"))
+    );
+
+    let update = crate::UpdateGraph::new().name("work").is_default(true);
+    assert_eq!(
+        serde_json::to_value(update).ok(),
+        Some(request_example("graphs.update"))
     );
 
     let traverse = crate::GraphTraverse::new(["node_1"])

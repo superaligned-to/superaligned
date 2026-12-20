@@ -1665,6 +1665,38 @@
     }
   },
   {
+    "name": "graph_rename",
+    "title": "Rename Graph",
+    "scope": "admin",
+    "description": "Rename a graph and optionally set it as the default graph.",
+    "annotations": {
+      "title": "Rename Graph",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "required": ["graph", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "graph": {
+          "type": "string",
+          "description": "current graph name"
+        },
+        "name": {
+          "type": "string",
+          "description": "new graph name"
+        },
+        "is_default": {
+          "type": "boolean",
+          "description": "when true, also moves the default graph pointer to this graph"
+        }
+      }
+    }
+  },
+  {
     "name": "graph_delete",
     "title": "Delete Graph",
     "scope": "admin",

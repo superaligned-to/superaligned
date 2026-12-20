@@ -107,6 +107,27 @@
     },
     "errors": [400, 401, 403, 404]
   },
+  "PATCH /v1/graphs/{graph}": {
+    "operationId": "graphs.update",
+    "tag": "graphs",
+    "coverage": "full",
+    "summary": "Rename a graph or move the default graph pointer",
+    "description": "Renames a graph in place and/or moves the single default graph pointer to it. The current default graph cannot be deleted until another graph is set as default.",
+    "body": {
+      "ref": "UpdateGraphRequest",
+      "required": true,
+      "example": {
+        "name": "work",
+        "is_default": true
+      }
+    },
+    "responses": {
+      "200": {
+        "ref": "GraphInfo"
+      }
+    },
+    "errors": [400, 401, 403, 404, 409]
+  },
   "DELETE /v1/graphs/{graph}": {
     "operationId": "graphs.delete",
     "tag": "graphs",

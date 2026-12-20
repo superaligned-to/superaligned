@@ -845,3 +845,80 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
 
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mcp_graph_rename_renames_graph_moves_default_and_enforces_admin() {
+    let (live, _dir) = start(auth_extra()).await;
+    let port = live.port();
+
+    let created = call_ok(
+        port,
+        ADMIN_TOK,
+        "graph_create",
+        json!({"name": "alpha", "ontology": "default"}),
+    )
+    .await;
+    assert_eq!(created["name"], "alpha");
+    assert_eq!(created["is_default"], false);
+
+    let err_non_admin = call_err(
+        port,
+        ALPHA_RW_TOK,
+        "graph_rename",
+        json!({"graph": "alpha", "name": "gamma"}),
+    )
+    .await;
+    assert_eq!(err_non_admin["error"]["data"]["code"], "forbidden");
+
+    let err_conflict = call_err(
+        port,
+        ADMIN_TOK,
+        "graph_rename",
+        json!({"graph": "alpha", "name": "default"}),
+    )
+    .await;
+    assert_eq!(err_conflict["error"]["data"]["code"], "conflict");
+
+    let err_invalid = call_err(
+        port,
+        ADMIN_TOK,
+        "graph_rename",
+        json!({"graph": "alpha", "name": "Bad-Name"}),
+    )
+    .await;
+    assert_eq!(err_invalid["error"]["code"], -32602);
+
+    let renamed = call_ok(
+        port,
+        ADMIN_TOK,
+        "graph_rename",
+        json!({"graph": "alpha", "name": "gamma", "is_default": true}),
+    )
+    .await;
+    assert_eq!(renamed["name"], "gamma");
+    assert_eq!(renamed["is_default"], true);
+
+    let listed = call_ok(port, ADMIN_TOK, "graph_list", json!({})).await;
+    let graphs = listed["graphs"]
+        .as_array()
+        .unwrap_or_else(|| panic!("graphs array: {listed}"));
+    let gamma = graphs
+        .iter()
+        .find(|g| g["name"] == "gamma")
+        .unwrap_or_else(|| panic!("gamma missing: {listed}"));
+    let old_default = graphs
+        .iter()
+        .find(|g| g["name"] == "default")
+        .unwrap_or_else(|| panic!("default missing: {listed}"));
+    assert_eq!(gamma["is_default"], true);
+    assert_eq!(old_default["is_default"], false);
+
+    let err_delete_gamma =
+        call_err(port, ADMIN_TOK, "graph_delete", json!({"graph": "gamma"})).await;
+    assert_eq!(err_delete_gamma["error"]["code"], -32602);
+
+    let deleted_old = call_ok(port, ADMIN_TOK, "graph_delete", json!({"graph": "default"})).await;
+    assert_eq!(deleted_old["deleted"], true);
+
+    live.stop().await;
+}

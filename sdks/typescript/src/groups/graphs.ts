@@ -30,6 +30,7 @@ import {
   OntologyImportOutcome,
   RecallRequest,
   RecallResult,
+  UpdateGraphRequest,
 } from '../schemas/index.ts'
 import { call, graphPathOf, validated } from '../transport.ts'
 
@@ -158,6 +159,26 @@ export const graphs = (settings: Settings) => {
           response: GraphInfo,
         },
         opts,
+      ),
+
+    update: (
+      graph: string,
+      input: UpdateGraphRequest,
+      opts?: RequestOptions,
+    ): Effect.Effect<GraphInfo, SuperalignedError> =>
+      validated(UpdateGraphRequest, input, 'update graph request').pipe(
+        Effect.flatMap((body) =>
+          call(
+            settings,
+            {
+              op: OPERATIONS.graphsUpdate,
+              path: graphPathOf(OPERATIONS.graphsUpdate, graph),
+              body,
+              response: GraphInfo,
+            },
+            opts,
+          ),
+        ),
       ),
 
     delete: (
