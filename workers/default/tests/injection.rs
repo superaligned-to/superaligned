@@ -1036,11 +1036,12 @@ async fn toml_env_and_cli_overrides_control_inject_min_score_and_budgets() {
 
     let dir = tmp_dir("overrides");
     let cfg_path = dir.join("worker.toml");
+    let state_toml = serde_json::to_string(&dir.join("state-toml").to_string_lossy())
+        .unwrap_or_else(|e| panic!("encode state_dir: {e}"));
     std::fs::write(
         &cfg_path,
         format!(
-            "server_url = \"http://{eng_addr}\"\nstate_dir = \"{}\"\nsession_instructions = false\nplaybook_index = false\ninject_max_items = 2\ninject_max_tokens = 250\ninject_min_score = 1.0\n",
-            dir.join("state-toml").display()
+            "server_url = \"http://{eng_addr}\"\nstate_dir = {state_toml}\nsession_instructions = false\nplaybook_index = false\ninject_max_items = 2\ninject_max_tokens = 250\ninject_min_score = 1.0\n",
         ),
     )
     .unwrap_or_else(|e| panic!("write toml: {e}"));

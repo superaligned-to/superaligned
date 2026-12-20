@@ -14,6 +14,7 @@ use crate::server::routes::Route;
 use crate::server::seam::{Backend, CURSOR_INVALID, Call, Fail, Fut, McpCall, Out, WARMING};
 use crate::server::startup::{DefaultState, Startup, WaitOntologyError};
 use crate::service::fault::Fault;
+use crate::service::ontology::DEFAULT_ONTOLOGY_GRAPH;
 use crate::service::service::{GraphServices, MemoryService};
 use crate::store::postgres::PostgresStorage;
 use crate::store::schema::DEFAULT_GRAPH;
@@ -66,9 +67,9 @@ impl ServiceBackend {
         name: &str,
     ) -> Result<Arc<MemoryService<PostgresStorage>>, Fail> {
         let deadline = tokio::time::Instant::now() + self.warm_wait;
-        if name == DEFAULT_GRAPH {
+        if name == DEFAULT_GRAPH || name == DEFAULT_ONTOLOGY_GRAPH {
             self.wait_ontology_until(deadline, name).await?;
-            if self.startup.default_state() == DefaultState::Failed {
+            if name == DEFAULT_GRAPH && self.startup.default_state() == DefaultState::Failed {
                 let msg = self
                     .startup
                     .error()

@@ -5,7 +5,7 @@ use crate::core::search::nodes::is_visible;
 use crate::core::temporal::{is_interval_valid_as_of, parse_instant};
 use crate::core::types::{MemoryOrigin, MemoryStatus, SupersessionCause};
 use crate::service::fault::Fault;
-use crate::service::ontology::parse_ontology_spec;
+use crate::service::ontology::{DEFAULT_ONTOLOGY_GRAPH, parse_ontology_spec};
 use crate::service::service::{
     ApplyRequest, BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp,
     BatchCloseNodeOp, BatchOp, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp,
@@ -641,6 +641,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                 let _admin = c
                     .admin()
                     .ok_or_else(|| Fail::new(403, "missing catalog scope: admin"))?;
+                b.ensure_ontology_ready().await?;
                 let list = b
                     .graphs
                     .graphs()
@@ -691,7 +692,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
         "GET /v1/graphs/{graph}" => {
             async {
                 let _read = c.permit::<Read>()?;
-                if graph_name == DEFAULT_GRAPH {
+                if graph_name == DEFAULT_GRAPH || graph_name == DEFAULT_ONTOLOGY_GRAPH {
                     b.ensure_ontology_ready().await?;
                 }
                 let meta = b
@@ -731,7 +732,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
         "GET /v1/graphs/{graph}/stats" => {
             async {
                 let _read = c.permit::<Read>()?;
-                if graph_name == DEFAULT_GRAPH {
+                if graph_name == DEFAULT_GRAPH || graph_name == DEFAULT_ONTOLOGY_GRAPH {
                     b.ensure_ontology_ready().await?;
                 }
                 let meta = b
@@ -1012,7 +1013,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
         "GET /v1/graphs/{graph}/ontology" => {
             async {
                 let _read = c.permit::<Read>()?;
-                if graph_name == DEFAULT_GRAPH {
+                if graph_name == DEFAULT_GRAPH || graph_name == DEFAULT_ONTOLOGY_GRAPH {
                     b.ensure_ontology_ready().await?;
                 }
                 let revision = parse_revision_param(c.url.get("revision"))?;
