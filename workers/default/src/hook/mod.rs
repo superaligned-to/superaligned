@@ -3406,6 +3406,7 @@ impl Hooks {
         let user_req = (!scope.is_group && scope.graph != default_graph)
             .then(|| req.clone().include_playbooks(false));
         let graphs = client.graphs();
+        let recall_started = std::time::Instant::now();
         let (res, user_res) = tokio::join!(graphs.recall(&scope.graph, &req), async {
             match &user_req {
                 Some(r) => graphs.recall(default_graph, r).await.ok(),
@@ -3413,6 +3414,7 @@ impl Hooks {
             }
         });
         let res = res.map_err(|e| format!("recall: {e}"))?;
+        inj.set_recall_ms(u64::try_from(recall_started.elapsed().as_millis()).unwrap_or(u64::MAX));
         let vector_degraded = res.telemetry.is_some_and(|t| t.vector_degraded)
             || user_res
                 .as_ref()

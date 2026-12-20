@@ -14,7 +14,9 @@ use crate::core::search::bm25::query_terms;
 use crate::core::temporal::{iso_instant, parse_instant};
 use crate::memory::ctxpack::estimate_tokens;
 use crate::service::fault::Fault;
-use crate::store::port::{InjectionQuality, SessionInjectionQuality, StorageLike, StoreError};
+use crate::store::port::{
+    InjectionQuality, SessionInjectionQuality, StorageLike, StoreError, percentile_disc,
+};
 
 use super::MemoryService;
 use super::events::EmitEventRequest;
@@ -248,6 +250,10 @@ pub struct ReuseTotalsView {
     pub tokens_injected_p50: usize,
     #[serde(default)]
     pub tokens_injected_p95: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_ms_p50: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_ms_p95: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2098,6 +2104,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     in_session_repeat_rate,
                     tokens_injected_p50: inj.tokens_p50,
                     tokens_injected_p95: inj.tokens_p95,
+                    recall_ms_p50: inj.recall_ms_p50,
+                    recall_ms_p95: inj.recall_ms_p95,
                 },
                 by_agent: agg
                     .by_agent
@@ -2176,6 +2184,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             in_session_repeat_rate,
             tokens_injected_p50: inj.tokens_p50,
             tokens_injected_p95: inj.tokens_p95,
+            recall_ms_p50: inj.recall_ms_p50,
+            recall_ms_p95: inj.recall_ms_p95,
             ..ReuseTotalsView::default()
         };
         let mut unique_memories: HashSet<String> = HashSet::new();
@@ -2305,17 +2315,32 @@ fn injection_quality_view(
     limit: usize,
 ) -> InjectionQualityView {
     let mut totals = InjectionQuality::default();
+    let mut total_samples: Vec<f64> = Vec::new();
     let mut by_harness: BTreeMap<String, InjectionQuality> = BTreeMap::new();
+    let mut harness_samples: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     for row in &rows {
         totals.add(&row.quality);
+        total_samples.extend_from_slice(&row.recall_ms_samples);
         by_harness
             .entry(row.agent.clone())
             .or_default()
             .add(&row.quality);
+        harness_samples
+            .entry(row.agent.clone())
+            .or_default()
+            .extend_from_slice(&row.recall_ms_samples);
     }
+    totals.recall_ms_p50 = percentile_disc(&total_samples, 0.50);
+    totals.recall_ms_p95 = percentile_disc(&total_samples, 0.95);
     let mut by_harness: Vec<HarnessInjectionQualityView> = by_harness
         .into_iter()
-        .map(|(agent, quality)| HarnessInjectionQualityView { agent, quality })
+        .map(|(agent, mut quality)| {
+            if let Some(samples) = harness_samples.get(&agent) {
+                quality.recall_ms_p50 = percentile_disc(samples, 0.50);
+                quality.recall_ms_p95 = percentile_disc(samples, 0.95);
+            }
+            HarnessInjectionQualityView { agent, quality }
+        })
         .collect();
     by_harness.sort_by_key(|h| std::cmp::Reverse(h.quality.items));
     let by_session = rows

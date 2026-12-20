@@ -226,7 +226,20 @@ pub fn utilization_rate(used: usize, judged: usize) -> f64 {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[must_use]
+pub fn percentile_disc(samples: &[f64], p: f64) -> Option<f64> {
+    let mut sorted: Vec<f64> = samples.iter().copied().filter(|v| v.is_finite()).collect();
+    if sorted.is_empty() {
+        return None;
+    }
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let idx = ((p * sorted.len() as f64).ceil() as usize)
+        .saturating_sub(1)
+        .min(sorted.len() - 1);
+    sorted.get(idx).copied()
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct InjectionMetrics {
     pub injections: usize,
     pub memories_injected: usize,
@@ -236,6 +249,8 @@ pub struct InjectionMetrics {
     pub in_session_repeats: usize,
     pub tokens_p50: usize,
     pub tokens_p95: usize,
+    pub recall_ms_p50: Option<f64>,
+    pub recall_ms_p95: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -264,6 +279,10 @@ pub struct InjectionQuality {
     pub misleading: usize,
     #[serde(default)]
     pub utilization: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_ms_p50: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_ms_p95: Option<f64>,
     pub age: InjectionAgeBuckets,
     pub kinds: BTreeMap<String, usize>,
 }
@@ -295,6 +314,7 @@ pub struct SessionInjectionQuality {
     pub session_key: String,
     pub agent: String,
     pub quality: InjectionQuality,
+    pub recall_ms_samples: Vec<f64>,
 }
 
 pub trait StorageLike: Send + Sync {

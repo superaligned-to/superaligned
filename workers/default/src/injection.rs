@@ -87,6 +87,7 @@ pub struct Injection {
     items: Vec<InjectedItem>,
     dropped: BTreeMap<(ItemKind, DropReason), Vec<String>>,
     degraded: bool,
+    recall_ms: Option<u64>,
 }
 
 impl Injection {
@@ -97,6 +98,15 @@ impl Injection {
     #[must_use]
     pub fn is_degraded(&self) -> bool {
         self.degraded
+    }
+
+    pub fn set_recall_ms(&mut self, ms: u64) {
+        self.recall_ms = Some(self.recall_ms.map_or(ms, |prev| prev.saturating_add(ms)));
+    }
+
+    #[must_use]
+    pub fn recall_ms(&self) -> Option<u64> {
+        self.recall_ms
     }
 
     pub fn add(&mut self, kind: ItemKind, items: &[ContextItem]) {
@@ -175,12 +185,16 @@ impl Injection {
                 })
             })
             .collect();
-        BTreeMap::from([
+        let mut map = BTreeMap::from([
             ("hookEvent".to_owned(), Value::String(hook.to_owned())),
             ("tokensInjected".to_owned(), json!(self.tokens())),
             ("items".to_owned(), Value::Array(items)),
             ("dropped".to_owned(), Value::Array(dropped)),
-        ])
+        ]);
+        if let Some(ms) = self.recall_ms {
+            map.insert("recallMs".to_owned(), json!(ms));
+        }
+        map
     }
 }
 
