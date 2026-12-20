@@ -86,9 +86,19 @@ impl DropReason {
 pub struct Injection {
     items: Vec<InjectedItem>,
     dropped: BTreeMap<(ItemKind, DropReason), Vec<String>>,
+    degraded: bool,
 }
 
 impl Injection {
+    pub fn mark_degraded(&mut self) {
+        self.degraded = true;
+    }
+
+    #[must_use]
+    pub fn is_degraded(&self) -> bool {
+        self.degraded
+    }
+
     pub fn add(&mut self, kind: ItemKind, items: &[ContextItem]) {
         for item in items {
             if let Some(id) = item.id.as_deref() {

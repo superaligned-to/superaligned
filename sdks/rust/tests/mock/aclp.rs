@@ -57,6 +57,7 @@ async fn recall_for_input_calls_default_and_named_graph_endpoints() {
                 "mem-1",
                 "Use PostgreSQL for the project datastore."
             )],
+            warnings: Vec::new(),
         }
     );
 

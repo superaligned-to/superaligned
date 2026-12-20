@@ -35,6 +35,7 @@ pub use http_hooks::MAX_HOOK_BODY_BYTES;
 pub use superaligned::aclp::{ContextItem, ContextReply};
 
 pub const MAX_BYTES: usize = DEFAULT_MAX_BYTES;
+const EMBEDDINGS_DEGRADED_WARNING: &str = "embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned embeddings status`";
 
 const MUTATING: &[&str] = &[
     "write",
@@ -3412,6 +3413,15 @@ impl Hooks {
             }
         });
         let res = res.map_err(|e| format!("recall: {e}"))?;
+        let vector_degraded = res.telemetry.is_some_and(|t| t.vector_degraded)
+            || user_res
+                .as_ref()
+                .and_then(|r| r.telemetry)
+                .is_some_and(|t| t.vector_degraded);
+        if vector_degraded {
+            inj.mark_degraded();
+            eprintln!("superaligned-worker: warn: {EMBEDDINGS_DEGRADED_WARNING}");
+        }
         let playbook_items: Vec<(ContextItem, String)> = if !res.playbook_ids.is_empty() {
             if !res.playbooks.is_empty() {
                 res.playbooks
@@ -3717,22 +3727,28 @@ impl Hooks {
         &self,
         graph: &str,
         req: &Recall,
-    ) -> Vec<superaligned::RecalledMemory> {
+    ) -> (Vec<superaligned::RecalledMemory>, bool) {
         let client = crate::telemetry::attach_traceparent(&self.client);
         let graphs = client.graphs();
         match tokio::time::timeout(SESSION_INDEX_TIMEOUT, graphs.recall(graph, req)).await {
-            Ok(Ok(res)) => res
-                .memories
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|m| m.category.as_deref() == Some("decision"))
-                .collect(),
-            _ => Vec::new(),
+            Ok(Ok(res)) => {
+                let degraded = res.telemetry.is_some_and(|t| t.vector_degraded);
+                let decisions = res
+                    .memories
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|m| m.category.as_deref() == Some("decision"))
+                    .collect();
+                (decisions, degraded)
+            }
+            _ => (Vec::new(), false),
         }
     }
 
-    async fn playbook_index(&self, session: &str) -> Option<ContextItem> {
-        let http = self.playbook_http.as_ref()?;
+    async fn playbook_index(&self, session: &str) -> (Option<ContextItem>, bool) {
+        let Some(http) = self.playbook_http.as_ref() else {
+            return (None, false);
+        };
         let scope = self.resolve_recall_scope(session);
         let ws = scope
             .workspace
@@ -3756,7 +3772,12 @@ impl Hooks {
                 self.meta.strict_workspace,
             )
         });
-        let ((scoped, global), (extra_scoped, extra_global), routed_dec, extra_dec) = tokio::join!(
+        let (
+            (scoped, global),
+            (extra_scoped, extra_global),
+            (routed_dec, routed_degraded),
+            (extra_dec, extra_degraded),
+        ) = tokio::join!(
             self.graph_playbooks(http, &scope.graph, ws),
             async {
                 match extra {
@@ -3767,16 +3788,20 @@ impl Hooks {
             async {
                 match &dec_req {
                     Some(r) => self.recall_decisions(&scope.graph, r).await,
-                    None => Vec::new(),
+                    None => (Vec::new(), false),
                 }
             },
             async {
                 match (&dec_req, extra) {
                     (Some(r), Some(g)) => self.recall_decisions(g, r).await,
-                    _ => Vec::new(),
+                    _ => (Vec::new(), false),
                 }
             }
         );
+        let degraded = routed_degraded || extra_degraded;
+        if degraded {
+            eprintln!("superaligned-worker: warn: {EMBEDDINGS_DEGRADED_WARNING}");
+        }
         let scoped = [scoped, extra_scoped].concat();
         let global = [global, extra_global].concat();
         let agent_id = self.sessions.agent_id(session);
@@ -3786,11 +3811,13 @@ impl Hooks {
             .filter(|m| admits_role(&m.tags, agent_id.as_deref()))
             .map(|m| (m.id.as_str(), m.content.as_str()))
             .collect();
-        let content = crate::playbooks::render_playbook_index(ws, &scoped, &global, &decisions)?;
-        Some(ContextItem {
-            id: Some("superaligned-playbook-index".to_owned()),
-            content,
-        })
+        let item = crate::playbooks::render_playbook_index(ws, &scoped, &global, &decisions).map(
+            |content| ContextItem {
+                id: Some("superaligned-playbook-index".to_owned()),
+                content,
+            },
+        );
+        (item, degraded)
     }
 
     async fn on_session_started(
@@ -3808,6 +3835,7 @@ impl Hooks {
             scope_with_agent(scope, params.agent_id.as_deref()),
         );
         let mut context = Vec::new();
+        let mut warnings = Vec::new();
         if allow_drain
             && (self.meta.session_instructions || self.meta.playbook_index)
             && self.sessions.claim_orientation(id)
@@ -3819,10 +3847,14 @@ impl Hooks {
                     content: render_session_orientation(ws.as_deref()),
                 });
             }
-            if self.meta.playbook_index
-                && let Some(item) = self.playbook_index(id).await
-            {
-                context.push(item);
+            if self.meta.playbook_index {
+                let (item, degraded) = self.playbook_index(id).await;
+                if let Some(item) = item {
+                    context.push(item);
+                }
+                if degraded {
+                    warnings.push(EMBEDDINGS_DEGRADED_WARNING.to_owned());
+                }
             }
         }
         if allow_drain {
@@ -3851,6 +3883,7 @@ impl Hooks {
         }
         ContextReply {
             context: self.withhold(id, context),
+            warnings,
         }
     }
 
@@ -3875,8 +3908,14 @@ impl Hooks {
             .await;
         let id = params.session_id.as_str();
         self.report_injection(id, "UserPromptSubmit", &inj);
-        reply.map(|r| ContextReply {
-            context: self.withhold(id, r.context),
+        reply.map(|mut r| {
+            if inj.is_degraded() {
+                r.warnings.push(EMBEDDINGS_DEGRADED_WARNING.to_owned());
+            }
+            ContextReply {
+                context: self.withhold(id, r.context),
+                warnings: r.warnings,
+            }
         })
     }
 
@@ -3928,7 +3967,10 @@ impl Hooks {
                 MAX_BYTES,
             );
             inj.add(ItemKind::Curator, &context);
-            return Ok(ContextReply { context });
+            return Ok(ContextReply {
+                context,
+                warnings: Vec::new(),
+            });
         }
 
         let prompt = prompt(params);
@@ -3946,7 +3988,10 @@ impl Hooks {
                 MAX_BYTES,
             );
             inj.add(ItemKind::Curator, &context);
-            return Ok(ContextReply { context });
+            return Ok(ContextReply {
+                context,
+                warnings: Vec::new(),
+            });
         }
         let scrubbed_prompt = crate::scrub::scrub_text(&prompt);
         self.capture(id, "user", scrubbed_prompt.clone());
@@ -3963,7 +4008,10 @@ impl Hooks {
                 MAX_BYTES,
             );
             inj.add(ItemKind::Curator, &context);
-            return Ok(ContextReply { context });
+            return Ok(ContextReply {
+                context,
+                warnings: Vec::new(),
+            });
         }
 
         let query = self.sessions.query(id, &scrubbed_prompt);
@@ -4117,7 +4165,10 @@ impl Hooks {
             self.curator
                 .trigger(self.build_curator_trigger(id, CuratorTriggerKind::Prompt, query));
         }
-        Ok(ContextReply { context })
+        Ok(ContextReply {
+            context,
+            warnings: Vec::new(),
+        })
     }
 
     async fn on_tool_requested(
@@ -4298,6 +4349,7 @@ impl Hooks {
         }
         ContextReply {
             context: self.withhold(id, context),
+            warnings: Vec::new(),
         }
     }
 
