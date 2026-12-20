@@ -297,6 +297,7 @@ const ROUTE_TOOLS: [RouteTool; 13] = [
             "includePlaybooks",
             "channels",
             "contextTags",
+            "taskContext",
             "trace",
         ],
     ),
@@ -508,12 +509,15 @@ async fn run_route<B: McpBackend>(
         Some(k) => Some(req_non_empty_str(a, k)?),
     };
     let query = query_params(a, tool.query);
-    let body = Value::Object(
-        tool.body
-            .iter()
-            .filter_map(|k| a.raw(k).map(|v| ((*k).to_owned(), v.clone())))
-            .collect(),
-    );
+    let mut body: Map<String, Value> = tool
+        .body
+        .iter()
+        .filter_map(|k| a.raw(k).map(|v| ((*k).to_owned(), v.clone())))
+        .collect();
+    if tool.name == "recall" && !body.get("taskContext").is_some_and(|v| !v.is_null()) {
+        body.insert("taskContext".to_owned(), text("use"));
+    }
+    let body = Value::Object(body);
     backend
         .route(
             principal,
@@ -531,8 +535,26 @@ async fn run_route<B: McpBackend>(
 async fn run_search<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {
     let graph = opt_graph(a)?;
     let query = req_non_empty_str(a, "query")?;
+    let session_key = opt_non_empty_str(a, "session_key")?;
+    let workspace = opt_non_empty_str(a, "workspace")?;
+    let task_context = match a.raw("task_context") {
+        None | Some(Value::Null) => true,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => {
+            return Err(McpError::bad_request("task_context must be a boolean"));
+        }
+    };
     let mut body = Map::new();
     body.insert("text".to_owned(), Value::String(query));
+    if let Some(sk) = session_key {
+        body.insert("sessionKey".to_owned(), Value::String(sk));
+    }
+    if let Some(ws) = workspace {
+        body.insert("workspace".to_owned(), Value::String(ws));
+    }
+    if task_context {
+        body.insert("taskContext".to_owned(), text("use"));
+    }
     copy_present(
         &mut body,
         a,
@@ -1873,7 +1895,7 @@ mod tests {
                 graph: None,
                 id: None,
                 query: Vec::new(),
-                body: json!({"text": "orbit coolify", "limit": 5}),
+                body: json!({"text": "orbit coolify", "limit": 5, "taskContext": "use"}),
             }]
         );
 
@@ -2392,5 +2414,97 @@ mod tests {
         )
         .await;
         assert!(ok_null.get("error").is_none(), "{ok_null}");
+    }
+
+    #[tokio::test]
+    async fn recall_and_search_default_task_context_to_use_and_respect_opt_out() {
+        let backend = CaptureBackend::new();
+        let default = GraphName::default();
+        let access = Access::full("ada");
+        let ctx = Ctx {
+            access: &access,
+            graph: &default,
+        };
+
+        assert!(
+            call_tool(&backend, &ctx, "recall", &json!({"prompt": "config"}))
+                .await
+                .is_ok()
+        );
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "recall",
+                &json!({"prompt": "config", "taskContext": "off"})
+            )
+            .await
+            .is_ok()
+        );
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "recall",
+                &json!({"prompt": "config", "sessionKey": "s1", "taskContext": "record"})
+            )
+            .await
+            .is_ok()
+        );
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "search",
+                &json!({"query": "config", "session_key": "s1", "workspace": "billing"})
+            )
+            .await
+            .is_ok()
+        );
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "search",
+                &json!({"query": "config", "task_context": false})
+            )
+            .await
+            .is_ok()
+        );
+        assert!(
+            call_tool(
+                &backend,
+                &ctx,
+                "search",
+                &json!({"query": "config", "task_context": "no"})
+            )
+            .await
+            .is_err()
+        );
+
+        let calls = backend.take();
+        assert_eq!(calls.len(), 5);
+        assert_eq!(
+            calls[0].body,
+            json!({"prompt": "config", "taskContext": "use"})
+        );
+        assert_eq!(
+            calls[1].body,
+            json!({"prompt": "config", "taskContext": "off"})
+        );
+        assert_eq!(
+            calls[2].body,
+            json!({"prompt": "config", "sessionKey": "s1", "taskContext": "record"})
+        );
+        assert_eq!(
+            calls[3].body,
+            json!({
+                "text": "config",
+                "sessionKey": "s1",
+                "workspace": "billing",
+                "taskContext": "use"
+            })
+        );
+        assert_eq!(calls[4].body, json!({"text": "config"}));
     }
 }

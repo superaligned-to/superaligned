@@ -21,6 +21,7 @@ use tokio::sync::{Mutex, watch};
 
 use super::batch::ApplyRequest;
 use super::projection::Budget;
+use super::task_context::TaskContextRegistry;
 use super::{MemoryService, ServiceDeps};
 use crate::service::embeddings::EmbeddingRuntime;
 use crate::service::fault::{Fault, ServiceCode};
@@ -82,6 +83,7 @@ struct GraphServicesInner {
     deps: ServiceDeps<PostgresStorage>,
     budget: Arc<Budget>,
     embeddings: Arc<EmbeddingRuntime>,
+    task_context: Arc<TaskContextRegistry>,
     open: std::sync::Mutex<HashMap<String, Held>>,
     gates: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
     opening_now: std::sync::Mutex<HashSet<String>>,
@@ -239,6 +241,7 @@ impl GraphServicesInner {
         let meta = &standing.graph;
         let mut deps = self.deps.clone();
         deps.embeddings = Some(Arc::clone(&self.embeddings));
+        deps.task_context = Some(Arc::clone(&self.task_context));
         if name != DEFAULT_GRAPH {
             let store = self
                 .graphs
@@ -365,12 +368,17 @@ impl GraphServices {
             .embeddings
             .clone()
             .unwrap_or_else(|| Arc::new(EmbeddingRuntime::new(deps.cfg.embeddings.clone())));
+        let task_context = deps
+            .task_context
+            .clone()
+            .unwrap_or_else(|| Arc::new(TaskContextRegistry::new()));
         Self {
             inner: Arc::new(GraphServicesInner {
                 graphs,
                 deps,
                 budget,
                 embeddings,
+                task_context,
                 open: std::sync::Mutex::default(),
                 gates: std::sync::Mutex::default(),
                 opening_now: std::sync::Mutex::default(),
@@ -388,6 +396,11 @@ impl GraphServices {
     #[must_use]
     pub fn embeddings(&self) -> &Arc<EmbeddingRuntime> {
         &self.inner.embeddings
+    }
+
+    #[must_use]
+    pub fn task_context(&self) -> &Arc<TaskContextRegistry> {
+        &self.inner.task_context
     }
 
     #[must_use]

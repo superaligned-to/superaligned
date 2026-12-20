@@ -35,6 +35,7 @@ export const RecallRequest = Schema.Struct({
   agent: Schema.optionalKey(Schema.String),
   channels: Schema.optionalKey(Schema.Array(Schema.String)),
   contextTags: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  taskContext: Schema.optionalKey(Schema.Literals(['off', 'record', 'use'])),
 })
 export type RecallRequest = typeof RecallRequest.Type
 

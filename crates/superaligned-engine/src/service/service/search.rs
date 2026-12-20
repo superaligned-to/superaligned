@@ -11,8 +11,16 @@ use crate::core::temporal::is_indexable;
 use crate::store::port::{StorageLike, StoreError};
 
 use super::read::check_deadline;
+use super::task_context::combine_query_with_task;
 use super::{MemoryService, NodeView};
 use crate::service::fault::Fault;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SearchTaskContext<'a> {
+    pub use_task_context: bool,
+    pub session_key: Option<&'a str>,
+    pub workspace: Option<&'a str>,
+}
 
 pub(crate) struct CachedNodeBm25 {
     revision: i64,
@@ -35,6 +43,33 @@ pub struct Ranking {
 }
 
 impl<S: StorageLike + 'static> MemoryService<S> {
+    pub async fn search_lexical_with_task_context(
+        &self,
+        p: crate::core::access::Permit<'_, crate::core::access::Read>,
+        view: NodeView,
+        text: &str,
+        limit: usize,
+        deadline: Option<tokio::time::Instant>,
+        task_ctx: SearchTaskContext<'_>,
+    ) -> Result<Ranking, Fault> {
+        self.check_graph(p)?;
+        let effective = if task_ctx.use_task_context {
+            let now_ms = (self.clock.wall_ms)();
+            let actor = p.actor().origin().principal;
+            match self
+                .task_context
+                .latest(&actor, task_ctx.session_key, task_ctx.workspace, now_ms)
+            {
+                Some(task) => combine_query_with_task(text, &task),
+                None => text.to_owned(),
+            }
+        } else {
+            text.to_owned()
+        };
+        self.search_lexical(p, view, &effective, limit, deadline)
+            .await
+    }
+
     pub async fn search_lexical(
         &self,
         p: crate::core::access::Permit<'_, crate::core::access::Read>,

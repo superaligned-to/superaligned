@@ -1841,6 +1841,15 @@
               "type": "string"
             },
             "description": "Optional key-value context tags (for example {\"surface\": \"ui\"}) matched against pinned ontology channels."
+          },
+          "taskContext": {
+            "type": "string",
+            "enum": [
+              "off",
+              "record",
+              "use"
+            ],
+            "description": "In-memory task context mode: \"record\" stores the prompt for the actor's session (when sessionKey is set), \"use\" combines the latest recorded task prompt with the query, \"off\" or absent leaves recall unchanged."
           }
         }
       },
@@ -2694,6 +2703,22 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 30000
+          },
+          "taskContext": {
+            "type": "string",
+            "enum": [
+              "off",
+              "use"
+            ],
+            "description": "When set to \"use\", appends the actor's latest fresh recorded task prompt to text."
+          },
+          "sessionKey": {
+            "type": "string",
+            "description": "Optional session key used to look up the recorded task prompt when taskContext is \"use\"."
+          },
+          "workspace": {
+            "type": "string",
+            "description": "Optional workspace name used to look up the recorded task prompt when sessionKey is absent."
           }
         }
       },

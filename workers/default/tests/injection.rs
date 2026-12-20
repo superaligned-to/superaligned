@@ -1294,3 +1294,116 @@ async fn stale_repo_memories_are_dropped_before_injection() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&repo);
 }
+
+#[tokio::test]
+async fn prompt_recall_records_task_context_while_pre_tool_constraints_do_not() {
+    let recalls: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let recalls_route = Arc::clone(&recalls);
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(body): Json<Value>| {
+                let sink = Arc::clone(&recalls_route);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(body);
+                    }
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [],
+                        "omitted": [],
+                        "playbookIds": [],
+                        "settings": {},
+                        "memories": [],
+                        "playbooks": []
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| async move {
+                Json(json!({
+                    "event": {
+                        "id": 1,
+                        "at": "2026-12-18T00:00:00.000Z",
+                        "kind": body["kind"],
+                        "actor": "worker",
+                        "targets": [],
+                        "payload": {}
+                    },
+                    "updatedNodes": []
+                }))
+            }),
+        );
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("task-context-record");
+    let cfg = worker_cfg(eng_addr, &dir);
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+        let _ = stop_rx.await;
+    }));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("client: {e}"));
+
+    let prompt_url = format!("http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit");
+    let resp = http
+        .post(&prompt_url)
+        .json(&json!({
+            "session_id": "s-taskctx",
+            "prompt": "Investigate billing_v2 migration lock contention on postgres",
+            "cwd": "/tmp/billing"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("prompt hook: {e}"));
+    assert!(resp.status().is_success());
+
+    let pre_tool_url = format!("http://{aclp_addr}/aclp/hooks/claude-code?event=PreToolUse");
+    let resp = http
+        .post(&pre_tool_url)
+        .json(&json!({
+            "session_id": "s-taskctx",
+            "tool_name": "Edit",
+            "tool_input": {"file_path": "/tmp/billing/src/migrate.rs"},
+            "cwd": "/tmp/billing"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("pre-tool hook: {e}"));
+    assert!(resp.status().is_success());
+
+    let got = recalls.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert_eq!(
+        got[0]["taskContext"], "record",
+        "prompt recall: {:?}",
+        got[0]
+    );
+    assert_eq!(got[0]["sessionKey"], "s-taskctx");
+    assert!(
+        got[1].get("taskContext").is_none(),
+        "PreToolUse constraints recall must not set taskContext: {:?}",
+        got[1]
+    );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

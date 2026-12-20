@@ -241,7 +241,8 @@ fn recall_request_covers_all_openapi_properties() {
         .principal("entity:person:alice")
         .agent("claude-code")
         .channels(["playbooks"])
-        .context_tag("surface", "ui");
+        .context_tag("surface", "ui")
+        .task_context("use");
     let serialized = serde_json::to_value(full).unwrap_or_else(|e| panic!("{e}"));
     let obj = serialized
         .as_object()

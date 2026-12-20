@@ -130,3 +130,7 @@ path = "tests/eval/recall_quality.rs"
 [[test]]
 name = "eval_task_briefs"
 path = "tests/eval/task_briefs.rs"
+
+[[test]]
+name = "wire_task_context"
+path = "tests/wire/task_context.rs"

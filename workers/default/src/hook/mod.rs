@@ -3348,8 +3348,11 @@ impl Hooks {
         }
         if constraints_only {
             req = req.max_hops(0).trace(true);
-        } else if self.meta.inject_min_score > 0.0 {
-            req = req.trace(true);
+        } else {
+            req = req.task_context("record");
+            if self.meta.inject_min_score > 0.0 {
+                req = req.trace(true);
+            }
         }
         if let Some(mr) = self.meta.min_relevance {
             req = req.min_relevance(mr);
