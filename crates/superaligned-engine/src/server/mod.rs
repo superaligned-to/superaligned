@@ -6,6 +6,7 @@ pub mod reply;
 pub mod routes;
 pub mod seam;
 pub mod serve;
+pub mod startup;
 pub mod token;
 pub mod transport;
 

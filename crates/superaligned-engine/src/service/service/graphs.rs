@@ -1,4 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
@@ -15,7 +17,7 @@ use crate::store::postgres::{DERIVED, Graph, Graphs, PostgresStorage, Standing};
 use crate::store::schema::DEFAULT_GRAPH;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 
 use super::batch::ApplyRequest;
 use super::projection::Budget;
@@ -53,6 +55,16 @@ impl Default for OpenLimits {
     }
 }
 
+pub type DeriveHook = Arc<dyn Fn(&str) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OpenTimings {
+    pub open_ms: f64,
+    pub derive_ms: f64,
+}
+
+type OpenOutcome = Result<(Arc<MemoryService<PostgresStorage>>, OpenTimings), Fault>;
+
 struct CachedOntology {
     identity: String,
     revision: i64,
@@ -65,60 +77,65 @@ struct Held {
     used: Instant,
 }
 
-pub struct GraphServices {
+struct GraphServicesInner {
     graphs: Arc<Graphs>,
     deps: ServiceDeps<PostgresStorage>,
     budget: Arc<Budget>,
     embeddings: Arc<EmbeddingRuntime>,
     open: std::sync::Mutex<HashMap<String, Held>>,
-    opening: Mutex<()>,
+    gates: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    opening_now: std::sync::Mutex<HashSet<String>>,
+    in_flight: std::sync::Mutex<HashMap<String, watch::Receiver<Option<OpenOutcome>>>>,
     ontology_cache: RwLock<HashMap<(String, i64), CachedOntology>>,
     limits: OpenLimits,
+    before_derive: Option<DeriveHook>,
 }
 
-impl GraphServices {
-    #[must_use]
-    pub fn new(graphs: Arc<Graphs>, deps: ServiceDeps<PostgresStorage>) -> Self {
-        Self::with_limits(graphs, deps, OpenLimits::default())
-    }
+struct InFlightGuard {
+    inner: Arc<GraphServicesInner>,
+    name: String,
+    active: bool,
+}
 
-    #[must_use]
-    pub fn with_limits(
-        graphs: Arc<Graphs>,
-        deps: ServiceDeps<PostgresStorage>,
-        limits: OpenLimits,
-    ) -> Self {
-        let budget = Arc::new(Budget::megabytes(deps.cfg.projection_memory_mb));
-        let embeddings = deps
-            .embeddings
-            .clone()
-            .unwrap_or_else(|| Arc::new(EmbeddingRuntime::new(deps.cfg.embeddings.clone())));
-        Self {
-            graphs,
-            deps,
-            budget,
-            embeddings,
-            open: std::sync::Mutex::default(),
-            opening: Mutex::default(),
-            ontology_cache: RwLock::default(),
-            limits: OpenLimits {
-                max: limits.max.max(1),
-                idle: limits.idle,
-            },
+impl InFlightGuard {
+    fn clear(&mut self) {
+        if self.active {
+            self.active = false;
+            self.inner
+                .in_flight
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&self.name);
+            self.inner
+                .opening_now
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&self.name);
         }
     }
+}
 
-    #[must_use]
-    pub fn embeddings(&self) -> &Arc<EmbeddingRuntime> {
-        &self.embeddings
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+pub struct GraphServices {
+    inner: Arc<GraphServicesInner>,
+}
+
+impl GraphServicesInner {
+    fn gate(&self, name: &str) -> Arc<Mutex<()>> {
+        let mut gates = self.gates.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(
+            gates
+                .entry(name.to_owned())
+                .or_insert_with(|| Arc::new(Mutex::new(()))),
+        )
     }
 
-    #[must_use]
-    pub fn graphs(&self) -> &Arc<Graphs> {
-        &self.graphs
-    }
-
-    pub async fn compiled_ontology(
+    async fn compiled_ontology(
         &self,
         ontology_graph: &str,
         revision: i64,
@@ -171,13 +188,252 @@ impl GraphServices {
         Ok(compiled)
     }
 
+    fn held(&self, name: &str) -> Option<(Arc<MemoryService<PostgresStorage>>, Standing)> {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = open.get_mut(name)?;
+        held.used = Instant::now();
+        Some((Arc::clone(&held.svc), held.standing.clone()))
+    }
+
+    async fn current(
+        &self,
+        name: &str,
+    ) -> Result<Option<Arc<MemoryService<PostgresStorage>>>, Fault> {
+        let Some((svc, standing)) = self.held(name) else {
+            return Ok(None);
+        };
+        let now = self.graphs.standing(name).await?;
+        if now.as_ref() == Some(&standing) {
+            let fresh = match &standing.graph.ontology_ref {
+                GraphOntology::Pinned(r) => {
+                    let compiled = self.compiled_ontology(&r.graph, r.revision).await?;
+                    Arc::ptr_eq(&compiled, &svc.ontology)
+                }
+                _ => true,
+            };
+            if fresh {
+                return Ok(Some(svc));
+            }
+        }
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(name);
+        self.graphs.forget(name).await;
+        match now {
+            Some(_) => Ok(None),
+            None => Err(Fault::not_found(format!("graph {name} does not exist"))),
+        }
+    }
+
+    async fn open_locked(&self, name: &str) -> OpenOutcome {
+        if let Some(svc) = self.current(name).await? {
+            return Ok((svc, OpenTimings::default()));
+        }
+        let open_at = Instant::now();
+        let standing = self
+            .graphs
+            .standing(name)
+            .await?
+            .ok_or_else(|| Fault::not_found(format!("graph {name} does not exist")))?;
+        let meta = &standing.graph;
+        let mut deps = self.deps.clone();
+        deps.embeddings = Some(Arc::clone(&self.embeddings));
+        if name != DEFAULT_GRAPH {
+            let store = self
+                .graphs
+                .open_graph(name)
+                .await?
+                .ok_or_else(|| Fault::not_found(format!("graph {name} does not exist")))?;
+            deps.storage = Arc::new(store.storage());
+        }
+        deps.ontology = match &meta.ontology_ref {
+            GraphOntology::Unset => None,
+            GraphOntology::None => Some((
+                Arc::new(CompiledOntology::schemaless()),
+                GraphOntology::None,
+            )),
+            GraphOntology::Metamodel => Some((
+                Arc::new(CompiledOntology::metamodel()),
+                GraphOntology::Metamodel,
+            )),
+            GraphOntology::Pinned(r) => {
+                let compiled = self.compiled_ontology(&r.graph, r.revision).await?;
+                Some((compiled, GraphOntology::Pinned(r.clone())))
+            }
+        };
+        let svc = Arc::new(MemoryService::open_in(
+            deps,
+            name,
+            Arc::clone(&self.budget),
+        )?);
+        let open_ms = open_at.elapsed().as_secs_f64() * 1000.0;
+        let derive_at = Instant::now();
+        if let Some(hook) = &self.before_derive {
+            hook(name).await;
+        }
+        let pinned = matches!(meta.ontology_ref, GraphOntology::Pinned(_));
+        svc.storage()
+            .materialize_with_schema(svc.vocab(), pinned)
+            .await?;
+        let derive_ms = derive_at.elapsed().as_secs_f64() * 1000.0;
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                name.to_owned(),
+                Held {
+                    svc: Arc::clone(&svc),
+                    standing,
+                    used: Instant::now(),
+                },
+            );
+        self.evict_locked().await;
+        Ok((svc, OpenTimings { open_ms, derive_ms }))
+    }
+
+    async fn evict_locked(&self) -> Vec<String> {
+        let evicted = self.pick_evictions(Instant::now());
+        for name in &evicted {
+            self.graphs.forget(name).await;
+        }
+        self.gates
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, gate| Arc::strong_count(gate) > 1);
+        evicted
+    }
+
+    fn pick_evictions(&self, now: Instant) -> Vec<String> {
+        let opening = self
+            .opening_now
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut evicted: Vec<String> = open
+            .iter()
+            .filter(|(name, held)| {
+                name.as_str() != DEFAULT_GRAPH
+                    && !opening.contains(name.as_str())
+                    && now.saturating_duration_since(held.used) >= self.limits.idle
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in &evicted {
+            open.remove(name);
+        }
+        let mut by_age: Vec<(Instant, String)> = open
+            .iter()
+            .filter(|(name, _)| name.as_str() != DEFAULT_GRAPH && !opening.contains(name.as_str()))
+            .map(|(name, held)| (held.used, name.clone()))
+            .collect();
+        let excess = open.len().saturating_sub(self.limits.max);
+        by_age.sort();
+        for (_, name) in by_age.into_iter().take(excess) {
+            open.remove(&name);
+            evicted.push(name);
+        }
+        evicted
+    }
+}
+
+impl GraphServices {
+    #[must_use]
+    pub fn new(graphs: Arc<Graphs>, deps: ServiceDeps<PostgresStorage>) -> Self {
+        Self::with_limits_and_hook(graphs, deps, OpenLimits::default(), None)
+    }
+
+    #[must_use]
+    pub fn with_limits(
+        graphs: Arc<Graphs>,
+        deps: ServiceDeps<PostgresStorage>,
+        limits: OpenLimits,
+    ) -> Self {
+        Self::with_limits_and_hook(graphs, deps, limits, None)
+    }
+
+    #[must_use]
+    pub fn with_limits_and_hook(
+        graphs: Arc<Graphs>,
+        deps: ServiceDeps<PostgresStorage>,
+        limits: OpenLimits,
+        before_derive: Option<DeriveHook>,
+    ) -> Self {
+        let budget = Arc::new(Budget::megabytes(deps.cfg.projection_memory_mb));
+        let embeddings = deps
+            .embeddings
+            .clone()
+            .unwrap_or_else(|| Arc::new(EmbeddingRuntime::new(deps.cfg.embeddings.clone())));
+        Self {
+            inner: Arc::new(GraphServicesInner {
+                graphs,
+                deps,
+                budget,
+                embeddings,
+                open: std::sync::Mutex::default(),
+                gates: std::sync::Mutex::default(),
+                opening_now: std::sync::Mutex::default(),
+                in_flight: std::sync::Mutex::default(),
+                ontology_cache: RwLock::default(),
+                limits: OpenLimits {
+                    max: limits.max.max(1),
+                    idle: limits.idle,
+                },
+                before_derive,
+            }),
+        }
+    }
+
+    #[must_use]
+    pub fn embeddings(&self) -> &Arc<EmbeddingRuntime> {
+        &self.inner.embeddings
+    }
+
+    #[must_use]
+    pub fn graphs(&self) -> &Arc<Graphs> {
+        &self.inner.graphs
+    }
+
+    #[must_use]
+    pub fn warming_names(&self) -> Vec<String> {
+        let set: BTreeSet<String> = self
+            .inner
+            .opening_now
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .cloned()
+            .collect();
+        set.into_iter().collect()
+    }
+
+    #[must_use]
+    pub fn held_service(&self, name: &str) -> Option<Arc<MemoryService<PostgresStorage>>> {
+        self.inner
+            .open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .map(|h| Arc::clone(&h.svc))
+    }
+
+    pub async fn compiled_ontology(
+        &self,
+        ontology_graph: &str,
+        revision: i64,
+    ) -> Result<Arc<CompiledOntology>, Fault> {
+        self.inner.compiled_ontology(ontology_graph, revision).await
+    }
+
     pub async fn create_graph(
         &self,
         name: &str,
         ontology: CreateGraphOntology,
     ) -> Result<Graph, Fault> {
         let binding = self.resolve_create_ontology(ontology).await?;
-        self.graphs
+        self.inner
+            .graphs
             .create_graph_with(name, &binding)
             .await
             .map_err(|err| {
@@ -190,7 +446,8 @@ impl GraphServices {
                     Fault::from(err)
                 }
             })?;
-        self.graphs
+        self.inner
+            .graphs
             .get(name)
             .await?
             .ok_or_else(|| Fault::internal(format!("created graph {name} missing from catalog")))
@@ -214,8 +471,10 @@ impl GraphServices {
                 "cannot convert an existing graph into a metamodel ontology graph",
             ));
         }
-        let _one = self.opening.lock().await;
+        let gate = self.inner.gate(graph);
+        let _one = gate.lock().await;
         let meta = self
+            .inner
             .graphs
             .get(graph)
             .await?
@@ -231,6 +490,7 @@ impl GraphServices {
                 .compiled_ontology(&ont_ref.graph, ont_ref.revision)
                 .await?;
             let store = self
+                .inner
                 .graphs
                 .open_graph(graph)
                 .await?
@@ -240,15 +500,21 @@ impl GraphServices {
             let edges = storage.edges_at(None).await?;
             validate_graph_against_ontology(&nodes, &edges, &compiled)?;
         }
-        let updated = self.graphs.set_graph_ontology(graph, &binding).await?;
+        let updated = self
+            .inner
+            .graphs
+            .set_graph_ontology(graph, &binding)
+            .await?;
         if !updated {
             return Err(Fault::not_found(format!("graph {graph} does not exist")));
         }
-        self.open
+        self.inner
+            .open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(graph);
-        self.graphs
+        self.inner
+            .graphs
             .get(graph)
             .await?
             .ok_or_else(|| Fault::not_found(format!("graph {graph} does not exist")))
@@ -261,8 +527,10 @@ impl GraphServices {
         if crate::core::access::GraphName::parse(name).is_none() {
             return Err(Fault::bad_request(format!("Invalid graph name: {name}")));
         }
-        let _one = self.opening.lock().await;
+        let gate = self.inner.gate(name);
+        let _one = gate.lock().await;
         let pinned: Vec<String> = self
+            .inner
             .graphs
             .list()
             .await?
@@ -282,11 +550,12 @@ impl GraphServices {
                 ),
             ));
         }
-        self.open
+        self.inner
+            .open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(name);
-        let dropped = self.graphs.drop_graph(name).await.map_err(|err| {
+        let dropped = self.inner.graphs.drop_graph(name).await.map_err(|err| {
             let msg = err.to_string();
             if msg.contains("default graph cannot be dropped") || msg.contains("Invalid graph name")
             {
@@ -319,15 +588,21 @@ impl GraphServices {
         ontology_graph: &str,
         revision: Option<i64>,
     ) -> Result<GraphOntology, Fault> {
-        let meta = self.graphs.get(ontology_graph).await?.ok_or_else(|| {
-            Fault::not_found(format!("ontology graph {ontology_graph} does not exist"))
-        })?;
+        let meta = self
+            .inner
+            .graphs
+            .get(ontology_graph)
+            .await?
+            .ok_or_else(|| {
+                Fault::not_found(format!("ontology graph {ontology_graph} does not exist"))
+            })?;
         if !meta.ontology_ref.is_metamodel() {
             return Err(Fault::bad_request(format!(
                 "graph {ontology_graph} is not an ontology graph"
             )));
         }
         let store = self
+            .inner
             .graphs
             .open_graph(ontology_graph)
             .await?
@@ -357,9 +632,14 @@ impl GraphServices {
                 write.graph()
             )));
         }
-        let meta = self.graphs.get(ontology_graph).await?.ok_or_else(|| {
-            Fault::not_found(format!("ontology graph {ontology_graph} does not exist"))
-        })?;
+        let meta = self
+            .inner
+            .graphs
+            .get(ontology_graph)
+            .await?
+            .ok_or_else(|| {
+                Fault::not_found(format!("ontology graph {ontology_graph} does not exist"))
+            })?;
         if !meta.ontology_ref.is_metamodel() {
             return Err(Fault::bad_request(format!(
                 "graph {ontology_graph} is not an ontology graph"
@@ -429,6 +709,7 @@ impl GraphServices {
         revision: Option<i64>,
     ) -> Result<OntologyDocument, Fault> {
         let store = self
+            .inner
             .graphs
             .open_graph(ontology_graph)
             .await?
@@ -448,7 +729,7 @@ impl GraphServices {
 
     pub async fn ensure_default_ontology(&self) -> Result<GraphOntology, Fault> {
         let target = DEFAULT_ONTOLOGY_GRAPH;
-        let needs_import = match self.graphs.get(target).await? {
+        let needs_import = match self.inner.graphs.get(target).await? {
             None => {
                 self.create_ontology_graph(target).await?;
                 true
@@ -459,7 +740,7 @@ impl GraphServices {
                         "graph {target} is not an ontology graph"
                     )));
                 }
-                let store = self.graphs.open_graph(target).await?.ok_or_else(|| {
+                let store = self.inner.graphs.open_graph(target).await?.ok_or_else(|| {
                     Fault::not_found(format!("ontology graph {target} does not exist"))
                 })?;
                 let rev = store.storage().revision().await?;
@@ -489,78 +770,91 @@ impl GraphServices {
         }
 
         let binding = self.pin_ontology_ref(target, None).await?;
-        self.graphs
+        self.inner
+            .graphs
             .record_default_ontology_binding(&binding)
             .await?;
         Ok(binding)
     }
 
-    pub async fn get(&self, name: &str) -> Result<Arc<MemoryService<PostgresStorage>>, Fault> {
-        if let Some(svc) = self.current(name).await? {
-            return Ok(svc);
+    fn join_or_spawn_open(&self, name: &str) -> watch::Receiver<Option<OpenOutcome>> {
+        let mut flights = self
+            .inner
+            .in_flight
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(rx) = flights.get(name) {
+            return rx.clone();
         }
-        let _one = self.opening.lock().await;
-        if let Some(svc) = self.current(name).await? {
-            return Ok(svc);
-        }
-        let standing = self
-            .graphs
-            .standing(name)
-            .await?
-            .ok_or_else(|| Fault::not_found(format!("graph {name} does not exist")))?;
-        let meta = &standing.graph;
-        let mut deps = self.deps.clone();
-        deps.embeddings = Some(Arc::clone(&self.embeddings));
-        if name != DEFAULT_GRAPH {
-            let store = self
-                .graphs
-                .open_graph(name)
-                .await?
-                .ok_or_else(|| Fault::not_found(format!("graph {name} does not exist")))?;
-            deps.storage = Arc::new(store.storage());
-        }
-        deps.ontology = match &meta.ontology_ref {
-            GraphOntology::Unset => None,
-            GraphOntology::None => Some((
-                Arc::new(CompiledOntology::schemaless()),
-                GraphOntology::None,
-            )),
-            GraphOntology::Metamodel => Some((
-                Arc::new(CompiledOntology::metamodel()),
-                GraphOntology::Metamodel,
-            )),
-            GraphOntology::Pinned(r) => {
-                let compiled = self.compiled_ontology(&r.graph, r.revision).await?;
-                Some((compiled, GraphOntology::Pinned(r.clone())))
-            }
-        };
-        let svc = Arc::new(MemoryService::open_in(
-            deps,
-            name,
-            Arc::clone(&self.budget),
-        )?);
-        let pinned = matches!(meta.ontology_ref, GraphOntology::Pinned(_));
-        svc.storage()
-            .materialize_with_schema(svc.vocab(), pinned)
-            .await?;
-        self.open
+        let (tx, rx) = watch::channel(None);
+        flights.insert(name.to_owned(), rx.clone());
+        self.inner
+            .opening_now
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                name.to_owned(),
-                Held {
-                    svc: Arc::clone(&svc),
-                    standing,
-                    used: Instant::now(),
-                },
-            );
-        self.evict_locked().await;
-        Ok(svc)
+            .insert(name.to_owned());
+        drop(flights);
+        let inner = Arc::clone(&self.inner);
+        let owned = name.to_owned();
+        tokio::spawn(async move {
+            let mut guard = InFlightGuard {
+                inner: Arc::clone(&inner),
+                name: owned.clone(),
+                active: true,
+            };
+            let gate = inner.gate(&owned);
+            let _one = gate.lock().await;
+            let outcome = inner.open_locked(&owned).await;
+            guard.clear();
+            let _ = tx.send(Some(outcome));
+        });
+        rx
+    }
+
+    pub async fn get(&self, name: &str) -> Result<Arc<MemoryService<PostgresStorage>>, Fault> {
+        self.get_with_timings(name).await.map(|(svc, _)| svc)
+    }
+
+    pub async fn get_with_timings(&self, name: &str) -> OpenOutcome {
+        if let Some(svc) = self.inner.current(name).await? {
+            return Ok((svc, OpenTimings::default()));
+        }
+        let mut rx = self.join_or_spawn_open(name);
+        match rx.wait_for(Option::is_some).await {
+            Ok(outcome) => outcome
+                .as_ref()
+                .cloned()
+                .unwrap_or_else(|| Err(Fault::internal(format!("open task for {name} empty")))),
+            Err(_) => Err(Fault::internal(format!("open task for {name} aborted"))),
+        }
+    }
+
+    pub async fn get_bounded(
+        &self,
+        name: &str,
+        timeout: Duration,
+    ) -> Result<Arc<MemoryService<PostgresStorage>>, Fault> {
+        if let Some(svc) = self.inner.current(name).await? {
+            return Ok(svc);
+        }
+        let mut rx = self.join_or_spawn_open(name);
+        match tokio::time::timeout(timeout, rx.wait_for(Option::is_some)).await {
+            Ok(Ok(outcome)) => outcome
+                .as_ref()
+                .cloned()
+                .unwrap_or_else(|| Err(Fault::internal(format!("open task for {name} empty"))))
+                .map(|(svc, _)| svc),
+            Ok(Err(_)) => Err(Fault::internal(format!("open task for {name} aborted"))),
+            Err(_) => Err(Fault::warming(format!(
+                "graph {name} is warming up; retry shortly"
+            ))),
+        }
     }
 
     #[must_use]
     pub fn held_names(&self) -> Vec<String> {
-        self.open
+        self.inner
+            .open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .keys()
@@ -570,7 +864,8 @@ impl GraphServices {
 
     #[must_use]
     pub fn held_services(&self) -> Vec<(String, Arc<MemoryService<PostgresStorage>>)> {
-        self.open
+        self.inner
+            .open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
@@ -578,82 +873,8 @@ impl GraphServices {
             .collect()
     }
 
-    async fn current(
-        &self,
-        name: &str,
-    ) -> Result<Option<Arc<MemoryService<PostgresStorage>>>, Fault> {
-        let Some((svc, standing)) = self.held(name) else {
-            return Ok(None);
-        };
-        let now = self.graphs.standing(name).await?;
-        if now.as_ref() == Some(&standing) {
-            let fresh = match &standing.graph.ontology_ref {
-                GraphOntology::Pinned(r) => {
-                    let compiled = self.compiled_ontology(&r.graph, r.revision).await?;
-                    Arc::ptr_eq(&compiled, &svc.ontology)
-                }
-                _ => true,
-            };
-            if fresh {
-                return Ok(Some(svc));
-            }
-        }
-        self.open
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(name);
-        self.graphs.forget(name).await;
-        match now {
-            Some(_) => Ok(None),
-            None => Err(Fault::not_found(format!("graph {name} does not exist"))),
-        }
-    }
-
-    fn held(&self, name: &str) -> Option<(Arc<MemoryService<PostgresStorage>>, Standing)> {
-        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
-        let held = open.get_mut(name)?;
-        held.used = Instant::now();
-        Some((Arc::clone(&held.svc), held.standing.clone()))
-    }
-
     pub async fn evict(&self) -> Vec<String> {
-        let _one = self.opening.lock().await;
-        self.evict_locked().await
-    }
-
-    async fn evict_locked(&self) -> Vec<String> {
-        let evicted = self.pick_evictions(Instant::now());
-        for name in &evicted {
-            self.graphs.forget(name).await;
-        }
-        evicted
-    }
-
-    fn pick_evictions(&self, now: Instant) -> Vec<String> {
-        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut evicted: Vec<String> = open
-            .iter()
-            .filter(|(name, held)| {
-                name.as_str() != DEFAULT_GRAPH
-                    && now.saturating_duration_since(held.used) >= self.limits.idle
-            })
-            .map(|(name, _)| name.clone())
-            .collect();
-        for name in &evicted {
-            open.remove(name);
-        }
-        let mut by_age: Vec<(Instant, String)> = open
-            .iter()
-            .filter(|(name, _)| name.as_str() != DEFAULT_GRAPH)
-            .map(|(name, held)| (held.used, name.clone()))
-            .collect();
-        let excess = open.len().saturating_sub(self.limits.max);
-        by_age.sort();
-        for (_, name) in by_age.into_iter().take(excess) {
-            open.remove(&name);
-            evicted.push(name);
-        }
-        evicted
+        self.inner.evict_locked().await
     }
 }
 
@@ -1153,5 +1374,88 @@ mod tests {
             .drop_graph(DEFAULT_ONTOLOGY_GRAPH)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    #[tokio::test]
+    async fn per_graph_open_does_not_block_a_second_graph() {
+        use tokio::sync::Notify;
+
+        let dir = temp_dir("memory-graph-per-graph-open-");
+        let graphs = Arc::new(Graphs::new(dir.store().clone()));
+        let slow = new_graph(&graphs).await;
+        let fast = new_graph(&graphs).await;
+
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let slow_name = slow.clone();
+        let entered_hook = Arc::clone(&entered);
+        let release_hook = Arc::clone(&release);
+        let hook: DeriveHook = Arc::new(move |name: &str| {
+            let matches = name == slow_name;
+            let entered = Arc::clone(&entered_hook);
+            let release = Arc::clone(&release_hook);
+            Box::pin(async move {
+                if matches {
+                    entered.notify_one();
+                    release.notified().await;
+                }
+            })
+        });
+
+        let cfg =
+            parse_config(&serde_json::json!({}), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        let deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
+        let services = Arc::new(GraphServices::with_limits_and_hook(
+            Arc::clone(&graphs),
+            deps,
+            OpenLimits::default(),
+            Some(hook),
+        ));
+
+        let slow_services = Arc::clone(&services);
+        let slow_arg = slow.clone();
+        let slow_task = tokio::spawn(async move { slow_services.get(&slow_arg).await });
+
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .unwrap_or_else(|_| panic!("slow graph never reached derive hook"));
+
+        assert!(
+            services.warming_names().iter().any(|n| n == &slow),
+            "warming_names should contain {slow}: {:?}",
+            services.warming_names()
+        );
+
+        let bounded = services
+            .get_bounded(&slow, Duration::from_millis(50))
+            .await
+            .err();
+        assert!(
+            matches!(bounded, Some(Fault::Service(ref e)) if e.code == ServiceCode::Warming),
+            "expected warming fault while {slow} is blocked, got {bounded:?}"
+        );
+
+        let fast_svc = tokio::time::timeout(Duration::from_secs(5), services.get(&fast))
+            .await
+            .unwrap_or_else(|_| panic!("second graph open was blocked by {slow}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(fast_svc.graph().as_str(), fast);
+
+        release.notify_one();
+        let slow_svc = tokio::time::timeout(Duration::from_secs(5), slow_task)
+            .await
+            .unwrap_or_else(|_| panic!("slow graph open did not finish after release"))
+            .unwrap_or_else(|e| panic!("join error: {e}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(slow_svc.graph().as_str(), slow);
+        assert!(services.warming_names().is_empty());
+
+        drop(services);
+        for name in [&slow, &fast] {
+            graphs
+                .drop_graph(name)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
     }
 }

@@ -206,10 +206,7 @@ async fn timed<T>(
     }
 }
 
-pub(super) async fn handle<S: StorageLike + 'static>(
-    b: &ServiceBackend<S>,
-    c: &Call<'_>,
-) -> Option<Result<Out, Fail>> {
+pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Out, Fail>> {
     let fault = |f: Fault| fail_of(&f);
     let graph_name = c.graph.as_str();
     let out: Result<Out, Fail> = match c.key {
@@ -220,7 +217,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let window = parse_window(obj, 10)?;
                 let text = req_text(obj)?;
                 let fetch_cap = window.offset.saturating_add(window.limit).saturating_add(1);
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let deadline = tokio::time::Instant::now() + window.timeout;
                 let (ranking, revision) = telemetry::in_span_with_outcome(
                     "memory.search_lexical",
@@ -268,7 +265,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let window = parse_window(obj, 100)?;
                 let fetch_cap = window.offset.saturating_add(window.limit).saturating_add(1);
                 let query = parse_query(obj, fetch_cap)?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let deadline = tokio::time::Instant::now() + window.timeout;
                 let (outcome, revision) = telemetry::in_span_with_outcome(
                     "memory.query",

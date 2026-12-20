@@ -4,7 +4,9 @@ use superaligned_engine::core::compat::{home_config, legacy_home_config};
 use superaligned_engine::service::config::Config;
 
 use crate::commands::init;
-use crate::daemon::{Health, Ops, RealOps, await_answer, server_log_path, worker_log_path};
+use crate::daemon::{
+    Health, Ops, RealOps, await_answer, format_startup_lines, server_log_path, worker_log_path,
+};
 use crate::harness::aclp::{
     read_worker_aclp_listen_address, read_worker_aclp_port, worker_config_path,
 };
@@ -907,6 +909,12 @@ async fn status<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
         format!("address: {}:{}", cfg.listen_address, cfg.listen_port),
         format!("log: {}", server_log_path(&c.home)),
     ];
+    if up
+        && let Ok(port) = u16::try_from(cfg.listen_port)
+        && let Some(info) = c.ops.startup(&cfg.listen_address, port).await
+    {
+        out.extend(format_startup_lines(&info));
+    }
     if domain.starts_with("user/") {
         out.push(BOOT_NOTE.to_owned());
     }
@@ -2509,5 +2517,77 @@ mod tests {
         assert!(!marker.exists());
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn status_prints_startup_state_and_phase_timings() {
+        use crate::daemon::{StartupInfo, StartupPhase};
+
+        struct StartupOps;
+        impl Ops for StartupOps {
+            async fn probe(&self, _: &str, _: u16) -> Health {
+                Health::Answering
+            }
+            async fn free(&self, _: &str, _: u16) -> bool {
+                false
+            }
+            fn now(&self) -> f64 {
+                0.0
+            }
+            async fn wait(&self, _: u64) {}
+            async fn startup(&self, _: &str, _: u16) -> Option<StartupInfo> {
+                Some(StartupInfo {
+                    state: "ready".to_owned(),
+                    phases: vec![
+                        StartupPhase {
+                            name: "store open".to_owned(),
+                            ms: 23500.0,
+                        },
+                        StartupPhase {
+                            name: "listen".to_owned(),
+                            ms: 15.0,
+                        },
+                        StartupPhase {
+                            name: "derive".to_owned(),
+                            ms: 4200.0,
+                        },
+                        StartupPhase {
+                            name: "warm projection".to_owned(),
+                            ms: 1850.0,
+                        },
+                    ],
+                    warming: Vec::new(),
+                    error: None,
+                })
+            }
+        }
+
+        let h = temp();
+        let fake = Fake::new(true, &[format!("gui/501/{LABEL}")]);
+        let run = |a: &[String]| fake.call(a);
+        let ops = StartupOps;
+        let c = SvcCtx {
+            home: h.clone(),
+            uid: "501".to_owned(),
+            exe: "/opt/bin/superaligned".to_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &run,
+            ops: &ops,
+        };
+        let st = run_service_with(&cfg(), &argv(&["status"]), "/x.toml", &c).await;
+        assert_eq!(st.exit_code, 0, "{:?}", st.out);
+        assert!(st.out.iter().any(|l| l == "startup: ready"), "{:?}", st.out);
+        assert!(
+            st.out.iter().any(|l| l == "  store open: 23.5s"),
+            "{:?}",
+            st.out
+        );
+        assert!(st.out.iter().any(|l| l == "  derive: 4.2s"), "{:?}", st.out);
+        assert!(
+            st.out.iter().any(|l| l == "  warm projection: 1.9s"),
+            "{:?}",
+            st.out
+        );
+        let _ = std::fs::remove_dir_all(&h);
     }
 }
