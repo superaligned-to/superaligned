@@ -246,7 +246,6 @@ pub async fn recall<S: StorageLike + 'static>(
     p: Permit<'_, Read>,
     req: &RecallIn,
 ) -> Result<RecallOut, Fault> {
-    svc.check_graph(p)?;
     let namespace = p.graph().as_str();
     let missing = Value::Null;
     require_text("prompt", req.prompt.as_ref().unwrap_or(&missing))?;
