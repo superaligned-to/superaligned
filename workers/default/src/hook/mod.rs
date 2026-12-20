@@ -3467,26 +3467,54 @@ impl Hooks {
             })
             .map(memory_anchor)
             .collect();
-        let stale: Vec<(String, String)> = match cwd {
-            Some(cwd) if !anchors.is_empty() => {
+        let repo_items: Vec<(String, String)> = memories
+            .iter()
+            .filter(|m| m.workspace.is_some() && m.workspace == scope.workspace)
+            .map(|m| (m.id.clone(), m.content.clone()))
+            .collect();
+        let (code_stale, repo_stale) = match cwd {
+            Some(cwd) if !anchors.is_empty() || !repo_items.is_empty() => {
                 let cache = Arc::clone(&self.anchors);
-                tokio::task::spawn_blocking(move || crate::anchors::check(&cache, &cwd, &anchors))
-                    .await
-                    .unwrap_or_default()
+                tokio::task::spawn_blocking(move || {
+                    let code_stale = if anchors.is_empty() {
+                        Vec::new()
+                    } else {
+                        crate::anchors::check(&cache, &cwd, &anchors)
+                    };
+                    let code_ids: HashSet<&str> =
+                        code_stale.iter().map(|(id, _)| id.as_str()).collect();
+                    let repo_items: Vec<(String, String)> = repo_items
+                        .into_iter()
+                        .filter(|(id, _)| !code_ids.contains(id.as_str()))
+                        .collect();
+                    let repo_stale = if repo_items.is_empty() {
+                        Vec::new()
+                    } else {
+                        crate::anchors::check_repo_refs(&cache, &cwd, &repo_items)
+                    };
+                    (code_stale, repo_stale)
+                })
+                .await
+                .unwrap_or_default()
             }
-            _ => Vec::new(),
+            _ => (Vec::new(), Vec::new()),
         };
-        let stale_ids: HashSet<&str> = stale.iter().map(|(id, _)| id.as_str()).collect();
+        let stale_ids: HashSet<&str> = code_stale
+            .iter()
+            .chain(repo_stale.iter())
+            .map(|(id, _)| id.as_str())
+            .collect();
+        let dropped_ids: Vec<String> = memories
+            .iter()
+            .filter(|m| stale_ids.contains(m.id.as_str()))
+            .map(|m| m.id.clone())
+            .collect();
         memories.retain(|m| !stale_ids.contains(m.id.as_str()));
-        inj.drop_ids(
-            ItemKind::Memory,
-            DropReason::Stale,
-            stale.iter().map(|(id, _)| id.clone()),
-        );
-        if !stale.is_empty() {
+        inj.drop_ids(ItemKind::Memory, DropReason::Stale, dropped_ids);
+        if !code_stale.is_empty() {
             let client = crate::telemetry::attach_traceparent(&self.client);
             let graph = scope.graph.clone();
-            tokio::spawn(async move { mark_stale(&client, &graph, stale).await });
+            tokio::spawn(async move { mark_stale(&client, &graph, code_stale).await });
         }
         let recalled_mem_ids: Vec<String> = memories.iter().map(|m| m.id.clone()).collect();
         let memory_items: Vec<ContextItem> = memories
