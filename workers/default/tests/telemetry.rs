@@ -157,6 +157,7 @@ async fn worker_propagates_traceparent_exports_otlp_and_serves_metrics() {
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,

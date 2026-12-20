@@ -750,6 +750,10 @@ pub fn page(topic: &str) -> Option<Page> {
                         ("min-relevance", "Recall relevance threshold (0.0..=1.0)"),
                         ("inject-max-items", "Max memory items injected per hook"),
                         ("inject-max-tokens", "Max token budget injected per hook"),
+                        (
+                            "inject-min-score",
+                            "Minimum ranked score for prompt-time injection (0 disables)",
+                        ),
                         ("strict-workspace", "Restrict recall to active workspace"),
                         (
                             "mid-turn-injection",

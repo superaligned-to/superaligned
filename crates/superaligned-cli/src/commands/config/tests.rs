@@ -66,6 +66,7 @@ struct StrictWorkerFileConfig {
     concurrency: Option<usize>,
     inject_max_items: Option<usize>,
     inject_max_tokens: Option<usize>,
+    inject_min_score: Option<f64>,
     mid_turn_injection: Option<bool>,
     session_instructions: Option<bool>,
     session_dedup: Option<bool>,
@@ -138,6 +139,7 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
     assert!(empty_text.contains("default (0.42)"), "{empty_text}");
     assert!(empty_text.contains("inject-max-items"), "{empty_text}");
     assert!(empty_text.contains("inject-max-tokens"), "{empty_text}");
+    assert!(empty_text.contains("inject-min-score"), "{empty_text}");
 
     let worker_srv = test_http::serve(|req| {
         if req.starts_with("GET /healthz ") {
@@ -158,8 +160,9 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
                         "session_dedup": true,
                         "strict_workspace": true,
                         "min_relevance": null,
-                        "inject_max_items": 4,
-                        "inject_max_tokens": 600
+                        "inject_max_items": 3,
+                        "inject_max_tokens": 300,
+                        "inject_min_score": 0.85
                     },
                     "curator": {
                         "mode": "off",
@@ -186,7 +189,7 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
     std::fs::write(
         &custom_cfg,
         format!(
-            "server_url = \"http://127.0.0.1:8787\"\naclp_port = {port}\nprovider = \"openai\"\nllm_base_url = \"https://api.openai.com/v1\"\nllm_model = \"gpt-4.1-mini\"\nllm_api_key = \"{llm_secret}\"\ndefault_graph = \"eng\"\nallow_dm_in_groups = true\ninject_max_items = 6\ninject_max_tokens = 900\nmid_turn_injection = false\nsession_dedup = false\nstrict_workspace = false\nmin_relevance = 0.0\n\n[curator]\nmode = \"async\"\nbase_url = \"https://curator.example.com/v1\"\nmodel = \"gpt-4.1-nano\"\napi_key = \"{curator_secret}\"\ntimeout_ms = 5000\nmax_items = 2\nmax_tokens = 300\nttl_secs = 120\nmin_interval_ms = 0\ncandidate_limit = 20\n"
+            "server_url = \"http://127.0.0.1:8787\"\naclp_port = {port}\nprovider = \"openai\"\nllm_base_url = \"https://api.openai.com/v1\"\nllm_model = \"gpt-4.1-mini\"\nllm_api_key = \"{llm_secret}\"\ndefault_graph = \"eng\"\nallow_dm_in_groups = true\ninject_max_items = 6\ninject_max_tokens = 900\ninject_min_score = 1.1\nmid_turn_injection = false\nsession_dedup = false\nstrict_workspace = false\nmin_relevance = 0.0\n\n[curator]\nmode = \"async\"\nbase_url = \"https://curator.example.com/v1\"\nmodel = \"gpt-4.1-nano\"\napi_key = \"{curator_secret}\"\ntimeout_ms = 5000\nmax_items = 2\nmax_tokens = 300\nttl_secs = 120\nmin_interval_ms = 0\ncandidate_limit = 20\n"
         ),
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -230,6 +233,7 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
     assert_eq!(doc["features"]["relevance_threshold_enabled"], false);
     assert_eq!(doc["features"]["inject_max_items"], 6);
     assert_eq!(doc["features"]["inject_max_tokens"], 900);
+    assert_eq!(doc["features"]["inject_min_score"], 1.1);
     assert_eq!(doc["features"]["allow_dm_in_groups"], true);
     assert_eq!(doc["curator"]["mode"], "async");
     assert_eq!(doc["curator"]["base_url"], "https://curator.example.com/v1");
@@ -263,6 +267,8 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
         "SUPERALIGNED_INJECT_MAX_TOKENS".to_owned(),
         "1200".to_owned(),
     );
+    sys.env
+        .insert("SUPERALIGNED_INJECT_MIN_SCORE".to_owned(), "0.0".to_owned());
     sys.env.insert(
         "SUPERALIGNED_CURATOR_BASE_URL".to_owned(),
         "https://env-curator.example.com/v1".to_owned(),
@@ -294,6 +300,7 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
     assert_eq!(env_doc["features"]["min_relevance"], 0.65);
     assert_eq!(env_doc["features"]["inject_max_items"], 9);
     assert_eq!(env_doc["features"]["inject_max_tokens"], 1200);
+    assert_eq!(env_doc["features"]["inject_min_score"], 0.0);
     assert_eq!(
         env_doc["curator"]["base_url"],
         "https://env-curator.example.com/v1"
@@ -712,6 +719,7 @@ async fn config_set_and_reset_validate_inputs_redact_keys_and_preserve_all_table
         ("min-relevance", "0.52"),
         ("inject_max_items", "7"),
         ("inject-max-tokens", "850"),
+        ("inject-min-score", "1.15"),
         ("strict_workspace", "off"),
         ("mid-turn", "false"),
         ("session_dedup", "0"),
@@ -776,6 +784,7 @@ async fn config_set_and_reset_validate_inputs_redact_keys_and_preserve_all_table
     assert_eq!(parsed.min_relevance, Some(0.52));
     assert_eq!(parsed.inject_max_items, Some(7));
     assert_eq!(parsed.inject_max_tokens, Some(850));
+    assert_eq!(parsed.inject_min_score, Some(1.15));
     assert_eq!(parsed.strict_workspace, Some(false));
     assert_eq!(parsed.mid_turn_injection, Some(false));
     assert_eq!(parsed.session_dedup, Some(false));
@@ -802,6 +811,9 @@ async fn config_set_and_reset_validate_inputs_redact_keys_and_preserve_all_table
         ("min-relevance", "inf"),
         ("inject-max-items", "0"),
         ("inject-max-tokens", "0"),
+        ("inject-min-score", "-0.1"),
+        ("inject-min-score", "NaN"),
+        ("inject-min-score", "inf"),
         ("strict-workspace", "maybe"),
         ("default-graph", "Bad-Name"),
         ("curator.mode", "invalid"),
