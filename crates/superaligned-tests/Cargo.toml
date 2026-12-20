@@ -80,6 +80,10 @@ name = "wire_boot_admin"
 path = "tests/wire/boot_admin.rs"
 
 [[test]]
+name = "wire_boot_startup"
+path = "tests/wire/boot_startup.rs"
+
+[[test]]
 name = "cli_smoke"
 path = "tests/cli/smoke.rs"
 

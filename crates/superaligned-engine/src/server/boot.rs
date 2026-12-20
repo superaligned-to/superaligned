@@ -1,12 +1,11 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::core::json::num;
 use crate::core::scrub::scrub_text;
 use crate::service::config::{AuthMode, Config};
-use crate::service::service::{Clock, GraphServices, MemoryService, ServiceDeps};
-use crate::store::port::StorageLike;
+use crate::service::service::{Clock, DeriveHook, GraphServices, OpenLimits, ServiceDeps};
 use crate::store::postgres::{Accounts, Graphs, PostgresOptions, PostgresStorage};
 use crate::store::schema::DEFAULT_GRAPH;
 use serde_json::Value;
@@ -16,12 +15,13 @@ use tokio::task::JoinHandle;
 
 use crate::core::log;
 use crate::core::telemetry::{SHUTDOWN_FLUSH_TIMEOUT, Telemetry};
-use crate::server::backend::ServiceBackend;
+use crate::server::backend::{DEFAULT_WARM_WAIT, ServiceBackend};
 use crate::server::local::LocalAuth;
 use crate::server::metrics_server;
 use crate::server::pipeline::{Server, ServerCfg};
 use crate::server::seam::Auth;
 use crate::server::serve::{listen, serve};
+use crate::server::startup::Startup;
 use crate::server::token::TokenAuth;
 use crate::server::transport::guard_policy_for;
 
@@ -29,23 +29,40 @@ const WORKER_STACK: usize = 64 * 1024 * 1024;
 
 const RECORD_DRAIN: Duration = Duration::from_secs(4);
 
-fn phase(name: &str, at: &mut std::time::Instant) {
-    let ms = at.elapsed().as_secs_f64() * 1000.0;
+fn log_phase(name: &str, ms: f64) {
+    let rounded = if ms.is_finite() && ms >= 0.0 {
+        (ms * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
     log::info(
         "server",
         "startup phase",
         &[
             ("phase", Value::String(name.to_owned())),
-            ("ms", num((ms * 10.0).round() / 10.0)),
+            ("ms", num(rounded)),
         ],
     );
-    *at = std::time::Instant::now();
+}
+
+fn record_phase(startup: &Startup, name: &str, at: &mut Instant) {
+    let ms = at.elapsed().as_secs_f64() * 1000.0;
+    log_phase(name, ms);
+    startup.record_phase(name, ms);
+    *at = Instant::now();
+}
+
+fn record_phase_ms(startup: &Startup, name: &str, ms: f64) {
+    log_phase(name, ms);
+    startup.record_phase(name, ms);
 }
 
 #[derive(Clone, Default)]
 pub struct BootOpts {
     pub port: Option<u16>,
     pub clock: Option<Clock>,
+    pub warm_wait: Option<Duration>,
+    pub before_derive: Option<DeriveHook>,
 }
 
 #[derive(Debug)]
@@ -141,7 +158,8 @@ pub async fn boot(cfg: Config, opts: BootOpts) -> Result<Booted, BootError> {
     }
     log::set_level(log::Level::parse(cfg.log_level.as_str()).unwrap_or(log::Level::Info));
     crate::service::tls::install_crypto_provider();
-    let mut at = std::time::Instant::now();
+    let startup = Arc::new(Startup::new());
+    let mut at = Instant::now();
     let url = cfg.database_url.clone();
     let store = crate::store::postgres::open_postgres_storage(PostgresOptions {
         url,
@@ -161,7 +179,7 @@ pub async fn boot(cfg: Config, opts: BootOpts) -> Result<Booted, BootError> {
             Some(accounts)
         }
     };
-    phase("store open", &mut at);
+    record_phase(&startup, "store open", &mut at);
     let storage = Arc::new(store.storage());
     let graphs = Arc::new(Graphs::new(store.clone()));
     let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> = Box::new(move || {
@@ -169,7 +187,7 @@ pub async fn boot(cfg: Config, opts: BootOpts) -> Result<Booted, BootError> {
             let _ = store.close().await;
         })
     });
-    assemble(cfg, opts, storage, graphs, accounts, closer).await
+    assemble(cfg, opts, storage, graphs, accounts, startup, closer).await
 }
 
 fn loopback(addr: &str) -> bool {
@@ -193,16 +211,15 @@ fn open_network(key: &str, addr: &str) -> BootError {
     ))
 }
 
-fn spawn_listeners<S, G>(
+fn spawn_listeners<G>(
     auth: G,
-    backend: Arc<ServiceBackend<S>>,
+    backend: Arc<ServiceBackend>,
     http: TcpListener,
     telemetry: Arc<Telemetry>,
     cfg: &Config,
     rx: &watch::Receiver<bool>,
 ) -> Vec<JoinHandle<()>>
 where
-    S: StorageLike + 'static,
     G: Auth,
 {
     let server = Arc::new(
@@ -226,22 +243,92 @@ where
     ))]
 }
 
+fn spawn_startup(
+    graphs: Arc<GraphServices>,
+    startup: Arc<Startup>,
+    mut stop_rx: watch::Receiver<bool>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut at = Instant::now();
+        let onto = tokio::select! {
+            biased;
+            () = stopped(&mut stop_rx) => return,
+            res = graphs.ensure_default_ontology() => res,
+        };
+        if let Err(err) = onto {
+            let msg = err.to_string();
+            startup.mark_failed(&msg);
+            log::error(
+                "server",
+                "startup failed",
+                &[
+                    ("phase", Value::String("ontology".to_owned())),
+                    ("error", Value::String(msg)),
+                ],
+            );
+            return;
+        }
+        record_phase(&startup, "ontology", &mut at);
+        startup.mark_ontology_ready();
+
+        let opened = tokio::select! {
+            biased;
+            () = stopped(&mut stop_rx) => return,
+            res = graphs.get_with_timings(DEFAULT_GRAPH) => res,
+        };
+        let (svc, timings) = match opened {
+            Ok(pair) => pair,
+            Err(err) => {
+                let msg = err.to_string();
+                startup.mark_failed(&msg);
+                log::error(
+                    "server",
+                    "startup failed",
+                    &[
+                        ("phase", Value::String("derive".to_owned())),
+                        ("error", Value::String(msg)),
+                    ],
+                );
+                return;
+            }
+        };
+        record_phase_ms(&startup, "open", timings.open_ms);
+        record_phase_ms(&startup, "derive", timings.derive_ms);
+        startup.mark_default_ready();
+
+        let warm_started = Instant::now();
+        let laps = tokio::select! {
+            biased;
+            () = stopped(&mut stop_rx) => return,
+            laps = svc.warm(DEFAULT_GRAPH) => laps,
+        };
+        for (name, ms) in laps {
+            record_phase_ms(&startup, &format!("warm {name}"), ms);
+        }
+        log_phase("warm", warm_started.elapsed().as_secs_f64() * 1000.0);
+        startup.mark_ready();
+    })
+}
+
 async fn assemble(
     cfg: Config,
     opts: BootOpts,
     storage: Arc<PostgresStorage>,
     catalog: Arc<Graphs>,
     accounts: Option<Accounts>,
+    startup: Arc<Startup>,
     closer: Box<dyn FnOnce() -> JoinHandle<()> + Send>,
 ) -> Result<Booted, BootError> {
-    let mut at = std::time::Instant::now();
+    let mut at = Instant::now();
     let clock = opts.clock.clone().unwrap_or_else(Clock::system);
     let mut deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage));
     deps.clock = clock;
-    let graphs = Arc::new(GraphServices::new(catalog, deps));
-    graphs.ensure_default_ontology().await.map_err(fail)?;
-    let svc: Arc<MemoryService<PostgresStorage>> = graphs.get(DEFAULT_GRAPH).await.map_err(fail)?;
-    phase("service", &mut at);
+    let graphs = Arc::new(GraphServices::with_limits_and_hook(
+        catalog,
+        deps,
+        OpenLimits::default(),
+        opts.before_derive,
+    ));
 
     let port = opts
         .port
@@ -268,11 +355,12 @@ async fn assemble(
         None => None,
     };
     let metrics_addr = metrics_listener.as_ref().map(|(_, bound)| *bound);
-    phase("listen", &mut at);
-    let backend = Arc::new(ServiceBackend {
-        svc: Arc::clone(&svc),
-        graphs: Arc::clone(&graphs),
-    });
+    record_phase(&startup, "listen", &mut at);
+    let backend = Arc::new(ServiceBackend::new(
+        Arc::clone(&graphs),
+        Arc::clone(&startup),
+        opts.warm_wait.unwrap_or(DEFAULT_WARM_WAIT),
+    ));
     let (stop, rx) = watch::channel(false);
     let mut tasks = match accounts {
         None => spawn_listeners(
@@ -309,31 +397,21 @@ async fn assemble(
             Arc::clone(graphs.embeddings()).spawn_background_loop(Arc::clone(&graphs), rx.clone());
         tasks.push(handle);
     }
-    {
-        let svc = Arc::clone(&svc);
-        tokio::spawn(async move {
-            let mut started = std::time::Instant::now();
-            for (name, ms) in svc.warm(DEFAULT_GRAPH).await {
-                log::info(
-                    "server",
-                    "startup phase",
-                    &[
-                        ("phase", Value::String(format!("warm {name}"))),
-                        ("ms", num(ms.round())),
-                    ],
-                );
-            }
-            phase("warm", &mut started);
-        });
-    }
+    tasks.push(spawn_startup(
+        Arc::clone(&graphs),
+        Arc::clone(&startup),
+        rx.clone(),
+    ));
     let closer: Box<dyn FnOnce() -> JoinHandle<()> + Send> = Box::new(move || {
         tokio::spawn(async move {
-            if !svc.drain_records(RECORD_DRAIN).await {
-                log::warn(
-                    "server",
-                    "recall records still queued at shutdown were dropped",
-                    &[],
-                );
+            for (_, svc) in graphs.held_services() {
+                if !svc.drain_records(RECORD_DRAIN).await {
+                    log::warn(
+                        "server",
+                        "recall records still queued at shutdown were dropped",
+                        &[],
+                    );
+                }
             }
             telemetry.shutdown(SHUTDOWN_FLUSH_TIMEOUT).await;
             let _ = closer().await;

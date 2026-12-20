@@ -13,6 +13,7 @@ use crate::service::service::{
 };
 use crate::store::port::StorageLike;
 use crate::store::postgres::Graph;
+use crate::store::schema::DEFAULT_GRAPH;
 use serde_json::{Map, Value, json};
 
 use super::{ServiceBackend, fail_of};
@@ -631,10 +632,7 @@ fn parse_ontology_import(c: &Call<'_>) -> Result<OntologyDocument, Fail> {
         .map_err(|e| Fail::range(format!("invalid ontology JSON: {e}")))
 }
 
-pub(super) async fn handle<S: StorageLike + 'static>(
-    b: &ServiceBackend<S>,
-    c: &Call<'_>,
-) -> Option<Result<Out, Fail>> {
+pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Out, Fail>> {
     let fault = |f: Fault| fail_of(&f);
     let graph_name = c.graph.as_str();
     let out: Result<Out, Fail> = match c.key {
@@ -672,6 +670,9 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     return Err(Fail::range(format!("invalid graph name: {name}")));
                 }
                 let ontology = parse_create_ontology(c.body)?;
+                if matches!(ontology, CreateGraphOntology::Default) {
+                    b.ensure_ontology_ready().await?;
+                }
                 if let CreateGraphOntology::Ref {
                     graph: ref ont_name,
                     ..
@@ -690,6 +691,9 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         "GET /v1/graphs/{graph}" => {
             async {
                 let _read = c.permit::<Read>()?;
+                if graph_name == DEFAULT_GRAPH {
+                    b.ensure_ontology_ready().await?;
+                }
                 let meta = b
                     .graphs
                     .graphs()
@@ -697,7 +701,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     .await
                     .map_err(|e| fault(Fault::from(e)))?
                     .ok_or_else(|| Fail::new(404, format!("graph {graph_name} does not exist")))?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let rev = svc
                     .storage()
                     .graph_revision()
@@ -727,6 +731,9 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         "GET /v1/graphs/{graph}/stats" => {
             async {
                 let _read = c.permit::<Read>()?;
+                if graph_name == DEFAULT_GRAPH {
+                    b.ensure_ontology_ready().await?;
+                }
                 let meta = b
                     .graphs
                     .graphs()
@@ -734,7 +741,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     .await
                     .map_err(|e| fault(Fault::from(e)))?
                     .ok_or_else(|| Fail::new(404, format!("graph {graph_name} does not exist")))?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let rev = svc
                     .storage()
                     .graph_revision()
@@ -773,7 +780,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     },
                     _ => return Err(Fail::range("request body must be a JSON object")),
                 };
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let (rev, report) = svc.gc(erase, dry_run).await.map_err(fault)?;
                 Ok(Out::Json(json!({
                     "graph": graph_name,
@@ -799,7 +806,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let kind_filter = c.url.get("type").map(str::trim).filter(|s| !s.is_empty());
                 let limit = parse_limit_param(c.url.get("limit"))?;
                 let offset = parse_offset_param(c.url.get("offset"))?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let st = svc.storage();
                 let current_rev = checked_revision(st, revision).await?;
                 let fetch = |cap: usize, skip: usize| async move {
@@ -846,7 +853,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let id = c.id.ok_or_else(|| Fail::range("node id is required"))?;
                 let revision = parse_revision_param(c.url.get("revision"))?;
                 let as_of = parse_as_of_param(c.url.get("as_of"))?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 checked_revision(svc.storage(), revision).await?;
                 let found = svc
                     .storage()
@@ -863,7 +870,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             async {
                 let erase = c.permit::<Erase>()?;
                 let id = c.id.ok_or_else(|| Fail::range("node id is required"))?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let erased = svc.erase_node(erase, id).await.map_err(fault)?;
                 if !erased {
                     return Err(Fail::new(404, format!("node {id} not found")));
@@ -885,7 +892,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let to_filter = c.url.get("to").map(str::trim).filter(|s| !s.is_empty());
                 let limit = parse_limit_param(c.url.get("limit"))?;
                 let offset = parse_offset_param(c.url.get("offset"))?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let st = svc.storage();
                 let current_rev = checked_revision(st, revision).await?;
                 let fetch = |cap: usize, skip: usize| async move {
@@ -945,7 +952,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let id = c.id.ok_or_else(|| Fail::range("edge id is required"))?;
                 let revision = parse_revision_param(c.url.get("revision"))?;
                 let as_of = parse_as_of_param(c.url.get("as_of"))?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 checked_revision(svc.storage(), revision).await?;
                 let found = svc
                     .storage()
@@ -971,7 +978,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let write = c.permit::<Write>()?;
                 let lifecycle = c.permit::<Lifecycle>().ok();
                 let req = parse_apply_request(c)?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let outcome = svc
                     .apply_batch(Some(write), lifecycle, &req)
                     .await
@@ -993,6 +1000,9 @@ pub(super) async fn handle<S: StorageLike + 'static>(
         "GET /v1/graphs/{graph}/ontology" => {
             async {
                 let _read = c.permit::<Read>()?;
+                if graph_name == DEFAULT_GRAPH {
+                    b.ensure_ontology_ready().await?;
+                }
                 let revision = parse_revision_param(c.url.get("revision"))?;
                 let meta = b
                     .graphs
@@ -1040,6 +1050,9 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             async {
                 let _admin = c.permit::<OntologyAdmin>()?;
                 let ontology = parse_bind_ontology(c.body)?;
+                if matches!(ontology, CreateGraphOntology::Default) {
+                    b.ensure_ontology_ready().await?;
+                }
                 if let CreateGraphOntology::Ref {
                     graph: ref ont_name,
                     ..
@@ -1055,7 +1068,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     .bind_ontology(graph_name, ontology)
                     .await
                     .map_err(fault)?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let rev = svc
                     .storage()
                     .graph_revision()

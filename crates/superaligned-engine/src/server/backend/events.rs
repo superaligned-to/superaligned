@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 use crate::core::access::{Read, Write};
 use crate::service::fault::Fault;
 use crate::service::service::{EmitEventRequest, ListEventsQuery};
-use crate::store::port::StorageLike;
+use crate::store::schema::DEFAULT_GRAPH;
 
 use super::{ServiceBackend, fail_of};
 use crate::server::seam::{Call, Fail, Out};
@@ -102,10 +102,7 @@ fn parse_usize_range(
     Ok(Some(val))
 }
 
-pub(super) async fn handle<S: StorageLike + 'static>(
-    b: &ServiceBackend<S>,
-    c: &Call<'_>,
-) -> Option<Result<Out, Fail>> {
+pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Out, Fail>> {
     let fault = |f: Fault| fail_of(&f);
     let graph_name = c.graph.as_str();
     let out: Result<Out, Fail> = match c.key {
@@ -113,10 +110,10 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             async {
                 let write = c.permit::<Write>()?;
                 let req = parse_emit_request(c.body)?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let resp = svc.emit_event(write, &req).await.map_err(fault)?;
-                if !resp.updated_nodes.is_empty() && graph_name == b.svc.graph().as_str() {
-                    b.svc.reindex(graph_name);
+                if !resp.updated_nodes.is_empty() && graph_name == DEFAULT_GRAPH {
+                    svc.reindex(graph_name);
                 }
                 let val = serde_json::to_value(&resp)
                     .map_err(|e| Fail::other(format!("serialize emit event response: {e}")))?;
@@ -155,7 +152,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                         .map(str::to_owned),
                     limit: parse_usize_range(c.url.get("limit"), "limit", 1, 200)?,
                 };
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let resp = svc.list_events(read, &query).await.map_err(fault)?;
                 let val = serde_json::to_value(&resp)
                     .map_err(|e| Fail::other(format!("serialize events list response: {e}")))?;

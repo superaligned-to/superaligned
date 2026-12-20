@@ -8,7 +8,7 @@ use crate::service::service::{
     PlaybookDuplicatesQuery, PlaybookGuardInput, PlaybookListQuery, PlaybookReportRequest,
     ReuseQuery, StructureListQuery,
 };
-use crate::store::port::StorageLike;
+use crate::store::schema::DEFAULT_GRAPH;
 
 use super::{ServiceBackend, fail_of};
 use crate::server::seam::{Call, Fail, Out};
@@ -95,10 +95,7 @@ fn parse_report_request(body: &Value) -> Result<PlaybookReportRequest, Fail> {
     })
 }
 
-pub(super) async fn handle<S: StorageLike + 'static>(
-    b: &ServiceBackend<S>,
-    c: &Call<'_>,
-) -> Option<Result<Out, Fail>> {
+pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Out, Fail>> {
     let fault = |f: Fault| fail_of(&f);
     let graph_name = c.graph.as_str();
     let out: Result<Out, Fail> = match c.key {
@@ -125,10 +122,10 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                         .map(str::to_owned),
                     limit: parse_usize_param(c.url.get("limit"), "limit", 1, 200)?,
                 };
-                if graph_name == b.svc.graph().as_str() {
-                    b.svc.drain_records(DRAIN_TIMEOUT).await;
+                let svc = b.graph_service(graph_name).await?;
+                if graph_name == DEFAULT_GRAPH {
+                    svc.drain_records(DRAIN_TIMEOUT).await;
                 }
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
                 let resp = svc.list_playbooks(read, &query).await.map_err(fault)?;
                 let val = serde_json::to_value(&resp)
                     .map_err(|e| Fail::other(format!("serialize playbooks: {e}")))?;
@@ -151,7 +148,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                             .map_err(|_| Fail::range(format!("invalid threshold: {raw}")))?,
                     ),
                 };
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let resp = svc
                     .find_playbook_duplicates(read, &PlaybookDuplicatesQuery { threshold })
                     .await
@@ -174,7 +171,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                     .map(|s| s.trim().to_owned())
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| Fail::range("duplicateId must be a non-empty string"))?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let playbook = svc.merge_playbooks(write, id, &dup).await.map_err(fault)?;
                 Ok(Out::Json(json!({
                     "ok": true,
@@ -189,13 +186,13 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                 let write = c.permit::<Write>()?;
                 let id = c.id.ok_or_else(|| Fail::range("playbook id is required"))?;
                 let req = parse_report_request(c.body)?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let playbook = svc
                     .report_playbook_outcome(write, id, &req)
                     .await
                     .map_err(fault)?;
-                if graph_name == b.svc.graph().as_str() {
-                    b.svc.reindex(graph_name);
+                if graph_name == DEFAULT_GRAPH {
+                    svc.reindex(graph_name);
                 }
                 Ok(Out::Json(json!({
                     "ok": true,
@@ -208,7 +205,7 @@ pub(super) async fn handle<S: StorageLike + 'static>(
             async {
                 let write = c.permit::<Write>()?;
                 let id = c.id.ok_or_else(|| Fail::range("playbook id is required"))?;
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
+                let svc = b.graph_service(graph_name).await?;
                 let deleted = svc.delete_playbook(write, id).await.map_err(fault)?;
                 if !deleted {
                     return Err(Fail::new(404, format!("playbook {id} not found")));
@@ -251,10 +248,10 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                         .map(str::to_owned),
                     limit,
                 };
-                if graph_name == b.svc.graph().as_str() {
-                    b.svc.drain_records(DRAIN_TIMEOUT).await;
+                let svc = b.graph_service(graph_name).await?;
+                if graph_name == DEFAULT_GRAPH {
+                    svc.drain_records(DRAIN_TIMEOUT).await;
                 }
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
                 let resp = svc.query_reuse_metrics(read, &query).await.map_err(fault)?;
                 let val = serde_json::to_value(&resp)
                     .map_err(|e| Fail::other(format!("serialize reuse metrics: {e}")))?;
@@ -285,10 +282,10 @@ pub(super) async fn handle<S: StorageLike + 'static>(
                         .map(str::to_owned),
                     limit: parse_usize_param(c.url.get("limit"), "limit", 1, 200)?,
                 };
-                if graph_name == b.svc.graph().as_str() {
-                    b.svc.drain_records(DRAIN_TIMEOUT).await;
+                let svc = b.graph_service(graph_name).await?;
+                if graph_name == DEFAULT_GRAPH {
+                    svc.drain_records(DRAIN_TIMEOUT).await;
                 }
-                let svc = b.graphs.get(graph_name).await.map_err(fault)?;
                 let resp = svc.list_structures(read, &query).await.map_err(fault)?;
                 let val = serde_json::to_value(&resp)
                     .map_err(|e| Fail::other(format!("serialize structures: {e}")))?;

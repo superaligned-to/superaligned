@@ -10,6 +10,7 @@ pub enum ServiceCode {
     TooLarge,
     CursorInvalid,
     Unavailable,
+    Warming,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +69,11 @@ impl Fault {
     #[must_use]
     pub fn unavailable(msg: impl Into<String>) -> Self {
         Fault::service(ServiceCode::Unavailable, msg)
+    }
+
+    #[must_use]
+    pub fn warming(msg: impl Into<String>) -> Self {
+        Fault::service(ServiceCode::Warming, msg)
     }
 
     #[must_use]

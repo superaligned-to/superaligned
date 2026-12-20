@@ -44,7 +44,7 @@ pub use consolidate::{ConsolidateOptions, ConsolidateReport};
 pub use deps::{MemoryService, ServiceDeps};
 pub use events::{EmitEventRequest, EmitEventResponse, ListEventsQuery, ListEventsResponse};
 pub use graph_ops::{GraphTraverseOutcome, GraphTraverseRequest};
-pub use graphs::{GraphServices, OntologyImportOutcome};
+pub use graphs::{DeriveHook, GraphServices, OntologyImportOutcome, OpenLimits, OpenTimings};
 pub use ids::{memory_id_shape, require_text};
 pub use playbooks::{
     AgentReuseView, CrossHarnessFlowView, DailyReuseView, PlaybookDependencyView,

@@ -14,6 +14,7 @@ use crate::server::transport::ParsedUrl;
 pub type Fut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 pub const CURSOR_INVALID: &str = "cursor_invalid";
+pub const WARMING: &str = "warming";
 
 #[must_use]
 pub const fn code_of(status: u16) -> &'static str {
@@ -111,6 +112,10 @@ pub struct McpCall<'a, P = ()> {
 pub trait Backend<P = ()>: Send + Sync + 'static {
     fn ready(&self) -> Fut<'_, Vec<&'static str>> {
         Box::pin(std::future::ready(Vec::new()))
+    }
+
+    fn startup(&self) -> Option<Value> {
+        None
     }
 
     fn routes(&self) -> &[Route];

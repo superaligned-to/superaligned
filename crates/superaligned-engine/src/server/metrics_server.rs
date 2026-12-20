@@ -66,7 +66,16 @@ async fn handle<P: Send + Sync + 'static>(
             if method != "GET" && method != "HEAD" {
                 err_reply(405, "method not allowed").with_header("allow", "GET, HEAD")
             } else {
-                Reply::json(200, &json!({ "ok": true, "product": HEALTHZ_PRODUCT }))
+                let mut body = serde_json::Map::new();
+                body.insert("ok".to_owned(), serde_json::Value::Bool(true));
+                body.insert(
+                    "product".to_owned(),
+                    serde_json::Value::String(HEALTHZ_PRODUCT.to_owned()),
+                );
+                if let Some(startup) = backend.startup() {
+                    body.insert("startup".to_owned(), startup);
+                }
+                Reply::json(200, &serde_json::Value::Object(body))
             }
         }
         "/readyz" => {
@@ -76,6 +85,7 @@ async fn handle<P: Send + Sync + 'static>(
                 match tokio::time::timeout(REQUEST_TIMEOUT, backend.ready()).await {
                     Ok(why) if why.is_empty() => Reply::json(200, &json!({ "ok": true })),
                     Ok(why) => {
+                        let warming = why.contains(&"warming");
                         let reasons = why
                             .into_iter()
                             .map(|r| serde_json::Value::String(r.to_owned()))
@@ -85,7 +95,11 @@ async fn handle<P: Send + Sync + 'static>(
                             "not ready",
                             &[("reasons", serde_json::Value::Array(reasons))],
                         );
-                        Reply::json(503, &json!({ "ok": false }))
+                        if warming {
+                            Reply::json(503, &json!({ "ok": false, "reason": "warming" }))
+                        } else {
+                            Reply::json(503, &json!({ "ok": false }))
+                        }
                     }
                     Err(_) => Reply::json(503, &json!({ "ok": false })),
                 }
