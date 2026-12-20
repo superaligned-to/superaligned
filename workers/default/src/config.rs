@@ -13,8 +13,9 @@ pub const DEFAULT_GRAPH: &str = "default";
 pub const DEFAULT_CONFIG: &str = "~/.superaligned/worker.toml";
 pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
 pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-4-5";
-pub const DEFAULT_INJECT_MAX_ITEMS: usize = 4;
-pub const DEFAULT_INJECT_MAX_TOKENS: usize = 600;
+pub const DEFAULT_INJECT_MAX_ITEMS: usize = 3;
+pub const DEFAULT_INJECT_MAX_TOKENS: usize = 300;
+pub const DEFAULT_INJECT_MIN_SCORE: f64 = 0.85;
 pub const DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS: usize = 600;
 pub const DEFAULT_SESSION_DEDUP_TURNS: u64 = 0;
 pub const DEFAULT_CURATOR_TIMEOUT_MS: u64 = 8_000;
@@ -243,6 +244,7 @@ pub struct WorkerConfig {
     pub max_concurrency: Option<usize>,
     pub inject_max_items: usize,
     pub inject_max_tokens: usize,
+    pub inject_min_score: f64,
     pub inject_playbook_max_tokens: usize,
     pub mid_turn_injection: bool,
     pub session_dedup: bool,
@@ -367,6 +369,7 @@ struct WorkerFileConfig {
     concurrency: Option<usize>,
     inject_max_items: Option<usize>,
     inject_max_tokens: Option<usize>,
+    inject_min_score: Option<f64>,
     inject_playbook_max_tokens: Option<usize>,
     mid_turn_injection: Option<bool>,
     session_dedup: Option<bool>,
@@ -575,6 +578,19 @@ fn parse_min_relevance(flag: &str, raw: &str) -> Result<f64, String> {
         .map_err(|_| format!("{flag} takes a number between 0.0 and 1.0, got {raw:?}"))?;
     if !val.is_finite() || !(0.0..=1.0).contains(&val) {
         return Err(format!("{flag} must be between 0.0 and 1.0, got {raw:?}"));
+    }
+    Ok(val)
+}
+
+fn parse_inject_min_score(flag: &str, raw: &str) -> Result<f64, String> {
+    let val = raw
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| format!("{flag} takes a non-negative finite number, got {raw:?}"))?;
+    if !val.is_finite() || val < 0.0 {
+        return Err(format!(
+            "{flag} must be a non-negative finite number, got {raw:?}"
+        ));
     }
     Ok(val)
 }
@@ -790,6 +806,13 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if file_cfg.inject_max_tokens == Some(0) {
         return Err("inject_max_tokens must be a positive integer".to_owned());
     }
+    if let Some(val) = file_cfg.inject_min_score
+        && (!val.is_finite() || val < 0.0)
+    {
+        return Err(format!(
+            "inject_min_score must be a non-negative finite number, got {val}"
+        ));
+    }
     if file_cfg.inject_playbook_max_tokens == Some(0) {
         return Err("inject_playbook_max_tokens must be a positive integer".to_owned());
     }
@@ -879,6 +902,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         .unwrap_or(DEFAULT_INJECT_MAX_TOKENS);
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_INJECT_MAX_TOKENS").cloned()) {
         inject_max_tokens = positive("SUPERALIGNED_INJECT_MAX_TOKENS", &raw)?;
+    }
+    let mut inject_min_score = file_cfg
+        .inject_min_score
+        .unwrap_or(DEFAULT_INJECT_MIN_SCORE);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_INJECT_MIN_SCORE").cloned()) {
+        inject_min_score = parse_inject_min_score("SUPERALIGNED_INJECT_MIN_SCORE", &raw)?;
     }
     let mut inject_playbook_max_tokens = file_cfg
         .inject_playbook_max_tokens
@@ -1110,6 +1139,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
                 inject_max_tokens = positive(
                     "--inject-max-tokens",
                     &next_val(&mut i, "--inject-max-tokens")?,
+                )?;
+            }
+            "--inject-min-score" => {
+                inject_min_score = parse_inject_min_score(
+                    "--inject-min-score",
+                    &next_val(&mut i, "--inject-min-score")?,
                 )?;
             }
             "--inject-playbook-max-tokens" => {
@@ -1399,6 +1434,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         max_concurrency,
         inject_max_items,
         inject_max_tokens,
+        inject_min_score,
         inject_playbook_max_tokens,
         mid_turn_injection,
         session_dedup,
@@ -1518,8 +1554,9 @@ pub fn usage() -> &'static str {
        --llm-base-url <URL>             Anthropic or OpenAI-compatible API base URL (env: SUPERALIGNED_LLM_BASE_URL)\n  \
        --llm-model <MODEL>              Model name for the anthropic, openai, or harness provider (env: SUPERALIGNED_LLM_MODEL)\n  \
        --llm-api-key <KEY>              API key for the anthropic or openai provider (env: SUPERALIGNED_LLM_API_KEY, ANTHROPIC_API_KEY)\n  \
-       --inject-max-items <N>           Max memory items injected per hook (env: SUPERALIGNED_INJECT_MAX_ITEMS, default: 4)\n  \
-       --inject-max-tokens <N>          Max token budget injected per hook (env: SUPERALIGNED_INJECT_MAX_TOKENS, default: 600)\n  \
+       --inject-max-items <N>           Max memory items injected per hook (env: SUPERALIGNED_INJECT_MAX_ITEMS, default: 3)\n  \
+       --inject-max-tokens <N>          Max token budget injected per hook (env: SUPERALIGNED_INJECT_MAX_TOKENS, default: 300)\n  \
+       --inject-min-score <SCORE>       Minimum ranked score for prompt-time memory injection, 0 disables (env: SUPERALIGNED_INJECT_MIN_SCORE, default: 0.85)\n  \
        --inject-playbook-max-tokens <N> Extra token budget for matched playbooks per prompt (env: SUPERALIGNED_INJECT_PLAYBOOK_MAX_TOKENS, default: 600)\n  \
        --mid-turn-injection <BOOL>      Enable mid-turn outbox injection on tool/re-invocation hooks (env: SUPERALIGNED_MID_TURN_INJECTION, default: true)\n  \
        --session-dedup <BOOL>           Deduplicate injected memory IDs per session (env: SUPERALIGNED_SESSION_DEDUP, default: true)\n  \
@@ -2381,8 +2418,9 @@ main = "personal_main"
         let Ok(ParseOutcome::Run(defaults)) = parse_args(&[], &empty) else {
             panic!("expected Run");
         };
-        assert_eq!(defaults.inject_max_items, DEFAULT_INJECT_MAX_ITEMS);
-        assert_eq!(defaults.inject_max_tokens, DEFAULT_INJECT_MAX_TOKENS);
+        assert_eq!(defaults.inject_max_items, 3);
+        assert_eq!(defaults.inject_max_tokens, 300);
+        assert!((defaults.inject_min_score - DEFAULT_INJECT_MIN_SCORE).abs() < f64::EPSILON);
         assert_eq!(defaults.inject_playbook_max_tokens, 600);
         assert_eq!(defaults.session_dedup_turns, 0);
         assert!(defaults.mid_turn_injection);
@@ -2426,6 +2464,7 @@ llm_api_key = "sk-top"
         let (dir_full, args_full) = write_cfg(
             r#"inject_max_items = 6
 inject_max_tokens = 900
+inject_min_score = 1.1
 inject_playbook_max_tokens = 700
 session_dedup_turns = 12
 mid_turn_injection = false
@@ -2452,6 +2491,7 @@ candidate_limit = 12
         };
         assert_eq!(toml_cfg.inject_max_items, 6);
         assert_eq!(toml_cfg.inject_max_tokens, 900);
+        assert!((toml_cfg.inject_min_score - 1.1).abs() < f64::EPSILON);
         assert_eq!(toml_cfg.inject_playbook_max_tokens, 700);
         assert_eq!(toml_cfg.session_dedup_turns, 12);
         assert!(!toml_cfg.mid_turn_injection);
@@ -2478,6 +2518,10 @@ candidate_limit = 12
             (
                 "SUPERALIGNED_INJECT_MAX_TOKENS".to_owned(),
                 "750".to_owned(),
+            ),
+            (
+                "SUPERALIGNED_INJECT_MIN_SCORE".to_owned(),
+                "1.25".to_owned(),
             ),
             (
                 "SUPERALIGNED_MID_TURN_INJECTION".to_owned(),
@@ -2517,6 +2561,7 @@ candidate_limit = 12
         };
         assert_eq!(env_cfg.inject_max_items, 5);
         assert_eq!(env_cfg.inject_max_tokens, 750);
+        assert!((env_cfg.inject_min_score - 1.25).abs() < f64::EPSILON);
         assert_eq!(env_cfg.inject_playbook_max_tokens, 800);
         assert_eq!(env_cfg.session_dedup_turns, 6);
         assert!(env_cfg.mid_turn_injection);
@@ -2539,6 +2584,8 @@ candidate_limit = 12
                 "3",
                 "--inject-max-tokens",
                 "400",
+                "--inject-min-score",
+                "0.0",
                 "--mid-turn-injection",
                 "false",
                 "--session-dedup",
@@ -2566,6 +2613,7 @@ candidate_limit = 12
         };
         assert_eq!(cli_cfg.inject_max_items, 3);
         assert_eq!(cli_cfg.inject_max_tokens, 400);
+        assert!(cli_cfg.inject_min_score.abs() < f64::EPSILON);
         assert_eq!(cli_cfg.inject_playbook_max_tokens, 300);
         assert_eq!(cli_cfg.session_dedup_turns, 0);
         assert!(!cli_cfg.mid_turn_injection);
@@ -2587,6 +2635,18 @@ candidate_limit = 12
 
         assert!(parse_args(&["--min-relevance".to_owned(), "1.5".to_owned()], &empty).is_err());
         assert!(parse_args(&["--min-relevance".to_owned(), "-0.1".to_owned()], &empty).is_err());
+        assert!(
+            parse_args(
+                &["--inject-min-score".to_owned(), "-0.1".to_owned()],
+                &empty
+            )
+            .is_err()
+        );
+        assert!(parse_args(&["--inject-min-score".to_owned(), "NaN".to_owned()], &empty).is_err());
+        assert!(parse_args(&["--inject-min-score".to_owned(), "inf".to_owned()], &empty).is_err());
+        let (dir_bad_score, args_bad_score) = write_cfg("inject_min_score = -0.5\n");
+        assert!(parse_args(&args_bad_score, &empty).is_err());
+        let _ = std::fs::remove_dir_all(&dir_bad_score);
         assert!(parse_args(&["--holdout-rate".to_owned(), "0.6".to_owned()], &empty).is_err());
         let (dir_bad, args_bad) = write_cfg("holdout_rate = 0.9\n");
         assert!(parse_args(&args_bad, &empty).is_err());

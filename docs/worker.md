@@ -126,8 +126,9 @@ state_dir = "~/.superaligned/worker"
 idle_flush_ms = 30000
 max_concurrency = 4
 
-inject_max_items = 4
-inject_max_tokens = 600
+inject_max_items = 3
+inject_max_tokens = 300
+inject_min_score = 0.85
 inject_playbook_max_tokens = 600
 mid_turn_injection = true
 session_instructions = true
@@ -186,8 +187,9 @@ instructions = "Track P0/P1 incidents and affected services."
 | `max_concurrency`            | `4` (harness), `8` (API/pass) | `--concurrency`, `SUPERALIGNED_WORKER_MAX_CONCURRENCY` (`concurrency` alias in TOML) |
 | `default_graph`              | `default`                     | `--default-graph`, `SUPERALIGNED_GRAPH`                                              |
 | `allow_dm_in_groups`         | `false`                       | `--allow-dm-in-groups`                                                               |
-| `inject_max_items`           | `4`                           | `--inject-max-items`, `SUPERALIGNED_INJECT_MAX_ITEMS`                                |
-| `inject_max_tokens`          | `600`                         | `--inject-max-tokens`, `SUPERALIGNED_INJECT_MAX_TOKENS`                              |
+| `inject_max_items`           | `3`                           | `--inject-max-items`, `SUPERALIGNED_INJECT_MAX_ITEMS`                                |
+| `inject_max_tokens`          | `300`                         | `--inject-max-tokens`, `SUPERALIGNED_INJECT_MAX_TOKENS`                              |
+| `inject_min_score`           | `0.85`                        | `--inject-min-score <score>`, `SUPERALIGNED_INJECT_MIN_SCORE` (`0` disables bar)     |
 | `inject_playbook_max_tokens` | `600`                         | `--inject-playbook-max-tokens`, `SUPERALIGNED_INJECT_PLAYBOOK_MAX_TOKENS`            |
 | `mid_turn_injection`         | `true`                        | `--mid-turn-injection <bool>`, `SUPERALIGNED_MID_TURN_INJECTION`                     |
 | `session_instructions`       | `true`                        | `--session-instructions <bool>`, `SUPERALIGNED_SESSION_INSTRUCTIONS`                 |
@@ -251,7 +253,7 @@ When a session routes to a graph other than `default_graph`, prompt recall also 
 On every `input.submitted` hook, the worker recalls memories from the routed graph under tight injection budgets (`inject_max_items`, `inject_max_tokens`):
 
 - **Strict workspace scoping (`strict_workspace = true`):** restricts recall to memories in the active workspace plus global memories, preventing cross-project leakage. Group sessions remain isolated to their group scope unless `allow_dm_in_groups = true`. See [memory-scope.md](memory-scope.md#which-kinds-cross-workspaces) for the kinds that cross workspaces.
-- **Minimum relevance threshold (`min_relevance`, engine default `0.42`):** drops low-signal candidates rather than injecting irrelevant noise. Set `min_relevance = 0.0` (or `superaligned config disable relevance-threshold`) to disable threshold filtering.
+- **Minimum relevance threshold (`min_relevance`, engine default `0.42`) and prompt score bar (`inject_min_score`, default `0.85`):** `min_relevance` drops low-signal candidates on the engine side (`min_relevance = 0.0` or `superaligned config disable relevance-threshold` disables it). On prompt recall (`input.submitted`), the worker also requests recall trace scores and drops any selected memory whose ranked score is below `inject_min_score` (reported with reason `relevance`), injecting nothing when no memory clears the bar; remaining items are capped at `inject_max_items` (`3`) and `inject_max_tokens` (`300`). Set `inject_min_score = 0.0` (`--inject-min-score 0` or `SUPERALIGNED_INJECT_MIN_SCORE=0`) to disable the score bar. `PreToolUse` constraint delivery and the separate playbook budget (`inject_playbook_max_tokens`) are unchanged.
 - **Session-start orientation (`session_instructions = true`):** emits a single concise `<superaligned-memory>` orientation block on `session.started` (and once more after `context.compaction.requested`) telling the agent which workspace is active, when to call `recall`, `remember`, and `correct`, and to report playbook outcomes with `playbook_report`. Toggle with `superaligned config disable session-instructions --restart`.
 - **Session-start memory index (`playbook_index = true`):** on the same session start, adds one `<superaligned-memory>` block listing the names of active playbooks for the session's workspace plus global ones (marked `[global]`), deduplicated by name, and up to 3 `decision` memories for the workspace (id and about 80 characters each). Playbooks and decisions are read from the session's routed graph and, when the session routes elsewhere, also from `default_graph`. The block is capped at 150 estimated tokens with a `+N more` line, and tells the agent to `recall` a playbook by name to load its steps and to `get` a decision id for its full text. Steps are never inlined here. Each fetch is bounded (about 1.5 s), so a slow or failing engine drops only its part of the index; with no playbooks and no decisions, no block is sent.
 - **Per-session deduplication (`session_dedup = true`):** tracks memory IDs, playbook IDs, and curated `source_ids` already injected in the active session so the same memory or playbook is not repeated across turns or mid-turn hooks. A memory whose content changed, or a playbook whose intent or step titles changed, is injected again. With `session_dedup_turns = N`, an unchanged item may return once N prompts have passed since it was last injected; `0` suppresses it for the whole session (until compaction).

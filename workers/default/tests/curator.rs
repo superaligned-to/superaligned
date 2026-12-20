@@ -221,6 +221,7 @@ fn base_cfg(engine_url: &str, dir: &std::path::Path) -> WorkerConfig {
         max_concurrency: None,
         inject_max_items: 4,
         inject_max_tokens: 600,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_instructions: true,

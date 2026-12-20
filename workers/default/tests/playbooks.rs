@@ -361,6 +361,7 @@ async fn worker_session_fetches_graph_ontology_caches_and_passes_delivered_playb
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
@@ -574,6 +575,7 @@ async fn live_hooks_stamp_agent_harness_capture_playbook_ids_and_honor_toggle() 
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
@@ -767,6 +769,7 @@ async fn live_hooks_stamp_agent_harness_capture_playbook_ids_and_honor_toggle() 
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
@@ -900,6 +903,7 @@ async fn live_hooks_consume_inline_recalled_playbooks_without_extra_http_call() 
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
@@ -1069,6 +1073,7 @@ async fn default_600_token_budget_injects_complete_four_step_playbook_first_acro
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
@@ -1083,7 +1088,8 @@ async fn default_600_token_budget_injects_complete_four_step_playbook_first_acro
         learning: LearningConfig::default(),
         telemetry: WorkerTelemetryConfig::default(),
     };
-    assert_eq!(worker_cfg.inject_max_tokens, 600);
+    assert_eq!(worker_cfg.inject_max_tokens, 300);
+    assert_eq!(worker_cfg.inject_playbook_max_tokens, 600);
 
     let aclp_listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -1173,7 +1179,7 @@ async fn default_600_token_budget_injects_complete_four_step_playbook_first_acro
     let logged = recall_bodies.lock().map(|g| g.clone()).unwrap_or_default();
     assert_eq!(logged.len(), 3, "{logged:?}");
     for body in &logged {
-        assert_eq!(body["budgetTokens"], json!(1200), "{body}");
+        assert_eq!(body["budgetTokens"], json!(900), "{body}");
     }
 
     let _ = stop_tx.send(());
@@ -1301,6 +1307,7 @@ async fn own_playbook_budget_delivers_five_step_guarded_playbook_compacts_oversi
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
@@ -1398,7 +1405,7 @@ async fn own_playbook_budget_delivers_five_step_guarded_playbook_compacts_oversi
 
     let logged = bodies.lock().map(|g| g.clone()).unwrap_or_default();
     assert!(
-        logged.iter().all(|b| b["budgetTokens"] == json!(1200)),
+        logged.iter().all(|b| b["budgetTokens"] == json!(900)),
         "{logged:?}"
     );
 
@@ -1831,6 +1838,7 @@ async fn hooks_preserve_post_tool_failure_errors_and_workflow_build_test_command
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
@@ -2072,6 +2080,7 @@ async fn document_with_passes_explicit_agent_and_session_surfaces_delivered_play
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
@@ -2242,6 +2251,7 @@ async fn antigravity_probe_uses_stream_json_stdin_without_bare_p_flag_and_surfac
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
@@ -2398,6 +2408,7 @@ fn index_cfg(url: String, dir: PathBuf) -> WorkerConfig {
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,

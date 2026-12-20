@@ -160,6 +160,7 @@ fn cfg(url: &str, provider: InferenceProvider, dir: PathBuf) -> WorkerConfig {
         max_concurrency: None,
         inject_max_items: superaligned_worker::config::DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: superaligned_worker::config::DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_instructions: true,

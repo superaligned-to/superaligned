@@ -143,6 +143,8 @@ pub struct WorkerHealthFeatures {
     pub inject_max_items: Option<usize>,
     #[serde(default)]
     pub inject_max_tokens: Option<usize>,
+    #[serde(default)]
+    pub inject_min_score: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -732,6 +734,9 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
     let inject_max_tokens = live_features
         .and_then(|f| f.inject_max_tokens)
         .unwrap_or(effective.inject_max_tokens);
+    let inject_min_score = live_features
+        .and_then(|f| f.inject_min_score)
+        .unwrap_or(effective.inject_min_score);
     let session_dedup = live_features
         .and_then(|f| f.session_dedup)
         .unwrap_or(effective.session_dedup);
@@ -780,6 +785,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
                 "min_relevance": min_relevance,
                 "inject_max_items": inject_max_items,
                 "inject_max_tokens": inject_max_tokens,
+                "inject_min_score": inject_min_score,
             },
             "curator": {
                 "mode": curator_mode,

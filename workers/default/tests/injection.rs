@@ -43,6 +43,7 @@ fn worker_cfg(eng_addr: std::net::SocketAddr, dir: &std::path::Path) -> WorkerCo
         max_concurrency: None,
         inject_max_items: DEFAULT_INJECT_MAX_ITEMS,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
@@ -417,6 +418,7 @@ async fn routed_session_also_reads_user_level_kinds_from_the_default_graph() {
         max_concurrency: None,
         inject_max_items: 20,
         inject_max_tokens: DEFAULT_INJECT_MAX_TOKENS,
+        inject_min_score: superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE,
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_dedup: true,
@@ -650,6 +652,479 @@ async fn memory_about_a_deleted_function_is_not_injected_and_is_marked_stale_unl
 
     let _ = stop_tx.send(());
     let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn user_prompt_submit_caps_strong_candidates_at_default_items_and_tokens() {
+    let calls: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let calls_route = Arc::clone(&calls);
+    let events_route = Arc::clone(&events);
+
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(body): Json<Value>| {
+                let calls_sink = Arc::clone(&calls_route);
+                async move {
+                    if let Ok(mut g) = calls_sink.lock() {
+                        g.push(body.clone());
+                    }
+                    let prompt = body["prompt"].as_str().unwrap_or_default();
+                    let (memories, selected) = if prompt.contains("verbose") {
+                        let long_chunk = "architecture decision record for billing ledger ".repeat(11);
+                        let mems: Vec<Value> = (1..=6)
+                            .map(|i| {
+                                json!({
+                                    "id": format!("mem-long-{i}"),
+                                    "content": format!("Rule {i}: {long_chunk}"),
+                                    "category": "decision"
+                                })
+                            })
+                            .collect();
+                        let sel: Vec<Value> = (1..=6)
+                            .map(|i| json!({"id": format!("mem-long-{i}"), "score": 2.0 - f64::from(i) * 0.1}))
+                            .collect();
+                        (mems, sel)
+                    } else {
+                        let mems: Vec<Value> = (1..=6)
+                            .map(|i| {
+                                json!({
+                                    "id": format!("mem-strong-{i}"),
+                                    "content": format!("Strong billing rule number {i} for deployment checks."),
+                                    "category": "principle"
+                                })
+                            })
+                            .collect();
+                        let sel: Vec<Value> = (1..=6)
+                            .map(|i| json!({"id": format!("mem-strong-{i}"), "score": 2.0 - f64::from(i) * 0.1}))
+                            .collect();
+                        (mems, sel)
+                    };
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [],
+                        "omitted": [],
+                        "settings": {},
+                        "memories": memories,
+                        "trace": {
+                            "dropped": [],
+                            "selected": selected
+                        }
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| {
+                let sink = Arc::clone(&events_route);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(body.clone());
+                    }
+                    Json(json!({
+                        "event": {
+                            "id": 1,
+                            "at": "2026-12-20T00:00:00.000Z",
+                            "kind": body["kind"],
+                            "actor": "worker",
+                            "targets": [],
+                            "payload": {}
+                        },
+                        "updatedNodes": []
+                    }))
+                }
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("cap");
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(
+        worker_cfg(eng_addr, &dir),
+        aclp_listener,
+        async {
+            let _ = stop_rx.await;
+        },
+    ));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let url = format!("http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit");
+
+    let resp = http
+        .post(&url)
+        .json(&json!({"session_id": "s-cap-items", "prompt": "Deploy billing service checks now", "cwd": "/work/billing"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("hook: {e}"));
+    assert!(resp.status().is_success());
+
+    let resp_tok = http
+        .post(&url)
+        .json(&json!({"session_id": "s-cap-tokens", "prompt": "Review verbose billing architecture records", "cwd": "/work/billing"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("hook: {e}"));
+    assert!(resp_tok.status().is_success());
+
+    let mut waited = 0;
+    while events.lock().map_or(0, |g| g.len()) < 2 && waited < 100 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        waited += 1;
+    }
+
+    let recall_bodies = calls.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(recall_bodies.len(), 2, "{recall_bodies:?}");
+    assert!(
+        recall_bodies.iter().all(|b| b["trace"] == json!(true)),
+        "{recall_bodies:?}"
+    );
+
+    let got = events.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(got.len(), 2, "{got:?}");
+
+    let item_ev = got
+        .iter()
+        .find(|e| e["sessionKey"] == "s-cap-items")
+        .unwrap_or_else(|| panic!("{got:?}"));
+    let item_items = item_ev["payload"]["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{item_ev}"));
+    assert_eq!(item_items.len(), 3, "{item_ev}");
+    assert!(
+        item_ev["payload"]["tokensInjected"].as_u64().unwrap_or(999) <= 300,
+        "{item_ev}"
+    );
+    let item_budget = find(&item_ev["payload"]["dropped"], "reason", "budget")
+        .unwrap_or_else(|| panic!("{item_ev}"));
+    assert_eq!(
+        item_budget["ids"],
+        json!(["mem-strong-4", "mem-strong-5", "mem-strong-6"])
+    );
+
+    let tok_ev = got
+        .iter()
+        .find(|e| e["sessionKey"] == "s-cap-tokens")
+        .unwrap_or_else(|| panic!("{got:?}"));
+    let tok_items = tok_ev["payload"]["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{tok_ev}"));
+    assert!(tok_items.len() <= 2, "{tok_ev}");
+    assert!(
+        tok_ev["payload"]["tokensInjected"].as_u64().unwrap_or(999) <= 300,
+        "{tok_ev}"
+    );
+
+    let hz: Value = http
+        .get(format!("http://{aclp_addr}/healthz"))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("healthz: {e}"))
+        .json()
+        .await
+        .unwrap_or_else(|e| panic!("healthz json: {e}"));
+    assert_eq!(hz["features"]["inject_max_items"], json!(3));
+    assert_eq!(hz["features"]["inject_max_tokens"], json!(300));
+    assert_eq!(
+        hz["features"]["inject_min_score"],
+        json!(superaligned_worker::config::DEFAULT_INJECT_MIN_SCORE)
+    );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn user_prompt_submit_injects_nothing_when_all_candidates_fall_below_inject_min_score() {
+    let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let events_route = Arc::clone(&events);
+
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(_body): Json<Value>| async move {
+                Json(json!({
+                    "context": "",
+                    "truncated": false,
+                    "includedMemories": [],
+                    "omitted": [],
+                    "settings": {},
+                    "memories": [
+                        {"id": "mem-weak-1", "content": "Tangential fact about billing queues.", "category": "fact"},
+                        {"id": "mem-weak-2", "content": "Unrelated 2-hop note about staging.", "category": "fact"}
+                    ],
+                    "trace": {
+                        "dropped": [],
+                        "selected": [
+                            {"id": "mem-weak-1", "score": 0.62},
+                            {"id": "mem-weak-2", "score": 0.41}
+                        ]
+                    }
+                }))
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| {
+                let sink = Arc::clone(&events_route);
+                async move {
+                    if let Ok(mut g) = sink.lock() {
+                        g.push(body.clone());
+                    }
+                    Json(json!({
+                        "event": {
+                            "id": 1,
+                            "at": "2026-12-20T00:00:00.000Z",
+                            "kind": body["kind"],
+                            "actor": "worker",
+                            "targets": [],
+                            "payload": {}
+                        },
+                        "updatedNodes": []
+                    }))
+                }
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("below-bar");
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(
+        worker_cfg(eng_addr, &dir),
+        aclp_listener,
+        async {
+            let _ = stop_rx.await;
+        },
+    ));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let resp = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit"
+        ))
+        .json(&json!({"session_id": "s-below-bar", "prompt": "Explain billing reconciliation architecture", "cwd": "/work/billing"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("hook: {e}"));
+    assert!(resp.status().is_success());
+    let body = resp.text().await.unwrap_or_default();
+    assert!(!body.contains("Tangential fact"), "{body}");
+    assert!(!body.contains("Unrelated 2-hop"), "{body}");
+
+    let mut waited = 0;
+    while events.lock().map_or(0, |g| g.len()) < 1 && waited < 100 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        waited += 1;
+    }
+    let got = events.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(got.len(), 1, "{got:?}");
+    let p = &got[0]["payload"];
+    assert_eq!(p["tokensInjected"], json!(0), "{p}");
+    assert_eq!(p["items"], json!([]), "{p}");
+    let rel = find(&p["dropped"], "reason", "relevance").unwrap_or_else(|| panic!("{p}"));
+    assert_eq!(rel["kind"], "memory");
+    assert_eq!(rel["ids"], json!(["mem-weak-1", "mem-weak-2"]));
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn toml_env_and_cli_overrides_control_inject_min_score_and_budgets() {
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(_body): Json<Value>| async move {
+                let mems: Vec<Value> = (1..=5)
+                    .map(|i| {
+                        json!({
+                            "id": format!("mem-ov-{i}"),
+                            "content": format!("Override candidate {i} for billing service."),
+                            "category": "fact"
+                        })
+                    })
+                    .collect();
+                let sel: Vec<Value> = [0.60, 0.70, 0.90, 1.10, 1.30]
+                    .into_iter()
+                    .enumerate()
+                    .map(
+                        |(idx, score)| json!({"id": format!("mem-ov-{}", idx + 1), "score": score}),
+                    )
+                    .collect();
+                Json(json!({
+                    "context": "",
+                    "truncated": false,
+                    "includedMemories": [],
+                    "omitted": [],
+                    "settings": {},
+                    "memories": mems,
+                    "trace": {
+                        "dropped": [],
+                        "selected": sel
+                    }
+                }))
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(|Json(body): Json<Value>| async move {
+                Json(json!({
+                    "event": {
+                        "id": 1,
+                        "at": "2026-12-20T00:00:00.000Z",
+                        "kind": body["kind"],
+                        "actor": "worker",
+                        "targets": [],
+                        "payload": {}
+                    },
+                    "updatedNodes": []
+                }))
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("overrides");
+    let cfg_path = dir.join("worker.toml");
+    std::fs::write(
+        &cfg_path,
+        format!(
+            "server_url = \"http://{eng_addr}\"\nstate_dir = \"{}\"\nsession_instructions = false\nplaybook_index = false\ninject_max_items = 2\ninject_max_tokens = 250\ninject_min_score = 1.0\n",
+            dir.join("state-toml").display()
+        ),
+    )
+    .unwrap_or_else(|e| panic!("write toml: {e}"));
+    let cfg_str = cfg_path.to_string_lossy().into_owned();
+
+    let run_probe = |cfg: WorkerConfig, session_id: &'static str| async move {
+        let aclp_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+        let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        let (stop_tx, stop_rx) = oneshot::channel::<()>();
+        let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+            let _ = stop_rx.await;
+        }));
+        let http = reqwest::Client::builder()
+            .tls_backend_preconfigured(superaligned_worker::tls_config())
+            .build()
+            .unwrap_or_else(|e| panic!("{e}"));
+        let resp = http
+            .post(format!(
+                "http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit"
+            ))
+            .json(&json!({"session_id": session_id, "prompt": "Check billing overrides for deployment", "cwd": "/work/billing"}))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("hook: {e}"));
+        assert!(resp.status().is_success());
+        let body = resp.text().await.unwrap_or_default();
+        let _ = stop_tx.send(());
+        let _ = serve_task.await;
+        body
+    };
+
+    let empty_env = BTreeMap::new();
+    let superaligned_worker::config::ParseOutcome::Run(toml_cfg) =
+        superaligned_worker::config::parse_args(
+            &["--config".to_owned(), cfg_str.clone()],
+            &empty_env,
+        )
+        .unwrap_or_else(|e| panic!("parse toml: {e}"))
+    else {
+        panic!("expected Run");
+    };
+    let toml_body = run_probe(*toml_cfg, "s-ov-toml").await;
+    assert!(toml_body.contains("Override candidate 4"), "{toml_body}");
+    assert!(toml_body.contains("Override candidate 5"), "{toml_body}");
+    assert!(!toml_body.contains("Override candidate 3"), "{toml_body}");
+
+    let env = BTreeMap::from([
+        ("SUPERALIGNED_INJECT_MAX_ITEMS".to_owned(), "5".to_owned()),
+        (
+            "SUPERALIGNED_INJECT_MAX_TOKENS".to_owned(),
+            "600".to_owned(),
+        ),
+        ("SUPERALIGNED_INJECT_MIN_SCORE".to_owned(), "0.0".to_owned()),
+    ]);
+    let superaligned_worker::config::ParseOutcome::Run(env_cfg) =
+        superaligned_worker::config::parse_args(&["--config".to_owned(), cfg_str.clone()], &env)
+            .unwrap_or_else(|e| panic!("parse env: {e}"))
+    else {
+        panic!("expected Run");
+    };
+    let env_body = run_probe(*env_cfg, "s-ov-env").await;
+    for i in 1..=5 {
+        assert!(
+            env_body.contains(&format!("Override candidate {i}")),
+            "missing {i}: {env_body}"
+        );
+    }
+
+    let superaligned_worker::config::ParseOutcome::Run(cli_cfg) =
+        superaligned_worker::config::parse_args(
+            &[
+                "--config".to_owned(),
+                cfg_str,
+                "--inject-max-items".to_owned(),
+                "1".to_owned(),
+                "--inject-max-tokens".to_owned(),
+                "120".to_owned(),
+                "--inject-min-score".to_owned(),
+                "1.2".to_owned(),
+            ],
+            &env,
+        )
+        .unwrap_or_else(|e| panic!("parse cli: {e}"))
+    else {
+        panic!("expected Run");
+    };
+    let cli_body = run_probe(*cli_cfg, "s-ov-cli").await;
+    assert!(cli_body.contains("Override candidate 5"), "{cli_body}");
+    assert!(!cli_body.contains("Override candidate 4"), "{cli_body}");
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 

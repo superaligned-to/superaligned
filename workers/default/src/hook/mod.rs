@@ -205,6 +205,7 @@ pub struct ServeMeta {
     pub capture_tools: Vec<String>,
     pub inject_max_items: usize,
     pub inject_max_tokens: usize,
+    pub inject_min_score: f64,
     pub inject_playbook_max_tokens: usize,
     pub mid_turn_injection: bool,
     pub session_dedup: bool,
@@ -2748,20 +2749,40 @@ pub fn pack_context_items(
     pack_tracked(memories, max_items, max_tokens, max_bytes).0
 }
 
-fn user_level_memories(res: superaligned::RecallResult) -> Vec<superaligned::RecalledMemory> {
-    let selected: Option<HashSet<String>> = res
-        .trace
-        .map(|t| t.selected.into_iter().map(|s| s.id).collect());
-    res.memories
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|m| selected.as_ref().is_none_or(|s| s.contains(&m.id)))
-        .filter(|m| {
-            m.category
-                .as_deref()
-                .is_some_and(|c| USER_LEVEL_CATEGORIES.contains(&c))
-        })
-        .collect()
+fn user_level_memories(
+    res: superaligned::RecallResult,
+    min_score: Option<f64>,
+) -> (Vec<superaligned::RecalledMemory>, Vec<String>) {
+    let scores: Option<std::collections::HashMap<String, f64>> = res.trace.map(|t| {
+        let mut map = std::collections::HashMap::with_capacity(t.selected.len());
+        for s in t.selected {
+            map.entry(s.id)
+                .and_modify(|prev: &mut f64| *prev = prev.max(s.score))
+                .or_insert(s.score);
+        }
+        map
+    });
+    let mut kept = Vec::new();
+    let mut dropped = Vec::new();
+    for m in res.memories.unwrap_or_default() {
+        if !m
+            .category
+            .as_deref()
+            .is_some_and(|c| USER_LEVEL_CATEGORIES.contains(&c))
+        {
+            continue;
+        }
+        let ok = scores.as_ref().is_none_or(|map| {
+            map.get(&m.id)
+                .is_some_and(|&score| min_score.is_none_or(|bar| score >= bar))
+        });
+        if ok {
+            kept.push(m);
+        } else {
+            dropped.push(m.id);
+        }
+    }
+    (kept, dropped)
 }
 
 #[must_use]
@@ -3327,6 +3348,8 @@ impl Hooks {
         }
         if constraints_only {
             req = req.max_hops(0).trace(true);
+        } else if self.meta.inject_min_score > 0.0 {
+            req = req.trace(true);
         }
         if let Some(mr) = self.meta.min_relevance {
             req = req.min_relevance(mr);
@@ -3406,11 +3429,22 @@ impl Hooks {
             res.same_session_ids,
         );
         let mut memories = res.memories.unwrap_or_default();
+        let min_score = (!constraints_only && self.meta.inject_min_score > 0.0)
+            .then_some(self.meta.inject_min_score);
         if let Some(trace) = &res.trace {
-            let selected: HashSet<&str> = trace.selected.iter().map(|s| s.id.as_str()).collect();
-            let (kept, unselected): (Vec<_>, Vec<_>) = memories
-                .into_iter()
-                .partition(|m| selected.contains(m.id.as_str()));
+            let mut scores: std::collections::HashMap<&str, f64> =
+                std::collections::HashMap::with_capacity(trace.selected.len());
+            for s in &trace.selected {
+                scores
+                    .entry(s.id.as_str())
+                    .and_modify(|prev| *prev = prev.max(s.score))
+                    .or_insert(s.score);
+            }
+            let (kept, dropped_rel): (Vec<_>, Vec<_>) = memories.into_iter().partition(|m| {
+                scores
+                    .get(m.id.as_str())
+                    .is_some_and(|&score| min_score.is_none_or(|bar| score >= bar))
+            });
             memories = kept;
             inj.drop_ids(
                 ItemKind::Memory,
@@ -3420,16 +3454,18 @@ impl Hooks {
                     .iter()
                     .filter(|d| d["reason"] == BELOW_RELEVANCE)
                     .filter_map(|d| d["id"].as_str().map(str::to_owned))
-                    .chain(unselected.into_iter().map(|m| m.id)),
+                    .chain(dropped_rel.into_iter().map(|m| m.id)),
             );
         }
         if let Some(user_res) = user_res {
             let seen: HashSet<String> = memories.iter().map(|m| m.id.clone()).collect();
-            memories.extend(
-                user_level_memories(user_res)
-                    .into_iter()
-                    .filter(|m| !seen.contains(&m.id)),
+            let (extra, dropped_rel) = user_level_memories(user_res, min_score);
+            inj.drop_ids(
+                ItemKind::Memory,
+                DropReason::Relevance,
+                dropped_rel.into_iter().filter(|id| !seen.contains(id)),
             );
+            memories.extend(extra.into_iter().filter(|m| !seen.contains(&m.id)));
         }
         let agent_id = self.sessions.agent_id(session);
         let (admitted, off_role): (Vec<_>, Vec<_>) = memories
@@ -5171,6 +5207,7 @@ mod tests {
                 capture_tools: Vec::new(),
                 inject_max_items: crate::config::DEFAULT_INJECT_MAX_ITEMS,
                 inject_max_tokens: crate::config::DEFAULT_INJECT_MAX_TOKENS,
+                inject_min_score: crate::config::DEFAULT_INJECT_MIN_SCORE,
                 inject_playbook_max_tokens: crate::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
                 mid_turn_injection: true,
                 session_dedup: true,
