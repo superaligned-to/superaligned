@@ -669,3 +669,63 @@ async fn erasing_an_entity_advances_the_memory_revision() {
     assert_ne!(ok(storage.memory_revision().await), before);
     finish(&url, &schema, store).await;
 }
+
+#[tokio::test]
+async fn node_changes_reports_added_updated_closed_and_erased_nodes_in_range() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let storage = store.storage();
+    let r0 = ok(storage.revision().await);
+
+    assert_eq!(ok(storage.node_changes(r0, r0).await), Some(Vec::new()));
+    assert_eq!(ok(storage.node_changes(r0 + 1, r0).await), None);
+    assert_eq!(ok(storage.node_changes(-1, r0).await), None);
+
+    let ann = ok(storage.add_node(entity("person", "ann")).await);
+    ok(storage
+        .write_memory(memory("mem-1", json!({}), "alpha guidelines"))
+        .await);
+    let bob = ok(storage.add_node(entity("person", "bob")).await);
+    let r3 = ok(storage.revision().await);
+
+    let mut expected_r0_r3 = vec![ann.id.clone(), bob.id.clone(), "mem-1".to_owned()];
+    expected_r0_r3.sort();
+    assert_eq!(ok(storage.node_changes(r0, r3).await), Some(expected_r0_r3));
+
+    ok(storage.add_edge(edge("knows", &ann.id, &bob.id)).await);
+    let r4 = ok(storage.revision().await);
+    assert_eq!(ok(storage.node_changes(r3, r4).await), Some(Vec::new()));
+
+    let mut ann_v2 = ann.clone();
+    ann_v2
+        .properties
+        .insert("name".to_owned(), Value::from("Ann V2"));
+    assert!(ok(storage.set_node(&ann_v2).await));
+    let r5 = ok(storage.revision().await);
+    assert_eq!(
+        ok(storage.node_changes(r4, r5).await),
+        Some(vec![ann.id.clone()])
+    );
+
+    assert!(ok(storage.close_node(&bob.id).await));
+    let r6 = ok(storage.revision().await);
+    assert_eq!(
+        ok(storage.node_changes(r5, r6).await),
+        Some(vec![bob.id.clone()])
+    );
+
+    assert!(ok(storage.erase_node("mem-1").await));
+    let r7 = ok(storage.revision().await);
+    assert_eq!(
+        ok(storage.node_changes(r6, r7).await),
+        Some(vec!["mem-1".to_owned()])
+    );
+
+    let mut expected_r4_r7 = vec![ann.id.clone(), bob.id.clone(), "mem-1".to_owned()];
+    expected_r4_r7.sort();
+    assert_eq!(ok(storage.node_changes(r4, r7).await), Some(expected_r4_r7));
+
+    finish(&url, &schema, store).await;
+}

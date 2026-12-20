@@ -1184,6 +1184,14 @@ impl StorageLike for PostgresStorage {
         self.nodes_at(rev).await
     }
 
+    async fn node_changes(
+        &self,
+        from_rev: i64,
+        to_rev: i64,
+    ) -> Result<Option<Vec<String>>, StoreError> {
+        self.node_changes(from_rev, to_rev).await
+    }
+
     async fn edges_at(
         &self,
         rev: Option<i64>,

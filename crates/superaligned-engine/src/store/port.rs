@@ -532,6 +532,15 @@ pub trait StorageLike: Send + Sync {
         std::future::ready(Ok(Vec::new()))
     }
 
+    fn node_changes(
+        &self,
+        from_rev: i64,
+        to_rev: i64,
+    ) -> impl Future<Output = Result<Option<Vec<String>>, StoreError>> + Send {
+        let _ = (from_rev, to_rev);
+        std::future::ready(Ok(None))
+    }
+
     fn edges_at(
         &self,
         rev: Option<i64>,
