@@ -354,6 +354,7 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert_eq!(stats["node_types"]["person"], 1);
     assert_eq!(stats["node_types"]["project"], 1);
     assert_eq!(stats["edge_types"]["works_on"], 1);
+    assert!(stats["node_statuses"].is_object(), "{stats}");
 
     let (st, n_old, _) = req(
         port,

@@ -4,6 +4,19 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.18] - 2026-12-20
+
+### Changes
+
+- **engine:** Graph statistics now include per-status node counts (`node_statuses`) so dashboards and clients can show exact candidate and active memory totals
+
+## [0.6.17] - 2026-12-19
+
+### Changes
+
+- **engine:** Memories anchored to code are checked against the repository and flagged stale when their file or symbol is gone; unused memories expire
+- **worker:** Anchor paths resolve from the session directory, constraint memories are kept, and anchor checks run off the request path with per-repository caching
+
 ## [0.6.16] - 2026-12-17
 
 ### Changes

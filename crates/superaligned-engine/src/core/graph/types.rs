@@ -140,6 +140,7 @@ pub struct GraphStats {
     pub node_types: BTreeMap<String, u64>,
     pub edge_types: BTreeMap<String, u64>,
     pub agents: BTreeMap<String, u64>,
+    pub node_statuses: BTreeMap<String, u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

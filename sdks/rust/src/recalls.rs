@@ -362,6 +362,10 @@ pub struct RecalledMemory {
     pub tags: Vec<String>,
     #[serde(default)]
     pub relations: Vec<RecalledRelation>,
+    #[serde(default)]
+    pub code_paths: Vec<String>,
+    #[serde(default)]
+    pub code_symbols: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

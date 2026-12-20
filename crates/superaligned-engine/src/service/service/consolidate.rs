@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::core::access::{Lifecycle, Permit, Write};
+use crate::core::code_anchor::code_anchors;
 use crate::core::entity_alias::normalize_entity;
 use crate::core::entity_type::classify_entity_subtype_in;
 use crate::core::ontology::{PropMatch, prop_matches};
@@ -18,8 +19,8 @@ use crate::store::port::StorageLike;
 
 use super::MemoryService;
 use super::batch::{
-    ApplyRequest, BatchAddLinksOp, BatchOp, BatchSetNodeOp, BatchUpdateLifecycleOp, BatchWriteOp,
-    WriteCondition,
+    ApplyRequest, BatchAddLinksOp, BatchOp, BatchSetNodeOp, BatchUpdateAttributesOp,
+    BatchUpdateLifecycleOp, BatchWriteOp, WriteCondition,
 };
 use super::playbooks::{RECALL_EVENTS_RETENTION_DAYS, playbook_dormancy_ref_ms, prop_i64};
 use super::projection::Projection;
@@ -265,6 +266,7 @@ struct PlanInput {
     has_lifecycle: bool,
     now_ms: f64,
     dormancy_days_ephemeral: f64,
+    dormancy_days_code: f64,
     graph: String,
     dry_run: bool,
 }
@@ -280,6 +282,7 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
         has_lifecycle,
         now_ms,
         dormancy_days_ephemeral,
+        dormancy_days_code,
         graph,
         dry_run,
     } = input;
@@ -616,23 +619,23 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
             continue;
         }
         let cat = m.frontmatter.category_name().unwrap_or("fact");
-        let dormancy_limit = if cat == "moment" {
+        let category_limit = if cat == "moment" {
             Some(dormancy_days_ephemeral)
         } else {
             default_dormancy_days(cat)
         };
-        let expired = if let Some(days) = dormancy_limit {
-            let ref_ts = m
-                .frontmatter
-                .get("lastAccessed")
-                .and_then(Value::as_str)
-                .or_else(|| m.frontmatter.created());
-            ref_ts
-                .and_then(parse_instant)
+        let code_limit = (category_limit.is_none()
+            && dormancy_days_code > 0.0
+            && !code_anchors(&m.content).is_empty())
+        .then_some(dormancy_days_code);
+        let expired = category_limit.or(code_limit).is_some_and(|days| {
+            ["lastAccessed", "confirmedAt", "created"]
+                .iter()
+                .filter_map(|k| m.frontmatter.get(k).and_then(Value::as_str))
+                .filter_map(parse_instant)
+                .reduce(f64::max)
                 .is_some_and(|ms| ((now_ms - ms) / MS_PER_DAY) > days)
-        } else {
-            false
-        };
+        });
         let retired_entity = proj.as_ref().is_some_and(|p| {
             p.scope_index()
                 .is_memory_entity_archived(m, Some(&p.aliases), now_ms)
@@ -643,6 +646,12 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
                 status: Some(MemoryStatus::Dormant),
                 ..BatchUpdateLifecycleOp::default()
             }));
+            if expired && let Some(days) = code_limit {
+                ops.push(BatchOp::UpdateAttributes(BatchUpdateAttributesOp {
+                    target_id: id.to_owned(),
+                    patch: json!({ "dormantReason": format!("unused for {days} days") }),
+                }));
+            }
             report.dormant_marked += 1;
         }
     }
@@ -710,6 +719,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             has_lifecycle: lifecycle.is_some(),
             now_ms,
             dormancy_days_ephemeral: self.learning.dormancy_days_ephemeral,
+            dormancy_days_code: self.learning.dormancy_days_code,
             graph: namespace,
             dry_run: opts.dry_run,
         };

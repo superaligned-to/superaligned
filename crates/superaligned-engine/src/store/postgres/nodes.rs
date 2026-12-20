@@ -22,6 +22,8 @@ const EDGE_TYPE_COUNTS: &str =
 
 const AGENT_COUNTS: &str = "select properties->>'agent', count(*)::bigint from nodes where revision_to is null and properties ? 'agent' and btrim(coalesce(properties->>'agent', '')) <> '' group by 1";
 
+const NODE_STATUS_COUNTS: &str = "select lower(btrim(properties->>'status')), count(*)::bigint from nodes where revision_to is null and btrim(coalesce(properties->>'status', '')) <> '' group by 1";
+
 const SELECT_REVISION: &str = "select revision from schema_version where singleton";
 
 const INSERT_NODE: &str = "with identity as (insert into node_ids(id) values ($1) on conflict do nothing) \
@@ -298,6 +300,11 @@ impl PostgresStorage {
             .query(AGENT_COUNTS, &[])
             .await
             .map_err(store_error)?;
+        let status_rows = client
+            .client()
+            .query(NODE_STATUS_COUNTS, &[])
+            .await
+            .map_err(store_error)?;
         let mut stats = GraphStats::default();
         for row in node_rows {
             let kind: String = row.get(0);
@@ -318,6 +325,11 @@ impl PostgresStorage {
             let agent: String = row.get(0);
             let count = u64::try_from(row.get::<_, i64>(1)).unwrap_or(0);
             stats.agents.insert(agent, count);
+        }
+        for row in status_rows {
+            let status: String = row.get(0);
+            let count = u64::try_from(row.get::<_, i64>(1)).unwrap_or(0);
+            stats.node_statuses.insert(status, count);
         }
         Ok(stats)
     }

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Superaligned HTTP API",
-    "version": "0.6.16",
+    "version": "0.6.18",
     "description": "The HTTP API of a Superaligned server. Every error is {\"error\": {\"code\", \"message\"}}. A request with a body needs Content-Type: application/json; requests without a body, such as DELETE, do not. A bearer token is sent only when the server requires one: the local server on loopback needs none. A caller whose token sets delegate may also send Superaligned-On-Behalf-Of: <token-id> to act within the intersection of the caller's and origin token's grants, attributing writes to the origin token.",
     "license": {
       "name": "MIT"
@@ -339,6 +339,11 @@
                   "edge_types": {
                     "about": 200,
                     "co_occurs": 140
+                  },
+                  "node_statuses": {
+                    "active": 90,
+                    "candidate": 10,
+                    "dormant": 5
                   }
                 }
               }
@@ -2126,6 +2131,20 @@
                   "items": {
                     "$ref": "#/components/schemas/RecalledRelation"
                   }
+                },
+                "codePaths": {
+                  "type": "array",
+                  "description": "Repository-relative file paths the memory names. A client with the repository checked out can check that they still exist.",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "codeSymbols": {
+                  "type": "array",
+                  "description": "Code identifiers the memory names in backticks, present only with codePaths.",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "additionalProperties": true
@@ -2331,6 +2350,13 @@
             }
           },
           "agents": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "node_statuses": {
             "type": "object",
             "additionalProperties": {
               "type": "integer",

@@ -12,6 +12,7 @@ use aclp::{CallContext, CallbackError, Callbacks, Discovery, ResultSchema, Serve
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use superaligned::aclp::{DEFAULT_MAX_BYTES, context_result_schema, prompt_text};
+use superaligned::graphs::{ApplyBatch, BatchOp};
 use superaligned::{Client, Recall};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, oneshot};
@@ -2829,6 +2830,7 @@ struct Hooks {
     curator: Curator,
     wake: Arc<Notify>,
     meta: ServeMeta,
+    anchors: Arc<crate::anchors::Cache>,
 }
 
 pub(super) fn harness_supports_session_context(harness: aclp_hooks::HarnessId) -> bool {
@@ -2976,6 +2978,35 @@ fn render_session_orientation(workspace: Option<&str>) -> String {
     format!(
         "<superaligned-memory>\n{scope}\n- Follow injected `<superaligned-memory>` context silently; hooks add it on prompts.\n- Call `recall` (with `workspace`) in an unfamiliar area, before re-deriving a stored fact, and after a tool failure; use `search` for exact names or IDs.\n- Call `remember` only for durable decisions, conventions, or constraints; call `correct` on user corrections.\n- Follow injected playbook steps, then call `playbook_report` with the outcome.\n</superaligned-memory>"
     )
+}
+
+fn memory_anchor(m: &superaligned::RecalledMemory) -> crate::anchors::Anchor {
+    let symbols = if m
+        .category
+        .as_deref()
+        .is_some_and(|c| CONSTRAINT_CATEGORIES.contains(&c))
+    {
+        Vec::new()
+    } else {
+        m.code_symbols.clone()
+    };
+    crate::anchors::Anchor {
+        id: m.id.clone(),
+        paths: m.code_paths.clone(),
+        symbols,
+    }
+}
+
+async fn mark_stale(client: &Client, graph: &str, stale: Vec<(String, String)>) {
+    let ops = stale.into_iter().flat_map(|(id, reason)| {
+        [
+            BatchOp::raw(json!({"op": "update_lifecycle", "target_id": id, "status": "dormant"})),
+            BatchOp::update_attributes(id, json!({ "dormantReason": reason })),
+        ]
+    });
+    if let Err(e) = client.graphs().apply(graph, &ApplyBatch::new(ops)).await {
+        eprintln!("superaligned-worker: mark stale memories: {e}");
+    }
 }
 
 fn record_drops(inj: &mut Injection, kind: ItemKind, drops: Vec<(String, DropReason)>) {
@@ -3425,6 +3456,38 @@ impl Hooks {
                 .filter(|mid| !kept_ids.contains(mid.as_str()))
                 .cloned(),
         );
+        let cwd = self
+            .sessions
+            .workspace_path(session)
+            .map(std::path::PathBuf::from);
+        let anchors: Vec<crate::anchors::Anchor> = memories
+            .iter()
+            .filter(|m| {
+                !m.code_paths.is_empty() && m.workspace.is_some() && m.workspace == scope.workspace
+            })
+            .map(memory_anchor)
+            .collect();
+        let stale: Vec<(String, String)> = match cwd {
+            Some(cwd) if !anchors.is_empty() => {
+                let cache = Arc::clone(&self.anchors);
+                tokio::task::spawn_blocking(move || crate::anchors::check(&cache, &cwd, &anchors))
+                    .await
+                    .unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        let stale_ids: HashSet<&str> = stale.iter().map(|(id, _)| id.as_str()).collect();
+        memories.retain(|m| !stale_ids.contains(m.id.as_str()));
+        inj.drop_ids(
+            ItemKind::Memory,
+            DropReason::Stale,
+            stale.iter().map(|(id, _)| id.clone()),
+        );
+        if !stale.is_empty() {
+            let client = crate::telemetry::attach_traceparent(&self.client);
+            let graph = scope.graph.clone();
+            tokio::spawn(async move { mark_stale(&client, &graph, stale).await });
+        }
         let recalled_mem_ids: Vec<String> = memories.iter().map(|m| m.id.clone()).collect();
         let memory_items: Vec<ContextItem> = memories
             .into_iter()
@@ -4380,6 +4443,7 @@ pub async fn serve(
         curator,
         wake,
         meta,
+        anchors: Arc::default(),
     });
     let server = Server::new(callbacks(&hooks, &schema, &tool_schema), opts)
         .map_err(|e| format!("aclp: {e}"))?;
@@ -4558,6 +4622,37 @@ mod tests {
             )
             .is_some()
         );
+    }
+
+    #[test]
+    fn memory_anchor_keeps_constraints_naming_absent_symbols() {
+        let dir = std::env::temp_dir().join(format!("sa-stale-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(dir.join("src/hook")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(dir.join("src/hook/mod.rs"), "fn run() {}\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let stale = |category: &str| -> Vec<(String, String)> {
+            let m: superaligned::RecalledMemory = serde_json::from_value(json!({
+                "id": "m1",
+                "content": "never call `block_on()` in `src/hook/mod.rs`",
+                "category": category,
+                "codePaths": ["src/hook/mod.rs"],
+                "codeSymbols": ["block_on"]
+            }))
+            .unwrap_or_else(|e| panic!("{e}"));
+            crate::anchors::check(
+                &crate::anchors::Cache::default(),
+                &dir,
+                &[memory_anchor(&m)],
+            )
+        };
+        assert!(stale("principle").is_empty());
+        assert!(stale("preference").is_empty());
+        assert_eq!(
+            stale("decision"),
+            vec![("m1".to_owned(), "stale: block_on not found".to_owned())]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -5062,6 +5157,7 @@ mod tests {
                 learning: crate::config::LearningConfig::default(),
                 telemetry: crate::telemetry::WorkerTelemetry::disabled(),
             },
+            anchors: Arc::default(),
         };
         (hooks, buf)
     }

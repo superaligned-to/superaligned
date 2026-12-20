@@ -1351,3 +1351,88 @@ async fn dollar_prefixed_ref_ids_resolve_and_write_supersession_sets_reason_with
         BatchOpResult::LifecycleUpdated { changed: true, .. }
     ));
 }
+
+#[tokio::test]
+async fn batch_confirm_keeps_a_dormant_memory_and_clears_dormant_reason() {
+    let dir = temp_dir("superaligned-batch-keep-");
+    let svc = open_service(&dir);
+    let access = Access::full("tester");
+    let graph = GraphName::default();
+    let run = async |ops: Vec<BatchOp>| {
+        svc.apply_batch(
+            Some(write_permit(&access, &graph)),
+            Some(lifecycle_permit(&access, &graph)),
+            &ApplyRequest {
+                operations: ops,
+                ..Default::default()
+            },
+        )
+        .await
+    };
+    let out = run(vec![BatchOp::Write(BatchWriteOp::new(
+        "Retries live in `src/retry.rs` via `run_update()`.",
+        "fact",
+    ))])
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let BatchOpResult::Written { id, .. } = &out.results[0] else {
+        panic!("expected Written");
+    };
+    run(vec![
+        BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
+            target_id: id.clone(),
+            status: Some(MemoryStatus::Dormant),
+            ..Default::default()
+        }),
+        BatchOp::UpdateAttributes(BatchUpdateAttributesOp {
+            target_id: id.clone(),
+            patch: serde_json::json!({"dormantReason": "stale: src/retry.rs not found", "owner": "core"}),
+        }),
+    ])
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    run(vec![BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
+        target_id: id.clone(),
+        confirm: true,
+        ..Default::default()
+    })])
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let kept = svc
+        .storage()
+        .get_memory_by_id(id, None)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("missing memory"));
+    assert_eq!(kept.frontmatter.status(), Some(MemoryStatus::Active));
+    assert_eq!(
+        kept.frontmatter.get("structuredAttributes"),
+        Some(&serde_json::json!({"owner": "core", "anchorsKept": true}))
+    );
+    let out = crate::memory::service::recall(
+        &svc,
+        access
+            .permit::<crate::core::access::Read>(&graph)
+            .unwrap_or_else(|e| panic!("{e}")),
+        &crate::memory::service::RecallIn {
+            prompt: Some(serde_json::Value::String(
+                "where do retries run_update live".to_owned(),
+            )),
+            workspace: None,
+            with_memories: true,
+            overrides: crate::memory::service::RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+            principal: None,
+            agent: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mems = out.memories.unwrap_or_default();
+    let m = mems
+        .iter()
+        .find(|m| m.id == *id)
+        .unwrap_or_else(|| panic!("kept memory not recalled"));
+    assert!(m.code_paths.is_empty() && m.code_symbols.is_empty());
+}

@@ -236,6 +236,7 @@ enum ConfigKey {
     LearningCandidateFiltering,
     LearningContradictionSuppression,
     LearningDormancyDaysEphemeral,
+    LearningDormancyDaysCode,
 }
 
 impl ConfigKey {
@@ -280,6 +281,7 @@ impl ConfigKey {
             "learning.candidate-filtering" => Some(Self::LearningCandidateFiltering),
             "learning.contradiction-suppression" => Some(Self::LearningContradictionSuppression),
             "learning.dormancy-days-ephemeral" => Some(Self::LearningDormancyDaysEphemeral),
+            "learning.dormancy-days-code" => Some(Self::LearningDormancyDaysCode),
             _ => None,
         }
     }
@@ -324,6 +326,7 @@ impl ConfigKey {
             Self::LearningCandidateFiltering => "learning.candidate-filtering",
             Self::LearningContradictionSuppression => "learning.contradiction-suppression",
             Self::LearningDormancyDaysEphemeral => "learning.dormancy-days-ephemeral",
+            Self::LearningDormancyDaysCode => "learning.dormancy-days-code",
         }
     }
 
@@ -373,6 +376,7 @@ impl ConfigKey {
                 (Some("learning"), "contradiction_suppression")
             }
             Self::LearningDormancyDaysEphemeral => (Some("learning"), "dormancy_days_ephemeral"),
+            Self::LearningDormancyDaysCode => (Some("learning"), "dormancy_days_code"),
         }
     }
 
@@ -391,6 +395,7 @@ impl ConfigKey {
                 | Self::LearningCandidateFiltering
                 | Self::LearningContradictionSuppression
                 | Self::LearningDormancyDaysEphemeral
+                | Self::LearningDormancyDaysCode
         )
     }
 
@@ -1372,6 +1377,7 @@ async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -
                 "candidate_filtering": engine_learning.candidate_filtering,
                 "contradiction_suppression": engine_learning.contradiction_suppression,
                 "dormancy_days_ephemeral": engine_learning.dormancy_days_ephemeral,
+                "dormancy_days_code": engine_learning.dormancy_days_code,
             },
             "env_overrides": cfg.env_overrides,
         });
@@ -2054,6 +2060,22 @@ async fn run_set(
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
                 tbl.insert("dormancy_days_ephemeral", toml_edit::value(v));
+                format!("{v}")
+            }
+            ConfigKey::LearningDormancyDaysCode => {
+                let v = match raw_val.trim().parse::<f64>() {
+                    Ok(v) if v.is_finite() && (0.0..=3650.0).contains(&v) => v,
+                    _ => {
+                        return CommandResult::fail(vec![
+                            "learning.dormancy-days-code must be in [0.0, 3650.0]".to_owned(),
+                        ]);
+                    }
+                };
+                let tbl = match named_table_mut(&mut sdoc, "learning", "config.toml") {
+                    Ok(t) => t,
+                    Err(e) => return CommandResult::fail(vec![e]),
+                };
+                tbl.insert("dormancy_days_code", toml_edit::value(v));
                 format!("{v}")
             }
             _ => unreachable!(),

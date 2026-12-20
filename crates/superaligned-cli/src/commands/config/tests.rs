@@ -1034,6 +1034,27 @@ async fn config_toggles_embeddings_and_async_learning_across_server_and_worker_c
         superaligned_engine::service::config::load_config_file(&server_cfg_str, &Env::new(), false)
             .unwrap_or_else(|e| panic!("{e}"));
     assert!((loaded2.embeddings.min_cosine - 0.44).abs() < 1e-9);
+    assert!((loaded2.learning.dormancy_days_code - 28.0).abs() < 1e-9);
+
+    for (val, code) in [("0", 0), ("-1", 1)] {
+        let set_code = dispatch::main_fn(
+            &strs(&[
+                "--config",
+                &server_cfg_str,
+                "config",
+                "set",
+                "learning.dormancy-days-code",
+                val,
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(set_code.exit_code, code, "{:?}", set_code.err);
+    }
+    let loaded_code =
+        superaligned_engine::service::config::load_config_file(&server_cfg_str, &Env::new(), false)
+            .unwrap_or_else(|e| panic!("{e}"));
+    assert!(loaded_code.learning.dormancy_days_code.abs() < 1e-9);
 
     let learn_off = dispatch::main_fn(
         &strs(&[

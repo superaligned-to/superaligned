@@ -133,6 +133,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             "contradictionSuppression": self.learning.effective_contradiction_suppression(),
             "corroborationThreshold": self.learning.corroboration_threshold,
             "dormancyDaysEphemeral": self.learning.dormancy_days_ephemeral,
+            "dormancyDaysCode": self.learning.dormancy_days_code,
         });
         Value::Object(
             vec![

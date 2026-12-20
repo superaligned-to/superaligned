@@ -440,6 +440,20 @@
               "items": {
                 "$ref": "#/components/schemas/RecalledRelation"
               }
+            },
+            "codePaths": {
+              "type": "array",
+              "description": "Repository-relative file paths the memory names. A client with the repository checked out can check that they still exist.",
+              "items": {
+                "type": "string"
+              }
+            },
+            "codeSymbols": {
+              "type": "array",
+              "description": "Code identifiers the memory names in backticks, present only with codePaths.",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "additionalProperties": true
@@ -613,6 +627,13 @@
         }
       },
       "agents": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "node_statuses": {
         "type": "object",
         "additionalProperties": {
           "type": "integer",

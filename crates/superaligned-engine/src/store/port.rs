@@ -566,6 +566,15 @@ pub trait StorageLike: Send + Sync {
                 if node.kind.is_empty() {
                     stats.untyped_nodes = stats.untyped_nodes.saturating_add(1);
                 }
+                if let Some(status) = node
+                    .properties
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .map(|s| s.trim().to_lowercase())
+                    .filter(|s| !s.is_empty())
+                {
+                    *stats.node_statuses.entry(status).or_insert(0) += 1;
+                }
                 *stats.node_types.entry(node.kind).or_insert(0) += 1;
             }
             for edge in self.edges_at(None).await? {
