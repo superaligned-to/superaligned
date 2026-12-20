@@ -4,6 +4,18 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.19] - 2026-12-20
+
+### Changes
+
+- **recall:** User-level preferences, principles, corrections and project decisions cross workspaces under strict scoping; worktrees route to their repository's graph and read user-level rules from the default graph
+- **recall:** Relevance floor and neighbour checks now apply on the vector path, and broad common-word partial BM25 hits require a rare-term anchor so narrow prompts stop filling the token budget
+- **worker:** Prompt-time injection defaults to at most 3 items / 300 tokens above `inject_min_score` (0.85, configurable); `PreToolUse` recalls rules for commit, PR, push and deploy actions; `SessionStart` includes a short index of playbooks and workspace decisions
+- **search:** MCP `recall` and `search` combine the session's current task prompt with the query by default (opt-out supported), and lexical search patches its BM25 index incrementally with single-flight builds instead of timing out on large graphs
+- **hygiene:** Untagged subagent briefs and one-off orders are rejected as standing rules (`superaligned memory briefs` lists existing candidates in dry-run mode); task-scoped instructions (`scope: "task"` or `task:<ref>`) auto-expire after 3 days; stale repo workflows, pnpm scripts, Rust toolchains and dot-paths are dropped before injection
+- **usefulness:** Sessions emit `memory.usefulness` verdicts (`used`/`unused`/`misleading`), ranking demotes memories judged unused at least 5 times (`0.6x`), `superaligned playbooks reuse` reports utilization, recall latency p50/p95 and review-only retraction candidates, and `playbook_report` appends recovery guidance instead of overwriting
+- **reliability:** Server binds early and warms the default graph in the background with bounded `503 warming` responses and per-phase startup timings in `superaligned service status`; concurrent recalls no longer serialize on projection locks; hooks surface visible `memory offline` / `memory degraded` notices and `service status` explains missing macOS GUI sessions
+
 ## [0.6.18] - 2026-12-20
 
 ### Changes
