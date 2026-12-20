@@ -11,12 +11,14 @@ use super::record::{COUNTER_COLUMNS, Counters, NODE_COLUMNS, RECORDS, file_of, n
 use super::{Backend, EPOCH_ISO, namespace_of, store_error};
 use crate::store::port::{MemoryPatch, StoreError};
 
-const SELECT_COUNTERS: &str = "select access_count, last_accessed, recurrence_count, first_seen, last_seen from node_counters where node_id = $1";
+const SELECT_COUNTERS: &str = "select access_count, last_accessed, recurrence_count, first_seen, last_seen, delivered_count, judged_count, used_count, misleading_count from node_counters where node_id = $1";
 
-const SET_COUNTERS: &str = "insert into node_counters(node_id, access_count, last_accessed, recurrence_count, first_seen, last_seen) \
-values ($1, $2, $3, $4, $5, $6) on conflict (node_id) do update set access_count = excluded.access_count, \
+const SET_COUNTERS: &str = "insert into node_counters(node_id, access_count, last_accessed, recurrence_count, first_seen, last_seen, delivered_count, judged_count, used_count, misleading_count) \
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) on conflict (node_id) do update set access_count = excluded.access_count, \
 last_accessed = excluded.last_accessed, recurrence_count = excluded.recurrence_count, \
-first_seen = excluded.first_seen, last_seen = excluded.last_seen";
+first_seen = excluded.first_seen, last_seen = excluded.last_seen, \
+delivered_count = excluded.delivered_count, judged_count = excluded.judged_count, \
+used_count = excluded.used_count, misleading_count = excluded.misleading_count";
 
 impl Backend {
     pub(crate) fn file_from_row(&self, row: &Row) -> Result<MemoryFile, StoreError> {
@@ -94,6 +96,10 @@ impl Backend {
                         &counters.recurrence_count,
                         &counters.first_seen,
                         &counters.last_seen,
+                        &counters.delivered_count,
+                        &counters.judged_count,
+                        &counters.used_count,
+                        &counters.misleading_count,
                     ],
                 )
                 .await

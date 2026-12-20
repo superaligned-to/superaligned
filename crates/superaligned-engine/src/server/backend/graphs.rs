@@ -861,7 +861,19 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     .await
                     .map_err(|e| fault(Fault::from(e)))?
                     .filter(|n| as_of.is_none_or(|ms| is_visible(n, ms)));
-                let node = found.ok_or_else(|| Fail::new(404, format!("node {id} not found")))?;
+                let mut node =
+                    found.ok_or_else(|| Fail::new(404, format!("node {id} not found")))?;
+                if revision.is_none()
+                    && node.content.is_some()
+                    && let Some(file) = svc
+                        .storage()
+                        .get_memory_by_id(id, None)
+                        .await
+                        .map_err(|e| fault(Fault::from(e)))?
+                    && let Some(usage) = file.frontmatter.get("usage")
+                {
+                    node.properties.insert("usage".to_owned(), usage.clone());
+                }
                 Ok(Out::Json(node_json(&node)))
             }
             .await

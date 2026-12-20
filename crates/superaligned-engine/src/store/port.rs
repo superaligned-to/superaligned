@@ -216,6 +216,28 @@ pub struct ReuseMetricsAggregate {
 
 pub const INJECTION_EVENT_KIND: &str = "memory.injected";
 pub const USEFULNESS_EVENT_KIND: &str = "memory.usefulness";
+pub const USED_EVENT_KIND: &str = "memory.used";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsageField {
+    Delivered,
+    Judged,
+    Used,
+    Misleading,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RetractionCandidateRow {
+    pub id: String,
+    pub content_preview: String,
+    pub delivered: i64,
+    pub judged: i64,
+    pub used: i64,
+    pub misleading: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+}
 
 #[must_use]
 pub fn utilization_rate(used: usize, judged: usize) -> f64 {
@@ -448,6 +470,24 @@ pub trait StorageLike: Send + Sync {
         id: &str,
         at_iso: &str,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    fn bump_usage(
+        &self,
+        ids: &[String],
+        field: UsageField,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
+        let _ = (ids, field);
+        std::future::ready(Ok(()))
+    }
+
+    fn retraction_candidates(
+        &self,
+        min_misleading: i64,
+        workspace: Option<&str>,
+    ) -> impl Future<Output = Result<Vec<RetractionCandidateRow>, StoreError>> + Send {
+        let _ = (min_misleading, workspace);
+        std::future::ready(Ok(Vec::new()))
+    }
     fn erase_node(&self, id: &str) -> impl Future<Output = Result<bool, StoreError>> + Send {
         let _ = id;
         std::future::ready(Ok(false))

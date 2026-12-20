@@ -1560,6 +1560,34 @@ pub fn is_generic_recall_excluded(memory_path: &str) -> bool {
     })
 }
 
+const UNUSED_DEMOTION_MIN_JUDGED: u64 = 5;
+const UNUSED_DEMOTION_FACTOR: f64 = 0.6;
+
+fn usage_count(usage: &serde_json::Map<String, Value>, key: &str) -> u64 {
+    let Some(val) = usage.get(key) else {
+        return 0;
+    };
+    if let Some(n) = val.as_u64() {
+        return n;
+    }
+    val.as_f64()
+        .filter(|x| x.is_finite() && *x >= 0.0 && x.fract() == 0.0)
+        .map_or(0, |x| x as u64)
+}
+
+fn usage_factor(fm: &MemoryFrontmatter) -> f64 {
+    let Some(usage) = fm.get("usage").and_then(Value::as_object) else {
+        return 1.0;
+    };
+    let judged = usage_count(usage, "judged");
+    let used = usage_count(usage, "used");
+    if judged >= UNUSED_DEMOTION_MIN_JUDGED && used == 0 {
+        UNUSED_DEMOTION_FACTOR
+    } else {
+        1.0
+    }
+}
+
 #[must_use]
 pub fn boost(file: &MemoryFile, base: f64, now_ms: f64, weights: &Weights) -> f64 {
     let importance = match file
@@ -1588,6 +1616,7 @@ pub fn boost(file: &MemoryFile, base: f64, now_ms: f64, weights: &Weights) -> f6
         weights.undated
     };
     base * (1.0 + weights.importance * importance + weights.recency * recency)
+        * usage_factor(&file.frontmatter)
 }
 
 fn matched(file: &MemoryFile, boosts: &[FieldBoost], aliases: Option<&AliasTable>) -> f64 {
@@ -2523,6 +2552,59 @@ mod tests {
         assert_eq!(
             boost(&plain, 1.0, APR_MS, &lifted),
             boost(&scored, 1.0, APR_MS, &weights())
+        );
+    }
+
+    #[test]
+    fn boost_demotes_repeatedly_judged_unused_memories_only() {
+        let w = weights();
+        let plain = mem("x", "x", "team", &[]);
+        let base_score = boost(&plain, 1.0, APR_MS, &w);
+
+        let delivered_only = mem(
+            "x",
+            "x",
+            "team",
+            &[(
+                "usage",
+                serde_json::json!({"delivered": 10, "judged": 0, "used": 0, "misleading": 0}),
+            )],
+        );
+        assert_eq!(boost(&delivered_only, 1.0, APR_MS, &w), base_score);
+
+        let below_threshold = mem(
+            "x",
+            "x",
+            "team",
+            &[(
+                "usage",
+                serde_json::json!({"delivered": 10, "judged": 4, "used": 0, "misleading": 0}),
+            )],
+        );
+        assert_eq!(boost(&below_threshold, 1.0, APR_MS, &w), base_score);
+
+        let used_once = mem(
+            "x",
+            "x",
+            "team",
+            &[(
+                "usage",
+                serde_json::json!({"delivered": 10, "judged": 5, "used": 1, "misleading": 0}),
+            )],
+        );
+        assert_eq!(boost(&used_once, 1.0, APR_MS, &w), base_score);
+
+        let demoted = mem(
+            "x",
+            "x",
+            "team",
+            &[(
+                "usage",
+                serde_json::json!({"delivered": 5, "judged": 5, "used": 0, "misleading": 0}),
+            )],
+        );
+        assert!(
+            (boost(&demoted, 1.0, APR_MS, &w) - base_score * UNUSED_DEMOTION_FACTOR).abs() < 1e-12
         );
     }
 
