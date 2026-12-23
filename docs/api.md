@@ -95,6 +95,21 @@ Supported `operations` entries (`"op"` field):
 | `add_links`         | `target_id`, `links`                                                                                                                                                                                                                         | Append typed links (`supports`, `contradicts`, `elaborates`, `corrects`, `relation`) to a node                                                                                                                         |
 | `update_attributes` | `target_id`, `patch`                                                                                                                                                                                                                         | Merge keys into `structured_attributes` (`null` removes a key)                                                                                                                                                         |
 
+### Replacing a changed fact
+
+A `write` with the `supersede_by_key` condition retires every older open memory in the graph that has all of these in common with it:
+
+- the same `entity_ref`, ignoring case and surrounding spaces;
+- exactly the same set of `structured_attributes` keys, in any order and whatever the values;
+- the same `workspace`, where `project:orbit` and `orbit` are equal. A memory without a workspace matches only a write without one;
+- no conflicting `subject`. Two different subjects block the match; a missing subject does not.
+
+`category` does not limit the match. Only memories with a strictly earlier `valid_at` are retired, so an older fact that arrives late, or one with an equal `valid_at`, retires nothing. Already closed memories are left as they are. Retired ids are returned in `superseded_ids`, and each retired memory gets `supersededBy`, `supersessionCause` and an `invalid_at` equal to the new `valid_at`, so a read with an earlier `as_of` still returns it.
+
+The other conditions never retire a memory because its value changed: `always` and `if_absent_by_hash` keep both facts. They retire an older memory only when its entity, attribute keys and values are all identical, and that match does not look at the workspace.
+
+Use `supersede_by_key` only for attributes with one current value, such as `job_queue`. For an attribute that holds several values, such as `member`, add a value with a plain `write`, replace one by passing its memory id in `supersedes`, and remove one with `retract`.
+
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/backend/apply \
   -H 'Content-Type: application/json' \
@@ -124,7 +139,7 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/backend/apply \
         "content": "Background job queues run on PostgreSQL 18 instead of Redis.",
         "category": "decision",
         "entity_ref": "project:backend",
-        "structured_attributes": {"owner": "platform"},
+        "structured_attributes": {"job_queue": "postgresql"},
         "condition": {"supersede_by_key": {"cause": "direct"}},
         "sources": [{"kind": "slack", "url": "https://example.test/p17", "quote": "move job queue off Redis"}]
       }

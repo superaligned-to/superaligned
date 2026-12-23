@@ -25,9 +25,9 @@ use super::{
 const RECORDED_KNOWN_BAD_BASELINE: [ModeCounts; 2] = [
     ModeCounts {
         mode: Mode::ExplicitSupersede,
-        old_still_recalled: 32,
+        old_still_recalled: 0,
         new_recalled: 25,
-        controls_wrongly_hidden: 3,
+        controls_wrongly_hidden: 5,
     },
     ModeCounts {
         mode: Mode::PlainThenConsolidate,
@@ -273,9 +273,8 @@ impl IsolatedGraph {
             .collect()
     }
 
-    async fn stored_state(&self, text: &str) -> &'static str {
-        let still_active = self
-            .svc
+    async fn is_stored_active(&self, text: &str) -> bool {
+        self.svc
             .storage()
             .read_all_memories(Some(self.graph.as_str()))
             .await
@@ -285,8 +284,11 @@ impl IsolatedGraph {
                 memory.content == text
                     && memory.frontmatter.status().unwrap_or(MemoryStatus::Active)
                         == MemoryStatus::Active
-            });
-        if still_active {
+            })
+    }
+
+    async fn stored_state(&self, text: &str) -> &'static str {
+        if self.is_stored_active(text).await {
             "stored active, not returned"
         } else {
             "no longer active"
@@ -308,6 +310,8 @@ impl IsolatedGraph {
 
 struct Measured {
     counts: ModeCounts,
+    reversals_not_replaced: Vec<String>,
+    kinds_with_retired_controls: BTreeMap<ControlKind, usize>,
     report: String,
 }
 
@@ -320,11 +324,17 @@ async fn measure(mode: Mode) -> Measured {
 
     let mut old_still_recalled = Vec::new();
     let mut new_missing = Vec::new();
+    let mut reversals_not_replaced = Vec::new();
     for (index, case) in reversals.iter().enumerate() {
         let graph = IsolatedGraph::open(&dir, &format!("reversal_{index}"));
         graph
             .write_in_arrival_order(mode, &case.old, &case.new)
             .await;
+        if graph.is_stored_active(&case.old.text).await
+            || !graph.is_stored_active(&case.new.text).await
+        {
+            reversals_not_replaced.push(case.id.clone());
+        }
         let recalled = graph
             .recalled_texts(&case.question, case.new.workspace.as_deref())
             .await;
@@ -342,11 +352,17 @@ async fn measure(mode: Mode) -> Measured {
 
     let mut controls_hidden = Vec::new();
     let mut hidden_by_kind: BTreeMap<ControlKind, (usize, usize)> = BTreeMap::new();
+    let mut kinds_with_retired_controls = BTreeMap::new();
     for (index, case) in controls.iter().enumerate() {
         let graph = IsolatedGraph::open(&dir, &format!("control_{index}"));
         graph
             .write_in_arrival_order(mode, &case.first.fact(), &case.second.fact())
             .await;
+        if !graph.is_stored_active(&case.first.text).await
+            || !graph.is_stored_active(&case.second.text).await
+        {
+            *kinds_with_retired_controls.entry(case.kind).or_default() += 1;
+        }
         let mut missing = Vec::new();
         for (position, asked) in [("first", &case.first), ("second", &case.second)] {
             let recalled = graph
@@ -390,22 +406,40 @@ async fn measure(mode: Mode) -> Measured {
         new_missing.join(", "),
         controls_hidden.join(", "),
     );
-    Measured { counts, report }
+    Measured {
+        counts,
+        reversals_not_replaced,
+        kinds_with_retired_controls,
+        report,
+    }
 }
 
-async fn assert_matches_recorded_baseline(mode: Mode) {
+async fn assert_matches_recorded_baseline(mode: Mode) -> Measured {
     let recorded = RECORDED_KNOWN_BAD_BASELINE
         .into_iter()
         .find(|counts| counts.mode == mode)
         .unwrap_or_else(|| panic!("no recorded baseline for {mode:?}"));
-    let Measured { counts, report } = measure(mode).await;
-    println!("{report}");
-    assert_eq!(counts, recorded, "{report}");
+    let measured = measure(mode).await;
+    println!("{}", measured.report);
+    assert_eq!(measured.counts, recorded, "{}", measured.report);
+    measured
 }
 
 #[tokio::test]
-async fn explicit_supersede_recall_matches_recorded_known_bad_baseline() {
-    assert_matches_recorded_baseline(Mode::ExplicitSupersede).await;
+async fn explicit_supersede_replaces_every_reversal_and_retires_only_multi_valued_controls() {
+    let measured = assert_matches_recorded_baseline(Mode::ExplicitSupersede).await;
+    assert_eq!(
+        measured.reversals_not_replaced,
+        Vec::<String>::new(),
+        "{}",
+        measured.report
+    );
+    assert_eq!(
+        measured.kinds_with_retired_controls,
+        BTreeMap::from([(ControlKind::MultiValued, 3)]),
+        "{}",
+        measured.report
+    );
 }
 
 #[tokio::test]

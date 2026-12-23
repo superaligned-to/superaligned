@@ -13,7 +13,8 @@ use crate::core::ontology::{
     compile_ontology,
 };
 use crate::core::supersession::{
-    plan_contradictions, plan_supersession, retraction_patch, supersession_key, supersession_patch,
+    plan_contradictions, plan_explicit_replacement, plan_supersession, retraction_patch,
+    supersession_key, supersession_patch,
 };
 use crate::core::telemetry;
 use crate::core::telemetry::otlp::{AttrValue, SpanKind};
@@ -1323,7 +1324,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
         corpus.wrote(hash, &new_id);
 
-        let plans = plan_supersession(&envelope.frontmatter, &corpus.files);
+        let plans = match op.condition {
+            WriteCondition::SupersedeByKey { .. } => {
+                plan_explicit_replacement(&envelope.frontmatter, &corpus.files)
+            }
+            WriteCondition::Always | WriteCondition::IfAbsentByHash => {
+                plan_supersession(&envelope.frontmatter, &corpus.files)
+            }
+        };
         let mut superseded_ids = Vec::with_capacity(plans.len() + op.supersedes.len());
         let mut already_superseded: std::collections::HashSet<String> =
             std::collections::HashSet::new();

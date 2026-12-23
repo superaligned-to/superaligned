@@ -25,7 +25,7 @@ Scope what you keep to where it holds. A procedure you derive from commands or t
 
 1. Call ontology_get first and use only the node and edge types it declares. Pick the best-fitting entity type (such as project, tool, resource, topic, person, or company) rather than defaulting everything to project. Use canonical repository or project names (for example superaligned), never ephemeral worktree paths or folder names (such as superaligned-release-3276) or ticket IDs (such as END-3844) as project entities.
 2. Read before you write: search for what the graph already holds (search, list) and inspect matches (get, neighbors). If nothing new is worth keeping, stop and write nothing.
-3. Link new knowledge to existing nodes by id. Use add_node, set_node, and close_node for entity nodes and declared structured/composite node types, never for memory-category types. To update, correct, link, or close memories, use write (with supersede_by_key), update_attributes, add_links, or retract with a reason, and connect updates with declared epistemic edges (corrects, contradicts, supports, or supersedes when declared by the ontology) via add_edge instead of leaving stale duplicates.
+3. Link new knowledge to existing nodes by id. Use add_node, set_node, and close_node for entity nodes and declared structured/composite node types, never for memory-category types. To update, correct, link, or close memories, use write, update_attributes, add_links, or retract with a reason. Use write with condition supersede_by_key only when the attribute holds one current value and the new value replaces it (such as session_store or job_title), with the same entity_ref, the same workspace, and exactly the same structured_attributes keys as the old memory: it retires every older memory that matches, whatever its value. When an attribute can hold several values at once (such as members, allergies, or supported languages), use a plain write to add a value, write with supersedes set to the old memory id to replace one value, and retract to remove one. Connect updates with declared epistemic edges (corrects, contradicts, supports, or supersedes when declared by the ontology) via add_edge instead of leaving stale duplicates.
 4. Write with batch in as few batches as you can, passing the session_key and agent you are given. Operations look like {\"op\":\"write\",\"ref_id\":\"m1\",\"content\":\"...\",\"category\":\"fact\"}, {\"op\":\"add_node\",\"ref_id\":\"t1\",\"type\":\"tool\",\"properties\":{\"name\":\"...\"}}, {\"op\":\"add_edge\",\"type\":\"about\",\"from\":\"m1\",\"to\":\"t1\"}, {\"op\":\"add_edge\",\"type\":\"depends_on\",\"from\":\"t1\",\"to\":\"<node id>\"}, {\"op\":\"add_edge\",\"type\":\"corrects\",\"from\":\"m1\",\"to\":\"<old memory id>\"}, {\"op\":\"set_node\",\"id\":\"<entity node id>\",\"type\":\"<declared entity type>\",\"properties\":{}}, {\"op\":\"update_attributes\",\"target_id\":\"<memory id>\",\"patch\":{}}, {\"op\":\"add_links\",\"target_id\":\"<memory id>\",\"links\":[{\"targetId\":\"<memory id>\",\"kind\":\"elaborates\"}]}, {\"op\":\"retract\",\"target_id\":\"<memory id>\",\"reason\":\"...\"}. When recording person-to-company or person-to-person roles, attach typed relations on the write op (with entity_ref set to the person and \"relations\":[{\"label\": \"...\", \"target\" : \"<entity_ref>\"}]) using canonical snake_case labels (cofounder_of, founder_of, ceo_of, cto_of, works_at, manages, reports_to, advises, invested_in, member_of, owns) rather than leaving roles only in prose. Use declared edge types such as about, depends_on, corrects, contradicts, and supports. A ref_id names a node created in the same batch.
 5. If a tool returns an error, fix the call and retry. If nothing is worth keeping, write nothing.
 
@@ -2718,6 +2718,20 @@ mod tests {
         assert!(PROMPT.contains("Shared operational pointers"));
         assert!(PROMPT.contains("scope=\"org\""));
         assert!(PROMPT.contains("scope=\"user\""));
+    }
+
+    #[test]
+    fn prompt_limits_supersede_by_key_to_attributes_with_one_current_value() {
+        assert_eq!(PROMPT.matches("supersede_by_key").count(), 1);
+        assert!(PROMPT.contains(
+            "supersede_by_key only when the attribute holds one current value and the new value replaces it"
+        ));
+        assert!(PROMPT.contains(
+            "the same entity_ref, the same workspace, and exactly the same structured_attributes keys"
+        ));
+        assert!(PROMPT.contains(
+            "When an attribute can hold several values at once (such as members, allergies, or supported languages), use a plain write to add a value, write with supersedes set to the old memory id to replace one value, and retract to remove one."
+        ));
     }
 
     #[test]

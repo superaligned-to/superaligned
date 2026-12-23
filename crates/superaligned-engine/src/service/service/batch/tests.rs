@@ -171,7 +171,7 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
 
     let mut w2 = BatchWriteOp::new("Alice now prefers coffee", "preference");
     w2.entity_ref = Some("user:alice".to_owned());
-    w2.structured_attributes = Some(vec![("beverage".to_owned(), "tea".to_owned())]);
+    w2.structured_attributes = Some(vec![("beverage".to_owned(), "coffee".to_owned())]);
     w2.valid_at = Some("2026-06-01T00:00:00.000Z".to_owned());
     w2.condition = WriteCondition::SupersedeByKey {
         cause: Some(SupersessionCause::Direct),
@@ -1733,4 +1733,228 @@ async fn task_scoped_writes_auto_expire_and_can_be_ended_early_via_update_lifecy
         recalled_ids.contains(durable_id),
         "durable preference must be present: {recalled_ids:?}"
     );
+}
+
+const CHANGE_AT: &str = "2026-05-15T00:00:00.000Z";
+
+fn session_store(value: &str, valid_at: &str, condition: WriteCondition) -> BatchWriteOp {
+    let mut op = BatchWriteOp::new(&format!("checkout sessions live in {value}"), "decision");
+    op.entity_ref = Some("service:checkout".to_owned());
+    op.structured_attributes = Some(vec![("session_store".to_owned(), value.to_owned())]);
+    op.valid_at = Some(valid_at.to_owned());
+    op.condition = condition;
+    op
+}
+
+fn in_workspace(mut op: BatchWriteOp, workspace: &str) -> BatchWriteOp {
+    op.workspace = Some(workspace.to_owned());
+    op
+}
+
+fn redis_since_april() -> BatchWriteOp {
+    session_store("redis", "2026-04-01T00:00:00.000Z", WriteCondition::Always)
+}
+
+const EXPLICIT: WriteCondition = WriteCondition::SupersedeByKey {
+    cause: Some(SupersessionCause::Correction),
+};
+
+async fn write_ids(
+    svc: &MemoryService<PostgresStorage>,
+    ops: Vec<BatchWriteOp>,
+) -> Vec<(String, Vec<String>)> {
+    let access = Access::full("tester");
+    let graph = GraphName::default();
+    svc.apply_batch(
+        Some(write_permit(&access, &graph)),
+        Some(lifecycle_permit(&access, &graph)),
+        &ApplyRequest {
+            idempotency_key: None,
+            session_key: None,
+            agent: None,
+            operations: ops.into_iter().map(BatchOp::Write).collect(),
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"))
+    .results
+    .into_iter()
+    .map(|result| match result {
+        BatchOpResult::Written { id, superseded_ids } => (id, superseded_ids),
+        other => panic!("expected Written, got {other:?}"),
+    })
+    .collect()
+}
+
+async fn stored(svc: &MemoryService<PostgresStorage>, id: &str) -> MemoryFile {
+    svc.storage
+        .get_memory_by_id(id, Some("default"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("{id} is missing"))
+}
+
+async fn assert_open(svc: &MemoryService<PostgresStorage>, id: &str) {
+    let memory = stored(svc, id).await;
+    assert_eq!(memory.frontmatter.superseded_by(), None, "{id}");
+    assert_eq!(memory.frontmatter.invalid_at(), None, "{id}");
+}
+
+async fn assert_replaced(svc: &MemoryService<PostgresStorage>, old: &str, new: &str) {
+    let memory = stored(svc, old).await;
+    assert_eq!(memory.frontmatter.superseded_by(), Some(new));
+    assert_eq!(memory.frontmatter.invalid_at(), Some(CHANGE_AT));
+    assert_eq!(
+        memory.frontmatter.supersession_cause(),
+        Some(SupersessionCause::Correction)
+    );
+    assert_open(svc, new).await;
+}
+
+#[tokio::test]
+async fn an_explicit_changed_value_retires_the_old_fact_across_applies_and_keeps_its_history() {
+    let dir = temp_dir("superaligned-explicit-across-");
+    let svc = open_service(&dir);
+    let old = write_ids(&svc, vec![redis_since_april()]).await.remove(0).0;
+    let (new, superseded) = write_ids(
+        &svc,
+        vec![session_store("signed_cookies", CHANGE_AT, EXPLICIT)],
+    )
+    .await
+    .remove(0);
+    assert_eq!(superseded, std::slice::from_ref(&old));
+    assert_replaced(&svc, &old, &new).await;
+
+    let visible_at = async |iso: Option<&str>| {
+        let view = crate::service::service::read::NodeView {
+            revision: None,
+            as_of_ms: iso.and_then(crate::core::temporal::parse_instant),
+        };
+        svc.visible_nodes(view, None)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_iter()
+            .map(|node| node.id)
+            .filter(|id| *id == old || *id == new)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        visible_at(Some("2026-05-14T00:00:00.000Z")).await,
+        std::slice::from_ref(&old)
+    );
+    assert_eq!(
+        visible_at(Some("2026-05-16T00:00:00.000Z")).await,
+        std::slice::from_ref(&new)
+    );
+    assert_eq!(visible_at(None).await, std::slice::from_ref(&new));
+
+    let (_, superseded) = write_ids(
+        &svc,
+        vec![session_store(
+            "postgres",
+            "2026-05-20T00:00:00.000Z",
+            EXPLICIT,
+        )],
+    )
+    .await
+    .remove(0);
+    assert_eq!(superseded, std::slice::from_ref(&new));
+    assert_eq!(
+        stored(&svc, &old).await.frontmatter.superseded_by(),
+        Some(new.as_str()),
+        "a closed fact keeps its first successor"
+    );
+}
+
+#[tokio::test]
+async fn an_explicit_changed_value_retires_the_old_fact_within_one_batch() {
+    let dir = temp_dir("superaligned-explicit-within-");
+    let svc = open_service(&dir);
+    let written = write_ids(
+        &svc,
+        vec![
+            redis_since_april(),
+            session_store("signed_cookies", CHANGE_AT, EXPLICIT),
+        ],
+    )
+    .await;
+    assert_eq!(written[1].1, [written[0].0.clone()]);
+    assert_replaced(&svc, &written[0].0, &written[1].0).await;
+}
+
+#[tokio::test]
+async fn a_changed_value_without_an_explicit_condition_keeps_both_facts() {
+    for condition in [WriteCondition::Always, WriteCondition::IfAbsentByHash] {
+        let dir = temp_dir("superaligned-plain-changed-");
+        let svc = open_service(&dir);
+        let written = write_ids(
+            &svc,
+            vec![
+                redis_since_april(),
+                session_store("signed_cookies", CHANGE_AT, condition),
+            ],
+        )
+        .await;
+        assert_eq!(written[1].1, Vec::<String>::new());
+        assert_open(&svc, &written[0].0).await;
+        assert_open(&svc, &written[1].0).await;
+    }
+}
+
+#[tokio::test]
+async fn an_explicit_write_leaves_facts_of_other_workspaces_open() {
+    for value in ["signed_cookies", "redis"] {
+        for (older, newer) in [
+            (
+                in_workspace(redis_since_april(), "atlas"),
+                in_workspace(session_store(value, CHANGE_AT, EXPLICIT), "orbit"),
+            ),
+            (
+                redis_since_april(),
+                in_workspace(session_store(value, CHANGE_AT, EXPLICIT), "orbit"),
+            ),
+            (
+                in_workspace(redis_since_april(), "atlas"),
+                session_store(value, CHANGE_AT, EXPLICIT),
+            ),
+        ] {
+            let dir = temp_dir("superaligned-explicit-workspace-");
+            let svc = open_service(&dir);
+            let old = write_ids(&svc, vec![older]).await.remove(0).0;
+            let (_, superseded) = write_ids(&svc, vec![newer]).await.remove(0);
+            assert_eq!(superseded, Vec::<String>::new(), "{value}");
+            assert_open(&svc, &old).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_plain_write_of_an_identical_value_still_crosses_workspaces() {
+    let dir = temp_dir("superaligned-plain-workspace-");
+    let svc = open_service(&dir);
+    let old = write_ids(&svc, vec![in_workspace(redis_since_april(), "atlas")])
+        .await
+        .remove(0)
+        .0;
+    let mut restated = in_workspace(
+        session_store("redis", CHANGE_AT, WriteCondition::Always),
+        "orbit",
+    );
+    restated.content = "orbit also keeps checkout sessions in redis".to_owned();
+    let (_, superseded) = write_ids(&svc, vec![restated]).await.remove(0);
+    assert_eq!(superseded, [old]);
+}
+
+#[tokio::test]
+async fn an_explicit_write_that_is_not_newer_leaves_the_stored_fact_open() {
+    for valid_at in ["2026-03-01T00:00:00.000Z", "2026-04-01T00:00:00.000Z"] {
+        let dir = temp_dir("superaligned-explicit-late-");
+        let svc = open_service(&dir);
+        let stored_first = write_ids(&svc, vec![redis_since_april()]).await.remove(0).0;
+        let (_, superseded) = write_ids(&svc, vec![session_store("memcached", valid_at, EXPLICIT)])
+            .await
+            .remove(0);
+        assert_eq!(superseded, Vec::<String>::new());
+        assert_open(&svc, &stored_first).await;
+    }
 }

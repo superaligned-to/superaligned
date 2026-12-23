@@ -1,4 +1,7 @@
+use std::collections::BTreeSet;
+
 use crate::core::entity_alias::normalize_entity;
+use crate::core::rank::canonical_workspace;
 use crate::core::temporal::effective_valid_at;
 use crate::core::types::{MemoryFile, MemoryFrontmatter, SupersessionCause};
 use serde_json::Value;
@@ -58,12 +61,67 @@ pub struct SupersessionPlan {
     pub invalid_at: String,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct ReplacementIdentity<'a> {
+    namespace: &'a str,
+    entity: String,
+    attribute_keys: BTreeSet<&'a str>,
+    workspace: String,
+}
+
+impl<'a> ReplacementIdentity<'a> {
+    fn of(fm: &'a MemoryFrontmatter) -> Option<Self> {
+        let text = |field: &str| fm.get(field).and_then(Value::as_str).unwrap_or_default();
+        let namespace = text("namespace").trim();
+        let entity = normalize_entity(text("entityRef"));
+        let attribute_keys: BTreeSet<&str> = fm
+            .get("structuredAttributes")
+            .and_then(Value::as_object)?
+            .keys()
+            .map(String::as_str)
+            .collect();
+        if namespace.is_empty() || entity.is_empty() || attribute_keys.is_empty() {
+            return None;
+        }
+        Some(Self {
+            namespace,
+            entity,
+            attribute_keys,
+            workspace: canonical_workspace(text("workspace"), None),
+        })
+    }
+}
+
+fn subjects_conflict(a: &MemoryFrontmatter, b: &MemoryFrontmatter) -> bool {
+    let subject_of = |fm: &MemoryFrontmatter| {
+        fm.get("subject")
+            .and_then(Value::as_str)
+            .map(|subject| subject.trim().to_owned())
+            .filter(|subject| !subject.is_empty())
+    };
+    matches!((subject_of(a), subject_of(b)), (Some(a), Some(b)) if a != b)
+}
+
 #[must_use]
 pub fn plan_supersession(
     candidate: &MemoryFrontmatter,
     corpus: &[MemoryFile],
 ) -> Vec<SupersessionPlan> {
-    plan(candidate, corpus, &supersession_key)
+    plan_same_key(candidate, corpus, &supersession_key)
+}
+
+#[must_use]
+pub fn plan_explicit_replacement(
+    candidate: &MemoryFrontmatter,
+    corpus: &[MemoryFile],
+) -> Vec<SupersessionPlan> {
+    let Some(identity) = ReplacementIdentity::of(candidate) else {
+        return Vec::new();
+    };
+    plan(candidate, corpus, &|existing| {
+        ReplacementIdentity::of(existing).as_ref() == Some(&identity)
+            && !subjects_conflict(candidate, existing)
+    })
 }
 
 #[must_use]
@@ -71,10 +129,10 @@ pub fn plan_contradictions(
     candidate: &MemoryFrontmatter,
     corpus: &[MemoryFile],
 ) -> Vec<SupersessionPlan> {
-    plan(candidate, corpus, &claim_key)
+    plan_same_key(candidate, corpus, &claim_key)
 }
 
-fn plan(
+fn plan_same_key(
     candidate: &MemoryFrontmatter,
     corpus: &[MemoryFile],
     key_of: &dyn Fn(&MemoryFrontmatter, Resolve<'_>) -> Option<String>,
@@ -82,6 +140,16 @@ fn plan(
     let Some(key) = key_of(candidate, None) else {
         return Vec::new();
     };
+    plan(candidate, corpus, &|existing| {
+        key_of(existing, None).as_deref() == Some(key.as_str())
+    })
+}
+
+fn plan(
+    candidate: &MemoryFrontmatter,
+    corpus: &[MemoryFile],
+    is_predecessor: &dyn Fn(&MemoryFrontmatter) -> bool,
+) -> Vec<SupersessionPlan> {
     let Some(candidate_valid_at) =
         effective_valid_at(candidate).and_then(crate::core::temporal::parse_instant)
     else {
@@ -93,7 +161,7 @@ fn plan(
         if existing.frontmatter.id() == candidate.id() {
             continue;
         }
-        if key_of(&existing.frontmatter, None).as_deref() != Some(key.as_str()) {
+        if !is_predecessor(&existing.frontmatter) {
             continue;
         }
         if existing.frontmatter.get("invalid_at").is_some() {
@@ -611,5 +679,146 @@ mod tests {
         let plans = plan_supersession(&candidate, &[older]);
         assert_eq!(plans.len(), 1);
         assert_eq!(plans[0].predecessor.frontmatter.id(), Some("mem-mixed"));
+    }
+
+    const REDIS: &str = "{\"session_store\":\"redis\"}";
+    const COOKIES: &str = "{\"session_store\":\"signed_cookies\"}";
+    const EARLIER: &str = "2026-03-01T00:00:00.000Z";
+    const LATER: &str = "2026-06-01T00:00:00.000Z";
+
+    fn stated(id: &str, valid_at: &str, over: &[(&str, Value)]) -> MemoryFrontmatter {
+        let mut fm = frontmatter(
+            id,
+            &[
+                ("entityRef", "service:checkout".into()),
+                ("valid_at", valid_at.into()),
+            ],
+        );
+        for (key, value) in over {
+            fm.set(*key, value.clone());
+        }
+        fm
+    }
+
+    fn explicitly_replaces(older: &[(&str, Value)], newer: &[(&str, Value)]) -> bool {
+        let mut old = stated("old", EARLIER, &[("structuredAttributes", attrs(REDIS))]);
+        for (key, value) in older {
+            old.set(*key, value.clone());
+        }
+        let mut new = stated("new", LATER, &[("structuredAttributes", attrs(COOKIES))]);
+        for (key, value) in newer {
+            new.set(*key, value.clone());
+        }
+        !plan_explicit_replacement(&new, &[file(old)]).is_empty()
+    }
+
+    #[test]
+    fn an_explicit_replacement_matches_a_changed_value_that_plain_planning_ignores() {
+        let old = file(stated(
+            "old",
+            EARLIER,
+            &[("structuredAttributes", attrs(REDIS))],
+        ));
+        let new = stated("new", LATER, &[("structuredAttributes", attrs(COOKIES))]);
+        assert_eq!(
+            plan_explicit_replacement(&new, std::slice::from_ref(&old)),
+            [SupersessionPlan {
+                predecessor: old.clone(),
+                invalid_at: LATER.to_owned(),
+            }]
+        );
+        assert_eq!(plan_supersession(&new, std::slice::from_ref(&old)), []);
+        assert_eq!(plan_contradictions(&new, &[old]), []);
+    }
+
+    #[test]
+    fn an_explicit_replacement_needs_the_same_set_of_attribute_keys_in_any_order() {
+        let keyed = |older: &str, newer: &str| {
+            explicitly_replaces(
+                &[("structuredAttributes", attrs(older))],
+                &[("structuredAttributes", attrs(newer))],
+            )
+        };
+        assert!(keyed(
+            "{\"a\":\"1\",\"b\":\"2\"}",
+            "{\"b\":\"3\",\"a\":\"4\"}"
+        ));
+        assert!(!keyed("{\"a\":\"1\"}", "{\"a\":\"1\",\"b\":\"2\"}"));
+        assert!(!keyed("{\"a\":\"1\",\"b\":\"2\"}", "{\"a\":\"1\"}"));
+        assert!(!keyed("{\"a&b\":\"1\"}", "{\"a\":\"1\",\"b\":\"2\"}"));
+        assert!(!keyed("{}", "{}"));
+    }
+
+    #[test]
+    fn an_explicit_replacement_stays_within_one_entity_and_namespace() {
+        assert!(explicitly_replaces(
+            &[("entityRef", " Service:Checkout ".into())],
+            &[]
+        ));
+        assert!(!explicitly_replaces(
+            &[("entityRef", "service:billing".into())],
+            &[]
+        ));
+        assert!(!explicitly_replaces(&[("namespace", "other".into())], &[]));
+        assert!(!explicitly_replaces(
+            &[("namespace", "".into())],
+            &[("namespace", "".into())]
+        ));
+    }
+
+    #[test]
+    fn an_explicit_replacement_stays_within_one_workspace() {
+        let across = |older: &str, newer: &str| {
+            explicitly_replaces(
+                &[("workspace", older.into())],
+                &[("workspace", newer.into())],
+            )
+        };
+        assert!(across("project:orbit", "orbit"));
+        assert!(across("Orbit", "orbit"));
+        assert!(!across("orbit", "atlas"));
+        assert!(!across("orbit", ""));
+        assert!(!across("", "orbit"));
+        assert!(!explicitly_replaces(&[("workspace", "orbit".into())], &[]));
+        assert!(!explicitly_replaces(&[], &[("workspace", "orbit".into())]));
+        assert!(explicitly_replaces(&[("workspace", "  ".into())], &[]));
+        assert!(!explicitly_replaces(
+            &[("workspace", "orbit".into())],
+            &[
+                ("workspace", "atlas".into()),
+                ("structuredAttributes", attrs(REDIS))
+            ]
+        ));
+    }
+
+    #[test]
+    fn an_explicit_replacement_ignores_category_and_respects_conflicting_subjects() {
+        assert!(explicitly_replaces(
+            &[("category", "decision".into())],
+            &[("category", "fact".into())]
+        ));
+        assert!(!explicitly_replaces(
+            &[("subject", "user".into())],
+            &[("subject", "agent".into())]
+        ));
+        assert!(explicitly_replaces(
+            &[("subject", "user".into())],
+            &[("subject", "user".into())]
+        ));
+        assert!(explicitly_replaces(&[("subject", "user".into())], &[]));
+        assert!(explicitly_replaces(&[], &[("subject", "user".into())]));
+    }
+
+    #[test]
+    fn an_explicit_replacement_only_closes_open_and_strictly_older_facts() {
+        assert!(!explicitly_replaces(&[("valid_at", LATER.into())], &[]));
+        assert!(!explicitly_replaces(
+            &[("valid_at", "2026-07-01T00:00:00.000Z".into())],
+            &[]
+        ));
+        assert!(!explicitly_replaces(
+            &[("invalid_at", "2026-04-01T00:00:00.000Z".into())],
+            &[]
+        ));
     }
 }
