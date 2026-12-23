@@ -447,14 +447,46 @@ pub fn repo_refs(content: &str) -> RepoRefs {
             push_unique(&mut out.scripts, s);
         }
     }
-    if words.iter().any(|w| w.starts_with("toolchain")) {
-        for tok in &toks {
-            if is_toolchain_pin(tok) {
-                push_unique(&mut out.toolchains, tok);
-            }
+    let rust_context = words
+        .iter()
+        .any(|w| w.starts_with("toolchain") || matches!(*w, "rust" | "rustc" | "rustup"));
+    for tok in &toks {
+        if is_nightly_pin(tok) || (rust_context && is_toolchain_pin(tok)) {
+            push_unique(&mut out.toolchains, tok);
         }
     }
     out
+}
+
+#[must_use]
+pub fn repo_anchor_applies(mem_ws: Option<&str>, content: &str, scope_ws: Option<&str>) -> bool {
+    if mem_ws.is_some() {
+        return mem_ws == scope_ws;
+    }
+    let Some(ws) = scope_ws.map(str::trim).filter(|w| w.len() >= 3) else {
+        return false;
+    };
+    contains_ascii_ident(content, ws)
+}
+
+fn contains_ascii_ident(haystack: &str, needle: &str) -> bool {
+    let h = haystack.to_ascii_lowercase();
+    let n = needle.to_ascii_lowercase();
+    let hb = h.as_bytes();
+    let nlen = n.len();
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
+    let mut from = 0usize;
+    while let Some(rel) = h[from..].find(&n) {
+        let start = from + rel;
+        let end = start + nlen;
+        let left_ok = start == 0 || !is_ident(hb[start - 1]);
+        let right_ok = end == hb.len() || !is_ident(hb[end]);
+        if left_ok && right_ok {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
 }
 
 fn tokens(content: &str) -> Vec<&str> {
@@ -514,14 +546,21 @@ fn script_name<'a>(rest: &[&'a str]) -> Option<&'a str> {
     (valid && !PNPM_BUILTINS.contains(&name)).then_some(name)
 }
 
+fn is_nightly_pin(tok: &str) -> bool {
+    let Some(date) = tok.strip_prefix("nightly-") else {
+        return false;
+    };
+    let parts: Vec<&str> = date.split('-').collect();
+    parts.len() == 3
+        && [4, 2, 2]
+            .iter()
+            .zip(&parts)
+            .all(|(n, p)| p.len() == *n && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn is_toolchain_pin(tok: &str) -> bool {
-    if let Some(date) = tok.strip_prefix("nightly-") {
-        let parts: Vec<&str> = date.split('-').collect();
-        return parts.len() == 3
-            && [4, 2, 2]
-                .iter()
-                .zip(&parts)
-                .all(|(n, p)| p.len() == *n && p.bytes().all(|b| b.is_ascii_digit()));
+    if is_nightly_pin(tok) {
+        return true;
     }
     let parts: Vec<&str> = tok.split('.').collect();
     parts.len() == 3
@@ -767,14 +806,45 @@ mod tests {
     }
 
     #[test]
-    fn repo_refs_extracts_toolchain_pins_only_when_toolchain_is_mentioned() {
+    fn repo_refs_extracts_bare_nightly_and_rust_context_toolchain_pins() {
         let r = repo_refs("CI uses the nightly-2026-06-20 toolchain, not 1.98.0.");
         assert_eq!(r.toolchains, v(&["nightly-2026-06-20", "1.98.0"]));
-        assert!(
-            repo_refs("Released 1.2.3 on nightly-2026-06-20")
-                .toolchains
-                .is_empty()
+        let bare = repo_refs(
+            "The superaligned Rust workspace is Rust 2024 on nightly-2026-06-20 and denies unwrap_used.",
         );
+        assert_eq!(bare.toolchains, v(&["nightly-2026-06-20"]));
+        let rust_semver = repo_refs("Workspace pins Rust 1.98.0.");
+        assert_eq!(rust_semver.toolchains, v(&["1.98.0"]));
+        assert!(repo_refs("Released 1.2.3 on Tuesday").toolchains.is_empty());
+    }
+
+    #[test]
+    fn repo_anchor_applies_matches_workspace_or_untagged_repo_mention() {
+        assert!(repo_anchor_applies(
+            Some("superaligned"),
+            "anything",
+            Some("superaligned")
+        ));
+        assert!(!repo_anchor_applies(
+            Some("endurance"),
+            "The superaligned Rust workspace",
+            Some("superaligned")
+        ));
+        assert!(repo_anchor_applies(
+            None,
+            "The superaligned Rust workspace is Rust 2024 on nightly-2026-06-20.",
+            Some("superaligned")
+        ));
+        assert!(!repo_anchor_applies(
+            None,
+            "The superaligned-platform repo uses pnpm.",
+            Some("superaligned")
+        ));
+        assert!(!repo_anchor_applies(
+            None,
+            "Generic note",
+            Some("superaligned")
+        ));
     }
 
     #[test]

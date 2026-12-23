@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -499,6 +500,7 @@ pub struct CuratorTrigger {
     pub kind: CuratorTriggerKind,
     pub graph: String,
     pub workspace: Option<String>,
+    pub workspace_path: Option<PathBuf>,
     pub isolated_group_ws: Option<String>,
     pub agent: Option<String>,
     pub agent_id: Option<String>,
@@ -515,6 +517,7 @@ struct CuratorMetrics {
     dropped_ungrounded: AtomicU64,
     rewrites_rejected: AtomicU64,
     dropped_dedup: AtomicU64,
+    dropped_stale: AtomicU64,
     errors: AtomicU64,
     timeouts: AtomicU64,
 }
@@ -528,6 +531,7 @@ pub struct CuratorMetricsSnapshot {
     pub dropped_ungrounded: u64,
     pub rewrites_rejected: u64,
     pub dropped_dedup: u64,
+    pub dropped_stale: u64,
     pub errors: u64,
     pub timeouts: u64,
 }
@@ -547,6 +551,7 @@ struct CuratorInner {
     min_relevance: Option<f64>,
     client: Client,
     http: Option<reqwest::Client>,
+    anchors: Arc<crate::anchors::Cache>,
     permits: Arc<Semaphore>,
     outbox: SessionOutbox,
     runners: Mutex<HashMap<String, SessionRunnerState>>,
@@ -888,7 +893,7 @@ fn build_user_prompt(
 
 impl Curator {
     pub fn new(cfg: CuratorConfig, client: Client) -> Result<Self, String> {
-        Self::new_with_options(cfg, client, true, None, false)
+        Self::new_with_options(cfg, client, true, None, false, Arc::default())
     }
 
     pub fn new_with_options(
@@ -897,6 +902,7 @@ impl Curator {
         strict_workspace: bool,
         min_relevance: Option<f64>,
         allow_dm_in_groups: bool,
+        anchors: Arc<crate::anchors::Cache>,
     ) -> Result<Self, String> {
         let enabled = cfg.mode == CuratorMode::Async
             && cfg
@@ -923,6 +929,7 @@ impl Curator {
                 min_relevance,
                 client,
                 http,
+                anchors,
                 permits: Arc::new(Semaphore::new(MAX_CONCURRENT_CURATOR_RUNS)),
                 outbox: SessionOutbox::new(),
                 runners: Mutex::new(HashMap::new()),
@@ -964,6 +971,7 @@ impl Curator {
                 .load(Ordering::Relaxed),
             rewrites_rejected: self.inner.metrics.rewrites_rejected.load(Ordering::Relaxed),
             dropped_dedup: self.inner.metrics.dropped_dedup.load(Ordering::Relaxed),
+            dropped_stale: self.inner.metrics.dropped_stale.load(Ordering::Relaxed),
             errors: self.inner.metrics.errors.load(Ordering::Relaxed),
             timeouts: self.inner.metrics.timeouts.load(Ordering::Relaxed),
         }
@@ -1124,6 +1132,70 @@ impl Curator {
     }
 }
 
+async fn filter_stale_candidates(
+    anchors: &Arc<crate::anchors::Cache>,
+    cwd: Option<PathBuf>,
+    scope_ws: Option<&str>,
+    mut candidates: Vec<RecalledMemory>,
+) -> (Vec<RecalledMemory>, usize) {
+    let Some(cwd) = cwd else {
+        return (candidates, 0);
+    };
+    let code_anchors: Vec<crate::anchors::Anchor> = candidates
+        .iter()
+        .filter(|m| {
+            !m.code_paths.is_empty()
+                && crate::anchors::repo_anchor_applies(m.workspace.as_deref(), &m.content, scope_ws)
+        })
+        .map(|m| crate::anchors::Anchor {
+            id: m.id.clone(),
+            paths: m.code_paths.clone(),
+            symbols: m.code_symbols.clone(),
+        })
+        .collect();
+    let repo_items: Vec<(String, String)> = candidates
+        .iter()
+        .filter(|m| {
+            crate::anchors::repo_anchor_applies(m.workspace.as_deref(), &m.content, scope_ws)
+        })
+        .map(|m| (m.id.clone(), m.content.clone()))
+        .collect();
+    if code_anchors.is_empty() && repo_items.is_empty() {
+        return (candidates, 0);
+    }
+    let cache = Arc::clone(anchors);
+    let stale_ids: HashSet<String> = tokio::task::spawn_blocking(move || {
+        let code_stale = if code_anchors.is_empty() {
+            Vec::new()
+        } else {
+            crate::anchors::check(&cache, &cwd, &code_anchors)
+        };
+        let code_id_set: HashSet<String> = code_stale.iter().map(|(id, _)| id.clone()).collect();
+        let remaining_repo: Vec<(String, String)> = repo_items
+            .into_iter()
+            .filter(|(id, _)| !code_id_set.contains(id))
+            .collect();
+        let repo_stale = if remaining_repo.is_empty() {
+            Vec::new()
+        } else {
+            crate::anchors::check_repo_refs(&cache, &cwd, &remaining_repo)
+        };
+        code_id_set
+            .into_iter()
+            .chain(repo_stale.into_iter().map(|(id, _)| id))
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
+    if stale_ids.is_empty() {
+        return (candidates, 0);
+    }
+    let before = candidates.len();
+    candidates.retain(|m| !stale_ids.contains(&m.id));
+    let dropped = before.saturating_sub(candidates.len());
+    (candidates, dropped)
+}
+
 impl CuratorInner {
     fn safe_error_snippet(&self, raw: &str) -> String {
         let redacted = crate::agent::redact_secrets(
@@ -1216,6 +1288,18 @@ impl CuratorInner {
                     && admits_role(&m.tags, trigger.agent_id.as_deref())
             })
             .collect();
+        let (candidates, dropped_stale) = filter_stale_candidates(
+            &self.anchors,
+            trigger.workspace_path.clone(),
+            trigger.workspace.as_deref(),
+            candidates,
+        )
+        .await;
+        if dropped_stale > 0 {
+            self.metrics
+                .dropped_stale
+                .fetch_add(dropped_stale as u64, Ordering::Relaxed);
+        }
         if candidates.is_empty() {
             return;
         }
@@ -1714,6 +1798,7 @@ mod tests {
             kind: CuratorTriggerKind::Prompt,
             graph: "default".to_owned(),
             workspace: Some("repo".to_owned()),
+            workspace_path: None,
             isolated_group_ws: None,
             agent: None,
             agent_id: None,
@@ -1759,5 +1844,41 @@ mod tests {
             "ended session leaked in runners"
         );
         assert_eq!(curator.outbox().len_for("s-end"), 0);
+    }
+
+    #[tokio::test]
+    async fn filter_stale_candidates_drops_stale_untagged_toolchain_memory() {
+        let dir = std::env::temp_dir().join(format!("sa-curator-stale-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            dir.join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.98.0\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let stale: RecalledMemory = serde_json::from_value(json!({
+            "id": "mem-264ec255",
+            "content": "The superaligned Rust workspace is Rust 2024 on nightly-2026-06-20 and denies unwrap_used.",
+            "category": "fact"
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let fresh: RecalledMemory = serde_json::from_value(json!({
+            "id": "mem-keep",
+            "content": "Superaligned commits use conventional single-line titles.",
+            "category": "preference",
+            "workspace": "superaligned"
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let cache = Arc::new(crate::anchors::Cache::default());
+        let (kept, dropped) = filter_stale_candidates(
+            &cache,
+            Some(dir.clone()),
+            Some("superaligned"),
+            vec![stale, fresh],
+        )
+        .await;
+        assert_eq!(dropped, 1);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].id, "mem-keep");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
