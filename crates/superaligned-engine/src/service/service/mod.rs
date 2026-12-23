@@ -4,6 +4,8 @@ use crate::core::vocab::Vocabulary;
 
 mod agent;
 mod batch;
+#[cfg(test)]
+mod changed_facts_tests;
 pub(crate) mod channels;
 mod clock;
 mod consolidate;

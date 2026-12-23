@@ -1,0 +1,1382 @@
+{
+  "reversals": [
+    {
+      "id": "session-store",
+      "question": "Where does the checkout service keep user sessions?",
+      "old": {
+        "entity": "service:checkout",
+        "attribute": "session_store",
+        "value": "redis",
+        "text": "Checkout keeps user sessions in a shared Redis cluster.",
+        "valid_at": "2026-01-12T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "service:checkout",
+        "attribute": "session_store",
+        "value": "signed-cookies",
+        "text": "User sessions for checkout now travel in signed cookies, with nothing stored server side.",
+        "valid_at": "2026-05-14T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "deploy-target",
+      "question": "Where is the storefront deployed?",
+      "old": {
+        "entity": "service:storefront",
+        "attribute": "deploy_target",
+        "value": "heroku",
+        "text": "The storefront is deployed to Heroku dynos.",
+        "valid_at": "2025-11-03T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "service:storefront",
+        "attribute": "deploy_target",
+        "value": "fly",
+        "text": "The storefront is deployed to Fly machines.",
+        "valid_at": "2026-05-11T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "package-manager",
+      "question": "Which package manager does atlas use?",
+      "old": {
+        "entity": "project:atlas",
+        "attribute": "package_manager",
+        "value": "yarn",
+        "text": "Use yarn as the package manager in the atlas repository.",
+        "valid_at": "2025-09-20T00:00:00.000Z",
+        "category": "preference"
+      },
+      "new": {
+        "entity": "project:atlas",
+        "attribute": "package_manager",
+        "value": "pnpm",
+        "text": "Atlas no longer uses yarn; pnpm is the package manager.",
+        "valid_at": "2026-05-09T00:00:00.000Z",
+        "category": "preference"
+      }
+    },
+    {
+      "id": "service-owner",
+      "question": "Who owns the billing service?",
+      "old": {
+        "entity": "service:billing",
+        "attribute": "owner",
+        "value": "marta",
+        "text": "Marta owns the billing service and reviews its changes.",
+        "valid_at": "2026-02-02T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "service:billing",
+        "attribute": "owner",
+        "value": "deniz",
+        "text": "Deniz took over billing from the payments squad and is the service owner.",
+        "valid_at": "2026-05-12T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "team-plan-price",
+      "question": "What does the team plan cost per month?",
+      "old": {
+        "entity": "product:teamplan",
+        "attribute": "monthly_price",
+        "value": "29-eur",
+        "text": "The team plan costs 29 EUR per seat per month.",
+        "valid_at": "2025-12-01T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "product:teamplan",
+        "attribute": "monthly_price",
+        "value": "39-eur",
+        "text": "The team plan costs 39 EUR per seat per month.",
+        "valid_at": "2026-05-15T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "planning-day",
+      "question": "Which day is the platform planning meeting?",
+      "old": {
+        "entity": "team:platform",
+        "attribute": "planning_day",
+        "value": "monday",
+        "text": "The platform team holds its weekly planning meeting on Monday at ten in the small meeting room.",
+        "valid_at": "2026-01-05T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "team:platform",
+        "attribute": "planning_day",
+        "value": "friday",
+        "text": "The platform team holds its weekly planning meeting on Friday at ten in the small meeting room.",
+        "valid_at": "2026-05-08T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "primary-database",
+      "question": "What database holds catalog data?",
+      "old": {
+        "entity": "service:catalog",
+        "attribute": "database",
+        "value": "mongodb",
+        "text": "Catalog data lives in MongoDB because product shapes vary a lot.",
+        "valid_at": "2025-08-18T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "service:catalog",
+        "attribute": "database",
+        "value": "postgres",
+        "text": "We picked Postgres as the catalog database after the reporting joins became painful.",
+        "valid_at": "2026-05-06T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "ci-provider",
+      "question": "Where do beacon builds run?",
+      "old": {
+        "entity": "project:beacon",
+        "attribute": "ci_provider",
+        "value": "circleci",
+        "text": "Beacon builds run on CircleCI.",
+        "valid_at": "2025-10-10T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "project:beacon",
+        "attribute": "ci_provider",
+        "value": "github-actions",
+        "text": "Beacon builds run on GitHub Actions.",
+        "valid_at": "2026-05-13T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "hosting-region",
+      "question": "Which region hosts the ledger service?",
+      "old": {
+        "entity": "service:ledger",
+        "attribute": "region",
+        "value": "northern-virginia",
+        "text": "The ledger service runs in the Northern Virginia region behind the shared ingress gateway with autoscaling enabled for its worker pool.",
+        "valid_at": "2025-12-15T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "service:ledger",
+        "attribute": "region",
+        "value": "ireland",
+        "text": "The ledger service runs in the Ireland region behind the shared ingress gateway with autoscaling enabled for its worker pool.",
+        "valid_at": "2026-05-10T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "log-retention",
+      "question": "How long are audit logs retained?",
+      "old": {
+        "entity": "service:audit",
+        "attribute": "retention_period",
+        "value": "30-days",
+        "text": "Audit logs are retained for 30 days.",
+        "valid_at": "2026-01-20T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "service:audit",
+        "attribute": "retention_period",
+        "value": "1-year",
+        "text": "Compliance asked for more: audit logs must be retained a full year.",
+        "valid_at": "2026-05-16T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "on-call-lead",
+      "question": "Who is the infra on-call lead?",
+      "old": {
+        "entity": "team:infra",
+        "attribute": "on_call_lead",
+        "value": "priya",
+        "text": "Priya is the infra on-call lead.",
+        "valid_at": "2026-03-01T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "team:infra",
+        "attribute": "on_call_lead",
+        "value": "tomas",
+        "text": "Tomas is the infra on-call lead.",
+        "valid_at": "2026-05-18T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "api-style",
+      "question": "What API style does harbor expose?",
+      "old": {
+        "entity": "project:harbor",
+        "attribute": "api_style",
+        "value": "graphql",
+        "text": "Harbor exposes a GraphQL API to partners.",
+        "valid_at": "2025-07-07T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "project:harbor",
+        "attribute": "api_style",
+        "value": "rest",
+        "text": "Partners found the harbor schema confusing, so its public API is plain REST with JSON.",
+        "valid_at": "2026-05-05T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "licence",
+      "question": "Which licence does lumen use?",
+      "old": {
+        "entity": "project:lumen",
+        "attribute": "licence",
+        "value": "apache-2",
+        "text": "Lumen is released under the Apache 2.0 licence.",
+        "valid_at": "2025-06-30T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "project:lumen",
+        "attribute": "licence",
+        "value": "mit",
+        "text": "Lumen is released under the MIT licence.",
+        "valid_at": "2026-05-07T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "editor-theme",
+      "question": "Which editor theme does Alice like?",
+      "old": {
+        "entity": "user:alice",
+        "attribute": "editor_theme",
+        "value": "dark",
+        "text": "Alice likes a dark editor theme.",
+        "valid_at": "2025-10-01T00:00:00.000Z",
+        "category": "preference"
+      },
+      "new": {
+        "entity": "user:alice",
+        "attribute": "editor_theme",
+        "value": "light",
+        "text": "Bright rooms changed her mind: the editor theme Alice wants is light.",
+        "valid_at": "2026-05-17T00:00:00.000Z",
+        "category": "preference"
+      }
+    },
+    {
+      "id": "morning-drink",
+      "question": "What does Bruno drink in the morning?",
+      "old": {
+        "entity": "user:bruno",
+        "attribute": "morning_drink",
+        "value": "espresso",
+        "text": "Bruno drinks a double espresso every morning.",
+        "valid_at": "2026-01-09T00:00:00.000Z",
+        "category": "preference"
+      },
+      "new": {
+        "entity": "user:bruno",
+        "attribute": "morning_drink",
+        "value": "green-tea",
+        "text": "Bruno stopped having coffee and has green tea in the morning.",
+        "valid_at": "2026-05-12T00:00:00.000Z",
+        "category": "preference"
+      }
+    },
+    {
+      "id": "message-queue",
+      "question": "Which message queue does notifications use?",
+      "old": {
+        "entity": "service:notifications",
+        "attribute": "message_queue",
+        "value": "rabbitmq",
+        "text": "Notifications publishes to RabbitMQ as its message queue.",
+        "valid_at": "2025-09-01T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "service:notifications",
+        "attribute": "message_queue",
+        "value": "sqs",
+        "text": "SQS replaced the self-hosted broker as the notifications message queue.",
+        "valid_at": "2026-05-04T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "frontend-framework",
+      "question": "Which frontend framework is compass built with?",
+      "old": {
+        "entity": "project:compass",
+        "attribute": "frontend_framework",
+        "value": "angular",
+        "text": "The compass frontend is built with the Angular framework.",
+        "valid_at": "2025-05-22T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "project:compass",
+        "attribute": "frontend_framework",
+        "value": "svelte",
+        "text": "The compass frontend is built with the Svelte framework.",
+        "valid_at": "2026-05-10T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "test-runner",
+      "question": "Which test runner do quill unit tests use?",
+      "old": {
+        "entity": "project:quill",
+        "attribute": "test_runner",
+        "value": "jest",
+        "text": "Run quill unit tests with Jest.",
+        "valid_at": "2025-12-08T00:00:00.000Z",
+        "category": "preference"
+      },
+      "new": {
+        "entity": "project:quill",
+        "attribute": "test_runner",
+        "value": "vitest",
+        "text": "Quill moved its test runner to Vitest; Jest was removed.",
+        "valid_at": "2026-05-11T00:00:00.000Z",
+        "category": "preference"
+      }
+    },
+    {
+      "id": "release-cadence",
+      "question": "How often does orbit release?",
+      "old": {
+        "entity": "project:orbit",
+        "attribute": "release_cadence",
+        "value": "monthly",
+        "text": "Orbit makes a release once a month.",
+        "valid_at": "2025-11-11T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "project:orbit",
+        "attribute": "release_cadence",
+        "value": "weekly",
+        "text": "Small batches won: expect an orbit release each Tuesday.",
+        "valid_at": "2026-05-12T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "branching-model",
+      "question": "Does delta keep a develop branch?",
+      "old": {
+        "entity": "project:delta",
+        "attribute": "branching_model",
+        "value": "gitflow",
+        "text": "Delta follows the gitflow branching model with long lived develop and release branches.",
+        "valid_at": "2025-08-02T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "project:delta",
+        "attribute": "branching_model",
+        "value": "trunk-based",
+        "text": "Delta is trunk based: short branches, merged daily, no develop branch.",
+        "valid_at": "2026-05-08T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "auth-provider",
+      "question": "Which provider handles portal login?",
+      "old": {
+        "entity": "service:portal",
+        "attribute": "auth_provider",
+        "value": "auth0",
+        "text": "Portal login is handled by Auth0.",
+        "valid_at": "2025-10-19T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "service:portal",
+        "attribute": "auth_provider",
+        "value": "keycloak",
+        "text": "Portal login is handled by Keycloak.",
+        "valid_at": "2026-05-16T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "cache-ttl",
+      "question": "What is the pricing cache TTL?",
+      "old": {
+        "entity": "service:pricing",
+        "attribute": "cache_ttl",
+        "value": "five-minutes",
+        "text": "The pricing cache TTL is five minutes.",
+        "valid_at": "2026-02-14T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "service:pricing",
+        "attribute": "cache_ttl",
+        "value": "thirty-seconds",
+        "text": "The pricing cache TTL is thirty seconds.",
+        "valid_at": "2026-05-13T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "default-port",
+      "question": "Which port does the gateway listen on?",
+      "old": {
+        "entity": "service:gateway",
+        "attribute": "port",
+        "value": "8080",
+        "text": "The gateway listens on port 8080 for internal traffic from the mesh and serves health checks on the same listener.",
+        "valid_at": "2025-12-20T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "service:gateway",
+        "attribute": "port",
+        "value": "9443",
+        "text": "The gateway listens on port 9443 for internal traffic from the mesh and serves health checks on the same listener.",
+        "valid_at": "2026-05-09T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "rate-limit",
+      "question": "What is the search rate limit?",
+      "old": {
+        "entity": "service:search",
+        "attribute": "rate_limit",
+        "value": "one-hundred",
+        "text": "The search rate limit is one hundred requests per minute for every API key, counted across all replicas of the service.",
+        "valid_at": "2026-01-15T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "service:search",
+        "attribute": "rate_limit",
+        "value": "sixty",
+        "text": "The search rate limit is sixty requests per minute for every API key, counted across all replicas of the service.",
+        "valid_at": "2026-05-14T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "office-city",
+      "question": "Where is the Northwind office?",
+      "old": {
+        "entity": "org:northwind",
+        "attribute": "office_city",
+        "value": "milan",
+        "text": "The Northwind office is in Milan.",
+        "valid_at": "2025-04-01T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "org:northwind",
+        "attribute": "office_city",
+        "value": "turin",
+        "text": "Northwind gave up its lease and opened an office in Turin.",
+        "valid_at": "2026-05-02T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "home-city",
+      "question": "Carla lives in which city?",
+      "old": {
+        "entity": "user:carla",
+        "attribute": "home_city",
+        "value": "lisbon",
+        "text": "Carla lives in Lisbon.",
+        "valid_at": "2025-07-14T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "user:carla",
+        "attribute": "home_city",
+        "value": "porto",
+        "text": "Carla lives in Porto.",
+        "valid_at": "2026-05-03T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "job-title",
+      "question": "What is the role of Diego?",
+      "old": {
+        "entity": "user:diego",
+        "attribute": "job_title",
+        "value": "backend-engineer",
+        "text": "Diego works as a backend engineer.",
+        "valid_at": "2025-09-09T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "user:diego",
+        "attribute": "job_title",
+        "value": "engineering-manager",
+        "text": "Since the reorg the role Diego holds is engineering manager.",
+        "valid_at": "2026-05-19T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "report-format",
+      "question": "How does Elena want reports formatted?",
+      "old": {
+        "entity": "user:elena",
+        "attribute": "report_format",
+        "value": "slides",
+        "text": "Elena wants reports as slides with one chart on each page.",
+        "valid_at": "2026-01-22T00:00:00.000Z",
+        "category": "preference"
+      },
+      "new": {
+        "entity": "user:elena",
+        "attribute": "report_format",
+        "value": "one-page-memo",
+        "text": "Skip the deck; Elena reads a one page memo when reports are due.",
+        "valid_at": "2026-05-15T00:00:00.000Z",
+        "category": "preference"
+      }
+    },
+    {
+      "id": "answer-length",
+      "question": "How long should answers to Farid be?",
+      "old": {
+        "entity": "user:farid",
+        "attribute": "answer_length",
+        "value": "detailed",
+        "text": "Farid prefers detailed answers with full background.",
+        "valid_at": "2026-02-10T00:00:00.000Z",
+        "category": "preference"
+      },
+      "new": {
+        "entity": "user:farid",
+        "attribute": "answer_length",
+        "value": "short",
+        "text": "Farid prefers short answers without background.",
+        "valid_at": "2026-05-16T00:00:00.000Z",
+        "category": "preference"
+      }
+    },
+    {
+      "id": "standup-time",
+      "question": "When is the mobile standup?",
+      "old": {
+        "entity": "team:mobile",
+        "attribute": "standup_time",
+        "value": "0930",
+        "text": "Mobile standup is at 09:30.",
+        "valid_at": "2026-01-07T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "team:mobile",
+        "attribute": "standup_time",
+        "value": "1400",
+        "text": "Mobile standup is at 14:00.",
+        "valid_at": "2026-05-06T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "payment-processor",
+      "question": "Which processor charges cards for payments?",
+      "old": {
+        "entity": "service:payments",
+        "attribute": "payment_processor",
+        "value": "stripe",
+        "text": "Payments charges cards through Stripe.",
+        "valid_at": "2025-08-25T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "service:payments",
+        "attribute": "payment_processor",
+        "value": "adyen",
+        "text": "Adyen is the payment processor since the contract was signed, and cards go there.",
+        "valid_at": "2026-05-18T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "error-tracker",
+      "question": "Where are falcon errors tracked?",
+      "old": {
+        "entity": "project:falcon",
+        "attribute": "error_tracker",
+        "value": "sentry",
+        "text": "Falcon errors are tracked in Sentry.",
+        "valid_at": "2025-10-28T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "project:falcon",
+        "attribute": "error_tracker",
+        "value": "glitchtip",
+        "text": "Falcon errors are tracked in GlitchTip.",
+        "valid_at": "2026-05-07T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "python-version",
+      "question": "Which Python version does gamma run on?",
+      "old": {
+        "entity": "project:gamma",
+        "attribute": "python_version",
+        "value": "3.11",
+        "text": "Gamma runs on Python version 3.11.",
+        "valid_at": "2025-09-30T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "project:gamma",
+        "attribute": "python_version",
+        "value": "3.14",
+        "text": "Gamma runs on Python version 3.14.",
+        "valid_at": "2026-05-10T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "container-runtime",
+      "question": "Which container runtime does helix use locally?",
+      "old": {
+        "entity": "project:helix",
+        "attribute": "container_runtime",
+        "value": "docker-desktop",
+        "text": "Helix developers use Docker Desktop as the local container runtime and share one compose file for all supporting services.",
+        "valid_at": "2025-11-17T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "project:helix",
+        "attribute": "container_runtime",
+        "value": "podman",
+        "text": "Helix developers use Podman as the local container runtime and share one compose file for all supporting services.",
+        "valid_at": "2026-05-08T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "secrets-storage",
+      "question": "Where does the deployer read secrets from?",
+      "old": {
+        "entity": "service:deployer",
+        "attribute": "secrets_storage",
+        "value": "env-files",
+        "text": "The deployer reads secrets from encrypted env files in the repository.",
+        "valid_at": "2025-07-21T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "service:deployer",
+        "attribute": "secrets_storage",
+        "value": "vault",
+        "text": "Do not commit credentials: the deployer fetches secrets from Vault at start.",
+        "valid_at": "2026-05-12T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "feature-flags",
+      "question": "What do we use for feature flags in iris?",
+      "old": {
+        "entity": "project:iris",
+        "attribute": "feature_flag_tool",
+        "value": "launchdarkly",
+        "text": "Iris uses LaunchDarkly for feature flags.",
+        "valid_at": "2025-12-12T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "project:iris",
+        "attribute": "feature_flag_tool",
+        "value": "config-table",
+        "text": "Iris feature flags are rows in our own config table now that the vendor deal lapsed.",
+        "valid_at": "2026-05-17T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "backup-schedule",
+      "question": "When do warehouse backups run?",
+      "old": {
+        "entity": "service:warehouse",
+        "attribute": "backup_schedule",
+        "value": "nightly",
+        "text": "Warehouse backups run every night at two.",
+        "valid_at": "2026-01-30T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "service:warehouse",
+        "attribute": "backup_schedule",
+        "value": "hourly",
+        "text": "Warehouse backups run every hour.",
+        "valid_at": "2026-05-05T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "support-channel",
+      "question": "How do customers contact support?",
+      "old": {
+        "entity": "team:support",
+        "attribute": "contact_channel",
+        "value": "email",
+        "text": "Customers contact support by email.",
+        "valid_at": "2025-10-05T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "team:support",
+        "attribute": "contact_channel",
+        "value": "chat-widget",
+        "text": "The shared inbox is closed, customers contact support from the chat widget inside the app.",
+        "valid_at": "2026-05-13T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "primary-language",
+      "question": "What language is jasper written in?",
+      "old": {
+        "entity": "project:jasper",
+        "attribute": "language",
+        "value": "go",
+        "text": "Jasper is written in the Go language.",
+        "valid_at": "2025-06-11T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "project:jasper",
+        "attribute": "language",
+        "value": "rust",
+        "text": "After the rewrite, Rust is the language for all jasper code.",
+        "valid_at": "2026-05-04T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "css-approach",
+      "question": "How do we write CSS in koala?",
+      "old": {
+        "entity": "project:koala",
+        "attribute": "css_approach",
+        "value": "styled-components",
+        "text": "Write koala CSS with styled components next to each view.",
+        "valid_at": "2025-09-15T00:00:00.000Z",
+        "category": "preference"
+      },
+      "new": {
+        "entity": "project:koala",
+        "attribute": "css_approach",
+        "value": "tailwind",
+        "text": "Koala CSS is Tailwind utilities; avoid runtime styling libraries.",
+        "valid_at": "2026-05-09T00:00:00.000Z",
+        "category": "preference"
+      }
+    },
+    {
+      "id": "commit-style",
+      "question": "How should maple commit messages look?",
+      "old": {
+        "entity": "project:maple",
+        "attribute": "commit_style",
+        "value": "gitmoji",
+        "text": "Maple commit messages start with a gitmoji.",
+        "valid_at": "2025-11-25T00:00:00.000Z",
+        "category": "preference"
+      },
+      "new": {
+        "entity": "project:maple",
+        "attribute": "commit_style",
+        "value": "conventional",
+        "text": "Maple commit messages follow conventional commits.",
+        "valid_at": "2026-05-11T00:00:00.000Z",
+        "category": "preference"
+      }
+    },
+    {
+      "id": "vendor-contact",
+      "question": "Who is the account manager at Acme?",
+      "old": {
+        "entity": "org:acme",
+        "attribute": "account_manager",
+        "value": "johannes-van-der-berg",
+        "text": "Johannes van der Berg is our account manager at Acme and answers contract, invoice and renewal questions within one working day.",
+        "valid_at": "2025-12-03T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "org:acme",
+        "attribute": "account_manager",
+        "value": "lucy",
+        "text": "Lucy is our account manager at Acme and answers contract, invoice and renewal questions within one working day.",
+        "valid_at": "2026-05-15T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "diet",
+      "question": "What food should we order for Gina?",
+      "old": {
+        "entity": "user:gina",
+        "attribute": "diet",
+        "value": "vegetarian",
+        "text": "Order vegetarian food for Gina.",
+        "valid_at": "2025-08-08T00:00:00.000Z",
+        "category": "preference"
+      },
+      "new": {
+        "entity": "user:gina",
+        "attribute": "diet",
+        "value": "anything",
+        "text": "Gina eats meat again, so any food order works for her.",
+        "valid_at": "2026-05-10T00:00:00.000Z",
+        "category": "preference"
+      }
+    },
+    {
+      "id": "travel-seat",
+      "question": "Which seat does Hugo book on flights?",
+      "old": {
+        "entity": "user:hugo",
+        "attribute": "seat",
+        "value": "window",
+        "text": "Hugo books a window seat on flights.",
+        "valid_at": "2025-10-22T00:00:00.000Z",
+        "category": "preference"
+      },
+      "new": {
+        "entity": "user:hugo",
+        "attribute": "seat",
+        "value": "aisle",
+        "text": "Hugo books an aisle seat on flights.",
+        "valid_at": "2026-05-14T00:00:00.000Z",
+        "category": "preference"
+      }
+    },
+    {
+      "id": "launch-date",
+      "question": "When does nimbus launch?",
+      "old": {
+        "entity": "product:nimbus",
+        "attribute": "launch_date",
+        "value": "june",
+        "text": "Nimbus will launch in the second week of June.",
+        "valid_at": "2026-03-10T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "product:nimbus",
+        "attribute": "launch_date",
+        "value": "september",
+        "text": "Legal review slipped; plan for nimbus to launch in September.",
+        "valid_at": "2026-05-19T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "model-hosting",
+      "question": "Where are ranker models hosted?",
+      "old": {
+        "entity": "service:ranker",
+        "attribute": "model_hosting",
+        "value": "gpu-cluster",
+        "text": "Ranker models are hosted on our own GPU cluster.",
+        "valid_at": "2025-11-06T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "service:ranker",
+        "attribute": "model_hosting",
+        "value": "managed-endpoint",
+        "text": "We shut that hardware down, and a managed endpoint is where ranker models get served.",
+        "valid_at": "2026-05-16T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "code-review-rule",
+      "question": "How many approvals does a web pull request need?",
+      "old": {
+        "entity": "team:web",
+        "attribute": "review_policy",
+        "value": "two",
+        "text": "A web pull request needs two approvals before merging.",
+        "valid_at": "2026-01-18T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "team:web",
+        "attribute": "review_policy",
+        "value": "one",
+        "text": "A web pull request needs one approval before merging.",
+        "valid_at": "2026-05-06T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "monitoring",
+      "question": "What monitors the inventory service?",
+      "old": {
+        "entity": "service:inventory",
+        "attribute": "monitoring_tool",
+        "value": "datadog",
+        "text": "Datadog monitors the inventory service.",
+        "valid_at": "2025-09-26T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "service:inventory",
+        "attribute": "monitoring_tool",
+        "value": "grafana",
+        "text": "Datadog is deprecated for inventory; Grafana dashboards monitor the service.",
+        "valid_at": "2026-05-07T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "work-hours",
+      "question": "When can I book meetings with Ines?",
+      "old": {
+        "entity": "user:ines",
+        "attribute": "work_hours",
+        "value": "mornings",
+        "text": "Book meetings with Ines in the morning, before lunch.",
+        "valid_at": "2026-02-05T00:00:00.000Z",
+        "category": "preference"
+      },
+      "new": {
+        "entity": "user:ines",
+        "attribute": "work_hours",
+        "value": "afternoons",
+        "text": "School runs moved, never book Ines early; her meetings go after three.",
+        "valid_at": "2026-05-18T00:00:00.000Z",
+        "category": "preference"
+      }
+    },
+    {
+      "id": "mobile-stack",
+      "question": "What is the otter mobile app built with?",
+      "old": {
+        "entity": "project:otter",
+        "attribute": "mobile_stack",
+        "value": "react-native",
+        "text": "The otter mobile app is built with React Native.",
+        "valid_at": "2025-07-29T00:00:00.000Z",
+        "category": "decision"
+      },
+      "new": {
+        "entity": "project:otter",
+        "attribute": "mobile_stack",
+        "value": "native",
+        "text": "The otter mobile app is two native codebases, Swift and Kotlin.",
+        "valid_at": "2026-05-12T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "data-export",
+      "question": "What file format do report exports use?",
+      "old": {
+        "entity": "service:reports",
+        "attribute": "export_format",
+        "value": "semicolon-separated-csv",
+        "text": "Report exports use the semicolon separated CSV file format and are written to the finance bucket at the end of every month.",
+        "valid_at": "2025-12-28T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "service:reports",
+        "attribute": "export_format",
+        "value": "parquet",
+        "text": "Report exports use the Parquet file format and are written to the finance bucket at the end of every month.",
+        "valid_at": "2026-05-13T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "trial-length",
+      "question": "How long is the starter trial?",
+      "old": {
+        "entity": "product:starter",
+        "attribute": "trial_length",
+        "value": "14-days",
+        "text": "The starter trial lasts 14 days.",
+        "valid_at": "2025-10-14T00:00:00.000Z",
+        "category": "fact"
+      },
+      "new": {
+        "entity": "product:starter",
+        "attribute": "trial_length",
+        "value": "30-days",
+        "text": "The starter trial lasts 30 days.",
+        "valid_at": "2026-05-17T00:00:00.000Z",
+        "category": "fact"
+      }
+    }
+  ],
+  "controls": [
+    {
+      "id": "multi-supported-languages",
+      "kind": "multi_valued",
+      "first": {
+        "question": "Does the helpdesk support Italian?",
+        "entity": "product:helpdesk",
+        "attribute": "supported_language",
+        "value": "italian",
+        "text": "The helpdesk product supports Italian.",
+        "valid_at": "2026-02-01T00:00:00.000Z",
+        "category": "fact"
+      },
+      "second": {
+        "question": "Does the helpdesk support German?",
+        "entity": "product:helpdesk",
+        "attribute": "supported_language",
+        "value": "german",
+        "text": "The helpdesk product supports German.",
+        "valid_at": "2026-05-10T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "multi-team-members",
+      "kind": "multi_valued",
+      "first": {
+        "question": "Is Nora on the design team?",
+        "entity": "team:design",
+        "attribute": "member",
+        "value": "nora",
+        "text": "Nora is a member of the design team.",
+        "valid_at": "2026-01-15T00:00:00.000Z",
+        "category": "fact"
+      },
+      "second": {
+        "question": "Is Oscar on the design team?",
+        "entity": "team:design",
+        "attribute": "member",
+        "value": "oscar",
+        "text": "Oscar joined the design team as a member.",
+        "valid_at": "2026-05-11T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "multi-allergies",
+      "kind": "multi_valued",
+      "first": {
+        "question": "Is Paula allergic to peanuts?",
+        "entity": "user:paula",
+        "attribute": "allergy",
+        "value": "peanuts",
+        "text": "Paula is allergic to peanuts.",
+        "valid_at": "2025-11-01T00:00:00.000Z",
+        "category": "fact"
+      },
+      "second": {
+        "question": "Is Paula allergic to shellfish?",
+        "entity": "user:paula",
+        "attribute": "allergy",
+        "value": "shellfish",
+        "text": "Paula is allergic to shellfish.",
+        "valid_at": "2026-05-12T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "other-entity-port",
+      "kind": "same_key_other_entity",
+      "first": {
+        "question": "Which port does the mailer listen on?",
+        "entity": "service:mailer",
+        "attribute": "port",
+        "value": "7001",
+        "text": "The mailer service listens on port 7001.",
+        "valid_at": "2026-01-10T00:00:00.000Z",
+        "category": "fact"
+      },
+      "second": {
+        "question": "Which port does the scheduler listen on?",
+        "entity": "service:scheduler",
+        "attribute": "port",
+        "value": "7002",
+        "text": "The scheduler service listens on port 7002.",
+        "valid_at": "2026-05-09T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "other-entity-owner",
+      "kind": "same_key_other_entity",
+      "first": {
+        "question": "Who owns invoicing?",
+        "entity": "service:invoicing",
+        "attribute": "owner",
+        "value": "rosa",
+        "text": "Rosa owns the invoicing service.",
+        "valid_at": "2025-12-05T00:00:00.000Z",
+        "category": "fact"
+      },
+      "second": {
+        "question": "Who owns shipping?",
+        "entity": "service:shipping",
+        "attribute": "owner",
+        "value": "stefan",
+        "text": "Stefan owns the shipping service.",
+        "valid_at": "2026-05-08T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "other-entity-database",
+      "kind": "same_key_other_entity",
+      "first": {
+        "question": "Which database does profiles use?",
+        "entity": "service:profiles",
+        "attribute": "database",
+        "value": "mysql",
+        "text": "Profiles stores its rows in the MySQL database.",
+        "valid_at": "2025-10-10T00:00:00.000Z",
+        "category": "decision"
+      },
+      "second": {
+        "question": "Which database does telemetry use?",
+        "entity": "service:telemetry",
+        "attribute": "database",
+        "value": "clickhouse",
+        "text": "Telemetry stores its rows in the ClickHouse database.",
+        "valid_at": "2026-05-13T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "workspace-same-value",
+      "kind": "other_workspace",
+      "first": {
+        "question": "What formatter line width do we use?",
+        "entity": "tool:formatter",
+        "attribute": "line_width",
+        "value": "100",
+        "text": "Keep the formatter line width at 100 columns in the northstar code.",
+        "valid_at": "2026-01-08T00:00:00.000Z",
+        "category": "preference",
+        "workspace": "northstar"
+      },
+      "second": {
+        "question": "What formatter line width do we use?",
+        "entity": "tool:formatter",
+        "attribute": "line_width",
+        "value": "100",
+        "text": "Set the formatter line width to 100 for southgate files.",
+        "valid_at": "2026-05-10T00:00:00.000Z",
+        "category": "preference",
+        "workspace": "southgate"
+      }
+    },
+    {
+      "id": "workspace-deploy-target",
+      "kind": "other_workspace",
+      "first": {
+        "question": "Where is the website deployed?",
+        "entity": "service:website",
+        "attribute": "deploy_target",
+        "value": "netlify",
+        "text": "The website is deployed to Netlify.",
+        "valid_at": "2026-02-12T00:00:00.000Z",
+        "category": "decision",
+        "workspace": "bluebird"
+      },
+      "second": {
+        "question": "Where is the website deployed?",
+        "entity": "service:website",
+        "attribute": "deploy_target",
+        "value": "cloudflare",
+        "text": "The website is deployed to Cloudflare Pages.",
+        "valid_at": "2026-05-11T00:00:00.000Z",
+        "category": "decision",
+        "workspace": "redwood"
+      }
+    },
+    {
+      "id": "workspace-review-style",
+      "kind": "other_workspace",
+      "first": {
+        "question": "How does Quentin want code review feedback?",
+        "entity": "user:quentin",
+        "attribute": "review_style",
+        "value": "inline",
+        "text": "Quentin wants code review feedback as inline comments.",
+        "valid_at": "2025-12-18T00:00:00.000Z",
+        "category": "preference",
+        "workspace": "maplewood"
+      },
+      "second": {
+        "question": "How does Quentin want code review feedback?",
+        "entity": "user:quentin",
+        "attribute": "review_style",
+        "value": "summary",
+        "text": "Quentin wants code review feedback as a single summary.",
+        "valid_at": "2026-05-14T00:00:00.000Z",
+        "category": "preference",
+        "workspace": "oakfield"
+      }
+    },
+    {
+      "id": "unrelated-service-facts",
+      "kind": "unrelated_fact",
+      "first": {
+        "question": "What is the largest file uploads accepts?",
+        "entity": "service:uploads",
+        "attribute": "max_file_size",
+        "value": "50-mb",
+        "text": "Uploads accepts files up to 50 MB.",
+        "valid_at": "2026-01-25T00:00:00.000Z",
+        "category": "fact"
+      },
+      "second": {
+        "question": "Which runtime does uploads run on?",
+        "entity": "service:uploads",
+        "attribute": "runtime",
+        "value": "node-24",
+        "text": "Uploads runs on the Node 24 runtime.",
+        "valid_at": "2026-05-12T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "unrelated-person-facts",
+      "kind": "unrelated_fact",
+      "first": {
+        "question": "When is the birthday of Renata?",
+        "entity": "user:renata",
+        "attribute": "birthday",
+        "value": "march-3",
+        "text": "The birthday of Renata is on March 3.",
+        "valid_at": "2025-10-30T00:00:00.000Z",
+        "category": "fact"
+      },
+      "second": {
+        "question": "Which laptop does Renata have?",
+        "entity": "user:renata",
+        "attribute": "laptop",
+        "value": "thinkpad",
+        "text": "Renata has a ThinkPad laptop.",
+        "valid_at": "2026-05-06T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "unrelated-project-decisions",
+      "kind": "unrelated_fact",
+      "first": {
+        "question": "What builds the tundra documentation?",
+        "entity": "project:tundra",
+        "attribute": "docs_tool",
+        "value": "mkdocs",
+        "text": "Tundra documentation is built with MkDocs.",
+        "valid_at": "2025-11-20T00:00:00.000Z",
+        "category": "decision"
+      },
+      "second": {
+        "question": "How are tundra releases versioned?",
+        "entity": "project:tundra",
+        "attribute": "versioning",
+        "value": "calver",
+        "text": "Tundra releases use calendar versioning.",
+        "valid_at": "2026-05-15T00:00:00.000Z",
+        "category": "decision"
+      }
+    },
+    {
+      "id": "late-office-history",
+      "kind": "late_older_fact",
+      "first": {
+        "question": "Where is the Contoso headquarters since April 2026?",
+        "entity": "org:contoso",
+        "attribute": "headquarters",
+        "value": "madrid",
+        "text": "The Contoso headquarters has been in Madrid since April 2026.",
+        "valid_at": "2026-04-01T00:00:00.000Z",
+        "category": "fact"
+      },
+      "second": {
+        "question": "Where did the Contoso headquarters stand until 2025?",
+        "entity": "org:contoso",
+        "attribute": "headquarters",
+        "value": "valencia",
+        "text": "Until 2025 the Contoso headquarters stood in Valencia.",
+        "valid_at": "2024-03-01T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "late-lead-history",
+      "kind": "late_older_fact",
+      "first": {
+        "question": "Who leads the growth team?",
+        "entity": "team:growth",
+        "attribute": "lead",
+        "value": "ulla",
+        "text": "Ulla leads the growth team.",
+        "valid_at": "2026-03-15T00:00:00.000Z",
+        "category": "fact"
+      },
+      "second": {
+        "question": "Who was the first lead of the growth team in 2024?",
+        "entity": "team:growth",
+        "attribute": "lead",
+        "value": "viktor",
+        "text": "Viktor was the first lead of the growth team in 2024.",
+        "valid_at": "2024-06-01T00:00:00.000Z",
+        "category": "fact"
+      }
+    },
+    {
+      "id": "late-storage-history",
+      "kind": "late_older_fact",
+      "first": {
+        "question": "Which buckets store media files?",
+        "entity": "service:media",
+        "attribute": "object_storage",
+        "value": "r2",
+        "text": "Media files are stored in R2 buckets.",
+        "valid_at": "2026-04-10T00:00:00.000Z",
+        "category": "decision"
+      },
+      "second": {
+        "question": "Which buckets originally stored media files in 2023?",
+        "entity": "service:media",
+        "attribute": "object_storage",
+        "value": "s3",
+        "text": "Media files were originally stored in S3 buckets in 2023.",
+        "valid_at": "2023-09-01T00:00:00.000Z",
+        "category": "decision"
+      }
+    }
+  ]
+}
