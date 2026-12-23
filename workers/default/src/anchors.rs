@@ -459,12 +459,27 @@ pub fn repo_refs(content: &str) -> RepoRefs {
 }
 
 #[must_use]
-pub fn repo_anchor_applies(mem_ws: Option<&str>, content: &str, scope_ws: Option<&str>) -> bool {
+pub fn repo_anchor_applies(
+    mem_ws: Option<&str>,
+    content: &str,
+    scope_ws: Option<&str>,
+    cwd: Option<&Path>,
+) -> bool {
     if mem_ws.is_some() {
         return mem_ws == scope_ws;
     }
-    let Some(ws) = scope_ws.map(str::trim).filter(|w| w.len() >= 3) else {
-        return false;
+    let derived;
+    let ws = match scope_ws.map(str::trim).filter(|w| w.len() >= 3) {
+        Some(w) => w,
+        None => {
+            derived = cwd
+                .and_then(repo_root)
+                .and_then(|r| r.file_name().and_then(|n| n.to_str()).map(str::to_owned));
+            let Some(w) = derived.as_deref().map(str::trim).filter(|w| w.len() >= 3) else {
+                return false;
+            };
+            w
+        }
     };
     contains_ascii_ident(content, ws)
 }
@@ -823,28 +838,44 @@ mod tests {
         assert!(repo_anchor_applies(
             Some("superaligned"),
             "anything",
-            Some("superaligned")
+            Some("superaligned"),
+            None
         ));
         assert!(!repo_anchor_applies(
             Some("endurance"),
             "The superaligned Rust workspace",
-            Some("superaligned")
+            Some("superaligned"),
+            None
         ));
         assert!(repo_anchor_applies(
             None,
             "The superaligned Rust workspace is Rust 2024 on nightly-2026-06-20.",
-            Some("superaligned")
+            Some("superaligned"),
+            None
         ));
         assert!(!repo_anchor_applies(
             None,
             "The superaligned-platform repo uses pnpm.",
-            Some("superaligned")
+            Some("superaligned"),
+            None
         ));
         assert!(!repo_anchor_applies(
             None,
             "Generic note",
-            Some("superaligned")
+            Some("superaligned"),
+            None
         ));
+        let dir = std::env::temp_dir()
+            .join(format!("sa-anchor-cwd-{}", uuid::Uuid::new_v4()))
+            .join("superaligned");
+        std::fs::create_dir_all(dir.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+        assert!(repo_anchor_applies(
+            None,
+            "The superaligned Rust workspace is Rust 2024 on nightly-2026-06-20.",
+            None,
+            Some(&dir)
+        ));
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap_or(&dir));
     }
 
     #[test]

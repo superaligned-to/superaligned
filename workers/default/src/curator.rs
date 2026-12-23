@@ -1145,7 +1145,12 @@ async fn filter_stale_candidates(
         .iter()
         .filter(|m| {
             !m.code_paths.is_empty()
-                && crate::anchors::repo_anchor_applies(m.workspace.as_deref(), &m.content, scope_ws)
+                && crate::anchors::repo_anchor_applies(
+                    m.workspace.as_deref(),
+                    &m.content,
+                    scope_ws,
+                    Some(&cwd),
+                )
         })
         .map(|m| crate::anchors::Anchor {
             id: m.id.clone(),
@@ -1156,7 +1161,12 @@ async fn filter_stale_candidates(
     let repo_items: Vec<(String, String)> = candidates
         .iter()
         .filter(|m| {
-            crate::anchors::repo_anchor_applies(m.workspace.as_deref(), &m.content, scope_ws)
+            crate::anchors::repo_anchor_applies(
+                m.workspace.as_deref(),
+                &m.content,
+                scope_ws,
+                Some(&cwd),
+            )
         })
         .map(|m| (m.id.clone(), m.content.clone()))
         .collect();

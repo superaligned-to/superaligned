@@ -3559,6 +3559,7 @@ impl Hooks {
                         m.workspace.as_deref(),
                         &m.content,
                         scope.workspace.as_deref(),
+                        cwd.as_deref(),
                     )
             })
             .map(memory_anchor)
@@ -3570,6 +3571,7 @@ impl Hooks {
                     m.workspace.as_deref(),
                     &m.content,
                     scope.workspace.as_deref(),
+                    cwd.as_deref(),
                 )
             })
             .map(|m| (m.id.clone(), m.content.clone()))
