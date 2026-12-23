@@ -346,7 +346,7 @@
         },
         "supersede_by_key": {
           "type": "boolean",
-          "description": "supersede prior active memories matching the same entity and structured attribute keys"
+          "description": "retire older active memories with the same entity, workspace and exact set of structured attribute keys, whatever their values; use only for attributes that hold one current value"
         },
         "if_absent": {
           "type": "boolean",
