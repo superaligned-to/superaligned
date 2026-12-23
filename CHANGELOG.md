@@ -4,6 +4,13 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.21] - 2026-12-23
+
+### Changes
+
+- **worker:** Stale-memory filtering now detects bare `nightly-YYYY-MM-DD` and Rust-context toolchain pins without requiring the word `"toolchain"`, checks untagged memories referencing the active repository (with `cwd` git-root fallback), and filters stale candidates before async background curation (`dropped_stale` reported in worker health metrics)
+- **extraction:** Extractor guidance now tags shared organization operational pointers (such as password-manager vault/item references without raw secrets, org account plans, and shared deployment infrastructure) with `scope="org"` and personal cross-repo pointers with `scope="user"` so workspace-scoped recall admits them across repositories
+
 ## [0.6.20] - 2026-12-20
 
 ### Changes
