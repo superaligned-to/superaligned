@@ -3645,4 +3645,36 @@ mod tests {
             ["entity:service:strong", "entity:service:weak"]
         );
     }
+
+    #[test]
+    fn org_scoped_operational_fact_crosses_non_group_workspaces() {
+        let fact = mem(
+            "m-console-token",
+            "Console API token lives in 1Password vault Superaligned Team item xyz.",
+            "scratch",
+            &[("category", "fact".into()), ("scope", "org".into())],
+        );
+        let mut source = MapSource::new();
+        source.push(fact.clone());
+        let scope = ScopeIndex::from_corpus(&source, "superaligned-platform", None, None);
+        assert!(workspace_admits(
+            &fact,
+            "superaligned-platform",
+            &scope,
+            None
+        ));
+        assert!(workspace_admits_vector(
+            &fact,
+            "superaligned-platform",
+            &scope,
+            None
+        ));
+        assert!(!workspace_admits(&fact, "openclaw:group:ops", &scope, None));
+        assert!(!workspace_admits_vector(
+            &fact,
+            "openclaw:group:ops",
+            &scope,
+            None
+        ));
+    }
 }
