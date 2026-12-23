@@ -64,6 +64,7 @@ An explicit prefix match still wins over repo identity, and a path that resolves
 Under `strict_workspace = true`:
 
 - `preference`, `correction` and `principle` memories are user-level and are admitted in every workspace, whatever workspace the writing session ran in.
+- Memories explicitly tagged `scope = "user"` or `scope = "org"` (such as shared org operational pointers like password-manager vault/item locations, org account plans, or personal cross-repo pointers) are also admitted across every non-group workspace unless bound to a different project via `entityRef`.
 - A `decision` about a project (its `entityRef` resolves to that project) is admitted in that project's workspace, whatever workspace the writing session ran in, and stays excluded from other projects' workspaces.
 - Every other memory keeps today's `strict_workspace` rules, lexical and vector, as described above. This decision does not widen the vector-seed rule for untagged memories of other kinds.
 

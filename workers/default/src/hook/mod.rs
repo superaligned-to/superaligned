@@ -3276,6 +3276,10 @@ impl Hooks {
             kind,
             graph: scope.graph,
             workspace: scope.workspace,
+            workspace_path: self
+                .sessions
+                .workspace_path(session)
+                .map(std::path::PathBuf::from),
             isolated_group_ws: scope.isolated_group_ws,
             agent: self.sessions.harness(session),
             agent_id: self.sessions.agent_id(session),
@@ -3550,13 +3554,26 @@ impl Hooks {
         let anchors: Vec<crate::anchors::Anchor> = memories
             .iter()
             .filter(|m| {
-                !m.code_paths.is_empty() && m.workspace.is_some() && m.workspace == scope.workspace
+                !m.code_paths.is_empty()
+                    && crate::anchors::repo_anchor_applies(
+                        m.workspace.as_deref(),
+                        &m.content,
+                        scope.workspace.as_deref(),
+                        cwd.as_deref(),
+                    )
             })
             .map(memory_anchor)
             .collect();
         let repo_items: Vec<(String, String)> = memories
             .iter()
-            .filter(|m| m.workspace.is_some() && m.workspace == scope.workspace)
+            .filter(|m| {
+                crate::anchors::repo_anchor_applies(
+                    m.workspace.as_deref(),
+                    &m.content,
+                    scope.workspace.as_deref(),
+                    cwd.as_deref(),
+                )
+            })
             .map(|m| (m.id.clone(), m.content.clone()))
             .collect();
         let (code_stale, repo_stale) = match cwd {
@@ -4593,12 +4610,14 @@ pub async fn serve(
     }
     let schema = context_schema()?;
     let tool_schema = tool_guard_schema()?;
+    let anchors = Arc::new(crate::anchors::Cache::default());
     let curator = Curator::new_with_options(
         meta.curator.clone(),
         client.clone(),
         meta.strict_workspace,
         meta.min_relevance,
         meta.allow_dm_in_groups,
+        Arc::clone(&anchors),
     )?;
     let playbook_http = reqwest::Client::builder()
         .tls_backend_preconfigured(crate::tls_config())
@@ -4616,7 +4635,7 @@ pub async fn serve(
         curator,
         wake,
         meta,
-        anchors: Arc::default(),
+        anchors,
     });
     let server = Server::new(callbacks(&hooks, &schema, &tool_schema), opts)
         .map_err(|e| format!("aclp: {e}"))?;
