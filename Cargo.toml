@@ -8,7 +8,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.20"
+version = "0.6.21"
 edition = "2024"
 rust-version = "1.98.0"
 license = "MIT"
@@ -27,9 +27,9 @@ dbg_macro = "warn"
 
 [workspace.dependencies]
 aclp = { version = "0.1", default-features = false }
-aclp-hooks = { path = "crates/aclp-hooks", version = "0.6.20" }
-superaligned-engine = { path = "crates/superaligned-engine", version = "0.6.20" }
-superaligned-cli = { path = "crates/superaligned-cli", version = "0.6.20" }
+aclp-hooks = { path = "crates/aclp-hooks", version = "0.6.21" }
+superaligned-engine = { path = "crates/superaligned-engine", version = "0.6.21" }
+superaligned-cli = { path = "crates/superaligned-cli", version = "0.6.21" }
 tokio = { version = "1.53", features = [
   "rt-multi-thread",
   "macros",
