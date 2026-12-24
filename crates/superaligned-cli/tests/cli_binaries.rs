@@ -687,6 +687,24 @@ fn native_hook_binary_reads_stdin_and_dispatches_to_aclp_server_with_zero_node()
     assert!(ctx.ends_with("</superaligned-memory>"), "{ctx}");
 }
 
+fn version_output(bin: &Path) -> Option<std::process::Output> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match superaligned_cli::platform::command(bin)
+            .arg("--version")
+            .output()
+        {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            out => return out.ok(),
+        }
+    }
+}
+
 #[test]
 fn running_aclp_hook_binary_can_be_replaced_in_place_and_stale_backups_cleaned() {
     use std::io::Write as _;
@@ -729,19 +747,9 @@ fn running_aclp_hook_binary_can_be_replaced_in_place_and_stale_backups_cleaned()
     );
 
     let swap_to_cli = aclp_hooks::install_hook_binary(cli_bin, &hook_env);
-    let cli_ver = swap_to_cli.as_ref().ok().and_then(|p| {
-        superaligned_cli::platform::command(p)
-            .arg("--version")
-            .output()
-            .ok()
-    });
+    let cli_ver = swap_to_cli.as_ref().ok().and_then(|p| version_output(p));
     let swap_back = aclp_hooks::install_hook_binary(hook_bin, &hook_env);
-    let hook_ver = swap_back.as_ref().ok().and_then(|p| {
-        superaligned_cli::platform::command(p)
-            .arg("--version")
-            .output()
-            .ok()
-    });
+    let hook_ver = swap_back.as_ref().ok().and_then(|p| version_output(p));
     let still_running = running
         .try_wait()
         .unwrap_or_else(|e| panic!("try_wait after replace: {e}"))
