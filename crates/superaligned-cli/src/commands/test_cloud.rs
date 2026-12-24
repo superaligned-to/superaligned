@@ -14,6 +14,7 @@ pub struct FakeCloud {
     pub known_client: AtomicBool,
     pub has_device: AtomicBool,
     pub down: AtomicBool,
+    pub ends_after_write: AtomicBool,
     pub refresh_ms: AtomicU64,
     pub moved_to: Mutex<Option<String>>,
     pub answers: Mutex<VecDeque<&'static str>>,
@@ -81,6 +82,7 @@ impl FakeCloud {
             known_client: AtomicBool::new(true),
             has_device: AtomicBool::new(true),
             down: AtomicBool::new(false),
+            ends_after_write: AtomicBool::new(false),
             refresh_ms: AtomicU64::new(200),
             moved_to: Mutex::new(None),
             answers: Mutex::new(VecDeque::new()),
@@ -189,6 +191,9 @@ impl FakeCloud {
             let results: Vec<Value> = (0..ops)
                 .map(|i| json!({"kind": "written", "id": format!("cloud-{i}")}))
                 .collect();
+            if self.ends_after_write.load(Ordering::SeqCst) {
+                self.accept_only("ended");
+            }
             return (200, json!({"results": results}).to_string());
         }
         if target.starts_with("POST /mcp ") || target.starts_with("POST /aclp ") {
