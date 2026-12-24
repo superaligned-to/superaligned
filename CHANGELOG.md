@@ -4,6 +4,21 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.25] - 2026-12-24
+
+### Changes
+
+- **cli:** `superaligned login` signs in with OAuth in the browser, or with a page and a code when there is no browser. The session refreshes itself. `--token` and `--token-stdin` still work, for example in CI
+- **cli:** `superaligned connect` writes no token into an agent's config on Personal Cloud, and a second `connect` removes one from an earlier version. Agents that support OAuth sign in themselves; the others use `superaligned mcp <harness>`, which follows your session
+- **worker:** The worker and the hooks follow and refresh the same session. An agent whose token was replaced while it ran runs again, so its memories are not lost
+- **sdk:** The Rust client takes a token source that can refresh after a 401
+- **openclaw:** `superaligned connect openclaw` lets OpenClaw ask for your consent in the terminal. On Personal Cloud it needs `@superaligned/openclaw` 0.3.5, and changes nothing if that version cannot be installed
+- **plugins:** The Personal Cloud plugin also works in ChatGPT and Codex
+
+### Security
+
+- **cli:** Tokens go only to the server they belong to, sign-in over plain `http` to another computer is refused, and config backups no longer hold tokens
+
 ## [0.6.24] - 2026-12-24
 
 ### Changes
