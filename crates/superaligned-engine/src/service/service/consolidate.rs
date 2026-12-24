@@ -11,8 +11,12 @@ use crate::core::entity_type::classify_entity_subtype_in;
 use crate::core::ontology::{PropMatch, prop_matches};
 use crate::core::search::bm25::words;
 use crate::core::search::vector::Vectors;
-use crate::core::supersession::states_replacement_of;
-use crate::core::temporal::{effective_valid_at, is_valid_as_of, iso_instant, parse_instant};
+use crate::core::supersession::{
+    SINGLE_VALUE, attribute_identity, changes_value_of, states_replacement_of,
+};
+use crate::core::temporal::{
+    effective_valid_at, is_indexable, is_valid_as_of, iso_instant, parse_instant,
+};
 use crate::core::types::{MemoryFile, MemoryOrigin, MemoryStatus, SupersessionCause};
 use crate::core::vocab::{Vocabulary, default_dormancy_days};
 use crate::service::fault::Fault;
@@ -293,6 +297,7 @@ fn large_bucket_vector_neighbors(
 
 struct PlanInput {
     live: Vec<MemoryFile>,
+    single_valued: HashSet<String>,
     vectors: Vectors,
     proj: Option<Arc<Projection>>,
     vocab: Arc<Vocabulary>,
@@ -309,6 +314,7 @@ struct PlanInput {
 fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
     let PlanInput {
         live,
+        single_valued,
         vectors,
         proj,
         vocab,
@@ -629,7 +635,12 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
                     continue;
                 }
                 let b_neg = has_negation_cue(&b.content);
-                let replaced = states_replacement_of(a, b) || states_replacement_of(b, a);
+                let replaced = [(*a, b), (b, *a)].into_iter().any(|(newer, older)| {
+                    states_replacement_of(newer, older)
+                        || (changes_value_of(newer, older)
+                            && attribute_identity(&newer.frontmatter)
+                                .is_some_and(|identity| single_valued.contains(&identity)))
+                });
                 if a_neg == b_neg && !replaced {
                     continue;
                 }
@@ -733,6 +744,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let budget = opts.limit.clamp(1, MAX_CONSOLIDATE_LIMIT);
         let now_ms = (self.clock.wall_ms)();
         let all = self.storage.read_all_memories(Some(&namespace)).await?;
+        let single_valued: HashSet<String> = all
+            .iter()
+            .filter(|f| {
+                is_indexable(&f.frontmatter)
+                    && f.frontmatter.get(SINGLE_VALUE) == Some(&Value::Bool(true))
+            })
+            .filter_map(|f| attribute_identity(&f.frontmatter))
+            .collect();
         let live: Vec<MemoryFile> = all
             .into_iter()
             .filter(|f| {
@@ -765,6 +784,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let threshold = usize::try_from(self.learning.corroboration_threshold).unwrap_or(2);
         let plan_input = PlanInput {
             live,
+            single_valued,
             vectors,
             proj,
             vocab: Arc::clone(&self.vocab),

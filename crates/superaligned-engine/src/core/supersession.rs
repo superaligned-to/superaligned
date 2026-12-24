@@ -134,18 +134,33 @@ fn describe_one_attribute(a: &MemoryFrontmatter, b: &MemoryFrontmatter) -> bool 
         && !declarations_conflict(a, b, "scope")
 }
 
+pub const SINGLE_VALUE: &str = "singleValue";
+
+#[must_use]
+pub fn attribute_identity(fm: &MemoryFrontmatter) -> Option<String> {
+    let identity = ReplacementIdentity::of(fm)?;
+    let mut parts = vec![identity.namespace, &identity.entity, &identity.workspace];
+    parts.extend(identity.attribute_keys);
+    Some(parts.join("\u{0}"))
+}
+
+#[must_use]
+pub fn changes_value_of(newer: &MemoryFile, older: &MemoryFile) -> bool {
+    let parse = crate::core::temporal::parse_instant;
+    let valid = |file: &MemoryFile| effective_valid_at(&file.frontmatter).and_then(parse);
+    let written = |file: &MemoryFile| file.frontmatter.created().and_then(parse);
+    let attributes = |file: &MemoryFile| file.frontmatter.get("structuredAttributes").cloned();
+    matches!((valid(newer), valid(older)), (Some(n), Some(o)) if n > o)
+        && matches!((written(newer), written(older)), (Some(n), Some(o)) if n >= o)
+        && newer.frontmatter.invalid_at().is_none()
+        && describe_one_attribute(&newer.frontmatter, &older.frontmatter)
+        && attributes(newer) != attributes(older)
+}
+
 #[must_use]
 pub fn states_replacement_of(newer: &MemoryFile, older: &MemoryFile) -> bool {
-    let instant = |file: &MemoryFile| {
-        effective_valid_at(&file.frontmatter).and_then(crate::core::temporal::parse_instant)
-    };
-    if !matches!((instant(newer), instant(older)), (Some(n), Some(o)) if n > o)
-        || !describe_one_attribute(&newer.frontmatter, &older.frontmatter)
-    {
-        return false;
-    }
     let text = newer.content.to_lowercase();
-    if !REPLACEMENT_CUES.iter().any(|cue| text.contains(cue)) {
+    if !changes_value_of(newer, older) || !REPLACEMENT_CUES.iter().any(|cue| text.contains(cue)) {
         return false;
     }
     let attributes = |file: &MemoryFile| {

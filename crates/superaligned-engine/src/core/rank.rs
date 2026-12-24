@@ -14,6 +14,7 @@ use crate::core::search::bm25::{is_acknowledgement_prompt, query_terms, words};
 use crate::core::search::port::{SearchBackend, SearchHit, SearchOutcome, SearchQuery};
 use crate::core::search::vector::VectorHit;
 use crate::core::source::MemorySource;
+use crate::core::supersession::changes_value_of;
 use crate::core::temporal::{
     effective_invalid_at, effective_valid_at, is_archived_or_retired, is_consolidated, is_derived,
     is_indexable, is_valid_as_of, parse_instant,
@@ -2253,7 +2254,7 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
         ranked = kept;
     }
 
-    if request.suppress_contradictions && ranked.len() > 1 {
+    if request.suppress_contradictions && !ranked.is_empty() {
         let mut peers: HashMap<String, Vec<String>> = HashMap::new();
         for entry in &ranked {
             let Some(id) = entry.file.frontmatter.id() else {
@@ -2294,6 +2295,57 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
                             .push(id.to_owned());
                     }
                 }
+            }
+        }
+        let mut present: HashSet<String> = ranked
+            .iter()
+            .filter_map(|entry| entry.file.frontmatter.id().map(str::to_owned))
+            .collect();
+        for entry in &mut ranked {
+            let id = entry.file.frontmatter.id().unwrap_or_default().to_owned();
+            let explicit = entry.file.frontmatter.origin() != Some(MemoryOrigin::Inferred);
+            let replacement = peers
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .filter_map(|peer| deps.source.get_memory_by_id(peer))
+                .filter(|newer| {
+                    let fm = &newer.frontmatter;
+                    changes_value_of(newer, &entry.file)
+                        && !(explicit && fm.origin() == Some(MemoryOrigin::Inferred))
+                        && fm.status() != Some(MemoryStatus::Candidate)
+                        && rejection_with_scope(
+                            newer,
+                            &request.namespace,
+                            as_of_ms,
+                            request.include_derived,
+                            request.workspace.as_deref(),
+                            request.strict_workspace,
+                            request.include_archived,
+                            Some(&scope),
+                            deps.aliases,
+                        )
+                        .is_none()
+                })
+                .max_by(|a, b| {
+                    let valid = |file: &MemoryFile| {
+                        effective_valid_at(&file.frontmatter).and_then(parse_instant)
+                    };
+                    valid(a)
+                        .partial_cmp(&valid(b))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+            if let Some(newer) = replacement
+                && let Some(newer_id) = newer.frontmatter.id().map(str::to_owned)
+                && present.insert(newer_id)
+            {
+                if dropped_ids.insert(id.clone()) {
+                    dropped.push(DroppedCandidate {
+                        id,
+                        reason: "contradicted".to_owned(),
+                    });
+                }
+                entry.file = newer;
             }
         }
         let hidden = contradicted_positions(&ranked, &peers, deps.aliases);
@@ -2521,6 +2573,39 @@ mod tests {
             ["new"]
         );
         assert_eq!(kept(&workspace("atlas"), &[]), ["new", "old"]);
+    }
+
+    #[test]
+    fn a_matching_memory_with_a_linked_replacement_returns_the_replacement() {
+        let returned = |entity: &str, origin: &str| {
+            let port = |id: &str, content: &str, entity: &str, port: &str, valid_at: &str| {
+                let mut file = mem(id, content, "team", &[]);
+                file.frontmatter.set("entityRef", entity);
+                file.frontmatter.set("valid_at", valid_at);
+                file.frontmatter
+                    .set("structuredAttributes", serde_json::json!({ "port": port }));
+                file
+            };
+            let mut old = port("old", "staging port 8080", "env:staging", "8080", MAR);
+            old.frontmatter.set(
+                "links",
+                serde_json::json!([{ "kind": "contradicts", "targetId": "new" }]),
+            );
+            let since = "2026-05-01T00:00:00.000Z";
+            let mut new = port("new", "traffic arrives on 9443", entity, "9443", since);
+            new.frontmatter.set("origin", origin);
+            let got = ranked(
+                &[old, new],
+                &RankRequest {
+                    suppress_contradictions: true,
+                    ..request(weights())
+                },
+            );
+            ids(&got.picked).join(",")
+        };
+        assert_eq!(returned("env:staging", "explicit"), "new");
+        assert_eq!(returned("env:staging", "inferred"), "old");
+        assert_eq!(returned("env:production", "explicit"), "old");
     }
 
     #[test]

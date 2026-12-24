@@ -13,8 +13,8 @@ use crate::core::ontology::{
     compile_ontology,
 };
 use crate::core::supersession::{
-    plan_contradictions, plan_explicit_replacement, plan_supersession, retraction_patch,
-    supersession_key, supersession_patch,
+    SINGLE_VALUE, plan_contradictions, plan_explicit_replacement, plan_supersession,
+    retraction_patch, supersession_key, supersession_patch,
 };
 use crate::core::telemetry;
 use crate::core::telemetry::otlp::{AttrValue, SpanKind};
@@ -1237,6 +1237,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             &policy.vocab,
         )
         .map_err(|e| Fault::bad_request(e.message))?;
+
+        if matches!(op.condition, WriteCondition::SupersedeByKey { .. })
+            && envelope.frontmatter.origin() != Some(MemoryOrigin::Inferred)
+            && envelope.frontmatter.invalid_at().is_none()
+        {
+            envelope.frontmatter.set(SINGLE_VALUE, Value::Bool(true));
+        }
 
         if let Some(pinned) = self.ontology_binding.pinned() {
             envelope

@@ -22,7 +22,7 @@ use super::{
     ServiceDeps, WriteCondition,
 };
 
-const RECORDED_KNOWN_BAD_BASELINE: [ModeCounts; 4] = [
+const RECORDED_KNOWN_BAD_BASELINE: [ModeCounts; 6] = [
     ModeCounts {
         mode: Mode::ExplicitSupersede,
         unrelated_facts: 0,
@@ -33,8 +33,8 @@ const RECORDED_KNOWN_BAD_BASELINE: [ModeCounts; 4] = [
     ModeCounts {
         mode: Mode::PlainThenConsolidate,
         unrelated_facts: 0,
-        old_still_recalled: 31,
-        new_recalled: 25,
+        old_still_recalled: 30,
+        new_recalled: 26,
         controls_wrongly_hidden: 3,
     },
     ModeCounts {
@@ -47,9 +47,23 @@ const RECORDED_KNOWN_BAD_BASELINE: [ModeCounts; 4] = [
     ModeCounts {
         mode: Mode::PlainThenConsolidate,
         unrelated_facts: UNRELATED_FACTS,
-        old_still_recalled: 49,
-        new_recalled: 44,
+        old_still_recalled: 48,
+        new_recalled: 45,
         controls_wrongly_hidden: 1,
+    },
+    ModeCounts {
+        mode: Mode::DeclaredThenPlain,
+        unrelated_facts: 0,
+        old_still_recalled: 0,
+        new_recalled: 33,
+        controls_wrongly_hidden: 6,
+    },
+    ModeCounts {
+        mode: Mode::DeclaredThenPlain,
+        unrelated_facts: UNRELATED_FACTS,
+        old_still_recalled: 0,
+        new_recalled: 51,
+        controls_wrongly_hidden: 4,
     },
 ];
 
@@ -70,6 +84,7 @@ const LOW_OVERLAP_JACCARD_BELOW: f64 = 0.25;
 enum Mode {
     ExplicitSupersede,
     PlainThenConsolidate,
+    DeclaredThenPlain,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -316,13 +331,15 @@ impl IsolatedGraph {
     }
 
     async fn write_in_arrival_order(&self, mode: Mode, first: &Fact, second: &Fact) {
-        let condition = || match mode {
-            Mode::ExplicitSupersede => WriteCondition::SupersedeByKey { cause: None },
-            Mode::PlainThenConsolidate => WriteCondition::Always,
+        let explicit = WriteCondition::SupersedeByKey { cause: None };
+        let (first_condition, second_condition) = match mode {
+            Mode::ExplicitSupersede => (explicit.clone(), explicit),
+            Mode::PlainThenConsolidate => (WriteCondition::Always, WriteCondition::Always),
+            Mode::DeclaredThenPlain => (explicit, WriteCondition::Always),
         };
-        self.write(FIRST_WRITE_AT, first, condition()).await;
-        self.write(SECOND_WRITE_AT, second, condition()).await;
-        if mode == Mode::PlainThenConsolidate {
+        self.write(FIRST_WRITE_AT, first, first_condition).await;
+        self.write(SECOND_WRITE_AT, second, second_condition).await;
+        if mode != Mode::ExplicitSupersede {
             self.consolidate().await;
         }
     }
@@ -499,6 +516,16 @@ async fn explicit_supersede_among_unrelated_facts_matches_the_recorded_baseline(
 #[tokio::test]
 async fn plain_then_consolidate_among_unrelated_facts_matches_the_recorded_baseline() {
     assert_matches_recorded_baseline(Mode::PlainThenConsolidate, UNRELATED_FACTS).await;
+}
+
+#[tokio::test]
+async fn a_plain_change_of_a_declared_attribute_matches_the_recorded_baseline() {
+    assert_matches_recorded_baseline(Mode::DeclaredThenPlain, 0).await;
+}
+
+#[tokio::test]
+async fn a_plain_change_of_a_declared_attribute_among_unrelated_facts_matches_the_baseline() {
+    assert_matches_recorded_baseline(Mode::DeclaredThenPlain, UNRELATED_FACTS).await;
 }
 
 #[tokio::test]
