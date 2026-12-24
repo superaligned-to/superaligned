@@ -647,6 +647,9 @@ pub fn seed_rejection(
     {
         return Some("archived");
     }
+    if !is_valid_as_of(&file.frontmatter, as_of_ms) {
+        return Some("not current as of instant");
+    }
     if let Some(ws) = target_ws
         && !workspace_admits(file, ws, scope, aliases)
     {
@@ -2401,7 +2404,7 @@ mod tests {
                 ..request(weights())
             },
         );
-        assert_eq!(got.merged.len(), 6);
+        assert_eq!(got.merged.len(), 2);
         assert_eq!(got.dropped.len(), 4);
         assert!(
             got.dropped
@@ -2414,6 +2417,31 @@ mod tests {
         assert_eq!(got.ranked.len(), 2);
         assert_eq!(got.expanded_count, 0);
         assert_eq!(got.as_of_ms, JUL_MS);
+    }
+
+    #[test]
+    fn closed_memories_neither_crowd_out_nor_outweigh_the_current_one() {
+        let mut files: Vec<MemoryFile> = (0..40)
+            .map(|index| {
+                mem(
+                    &format!("closed-{index:02}"),
+                    "the staging port for checkout is 8080",
+                    "team",
+                    &[("status", "superseded".into()), ("invalid_at", MAR.into())],
+                )
+            })
+            .collect();
+        files.push(mem("now", "checkout staging moved to 9443", "team", &[]));
+        let ask = RankRequest {
+            prompt: "which staging port does checkout use".to_owned(),
+            width: 5,
+            min_relevance: DEFAULT_MIN_RELEVANCE,
+            ..request(weights())
+        };
+        let with_history = ranked(&files, &ask);
+        assert_eq!(ids(&with_history.picked), ["now"]);
+        assert_eq!(with_history.merged.len(), 1);
+        assert_eq!(with_history.dropped.len(), 40);
     }
 
     #[test]

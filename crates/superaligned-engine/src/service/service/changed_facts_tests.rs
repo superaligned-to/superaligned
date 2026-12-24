@@ -26,13 +26,13 @@ const RECORDED_KNOWN_BAD_BASELINE: [ModeCounts; 2] = [
     ModeCounts {
         mode: Mode::ExplicitSupersede,
         old_still_recalled: 0,
-        new_recalled: 25,
+        new_recalled: 52,
         controls_wrongly_hidden: 5,
     },
     ModeCounts {
         mode: Mode::PlainThenConsolidate,
-        old_still_recalled: 30,
-        new_recalled: 19,
+        old_still_recalled: 32,
+        new_recalled: 22,
         controls_wrongly_hidden: 3,
     },
 ];
