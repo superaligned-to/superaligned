@@ -173,6 +173,19 @@ async fn traceparent_otlp_export_and_prometheus_metrics_work_end_to_end() {
         .unwrap_or_else(|| panic!("expected dedicated metrics listener"))
         .port();
 
+    let ready_by = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while send_req(api_port, "GET", "/readyz", vec![], None)
+        .await
+        .status
+        != 200
+    {
+        assert!(
+            std::time::Instant::now() < ready_by,
+            "server never became ready"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
     log::set_sink(Some(log_sink));
     take_logs();
 
