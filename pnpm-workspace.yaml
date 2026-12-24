@@ -1,2 +1,5 @@
 minimumReleaseAge: 10080
 engineStrict: true
+overrides:
+  katex: 0.18.2
+  re2js: 2.8.7
