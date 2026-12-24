@@ -338,6 +338,29 @@ async fn a_running_bridge_refreshes_after_a_401_and_follows_a_new_login() {
 }
 
 #[tokio::test]
+async fn a_bridge_started_before_the_login_uses_it_afterwards() {
+    let (_, stub) = FakeCloud::start().await;
+    let home = Home::new("bridge-early");
+    let mut child = home.spawn(&["mcp", "roo-code", "--url", &stub.url]);
+    let mut input = child.stdin.take().unwrap_or_else(|| panic!("no stdin"));
+    let mut output = stdout_of(&mut child);
+    let mut call = async |id: u64| {
+        let msg = json!({"jsonrpc": "2.0", "id": id, "method": "tools/list"});
+        let _ = input.write_all(format!("{msg}\n").as_bytes()).await;
+        let _ = input.flush().await;
+        serde_json::from_str::<Value>(&next_line(&mut output).await).unwrap_or_default()
+    };
+
+    let signed_out = call(1).await;
+    assert!(signed_out.get("error").is_some(), "{signed_out}");
+
+    home.sign_in(&stub.url, now_secs() + 3000);
+    let signed_in = call(2).await;
+    assert!(signed_in.get("result").is_some(), "{signed_in}");
+    assert!(token_requests(&stub).is_empty());
+}
+
+#[tokio::test]
 async fn a_hook_uses_a_valid_token_as_it_is_and_refreshes_a_refused_one() {
     let (cloud, stub) = FakeCloud::start().await;
     let home = Home::new("hook");

@@ -550,12 +550,17 @@ impl Bearer {
     pub fn for_url(home: impl AsRef<Path>, url: &str) -> Self {
         let home = home.as_ref();
         match load(home) {
-            Some(p) if same_origin(&p.url, url) => Self::Cloud {
-                home: home.to_path_buf(),
-                url: url.to_owned(),
-                active_only: false,
-            },
+            Some(p) if same_origin(&p.url, url) => Self::following(home, url),
             _ => Self::None,
+        }
+    }
+
+    #[must_use]
+    pub fn following(home: impl AsRef<Path>, url: &str) -> Self {
+        Self::Cloud {
+            home: home.as_ref().to_path_buf(),
+            url: url.to_owned(),
+            active_only: false,
         }
     }
 

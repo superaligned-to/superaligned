@@ -570,7 +570,10 @@ pub async fn run_mcp(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
         Ok(u) => u,
         Err(e) => return CommandResult::fail(vec![e.0]),
     };
-    let token = token_of(&base, sys);
+    let token = match token_of(&base, sys) {
+        Bearer::None => Bearer::following(&sys.home, &base),
+        token => token,
+    };
     let read_only = sys
         .env
         .get(MEMORY_READ_ONLY_ENV)
