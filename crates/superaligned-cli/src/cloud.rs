@@ -9,6 +9,12 @@ use crate::install_paths::normalize_server_url;
 use crate::private_file::write_private;
 
 pub const DEFAULT_CLOUD_URL: &str = "https://app.superaligned.to";
+pub const DESKTOP_TOKEN_PREFIX: &str = "sa_desktop_";
+
+#[must_use]
+pub fn is_desktop_token(token: &str) -> bool {
+    token.trim().starts_with(DESKTOP_TOKEN_PREFIX)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudProfile {
@@ -231,5 +237,14 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn is_desktop_token_detects_desktop_prefix_only() {
+        assert!(is_desktop_token("sa_desktop_abc123"));
+        assert!(is_desktop_token("  sa_desktop_xyz  "));
+        assert!(!is_desktop_token("sa_pat_abc123"));
+        assert!(!is_desktop_token("sa_admin_abc123"));
+        assert!(!is_desktop_token(""));
     }
 }
