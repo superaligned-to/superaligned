@@ -440,12 +440,13 @@ async fn refresh(
     home: PathBuf,
     url: String,
     rejected: Option<String>,
+    leeway: u64,
 ) -> Result<Option<String>, String> {
     let _guard = lock_async(&home).await?;
     let Some(mut profile) = load(&home).filter(|p| same_origin(&p.url, &url)) else {
         return Ok(None);
     };
-    if let Some(done) = profile.usable_token(rejected.as_deref(), REFRESH_LEEWAY_SECS) {
+    if let Some(done) = profile.usable_token(rejected.as_deref(), leeway) {
         return done.map(Some);
     }
     let old = profile.refresh_token.clone().unwrap_or_default();
@@ -586,7 +587,32 @@ impl Bearer {
         load(home).filter(|p| same_origin(&p.url, url) && (p.active || !active_only))
     }
 
+    #[must_use]
+    pub fn is_current(&self, token: Option<&str>) -> bool {
+        let Self::Cloud { home, url, .. } = self else {
+            return true;
+        };
+        load(home)
+            .filter(|p| same_origin(&p.url, url))
+            .map_or(token.is_none(), |p| {
+                token == Some(p.token.as_str()) && p.expires_at.is_none_or(|at| at > now_secs())
+            })
+    }
+
     pub async fn token(&self, rejected: Option<&str>) -> Result<Option<String>, String> {
+        self.token_with(rejected, REFRESH_LEEWAY_SECS).await
+    }
+
+    pub async fn token_for(&self, run: Duration) -> Result<Option<String>, String> {
+        self.token_with(None, run.as_secs() + REFRESH_LEEWAY_SECS)
+            .await
+    }
+
+    async fn token_with(
+        &self,
+        rejected: Option<&str>,
+        leeway: u64,
+    ) -> Result<Option<String>, String> {
         let (home, url) = match self {
             Self::None => return Ok(None),
             Self::Key(key) => return Ok(Some(key.clone())),
@@ -595,13 +621,14 @@ impl Bearer {
         let Some(profile) = self.profile() else {
             return Ok(None);
         };
-        if let Some(done) = profile.usable_token(rejected, REFRESH_LEEWAY_SECS) {
+        if let Some(done) = profile.usable_token(rejected, leeway) {
             return done.map(Some);
         }
         tokio::spawn(refresh(
             home.clone(),
             url.clone(),
             rejected.map(str::to_owned),
+            leeway,
         ))
         .await
         .map_err(|e| format!("refresh your cloud session: {e}"))?
@@ -692,6 +719,44 @@ mod tests {
             let mode = std::fs::metadata(&path).map(|m| m.permissions().mode() & 0o777);
             assert_eq!(mode.ok(), Some(0o600));
         }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_token_is_current_until_the_session_replaces_expires_or_ends_it() {
+        let home = std::env::temp_dir().join(format!("aclp-current-{}", std::process::id()));
+        let url = "https://cloud.example";
+        let bearer = Bearer::Cloud {
+            home: home.clone(),
+            url: url.to_owned(),
+            active_only: true,
+        };
+        let sign_in = |token: &str, expires_at: u64| {
+            let profile = CloudProfile {
+                url: url.to_owned(),
+                token: token.to_owned(),
+                expires_at: Some(expires_at),
+                active: true,
+                ..CloudProfile::default()
+            };
+            save(&home, &profile).unwrap_or_else(|e| panic!("{e}"));
+        };
+        assert!(Bearer::Key("key".to_owned()).is_current(Some("key")));
+        assert!(bearer.is_current(None));
+
+        sign_in("first", now_secs() + 60);
+        assert!(bearer.is_current(Some("first")));
+        assert!(!bearer.is_current(None));
+        set_active(&home, false).unwrap_or_else(|e| panic!("{e}"));
+        assert!(bearer.is_current(Some("first")));
+
+        sign_in("second", now_secs() + 60);
+        assert!(!bearer.is_current(Some("first")));
+        sign_in("second", now_secs());
+        assert!(!bearer.is_current(Some("second")));
+
+        remove(&home).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!bearer.is_current(Some("second")));
         let _ = std::fs::remove_dir_all(&home);
     }
 

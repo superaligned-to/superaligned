@@ -173,7 +173,7 @@ corroboration_threshold = 2
 instructions = "Track P0/P1 incidents and affected services."
 ```
 
-On Personal Cloud, leave `token` out: the worker then reads the `superaligned login` session from `~/.superaligned/cloud.json` for each request and refreshes it when it expires. A new login or a logout takes effect without a restart. An agent that the worker starts gets the current token once, at its start.
+On Personal Cloud, leave `token` out: the worker then reads the `superaligned login` session from `~/.superaligned/cloud.json` for each request and refreshes it when it expires. A new login or a logout takes effect without a restart. An agent that the worker starts gets one token, at its start. If that token is replaced or expires before the agent ends, the worker runs that session again.
 
 ### Top-level keys
 

@@ -282,8 +282,75 @@ async fn the_graph_tools_client_shares_the_session() {
     let mcp = superaligned_worker::mcp::Mcp::new(&url, bearer).unwrap_or_else(|e| panic!("{e}"));
     let tools = mcp.tools_for("default").await;
     assert!(tools.is_ok_and(|t| t.len() == 1));
-    let current = mcp.current_token().await;
+    let current = mcp.token.token(None).await;
     assert_eq!(current, Ok(Some("refreshed-1".to_owned())));
     assert_eq!(cloud.refreshes.load(Ordering::SeqCst), 1);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_gets_a_lasting_token_and_runs_again_when_that_token_is_replaced() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use superaligned_worker::buffer::Buffer;
+    use superaligned_worker::config::{HarnessKind, InferenceProvider};
+    use superaligned_worker::{Worker, flush};
+
+    const AGENT: &str = r#"#!/bin/sh
+cat >/dev/null
+dir=$(dirname "$0")
+for arg; do
+  case $arg in *mcp.json) { cat "$arg"; echo; } >>"$dir/started" ;; esac
+done
+while [ ! -e "$dir/finish" ]; do sleep 0.02; done
+echo '{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"HTTP 401"}]}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
+"#;
+    let (url, cloud) = cloud().await;
+    let home = home();
+    cloud.accept("short");
+    sign_in(&home, &url, "short", now_secs() + 600);
+    let bin = home.join("claude");
+    std::fs::write(&bin, AGENT).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut cfg = config(&home);
+    cfg.provider = InferenceProvider::Harness {
+        kind: HarnessKind::ClaudeCode,
+        model: None,
+        bin: Some(bin.to_string_lossy().into_owned()),
+    };
+    let worker = Worker::new(&cfg).unwrap_or_else(|e| panic!("{e}"));
+    let buf = Buffer::open(&cfg.state_dir).unwrap_or_else(|e| panic!("{e}"));
+    let turn = json!({
+        "id": "t1", "role": "user", "content": "We deploy on Fridays.",
+        "at": "2026-11-30T10:00:00Z",
+    });
+    let turn = serde_json::from_value(turn).unwrap_or_else(|e| panic!("{e}"));
+    buf.push("s1", turn).unwrap_or_else(|e| panic!("{e}"));
+    let started = home.join("started");
+
+    let rotate = async {
+        while !std::fs::read_to_string(&started).is_ok_and(|s| s.ends_with('\n')) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let next = cfg.token.token(Some("refreshed-1")).await;
+        std::fs::write(home.join("finish"), "").unwrap_or_else(|e| panic!("{e}"));
+        next
+    };
+    let run = async { tokio::join!(flush(&worker, &buf, Duration::ZERO), rotate) };
+    let rotated = tokio::time::timeout(Duration::from_secs(30), run).await;
+    assert!(rotated.is_ok_and(|(_, next)| next == Ok(Some("refreshed-2".to_owned()))));
+    assert_eq!(buf.pending(), 1);
+
+    flush(&worker, &buf, Duration::ZERO).await;
+    assert_eq!(buf.pending(), 0);
+    let runs = std::fs::read_to_string(&started).unwrap_or_default();
+    let given: Vec<&str> = runs
+        .lines()
+        .filter_map(|l| l.split_once("Bearer ")?.1.split('"').next())
+        .collect();
+    assert_eq!(given, ["refreshed-1", "refreshed-2"]);
     let _ = std::fs::remove_dir_all(&home);
 }

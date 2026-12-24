@@ -1576,7 +1576,7 @@ async fn spawn(
     dir: &Path,
 ) -> Result<String, String> {
     let name = kind.as_str();
-    let token = mcp.current_token().await?;
+    let token = mcp.token.token_for(TIMEOUT).await?;
     let mut cmd = command(kind, bin, model, &mcp.url, token.as_deref(), dir)?;
     if kind == HarnessKind::Copilot {
         let program = PathBuf::from(cmd.as_std().get_program());
@@ -1601,7 +1601,14 @@ async fn spawn(
         .await
         .map_err(|_| format!("{name} timed out"))?
         .map_err(|e| format!("wait for {name}: {e}"))?;
-    evaluate_harness_output(name, out.status, &out.stdout, &out.stderr, token.as_deref())
+    let text =
+        evaluate_harness_output(name, out.status, &out.stdout, &out.stderr, token.as_deref())?;
+    if !mcp.token.is_current(token.as_deref()) {
+        return Err(format!(
+            "the cloud session changed while {name} was running, so its writes may be missing"
+        ));
+    }
+    Ok(text)
 }
 
 pub async fn chat(
