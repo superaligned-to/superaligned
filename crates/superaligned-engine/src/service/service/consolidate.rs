@@ -138,6 +138,19 @@ fn already_linked_contradicts(a: &MemoryFile, b_id: &str) -> bool {
     })
 }
 
+fn states_another_value(a: &MemoryFile, b: &MemoryFile) -> bool {
+    let attributes = |file: &MemoryFile| {
+        file.frontmatter
+            .get("structuredAttributes")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let (a, b) = (attributes(a), attributes(b));
+    a.iter()
+        .any(|(key, value)| b.get(key).is_some_and(|other| other != value))
+}
+
 fn is_consolidatable_category(cat: &str) -> bool {
     matches!(
         cat,
@@ -350,6 +363,7 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
             }
             if other.frontmatter.category_name().unwrap_or("fact") != base_cat
                 || workspace_key(other) != base_ws
+                || cluster.iter().any(|m| states_another_value(m, other))
             {
                 continue;
             }
@@ -474,7 +488,9 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
                 let Some(other_id) = other.frontmatter.id() else {
                     continue;
                 };
-                if visited.contains(other_id) {
+                if visited.contains(other_id)
+                    || cluster.iter().any(|m| states_another_value(m, other))
+                {
                     continue;
                 }
                 let sim = match (tokens.get(base_id), tokens.get(other_id)) {
