@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use superaligned_engine::core::compat::{env_value, state_dir};
 
 use crate::args::has;
-use crate::cloud::{Bearer, send_failure};
+use crate::cloud::{Bearer, same_origin, send_failure};
 use crate::commands::service::find_worker_binary;
 use crate::commands::tool::{base_of, token_of};
 use crate::commands::worker::{WorkerConfigSummary, load_worker_config_summary};
@@ -1162,7 +1162,10 @@ fn select_execution_mode(
     }
     let server_url = base_of(explicit_config, args.url.as_deref(), sys)?;
     let token = match token_of(&server_url, sys) {
-        Bearer::None => worker_cfg.map(|c| c.token.clone()).unwrap_or_default(),
+        Bearer::None => worker_cfg
+            .filter(|c| same_origin(&c.server_url, &server_url))
+            .map(|c| c.token.clone())
+            .unwrap_or_default(),
         token => token,
     };
     Ok(ExecutionMode::Passthrough { server_url, token })

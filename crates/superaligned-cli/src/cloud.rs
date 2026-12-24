@@ -42,7 +42,7 @@ mod tests {
     use aclp_hooks::cloud::now_secs;
 
     use super::*;
-    use crate::commands::test_cloud::{FakeCloud, sign_in, token_requests};
+    use crate::commands::test_cloud::{FakeCloud, bearer, sign_in, token_requests};
     use crate::commands::test_http::serve;
     use crate::http::client;
 
@@ -197,6 +197,26 @@ mod tests {
         assert_eq!(stub.requests().iter().filter(calls).count(), 3);
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn a_request_to_another_origin_gets_no_cloud_token_and_no_refresh() {
+        let (_, stub) = FakeCloud::start().await;
+        let other = serve(|_| (401, "{}".to_owned())).await;
+        let http = client().unwrap_or_else(|e| panic!("{e}"));
+
+        for expires_at in [now_secs() + 3000, ENDED] {
+            let home = signed_in("foreign", &stub.url, "refresh-0", expires_at);
+            let res = Bearer::for_url(&home, &stub.url)
+                .send(http.get(format!("{}/v1/health", other.url)))
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(res.status().as_u16(), 401);
+            let _ = std::fs::remove_dir_all(&home);
+        }
+        let sent: Vec<String> = other.requests().iter().map(|r| bearer(r)).collect();
+        assert_eq!(sent, ["", ""]);
+        assert!(token_requests(&stub).is_empty());
     }
 
     #[tokio::test]

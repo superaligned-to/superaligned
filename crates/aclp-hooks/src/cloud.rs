@@ -574,6 +574,11 @@ impl Bearer {
     pub async fn send(&self, req: RequestBuilder) -> Result<Response, String> {
         let (http, req) = req.build_split();
         let req = req.map_err(|e| failure_text(&e))?;
+        if let Self::Cloud { url, .. } = self
+            && !same_origin(url, req.url().as_str())
+        {
+            return execute(&http, req, None).await;
+        }
         let again = req.try_clone();
         let token = self.token(None).await?;
         let res = execute(&http, req, token.as_deref()).await?;
