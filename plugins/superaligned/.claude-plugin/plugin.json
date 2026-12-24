@@ -11,5 +11,13 @@
   "license": "MIT",
   "keywords": ["memory", "mcp", "codex", "cursor"],
   "privacyPolicyUrl": "https://superaligned.to/privacy",
-  "displayName": "Superaligned"
+  "displayName": "Superaligned",
+  "userConfig": {
+    "url": {
+      "type": "string",
+      "title": "Superaligned address",
+      "description": "Keep the default for your own machine. For Personal Cloud use https://app.superaligned.to/mcp",
+      "default": "http://127.0.0.1:8787/mcp"
+    }
+  }
 }

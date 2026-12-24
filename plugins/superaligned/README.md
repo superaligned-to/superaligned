@@ -24,7 +24,7 @@ If you ran `superaligned connect` for a tool, you don't need the plugin there. T
 
 ## Settings
 
-It connects to `http://127.0.0.1:8787`. For Personal Cloud in Claude Code, set `SUPERALIGNED_URL=https://app.superaligned.to` before you start it, then sign in with `/mcp`.
+It connects to `http://127.0.0.1:8787`. For [Personal Cloud](https://superaligned.to), change the address to `https://app.superaligned.to/mcp` in the plugin settings, then sign in with `/mcp`.
 
 ## What it sends
 
