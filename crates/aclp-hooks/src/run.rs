@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::adapters::adapter_for;
+use crate::cloud::Bearer;
 use crate::credentials::read_file_credential;
 use crate::error::HookError;
 use crate::health::record_health;
@@ -149,7 +150,18 @@ fn cap_context(parts: Vec<String>) -> Vec<String> {
     out
 }
 
-fn resolve_authorization(env: &HookEnv, server: &ServerEntry) -> Result<Option<String>, String> {
+async fn resolve_authorization(
+    env: &HookEnv,
+    server: &ServerEntry,
+    rejected: Option<&str>,
+    limit: Duration,
+) -> Result<Option<String>, String> {
+    let cloud = Bearer::for_url(&env.home, &server.endpoint);
+    if cloud.is_some() {
+        let rejected = rejected.and_then(|h| h.strip_prefix("Bearer "));
+        let token = cloud.token_within(rejected, limit).await?;
+        return Ok(token.map(|t| format!("Bearer {t}")));
+    }
     match &server.auth {
         ServerAuth::None => Ok(None),
         ServerAuth::Token | ServerAuth::Oauth { .. } => {
@@ -265,6 +277,28 @@ async fn run_for_server(
         return None;
     }
 
+    let limit = Duration::from_millis(ctx.request_timeout_ms);
+    let auth = resolve_authorization(&ctx.env, &server, None, limit).await;
+    let res = send_to_server(&ctx, server.clone(), &wanted, auth.clone()).await;
+    let refused = ClientError::Status(401).to_string();
+    let Ok(Some(old)) = auth else {
+        return Some(res);
+    };
+    if res.failure.as_ref() != Some(&refused) {
+        return Some(res);
+    }
+    match resolve_authorization(&ctx.env, &server, Some(&old), limit).await {
+        Ok(Some(next)) if next == old => Some(res),
+        next => Some(send_to_server(&ctx, server, &wanted, next).await),
+    }
+}
+
+async fn send_to_server(
+    ctx: &ServerDispatchContext,
+    server: ServerEntry,
+    wanted: &[&HookMessage],
+    auth: Result<Option<String>, String>,
+) -> ServerRunResult {
     let has_guarded = wanted
         .iter()
         .any(|m| m.guarded && server.requests.iter().any(|r| r == m.method()));
@@ -274,16 +308,16 @@ async fn run_for_server(
         ctx.notify_timeout_ms
     });
 
-    let auth_header = match resolve_authorization(&ctx.env, &server) {
+    let auth_header = match auth {
         Ok(header) => header,
-        Err(reason) => return Some(setup_failure(server, &wanted, reason)),
+        Err(reason) => return setup_failure(server, wanted, reason),
     };
 
     let failures: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let failure_sink = Arc::clone(&failures);
     let mut opts = ClientOptions::new(&server.endpoint)
         .timeout(timeout)
-        .client(ctx.info)
+        .client(ctx.info.clone())
         .on_error(move |err| {
             if let Ok(mut list) = failure_sink.lock() {
                 list.push(err.to_string());
@@ -295,7 +329,7 @@ async fn run_for_server(
 
     let client = match Client::new(opts) {
         Ok(client) => client,
-        Err(err) => return Some(setup_failure(server, &wanted, err.to_string())),
+        Err(err) => return setup_failure(server, wanted, err.to_string()),
     };
 
     let mut context = Vec::new();
@@ -303,7 +337,7 @@ async fn run_for_server(
     let mut blocked: Option<String> = None;
     let mut denied = false;
 
-    for message in &wanted {
+    for message in wanted {
         let is_request = message.guarded && server.requests.iter().any(|r| r == message.method());
         if !is_request {
             if let Err(err) = notify_event(&client, &message.event)
@@ -354,14 +388,14 @@ async fn run_for_server(
     }
 
     let first_failure = failures.lock().ok().and_then(|list| list.first().cloned());
-    Some(ServerRunResult {
+    ServerRunResult {
         name: server.name,
         failure: first_failure,
         warnings,
         context,
         blocked,
         denied,
-    })
+    }
 }
 
 pub async fn dispatch(

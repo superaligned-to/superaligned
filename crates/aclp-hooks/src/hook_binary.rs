@@ -41,7 +41,7 @@ pub fn sibling_hook_binary(exe: &Path, env: &HookEnv) -> PathBuf {
     exe.with_file_name(name)
 }
 
-fn is_hook_binary(exe: &Path) -> bool {
+pub(crate) fn is_hook_binary(exe: &Path) -> bool {
     exe.file_stem().is_some_and(|stem| stem == HOOK_BINARY)
 }
 

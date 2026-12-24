@@ -13,7 +13,7 @@ mod recalls;
 mod transport;
 mod verbs;
 
-pub use client::{Client, ClientBuilder};
+pub use client::{Client, ClientBuilder, TokenFuture, TokenSource};
 pub use error::{Error, ErrorKind};
 pub use graphs::{
     ApplyBatch, ApplyBatchResponse, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult,

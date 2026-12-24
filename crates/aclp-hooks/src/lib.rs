@@ -1,4 +1,5 @@
 pub mod adapters;
+pub mod cloud;
 pub mod credentials;
 pub mod edits;
 pub mod error;
@@ -7,6 +8,7 @@ pub mod harness;
 pub mod health;
 pub mod hook_binary;
 pub mod hook_log;
+pub mod http;
 pub mod install;
 pub mod paths;
 pub mod process;

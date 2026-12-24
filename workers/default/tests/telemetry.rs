@@ -141,7 +141,7 @@ async fn worker_propagates_traceparent_exports_otlp_and_serves_metrics() {
     let worker_token = "tok_worker_metrics_secret";
     let cfg = WorkerConfig {
         server_url: engine_url,
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::Passthrough,
         default_graph: DEFAULT_GRAPH.to_owned(),
         workspace_graphs: BTreeMap::new(),

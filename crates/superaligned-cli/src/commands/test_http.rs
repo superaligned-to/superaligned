@@ -58,8 +58,13 @@ where
                 if let Ok(mut g) = seen.lock() {
                     g.push(req);
                 }
+                let location = if (300..400).contains(&status) {
+                    format!("location: {body}\r\n")
+                } else {
+                    String::new()
+                };
                 let res = format!(
-                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status} X\r\n{location}content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = sock.write_all(res.as_bytes()).await;

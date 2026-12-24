@@ -9,6 +9,7 @@ use aclp::events::{
     ToolFinishedParams, ToolRequestedParams, WorkspaceChange, WorkspaceChangedParams,
 };
 use aclp::{CallContext, CallbackError, Callbacks, Discovery, ResultSchema, Server, ServerOptions};
+use aclp_hooks::cloud::Bearer;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use superaligned::aclp::{DEFAULT_MAX_BYTES, context_result_schema, prompt_text};
@@ -200,7 +201,7 @@ pub struct ServeMeta {
     pub model: Option<String>,
     pub default_graph: String,
     pub server_url: String,
-    pub token: Option<String>,
+    pub token: Bearer,
     pub aclp_token: Option<String>,
     pub allow_dm_in_groups: bool,
     pub capture_tools: Vec<String>,
@@ -3320,14 +3321,13 @@ impl Hooks {
         if let Some(ws) = workspace.map(str::trim).filter(|s| !s.is_empty()) {
             url.query_pairs_mut().append_pair("workspace", ws);
         }
-        let mut req = http.get(url).timeout(std::time::Duration::from_secs(2));
-        if let Some(tok) = self.meta.token.as_deref() {
-            req = req.bearer_auth(tok);
-        }
+        let limit = std::time::Duration::from_secs(2);
+        let mut req = http.get(url).timeout(limit);
         if let Some(tp) = crate::telemetry::current_traceparent() {
             req = req.header("traceparent", tp);
         }
-        let Ok(resp) = req.send().await else {
+        let sent = tokio::time::timeout(limit, self.meta.token.send(req)).await;
+        let Ok(Ok(resp)) = sent else {
             return Vec::new();
         };
         if !resp.status().is_success() {
@@ -3694,11 +3694,9 @@ impl Hooks {
         if let Some(ws) = workspace {
             url.query_pairs_mut().append_pair("workspace", ws);
         }
-        let mut req = http.get(url).timeout(std::time::Duration::from_secs(1));
-        if let Some(tok) = self.meta.token.as_deref() {
-            req = req.bearer_auth(tok);
-        }
-        let Ok(resp) = req.send().await else {
+        let limit = std::time::Duration::from_secs(1);
+        let req = self.meta.token.send(http.get(url).timeout(limit));
+        let Ok(Ok(resp)) = tokio::time::timeout(limit, req).await else {
             return Vec::new();
         };
         if !resp.status().is_success() {
@@ -5330,7 +5328,7 @@ mod tests {
                 model: None,
                 default_graph: "default".to_owned(),
                 server_url: String::new(),
-                token: None,
+                token: Bearer::None,
                 aclp_token: None,
                 allow_dm_in_groups: false,
                 capture_tools: Vec::new(),

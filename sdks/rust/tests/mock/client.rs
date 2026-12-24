@@ -1,7 +1,8 @@
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::json;
-use superaligned::{Client, ErrorKind};
+use superaligned::{Client, ErrorKind, TokenFuture, TokenSource};
 
 use crate::support::{Mock, Reply, client};
 
@@ -47,6 +48,67 @@ async fn the_token_is_sent_as_a_bearer_and_never_printed() {
         )
         .contains("tok-secret-123")
     );
+}
+
+#[derive(Default)]
+struct Rotating {
+    ended: bool,
+    asked: Mutex<Vec<Option<String>>>,
+}
+
+impl TokenSource for Rotating {
+    fn token<'a>(&'a self, rejected: Option<&'a str>) -> TokenFuture<'a> {
+        Box::pin(async move {
+            if self.ended {
+                return Err("the session ended".to_owned());
+            }
+            let mut asked = self.asked.lock().map_err(|e| e.to_string())?;
+            asked.push(rejected.map(str::to_owned));
+            Ok(Some(rejected.map_or("tok-old", |_| "tok-new").to_owned()))
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_token_source_is_asked_on_every_call_and_once_more_after_a_401() {
+    let refused = || Reply::error(401, "unauthenticated", "no");
+    let mock = Mock::start(vec![ok(), refused(), ok(), refused(), refused()]).await;
+    let source = Arc::new(Rotating::default());
+    let c = Client::builder(&mock.url)
+        .token_source(Arc::<Rotating>::clone(&source))
+        .build()
+        .unwrap();
+    c.health().await.unwrap();
+    c.with_graph("work").health().await.unwrap();
+    let err = c.health().await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unauthenticated);
+
+    let rejected = Some("tok-old".to_owned());
+    assert_eq!(
+        *source.asked.lock().unwrap(),
+        [None, None, rejected.clone(), None, rejected]
+    );
+    let seen = mock.seen();
+    let sent: Vec<_> = seen.iter().map(|r| r.header("authorization")).collect();
+    let (old, new) = (Some("Bearer tok-old"), Some("Bearer tok-new"));
+    assert_eq!(sent, [old, old, new, old, new]);
+}
+
+#[tokio::test]
+async fn a_token_source_failure_stops_the_call_and_says_why() {
+    let mock = Mock::start(vec![ok()]).await;
+    let c = Client::builder(&mock.url)
+        .token_source(Arc::new(Rotating {
+            ended: true,
+            ..Rotating::default()
+        }))
+        .build()
+        .unwrap();
+    let err = c.health().await.unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unauthenticated);
+    assert!(!err.request_sent());
+    assert!(err.to_string().contains("the session ended"));
+    assert!(mock.seen().is_empty());
 }
 
 #[tokio::test]

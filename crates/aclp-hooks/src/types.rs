@@ -46,6 +46,7 @@ pub struct OpenclawPluginConfig {
     pub aclp_url: Option<String>,
     pub token: Option<String>,
     pub aclp_token: Option<String>,
+    pub cloud: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

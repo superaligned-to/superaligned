@@ -6,6 +6,7 @@ use superaligned_engine::core::ontology::{CreateGraphOntology, OntologyDocument}
 use superaligned_engine::service::ontology::{compile_document, parse_ontology_spec};
 
 use crate::args::{last_of, parse_mixed};
+use crate::cloud::Bearer;
 use crate::graph_state::{active_graph, parse_graph_name, write_saved_graph};
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -139,7 +140,7 @@ fn bind_help() -> Vec<String> {
 
 async fn import_doc_to_profile(
     base: &str,
-    token: Option<&str>,
+    token: &Bearer,
     profile: &str,
     doc: &OntologyDocument,
 ) -> Result<String, String> {
@@ -182,7 +183,7 @@ fn format_import_result(
     )])
 }
 
-async fn delete_graph_quietly(base: &str, token: Option<&str>, graph: &str) {
+async fn delete_graph_quietly(base: &str, token: &Bearer, graph: &str) {
     let mut args = Map::new();
     args.insert("graph".to_owned(), Value::String(graph.to_owned()));
     let _ = call_mcp_raw(base, token, "graph_delete", args).await;
@@ -236,7 +237,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let token = token_of(&base, sys);
-    let body = match call_mcp_raw(&base, token.as_deref(), "graph_list", Map::new()).await {
+    let body = match call_mcp_raw(&base, &token, "graph_list", Map::new()).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -277,11 +278,10 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
             None => {
                 let mut get_args = Map::new();
                 get_args.insert("graph".to_owned(), Value::String(name.to_owned()));
-                let detail =
-                    match call_mcp_raw(&base, token.as_deref(), "graph_get", get_args).await {
-                        Ok(b) => b,
-                        Err(e) => return CommandResult::fail(vec![e.into_message()]),
-                    };
+                let detail = match call_mcp_raw(&base, &token, "graph_get", get_args).await {
+                    Ok(b) => b,
+                    Err(e) => return CommandResult::fail(vec![e.into_message()]),
+                };
                 serde_json::from_str::<Value>(&detail)
                     .ok()
                     .and_then(|v| v.get("revision").and_then(Value::as_i64))
@@ -399,7 +399,7 @@ async fn run_create(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
     if let Some(src) = validated_from {
         let mut get_args = Map::new();
         get_args.insert("graph".to_owned(), Value::String(src.clone()));
-        let raw = match call_mcp_raw(&base, token.as_deref(), "ontology_get", get_args).await {
+        let raw = match call_mcp_raw(&base, &token, "ontology_get", get_args).await {
             Ok(b) => b,
             Err(e) => return CommandResult::fail(vec![e.into_message()]),
         };
@@ -414,18 +414,16 @@ async fn run_create(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
     let mut create_args = Map::new();
     create_args.insert("name".to_owned(), Value::String(profile.clone()));
     create_args.insert("ontology".to_owned(), Value::String("metamodel".to_owned()));
-    let created_body =
-        match call_mcp_raw(&base, token.as_deref(), "graph_create", create_args).await {
-            Ok(b) => b,
-            Err(e) => return CommandResult::fail(vec![e.into_message()]),
-        };
+    let created_body = match call_mcp_raw(&base, &token, "graph_create", create_args).await {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e.into_message()]),
+    };
 
     if let Some(doc) = seed_doc {
-        let import_body = match import_doc_to_profile(&base, token.as_deref(), &profile, &doc).await
-        {
+        let import_body = match import_doc_to_profile(&base, &token, &profile, &doc).await {
             Ok(b) => b,
             Err(e) => {
-                delete_graph_quietly(&base, token.as_deref(), &profile).await;
+                delete_graph_quietly(&base, &token, &profile).await;
                 return CommandResult::fail(vec![e]);
             }
         };
@@ -515,7 +513,7 @@ async fn run_bind(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
     let mut args = Map::new();
     args.insert("graph".to_owned(), Value::String(graph.clone()));
     args.insert("ontology".to_owned(), ontology_val);
-    let body = match call_mcp_raw(&base, token.as_deref(), "ontology_bind", args).await {
+    let body = match call_mcp_raw(&base, &token, "ontology_bind", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -602,7 +600,7 @@ async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
     if let Some(rev) = revision {
         args.insert("revision".to_owned(), Value::from(rev));
     }
-    let body = match call_mcp_raw(&base, token.as_deref(), "ontology_get", args).await {
+    let body = match call_mcp_raw(&base, &token, "ontology_get", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -710,7 +708,7 @@ async fn run_import(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let token = token_of(&base, sys);
-    let import_body = match import_doc_to_profile(&base, token.as_deref(), &graph, &doc).await {
+    let import_body = match import_doc_to_profile(&base, &token, &graph, &doc).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
@@ -830,15 +828,14 @@ pub async fn run_graph_create(
         let mut profile_args = Map::new();
         profile_args.insert("name".to_owned(), Value::String(profile.clone()));
         profile_args.insert("ontology".to_owned(), Value::String("metamodel".to_owned()));
-        if let Err(e) = call_mcp_raw(&base, token.as_deref(), "graph_create", profile_args).await {
+        if let Err(e) = call_mcp_raw(&base, &token, "graph_create", profile_args).await {
             return CommandResult::fail(vec![e.into_message()]);
         }
 
-        let import_body = match import_doc_to_profile(&base, token.as_deref(), &profile, &doc).await
-        {
+        let import_body = match import_doc_to_profile(&base, &token, &profile, &doc).await {
             Ok(b) => b,
             Err(e) => {
-                delete_graph_quietly(&base, token.as_deref(), &profile).await;
+                delete_graph_quietly(&base, &token, &profile).await;
                 return CommandResult::fail(vec![e]);
             }
         };
@@ -851,10 +848,10 @@ pub async fn run_graph_create(
         };
         args.insert("ontology".to_owned(), binding);
 
-        let body = match call_mcp_raw(&base, token.as_deref(), "graph_create", args).await {
+        let body = match call_mcp_raw(&base, &token, "graph_create", args).await {
             Ok(b) => b,
             Err(e) => {
-                delete_graph_quietly(&base, token.as_deref(), &profile).await;
+                delete_graph_quietly(&base, &token, &profile).await;
                 return CommandResult::fail(vec![e.into_message()]);
             }
         };
@@ -864,7 +861,7 @@ pub async fn run_graph_create(
         return CommandResult::ok(vec![pretty_body(&body)]);
     }
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "graph_create", args).await {
+    let body = match call_mcp_raw(&base, &token, "graph_create", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };

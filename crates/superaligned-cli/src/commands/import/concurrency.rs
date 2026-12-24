@@ -270,7 +270,7 @@ mod tests {
     fn provider_defaults_and_override_precedence() {
         let passthrough = ExecutionMode::Passthrough {
             server_url: "http://127.0.0.1:8787".to_owned(),
-            token: None,
+            token: crate::cloud::Bearer::None,
         };
         let openai = ExecutionMode::Worker {
             bin: "superaligned-worker".to_owned(),

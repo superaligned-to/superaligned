@@ -7,9 +7,10 @@ use superaligned_engine::server::mcp::{
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWrite, AsyncWriteExt as _, BufReader};
 
 use crate::args::has;
+use crate::cloud::Bearer;
 use crate::commands::tool::{base_of, token_of};
 use crate::harness::plan::mcp_endpoint_url;
-use crate::http::{client, failure_text};
+use crate::http::client;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
@@ -273,7 +274,7 @@ pub async fn bridge_io<R, W>(
     reader: R,
     writer: W,
     endpoint: &str,
-    token: Option<&str>,
+    token: &Bearer,
 ) -> Result<(), String>
 where
     R: AsyncBufRead + Unpin,
@@ -286,7 +287,7 @@ pub async fn bridge_io_with_options<R, W>(
     mut reader: R,
     mut writer: W,
     endpoint: &str,
-    token: Option<&str>,
+    token: &Bearer,
     read_only: bool,
 ) -> Result<(), String>
 where
@@ -294,7 +295,6 @@ where
     W: AsyncWrite + Unpin,
 {
     let http = client()?;
-    let bearer = token.map(str::trim).filter(|t| !t.is_empty());
     let mut session_id: Option<String> = None;
     let mut line = String::new();
 
@@ -391,24 +391,18 @@ where
             .header("accept", "application/json, text/event-stream")
             .timeout(REQUEST_TIMEOUT)
             .body(forward_body);
-        if let Some(tok) = bearer {
-            req = req.bearer_auth(tok);
-        }
         if let Some(ref sid) = session_id {
             req = req.header("Mcp-Session-Id", sid);
         }
 
-        let res = match req.send().await {
+        let res = match token.send(req).await {
             Ok(r) => r,
             Err(e) => {
                 if expects_response {
                     let err_line = if !local_batch_errors.is_empty() && !forward_expects_response {
                         Value::Array(local_batch_errors).to_string()
                     } else {
-                        let msg = format!(
-                            "MCP server request failed ({endpoint}): {}",
-                            failure_text(&e)
-                        );
+                        let msg = format!("MCP server request failed ({endpoint}): {e}");
                         error_with_local_batch(request_id, ERR_SERVER, &msg, local_batch_errors)
                     };
                     if !write_line(&mut writer, &err_line).await? {
@@ -583,7 +577,7 @@ pub async fn run_mcp(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
         .is_some_and(|v| is_read_only_value(v));
     let reader = BufReader::new(tokio::io::stdin());
     let writer = tokio::io::stdout();
-    match bridge_io_with_options(reader, writer, &endpoint, token.as_deref(), read_only).await {
+    match bridge_io_with_options(reader, writer, &endpoint, &token, read_only).await {
         Ok(()) => CommandResult::ok(Vec::new()),
         Err(e) => CommandResult::fail(vec![e]),
     }
@@ -789,7 +783,7 @@ mod tests {
             BufReader::new(Cursor::new(input.into_bytes())),
             &mut output,
             &srv.url,
-            Some("tok-secret"),
+            &Bearer::Key("tok-secret".to_owned()),
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -850,7 +844,7 @@ mod tests {
             BufReader::new(Cursor::new(input.into_bytes())),
             &mut output,
             &format!("http://{closed_addr}/mcp"),
-            None,
+            &Bearer::None,
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -885,7 +879,7 @@ mod tests {
             )),
             &mut out_401,
             &unauthorized.url,
-            None,
+            &Bearer::None,
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -1008,7 +1002,7 @@ mod tests {
             BufReader::new(Cursor::new(input.into_bytes())),
             &mut output,
             &srv.url,
-            None,
+            &Bearer::None,
             true,
         )
         .await
@@ -1164,7 +1158,7 @@ mod tests {
             BufReader::new(Cursor::new(input.into_bytes())),
             &mut output,
             &srv.url,
-            None,
+            &Bearer::None,
             true,
         )
         .await

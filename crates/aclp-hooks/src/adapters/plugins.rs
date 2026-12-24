@@ -42,7 +42,74 @@ pub fn pi_extension_file(runtime: &HookRuntime, harness: HarnessId) -> String {
     )
 }
 
-const OPENCLAW_PLUGIN_BODY: &str = r#"const PLUGIN_ID = "aclp";
+const OPENCLAW_PLUGIN_BODY: &str = r#"import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const PLUGIN_ID = "aclp";
+const REFRESH_LEEWAY_MS = 300000;
+
+async function readCloud(url) {
+  try {
+    const cloud = JSON.parse(await readFile(join(homedir(), ".superaligned", "cloud.json"), "utf8"));
+    return new URL(cloud.url).origin === new URL(url).origin ? cloud : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+let refreshing;
+
+function refreshCloud(url) {
+  refreshing ??= new Promise((resolve) => {
+    execFile(SUPERALIGNED_BIN, ["status", "--url", url], { windowsHide: true }, () => {
+      refreshing = undefined;
+      resolve();
+    });
+  });
+  return refreshing;
+}
+
+async function untilAborted(work, signal) {
+  signal.throwIfAborted();
+  let abort;
+  const aborted = new Promise((_resolve, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort);
+  });
+  try {
+    await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+async function cloudToken(url, signal, rejected) {
+  const cloud = await readCloud(url);
+  const token = trimStr(cloud?.token);
+  if (trimStr(cloud?.refresh_token) === undefined) return token;
+  const left = cloud.expires_at * 1000 - Date.now();
+  const due = token === rejected || left <= REFRESH_LEEWAY_MS;
+  if (!due) return token;
+  const refreshed = refreshCloud(cloud.url);
+  if (token !== rejected && left > 0) return token;
+  await untilAborted(refreshed, signal);
+  return trimStr((await readCloud(url))?.token);
+}
+
+async function authFetch(url, init, token) {
+  const send = (tok) =>
+    fetch(url, {
+      ...init,
+      headers: { ...init.headers, ...(tok === undefined ? {} : { authorization: `Bearer ${tok}` }) },
+    });
+  if (token !== undefined) return send(token);
+  const cur = await cloudToken(url, init.signal);
+  const res = await send(cur);
+  if (res.status !== 401 || cur === undefined) return res;
+  const next = await cloudToken(url, init.signal, cur);
+  return next === undefined || next === cur ? res : send(next);
+}
 
 const EVENTS = [
   "session_start",
@@ -310,14 +377,13 @@ export default {
 
     async function postHook(name, payload, timeoutMs = defaultTimeoutMs) {
       try {
-        const headers = { "content-type": "application/json" };
-        if (aclpToken !== undefined) headers.authorization = `Bearer ${aclpToken}`;
-        const res = await fetch(aclpHookUrl(aclpBase, name), {
+        const res = await authFetch(aclpHookUrl(aclpBase, name), {
             method: "POST",
-            headers,
+            headers: { "content-type": "application/json" },
             body: JSON.stringify(payload ?? {}),
             signal: AbortSignal.timeout(timeoutMs),
           },
+          aclpToken,
         );
         if (!res.ok) return {};
         const text = (await res.text()).trim();
@@ -383,15 +449,12 @@ export default {
       if (body !== undefined) {
         headers["content-type"] = "application/json";
       }
-      if (apiToken !== undefined) {
-        headers.authorization = `Bearer ${apiToken}`;
-      }
-      const res = await fetch(`${apiBase}${path}`, {
+      const res = await authFetch(`${apiBase}${path}`, {
         method,
         headers,
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: combineSignal(timeoutMs, signal),
-      });
+      }, apiToken);
       const text = await res.text();
       let parsed = {};
       if (text.trim().length > 0) {
@@ -1085,7 +1148,9 @@ export default {
 pub fn openclaw_plugin_file(runtime: &HookRuntime) -> String {
     let header = js_header(HarnessId::Openclaw);
     let helper = js_invoke_helper(runtime, HarnessId::Openclaw);
-    format!("{header}\n{helper}\n{OPENCLAW_PLUGIN_BODY}")
+    let (bin, _) = runtime.mcp_command_and_args(HarnessId::Openclaw);
+    let bin = json_str(&bin);
+    format!("{header}\n{helper}\nconst SUPERALIGNED_BIN = {bin};\n{OPENCLAW_PLUGIN_BODY}")
 }
 
 #[must_use]

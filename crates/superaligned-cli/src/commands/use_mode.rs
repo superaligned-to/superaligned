@@ -10,8 +10,8 @@ use toml_edit::DocumentMut;
 use url::Url;
 
 use crate::args::{has, last_of, parse_long};
-use crate::cloud::{self, CloudProfile};
-use crate::commands::auth::{is_loopback_host, run_login};
+use crate::cloud::{self, CloudProfile, is_loopback_host};
+use crate::commands::auth::run_login;
 use crate::commands::doctor::harness::{installed, installed_aclp};
 use crate::commands::init::{
     DEFAULT_LISTEN_PORT, WorkerProviderChoice, default_cloud_provider_for,
@@ -585,7 +585,6 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                 };
                 let mig_report = match crate::commands::migrate::migrate_local_to_cloud_for_use(
                     &profile_for_mig.url,
-                    Some(profile_for_mig.token.clone()),
                     explicit_config,
                     sys,
                 )
@@ -812,6 +811,19 @@ mod tests {
         )
         .unwrap_or_else(|e| panic!("{e}"));
 
+        let roo_path = mcp_config_path_in("roo-code", &sys.home, &sys.env);
+        let roo = run_install(
+            None,
+            &strs(&["roo-code", "--url", "http://127.0.0.1:18787"]),
+            &sys,
+        );
+        assert_eq!(roo.exit_code, 0, "{:?}", roo.err);
+        let roo_entry = || {
+            let raw = std::fs::read_to_string(&roo_path).unwrap_or_default();
+            let doc: Value = serde_json::from_str(&raw).unwrap_or_default();
+            doc["mcpServers"]["superaligned"].clone()
+        };
+
         let first_cloud = run_use(
             &strs(&["cloud", "--url", &stub.url, "--token", "sa_pat_once"]),
             None,
@@ -834,12 +846,14 @@ mod tests {
         assert!(worker_cloud.contains(&stub.url), "{worker_cloud}");
 
         let claude_cloud = std::fs::read_to_string(&claude_path).unwrap_or_default();
-        assert!(claude_cloud.contains("sa_pat_once"), "{claude_cloud}");
+        assert!(!claude_cloud.contains("sa_pat_once"), "{claude_cloud}");
         assert!(claude_cloud.contains(&stub.url), "{claude_cloud}");
 
         let codex_cloud = std::fs::read_to_string(&codex_path).unwrap_or_default();
-        assert!(codex_cloud.contains("sa_pat_once"), "{codex_cloud}");
+        assert!(!codex_cloud.contains("sa_pat_once"), "{codex_cloud}");
         assert!(codex_cloud.contains(&stub.url), "{codex_cloud}");
+
+        assert_eq!(roo_entry()["args"][0], "mcp", "{}", roo_entry());
 
         let back_local = run_use(&strs(&["local"]), None, &sys).await;
         assert_eq!(back_local.exit_code, 0, "{:?}", back_local.err);
@@ -884,6 +898,9 @@ mod tests {
         assert!(!codex_local.contains("Bearer"), "{codex_local}");
         assert!(!codex_local.contains("sa_pat_once"), "{codex_local}");
 
+        assert_eq!(roo_entry()["url"], "http://127.0.0.1:18787/mcp");
+        assert!(roo_entry().get("command").is_none(), "{}", roo_entry());
+
         let use_local_json = run_use(&strs(&["--json"]), None, &sys).await;
         assert_eq!(use_local_json.exit_code, 0, "{:?}", use_local_json.err);
         let parsed: Value =
@@ -896,9 +913,14 @@ mod tests {
         assert_eq!(second_cloud.exit_code, 0, "{:?}", second_cloud.err);
         assert_eq!(me_hits.load(Ordering::SeqCst), 1);
 
+        assert_eq!(roo_entry()["args"], json!(["mcp", "roo-code"]));
         let claude_cloud_again = std::fs::read_to_string(&claude_path).unwrap_or_default();
         assert!(
-            claude_cloud_again.contains("sa_pat_once"),
+            claude_cloud_again.contains(&stub.url),
+            "{claude_cloud_again}"
+        );
+        assert!(
+            !claude_cloud_again.contains("sa_pat_once"),
             "{claude_cloud_again}"
         );
         let worker_cloud_again = std::fs::read_to_string(&worker_path).unwrap_or_default();
@@ -950,8 +972,8 @@ mod tests {
                 token: "sa_pat_saved".to_owned(),
                 user_email: Some("bob@example.com".to_owned()),
                 user_name: Some("Bob".to_owned()),
-                graph: None,
                 active: false,
+                ..CloudProfile::default()
             },
         )
         .unwrap_or_else(|e| panic!("{e}"));
@@ -1021,9 +1043,8 @@ mod tests {
                 url: stub.url.clone(),
                 token: "sa_pat_logout".to_owned(),
                 user_email: Some("carol@example.com".to_owned()),
-                user_name: None,
-                graph: None,
                 active: true,
+                ..CloudProfile::default()
             },
         )
         .unwrap_or_else(|e| panic!("{e}"));
@@ -1114,9 +1135,8 @@ mod tests {
                 url: "https://app.superaligned.to".to_owned(),
                 token: "sa_pat_shared".to_owned(),
                 user_email: Some("dev@example.com".to_owned()),
-                user_name: None,
-                graph: None,
                 active: true,
+                ..CloudProfile::default()
             },
         )
         .unwrap_or_else(|e| panic!("{e}"));

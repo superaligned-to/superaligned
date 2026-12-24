@@ -27,7 +27,7 @@ fn tmp_dir(tag: &str) -> PathBuf {
 fn worker_cfg(eng_addr: std::net::SocketAddr, dir: &std::path::Path) -> WorkerConfig {
     WorkerConfig {
         server_url: format!("http://{eng_addr}"),
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::Passthrough,
         default_graph: DEFAULT_GRAPH.to_owned(),
         workspace_graphs: BTreeMap::new(),
@@ -409,7 +409,7 @@ async fn routed_session_also_reads_user_level_kinds_from_the_default_graph() {
     let dir = tmp_dir("user-level");
     let worker_cfg = WorkerConfig {
         server_url: format!("http://{eng_addr}"),
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::Passthrough,
         default_graph: DEFAULT_GRAPH.to_owned(),
         workspace_graphs: BTreeMap::from([("/work/acme".to_owned(), "acme".to_owned())]),

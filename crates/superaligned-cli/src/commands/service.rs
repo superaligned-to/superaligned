@@ -2568,10 +2568,8 @@ mod tests {
             &crate::cloud::CloudProfile {
                 url: "http://127.0.0.1:9".to_owned(),
                 token: "sa_pat_test".to_owned(),
-                user_email: None,
-                user_name: None,
-                graph: None,
                 active: true,
+                ..crate::cloud::CloudProfile::default()
             },
         )
         .unwrap_or_else(|e| panic!("{e}"));

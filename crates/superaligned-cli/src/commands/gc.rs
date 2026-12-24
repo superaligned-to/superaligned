@@ -104,7 +104,7 @@ pub(crate) async fn run(
     if dry_run {
         args.insert("dry_run".to_owned(), Value::Bool(true));
     }
-    let body = match call_mcp_raw(&base, token.as_deref(), "graph_gc", args).await {
+    let body = match call_mcp_raw(&base, &token, "graph_gc", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };

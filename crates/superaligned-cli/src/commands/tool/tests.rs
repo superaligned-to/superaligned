@@ -1265,10 +1265,8 @@ fn base_of_ignores_inactive_cloud_profile_and_keeps_active_one() {
     let mut profile = crate::cloud::CloudProfile {
         url: "https://app.superaligned.to".to_owned(),
         token: "tok".to_owned(),
-        user_email: None,
-        user_name: None,
-        graph: None,
         active: true,
+        ..crate::cloud::CloudProfile::default()
     };
     crate::cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(

@@ -11,6 +11,7 @@ use superaligned_engine::core::compat::{Env, state_dir};
 use superaligned_engine::service::config::read_config_path;
 
 use crate::args::{has, last_of, parse_long};
+use crate::cloud::Bearer;
 use crate::commands::config::{
     format_min_relevance, load_effective_worker_config, on_off, parse_bool_value,
     parse_curator_mode, parse_min_relevance, parse_positive_u64, parse_positive_usize,
@@ -84,7 +85,7 @@ pub struct WorkerConfigSummary {
     pub path: PathBuf,
     pub exists: bool,
     pub server_url: String,
-    pub token: Option<String>,
+    pub token: Bearer,
     pub provider: String,
     pub llm_base_url: Option<String>,
     pub llm_model: Option<String>,
@@ -263,6 +264,14 @@ fn normalize_worker_provider(raw: String) -> String {
     }
 }
 
+fn worker_bearer(key: Option<String>, home: &str, server_url: &str) -> Bearer {
+    match key {
+        Some(key) => Bearer::Key(key),
+        None if crate::cloud::active(home).is_some() => Bearer::for_url(home, server_url),
+        None => Bearer::None,
+    }
+}
+
 pub fn load_worker_config_summary_for(sys: &Sys) -> Result<WorkerConfigSummary, String> {
     let home = sys.home.as_str();
     let env = &sys.env;
@@ -282,12 +291,7 @@ pub fn load_worker_config_summary_for(sys: &Sys) -> Result<WorkerConfigSummary, 
         let server_url = env_server_url
             .or_else(|| cloud_profile.as_ref().map(|p| p.url.clone()))
             .unwrap_or_else(|| DEFAULT_SERVER_URL.to_owned());
-        let token = env_token.or_else(|| {
-            cloud_profile
-                .as_ref()
-                .filter(|p| crate::cloud::same_origin(&p.url, &server_url))
-                .map(|p| p.token.clone())
-        });
+        let token = worker_bearer(env_token, home, &server_url);
         let provider = match env_provider {
             Some(p) => normalize_worker_provider(p),
             None if env_llm_base_url.is_some() && env_llm_model.is_some() => "openai".to_owned(),
@@ -336,12 +340,11 @@ pub fn load_worker_config_summary_for(sys: &Sys) -> Result<WorkerConfigSummary, 
         .or_else(|| str_field(&doc, "server_url"))
         .or_else(|| cloud_profile.as_ref().map(|p| p.url.clone()))
         .unwrap_or_else(|| DEFAULT_SERVER_URL.to_owned());
-    let token = env_token.or_else(|| str_field(&doc, "token")).or_else(|| {
-        cloud_profile
-            .as_ref()
-            .filter(|p| crate::cloud::same_origin(&p.url, &server_url))
-            .map(|p| p.token.clone())
-    });
+    let token = worker_bearer(
+        env_token.or_else(|| str_field(&doc, "token")),
+        home,
+        &server_url,
+    );
     let raw_llm_base_url = env_llm_base_url.or_else(|| str_field(&doc, "llm_base_url"));
     let raw_llm_model = env_llm_model.or_else(|| str_field(&doc, "llm_model"));
     let raw_llm_api_key = env_llm_api_key.or_else(|| str_field(&doc, "llm_api_key"));
@@ -535,11 +538,10 @@ async fn probe_worker_readyz(endpoint: &str, aclp_token: Option<&str>) -> Result
     })
 }
 
-async fn probe_server_healthz(server_url: &str, token: Option<&str>) -> Result<(), String> {
+async fn probe_server_healthz(server_url: &str, token: &Bearer) -> Result<(), String> {
     let http = client()?;
     let base = server_url.trim_end_matches('/');
-    let tok = token.filter(|t| !t.trim().is_empty());
-    let paths: &[&str] = if tok.is_some() {
+    let paths: &[&str] = if token.is_some() {
         &["/v1/health", "/healthz"]
     } else {
         &["/healthz", "/v1/health"]
@@ -547,11 +549,7 @@ async fn probe_server_healthz(server_url: &str, token: Option<&str>) -> Result<(
     let mut last_err = String::new();
     for path in paths {
         let url = format!("{base}{path}");
-        let mut req = http.get(&url).timeout(CHECK_TIMEOUT);
-        if let Some(t) = tok {
-            req = req.bearer_auth(t);
-        }
-        match req.send().await {
+        match token.send(http.get(&url).timeout(CHECK_TIMEOUT)).await {
             Ok(res) => {
                 let status = res.status().as_u16();
                 if status == 200 {
@@ -562,7 +560,7 @@ async fn probe_server_healthz(server_url: &str, token: Option<&str>) -> Result<(
                     return Err(last_err);
                 }
             }
-            Err(e) => return Err(failure_text(&e)),
+            Err(e) => return Err(e),
         }
     }
     Err(last_err)
@@ -627,7 +625,7 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
         ));
     }
     if let Some(statuses) =
-        inspect_routed_graphs(&cfg.server_url, cfg.token.as_deref(), &cfg.routed_graphs).await
+        inspect_routed_graphs(&cfg.server_url, &cfg.token, &cfg.routed_graphs).await
     {
         out.extend(diagnostics::routed_graph_warnings(
             &statuses,
@@ -637,7 +635,7 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
         out.extend(
             diagnostics::starved_route_warnings(
                 &cfg.server_url,
-                cfg.token.as_deref(),
+                &cfg.token,
                 &cfg.default_graph,
                 &cfg.workspace_graphs,
                 &statuses,
@@ -711,7 +709,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
     let log_summary = inspect_worker_log(&sys.home, &cfg.state_dir.to_string_lossy());
     let log_path = log_summary.path.clone().unwrap_or(default_log_path);
     let routed_graphs =
-        inspect_routed_graphs(&cfg.server_url, cfg.token.as_deref(), &cfg.routed_graphs).await;
+        inspect_routed_graphs(&cfg.server_url, &cfg.token, &cfg.routed_graphs).await;
     let missing_hooks = missing_aclp_hooks(&sys.home, &sys.env);
 
     let effective_provider = health
@@ -1607,17 +1605,16 @@ async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
         }
     }
 
-    match probe_server_healthz(&cfg.server_url, cfg.token.as_deref()).await {
+    match probe_server_healthz(&cfg.server_url, &cfg.token).await {
         Ok(()) => {
             out.push(format!("server: reachable ({})", cfg.server_url));
             if let Some(statuses) =
-                inspect_routed_graphs(&cfg.server_url, cfg.token.as_deref(), &cfg.routed_graphs)
-                    .await
+                inspect_routed_graphs(&cfg.server_url, &cfg.token, &cfg.routed_graphs).await
             {
                 out.extend(
                     diagnostics::starved_route_warnings(
                         &cfg.server_url,
-                        cfg.token.as_deref(),
+                        &cfg.token,
                         &cfg.default_graph,
                         &cfg.workspace_graphs,
                         &statuses,

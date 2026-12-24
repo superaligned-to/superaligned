@@ -141,7 +141,7 @@ fn use_tool(id: &str, name: &str, args: &Value) -> Value {
 fn cfg(url: &str, provider: InferenceProvider, dir: PathBuf) -> WorkerConfig {
     WorkerConfig {
         server_url: url.to_owned(),
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider,
         default_graph: DEFAULT_GRAPH.to_owned(),
         workspace_graphs: BTreeMap::new(),

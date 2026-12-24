@@ -1,5 +1,5 @@
+pub use aclp_hooks::cloud::normalize_server_url;
 use superaligned_engine::service::config::Config;
-use url::Url;
 
 pub fn hook_binary_path() -> String {
     std::env::current_exe()
@@ -38,26 +38,6 @@ pub fn default_url(cfg: &Config) -> String {
         host.to_owned()
     };
     format!("http://{}:{}", bracketed, cfg.listen_port)
-}
-
-pub fn normalize_server_url(raw: &str) -> Result<String, String> {
-    let url = Url::parse(raw)
-        .map_err(|_| format!("not a URL: {raw} (a scheme such as http:// is required)"))?;
-    if url.scheme() != "http" && url.scheme() != "https" {
-        return Err(format!("must be http or https: {raw}"));
-    }
-    if !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err(format!(
-            "must be an origin and path only, with no credentials, query or fragment: {raw}"
-        ));
-    }
-    let origin = url.origin().ascii_serialization();
-    let path = url.path().trim_end_matches('/');
-    Ok(format!("{origin}{path}"))
 }
 
 #[cfg(test)]

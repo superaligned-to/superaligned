@@ -341,7 +341,7 @@ async fn worker_session_fetches_graph_ontology_caches_and_passes_delivered_playb
     let dir = tmp_dir("extract");
     let config = WorkerConfig {
         server_url: base_url.clone(),
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::OpenAi {
             base_url: format!("{base_url}/v1"),
             model: "test-model".to_owned(),
@@ -560,7 +560,7 @@ async fn live_hooks_stamp_agent_harness_capture_playbook_ids_and_honor_toggle() 
     let dir = tmp_dir("hooks-on");
     let worker_cfg = WorkerConfig {
         server_url: eng_url.clone(),
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::Passthrough,
         default_graph: DEFAULT_GRAPH.to_owned(),
         workspace_graphs: BTreeMap::new(),
@@ -755,7 +755,7 @@ async fn live_hooks_stamp_agent_harness_capture_playbook_ids_and_honor_toggle() 
     let dir_off = tmp_dir("hooks-off");
     let cfg_off = WorkerConfig {
         server_url: eng_url,
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::Passthrough,
         default_graph: DEFAULT_GRAPH.to_owned(),
         workspace_graphs: BTreeMap::new(),
@@ -890,7 +890,7 @@ async fn live_hooks_consume_inline_recalled_playbooks_without_extra_http_call() 
     let dir = tmp_dir("hooks-inline");
     let worker_cfg = WorkerConfig {
         server_url: eng_url,
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::Passthrough,
         default_graph: DEFAULT_GRAPH.to_owned(),
         workspace_graphs: BTreeMap::new(),
@@ -1061,7 +1061,7 @@ async fn default_600_token_budget_injects_complete_four_step_playbook_first_acro
     let dir = tmp_dir("hooks-default-600");
     let worker_cfg = WorkerConfig {
         server_url: format!("http://{eng_addr}"),
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::Passthrough,
         default_graph: DEFAULT_GRAPH.to_owned(),
         workspace_graphs: BTreeMap::new(),
@@ -1296,7 +1296,7 @@ async fn own_playbook_budget_delivers_five_step_guarded_playbook_compacts_oversi
     let dir = tmp_dir("own-pb-budget");
     let worker_cfg = WorkerConfig {
         server_url: format!("http://{eng_addr}"),
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::Passthrough,
         default_graph: DEFAULT_GRAPH.to_owned(),
         workspace_graphs: BTreeMap::new(),
@@ -1828,7 +1828,7 @@ async fn hooks_preserve_post_tool_failure_errors_and_workflow_build_test_command
     let dir = tmp_dir("hooks-failure-steps");
     let worker_cfg = WorkerConfig {
         server_url: format!("http://{eng_addr}"),
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::Passthrough,
         default_graph: DEFAULT_GRAPH.to_owned(),
         workspace_graphs: BTreeMap::new(),
@@ -2067,7 +2067,7 @@ async fn document_with_passes_explicit_agent_and_session_surfaces_delivered_play
     let dir = tmp_dir("doc-agent-and-summary");
     let config = WorkerConfig {
         server_url: base_url.clone(),
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::OpenAi {
             base_url: format!("{base_url}/v1"),
             model: "test-model".to_owned(),
@@ -2239,7 +2239,7 @@ async fn antigravity_probe_uses_stream_json_stdin_without_bare_p_flag_and_surfac
 
     let cfg_ok = WorkerConfig {
         server_url: base_url.clone(),
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::Harness {
             kind: HarnessKind::Antigravity,
             model: None,
@@ -2401,7 +2401,7 @@ fn playbook_index_lists_decisions_shares_the_token_cap_and_skips_empty() {
 fn index_cfg(url: String, dir: PathBuf) -> WorkerConfig {
     WorkerConfig {
         server_url: url,
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::Passthrough,
         default_graph: DEFAULT_GRAPH.to_owned(),
         workspace_graphs: BTreeMap::from([("/work/billing".to_owned(), "superaligned".to_owned())]),

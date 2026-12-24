@@ -1005,10 +1005,8 @@ async fn update_migrates_cloud_worker_only_host_without_local_server_config() {
         &crate::cloud::CloudProfile {
             url: "https://app.superaligned.to".to_owned(),
             token: "tok_cloud_1".to_owned(),
-            user_email: None,
-            user_name: None,
-            graph: None,
             active: true,
+            ..crate::cloud::CloudProfile::default()
         },
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -1099,10 +1097,8 @@ async fn update_restart_does_not_install_cloud_worker_when_cloud_inactive() {
         &crate::cloud::CloudProfile {
             url: "https://app.superaligned.to".to_owned(),
             token: "tok_cloud_1".to_owned(),
-            user_email: None,
-            user_name: None,
-            graph: None,
             active: false,
+            ..crate::cloud::CloudProfile::default()
         },
     )
     .unwrap_or_else(|e| panic!("{e}"));

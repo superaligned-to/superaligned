@@ -8,8 +8,9 @@ use serde::Serialize;
 use serde_json::Value;
 use superaligned_engine::core::access::GraphName;
 
+use crate::cloud::Bearer;
 use crate::daemon::worker_log_path;
-use crate::http::{client, failure_text};
+use crate::http::client;
 
 const GRAPH_STATS_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_LOG_SCAN_BYTES: u64 = 512 * 1024;
@@ -66,7 +67,7 @@ pub struct WorkerLogSummary {
 
 pub async fn inspect_routed_graphs(
     server_url: &str,
-    token: Option<&str>,
+    token: &Bearer,
     graphs: &[String],
 ) -> Option<Vec<RoutedGraphStatus>> {
     if graphs.is_empty() {
@@ -74,7 +75,6 @@ pub async fn inspect_routed_graphs(
     }
     let http = client().ok()?;
     let base = server_url.trim_end_matches('/');
-    let auth_token = token.map(str::trim).filter(|t| !t.is_empty());
     let mut results = Vec::with_capacity(graphs.len());
 
     for (idx, graph) in graphs.iter().enumerate() {
@@ -88,11 +88,10 @@ pub async fn inspect_routed_graphs(
             continue;
         }
         let url = format!("{base}/v1/graphs/{graph}/stats");
-        let mut req = http.get(&url).timeout(GRAPH_STATS_TIMEOUT);
-        if let Some(tok) = auth_token {
-            req = req.bearer_auth(tok);
-        }
-        let res = match req.send().await {
+        let res = match token
+            .send(http.get(&url).timeout(GRAPH_STATS_TIMEOUT))
+            .await
+        {
             Ok(r) => r,
             Err(e) => {
                 if idx == 0 {
@@ -100,9 +99,7 @@ pub async fn inspect_routed_graphs(
                 }
                 results.push(RoutedGraphStatus {
                     graph: graph.clone(),
-                    state: RoutedGraphState::Unavailable {
-                        reason: failure_text(&e),
-                    },
+                    state: RoutedGraphState::Unavailable { reason: e },
                 });
                 break;
             }
@@ -245,21 +242,18 @@ fn route_workspace(key: &str) -> Option<String> {
 async fn count_workspace_nodes(
     http: &reqwest::Client,
     base: &str,
-    token: Option<&str>,
+    token: &Bearer,
     graph: &str,
     workspace: &str,
 ) -> Option<(u64, bool)> {
-    let mut req = http
+    let req = http
         .post(format!("{base}/v1/graphs/{graph}/query"))
         .timeout(GRAPH_STATS_TIMEOUT)
         .json(&serde_json::json!({
             "where": {"workspace": workspace},
             "limit": WORKSPACE_COUNT_LIMIT
         }));
-    if let Some(tok) = token.map(str::trim).filter(|t| !t.is_empty()) {
-        req = req.bearer_auth(tok);
-    }
-    let res = req.send().await.ok()?;
+    let res = token.send(req).await.ok()?;
     if !res.status().is_success() {
         return None;
     }
@@ -274,7 +268,7 @@ async fn count_workspace_nodes(
 
 pub async fn starved_route_warnings(
     server_url: &str,
-    token: Option<&str>,
+    token: &Bearer,
     default_graph: &str,
     routes: &BTreeMap<String, String>,
     statuses: &[RoutedGraphStatus],
