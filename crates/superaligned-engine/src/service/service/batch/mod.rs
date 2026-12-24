@@ -12,6 +12,7 @@ use crate::core::ontology::{
     CompositeSchema, GraphOntology, METAMODEL_GRAPH, MutationTrigger, OntologySchema,
     compile_ontology,
 };
+use crate::core::rank::canonical_workspace;
 use crate::core::supersession::{
     plan_contradictions, plan_supersession, retraction_patch, supersession_key, supersession_patch,
 };
@@ -24,11 +25,12 @@ use crate::core::write_envelope::{
     EnvelopeContext, MemoryWriteInput, compose_memory_envelope_in, sealed_to_memory_write,
 };
 use crate::store::port::{MemoryPatch, StorageLike, StoreError};
+use crate::store::postgres::DERIVED;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::service::fault::{Fault, ServiceCode};
-use crate::service::provenance::{parse_attribute_patch, parse_links, parse_sources};
+use crate::service::provenance::{parse_attribute_patch, parse_links_with_refs, parse_sources};
 
 use super::ids::memory_id_shape;
 use super::playbooks::{fold_inc_props, node_label};
@@ -46,6 +48,23 @@ pub enum WriteCondition {
     },
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum NodeCondition {
+    #[default]
+    Always,
+    IfAbsentByName,
+    IfAbsentByFields {
+        fields: Vec<String>,
+    },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum EdgeCondition {
+    #[default]
+    Always,
+    IfAbsent,
+}
+
 #[derive(Clone, Debug)]
 pub struct BatchWriteOp {
     pub ref_id: Option<String>,
@@ -57,8 +76,14 @@ pub struct BatchWriteOp {
     pub structured_attributes: Option<Vec<(String, String)>>,
     pub tags: Option<Vec<String>>,
     pub valid_at: Option<String>,
+    pub invalid_at: Option<String>,
     pub observed_at: Option<String>,
+    pub recorded_at: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
     pub confidence: Option<f64>,
+    pub pinned: Option<bool>,
+    pub agent: Option<String>,
     pub workspace: Option<String>,
     pub document_ref: Option<String>,
     pub chunk_hash: Option<String>,
@@ -69,11 +94,14 @@ pub struct BatchWriteOp {
     pub origin: Option<MemoryOrigin>,
     pub status: Option<MemoryStatus>,
     pub scope: Option<String>,
+    pub corroborations: Option<Vec<String>>,
     pub derived_from: Option<Vec<String>>,
     pub consolidated: bool,
     pub supersedes: Vec<String>,
     pub supersession_cause: Option<SupersessionCause>,
     pub retraction_reason: Option<String>,
+    pub provenance: Map<String, Value>,
+    pub extra_properties: Map<String, Value>,
 }
 
 impl BatchWriteOp {
@@ -89,8 +117,14 @@ impl BatchWriteOp {
             structured_attributes: None,
             tags: None,
             valid_at: None,
+            invalid_at: None,
             observed_at: None,
+            recorded_at: None,
+            created_at: None,
+            updated_at: None,
             confidence: None,
+            pinned: None,
+            agent: None,
             workspace: None,
             document_ref: None,
             chunk_hash: None,
@@ -101,11 +135,14 @@ impl BatchWriteOp {
             origin: None,
             status: None,
             scope: None,
+            corroborations: None,
             derived_from: None,
             consolidated: false,
             supersedes: Vec::new(),
             supersession_cause: None,
             retraction_reason: None,
+            provenance: Map::new(),
+            extra_properties: Map::new(),
         }
     }
 }
@@ -148,6 +185,7 @@ pub struct BatchAddNodeOp {
     pub valid_at: Option<String>,
     pub invalid_at: Option<String>,
     pub provenance: Map<String, Value>,
+    pub condition: NodeCondition,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -174,6 +212,7 @@ pub struct BatchAddEdgeOp {
     pub valid_at: Option<String>,
     pub invalid_at: Option<String>,
     pub provenance: Map<String, Value>,
+    pub condition: EdgeCondition,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -633,11 +672,20 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     {
                         return Err(Fault::not_found(format!("no such memory: {target_id}")));
                     }
-                    let parsed = parse_links(&links_op.links, &self.vocab)?;
-                    let parsed: Vec<MemoryLink> = parsed
+                    let known_refs: BTreeSet<&str> = ref_map
+                        .keys()
+                        .chain(rejected_refs.iter())
+                        .map(String::as_str)
+                        .collect();
+                    let parsed =
+                        parse_links_with_refs(&links_op.links, &self.vocab, Some(&known_refs))?;
+                    let mut parsed: Vec<MemoryLink> = parsed
                         .into_iter()
                         .filter(|l| !is_rejected_ref(&rejected_refs, &l.target_id))
                         .collect();
+                    for link in &mut parsed {
+                        link.target_id = resolve_ref(&ref_map, &link.target_id);
+                    }
                     if parsed.is_empty() {
                         results.push(task_brief_rejected());
                         continue;
@@ -718,6 +766,35 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         .schema
                         .validate_node(&node_op.kind, &properties)
                         .map_err(Fault::bad_request)?;
+                    let dedup_target = match &node_op.condition {
+                        NodeCondition::Always => None,
+                        NodeCondition::IfAbsentByName => {
+                            self.find_existing_node_by_name(
+                                &node_op.kind,
+                                &properties,
+                                node_op.valid_at.as_deref(),
+                                node_op.invalid_at.as_deref(),
+                            )
+                            .await?
+                        }
+                        NodeCondition::IfAbsentByFields { fields } => {
+                            self.find_existing_node_by_fields(&node_op.kind, &properties, fields)
+                                .await?
+                        }
+                    };
+                    if let Some(existing) = dedup_target {
+                        let kept_id = existing.id.clone();
+                        live_nodes.insert(kept_id.clone(), existing.kind);
+                        if let Some(ref_id) = &node_op.ref_id {
+                            let bare = bare_ref(ref_id);
+                            if !bare.is_empty() {
+                                rejected_refs.remove(bare);
+                                ref_map.insert(bare.to_owned(), kept_id.clone());
+                            }
+                        }
+                        results.push(BatchOpResult::Deduplicated { kept_id });
+                        continue;
+                    }
                     let mut provenance = node_op.provenance.clone();
                     stamp_provenance(&self.ontology_binding, actor, &mut provenance);
                     let upsert_target = if is_composite_root {
@@ -954,6 +1031,32 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         .schema
                         .validate_edge(&edge_op.kind, from_kind, to_kind, &edge_op.properties)
                         .map_err(Fault::bad_request)?;
+                    if edge_op.condition == EdgeCondition::IfAbsent {
+                        let existing = self
+                            .storage
+                            .edges_from_types(
+                                std::slice::from_ref(&from_id),
+                                std::slice::from_ref(&edge_op.kind),
+                            )
+                            .await?
+                            .into_iter()
+                            .filter(|e| {
+                                e.to == to_id
+                                    && e.properties == edge_op.properties
+                                    && e.valid_at == edge_op.valid_at
+                                    && e.invalid_at == edge_op.invalid_at
+                            })
+                            .min_by(|a, b| {
+                                a.provenance
+                                    .contains_key(DERIVED)
+                                    .cmp(&b.provenance.contains_key(DERIVED))
+                                    .then_with(|| a.id.cmp(&b.id))
+                            });
+                        if let Some(found) = existing {
+                            results.push(BatchOpResult::Deduplicated { kept_id: found.id });
+                            continue;
+                        }
+                    }
                     let mut provenance = edge_op.provenance.clone();
                     stamp_provenance(&self.ontology_binding, actor, &mut provenance);
                     let is_supersedes = edge_op.kind == SUPERSEDES;
@@ -1152,30 +1255,110 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 op.condition,
                 WriteCondition::Always | WriteCondition::IfAbsentByHash
             )
-            && let Some(kept_id) = corpus.kept(&hash)
         {
-            let kept_id = kept_id.clone();
-            self.storage.record_recurrence(&kept_id, &at).await?;
-            return Ok(BatchOpResult::Deduplicated { kept_id });
+            let mut found = corpus.kept(&hash).cloned();
+            if found.is_none()
+                && op.condition == WriteCondition::IfAbsentByHash
+                && op.invalid_at.is_some()
+            {
+                let matching = self
+                    .storage
+                    .read_memories_where(namespace, "contentHash", &hash)
+                    .await?;
+                found = matching
+                    .into_iter()
+                    .filter(|m| {
+                        is_indexable(&m.frontmatter)
+                            && compute_hash(&m.content) == hash
+                            && m.frontmatter.valid_at().map(str::trim)
+                                == op.valid_at.as_deref().map(str::trim)
+                            && m.frontmatter.invalid_at().map(str::trim)
+                                == op.invalid_at.as_deref().map(str::trim)
+                    })
+                    .filter_map(|m| m.frontmatter.id().map(str::to_owned))
+                    .max();
+            }
+            if let Some(kept_id) = found {
+                self.storage.record_recurrence(&kept_id, &at).await?;
+                return Ok(BatchOpResult::Deduplicated { kept_id });
+            }
         }
+
+        let effective_created = op
+            .created_at
+            .as_deref()
+            .or_else(|| op.provenance.get("created_at").and_then(Value::as_str))
+            .or(op.recorded_at.as_deref())
+            .or_else(|| op.provenance.get("recorded_at").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&at)
+            .to_owned();
+        let effective_updated = op
+            .updated_at
+            .as_deref()
+            .or_else(|| op.provenance.get("updated_at").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let effective_recorded_at = op
+            .recorded_at
+            .as_deref()
+            .or_else(|| op.provenance.get("recorded_at").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let effective_source = op
+            .provenance
+            .get("source")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("write")
+            .to_owned();
+        let effective_agent = op
+            .agent
+            .as_deref()
+            .or_else(|| op.provenance.get("agent").and_then(Value::as_str))
+            .or(batch_agent)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
 
         let session_key = op
             .session_key
             .as_deref()
             .or(batch_session)
             .unwrap_or("direct");
-        let sources = match &op.sources {
-            Some(raw) => Some(parse_sources(raw, session_key, &at)?),
+        let raw_sources = op
+            .sources
+            .as_ref()
+            .or_else(|| op.provenance.get("sources").filter(|v| !v.is_null()));
+        let sources = match raw_sources {
+            Some(raw) => Some(parse_sources(raw, session_key, &effective_created)?),
             None => None,
         };
+        let known_refs: BTreeSet<&str> = ref_map
+            .keys()
+            .chain(rejected_refs.iter())
+            .map(String::as_str)
+            .collect();
         let mut links = match &op.links {
-            Some(raw) => parse_links(raw, &policy.vocab)?,
+            Some(raw) => parse_links_with_refs(raw, &policy.vocab, Some(&known_refs))?,
             None => Vec::new(),
         };
         links.retain(|link| !is_rejected_ref(rejected_refs, &link.target_id));
+        for link in &mut links {
+            link.target_id = resolve_ref(ref_map, &link.target_id);
+        }
         for (i, link) in links.iter().enumerate() {
             self.link_target(i, link, namespace).await?;
         }
+        let derived_from = op.derived_from.as_ref().map(|ids| {
+            ids.iter()
+                .map(|id| resolve_ref(ref_map, id))
+                .collect::<Vec<_>>()
+        });
 
         let importance = score_importance_in(
             trimmed,
@@ -1188,12 +1371,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             &MemoryWriteInput {
                 content: trimmed.to_owned(),
                 category: op.category.clone(),
-                source: "write".to_owned(),
+                source: effective_source,
                 namespace: namespace.to_owned(),
                 subject: op.subject.clone(),
                 confidence: op.confidence,
                 tags: op.tags.clone(),
                 valid_at: op.valid_at.clone(),
+                invalid_at: op.invalid_at.clone(),
                 observed_at: op.observed_at.clone(),
                 entity_ref: op
                     .entity_ref
@@ -1211,11 +1395,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 } else {
                     Some(std::mem::take(&mut links))
                 },
-                derived_from: op.derived_from.clone(),
-                agent: batch_agent
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned),
+                derived_from,
+                agent: effective_agent,
                 actor: Some(actor.clone()),
                 origin: op.origin.or_else(|| {
                     (op.status.is_none()
@@ -1225,17 +1406,32 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 }),
                 status: op.status,
                 scope: op.scope.clone(),
-                corroborations: None,
+                corroborations: op.corroborations.clone(),
                 consolidated: op.consolidated,
                 ..MemoryWriteInput::default()
             },
             &EnvelopeContext {
-                now: at.clone(),
+                now: effective_created,
                 session_key: session_key.to_owned(),
             },
             &policy.vocab,
         )
         .map_err(|e| Fault::bad_request(e.message))?;
+
+        for (k, v) in &op.extra_properties {
+            if !is_reserved_memory_property(k) && !v.is_null() {
+                envelope.frontmatter.set(k.clone(), v.clone());
+            }
+        }
+        if let Some(updated) = effective_updated {
+            envelope.frontmatter.set("updated", updated);
+        }
+        if let Some(recorded_at) = effective_recorded_at {
+            envelope.frontmatter.set("recorded_at", recorded_at);
+        }
+        if let Some(pinned) = op.pinned {
+            envelope.frontmatter.set("pinned", pinned);
+        }
 
         if let Some(pinned) = self.ontology_binding.pinned() {
             envelope
@@ -1602,6 +1798,98 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             replay: false,
         })
     }
+
+    async fn find_existing_node_by_name(
+        &self,
+        kind: &str,
+        properties: &Map<String, Value>,
+        valid_at: Option<&str>,
+        invalid_at: Option<&str>,
+    ) -> Result<Option<Node>, Fault> {
+        let has_upsert_by = self
+            .ontology
+            .schema
+            .node_types()
+            .get(kind)
+            .is_some_and(|nt| !nt.upsert_by.is_empty());
+        if has_upsert_by {
+            return self.find_upsert_target(kind, properties).await;
+        }
+        let nodes = self.storage.nodes_by_types(&[kind.to_owned()]).await?;
+        if let Some(raw_name) = properties
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let want = normalized_node_name(&self.ontology.vocab, kind, raw_name);
+            return Ok(nodes
+                .into_iter()
+                .filter(|n| {
+                    n.kind == kind
+                        && n.properties
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .is_some_and(|existing_name| {
+                                normalized_node_name(&self.ontology.vocab, kind, existing_name)
+                                    == want
+                            })
+                })
+                .min_by(preferred_existing_node));
+        }
+        if let Some(dedup_key) = properties
+            .get("dedup_key")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Ok(nodes
+                .into_iter()
+                .filter(|n| {
+                    n.kind == kind
+                        && n.properties
+                            .get("dedup_key")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            == Some(dedup_key)
+                })
+                .min_by(preferred_existing_node));
+        }
+        Ok(nodes
+            .into_iter()
+            .filter(|n| {
+                n.kind == kind
+                    && n.properties == *properties
+                    && n.valid_at.as_deref() == valid_at
+                    && n.invalid_at.as_deref() == invalid_at
+            })
+            .min_by(preferred_existing_node))
+    }
+
+    async fn find_existing_node_by_fields(
+        &self,
+        kind: &str,
+        properties: &Map<String, Value>,
+        fields: &[String],
+    ) -> Result<Option<Node>, Fault> {
+        let want: Vec<FieldMatchVal> = fields
+            .iter()
+            .map(|f| field_dedup_value(&self.ontology.vocab, kind, f, properties.get(f)))
+            .collect();
+        let nodes = self.storage.nodes_by_types(&[kind.to_owned()]).await?;
+        Ok(nodes
+            .into_iter()
+            .filter(|n| {
+                n.kind == kind
+                    && fields.iter().zip(want.iter()).all(|(f, expected)| {
+                        field_dedup_value(&self.ontology.vocab, kind, f, n.properties.get(f))
+                            == *expected
+                    })
+            })
+            .min_by(preferred_existing_node))
+    }
 }
 
 fn resolve_permits(
@@ -1722,9 +2010,7 @@ fn resolve_ref(ref_map: &BTreeMap<String, String>, id: &str) -> String {
 }
 
 fn stamp_provenance(binding: &GraphOntology, actor: &Actor, provenance: &mut Map<String, Value>) {
-    if !provenance.contains_key("actor")
-        && let Ok(val) = serde_json::to_value(actor)
-    {
+    if let Ok(val) = serde_json::to_value(actor) {
         provenance.insert("actor".to_owned(), val);
     }
     match binding {
@@ -1901,6 +2187,19 @@ fn validate_batch(
                         "supersede-by-key requires entityRef and structuredAttributes",
                     ));
                 }
+                check_validity(w.valid_at.as_deref(), w.invalid_at.as_deref())?;
+                check_instant("observed_at", w.observed_at.as_deref())?;
+                check_instant("recorded_at", w.recorded_at.as_deref())?;
+                check_instant("created_at", w.created_at.as_deref())?;
+                check_instant("updated_at", w.updated_at.as_deref())?;
+                check_provenance_timestamps(&w.provenance)?;
+                if let Some(conf) = w.confidence
+                    && (!conf.is_finite() || !(0.0..=1.0).contains(&conf))
+                {
+                    return Err(Fault::bad_request(
+                        "confidence is invalid: not a finite number in [0, 1]",
+                    ));
+                }
                 if schema.enforces_types() {
                     if let Some(raw_ref) = &w.entity_ref {
                         validate_entity_ref_typed(vocab, "entityRef", raw_ref)?;
@@ -1910,7 +2209,7 @@ fn validate_batch(
                     }
                 }
                 if let Some(links) = &w.links {
-                    let _ = parse_links(links, vocab)?;
+                    let _ = parse_links_with_refs(links, vocab, Some(&write_refs))?;
                 }
                 if let Some(ref_id) = &w.ref_id {
                     let bare = bare_ref(ref_id);
@@ -1935,7 +2234,7 @@ fn validate_batch(
                         "target_id must match mem-<hex> or canonical UUID",
                     ));
                 }
-                let _ = parse_links(&l.links, vocab)?;
+                let _ = parse_links_with_refs(&l.links, vocab, Some(&write_refs))?;
             }
             BatchOp::UpdateAttributes(a) => {
                 if !memory_id_shape(&a.target_id) && !write_refs.contains(bare_ref(&a.target_id)) {
@@ -1963,6 +2262,22 @@ fn validate_batch(
             }
             BatchOp::AddNode(n) => {
                 check_validity(n.valid_at.as_deref(), n.invalid_at.as_deref())?;
+                check_provenance_timestamps(&n.provenance)?;
+                if let NodeCondition::IfAbsentByFields { fields } = &n.condition {
+                    if fields.is_empty() || fields.iter().any(|f| f.trim().is_empty()) {
+                        return Err(Fault::bad_request(
+                            "if_absent_by_fields requires a non-empty list of non-empty field names",
+                        ));
+                    }
+                    if !fields
+                        .iter()
+                        .any(|f| n.properties.get(f).is_some_and(|v| !v.is_null()))
+                    {
+                        return Err(Fault::bad_request(
+                            "if_absent_by_fields requires at least one non-null matching property on the node",
+                        ));
+                    }
+                }
                 reject_memory_category_node_op("add_node", &n.kind, &n.properties, vocab, schema)?;
                 let properties = normalize_entity_properties(vocab, &n.kind, &n.properties);
                 schema
@@ -1974,6 +2289,7 @@ fn validate_batch(
                     return Err(Fault::bad_request("node id must not be empty"));
                 }
                 check_validity(n.valid_at.as_deref(), n.invalid_at.as_deref())?;
+                check_provenance_timestamps(&n.provenance)?;
                 reject_memory_category_node_op("set_node", &n.kind, &n.properties, vocab, schema)?;
                 let properties = normalize_entity_properties(vocab, &n.kind, &n.properties);
                 schema
@@ -1990,6 +2306,7 @@ fn validate_batch(
                     return Err(Fault::bad_request("edge endpoints must not be empty"));
                 }
                 check_validity(e.valid_at.as_deref(), e.invalid_at.as_deref())?;
+                check_provenance_timestamps(&e.provenance)?;
             }
             BatchOp::SetEdge(e) => {
                 if e.id.trim().is_empty() || e.from.trim().is_empty() || e.to.trim().is_empty() {
@@ -1998,6 +2315,7 @@ fn validate_batch(
                     ));
                 }
                 check_validity(e.valid_at.as_deref(), e.invalid_at.as_deref())?;
+                check_provenance_timestamps(&e.provenance)?;
             }
             BatchOp::CloseEdge(c) => {
                 if c.id.trim().is_empty() {
@@ -2018,9 +2336,134 @@ fn check_instant(field: &str, value: Option<&str>) -> Result<(), Fault> {
     }
 }
 
+fn check_provenance_timestamps(prov: &Map<String, Value>) -> Result<(), Fault> {
+    for key in ["created_at", "updated_at", "recorded_at"] {
+        match prov.get(key) {
+            None | Some(Value::Null) => {}
+            Some(Value::String(s)) => {
+                if crate::core::temporal::parse_instant(s).is_none() {
+                    return Err(Fault::bad_request(format!(
+                        "provenance.{key} must be a parseable ISO 8601 timestamp"
+                    )));
+                }
+            }
+            Some(_) => {
+                return Err(Fault::bad_request(format!(
+                    "provenance.{key} must be an ISO 8601 timestamp string"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn check_validity(valid_at: Option<&str>, invalid_at: Option<&str>) -> Result<(), Fault> {
     check_instant("valid_at", valid_at)?;
     check_instant("invalid_at", invalid_at)
+}
+
+fn is_reserved_memory_property(key: &str) -> bool {
+    matches!(
+        key,
+        "id" | "category"
+            | "content"
+            | "contentHash"
+            | "namespace"
+            | "actor"
+            | "ontology_graph"
+            | "ontology_revision"
+            | "source"
+            | "sources"
+            | "valid_at"
+            | "invalid_at"
+            | "created"
+            | "created_at"
+            | "updated"
+            | "updated_at"
+            | "observedAt"
+            | "recorded_at"
+            | "status"
+            | "origin"
+            | "scope"
+            | "subject"
+            | "confidence"
+            | "tags"
+            | "entityRef"
+            | "workspace"
+            | "documentRef"
+            | "chunkHash"
+            | "threadId"
+            | "agent"
+            | "structuredAttributes"
+            | "links"
+            | "derivedFrom"
+            | "corroborations"
+            | "corroborationCount"
+            | "consolidated"
+            | "relations"
+            | "supersededBy"
+            | "supersededAt"
+            | "supersessionCause"
+            | "retractedAt"
+            | "retractionReason"
+            | "importance"
+    )
+}
+
+fn normalized_node_name(vocab: &crate::core::vocab::Vocabulary, kind: &str, raw: &str) -> String {
+    if vocab.entity(kind).is_some() {
+        normalize_entity_name_for_type(vocab, kind, raw)
+            .trim()
+            .to_lowercase()
+    } else {
+        raw.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    }
+}
+
+#[derive(PartialEq)]
+enum FieldMatchVal {
+    Missing,
+    Text(String),
+    Json(Value),
+}
+
+fn field_dedup_value(
+    vocab: &crate::core::vocab::Vocabulary,
+    kind: &str,
+    field: &str,
+    val: Option<&Value>,
+) -> FieldMatchVal {
+    match val {
+        None | Some(Value::Null) => FieldMatchVal::Missing,
+        Some(Value::String(s)) => {
+            let norm = if field == "workspace" {
+                canonical_workspace(s, None)
+            } else if field == "name" {
+                normalized_node_name(vocab, kind, s)
+            } else {
+                s.split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase()
+            };
+            if norm.is_empty() {
+                FieldMatchVal::Missing
+            } else {
+                FieldMatchVal::Text(norm)
+            }
+        }
+        Some(other) => FieldMatchVal::Json(other.clone()),
+    }
+}
+
+fn preferred_existing_node(a: &Node, b: &Node) -> std::cmp::Ordering {
+    a.provenance
+        .contains_key(DERIVED)
+        .cmp(&b.provenance.contains_key(DERIVED))
+        .then_with(|| a.id.cmp(&b.id))
 }
 
 const TASK_BRIEF_REASON: &str = "task_brief";

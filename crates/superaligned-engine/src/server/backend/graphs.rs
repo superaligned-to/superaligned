@@ -9,7 +9,8 @@ use crate::service::ontology::parse_ontology_spec;
 use crate::service::service::{
     ApplyRequest, BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp,
     BatchCloseNodeOp, BatchOp, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp,
-    BatchUpdateAttributesOp, BatchUpdateLifecycleOp, BatchWriteOp, WriteCondition,
+    BatchUpdateAttributesOp, BatchUpdateLifecycleOp, BatchWriteOp, EdgeCondition, NodeCondition,
+    WriteCondition,
 };
 use crate::store::port::StorageLike;
 use crate::store::postgres::Graph;
@@ -279,6 +280,14 @@ pub(super) fn opt_str(obj: &Map<String, Value>, field: &str) -> Result<Option<St
     }
 }
 
+fn opt_bool(obj: &Map<String, Value>, field: &str) -> Result<Option<bool>, Fail> {
+    match obj.get(field) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(flag)) => Ok(Some(*flag)),
+        Some(_) => Err(Fail::range(format!("{field} must be a boolean"))),
+    }
+}
+
 fn opt_object(obj: &Map<String, Value>, field: &str) -> Result<Map<String, Value>, Fail> {
     match obj.get(field) {
         None | Some(Value::Null) => Ok(Map::new()),
@@ -317,6 +326,86 @@ fn parse_cause(raw: Option<&str>) -> Result<Option<SupersessionCause>, Fail> {
         }
     };
     Ok(Some(parsed))
+}
+
+fn parse_node_condition(val: Option<&Value>, ctx: &str) -> Result<NodeCondition, Fail> {
+    match val {
+        None | Some(Value::Null) => Ok(NodeCondition::Always),
+        Some(Value::String(s)) => match s.as_str() {
+            "always" => Ok(NodeCondition::Always),
+            "if_absent_by_name" => Ok(NodeCondition::IfAbsentByName),
+            other => Err(Fail::range(format!(
+                "{ctx}: unknown node condition: {other}"
+            ))),
+        },
+        Some(Value::Object(m)) => {
+            if let Some(sub) = m.get("if_absent_by_fields") {
+                let fields = parse_condition_fields(sub, ctx)?;
+                return Ok(NodeCondition::IfAbsentByFields { fields });
+            }
+            match m.get("kind").and_then(Value::as_str) {
+                Some("always") => Ok(NodeCondition::Always),
+                Some("if_absent_by_name") => Ok(NodeCondition::IfAbsentByName),
+                Some("if_absent_by_fields") => {
+                    let raw = m.get("fields").ok_or_else(|| {
+                        Fail::range(format!(
+                            "{ctx}: condition.fields must be a non-empty array of strings"
+                        ))
+                    })?;
+                    let fields = parse_condition_fields(raw, ctx)?;
+                    Ok(NodeCondition::IfAbsentByFields { fields })
+                }
+                _ => Err(Fail::range(format!("{ctx}: invalid node condition object"))),
+            }
+        }
+        Some(_) => Err(Fail::range(format!("{ctx}: invalid node condition"))),
+    }
+}
+
+fn parse_condition_fields(val: &Value, ctx: &str) -> Result<Vec<String>, Fail> {
+    let arr = val.as_array().ok_or_else(|| {
+        Fail::range(format!(
+            "{ctx}: if_absent_by_fields must be a non-empty array of strings"
+        ))
+    })?;
+    if arr.is_empty() {
+        return Err(Fail::range(format!(
+            "{ctx}: if_absent_by_fields must not be empty"
+        )));
+    }
+    let mut fields = Vec::with_capacity(arr.len());
+    for item in arr {
+        let s = item
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                Fail::range(format!(
+                    "{ctx}: if_absent_by_fields elements must be non-empty strings"
+                ))
+            })?;
+        fields.push(s.to_owned());
+    }
+    Ok(fields)
+}
+
+fn parse_edge_condition(val: Option<&Value>, ctx: &str) -> Result<EdgeCondition, Fail> {
+    match val {
+        None | Some(Value::Null) => Ok(EdgeCondition::Always),
+        Some(Value::String(s)) => match s.as_str() {
+            "always" => Ok(EdgeCondition::Always),
+            "if_absent" => Ok(EdgeCondition::IfAbsent),
+            other => Err(Fail::range(format!(
+                "{ctx}: unknown edge condition: {other}"
+            ))),
+        },
+        Some(Value::Object(m)) => match m.get("kind").and_then(Value::as_str) {
+            Some("always") => Ok(EdgeCondition::Always),
+            Some("if_absent") => Ok(EdgeCondition::IfAbsent),
+            _ => Err(Fail::range(format!("{ctx}: invalid edge condition object"))),
+        },
+        Some(_) => Err(Fail::range(format!("{ctx}: invalid edge condition"))),
+    }
 }
 
 fn parse_write_condition(val: Option<&Value>) -> Result<WriteCondition, Fail> {
@@ -434,6 +523,7 @@ fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
             valid_at: opt_str(obj, "valid_at")?,
             invalid_at: opt_str(obj, "invalid_at")?,
             provenance: opt_object(obj, "provenance")?,
+            condition: parse_node_condition(obj.get("condition"), &ctx)?,
         })),
         "set_node" => Ok(BatchOp::SetNode(BatchSetNodeOp {
             id: req_str(obj, "id", &ctx)?.to_owned(),
@@ -454,6 +544,7 @@ fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
             valid_at: opt_str(obj, "valid_at")?,
             invalid_at: opt_str(obj, "invalid_at")?,
             provenance: opt_object(obj, "provenance")?,
+            condition: parse_edge_condition(obj.get("condition"), &ctx)?,
         })),
         "set_edge" => Ok(BatchOp::SetEdge(BatchSetEdgeOp {
             id: req_str(obj, "id", &ctx)?.to_owned(),
@@ -470,7 +561,17 @@ fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
         })),
         "write" => {
             let content = req_str(obj, "content", &ctx)?.to_owned();
-            let category = req_str(obj, "category", &ctx)?.to_owned();
+            let category = match opt_str(obj, "category")? {
+                Some(raw) if !raw.trim().is_empty() => raw.trim().to_owned(),
+                _ => match opt_str(obj, "type")? {
+                    Some(raw) if !raw.trim().is_empty() => raw.trim().to_owned(),
+                    _ => {
+                        return Err(Fail::range(format!(
+                            "{ctx}: category must be a non-empty string"
+                        )));
+                    }
+                },
+            };
             let mut w = BatchWriteOp::new(&content, &category);
             w.ref_id = opt_str(obj, "ref_id")?;
             w.subject = opt_str(obj, "subject")?;
@@ -491,7 +592,11 @@ fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
             }
             w.tags = opt_string_vec(obj, "tags")?;
             w.valid_at = opt_str(obj, "valid_at")?;
+            w.invalid_at = opt_str(obj, "invalid_at")?;
             w.observed_at = opt_str(obj, "observed_at")?;
+            w.recorded_at = opt_str(obj, "recorded_at")?;
+            w.created_at = opt_str(obj, "created_at")?;
+            w.updated_at = opt_str(obj, "updated_at")?;
             w.confidence =
                 match obj.get("confidence") {
                     None | Some(Value::Null) => None,
@@ -499,6 +604,8 @@ fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
                         Fail::range(format!("{ctx}: confidence must be a number"))
                     })?),
                 };
+            w.pinned = opt_bool(obj, "pinned")?;
+            w.agent = opt_str(obj, "agent")?;
             w.workspace = opt_str(obj, "workspace")?;
             w.document_ref = opt_str(obj, "document_ref")?;
             w.chunk_hash = opt_str(obj, "chunk_hash")?;
@@ -518,6 +625,7 @@ fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
                     })?);
             }
             w.scope = opt_str(obj, "scope")?;
+            w.corroborations = opt_string_vec(obj, "corroborations")?;
             w.derived_from = opt_string_vec(obj, "derived_from")?;
             w.consolidated = obj
                 .get("consolidated")
@@ -529,6 +637,34 @@ fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
             w.supersession_cause =
                 parse_cause(obj.get("supersession_cause").and_then(Value::as_str))?;
             w.retraction_reason = opt_str(obj, "retraction_reason")?;
+            w.provenance = opt_object(obj, "provenance")?;
+            let mut merged_props = opt_object(obj, "properties")?;
+            for (k, v) in opt_object(obj, "extra_properties")? {
+                merged_props.insert(k, v);
+            }
+            if w.pinned.is_none()
+                && let Some(flag) = opt_bool(&merged_props, "pinned")?
+            {
+                w.pinned = Some(flag);
+            }
+            if w.recorded_at.is_none() {
+                w.recorded_at = opt_str(&merged_props, "recorded_at")?;
+            }
+            if w.created_at.is_none() {
+                w.created_at =
+                    opt_str(&merged_props, "created_at")?.or(opt_str(&merged_props, "created")?);
+            }
+            if w.updated_at.is_none() {
+                w.updated_at =
+                    opt_str(&merged_props, "updated_at")?.or(opt_str(&merged_props, "updated")?);
+            }
+            if w.agent.is_none() {
+                w.agent = opt_str(&merged_props, "agent")?;
+            }
+            if w.corroborations.is_none() {
+                w.corroborations = opt_string_vec(&merged_props, "corroborations")?;
+            }
+            w.extra_properties = merged_props;
             Ok(BatchOp::Write(w))
         }
         "update_lifecycle" => {
@@ -1206,5 +1342,94 @@ mod tests {
             "relations": [["only_one"]]
         });
         assert!(parse_batch_op(&bad_tuple, 0).is_err());
+    }
+
+    #[test]
+    fn parse_batch_op_supports_lossless_write_and_node_edge_conditions() {
+        let write_val = json!({
+            "op": "write",
+            "content": "Pinned fact",
+            "type": "fact",
+            "pinned": true,
+            "invalid_at": "2027-01-01T00:00:00.000Z",
+            "recorded_at": "2026-01-01T00:00:00.000Z",
+            "provenance": {"agent": "claude-code", "source": "observe"},
+            "properties": {"custom_a": 1},
+            "extra_properties": {"custom_b": "two"}
+        });
+        let BatchOp::Write(w) = parse_batch_op(&write_val, 0).unwrap_or_else(|e| panic!("{e:?}"))
+        else {
+            panic!("expected Write");
+        };
+        assert_eq!(w.category, "fact");
+        assert_eq!(w.pinned, Some(true));
+        assert_eq!(w.invalid_at.as_deref(), Some("2027-01-01T00:00:00.000Z"));
+        assert_eq!(w.recorded_at.as_deref(), Some("2026-01-01T00:00:00.000Z"));
+        assert_eq!(
+            w.provenance.get("agent").and_then(Value::as_str),
+            Some("claude-code")
+        );
+        assert_eq!(w.extra_properties.get("custom_a"), Some(&json!(1)));
+        assert_eq!(w.extra_properties.get("custom_b"), Some(&json!("two")));
+
+        let node_by_name = json!({
+            "op": "add_node",
+            "type": "person",
+            "condition": "if_absent_by_name",
+            "properties": {"name": "Alice"}
+        });
+        let BatchOp::AddNode(n) =
+            parse_batch_op(&node_by_name, 0).unwrap_or_else(|e| panic!("{e:?}"))
+        else {
+            panic!("expected AddNode");
+        };
+        assert_eq!(n.condition, NodeCondition::IfAbsentByName);
+
+        let node_by_fields = json!({
+            "op": "add_node",
+            "type": "step",
+            "condition": {"if_absent_by_fields": ["title", "action"]},
+            "properties": {"title": "Build", "action": "cargo build"}
+        });
+        let BatchOp::AddNode(n2) =
+            parse_batch_op(&node_by_fields, 0).unwrap_or_else(|e| panic!("{e:?}"))
+        else {
+            panic!("expected AddNode");
+        };
+        assert_eq!(
+            n2.condition,
+            NodeCondition::IfAbsentByFields {
+                fields: vec!["title".to_owned(), "action".to_owned()]
+            }
+        );
+
+        let edge_if_absent = json!({
+            "op": "add_edge",
+            "type": "depends_on",
+            "from": "a",
+            "to": "b",
+            "condition": "if_absent"
+        });
+        let BatchOp::AddEdge(e) =
+            parse_batch_op(&edge_if_absent, 0).unwrap_or_else(|e| panic!("{e:?}"))
+        else {
+            panic!("expected AddEdge");
+        };
+        assert_eq!(e.condition, EdgeCondition::IfAbsent);
+
+        assert!(
+            parse_batch_op(
+                &json!({"op": "add_node", "type": "person", "condition": "unknown"}),
+                0
+            )
+            .is_err()
+        );
+        assert!(
+            parse_batch_op(
+                &json!({"op": "add_edge", "type": "depends_on", "from": "a", "to": "b", "condition": "unknown"}),
+                0
+            )
+            .is_err()
+        );
     }
 }
