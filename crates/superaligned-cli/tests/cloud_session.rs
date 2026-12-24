@@ -12,13 +12,14 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use aclp_hooks::cloud::{CloudProfile, load, now_secs, save};
+use aclp_hooks::process::tokio_command;
 use aclp_hooks::{
     DispatchOptions, HarnessScope, HookEnv, RunOptions, ServerAuth, ServerEntry, add_server,
     run_hook,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
-use tokio::process::{Child, ChildStderr, ChildStdout, Command};
+use tokio::process::{Child, ChildStderr, ChildStdout};
 use url::Url;
 
 use test_cloud::{FakeCloud, bearer, field, form};
@@ -52,7 +53,7 @@ impl Home {
     }
 
     fn spawn(&self, args: &[&str]) -> Child {
-        Command::new(env!("CARGO_BIN_EXE_superaligned"))
+        tokio_command(env!("CARGO_BIN_EXE_superaligned"))
             .args(args)
             .current_dir(&self.0)
             .env_clear()

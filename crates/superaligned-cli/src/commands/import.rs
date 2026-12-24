@@ -1333,7 +1333,7 @@ async fn apply_item(
             .await
         }
         ExecutionMode::Passthrough { server_url, token } => {
-            apply_passthrough(shared_http, server_url, &token, target_graph, item, &text).await
+            apply_passthrough(shared_http, server_url, token, target_graph, item, &text).await
         }
     }
 }
