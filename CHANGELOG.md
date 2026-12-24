@@ -4,6 +4,14 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.23] - 2026-12-24
+
+### Changes
+
+- **engine:** `session.usage` events are listed only to the account that recorded them, so people who share a graph no longer see each other's session stats
+- **engine:** Gave the `ontology` parameter of `graph_create` and `ontology_bind` a type in the MCP tool list
+- **packaging:** The Windows installer stops the service before setup and starts it again after
+
 ## [0.6.22] - 2026-12-24
 
 ### Changes

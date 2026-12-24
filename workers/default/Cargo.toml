@@ -1,6 +1,6 @@
 [package]
 name = "superaligned-worker"
-version = "0.6.22"
+version = "0.6.23"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Superaligned worker: ACLP server, session buffer and extraction, writing to the engine through its public API."
