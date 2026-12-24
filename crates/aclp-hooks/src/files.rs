@@ -422,11 +422,48 @@ fn backup_jsonc(path: &Path) -> Result<Option<PathBuf>, HookError> {
     if text.trim().is_empty() || serde_json::from_str::<Value>(&text).is_ok() {
         return Ok(None);
     }
+    write_backup(path, &text).map(Some)
+}
+
+pub fn write_backup(path: &Path, text: &str) -> Result<PathBuf, HookError> {
     let mut name = path.as_os_str().to_owned();
     name.push(".memory-bak");
     let bak = PathBuf::from(name);
-    fs::copy(path, &bak)?;
-    Ok(Some(bak))
+    write_atomic(&bak, &redact_own_tokens(text), 0o600)?;
+    Ok(bak)
+}
+
+fn redact_own_tokens(text: &str) -> String {
+    let doc: Value = serde_json::from_str(&strip_jsonc(text)).unwrap_or_default();
+    let mut tokens = Vec::new();
+    own_tokens(&doc, false, &mut tokens);
+    tokens.sort_by_key(|t| std::cmp::Reverse(t.len()));
+    tokens
+        .iter()
+        .fold(text.to_owned(), |out, t| out.replace(t, "REDACTED"))
+}
+
+fn own_tokens<'a>(val: &'a Value, own: bool, out: &mut Vec<&'a str>) {
+    match val {
+        Value::Object(map) => {
+            for (k, v) in map {
+                let secret = k.eq_ignore_ascii_case("authorization")
+                    || k.to_ascii_lowercase().ends_with("token");
+                if own
+                    && secret
+                    && let Some(raw) = v.as_str()
+                {
+                    out.extend(raw.split_whitespace().last());
+                }
+                let named = matches!(k.as_str(), "aclp" | "memory")
+                    || k.starts_with("superaligned")
+                    || k.starts_with("bfm");
+                own_tokens(v, own || named, out);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|v| own_tokens(v, own, out)),
+        _ => {}
+    }
 }
 
 #[cfg(unix)]

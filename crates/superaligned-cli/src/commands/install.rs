@@ -526,7 +526,7 @@ mod tests {
     use aclp_hooks::{ALL_HARNESSES, HarnessScope, find_server};
 
     use super::*;
-    use crate::harness::plan::{HARNESS_IDS, mcp_config_path_in};
+    use crate::harness::plan::{HARNESS_IDS, is_toml_harness, is_yaml_harness, mcp_config_path_in};
 
     fn home(tag: &str) -> Sys {
         let dir = std::env::temp_dir().join(format!(
@@ -2007,6 +2007,15 @@ mod tests {
                 writes_mcp || harness == "openclaw",
                 "{harness} on a self-hosted server"
             );
+            let cfg_path = mcp_config_path_in(harness, &sys.home, &sys.env);
+            let commented =
+                is_harness_id(harness) && !is_toml_harness(harness) && !is_yaml_harness(harness);
+            if commented {
+                let raw = std::fs::read_to_string(&cfg_path).unwrap_or_default();
+                let raw = format!("// mine, {KEY}\n{raw}");
+                std::fs::write(&cfg_path, raw).unwrap_or_else(|e| panic!("{e}"));
+                let _ = crate::platform::set_mode(Path::new(&cfg_path), 0o664);
+            }
 
             crate::cloud::save(
                 &sys.home,
@@ -2026,6 +2035,13 @@ mod tests {
                 Vec::<PathBuf>::new(),
                 "{harness}"
             );
+            if commented {
+                let bak = format!("{cfg_path}.memory-bak");
+                let kept = std::fs::read_to_string(&bak).unwrap_or_default();
+                assert!(kept.contains("// mine"), "{harness}: {kept}");
+                #[cfg(unix)]
+                assert_eq!(crate::platform::mode(Path::new(&bak)), Some(0o600));
+            }
             let shown = [res.out, res.err].concat().join("\n");
             assert!(!shown.contains(KEY) && !shown.contains(ACCESS), "{shown}");
 

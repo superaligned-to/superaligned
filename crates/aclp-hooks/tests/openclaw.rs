@@ -846,7 +846,7 @@ fn openclaw_reconnect_to_the_cloud_removes_a_stored_token() {
             } } }
         } });
         fs::create_dir_all(env.home.join(".openclaw")).unwrap_or_else(|e| panic!("{e}"));
-        fs::write(&cfg_path, old.to_string()).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(&cfg_path, format!("// mine\n{old}")).unwrap_or_else(|e| panic!("{e}"));
 
         let runtime = HookRuntime::stable("/bin/aclp-hook", "/bin/superaligned")
             .with_openclaw_config(OpenclawPluginConfig {
@@ -871,6 +871,19 @@ fn openclaw_reconnect_to_the_cloud_removes_a_stored_token() {
         assert_eq!(config["url"], "https://cloud.example", "{after}");
         assert_eq!(config["graph"], "work", "{after}");
         assert_eq!(config.get("token"), None, "{after}");
+
+        let bak = cfg_path.with_file_name("openclaw.json.memory-bak");
+        let kept = fs::read_to_string(&bak).unwrap_or_default();
+        assert!(kept.starts_with("// mine\n"), "{kept}");
+        assert!(!kept.contains("sa_pat_old"), "{kept}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(&bak).map(|m| m.permissions().mode() & 0o777);
+            assert_eq!(mode.ok(), Some(0o600));
+        }
+        let update = p.notes.iter().any(|n| n.contains("plugins install"));
+        assert_eq!(update, id == "superaligned", "{:?}", p.notes);
     }
 }
 

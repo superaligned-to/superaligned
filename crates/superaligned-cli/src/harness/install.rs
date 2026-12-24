@@ -420,10 +420,12 @@ pub fn write_atomic(target: &str, contents: &str, mode: u32) -> Result<(), Insta
 }
 
 pub(crate) fn backup_jsonc(target: &str) -> Result<String, InstallError> {
-    let bak = format!("{target}.memory-bak");
-    fs::copy(target, &bak).map_err(|e| io_err(&bak, e))?;
+    let raw = fs::read_to_string(target).map_err(|e| io_err(target, e))?;
+    let bak = aclp_hooks::files::write_backup(Path::new(target), &raw)
+        .map_err(|e| InstallError(format!("{target}.memory-bak: {e}")))?;
     Ok(format!(
-        "{target} was rewritten as plain JSON, so its comments and trailing commas are gone; the original is at {bak}"
+        "{target} was rewritten as plain JSON, so its comments and trailing commas are gone; the original is at {}",
+        bak.display()
     ))
 }
 
