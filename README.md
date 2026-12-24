@@ -43,7 +43,7 @@ Tell Claude Code something once. Later, Codex knows it too.
 
 <img alt="In Claude Code: we never run migrations before 6pm, checkout breaks. Then in Codex: it's 2pm, can I run the migration now? Codex answers: no, wait until 6 p.m." src="assets/demo.gif" width="100%">
 
-This is a real recording, with no edits except shorter waiting times. You can do the same from the command line:
+This is a real recording, with the waiting cut out. You can do the same from the command line:
 
 ```console
 $ superaligned remember "We ship on Tuesdays, never on Fridays." --type decision
