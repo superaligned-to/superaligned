@@ -1147,8 +1147,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let at = self.now();
 
         corpus.load_hash(&*self.storage, &hash).await?;
-        let skip_dedup = op.consolidated && !op.supersedes.is_empty();
-        if !skip_dedup
+        let merges_duplicates = op.consolidated && !op.supersedes.is_empty();
+        if !merges_duplicates
             && matches!(
                 op.condition,
                 WriteCondition::Always | WriteCondition::IfAbsentByHash
@@ -1271,7 +1271,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         corpus
             .load_claims(&*self.storage, &envelope.frontmatter)
             .await?;
-        if let Some(def) = policy.vocab.edge_for(EdgeRole::Contradiction) {
+        if !merges_duplicates && let Some(def) = policy.vocab.edge_for(EdgeRole::Contradiction) {
             let contradictions = plan_contradictions(&envelope.frontmatter, &corpus.files);
             if !contradictions.is_empty() {
                 let mut existing_links = match envelope.frontmatter.get("links") {
@@ -1325,6 +1325,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         corpus.wrote(hash, &new_id);
 
         let plans = match op.condition {
+            _ if merges_duplicates => Vec::new(),
             WriteCondition::SupersedeByKey { .. } => {
                 plan_explicit_replacement(&envelope.frontmatter, &corpus.files)
             }

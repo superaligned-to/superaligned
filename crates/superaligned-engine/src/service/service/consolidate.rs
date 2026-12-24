@@ -12,7 +12,7 @@ use crate::core::ontology::{PropMatch, prop_matches};
 use crate::core::search::bm25::words;
 use crate::core::search::vector::Vectors;
 use crate::core::supersession::states_replacement_of;
-use crate::core::temporal::{is_valid_as_of, iso_instant, parse_instant};
+use crate::core::temporal::{effective_valid_at, is_valid_as_of, iso_instant, parse_instant};
 use crate::core::types::{MemoryFile, MemoryOrigin, MemoryStatus, SupersessionCause};
 use crate::core::vocab::{Vocabulary, default_dormancy_days};
 use crate::service::fault::Fault;
@@ -137,6 +137,27 @@ fn already_linked_contradicts(a: &MemoryFile, b_id: &str) -> bool {
             .unwrap_or_default();
         target == b_id && matches!(kind, "contradicts" | "corrects")
     })
+}
+
+fn stated_at(file: &MemoryFile) -> f64 {
+    effective_valid_at(&file.frontmatter)
+        .and_then(parse_instant)
+        .unwrap_or(f64::NEG_INFINITY)
+}
+
+fn attribute_pairs(file: &MemoryFile) -> Vec<(String, String)> {
+    let attributes = file.frontmatter.get("structuredAttributes");
+    attributes
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| {
+            let text = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            (key.clone(), text)
+        })
+        .collect()
 }
 
 fn states_another_value(a: &MemoryFile, b: &MemoryFile) -> bool {
@@ -547,6 +568,19 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
             if let Some(scope) = canonical.frontmatter.scope() {
                 write_op.scope = Some(scope.to_owned());
             }
+            let latest_first = {
+                let mut members = cluster.clone();
+                members.sort_by(|a, b| stated_at(b).total_cmp(&stated_at(a)));
+                members
+            };
+            write_op.valid_at = latest_first
+                .first()
+                .and_then(|m| effective_valid_at(&m.frontmatter))
+                .map(str::to_owned);
+            write_op.structured_attributes = latest_first
+                .iter()
+                .map(|m| attribute_pairs(m))
+                .find(|pairs| !pairs.is_empty());
             write_op.derived_from = Some(member_ids.clone());
             write_op.consolidated = true;
             write_op.supersedes = member_ids.clone();

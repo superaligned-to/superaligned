@@ -227,7 +227,8 @@ impl IsolatedGraph {
         self.clock.set(at);
         let mut op = BatchWriteOp::new(&fact.text, &fact.category);
         op.entity_ref = Some(fact.entity.clone());
-        op.structured_attributes = Some(vec![(fact.attribute.clone(), fact.value.clone())]);
+        op.structured_attributes = (!fact.attribute.is_empty())
+            .then(|| vec![(fact.attribute.clone(), fact.value.clone())]);
         op.valid_at = Some(fact.valid_at.clone());
         op.workspace.clone_from(&fact.workspace);
         op.condition = condition;
@@ -498,6 +499,85 @@ async fn explicit_supersede_among_unrelated_facts_matches_the_recorded_baseline(
 #[tokio::test]
 async fn plain_then_consolidate_among_unrelated_facts_matches_the_recorded_baseline() {
     assert_matches_recorded_baseline(Mode::PlainThenConsolidate, UNRELATED_FACTS).await;
+}
+
+#[tokio::test]
+async fn a_fact_merged_from_duplicates_keeps_its_date_and_can_still_be_replaced() {
+    let dir = temp_dir("superaligned-changed-facts-merged-");
+    let graph = IsolatedGraph::open(&dir, "merged");
+    let stated = |value: &str, text: &str, valid_at: &str| Fact {
+        entity: "service:checkout".to_owned(),
+        attribute: "session_store".to_owned(),
+        value: value.to_owned(),
+        text: text.to_owned(),
+        valid_at: valid_at.to_owned(),
+        category: "decision".to_owned(),
+        workspace: None,
+    };
+    let restated = Fact {
+        attribute: String::new(),
+        ..stated(
+            "",
+            "Checkout keeps all user sessions in a shared Redis cluster.",
+            "2026-02-12T00:00:00.000Z",
+        )
+    };
+    let detailed = stated(
+        "redis",
+        "Checkout keeps user sessions in a shared Redis cluster.",
+        "2026-01-12T00:00:00.000Z",
+    );
+    let elsewhere = Fact {
+        workspace: Some("atlas".to_owned()),
+        ..stated(
+            "redis",
+            "Atlas checkout sessions sit in Redis.",
+            "2025-12-01T00:00:00.000Z",
+        )
+    };
+    for (fact, condition) in [
+        (&elsewhere, WriteCondition::Always),
+        (&detailed, WriteCondition::SupersedeByKey { cause: None }),
+        (&restated, WriteCondition::Always),
+    ] {
+        graph.write(FIRST_WRITE_AT, fact, condition).await;
+    }
+    graph.consolidate().await;
+    assert!(graph.is_stored_active(&elsewhere.text).await);
+    let open: Vec<_> = graph
+        .svc
+        .storage()
+        .read_all_memories(Some(graph.graph.as_str()))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .filter(|memory| memory.frontmatter.invalid_at().is_none())
+        .filter(|memory| memory.content != elsewhere.text)
+        .collect();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].content, restated.text);
+    assert_eq!(
+        open[0].frontmatter.valid_at(),
+        Some("2026-02-12T00:00:00.000Z")
+    );
+
+    let current = stated(
+        "signed_cookies",
+        "Checkout user sessions travel in signed cookies.",
+        "2026-05-14T00:00:00.000Z",
+    );
+    graph
+        .write(
+            RECALL_AT,
+            &current,
+            WriteCondition::SupersedeByKey { cause: None },
+        )
+        .await;
+    let recalled = graph
+        .recalled_texts("Where does checkout keep user sessions?", None)
+        .await;
+    assert!(recalled.contains(&current.text), "{recalled:?}");
+    assert!(!recalled.contains(&restated.text), "{recalled:?}");
 }
 
 fn word_overlap(a: &str, b: &str) -> f64 {
