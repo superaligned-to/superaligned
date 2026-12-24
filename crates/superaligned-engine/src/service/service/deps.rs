@@ -70,8 +70,12 @@ pub struct MemoryService<S: StorageLike + 'static> {
 
 impl<S: StorageLike + 'static> MemoryService<S> {
     pub fn open(deps: ServiceDeps<S>) -> Result<Self, Fault> {
+        Self::open_graph(deps, DEFAULT_GRAPH)
+    }
+
+    pub fn open_graph(deps: ServiceDeps<S>, graph: &str) -> Result<Self, Fault> {
         let budget = projection::Budget::megabytes(deps.cfg.projection_memory_mb);
-        Self::open_in(deps, DEFAULT_GRAPH, Arc::new(budget))
+        Self::open_in(deps, graph, Arc::new(budget))
     }
 
     pub(crate) fn open_in(

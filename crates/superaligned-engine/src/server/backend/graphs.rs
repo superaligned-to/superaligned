@@ -9,8 +9,8 @@ use crate::service::ontology::parse_ontology_spec;
 use crate::service::service::{
     ApplyRequest, BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp,
     BatchCloseNodeOp, BatchOp, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp,
-    BatchUpdateAttributesOp, BatchUpdateLifecycleOp, BatchWriteOp, EdgeCondition, NodeCondition,
-    WriteCondition,
+    BatchUpdateAttributesOp, BatchUpdateLifecycleOp, BatchWriteOp, EdgeCondition, MAX_BATCH_OPS,
+    MAX_DEDUP_FIELD_NAME_LEN, MAX_DEDUP_FIELDS, NodeCondition, WriteCondition,
 };
 use crate::store::port::StorageLike;
 use crate::store::postgres::Graph;
@@ -373,6 +373,11 @@ fn parse_condition_fields(val: &Value, ctx: &str) -> Result<Vec<String>, Fail> {
             "{ctx}: if_absent_by_fields must not be empty"
         )));
     }
+    if arr.len() > MAX_DEDUP_FIELDS {
+        return Err(Fail::range(format!(
+            "{ctx}: if_absent_by_fields accepts at most {MAX_DEDUP_FIELDS} fields"
+        )));
+    }
     let mut fields = Vec::with_capacity(arr.len());
     for item in arr {
         let s = item
@@ -384,7 +389,14 @@ fn parse_condition_fields(val: &Value, ctx: &str) -> Result<Vec<String>, Fail> {
                     "{ctx}: if_absent_by_fields elements must be non-empty strings"
                 ))
             })?;
-        fields.push(s.to_owned());
+        if s.chars().count() > MAX_DEDUP_FIELD_NAME_LEN {
+            return Err(Fail::range(format!(
+                "{ctx}: if_absent_by_fields field name exceeds {MAX_DEDUP_FIELD_NAME_LEN} characters"
+            )));
+        }
+        if !fields.iter().any(|existing| existing == s) {
+            fields.push(s.to_owned());
+        }
     }
     Ok(fields)
 }
@@ -582,13 +594,22 @@ fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
                     Fail::range(format!("{ctx}: structured_attributes must be an object"))
                 })?;
                 let mut pairs = Vec::with_capacity(map.len());
+                let mut bools = Vec::new();
                 for (k, v) in map {
-                    let s = v.as_str().ok_or_else(|| {
-                        Fail::range(format!("{ctx}: structured_attributes.{k} must be a string"))
-                    })?;
-                    pairs.push((k.clone(), s.to_owned()));
+                    if let Some(s) = v.as_str() {
+                        pairs.push((k.clone(), s.to_owned()));
+                    } else if let Some(b) = v.as_bool() {
+                        bools.push((k.clone(), b));
+                    } else {
+                        return Err(Fail::range(format!(
+                            "{ctx}: structured_attributes.{k} must be a string or boolean"
+                        )));
+                    }
                 }
-                w.structured_attributes = Some(pairs);
+                if !pairs.is_empty() {
+                    w.structured_attributes = Some(pairs);
+                }
+                w.structured_attribute_bools = bools;
             }
             w.tags = opt_string_vec(obj, "tags")?;
             w.valid_at = opt_str(obj, "valid_at")?;
@@ -742,6 +763,11 @@ fn parse_apply_request(c: &Call<'_>) -> Result<ApplyRequest, Fail> {
         .get("operations")
         .and_then(Value::as_array)
         .ok_or_else(|| Fail::range("operations must be a non-empty array"))?;
+    if raw_ops.len() > MAX_BATCH_OPS {
+        return Err(Fail::range(format!(
+            "operations must contain at most {MAX_BATCH_OPS} entries"
+        )));
+    }
     let mut operations = Vec::with_capacity(raw_ops.len());
     for (idx, item) in raw_ops.iter().enumerate() {
         operations.push(parse_batch_op(item, idx)?);

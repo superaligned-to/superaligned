@@ -1045,16 +1045,23 @@ async fn batch_import_enforces_actor_integrity_validates_inputs_and_dedups_by_fi
 
     for bad_op in [
         json!({"op": "write", "content": "x", "category": "fact", "recorded_at": "not-a-timestamp"}),
+        json!({"op": "write", "content": "x", "category": "fact", "recorded_at": "0000-01-01T00:00:00Z"}),
         json!({"op": "write", "content": "x", "category": "fact", "created_at": "2026-99-99"}),
+        json!({"op": "write", "content": "x", "category": "fact", "created_at": "0000-01-01T00:00:00Z"}),
         json!({"op": "write", "content": "x", "category": "fact", "updated_at": "invalid"}),
         json!({"op": "write", "content": "x", "category": "fact", "invalid_at": "bad-date"}),
         json!({"op": "write", "content": "x", "category": "fact", "pinned": "yes"}),
         json!({"op": "write", "content": "x", "category": "fact", "confidence": 1.5}),
         json!({"op": "write", "content": "x", "category": "fact", "provenance": {"created_at": "bad"}}),
+        json!({"op": "write", "content": "x", "category": "fact", "provenance": {"created_at": "0000-01-01T00:00:00Z"}}),
         json!({"op": "add_node", "type": "person", "properties": {"name": "X"}, "condition": "bogus"}),
         json!({"op": "add_node", "type": "person", "properties": {"name": "X"}, "condition": {"if_absent_by_fields": []}}),
+        json!({"op": "add_node", "type": "step", "properties": {"title": "   ", "action": "run"}, "condition": {"if_absent_by_fields": ["title"]}}),
+        json!({"op": "add_node", "type": "person", "properties": {"name": "X"}, "valid_at": "2026-06-01T00:00:00Z", "invalid_at": "2026-01-01T00:00:00Z"}),
         json!({"op": "add_node", "type": "person", "properties": {"name": "X"}, "provenance": {"created_at": "nope"}}),
+        json!({"op": "add_node", "type": "person", "properties": {"name": "X"}, "provenance": {"created_at": "0000-01-01T00:00:00Z"}}),
         json!({"op": "add_edge", "type": "depends_on", "from": person_id, "to": person_id, "condition": "bogus"}),
+        json!({"op": "add_edge", "type": "depends_on", "from": person_id, "to": person_id, "valid_at": "2026-06-01T00:00:00Z", "invalid_at": "2026-06-01T00:00:00Z"}),
         json!({"op": "add_edge", "type": "depends_on", "from": person_id, "to": person_id, "provenance": {"updated_at": 123}}),
     ] {
         let (st, err_body, _) = req(
@@ -1067,4 +1074,434 @@ async fn batch_import_enforces_actor_integrity_validates_inputs_and_dedups_by_fi
         .await;
         assert_eq!(st, 400, "expected 400 for {bad_op}, got {st}: {err_body}");
     }
+
+    let too_many_fields: Vec<Value> = (0..17).map(|i| json!(format!("f{i}"))).collect();
+    let (st, _, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [{
+                "op": "add_node",
+                "type": "person",
+                "properties": {"name": "X", "f0": "1"},
+                "condition": {"if_absent_by_fields": too_many_fields}
+            }]
+        })),
+        Some(secret),
+    )
+    .await;
+    assert_eq!(st, 400);
+
+    let too_many_ops: Vec<Value> = (0..2001)
+        .map(|i| json!({"op": "add_node", "type": "person", "properties": {"name": format!("P{i}")}}))
+        .collect();
+    let (st, _, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({"operations": too_many_ops})),
+        Some(secret),
+    )
+    .await;
+    assert_eq!(st, 400);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn batch_hardening_prevents_overwrite_strips_internal_fields_skips_derived_and_handles_windows()
+ {
+    let admin_secret = "tok-admin-harden-0000000000000000000000000";
+    let writer_secret = "tok-writer-harden-000000000000000000000000";
+    let (live, _dir) = start(json!({
+        "auth_mode": "tokens",
+        "users": [
+            {"id": "admin", "kind": "user", "name": "Admin"},
+            {"id": "writer", "kind": "service", "name": "Writer"}
+        ],
+        "tokens": [
+            {
+                "id": "tok-admin",
+                "user": "admin",
+                "hash": token_hash(admin_secret),
+                "catalog": ["admin"],
+                "grants": {"*": ["read", "write", "lifecycle", "erase", "ontology-admin"]}
+            },
+            {
+                "id": "tok-writer",
+                "user": "writer",
+                "hash": token_hash(writer_secret),
+                "catalog": [],
+                "grants": {"*": ["read", "write"]}
+            }
+        ]
+    }))
+    .await;
+    let port = live.port();
+
+    let (st, created_none, _) = req(
+        port,
+        "POST",
+        "/v1/graphs",
+        Some(&json!({"name": "schemaless_g", "ontology": "none"})),
+        Some(admin_secret),
+    )
+    .await;
+    assert_eq!(st, 201, "{created_none}");
+
+    let (st, orig_res, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [{
+                "op": "write",
+                "content": "Archived secret claim.",
+                "category": "fact",
+                "created_at": "2026-01-01T02:00:00+02:00",
+                "structured_attributes": {"owner": "core", "anchorsKept": true},
+                "properties": {
+                    "archived": true,
+                    "accessCount": 999,
+                    "recurrence": {"count": 50},
+                    "usage": {"delivered": 100},
+                    "deleted": true,
+                    "derived": "assembly",
+                    "provenance": {"forged": true},
+                    "safe_custom": "kept"
+                }
+            }]
+        })),
+        Some(admin_secret),
+    )
+    .await;
+    assert_eq!(st, 200, "{orig_res}");
+    let orig_id = orig_res["results"][0]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+
+    let (st, orig_node, _) = req(
+        port,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{orig_id}"),
+        None,
+        Some(admin_secret),
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert_eq!(
+        orig_node["properties"]["created"],
+        json!("2026-01-01T00:00:00.000Z")
+    );
+    assert_eq!(orig_node["properties"]["safe_custom"], json!("kept"));
+    assert_eq!(
+        orig_node["properties"]["structuredAttributes"],
+        json!({"owner": "core", "anchorsKept": true})
+    );
+    for forbidden in [
+        "archived",
+        "accessCount",
+        "recurrence",
+        "usage",
+        "deleted",
+        "derived",
+        "provenance",
+    ] {
+        assert!(
+            orig_node["properties"].get(forbidden).is_none(),
+            "reserved property {forbidden} must be stripped: {orig_node}"
+        );
+    }
+
+    let (st, archived_res, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [{
+                "op": "update_lifecycle",
+                "target_id": orig_id,
+                "status": "archived"
+            }]
+        })),
+        Some(admin_secret),
+    )
+    .await;
+    assert_eq!(st, 200, "{archived_res}");
+
+    let (st, replay_res, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [{
+                "op": "write",
+                "content": "Archived secret claim.",
+                "category": "fact",
+                "created_at": "2026-01-01T00:00:00.000Z"
+            }]
+        })),
+        Some(writer_secret),
+    )
+    .await;
+    assert_eq!(st, 200, "{replay_res}");
+    let new_id = replay_res["results"][0]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert_ne!(
+        new_id, orig_id,
+        "write with archived memory's (content, created_at) must never overwrite/resurrect archived row"
+    );
+
+    let (st, still_archived, _) = req(
+        port,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{orig_id}"),
+        None,
+        Some(admin_secret),
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert_eq!(still_archived["properties"]["status"], json!("archived"));
+
+    let (st, strip_res, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/schemaless_g/apply",
+        Some(&json!({
+            "operations": [
+                {
+                    "op": "add_node",
+                    "ref_id": "n1",
+                    "type": "item",
+                    "properties": {"name": "Alpha"},
+                    "provenance": {
+                        "derived": "assembly",
+                        "field": "links",
+                        "ontology_graph": "spoofed_onto",
+                        "ontology_revision": 99,
+                        "created_at": "2026-02-01T05:00:00+05:00",
+                        "agent": "claude-code"
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "n2",
+                    "type": "item",
+                    "properties": {"name": "Beta"}
+                },
+                {
+                    "op": "add_edge",
+                    "type": "rel",
+                    "from": "$n1",
+                    "to": "$n2",
+                    "provenance": {
+                        "derived": "assembly",
+                        "field": "links",
+                        "ontology_graph": "spoofed_onto",
+                        "ontology_revision": 99
+                    }
+                }
+            ]
+        })),
+        Some(admin_secret),
+    )
+    .await;
+    assert_eq!(st, 200, "{strip_res}");
+    let n1_id = strip_res["results"][0]["id"].as_str().unwrap_or_default();
+    let e1_id = strip_res["results"][2]["id"].as_str().unwrap_or_default();
+
+    let (st, n1_got, _) = req(
+        port,
+        "GET",
+        &format!("/v1/graphs/schemaless_g/nodes/{n1_id}"),
+        None,
+        Some(admin_secret),
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert!(n1_got["provenance"].get("derived").is_none());
+    assert!(n1_got["provenance"].get("field").is_none());
+    assert!(n1_got["provenance"].get("ontology_graph").is_none());
+    assert!(n1_got["provenance"].get("ontology_revision").is_none());
+    assert_eq!(
+        n1_got["provenance"]["created_at"],
+        json!("2026-02-01T00:00:00.000Z")
+    );
+    assert_eq!(n1_got["provenance"]["agent"], json!("claude-code"));
+
+    let (st, e1_got, _) = req(
+        port,
+        "GET",
+        &format!("/v1/graphs/schemaless_g/edges/{e1_id}"),
+        None,
+        Some(admin_secret),
+    )
+    .await;
+    assert_eq!(st, 200);
+    assert!(e1_got["provenance"].get("derived").is_none());
+    assert!(e1_got["provenance"].get("field").is_none());
+    assert!(e1_got["provenance"].get("ontology_graph").is_none());
+    assert!(e1_got["provenance"].get("ontology_revision").is_none());
+
+    let (st, derive_seed, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [{
+                "op": "write",
+                "content": "Diana owns the storage subsystem.",
+                "category": "fact",
+                "entity_ref": "person:diana"
+            }]
+        })),
+        Some(admin_secret),
+    )
+    .await;
+    assert_eq!(st, 200, "{derive_seed}");
+
+    let (st, explicit_diana, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [{
+                "op": "add_node",
+                "type": "person",
+                "condition": "if_absent_by_name",
+                "properties": {"name": "Diana", "role": "architect"}
+            }]
+        })),
+        Some(admin_secret),
+    )
+    .await;
+    assert_eq!(st, 200, "{explicit_diana}");
+    assert_eq!(
+        explicit_diana["results"][0]["kind"],
+        json!("node_added"),
+        "explicit add_node must not dedup onto ephemeral derived stub"
+    );
+    let diana_id = explicit_diana["results"][0]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+
+    let (st, diana_again, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [{
+                "op": "add_node",
+                "type": "person",
+                "condition": "if_absent_by_name",
+                "properties": {"name": "  person:  diana  ", "role": "architect"}
+            }]
+        })),
+        Some(admin_secret),
+    )
+    .await;
+    assert_eq!(st, 200, "{diana_again}");
+    assert_eq!(diana_again["results"][0]["kind"], json!("deduplicated"));
+    assert_eq!(diana_again["results"][0]["kept_id"], json!(diana_id));
+
+    let window_batch = json!({
+        "operations": [
+            {
+                "op": "write",
+                "content": "Shared multi-window fact.",
+                "category": "fact",
+                "condition": "if_absent_by_hash",
+                "valid_at": "2024-01-01T00:00:00.000Z",
+                "invalid_at": "2024-06-01T00:00:00.000Z"
+            },
+            {
+                "op": "write",
+                "content": "Shared multi-window fact.",
+                "category": "fact",
+                "condition": "if_absent_by_hash",
+                "valid_at": "2025-01-01T00:00:00.000Z"
+            },
+            {
+                "op": "write",
+                "content": "Future launch plan v2.",
+                "category": "decision",
+                "condition": "if_absent_by_hash",
+                "valid_at": "2099-01-01T00:00:00.000Z"
+            }
+        ]
+    });
+    let (st, w1, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&window_batch),
+        Some(admin_secret),
+    )
+    .await;
+    assert_eq!(st, 200, "{w1}");
+    assert_eq!(w1["results"][0]["kind"], json!("written"));
+    assert_eq!(w1["results"][1]["kind"], json!("written"));
+    assert_eq!(w1["results"][2]["kind"], json!("written"));
+    let hist_id = w1["results"][0]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let cur_id = w1["results"][1]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let fut_id = w1["results"][2]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert_ne!(hist_id, cur_id);
+
+    let (st, w2, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&window_batch),
+        Some(admin_secret),
+    )
+    .await;
+    assert_eq!(st, 200, "{w2}");
+    assert_eq!(
+        w2["results"][0],
+        json!({"kind": "deduplicated", "kept_id": hist_id})
+    );
+    assert_eq!(
+        w2["results"][1],
+        json!({"kind": "deduplicated", "kept_id": cur_id})
+    );
+    assert_eq!(
+        w2["results"][2],
+        json!({"kind": "deduplicated", "kept_id": fut_id})
+    );
+
+    let (st, hist_after_cur, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [{
+                "op": "write",
+                "content": "Shared multi-window fact.",
+                "category": "fact",
+                "condition": "if_absent_by_hash",
+                "valid_at": "2023-01-01T00:00:00.000Z",
+                "invalid_at": "2023-06-01T00:00:00.000Z"
+            }]
+        })),
+        Some(admin_secret),
+    )
+    .await;
+    assert_eq!(st, 200, "{hist_after_cur}");
+    assert_eq!(
+        hist_after_cur["results"][0]["kind"],
+        json!("written"),
+        "historical memory with distinct window must coexist with current memory of same content"
+    );
 }

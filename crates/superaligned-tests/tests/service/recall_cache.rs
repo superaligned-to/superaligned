@@ -151,7 +151,7 @@ async fn a_graph_ontology_is_used_by_writes_and_recall() {
         let mut deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage));
         deps.ontology = Some((Arc::clone(&compiled), GraphOntology::Unset));
         deps.clock = Clock::fixed(AT, NOW_MS);
-        MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))
+        MemoryService::open_graph(deps, NS).unwrap_or_else(|e| panic!("{e}"))
     };
     let access = Access::full("test-ontology");
     let graph = GraphName::parse(NS).unwrap_or_default();
