@@ -264,27 +264,6 @@ async fn run_for_server(
     ctx: ServerDispatchContext,
     server: ServerEntry,
 ) -> Option<ServerRunResult> {
-    let limit = Duration::from_millis(ctx.request_timeout_ms);
-    let auth = resolve_authorization(&ctx.env, &server, None, limit).await;
-    let res = send_to_server(ctx.clone(), server.clone(), auth.clone()).await;
-    let refused = ClientError::Status(401).to_string();
-    let Ok(Some(old)) = auth else {
-        return res;
-    };
-    if res.as_ref().and_then(|r| r.failure.as_ref()) != Some(&refused) {
-        return res;
-    }
-    match resolve_authorization(&ctx.env, &server, Some(&old), limit).await {
-        Ok(Some(next)) if next == old => res,
-        next => send_to_server(ctx, server, next).await,
-    }
-}
-
-async fn send_to_server(
-    ctx: ServerDispatchContext,
-    server: ServerEntry,
-    auth: Result<Option<String>, String>,
-) -> Option<ServerRunResult> {
     let wanted: Vec<&HookMessage> = ctx
         .messages
         .iter()
@@ -298,6 +277,28 @@ async fn send_to_server(
         return None;
     }
 
+    let limit = Duration::from_millis(ctx.request_timeout_ms);
+    let auth = resolve_authorization(&ctx.env, &server, None, limit).await;
+    let res = send_to_server(&ctx, server.clone(), &wanted, auth.clone()).await;
+    let refused = ClientError::Status(401).to_string();
+    let Ok(Some(old)) = auth else {
+        return Some(res);
+    };
+    if res.failure.as_ref() != Some(&refused) {
+        return Some(res);
+    }
+    match resolve_authorization(&ctx.env, &server, Some(&old), limit).await {
+        Ok(Some(next)) if next == old => Some(res),
+        next => Some(send_to_server(&ctx, server, &wanted, next).await),
+    }
+}
+
+async fn send_to_server(
+    ctx: &ServerDispatchContext,
+    server: ServerEntry,
+    wanted: &[&HookMessage],
+    auth: Result<Option<String>, String>,
+) -> ServerRunResult {
     let has_guarded = wanted
         .iter()
         .any(|m| m.guarded && server.requests.iter().any(|r| r == m.method()));
@@ -309,14 +310,14 @@ async fn send_to_server(
 
     let auth_header = match auth {
         Ok(header) => header,
-        Err(reason) => return Some(setup_failure(server, &wanted, reason)),
+        Err(reason) => return setup_failure(server, wanted, reason),
     };
 
     let failures: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let failure_sink = Arc::clone(&failures);
     let mut opts = ClientOptions::new(&server.endpoint)
         .timeout(timeout)
-        .client(ctx.info)
+        .client(ctx.info.clone())
         .on_error(move |err| {
             if let Ok(mut list) = failure_sink.lock() {
                 list.push(err.to_string());
@@ -328,7 +329,7 @@ async fn send_to_server(
 
     let client = match Client::new(opts) {
         Ok(client) => client,
-        Err(err) => return Some(setup_failure(server, &wanted, err.to_string())),
+        Err(err) => return setup_failure(server, wanted, err.to_string()),
     };
 
     let mut context = Vec::new();
@@ -336,7 +337,7 @@ async fn send_to_server(
     let mut blocked: Option<String> = None;
     let mut denied = false;
 
-    for message in &wanted {
+    for message in wanted {
         let is_request = message.guarded && server.requests.iter().any(|r| r == message.method());
         if !is_request {
             if let Err(err) = notify_event(&client, &message.event)
@@ -387,14 +388,14 @@ async fn send_to_server(
     }
 
     let first_failure = failures.lock().ok().and_then(|list| list.first().cloned());
-    Some(ServerRunResult {
+    ServerRunResult {
         name: server.name,
         failure: first_failure,
         warnings,
         context,
         blocked,
         denied,
-    })
+    }
 }
 
 pub async fn dispatch(

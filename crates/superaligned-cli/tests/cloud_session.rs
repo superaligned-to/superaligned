@@ -349,6 +349,20 @@ async fn a_hook_uses_a_valid_token_as_it_is_and_refreshes_a_refused_one() {
     assert_eq!(home.profile().refresh_token.as_deref(), Some("refresh-1"));
 }
 
+#[tokio::test]
+async fn a_hook_event_that_no_server_wants_does_not_touch_the_session() {
+    let (_, stub) = FakeCloud::start().await;
+    let home = Home::new("unwanted");
+    home.sign_in(&stub.url, 1);
+    home.add_hook_server(&stub.url, "session.ended");
+    let bin = env!("CARGO_BIN_EXE_aclp-hook");
+    let args = ["claude-code", "UserPromptSubmit"];
+    let prompt = r#"{"session_id":"s","prompt":"what did we decide"}"#;
+    let (_, err) = home.hook(bin, &args, prompt).await;
+    assert!(stub.requests().is_empty(), "{err}");
+    assert_eq!(home.profile().refresh_token.as_deref(), Some("refresh-0"));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_refresh_slower_than_the_hook_deadline_still_stores_the_new_pair() {
     let (cloud, stub) = FakeCloud::start().await;
