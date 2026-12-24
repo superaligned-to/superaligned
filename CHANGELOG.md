@@ -4,6 +4,15 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.22] - 2026-12-24
+
+### Changes
+
+- **migrate:** Added the shared `superaligned-migrate` crate and one-command `superaligned migrate cloud` (plus `superaligned use cloud --migrate`) with exact content-hash/entity-key diffing, normalized ontology migration, playbook-scoped step dedup, 402/413/10-graph preflight, byte-bounded 413-bisecting batches, `429 Retry-After` backoff, resumable `0o600` checkpoints, `--scrub-pii`, `--ndjson` progress events, and lossless `pack export`/`pack import` delegation
+- **engine:** Extended `POST /v1/graphs/{graph}/apply` with lossless `"write"` metadata/timestamp/provenance preservation (with collision-free IDs and reserved-key/provenance hardening), idempotent `"add_node"` (`if_absent_by_name`, `if_absent_by_fields`) and `"add_edge"` (`if_absent`) deduplication, per-batch lookup caching, and multi-window hash matching
+- **cli:** Protected Desktop-managed `sa_desktop_` tokens from `superaligned logout` revocation and added live loopback `service.url` discovery in `use local` with TCP reachability fallback to `config.toml`
+- **worker:** Added Unix `SIGHUP` reload with persistent signal receivers so config and token updates reload cleanly without dropping shutdown signals
+
 ## [0.6.21] - 2026-12-23
 
 ### Changes
