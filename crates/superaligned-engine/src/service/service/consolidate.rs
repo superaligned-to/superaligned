@@ -11,6 +11,7 @@ use crate::core::entity_type::classify_entity_subtype_in;
 use crate::core::ontology::{PropMatch, prop_matches};
 use crate::core::search::bm25::words;
 use crate::core::search::vector::Vectors;
+use crate::core::supersession::states_replacement_of;
 use crate::core::temporal::{is_valid_as_of, iso_instant, parse_instant};
 use crate::core::types::{MemoryFile, MemoryOrigin, MemoryStatus, SupersessionCause};
 use crate::core::vocab::{Vocabulary, default_dormancy_days};
@@ -594,7 +595,8 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
                     continue;
                 }
                 let b_neg = has_negation_cue(&b.content);
-                if a_neg == b_neg {
+                let replaced = states_replacement_of(a, b) || states_replacement_of(b, a);
+                if a_neg == b_neg && !replaced {
                     continue;
                 }
                 if already_linked_contradicts(a, b_id) || already_linked_contradicts(b, a_id) {
@@ -604,7 +606,9 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
                     (Some(ta), Some(tb)) => jaccard(ta, tb),
                     _ => 0.0,
                 };
-                if !(CONTRADICTION_JACCARD_MIN..CONTRADICTION_JACCARD_MAX).contains(&sim) {
+                if !replaced
+                    && !(CONTRADICTION_JACCARD_MIN..CONTRADICTION_JACCARD_MAX).contains(&sim)
+                {
                     continue;
                 }
                 let pair = if a_id < b_id {

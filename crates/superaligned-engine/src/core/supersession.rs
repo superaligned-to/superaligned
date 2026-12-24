@@ -2,11 +2,27 @@ use std::collections::BTreeSet;
 
 use crate::core::entity_alias::normalize_entity;
 use crate::core::rank::canonical_workspace;
+use crate::core::search::bm25::words;
 use crate::core::temporal::effective_valid_at;
 use crate::core::types::{
     MemoryFile, MemoryFrontmatter, MemoryOrigin, MemoryStatus, SupersessionCause,
 };
 use serde_json::Value;
+
+const REPLACEMENT_CUES: [&str; 12] = [
+    "no longer",
+    "instead of",
+    "replaced",
+    "replaces",
+    "deprecated",
+    "dropped",
+    "gave up",
+    "stopped using",
+    "switched from",
+    "moved from",
+    "moved off",
+    "migrated from",
+];
 
 type Resolve<'a> = Option<&'a dyn Fn(&str) -> String>;
 
@@ -112,6 +128,44 @@ fn has_standing_to_replace(candidate: &MemoryFrontmatter, existing: &MemoryFront
     (active(candidate) || !active(existing)) && (!inferred(candidate) || inferred(existing))
 }
 
+fn describe_one_attribute(a: &MemoryFrontmatter, b: &MemoryFrontmatter) -> bool {
+    ReplacementIdentity::of(a).is_some_and(|identity| ReplacementIdentity::of(b) == Some(identity))
+        && !declarations_conflict(a, b, "subject")
+        && !declarations_conflict(a, b, "scope")
+}
+
+#[must_use]
+pub fn states_replacement_of(newer: &MemoryFile, older: &MemoryFile) -> bool {
+    let instant = |file: &MemoryFile| {
+        effective_valid_at(&file.frontmatter).and_then(crate::core::temporal::parse_instant)
+    };
+    if !matches!((instant(newer), instant(older)), (Some(n), Some(o)) if n > o)
+        || !describe_one_attribute(&newer.frontmatter, &older.frontmatter)
+    {
+        return false;
+    }
+    let text = newer.content.to_lowercase();
+    if !REPLACEMENT_CUES.iter().any(|cue| text.contains(cue)) {
+        return false;
+    }
+    let attributes = |file: &MemoryFile| {
+        file.frontmatter
+            .get("structuredAttributes")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let current = attributes(newer);
+    let stated: BTreeSet<&str> = words(&text).into_iter().collect();
+    attributes(older).iter().any(|(key, value)| {
+        let text = render_attribute(Some(value)).to_lowercase();
+        let named = words(&text);
+        current.get(key) != Some(value)
+            && !named.is_empty()
+            && named.iter().all(|word| stated.contains(word))
+    })
+}
+
 #[must_use]
 pub fn plan_supersession(
     candidate: &MemoryFrontmatter,
@@ -128,14 +182,8 @@ pub fn plan_explicit_replacement(
     if candidate.invalid_at().is_some() {
         return Vec::new();
     }
-    let Some(identity) = ReplacementIdentity::of(candidate) else {
-        return Vec::new();
-    };
     plan(candidate, corpus, &|existing| {
-        ReplacementIdentity::of(existing).as_ref() == Some(&identity)
-            && !declarations_conflict(candidate, existing, "subject")
-            && !declarations_conflict(candidate, existing, "scope")
-            && has_standing_to_replace(candidate, existing)
+        describe_one_attribute(candidate, existing) && has_standing_to_replace(candidate, existing)
     })
 }
 
@@ -835,5 +883,87 @@ mod tests {
             &[("invalid_at", "2026-04-01T00:00:00.000Z".into())],
             &[]
         ));
+    }
+
+    #[test]
+    fn a_replacement_is_stated_only_when_the_newer_text_ends_the_old_value() {
+        let stated_by = |attribute: &str, old: &str, new: &str, text: &str| {
+            let value = |value: &str| serde_json::json!({ attribute: value });
+            let older = file(stated(
+                "old",
+                EARLIER,
+                &[("structuredAttributes", value(old))],
+            ));
+            let mut newer = file(stated(
+                "new",
+                LATER,
+                &[("structuredAttributes", value(new))],
+            ));
+            newer.content = text.to_owned();
+            assert!(!states_replacement_of(&older, &newer), "{text}");
+            states_replacement_of(&newer, &older)
+        };
+        for (attribute, old, new, text) in [
+            (
+                "package_manager",
+                "yarn",
+                "pnpm",
+                "Atlas no longer uses yarn; pnpm is used.",
+            ),
+            (
+                "session_store",
+                "shared_redis",
+                "cookies",
+                "Cookies replaced shared Redis.",
+            ),
+            (
+                "lead",
+                "nora",
+                "oscar",
+                "Oscar leads design instead of Nora.",
+            ),
+        ] {
+            assert!(stated_by(attribute, old, new, text), "{text}");
+        }
+        for (attribute, old, new, text) in [
+            (
+                "language",
+                "italian",
+                "german",
+                "The helpdesk now supports German.",
+            ),
+            (
+                "language",
+                "italian",
+                "german",
+                "It supports German instead of French.",
+            ),
+            (
+                "member",
+                "nora",
+                "oscar",
+                "Oscar joined Nora on the design team.",
+            ),
+            (
+                "member",
+                "nora",
+                "oscar",
+                "Oscar moved from infra to the design team.",
+            ),
+            (
+                "price",
+                "29-eur",
+                "39-eur",
+                "The plan no longer costs under 39 EUR.",
+            ),
+            (
+                "owner",
+                "marta_b",
+                "marta_b",
+                "Marta B no longer shares it.",
+            ),
+        ] {
+            assert!(!stated_by(attribute, old, new, text), "{text}");
+        }
     }
 }

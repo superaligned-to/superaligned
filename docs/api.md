@@ -110,6 +110,8 @@ A write never retires a memory of higher standing. A `candidate` or `dormant` wr
 
 The other conditions never retire a memory because its value changed: `always` and `if_absent_by_hash` keep both facts. They retire an older memory only when its entity, attribute keys and values are all identical, and that match does not look at the workspace.
 
+Consolidation links two such facts as `contradicts` only when the newer one names the old value and says it ended, as in "Atlas no longer uses yarn". Recall then returns the newer one, unless it is inferred and the older one is explicit. In every other case both stay visible, because a changed value and an additional value look the same.
+
 Use `supersede_by_key` only for attributes with one current value, such as `job_queue`. For an attribute that holds several values, such as `member`, add a value with a plain `write`, replace one by passing its memory id in `supersedes`, and remove one with `retract`.
 
 ```bash

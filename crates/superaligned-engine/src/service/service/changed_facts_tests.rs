@@ -33,7 +33,7 @@ const RECORDED_KNOWN_BAD_BASELINE: [ModeCounts; 4] = [
     ModeCounts {
         mode: Mode::PlainThenConsolidate,
         unrelated_facts: 0,
-        old_still_recalled: 32,
+        old_still_recalled: 31,
         new_recalled: 25,
         controls_wrongly_hidden: 3,
     },
@@ -47,7 +47,7 @@ const RECORDED_KNOWN_BAD_BASELINE: [ModeCounts; 4] = [
     ModeCounts {
         mode: Mode::PlainThenConsolidate,
         unrelated_facts: UNRELATED_FACTS,
-        old_still_recalled: 50,
+        old_still_recalled: 49,
         new_recalled: 44,
         controls_wrongly_hidden: 1,
     },
