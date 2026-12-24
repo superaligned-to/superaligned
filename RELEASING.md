@@ -21,7 +21,8 @@ One SemVer product version lives in `[workspace.package]` in `Cargo.toml` and is
    and uploads all artifacts with `checksums.txt` and `latest.json` (used by
    `superaligned update` to discover the latest version and per-target SHA-256
    digests). `.github/workflows/image.yml` builds and publishes the container
-   image.
+   image. `.github/workflows/mcp-registry.yml` publishes `server.json` to the MCP
+   Registry.
 
 ## Packages
 
