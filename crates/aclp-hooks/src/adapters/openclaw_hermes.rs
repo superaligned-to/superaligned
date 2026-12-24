@@ -20,6 +20,8 @@ use crate::types::{
     Outcome, Plan, PlanOptions, Scope, Support, YamlListEdit,
 };
 
+pub const OPENCLAW_CLOUD_PLUGIN: &str = "npm:@superaligned/openclaw@0.3.5";
+
 const OPENCLAW_EVENTS: &[&str] = &[
     "session_start",
     "before_prompt_build",
@@ -405,7 +407,7 @@ impl Adapter for OpenclawAdapter {
             if opts.runtime.openclaw_config.cloud {
                 notes.insert(
                     1,
-                    "Update the plugin so that it can use your cloud session: openclaw plugins install npm:@superaligned/openclaw --pin --force".to_owned(),
+                    format!("Update the plugin so that it can use your cloud session: openclaw plugins install {OPENCLAW_CLOUD_PLUGIN} --pin --force"),
                 );
             }
             return Plan {

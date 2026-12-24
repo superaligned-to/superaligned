@@ -568,8 +568,8 @@ describe("@superaligned/openclaw config and manifest", () => {
     };
     const pkg = JSON.parse(readFileSync(packagePath, "utf8")) as { version: string };
 
-    assert.equal(pkg.version, "0.3.4");
-    assert.equal(PLUGIN_VERSION, "0.3.4");
+    assert.equal(pkg.version, "0.3.5");
+    assert.equal(PLUGIN_VERSION, "0.3.5");
     assert.equal(manifest.id, "superaligned");
     assert.equal(manifest.name, "Superaligned Memory");
     assert.equal(manifest.kind, "memory");

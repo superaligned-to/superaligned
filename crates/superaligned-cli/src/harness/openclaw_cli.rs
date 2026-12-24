@@ -1,9 +1,9 @@
-use std::io::Write;
+use std::io::{IsTerminal as _, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use aclp_hooks::OpenclawPluginConfig;
-use aclp_hooks::adapters::openclaw_hermes::openclaw_plugin_entry;
+use aclp_hooks::adapters::openclaw_hermes::{OPENCLAW_CLOUD_PLUGIN, openclaw_plugin_entry};
 use aclp_hooks::files::read_json_object;
 use serde_json::{Map, Value, json};
 use superaligned_engine::core::compat::env_value;
@@ -126,8 +126,13 @@ pub fn connect_steps(cfg: &OpenclawPluginConfig, sys: &Sys) -> Vec<Step> {
     let doc = load(sys);
     let mut steps = Vec::new();
     if cfg.cloud || !has_native(&doc) {
+        let spec = if cfg.cloud {
+            OPENCLAW_CLOUD_PLUGIN
+        } else {
+            PLUGIN_SPEC
+        };
         steps.push(Step::Run(
-            ["plugins", "install", PLUGIN_SPEC, "--pin", "--force"]
+            ["plugins", "install", spec, "--pin", "--force"]
                 .map(str::to_owned)
                 .to_vec(),
         ));
@@ -193,6 +198,21 @@ pub fn remove_legacy(sys: &Sys) -> Result<Vec<PathBuf>, String> {
 
 pub fn run(bin: &Path, step: &Step) -> Result<(), String> {
     let mut cmd = command(bin);
+    let desc = step.describe();
+    if let Step::Run(args) = step
+        && std::io::stdin().is_terminal()
+        && std::io::stdout().is_terminal()
+    {
+        let status = cmd
+            .args(args)
+            .status()
+            .map_err(|e| format!("{desc}: {e}"))?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{desc} failed: {status}"))
+        };
+    }
     let input = match step {
         Step::Run(args) => {
             cmd.args(args);
@@ -210,7 +230,6 @@ pub fn run(bin: &Path, step: &Step) -> Result<(), String> {
     })
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
-    let desc = step.describe();
     let mut child = cmd.spawn().map_err(|e| format!("{desc}: {e}"))?;
     if let (Some(body), Some(mut stdin)) = (input, child.stdin.take()) {
         stdin
@@ -400,15 +419,47 @@ mod tests {
         );
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
         let lines = calls(&f);
+        let pkg: Value =
+            serde_json::from_str(include_str!("../../../../plugins/openclaw/package.json"))
+                .unwrap_or_default();
+        let version = pkg["version"].as_str().unwrap_or_default();
         assert_eq!(
             lines[0],
-            "ARGS plugins install npm:@superaligned/openclaw --pin --force"
+            format!("ARGS plugins install npm:@superaligned/openclaw@{version} --pin --force")
         );
         let patch = patch_of(&lines);
         assert_eq!(patch["mcp"], json!({ "servers": { "superaligned": null } }));
         let config = &patch["plugins"]["entries"]["superaligned"]["config"];
         assert_eq!(config["url"], "https://app.superaligned.to");
         assert_eq!(config.get("token"), Some(&Value::Null));
+        let _ = fs::remove_dir_all(&f.sys.home);
+    }
+
+    #[test]
+    fn a_refused_plugin_update_leaves_a_working_cloud_setup_alone() {
+        let f = fx(
+            "refused",
+            &json!({ "plugins": { "entries": { "superaligned": {
+                "enabled": true, "config": { "token": "sa_pat_old" }
+            } } } }),
+        );
+        let bin = Path::new(&f.sys.home).join("bin/openclaw");
+        let script = format!(
+            "#!/bin/sh\necho \"ARGS $*\" >> '{}'\necho 'No matching version found' >&2\nexit 1\n",
+            f.log.display()
+        );
+        fs::write(&bin, script).unwrap_or_else(|e| panic!("{e}"));
+        let before = fs::read_to_string(&f.cfg).unwrap_or_default();
+        let r = run_install(
+            None,
+            &strs(&["openclaw", "--url", "https://app.superaligned.to"]),
+            &f.sys,
+        );
+        assert_ne!(r.exit_code, 0);
+        let shown = [r.out, r.err].concat().join("\n");
+        assert!(shown.contains("No matching version found"), "{shown}");
+        assert_eq!(calls(&f).len(), 1);
+        assert_eq!(fs::read_to_string(&f.cfg).unwrap_or_default(), before);
         let _ = fs::remove_dir_all(&f.sys.home);
     }
 

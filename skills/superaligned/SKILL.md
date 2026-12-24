@@ -69,6 +69,8 @@ openclaw config set plugins.entries.superaligned.hooks.allowConversationAccess t
 openclaw config set plugins.entries.superaligned.hooks.allowPromptModification true --strict-json
 ```
 
+If the install stops because OpenClaw wants consent, show the user the capabilities it lists. Add `--accept-capabilities` only after they agree.
+
 Use `openclaw config set plugins.entries.superaligned.config.mode companion` to run alongside `MEMORY.md`, or connect with the zero-npm `aclp` extension and Streamable HTTP MCP via `superaligned connect openclaw`. To backfill existing OpenClaw markdown files and sessions into Superaligned, run `superaligned import openclaw`.
 
 ### Hermes Agent
