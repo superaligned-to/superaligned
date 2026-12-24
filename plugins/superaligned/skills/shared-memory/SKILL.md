@@ -6,7 +6,7 @@ description: Use the memory shared with the user's other AI tools. Look things u
 
 # Shared memory
 
-The `superaligned` tools give you a memory that lasts between sessions. Codex, Cursor and the user's other tools read and write the same one.
+The `superaligned` tools give you a memory that lasts between sessions. The user's other AI tools read and write the same one.
 
 ## Use it
 
@@ -25,4 +25,4 @@ superaligned init
 superaligned service install
 ```
 
-Then ask the user to run `/mcp` to reconnect.
+Then ask the user to reconnect the MCP server or restart this tool.
