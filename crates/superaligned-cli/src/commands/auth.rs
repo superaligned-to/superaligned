@@ -569,7 +569,10 @@ pub async fn run_logout(argv: &[String], sys: &Sys) -> CommandResult {
 
     let mut out = Vec::new();
     let mut err = Vec::new();
-    if profile.active && crate::commands::use_mode::local_config_for(None, sys).is_some() {
+    let desktop_managed = cloud::is_desktop_token(&profile.token);
+    let has_local_target = crate::commands::use_mode::local_target_for(None, sys).is_some();
+    let mut switch_failed = false;
+    if profile.active && has_local_target {
         match crate::commands::use_mode::switch_to_local(false, None, sys).await {
             Ok(switched) => {
                 out.push(format!("mode: local  {}", switched.url));
@@ -579,9 +582,54 @@ pub async fn run_logout(argv: &[String], sys: &Sys) -> CommandResult {
                 out.extend(switched.out);
             }
             Err(failed) => {
+                switch_failed = true;
                 err.extend(failed.err);
             }
         }
+    }
+
+    if desktop_managed {
+        let mut deactivated = !profile.active || (has_local_target && !switch_failed);
+        if profile.active && !deactivated {
+            match cloud::set_active(&sys.home, false) {
+                Ok(_) => deactivated = true,
+                Err(e) => err.push(e),
+            }
+        }
+        match disconnect_token_harnesses(&profile.token, sys) {
+            Ok(lines) => out.extend(lines),
+            Err(e) => {
+                err.push(e);
+                return CommandResult {
+                    exit_code: 1,
+                    out,
+                    err,
+                };
+            }
+        }
+        if !deactivated || switch_failed {
+            if deactivated {
+                out.push(
+                    "Cloud session is managed by Superaligned Desktop; deactivated CLI cloud mode without revoking your Desktop session."
+                        .to_owned(),
+                );
+            }
+            return CommandResult {
+                exit_code: 1,
+                out,
+                err,
+            };
+        }
+        out.push(
+            "Cloud session is managed by Superaligned Desktop; deactivated CLI cloud mode without revoking your Desktop session."
+                .to_owned(),
+        );
+        out.push("To revoke it completely, sign out from Superaligned Desktop.".to_owned());
+        return CommandResult {
+            exit_code: 0,
+            out,
+            err,
+        };
     }
 
     match revoke_token(&profile.url, &profile.token).await {
@@ -1004,6 +1052,97 @@ mod tests {
         assert!(out.err.join("\n").contains("could not revoke"));
         assert!(!out.err.join("\n").contains("sa_pat_down"));
         assert!(cloud::load(&sys.home).is_none());
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn logout_does_not_revoke_desktop_managed_token() {
+        let sys = temp_sys("logout-desktop-token");
+        let stub = serve(|req| {
+            if req.starts_with("DELETE /api/cloud/v1/token ") {
+                return (200, json!({"revoked": true}).to_string());
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let profile = CloudProfile {
+            url: stub.url.clone(),
+            token: "sa_desktop_session_secret".to_owned(),
+            user_email: Some("ada@example.com".to_owned()),
+            user_name: Some("Ada".to_owned()),
+            graph: Some("work".to_owned()),
+            active: true,
+        };
+        cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
+
+        let claude_path = mcp_config_path_in("claude-code", &sys.home, &sys.env);
+        if let Some(dir) = std::path::Path::new(&claude_path).parent() {
+            std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let cfg = json!({"mcpServers": {"superaligned": {
+            "url": format!("{}/mcp", stub.url),
+            "headers": {"Authorization": "Bearer sa_desktop_session_secret"}
+        }}});
+        std::fs::write(&claude_path, cfg.to_string()).unwrap_or_else(|e| panic!("{e}"));
+
+        let out = run_logout(&[], &sys).await;
+        assert_eq!(out.exit_code, 0, "{:?}", out.err);
+        let text = out.out.join("\n");
+        assert!(text.contains("Superaligned Desktop"), "{text}");
+        assert!(!text.contains("sa_desktop_session_secret"), "{text}");
+
+        let deletes: Vec<String> = stub
+            .requests()
+            .into_iter()
+            .filter(|r| r.starts_with("DELETE /api/cloud/v1/token "))
+            .collect();
+        assert!(deletes.is_empty(), "{deletes:?}");
+
+        let kept = cloud::load(&sys.home).unwrap_or_else(|| panic!("cloud.json should remain"));
+        assert!(!kept.active);
+        assert_eq!(kept.token, "sa_desktop_session_secret");
+        assert_eq!(kept.graph.as_deref(), Some("work"));
+
+        let claude_after = std::fs::read_to_string(&claude_path).unwrap_or_default();
+        assert!(!claude_after.contains("sa_desktop_session_secret"));
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn logout_returns_nonzero_when_desktop_switch_to_local_fails_but_still_deactivates() {
+        let sys = temp_sys("logout-desktop-switch-fail");
+        let sa_dir = std::path::Path::new(&sys.home).join(".superaligned");
+        std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            sa_dir.join("config.toml"),
+            "listen_port = 18791\ndatabase_url = \"postgres://u@127.0.0.1:5432/x\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(sa_dir.join("worker.toml"), "not valid [ toml\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        cloud::save(
+            &sys.home,
+            &CloudProfile {
+                url: "https://app.superaligned.to".to_owned(),
+                token: "sa_desktop_fail_case".to_owned(),
+                user_email: Some("ada@example.com".to_owned()),
+                user_name: None,
+                graph: None,
+                active: true,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let out = run_logout(&[], &sys).await;
+        assert_eq!(out.exit_code, 1);
+        assert!(!out.err.is_empty());
+        let kept = cloud::load(&sys.home).unwrap_or_else(|| panic!("cloud.json kept"));
+        assert!(!kept.active);
+        assert_eq!(kept.token, "sa_desktop_fail_case");
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }
