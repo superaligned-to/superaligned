@@ -14,3 +14,4 @@ target/
 data/
 
 .worktrees
+__pycache__/
