@@ -85,6 +85,13 @@ superaligned init --yes && superaligned service install && superaligned connect 
 
 Update anytime with `superaligned update` (pass `--check` to check without modifying binaries). To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/quickstart.md](docs/quickstart.md).
 
+### As a plugin
+
+With Superaligned installed, you can also add it from inside your tool:
+
+- **Claude Code:** `/plugin marketplace add superaligned-to/superaligned`, then `/plugin install superaligned@superaligned`
+- **Gemini CLI:** `gemini extensions install https://github.com/superaligned-to/superaligned`
+
 ## Agent setup prompt
 
 Paste this into any agent with a shell (Claude Code, Codex, OpenClaw, Cursor, Hermes, OpenCode, etc.):

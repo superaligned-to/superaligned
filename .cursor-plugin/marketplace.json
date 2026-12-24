@@ -1,0 +1,17 @@
+{
+  "name": "superaligned",
+  "owner": {
+    "name": "Superaligned",
+    "email": "support@superaligned.to"
+  },
+  "metadata": {
+    "description": "One memory for Claude Code and your other AI tools"
+  },
+  "plugins": [
+    {
+      "name": "superaligned",
+      "source": "plugins/superaligned",
+      "description": "One memory shared by your AI tools: Claude Code, Codex, Cursor and more. Runs on your own machine."
+    }
+  ]
+}
