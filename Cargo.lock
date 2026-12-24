@@ -1712,8 +1712,6 @@ dependencies = [
  "reqwest",
  "rprompts",
  "rusqlite",
- "rustls",
- "rustls-native-certs",
  "ruzstd",
  "serde",
  "serde_json",
@@ -1725,7 +1723,6 @@ dependencies = [
  "toml_edit",
  "url",
  "uuid",
- "webpki-roots",
  "winresource",
 ]
 
