@@ -1,11 +1,8 @@
-#![cfg(unix)]
-
 #[path = "../src/commands/test_cloud.rs"]
 mod test_cloud;
 #[path = "../src/commands/test_http.rs"]
 mod test_http;
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::atomic::Ordering;
@@ -70,10 +67,12 @@ impl Home {
     }
 
     fn spawn_bin(&self, bin: &str, args: &[&str]) -> Child {
+        let system = std::env::var_os("SystemRoot").map(|dir| ("SystemRoot", dir));
         tokio_command(bin)
             .args(args)
             .current_dir(&self.0)
             .env_clear()
+            .envs(system)
             .env("HOME", &self.0)
             .env("PATH", &self.0)
             .env("DISPLAY", ":0")
@@ -130,6 +129,7 @@ async fn answer(callback: &str, pairs: &[(&str, &str)]) -> u16 {
 }
 
 #[tokio::test]
+#[cfg_attr(windows, ignore = "opens a real browser")]
 async fn browser_login_sends_a_pkce_request_and_stores_a_private_session() {
     let (_, stub) = FakeCloud::start().await;
     let home = Home::new("browser");
@@ -182,8 +182,12 @@ async fn browser_login_sends_a_pkce_request_and_stores_a_private_session() {
     assert!(field(&sent[0], "code_verifier").len() >= 43);
 
     let path = home.0.join(".superaligned/cloud.json");
-    let mode = std::fs::metadata(&path).map(|m| m.permissions().mode() & 0o777);
-    assert_eq!(mode.ok(), Some(0o600));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(&path).map(|m| m.permissions().mode() & 0o777);
+        assert_eq!(mode.ok(), Some(0o600));
+    }
     let doc: Value = std::fs::read_to_string(&path)
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())
@@ -195,6 +199,7 @@ async fn browser_login_sends_a_pkce_request_and_stores_a_private_session() {
 }
 
 #[tokio::test]
+#[cfg_attr(windows, ignore = "opens a real browser")]
 async fn browser_login_writes_nothing_when_the_answer_names_no_or_another_issuer() {
     let (_, stub) = FakeCloud::start().await;
     for iss in [None, Some("https://evil.example")] {
@@ -232,6 +237,7 @@ async fn device_login_shows_the_page_and_the_code() {
 }
 
 #[tokio::test]
+#[cfg_attr(windows, ignore = "opens a real browser")]
 async fn login_falls_back_to_the_key_flow_without_a_device_endpoint_or_a_known_client() {
     let old = test_http::serve(|req| {
         if req.starts_with("POST /api/cli/token ") {
@@ -374,6 +380,7 @@ async fn a_refresh_slower_than_the_hook_deadline_still_stores_the_new_pair() {
     let args = ["hook", "crush", "SessionEnd"];
     let (_, err) = home.hook(bin, &args, r#"{"session_id":"s"}"#).await;
     assert!(err.contains("timed out while refreshing"), "{err}");
+    #[cfg(unix)]
     assert_eq!(home.profile().refresh_token.as_deref(), Some("refresh-0"));
 
     let status = home.spawn(&["status", "--json"]).wait_with_output().await;
