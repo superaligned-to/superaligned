@@ -4,6 +4,16 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.24] - 2026-12-24
+
+### Changes
+
+- **recall:** With embeddings off, recall also finds other forms of a word, so "can I run the migration" finds "Never run migrations before 6pm". The exact form still counts more
+- **recall:** A folder path as workspace (`/Users/me/repos/shop`) finds memories saved under the project name (`shop`)
+- **cli:** Procedures saved with `superaligned remember` come back in recall. Before, they waited for another session to confirm them
+- **cli:** `superaligned service install` says what to run instead when there is no systemd, and the installer prints the `export PATH` line
+- **mcp:** The `remember` tool lists its default types
+
 ## [0.6.23] - 2026-12-24
 
 ### Changes
