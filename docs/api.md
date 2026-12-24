@@ -102,11 +102,20 @@ A `write` with the `supersede_by_key` condition retires every older open memory 
 - the same `entity_ref`, ignoring case and surrounding spaces;
 - exactly the same set of `structured_attributes` keys, in any order and whatever the values;
 - the same `workspace`, where `project:orbit` and `orbit` are equal. A memory without a workspace matches only a write without one;
-- no conflicting `subject`. Two different subjects block the match; a missing subject does not.
+- no conflicting `subject` or `scope`. Two different values block the match; a missing one does not.
+
+A write never retires a memory of higher standing. A `candidate` or `dormant` write leaves active memories open, an `inferred` write leaves explicit ones open, and a task-scoped write, which expires, retires nothing. Both memories then stay open and `superseded_ids` omits the kept one.
 
 `category` does not limit the match. Only memories with a strictly earlier `valid_at` are retired, so an older fact that arrives late, or one with an equal `valid_at`, retires nothing. Already closed memories are left as they are. Retired ids are returned in `superseded_ids`, and each retired memory gets `supersededBy`, `supersessionCause` and an `invalid_at` equal to the new `valid_at`, so a read with an earlier `as_of` still returns it.
 
 The other conditions never retire a memory because its value changed: `always` and `if_absent_by_hash` keep both facts. They retire an older memory only when its entity, attribute keys and values are all identical, and that match does not look at the workspace.
+
+Consolidation then links a later value to the older one as `contradicts`, without retiring either, in two cases:
+
+- the attribute was declared to hold one value: any earlier `supersede_by_key` write, unless inferred or task-scoped, declares this for its entity, workspace and attribute keys, and is stored with `singleValue: true`;
+- the newer memory names the old value and says it ended, as in "Atlas no longer uses yarn".
+
+Recall returns the newer of two linked memories, unless only the newer one is inferred. In every other case both stay visible, because a changed value and an additional value look the same. An older fact that is written later counts as history, not as a change.
 
 Use `supersede_by_key` only for attributes with one current value, such as `job_queue`. For an attribute that holds several values, such as `member`, add a value with a plain `write`, replace one by passing its memory id in `supersedes`, and remove one with `retract`.
 

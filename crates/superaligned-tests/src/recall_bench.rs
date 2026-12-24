@@ -34,7 +34,7 @@ pub struct Bench {
 
 pub async fn open_bench(work: &Path, ns: &str, clock: Clock) -> Result<Bench, String> {
     let storage = Arc::new(store_at(work));
-    let svc = open_service(storage.clone(), clock).await?;
+    let svc = open_service(storage.clone(), ns, clock).await?;
     Ok(Bench {
         svc,
         storage,
@@ -44,13 +44,14 @@ pub async fn open_bench(work: &Path, ns: &str, clock: Clock) -> Result<Bench, St
 
 async fn open_service<S: StorageLike + 'static>(
     storage: Arc<S>,
+    ns: &str,
     clock: Clock,
 ) -> Result<Arc<MemoryService<S>>, String> {
     let cfg = parse_config(&Value::Object(serde_json::Map::new()), &Env::new())
         .map_err(|e| e.to_string())?;
     let mut deps = ServiceDeps::new(cfg, storage);
     deps.clock = clock;
-    let engine = MemoryService::open(deps).map_err(|e| e.to_string())?;
+    let engine = MemoryService::open_graph(deps, ns).map_err(|e| e.to_string())?;
     Ok(Arc::new(engine))
 }
 

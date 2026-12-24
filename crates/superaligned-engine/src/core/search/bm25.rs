@@ -516,31 +516,51 @@ impl Bm25Index {
         if terms.is_empty() {
             return Vec::new();
         }
-        let n = self.alive as f64;
+        let mut admitted: Vec<usize> = terms
+            .iter()
+            .filter_map(|term| self.postings.get(term))
+            .flatten()
+            .map(|&(i, _)| i)
+            .filter(|&i| self.docs[i].live)
+            .collect();
+        admitted.sort_unstable();
+        admitted.dedup();
+        let matching = admitted.len();
+        if let Some(pred) = allow {
+            admitted.retain(|&i| pred(self.docs[i].id.as_str()));
+        }
+        if admitted.is_empty() {
+            return Vec::new();
+        }
+        let n = (self.alive - (matching - admitted.len())) as f64;
+        let mut is_admitted = vec![false; self.docs.len()];
+        for &i in &admitted {
+            is_admitted[i] = true;
+        }
         let idf_rare = (1.0 + (n - 0.5) / 1.5).ln();
         let mut total_query_idf = 0.0_f64;
         let mut bm25: Vec<f64> = vec![0.0; self.docs.len()];
         let mut matched_idf: Vec<f64> = vec![0.0; self.docs.len()];
         let mut matched: Vec<usize> = vec![0; self.docs.len()];
         let mut top_idf: Vec<f64> = vec![0.0; self.docs.len()];
-        let mut touched: Vec<usize> = Vec::new();
         for term in &terms {
-            let df = *self.df.get(term).unwrap_or(&0) as f64;
-            let eff_df = df.max(1.0);
+            let list: Vec<(usize, _)> = self
+                .postings
+                .get(term)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|&(i, _)| is_admitted[i])
+                .collect();
+            let eff_df = (list.len() as f64).max(1.0);
             let idf = (1.0 + (n - eff_df + 0.5) / (eff_df + 0.5)).ln();
             total_query_idf += idf;
-            let Some(list) = self.postings.get(term) else {
-                continue;
-            };
-            for &(i, tf) in list.iter().filter(|(i, _)| self.docs[*i].live) {
+            for (i, tf) in list {
                 let norm = if self.avg_length == 0.0 {
                     1.0
                 } else {
                     self.docs[i].length as f64 / self.avg_length
                 };
-                if bm25[i] == 0.0 {
-                    touched.push(i);
-                }
                 bm25[i] +=
                     idf * ((tf as f64 * (K1 + 1.0)) / (tf as f64 + K1 * (1.0 - B + B * norm)));
                 matched_idf[i] += idf;
@@ -548,18 +568,13 @@ impl Bm25Index {
                 top_idf[i] = top_idf[i].max(idf);
             }
         }
-        touched.sort_unstable();
-        touched.dedup();
         let scale = (idf_rare / 3.0).clamp(0.0, 1.0);
         let anchor_terms = terms.len().div_ceil(2).max(2);
-        let mut scored: Vec<ScoredHit> = touched
+        let mut scored: Vec<ScoredHit> = admitted
             .into_iter()
             .filter_map(|i| {
                 let raw_bm25 = bm25[i];
                 if raw_bm25 <= 0.0 {
-                    return None;
-                }
-                if allow.is_some_and(|pred| !pred(self.docs[i].id.as_str())) {
                     return None;
                 }
                 let coverage = if total_query_idf > 0.0 {
@@ -839,6 +854,22 @@ mod tests {
         assert_eq!(on[0].id, "a");
         assert!(on[0].relevance > 0.7, "{:?}", on[0]);
         assert!(index.search_scored_where("ok thanks", 5, None).is_empty());
+    }
+
+    #[test]
+    fn documents_the_caller_rejects_do_not_change_the_scores_of_the_rest() {
+        let kept = ("new", "checkout sessions travel in signed cookies");
+        let query = "where does checkout keep user sessions";
+        let both = index_of(&[("old", "checkout keeps user sessions in redis"), kept]);
+        let hits = both.search_scored_where(query, 5, Some(&|id| id != "old"));
+        let alone = index_of(&[kept]).search_scored_where(query, 5, None);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "new");
+        assert_eq!(hits[0].relevance, alone[0].relevance);
+        assert!(
+            both.search_scored_where(query, 5, Some(&|_| false))
+                .is_empty()
+        );
     }
 
     #[test]

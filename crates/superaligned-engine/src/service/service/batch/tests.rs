@@ -1958,3 +1958,150 @@ async fn an_explicit_write_that_is_not_newer_leaves_the_stored_fact_open() {
         assert_open(&svc, &stored_first).await;
     }
 }
+
+fn standing(
+    mut op: BatchWriteOp,
+    origin: Option<MemoryOrigin>,
+    status: Option<MemoryStatus>,
+    scope: Option<&str>,
+) -> BatchWriteOp {
+    op.origin = origin;
+    op.status = status;
+    op.scope = scope.map(str::to_owned);
+    op
+}
+
+async fn explicitly_retired(older: BatchWriteOp, newer: BatchWriteOp) -> bool {
+    let dir = temp_dir("superaligned-explicit-standing-");
+    let svc = open_service(&dir);
+    let old = write_ids(&svc, vec![older]).await.remove(0).0;
+    let (_, superseded) = write_ids(&svc, vec![newer]).await.remove(0);
+    if superseded.is_empty() {
+        assert_open(&svc, &old).await;
+        return false;
+    }
+    assert_eq!(superseded, [old]);
+    true
+}
+
+#[tokio::test]
+async fn an_explicit_write_with_less_standing_leaves_the_stored_fact_open() {
+    let inferred = Some(MemoryOrigin::Inferred);
+    let mut kept = Vec::new();
+    for (name, origin, status, scope) in [
+        ("candidate", None, Some(MemoryStatus::Candidate), None),
+        ("dormant", None, Some(MemoryStatus::Dormant), None),
+        ("inferred candidate", inferred, None, None),
+        (
+            "inferred active",
+            inferred,
+            Some(MemoryStatus::Active),
+            None,
+        ),
+        ("task scoped", None, None, Some("task")),
+    ] {
+        let newer = session_store("signed_cookies", CHANGE_AT, EXPLICIT);
+        if !explicitly_retired(redis_since_april(), standing(newer, origin, status, scope)).await {
+            kept.push(name);
+        }
+    }
+    assert_eq!(
+        kept,
+        [
+            "candidate",
+            "dormant",
+            "inferred candidate",
+            "inferred active",
+            "task scoped"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_explicit_write_with_equal_or_higher_standing_retires_the_stored_fact() {
+    let inferred = Some(MemoryOrigin::Inferred);
+    let candidate = Some(MemoryStatus::Candidate);
+    let active = Some(MemoryStatus::Active);
+    for (older, newer) in [
+        ((inferred, candidate), (inferred, candidate)),
+        ((inferred, candidate), (None, None)),
+        ((inferred, active), (inferred, active)),
+        ((inferred, active), (None, None)),
+    ] {
+        assert!(
+            explicitly_retired(
+                standing(redis_since_april(), older.0, older.1, None),
+                standing(
+                    session_store("signed_cookies", CHANGE_AT, EXPLICIT),
+                    newer.0,
+                    newer.1,
+                    None
+                ),
+            )
+            .await,
+            "{older:?} -> {newer:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_explicit_write_leaves_facts_of_a_conflicting_scope_open() {
+    for (older, newer, retired) in [
+        (Some("org"), Some("user"), false),
+        (Some("user"), Some("org"), false),
+        (Some("org"), Some("org"), true),
+        (None, Some("user"), true),
+        (Some("user"), None, true),
+    ] {
+        assert_eq!(
+            explicitly_retired(
+                standing(redis_since_april(), None, None, older),
+                standing(
+                    session_store("signed_cookies", CHANGE_AT, EXPLICIT),
+                    None,
+                    None,
+                    newer
+                ),
+            )
+            .await,
+            retired,
+            "{older:?} -> {newer:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_explicit_write_that_starts_later_keeps_the_old_fact_visible_until_then() {
+    let dir = temp_dir("superaligned-explicit-future-");
+    let svc = open_service(&dir);
+    let old = write_ids(&svc, vec![redis_since_april()]).await.remove(0).0;
+    let (new, superseded) = write_ids(
+        &svc,
+        vec![session_store(
+            "signed_cookies",
+            "2026-07-01T00:00:00.000Z",
+            EXPLICIT,
+        )],
+    )
+    .await
+    .remove(0);
+    assert_eq!(superseded, std::slice::from_ref(&old));
+    for (at, expected) in [
+        ("2026-06-01T00:00:00.000Z", &old),
+        ("2026-07-02T00:00:00.000Z", &new),
+    ] {
+        let view = crate::service::service::read::NodeView {
+            revision: None,
+            as_of_ms: crate::core::temporal::parse_instant(at),
+        };
+        let visible: Vec<String> = svc
+            .visible_nodes(view, None)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .into_iter()
+            .map(|node| node.id)
+            .filter(|id| *id == old || *id == new)
+            .collect();
+        assert_eq!(visible, std::slice::from_ref(expected), "{at}");
+    }
+}

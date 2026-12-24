@@ -138,7 +138,7 @@ async fn erase_node_scrubs_all_versions() {
     .unwrap_or_else(|e| panic!("{e}"));
     let mut deps = ServiceDeps::new(cfg, Arc::clone(&storage));
     deps.clock = Clock::fixed(&t0, T0_MS);
-    let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+    let svc = MemoryService::open_graph(deps, NS).unwrap_or_else(|e| panic!("{e}"));
 
     let access = access_with(&[Scope::Read, Scope::Write, Scope::Erase, Scope::Lifecycle]);
     let graph = GraphName::parse(NS).unwrap_or_else(|| panic!("valid graph name"));

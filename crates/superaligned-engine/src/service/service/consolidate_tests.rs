@@ -651,6 +651,7 @@ async fn graph_stored_principal_anchors_first_person_cofounder_recall_end_to_end
                 valid_at: None,
                 invalid_at: None,
                 provenance: serde_json::Map::new(),
+                ..BatchAddNodeOp::default()
             }),
             BatchOp::Write(alice_mem),
             BatchOp::Write(bob_mem),

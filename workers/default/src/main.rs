@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use superaligned_worker::check::{describe, probe};
 use superaligned_worker::config::{ParseOutcome, WorkerConfig, parse_args, usage};
@@ -21,25 +23,60 @@ async fn check(cfg: &WorkerConfig) -> i32 {
 }
 
 #[cfg(unix)]
-async fn shutdown_signal() {
-    use tokio::signal::unix::{SignalKind, signal};
-    let (Ok(mut term), Ok(mut int)) = (
-        signal(SignalKind::terminate()),
-        signal(SignalKind::interrupt()),
-    ) else {
-        std::future::pending::<()>().await;
-        return;
-    };
-    tokio::select! {
-        _ = term.recv() => {},
-        _ = int.recv() => {},
+struct SignalReceivers {
+    term: Option<tokio::signal::unix::Signal>,
+    int: Option<tokio::signal::unix::Signal>,
+    hup: Option<tokio::signal::unix::Signal>,
+}
+
+#[cfg(unix)]
+impl SignalReceivers {
+    fn new() -> Self {
+        use tokio::signal::unix::{SignalKind, signal};
+        Self {
+            term: signal(SignalKind::terminate()).ok(),
+            int: signal(SignalKind::interrupt()).ok(),
+            hup: signal(SignalKind::hangup()).ok(),
+        }
+    }
+
+    async fn wait(&mut self, reload_requested: Arc<AtomicBool>) {
+        match (self.term.as_mut(), self.int.as_mut(), self.hup.as_mut()) {
+            (Some(term), Some(int), Some(hup)) => {
+                tokio::select! {
+                    _ = term.recv() => {},
+                    _ = int.recv() => {},
+                    _ = hup.recv() => {
+                        reload_requested.store(true, Ordering::SeqCst);
+                    }
+                }
+            }
+            (Some(term), Some(int), None) => {
+                tokio::select! {
+                    _ = term.recv() => {},
+                    _ = int.recv() => {},
+                }
+            }
+            _ => {
+                std::future::pending::<()>().await;
+            }
+        }
     }
 }
 
 #[cfg(not(unix))]
-async fn shutdown_signal() {
-    if tokio::signal::ctrl_c().await.is_err() {
-        std::future::pending::<()>().await;
+struct SignalReceivers;
+
+#[cfg(not(unix))]
+impl SignalReceivers {
+    fn new() -> Self {
+        Self
+    }
+
+    async fn wait(&mut self, _reload_requested: Arc<AtomicBool>) {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
     }
 }
 
@@ -58,6 +95,44 @@ fn done(res: Result<Vec<String>, String>) -> i32 {
     }
 }
 
+async fn run_with_reload(
+    mut cfg: WorkerConfig,
+    args: &[String],
+    env: &BTreeMap<String, String>,
+) -> i32 {
+    let mut signals = SignalReceivers::new();
+    loop {
+        let reload_requested = Arc::new(AtomicBool::new(false));
+        let res =
+            superaligned_worker::run(cfg.clone(), signals.wait(Arc::clone(&reload_requested)))
+                .await;
+        if let Err(e) = res {
+            eprintln!("superaligned-worker: {e}");
+            return 1;
+        }
+        if !reload_requested.load(Ordering::SeqCst) {
+            return 0;
+        }
+        match parse_args(args, env) {
+            Ok(ParseOutcome::Run(reloaded)) => {
+                eprintln!(
+                    "superaligned-worker: reloaded config on SIGHUP (server_url={})",
+                    reloaded.server_url
+                );
+                cfg = *reloaded;
+            }
+            Ok(_) => {
+                eprintln!("superaligned-worker: SIGHUP reload ignored (non-run arguments)");
+            }
+            Err(e) => {
+                eprintln!(
+                    "superaligned-worker: SIGHUP config reload failed ({e}); keeping previous config"
+                );
+            }
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -71,11 +146,7 @@ async fn main() {
         })
         .collect();
     let code = match parse_args(&args, &env) {
-        Ok(ParseOutcome::Run(cfg)) => done(
-            superaligned_worker::run(*cfg, shutdown_signal())
-                .await
-                .map(|()| Vec::new()),
-        ),
+        Ok(ParseOutcome::Run(cfg)) => run_with_reload(*cfg, &args, &env).await,
         Ok(ParseOutcome::Import {
             cfg,
             graph,

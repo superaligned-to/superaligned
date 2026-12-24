@@ -5,8 +5,8 @@ use serde_json::Value;
 use crate::core::content_hash::compute_hash;
 use crate::core::entity_alias::normalize_entity;
 use crate::core::supersession::claim_key;
-use crate::core::temporal::is_current;
-use crate::core::types::{MemoryFile, MemoryFrontmatter};
+use crate::core::temporal::{is_current, is_indexable, parse_instant};
+use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryStatus};
 use crate::store::port::{StorageLike, StoreError};
 
 pub(super) struct Corpus<'a> {
@@ -14,10 +14,42 @@ pub(super) struct Corpus<'a> {
     now_ms: f64,
     pub(super) files: Vec<MemoryFile>,
     by_hash: BTreeMap<String, String>,
+    by_hash_all: BTreeMap<String, Vec<MemoryFile>>,
+    categories_by_id: BTreeMap<String, String>,
     hashes: BTreeSet<String>,
     refs: BTreeSet<String>,
     seen: BTreeSet<String>,
     written: BTreeSet<String>,
+}
+
+pub(super) fn same_opt_instant(a: Option<&str>, b: Option<&str>) -> bool {
+    match (
+        a.map(str::trim).filter(|s| !s.is_empty()),
+        b.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        (None, None) => true,
+        (Some(x), Some(y)) => match (parse_instant(x), parse_instant(y)) {
+            (Some(xm), Some(ym)) => (xm - ym).abs() < 0.5,
+            _ => x == y,
+        },
+        _ => false,
+    }
+}
+
+fn eligible_window_match(fm: &MemoryFrontmatter) -> bool {
+    is_indexable(fm)
+        && fm.superseded_by().is_none()
+        && fm.supersession_cause().is_none()
+        && fm.get("retractedAt").is_none()
+        && !matches!(
+            fm.status(),
+            Some(
+                MemoryStatus::Superseded
+                    | MemoryStatus::Retired
+                    | MemoryStatus::Archived
+                    | MemoryStatus::Forgotten
+            )
+        )
 }
 
 impl<'a> Corpus<'a> {
@@ -27,6 +59,8 @@ impl<'a> Corpus<'a> {
             now_ms,
             files: Vec::new(),
             by_hash: BTreeMap::new(),
+            by_hash_all: BTreeMap::new(),
+            categories_by_id: BTreeMap::new(),
             hashes: BTreeSet::new(),
             refs: BTreeSet::new(),
             seen: BTreeSet::new(),
@@ -53,9 +87,21 @@ impl<'a> Corpus<'a> {
         if !self.seen.insert(id.to_owned()) {
             return;
         }
-        if f.frontmatter.get("namespace").and_then(Value::as_str) == Some(self.namespace)
-            && is_current(&f.frontmatter, self.now_ms)
+        if let Some(cat) = f.frontmatter.category_name()
+            && !cat.is_empty()
         {
+            self.categories_by_id.insert(id.to_owned(), cat.to_owned());
+        }
+        if f.frontmatter.get("namespace").and_then(Value::as_str) != Some(self.namespace) {
+            return;
+        }
+        if is_indexable(&f.frontmatter) {
+            self.by_hash_all
+                .entry(compute_hash(&f.content))
+                .or_default()
+                .push(f.clone());
+        }
+        if is_current(&f.frontmatter, self.now_ms) {
             self.files.push(f.clone());
         }
     }
@@ -122,10 +168,51 @@ impl<'a> Corpus<'a> {
         self.by_hash.get(h)
     }
 
-    pub(super) fn wrote(&mut self, h: String, id: &str) {
-        self.by_hash.insert(h, id.to_owned());
-        self.seen.insert(id.to_owned());
-        self.written.insert(id.to_owned());
+    pub(super) fn kept_window(
+        &self,
+        h: &str,
+        valid_at: Option<&str>,
+        invalid_at: Option<&str>,
+    ) -> Option<String> {
+        self.by_hash_all
+            .get(h)?
+            .iter()
+            .filter(|m| {
+                eligible_window_match(&m.frontmatter)
+                    && compute_hash(&m.content) == h
+                    && same_opt_instant(m.frontmatter.valid_at(), valid_at)
+                    && same_opt_instant(m.frontmatter.invalid_at(), invalid_at)
+            })
+            .filter_map(|m| m.frontmatter.id().map(str::to_owned))
+            .max()
+    }
+
+    pub(super) fn category_of(&self, id: &str) -> Option<&str> {
+        self.categories_by_id.get(id).map(String::as_str)
+    }
+
+    pub(super) fn has_id(&self, id: &str) -> bool {
+        self.seen.contains(id) || self.written.contains(id)
+    }
+
+    pub(super) fn wrote(&mut self, h: String, file: MemoryFile) {
+        let id = file.frontmatter.id().unwrap_or_default().to_owned();
+        if let Some(cat) = file.frontmatter.category_name()
+            && !cat.is_empty()
+        {
+            self.categories_by_id.insert(id.clone(), cat.to_owned());
+        }
+        self.seen.insert(id.clone());
+        self.written.insert(id.clone());
+        let current = is_current(&file.frontmatter, self.now_ms);
+        self.by_hash_all
+            .entry(h.clone())
+            .or_default()
+            .push(file.clone());
+        if current {
+            self.by_hash.insert(h, id);
+            self.files.push(file);
+        }
     }
 
     pub(super) async fn supersede<S: StorageLike>(
@@ -133,9 +220,13 @@ impl<'a> Corpus<'a> {
         st: &S,
         f: &MemoryFile,
     ) -> Result<(), StoreError> {
-        self.load_hash(st, &compute_hash(&f.content)).await?;
+        let h = compute_hash(&f.content);
+        self.load_hash(st, &h).await?;
         let id = f.frontmatter.id();
         self.files.retain(|m| m.frontmatter.id() != id);
+        if let Some(list) = self.by_hash_all.get_mut(&h) {
+            list.retain(|m| m.frontmatter.id() != id);
+        }
         if let Some(k) = self
             .by_hash
             .iter()
@@ -157,6 +248,9 @@ impl<'a> Corpus<'a> {
         self.load_hash(st, &h).await?;
         let id = f.frontmatter.id();
         self.files.retain(|m| m.frontmatter.id() != id);
+        if let Some(list) = self.by_hash_all.get_mut(&h) {
+            list.retain(|m| m.frontmatter.id() != id);
+        }
         self.by_hash.remove(&h);
         Ok(())
     }

@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::core::graph::types::RELATION;
 use crate::core::temporal::parse_instant;
 use crate::core::types::{MemoryLink, ProvenanceSource, SourceOrigin};
@@ -18,7 +20,7 @@ pub(crate) const ATTRIBUTES_MAX: usize = 64;
 pub(crate) const ATTRIBUTE_KEY_MAX: usize = 128;
 pub(crate) const ATTRIBUTE_VALUE_MAX: usize = 4000;
 
-const SOURCE_KEYS: [&str; 9] = [
+const SOURCE_KEYS: [&str; 12] = [
     "kind",
     "id",
     "url",
@@ -28,6 +30,9 @@ const SOURCE_KEYS: [&str; 9] = [
     "observedAt",
     "quote",
     "turnId",
+    "sessionKey",
+    "charStart",
+    "charEnd",
 ];
 
 const LINK_KEYS: [&str; 4] = ["kind", "targetId", "label", "weight"];
@@ -83,6 +88,15 @@ fn text(o: &Map<String, Value>, at: &str, key: &str, max: usize) -> Result<Optio
     }
 }
 
+fn opt_u64(o: &Map<String, Value>, at: &str, key: &str) -> Result<Option<u64>, Fault> {
+    match o.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_u64().map(Some).ok_or_else(|| {
+            Fault::bad_request(format!("{at}.{key} must be a non-negative integer"))
+        }),
+    }
+}
+
 pub(crate) fn parse_sources(
     raw: &Value,
     session_key: &str,
@@ -111,13 +125,22 @@ pub(crate) fn parse_sources(
         {
             return bad(format!("{at}.observedAt must be an ISO 8601 timestamp"));
         }
+        let char_start = opt_u64(o, &at, "charStart")?;
+        let char_end = opt_u64(o, &at, "charEnd")?;
+        if let (Some(start), Some(end)) = (char_start, char_end)
+            && end <= start
+        {
+            return bad(format!("{at}.charEnd must be greater than charStart"));
+        }
+        let source_session =
+            text(o, &at, "sessionKey", FIELD_MAX)?.unwrap_or_else(|| session_key.to_owned());
         out.push(ProvenanceSource {
-            session_key: session_key.to_owned(),
+            session_key: source_session,
             turn_id: text(o, &at, "turnId", FIELD_MAX)?,
             observed_at: observed_at.unwrap_or_else(|| now.to_owned()),
             quote: quote.unwrap_or_default(),
-            char_start: None,
-            char_end: None,
+            char_start,
+            char_end,
             origin: SourceOrigin {
                 kind: text(o, &at, "kind", FIELD_MAX)?,
                 id,
@@ -137,7 +160,16 @@ fn label_shape(label: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
+#[cfg(test)]
 pub(crate) fn parse_links(raw: &Value, vocab: &Vocabulary) -> Result<Vec<MemoryLink>, Fault> {
+    parse_links_with_refs(raw, vocab, None)
+}
+
+pub(crate) fn parse_links_with_refs(
+    raw: &Value,
+    vocab: &Vocabulary,
+    refs: Option<&BTreeSet<&str>>,
+) -> Result<Vec<MemoryLink>, Fault> {
     let kinds = if vocab.edges().is_empty() {
         default_ontology().vocab.link_names()
     } else {
@@ -159,7 +191,15 @@ pub(crate) fn parse_links(raw: &Value, vocab: &Vocabulary) -> Result<Vec<MemoryL
             return bad(format!("{at}.kind must be one of: {}", kinds.join(", ")));
         };
         let target_id = match o.get("targetId") {
-            Some(Value::String(id)) if memory_id_shape(id) => id.clone(),
+            Some(Value::String(id))
+                if memory_id_shape(id)
+                    || refs.is_some_and(|known| {
+                        let bare = id.strip_prefix('$').unwrap_or(id);
+                        !bare.is_empty() && known.contains(bare)
+                    }) =>
+            {
+                id.clone()
+            }
             _ => {
                 return bad(format!(
                     "{at}.targetId must match mem-<hex> or canonical UUID"
@@ -262,14 +302,17 @@ mod tests {
         let raw = json!([{
             "kind": "slack", "id": "C1/171", "url": "https://example.test/m/1",
             "title": "Launch thread", "author": "ada", "channel": "#launch",
-            "quote": "  we ship Friday  ", "turnId": "turn-1"
+            "quote": "  we ship Friday  ", "turnId": "turn-1",
+            "sessionKey": "orig-sess", "charStart": 10, "charEnd": 25
         }]);
         let got = parse_sources(&raw, "s1", NOW).unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].session_key, "s1");
+        assert_eq!(got[0].session_key, "orig-sess");
         assert_eq!(got[0].observed_at, NOW);
         assert_eq!(got[0].quote, "we ship Friday");
         assert_eq!(got[0].turn_id.as_deref(), Some("turn-1"));
+        assert_eq!(got[0].char_start, Some(10));
+        assert_eq!(got[0].char_end, Some(25));
         assert_eq!(got[0].origin.channel.as_deref(), Some("#launch"));
     }
 
@@ -294,7 +337,7 @@ mod tests {
         );
         assert_eq!(
             no(json!([{"quote": "q", "page": 3}])),
-            "sources[0].page is not a known field (valid fields: kind, id, url, title, author, channel, observedAt, quote, turnId)"
+            "sources[0].page is not a known field (valid fields: kind, id, url, title, author, channel, observedAt, quote, turnId, sessionKey, charStart, charEnd)"
         );
         assert_eq!(no(json!({"quote": "q"})), "sources must be an array");
         let many: Vec<Value> = (0..=SOURCES_MAX).map(|_| json!({"quote": "q"})).collect();

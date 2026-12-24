@@ -7,7 +7,8 @@ use superaligned_engine::service::config::{
 use crate::args::{has, strip_config};
 use crate::commands::{
     auth, config, consolidate, doctor, embeddings, entity, events, export, hook, import, init,
-    install, mcp, memory, playbooks, serve, service, tool, uninstall, update, use_mode, worker,
+    install, mcp, memory, migrate, playbooks, serve, service, tool, uninstall, update, use_mode,
+    worker,
 };
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -83,6 +84,9 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     }
     if command == "use" {
         return use_mode::run_use(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "migrate" {
+        return migrate::run_migrate(rest, explicit_config.as_deref(), sys).await;
     }
     if command == "init" {
         return init::run_init(rest, explicit_config.as_deref(), sys).await;
@@ -278,6 +282,7 @@ mod tests {
         for cmd in [
             "init",
             "use [local|cloud]",
+            "migrate <target>",
             "config [action]",
             "connect <harness>",
             "disconnect <harness>",
@@ -338,6 +343,8 @@ mod tests {
             &["disconnect", "--help"],
             &["init", "--help"],
             &["use", "--help"],
+            &["migrate", "--help"],
+            &["migrate", "cloud", "--help"],
             &["status", "--help"],
             &["login", "--help"],
             &["logout", "--help"],
@@ -397,6 +404,7 @@ mod tests {
             &["service", "status", "--bogus"],
             &["init", "--path", &target],
             &["use", "--bogus"],
+            &["migrate", "cloud", "--bogus"],
             &["config", "--bogus"],
             &["config", "show", "--bogus"],
             &["update", "--bogus"],

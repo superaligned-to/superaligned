@@ -2009,33 +2009,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(())
     }
 
-    pub(crate) async fn find_upsert_target(
-        &self,
-        kind: &str,
-        props: &Map<String, Value>,
-    ) -> Result<Option<Node>, Fault> {
-        let Some(keys) = self
-            .ontology
-            .schema
-            .node_types()
-            .get(kind)
-            .map(|nt| &nt.upsert_by)
-            .filter(|keys| !keys.is_empty())
-        else {
-            return Ok(None);
-        };
-        let Some(want) = upsert_key(keys, props) else {
-            return Ok(None);
-        };
-        Ok(self
-            .storage
-            .nodes_by_types(&[kind.to_owned()])
-            .await?
-            .into_iter()
-            .filter(|n| n.kind == kind && upsert_key(keys, &n.properties).as_ref() == Some(&want))
-            .min_by(|a, b| a.id.cmp(&b.id)))
-    }
-
     pub async fn query_reuse_metrics(
         &self,
         permit: Permit<'_, Read>,

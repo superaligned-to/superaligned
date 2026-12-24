@@ -1129,6 +1129,7 @@ async fn v14_to_v16_migration_and_consolidate_dormancy_and_pruning() {
                     valid_at: None,
                     invalid_at: None,
                     provenance: Map::new(),
+                    ..BatchAddNodeOp::default()
                 })],
             },
         )

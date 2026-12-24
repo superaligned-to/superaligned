@@ -1,13 +1,17 @@
-use std::path::Path;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use aclp_hooks::HarnessId;
 use serde_json::json;
+use superaligned_engine::core::compat::{Env, state_dir};
 use superaligned_engine::service::config::{Config, load_config_file, read_config_path};
 use toml_edit::DocumentMut;
+use url::Url;
 
 use crate::args::{has, last_of, parse_long};
 use crate::cloud::{self, CloudProfile};
-use crate::commands::auth::run_login;
+use crate::commands::auth::{is_loopback_host, run_login};
 use crate::commands::doctor::harness::{installed, installed_aclp};
 use crate::commands::init::{
     DEFAULT_LISTEN_PORT, WorkerProviderChoice, default_cloud_provider_for,
@@ -18,7 +22,7 @@ use crate::commands::service::{restart_worker_or_migrate, worker_service_install
 use crate::commands::tool::DEFAULT_URL;
 use crate::harness::aclp::{is_hook_installed, worker_config_path};
 use crate::harness::instructions;
-use crate::install_paths::default_url;
+use crate::install_paths::{default_url, normalize_server_url};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -64,6 +68,85 @@ fn resolve_config_path(cwd: &str, raw: &str) -> String {
     }
 }
 
+const DESKTOP_APP_IDS: [&str; 3] = [
+    "to.superaligned.desktop",
+    "to.superaligned.desktop.preview",
+    "to.superaligned.desktop.dev",
+];
+const SERVICE_URL_CONNECT_TIMEOUT: Duration = Duration::from_millis(150);
+
+fn desktop_service_url_candidates(home: &str, env: &Env) -> Vec<PathBuf> {
+    let mut out = vec![Path::new(&state_dir(home)).join("service.url")];
+    if cfg!(target_os = "macos") {
+        let base = Path::new(home).join("Library").join("Application Support");
+        for id in DESKTOP_APP_IDS {
+            out.push(base.join(id).join("engine").join("service.url"));
+        }
+    } else if cfg!(target_os = "windows") {
+        if let Some(appdata) = env.get("APPDATA").filter(|v| !v.trim().is_empty()) {
+            let base = PathBuf::from(appdata);
+            for id in DESKTOP_APP_IDS {
+                out.push(base.join(id).join("engine").join("service.url"));
+            }
+        }
+    } else {
+        let base = env
+            .get("XDG_DATA_HOME")
+            .filter(|v| Path::new(v).is_absolute())
+            .map_or_else(
+                || Path::new(home).join(".local").join("share"),
+                PathBuf::from,
+            );
+        for id in DESKTOP_APP_IDS {
+            out.push(base.join(id).join("engine").join("service.url"));
+        }
+    }
+    out
+}
+
+fn read_loopback_service_url(path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let normalized = normalize_server_url(trimmed).ok()?;
+    let parsed = Url::parse(&normalized).ok()?;
+    let host = parsed.host_str()?;
+    (parsed.scheme() == "http"
+        && is_loopback_host(host)
+        && parsed.port().is_some()
+        && matches!(parsed.path(), "" | "/"))
+    .then_some(normalized)
+}
+
+fn is_loopback_url_reachable(url: &str) -> bool {
+    let Ok(parsed) = Url::parse(url) else {
+        return false;
+    };
+    let (Some(host), Some(port)) = (parsed.host_str(), parsed.port()) else {
+        return false;
+    };
+    let clean_host = host.trim_start_matches('[').trim_end_matches(']');
+    let Ok(addrs) = (clean_host, port).to_socket_addrs() else {
+        return false;
+    };
+    addrs
+        .into_iter()
+        .any(|addr| TcpStream::connect_timeout(&addr, SERVICE_URL_CONNECT_TIMEOUT).is_ok())
+}
+
+fn shared_local_service_url(home: &str, env: &Env) -> Option<(String, bool)> {
+    let candidates: Vec<String> = desktop_service_url_candidates(home, env)
+        .into_iter()
+        .filter_map(|p| read_loopback_service_url(&p))
+        .collect();
+    if let Some(live) = candidates.iter().find(|u| is_loopback_url_reachable(u)) {
+        return Some((live.clone(), true));
+    }
+    candidates.into_iter().next().map(|u| (u, false))
+}
+
 pub(crate) fn local_config_for(
     explicit_config: Option<&str>,
     sys: &Sys,
@@ -80,9 +163,26 @@ pub(crate) fn local_config_for(
     Some((resolved, cfg))
 }
 
+pub(crate) fn local_target_for(
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> Option<(String, Option<Config>)> {
+    if explicit_config.is_some() {
+        return local_config_for(explicit_config, sys)
+            .map(|(_, cfg)| (default_url(&cfg), Some(cfg)));
+    }
+    let cfg = local_config_for(None, sys).map(|(_, c)| c);
+    match shared_local_service_url(&sys.home, &sys.env) {
+        Some((live, true)) => Some((live, cfg)),
+        _ if cfg.is_some() => cfg.map(|c| (default_url(&c), Some(c))),
+        Some((fallback, false)) => Some((fallback, None)),
+        None => None,
+    }
+}
+
 pub(crate) fn local_base_url(explicit_config: Option<&str>, sys: &Sys) -> String {
-    local_config_for(explicit_config, sys)
-        .map(|(_, cfg)| default_url(&cfg))
+    local_target_for(explicit_config, sys)
+        .map(|(url, _)| url)
         .unwrap_or_else(|| DEFAULT_URL.to_owned())
 }
 
@@ -337,12 +437,11 @@ pub(crate) async fn switch_to_local(
     explicit_config: Option<&str>,
     sys: &Sys,
 ) -> Result<LocalSwitchOutcome, CommandResult> {
-    let Some((_, cfg)) = local_config_for(explicit_config, sys) else {
+    let Some((local_url, cfg)) = local_target_for(explicit_config, sys) else {
         return Err(CommandResult::fail(vec![
             "run superaligned init first".to_owned(),
         ]));
     };
-    let local_url = default_url(&cfg);
 
     if let Err(e) = cloud::set_active(&sys.home, false) {
         return Err(CommandResult::fail(vec![e]));
@@ -354,7 +453,7 @@ pub(crate) async fn switch_to_local(
     };
 
     let (reconnected, warnings) =
-        reconnect_harnesses(&local_url, connect_all, false, false, Some(&cfg), sys);
+        reconnect_harnesses(&local_url, connect_all, false, false, cfg.as_ref(), sys);
 
     let mut out = Vec::new();
     out.extend(warnings);
@@ -403,7 +502,13 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
     let parsed = match parse_long(
         &flag_tokens,
         &["--url", "--token"],
-        &["--token-stdin", "--no-browser", "--all", "--json"],
+        &[
+            "--token-stdin",
+            "--no-browser",
+            "--all",
+            "--migrate",
+            "--json",
+        ],
     ) {
         Ok(v) => v,
         Err(e) => {
@@ -415,11 +520,13 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
 
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
     let connect_all = parsed.iter().any(|(k, _)| k == "--all");
+    let do_migrate = parsed.iter().any(|(k, _)| k == "--migrate");
     let url = last_of(&parsed, "--url").map(str::to_owned);
     let token = last_of(&parsed, "--token").map(str::to_owned);
     let token_stdin = parsed.iter().any(|(k, _)| k == "--token-stdin");
     let no_browser = parsed.iter().any(|(k, _)| k == "--no-browser");
-    let has_cloud_auth_flags = url.is_some() || token.is_some() || token_stdin || no_browser;
+    let has_cloud_auth_flags =
+        url.is_some() || token.is_some() || token_stdin || no_browser || do_migrate;
 
     match target {
         None => {
@@ -443,6 +550,94 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
             CommandResult::ok(vec![format!("{mode}  {current_url}")])
         }
         Some("cloud") => {
+            if do_migrate {
+                let existing = cloud::load(&sys.home);
+                let prev_active = existing.as_ref().is_some_and(|p| p.active);
+                if existing.is_none() || url.is_some() || token.is_some() || token_stdin {
+                    let mut login_args = Vec::new();
+                    if let Some(ref u) = url {
+                        login_args.push("--url".to_owned());
+                        login_args.push(u.clone());
+                    }
+                    if let Some(ref t) = token {
+                        login_args.push("--token".to_owned());
+                        login_args.push(t.clone());
+                    }
+                    if token_stdin {
+                        login_args.push("--token-stdin".to_owned());
+                    }
+                    if no_browser {
+                        login_args.push("--no-browser".to_owned());
+                    }
+                    let login = run_login(&login_args, sys).await;
+                    if login.exit_code != 0 {
+                        return login;
+                    }
+                    if let Err(e) = cloud::set_active(&sys.home, prev_active) {
+                        return CommandResult::fail(vec![e]);
+                    }
+                }
+                let Some(profile_for_mig) = cloud::load(&sys.home) else {
+                    return CommandResult::fail(vec![
+                        "Cloud credentials were not saved. Run `superaligned login` and retry."
+                            .to_owned(),
+                    ]);
+                };
+                let mig_report = match crate::commands::migrate::migrate_local_to_cloud_for_use(
+                    &profile_for_mig.url,
+                    Some(profile_for_mig.token.clone()),
+                    explicit_config,
+                    sys,
+                )
+                .await
+                {
+                    Ok(r) => r,
+                    Err(e) => return CommandResult::fail(vec![format!("migration failed: {e}")]),
+                };
+                let opts = CloudSwitchOptions {
+                    url: None,
+                    token: None,
+                    token_stdin: false,
+                    no_browser,
+                    connect_all,
+                    no_connect: false,
+                    mcp_only: false,
+                    no_instructions: false,
+                    restart_worker: true,
+                    provider_choice: None,
+                    harness_model: None,
+                    force_worker_config: false,
+                };
+                let outcome = match switch_to_cloud(&opts, explicit_config, sys).await {
+                    Ok(v) => v,
+                    Err(res) => return res,
+                };
+                if as_json {
+                    let payload = json!({
+                        "mode": "cloud",
+                        "url": outcome.profile.url,
+                        "cloud_signed_in": true,
+                        "reconnected": outcome.reconnected,
+                        "migration": mig_report,
+                    });
+                    let text = serde_json::to_string_pretty(&payload)
+                        .unwrap_or_else(|_| payload.to_string());
+                    return CommandResult::ok(vec![text]);
+                }
+                let mut lines = vec![format!(
+                    "migrated {} graphs (+{} entities, +{} memories, +{} edges)",
+                    mig_report.graphs.len(),
+                    mig_report.entities_created,
+                    mig_report.memories_created,
+                    mig_report.edges_created,
+                )];
+                lines.push(format!("mode: cloud  {}", outcome.profile.url));
+                if !outcome.reconnected.is_empty() {
+                    lines.push(format!("reconnected: {}", outcome.reconnected.join(", ")));
+                }
+                lines.extend(outcome.out);
+                return CommandResult::ok(lines);
+            }
             let opts = CloudSwitchOptions {
                 url,
                 token,
@@ -494,7 +689,7 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
         Some("local") => {
             if has_cloud_auth_flags {
                 return CommandResult::fail(vec![
-                    "--url, --token, --token-stdin, and --no-browser apply only to `use cloud`"
+                    "--url, --token, --token-stdin, --no-browser, and --migrate apply only to `use cloud`"
                         .to_owned(),
                 ]);
             }
@@ -879,6 +1074,77 @@ mod tests {
 
         let use_after = run_use(&[], None, &sys).await;
         assert_eq!(use_after.out, vec!["local  http://127.0.0.1:18789"]);
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn use_local_discovers_shared_service_url_and_falls_back_when_stale() {
+        let sys = temp_sys("shared-service-url");
+        let sa_dir = Path::new(&sys.home).join(".superaligned");
+        std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+
+        for bad in [
+            "https://evil.example:9999\n",
+            "http://127.0.0.1\n",
+            "http://127.0.0.1:54329/extra\n",
+        ] {
+            std::fs::write(sa_dir.join("service.url"), bad).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(shared_local_service_url(&sys.home, &sys.env), None, "{bad}");
+        }
+
+        let live_listener =
+            std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
+        let live_port = live_listener
+            .local_addr()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .port();
+        let live_url = format!("http://127.0.0.1:{live_port}");
+
+        std::fs::write(sa_dir.join("service.url"), format!("{live_url}\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            shared_local_service_url(&sys.home, &sys.env),
+            Some((live_url.clone(), true))
+        );
+
+        cloud::save(
+            &sys.home,
+            &CloudProfile {
+                url: "https://app.superaligned.to".to_owned(),
+                token: "sa_pat_shared".to_owned(),
+                user_email: Some("dev@example.com".to_owned()),
+                user_name: None,
+                graph: None,
+                active: true,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let res = run_use(&strs(&["local"]), None, &sys).await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        assert!(
+            res.out
+                .iter()
+                .any(|l| l == &format!("mode: local  {live_url}")),
+            "{:?}",
+            res.out
+        );
+        assert_eq!(
+            run_use(&[], None, &sys).await.out,
+            vec![format!("local  {live_url}")]
+        );
+
+        write_local_config(&sys.home, 8787);
+        assert_eq!(local_base_url(None, &sys), live_url);
+        let explicit = sa_dir.join("config.toml").to_string_lossy().into_owned();
+        assert_eq!(
+            local_base_url(Some(&explicit), &sys),
+            "http://127.0.0.1:8787"
+        );
+
+        drop(live_listener);
+        assert_eq!(local_base_url(None, &sys), "http://127.0.0.1:8787");
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

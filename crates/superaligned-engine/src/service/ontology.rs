@@ -135,6 +135,7 @@ pub fn document_to_batch_ops(
             valid_at: None,
             invalid_at: None,
             provenance: Map::new(),
+            ..BatchAddNodeOp::default()
         }));
     }
 
@@ -160,6 +161,7 @@ pub fn document_to_batch_ops(
             valid_at: None,
             invalid_at: None,
             provenance: Map::new(),
+            ..BatchAddNodeOp::default()
         }));
     }
 
@@ -186,6 +188,7 @@ pub fn document_to_batch_ops(
                 valid_at: None,
                 invalid_at: None,
                 provenance: Map::new(),
+                ..BatchAddNodeOp::default()
             }));
             ops.push(BatchOp::AddEdge(BatchAddEdgeOp {
                 kind: META_HAS_PROPERTY.to_owned(),
@@ -195,6 +198,7 @@ pub fn document_to_batch_ops(
                 valid_at: None,
                 invalid_at: None,
                 provenance: Map::new(),
+                ..BatchAddEdgeOp::default()
             }));
         }
     }
@@ -222,6 +226,7 @@ pub fn document_to_batch_ops(
                 valid_at: None,
                 invalid_at: None,
                 provenance: Map::new(),
+                ..BatchAddNodeOp::default()
             }));
             ops.push(BatchOp::AddEdge(BatchAddEdgeOp {
                 kind: META_HAS_PROPERTY.to_owned(),
@@ -231,6 +236,7 @@ pub fn document_to_batch_ops(
                 valid_at: None,
                 invalid_at: None,
                 provenance: Map::new(),
+                ..BatchAddEdgeOp::default()
             }));
         }
     }
@@ -245,6 +251,7 @@ pub fn document_to_batch_ops(
                 valid_at: None,
                 invalid_at: None,
                 provenance: Map::new(),
+                ..BatchAddEdgeOp::default()
             }));
         }
     }
@@ -258,6 +265,7 @@ pub fn document_to_batch_ops(
                 valid_at: None,
                 invalid_at: None,
                 provenance: Map::new(),
+                ..BatchAddEdgeOp::default()
             }));
         }
         for dom in &et.domain {
@@ -269,6 +277,7 @@ pub fn document_to_batch_ops(
                 valid_at: None,
                 invalid_at: None,
                 provenance: Map::new(),
+                ..BatchAddEdgeOp::default()
             }));
         }
         for rng in &et.range {
@@ -280,6 +289,7 @@ pub fn document_to_batch_ops(
                 valid_at: None,
                 invalid_at: None,
                 provenance: Map::new(),
+                ..BatchAddEdgeOp::default()
             }));
         }
     }
@@ -298,6 +308,7 @@ pub fn document_to_batch_ops(
             valid_at: None,
             invalid_at: None,
             provenance: Map::new(),
+            ..BatchAddNodeOp::default()
         }));
     }
 
@@ -315,6 +326,7 @@ pub fn document_to_batch_ops(
             valid_at: None,
             invalid_at: None,
             provenance: Map::new(),
+            ..BatchAddNodeOp::default()
         }));
     }
 
@@ -336,6 +348,7 @@ pub fn document_to_batch_ops(
             valid_at: None,
             invalid_at: None,
             provenance: Map::new(),
+            ..BatchAddNodeOp::default()
         }));
     }
 
@@ -353,6 +366,7 @@ pub fn document_to_batch_ops(
             valid_at: None,
             invalid_at: None,
             provenance: Map::new(),
+            ..BatchAddNodeOp::default()
         }));
     }
 

@@ -18,6 +18,7 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 superaligned-cli = { workspace = true }
+superaligned-migrate = { workspace = true }
 tokio-postgres = { workspace = true }
 [[test]]
 name = "wire_graph_routes"
@@ -134,3 +135,11 @@ path = "tests/eval/task_briefs.rs"
 [[test]]
 name = "wire_task_context"
 path = "tests/wire/task_context.rs"
+
+[[test]]
+name = "wire_batch_import"
+path = "tests/wire/batch_import.rs"
+
+[[test]]
+name = "wire_migrate_cloud"
+path = "tests/wire/migrate_cloud.rs"
