@@ -427,11 +427,13 @@ async fn run_pack_import(
 
 #[cfg(test)]
 mod tests {
+    use aclp_hooks::cloud::{SESSION_ENDED, now_secs};
     use serde_json::{Map, Value, json};
     use superaligned_migrate::PACK_VERSION_V1;
 
     use super::*;
     use crate::args::strs;
+    use crate::commands::test_cloud::{FakeCloud, bearer, sign_in, token_requests};
 
     fn temp_sys(tag: &str) -> Sys {
         let dir = std::env::temp_dir().join(format!(
@@ -446,6 +448,33 @@ mod tests {
             cwd: h,
             env: superaligned_engine::core::compat::Env::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn an_export_runs_again_after_a_401_and_stops_when_the_session_ended() {
+        let (cloud, stub) = FakeCloud::start().await;
+        let sys = temp_sys("refused");
+        sign_in(&sys.home, &stub.url, "refresh-0", now_secs() + 3000);
+        cloud.accept_only("revoked-elsewhere");
+        let args = strs(&["--url", &stub.url]);
+        let res = run_export(&args, None, &sys).await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        assert!(res.out.join("\n").contains("memory from the cloud"));
+        assert_eq!(token_requests(&stub).len(), 1);
+        let used: Vec<String> = stub
+            .requests()
+            .iter()
+            .filter(|r| r.starts_with("GET /v1/graphs/default/nodes"))
+            .map(|r| bearer(r))
+            .collect();
+        assert_eq!(used, ["access-0", "access-1"]);
+
+        sign_in(&sys.home, &stub.url, "refresh-used", now_secs() + 3000);
+        let ended = run_export(&args, None, &sys).await;
+        assert_eq!(ended.exit_code, 1);
+        assert!(ended.err.join("\n").contains(SESSION_ENDED));
+
+        let _ = std::fs::remove_dir_all(&sys.home);
     }
 
     #[tokio::test]

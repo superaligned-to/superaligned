@@ -66,7 +66,7 @@ impl Mcp {
     }
 
     pub async fn current_token(&self) -> Result<Option<String>, String> {
-        self.token.token(&self.http, None).await
+        self.token.token(None).await
     }
 
     async fn rpc(&self, method: &str, params: Value) -> Result<Result<Value, RpcError>, String> {

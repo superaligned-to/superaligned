@@ -18,9 +18,17 @@ pub fn tls_config() -> rustls::ClientConfig {
     cfg
 }
 
+fn builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().tls_backend_preconfigured(tls_config())
+}
+
 pub fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .tls_backend_preconfigured(tls_config())
+    builder().build().map_err(|e| e.to_string())
+}
+
+pub fn client_without_redirects() -> Result<reqwest::Client, String> {
+    builder()
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())
 }

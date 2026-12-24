@@ -1,19 +1,24 @@
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::{Client, Request, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::io::AsyncWriteExt as _;
 use url::Url;
 
 use crate::files::write_atomic;
-use crate::http::failure_text;
+use crate::hook_binary::is_hook_binary;
+use crate::http::{client_without_redirects, failure_text};
+use crate::process::{configure_background_process, tokio_command};
 
 pub const CLIENT_ID: &str = "superaligned-cli";
 pub const SESSION_ENDED: &str =
     "your Superaligned Cloud session ended; run `superaligned login` again";
+pub const REFRESH_SESSION: &str = "refresh-session";
 const REFRESH_LEEWAY_SECS: u64 = 300;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -73,14 +78,14 @@ impl CloudProfile {
         })
     }
 
-    fn usable_token(&self, rejected: Option<&str>) -> Option<Result<String, String>> {
+    fn usable_token(&self, rejected: Option<&str>, leeway: u64) -> Option<Result<String, String>> {
         let expired = |leeway: u64| {
             self.expires_at
                 .is_some_and(|at| at <= now_secs().saturating_add(leeway))
         };
         let refused = rejected == Some(self.token.as_str());
         if self.refresh_token.is_some() {
-            return (!refused && !expired(REFRESH_LEEWAY_SECS)).then(|| Ok(self.token.clone()));
+            return (!refused && !expired(leeway)).then(|| Ok(self.token.clone()));
         }
         if self.client_id.is_some() && (refused || expired(0)) {
             return Some(Err(SESSION_ENDED.to_owned()));
@@ -217,10 +222,10 @@ pub struct AuthServer {
     pub revocation: Option<String>,
 }
 
-pub async fn discover(http: &Client, base_url: &str) -> Result<Option<AuthServer>, String> {
+pub async fn discover(base_url: &str) -> Result<Option<AuthServer>, String> {
     let issuer = origin_of(base_url)?;
     let url = format!("{issuer}/.well-known/oauth-authorization-server");
-    let res = http
+    let res = client_without_redirects()?
         .get(&url)
         .timeout(HTTP_TIMEOUT)
         .send()
@@ -275,15 +280,12 @@ impl fmt::Display for OauthError {
     }
 }
 
-pub async fn post_form(
-    http: &Client,
-    url: &str,
-    pairs: &[(&str, &str)],
-) -> Result<Value, OauthError> {
+pub async fn post_form(url: &str, pairs: &[(&str, &str)]) -> Result<Value, OauthError> {
     let body = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(pairs)
         .finish();
-    let res = http
+    let res = client_without_redirects()
+        .map_err(OauthError::Failed)?
         .post(url)
         .header(
             reqwest::header::CONTENT_TYPE,
@@ -329,7 +331,6 @@ pub struct TokenSet {
 }
 
 pub async fn request_tokens(
-    http: &Client,
     server: &AuthServer,
     client_id: &str,
     pairs: &[(&str, &str)],
@@ -337,7 +338,7 @@ pub async fn request_tokens(
     let resource = format!("{}/mcp", server.issuer);
     let mut form = pairs.to_vec();
     form.extend([("client_id", client_id), ("resource", resource.as_str())]);
-    let doc = post_form(http, &server.token, &form).await?;
+    let doc = post_form(&server.token, &form).await?;
     let text = |key: &str| clean(doc.get(key).and_then(Value::as_str));
     let access = text("access_token").ok_or_else(|| {
         OauthError::Failed("the token response did not include an access token".to_owned())
@@ -359,7 +360,7 @@ async fn lock_async(home: &Path) -> Result<File, String> {
         .map_err(|e| format!("lock the cloud profile: {e}"))?
 }
 
-pub async fn revoke_refresh_token(http: &Client, home: impl AsRef<Path>) -> Result<bool, String> {
+pub async fn revoke_refresh_token(home: impl AsRef<Path>) -> Result<bool, String> {
     let home = home.as_ref();
     let _guard = lock_async(home).await?;
     let Some(profile) = load(home) else {
@@ -368,13 +369,12 @@ pub async fn revoke_refresh_token(http: &Client, home: impl AsRef<Path>) -> Resu
     let Some(token) = &profile.refresh_token else {
         return Ok(false);
     };
-    let endpoint = discover(http, &profile.url)
+    let endpoint = discover(&profile.url)
         .await?
         .and_then(|s| s.revocation)
         .ok_or_else(|| format!("{} does not offer token revocation", profile.url))?;
     let client_id = profile.client_id.as_deref().unwrap_or(CLIENT_ID);
     post_form(
-        http,
         &endpoint,
         &[
             ("token", token),
@@ -388,7 +388,6 @@ pub async fn revoke_refresh_token(http: &Client, home: impl AsRef<Path>) -> Resu
 }
 
 async fn refresh(
-    http: Client,
     home: PathBuf,
     url: String,
     rejected: Option<String>,
@@ -397,15 +396,14 @@ async fn refresh(
     let Some(mut profile) = load(&home).filter(|p| same_origin(&p.url, &url)) else {
         return Ok(None);
     };
-    if let Some(done) = profile.usable_token(rejected.as_deref()) {
+    if let Some(done) = profile.usable_token(rejected.as_deref(), REFRESH_LEEWAY_SECS) {
         return done.map(Some);
     }
     let old = profile.refresh_token.clone().unwrap_or_default();
     let client_id = profile.client_id.clone().unwrap_or(CLIENT_ID.to_owned());
-    let renewed = match discover(&http, &profile.url).await {
+    let renewed = match discover(&profile.url).await {
         Ok(Some(server)) => {
             request_tokens(
-                &http,
                 &server,
                 &client_id,
                 &[("grant_type", "refresh_token"), ("refresh_token", &old)],
@@ -442,6 +440,31 @@ async fn refresh(
             Err(format!("could not refresh your cloud session: {e}"))
         }
     }
+}
+
+async fn refresh_in_background(url: &str, rejected: Option<&str>) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("refresh your cloud session: {e}");
+    let exe = std::env::current_exe().map_err(failed)?;
+    let mut cmd = tokio_command(&exe);
+    if !is_hook_binary(&exe) {
+        cmd.arg("hook");
+    }
+    cmd.args([REFRESH_SESSION, url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    configure_background_process(cmd.as_std_mut());
+    let mut child = cmd.spawn().map_err(failed)?;
+    if let Some(mut pipe) = child.stdin.take() {
+        pipe.write_all(rejected.unwrap_or_default().as_bytes())
+            .await
+            .map_err(failed)?;
+    }
+    let out = child.wait_with_output().await.map_err(failed)?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -500,11 +523,7 @@ impl Bearer {
         }
     }
 
-    pub async fn token(
-        &self,
-        http: &Client,
-        rejected: Option<&str>,
-    ) -> Result<Option<String>, String> {
+    pub async fn token(&self, rejected: Option<&str>) -> Result<Option<String>, String> {
         let (home, url) = match self {
             Self::None => return Ok(None),
             Self::Key(key) => return Ok(Some(key.clone())),
@@ -513,11 +532,10 @@ impl Bearer {
         let Some(profile) = load(home).filter(|p| same_origin(&p.url, url)) else {
             return Ok(None);
         };
-        if let Some(done) = profile.usable_token(rejected) {
+        if let Some(done) = profile.usable_token(rejected, REFRESH_LEEWAY_SECS) {
             return done.map(Some);
         }
         tokio::spawn(refresh(
-            http.clone(),
             home.clone(),
             url.clone(),
             rejected.map(str::to_owned),
@@ -526,11 +544,38 @@ impl Bearer {
         .map_err(|e| format!("refresh your cloud session: {e}"))?
     }
 
+    pub async fn token_within(
+        &self,
+        rejected: Option<&str>,
+        limit: Duration,
+    ) -> Result<Option<String>, String> {
+        let Self::Cloud { home, url } = self else {
+            return Ok(self.stored());
+        };
+        let read = || load(home).filter(|p| same_origin(&p.url, url));
+        let Some(profile) = read() else {
+            return Ok(None);
+        };
+        if let Some(done) = profile.usable_token(rejected, 0) {
+            return done.map(Some);
+        }
+        let refreshed = tokio::time::timeout(limit, refresh_in_background(&profile.url, rejected))
+            .await
+            .map_err(|_| "timed out while refreshing your cloud session".to_owned())?;
+        let Some(profile) = read() else {
+            return Ok(None);
+        };
+        match profile.usable_token(rejected, 0) {
+            Some(done) => done.map(Some),
+            None => refreshed.and(Err("could not refresh your cloud session".to_owned())),
+        }
+    }
+
     pub async fn send(&self, req: RequestBuilder) -> Result<Response, String> {
         let (http, req) = req.build_split();
         let req = req.map_err(|e| failure_text(&e))?;
         let again = req.try_clone();
-        let token = self.token(&http, None).await?;
+        let token = self.token(None).await?;
         let res = execute(&http, req, token.as_deref()).await?;
         if res.status() != StatusCode::UNAUTHORIZED {
             return Ok(res);
@@ -538,7 +583,7 @@ impl Bearer {
         let (Self::Cloud { .. }, Some(token), Some(again)) = (self, token, again) else {
             return Ok(res);
         };
-        match self.token(&http, Some(&token)).await? {
+        match self.token(Some(&token)).await? {
             Some(next) if next != token => execute(&http, again, Some(&next)).await,
             _ => Ok(res),
         }

@@ -1,8 +1,10 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use aclp_hooks::cloud::{CLIENT_ID, CloudProfile, save};
 use serde_json::{Value, json};
 
 use super::test_http::{Stub, serve};
@@ -12,6 +14,8 @@ pub struct FakeCloud {
     pub known_client: AtomicBool,
     pub has_device: AtomicBool,
     pub down: AtomicBool,
+    pub refresh_ms: AtomicU64,
+    pub moved_to: Mutex<Option<String>>,
     pub answers: Mutex<VecDeque<&'static str>>,
     current: Mutex<(String, String)>,
 }
@@ -39,6 +43,27 @@ pub fn field(pairs: &[(String, String)], key: &str) -> String {
         .unwrap_or_default()
 }
 
+pub fn sign_in(home: impl AsRef<Path>, url: &str, refresh: &str, expires_at: u64) {
+    let profile = CloudProfile {
+        url: url.to_owned(),
+        token: "access-0".to_owned(),
+        refresh_token: Some(refresh.to_owned()),
+        expires_at: Some(expires_at),
+        client_id: Some(CLIENT_ID.to_owned()),
+        active: true,
+        ..CloudProfile::default()
+    };
+    save(home, &profile).unwrap_or_else(|e| panic!("{e}"));
+}
+
+pub fn token_requests(stub: &Stub) -> Vec<Vec<(String, String)>> {
+    stub.requests()
+        .iter()
+        .filter(|r| r.starts_with("POST /oauth/token "))
+        .map(|r| form(r))
+        .collect()
+}
+
 pub fn bearer(req: &str) -> String {
     req.lines()
         .find_map(|l| {
@@ -56,6 +81,8 @@ impl FakeCloud {
             known_client: AtomicBool::new(true),
             has_device: AtomicBool::new(true),
             down: AtomicBool::new(false),
+            refresh_ms: AtomicU64::new(200),
+            moved_to: Mutex::new(None),
             answers: Mutex::new(VecDeque::new()),
             current: Mutex::new(("access-0".to_owned(), "refresh-0".to_owned())),
         });
@@ -83,6 +110,9 @@ impl FakeCloud {
         if self.down.load(Ordering::SeqCst) {
             return (503, "{}".to_owned());
         }
+        if let Some(url) = held(&self.moved_to).clone() {
+            return (307, url);
+        }
         let pairs = form(req);
         if !self.known_client.load(Ordering::SeqCst) {
             return refused("invalid_client");
@@ -94,7 +124,9 @@ impl FakeCloud {
         if field(&pairs, "refresh_token") != held(&self.current).1 {
             return refused("invalid_grant");
         }
-        std::thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(
+            self.refresh_ms.load(Ordering::SeqCst),
+        ));
         self.issue()
     }
 
@@ -146,9 +178,21 @@ impl FakeCloud {
             let me = json!({"user": {"id": "u1", "email": "ada@example.com", "name": "Ada"}});
             return (200, me.to_string());
         }
+        let body = req.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+        let sent = serde_json::from_str::<Value>(body).unwrap_or_default();
+        if target.starts_with("GET /v1/graphs/default/nodes") {
+            let node = json!({"id": "n1", "type": "fact", "content": "memory from the cloud"});
+            return (200, json!({"nodes": [node]}).to_string());
+        }
+        if target.starts_with("POST /v1/graphs/default/apply ") {
+            let ops = sent["operations"].as_array().map_or(0, Vec::len);
+            let results: Vec<Value> = (0..ops)
+                .map(|i| json!({"kind": "written", "id": format!("cloud-{i}")}))
+                .collect();
+            return (200, json!({"results": results}).to_string());
+        }
         if target.starts_with("POST /mcp ") || target.starts_with("POST /aclp ") {
-            let body = req.split_once("\r\n\r\n").map_or("", |(_, b)| b);
-            let id = serde_json::from_str::<Value>(body).unwrap_or_default()["id"].clone();
+            let id = sent["id"].clone();
             let result = json!({"context": [{"content": "memory from the cloud"}]});
             let doc = json!({"jsonrpc": "2.0", "id": id, "result": result});
             return (200, doc.to_string());

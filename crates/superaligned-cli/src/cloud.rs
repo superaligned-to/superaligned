@@ -39,37 +39,23 @@ pub fn send_failure(base: &str, err: &str) -> String {
 mod tests {
     use std::sync::atomic::Ordering;
 
-    use aclp_hooks::cloud::{CLIENT_ID, now_secs};
+    use aclp_hooks::cloud::now_secs;
 
     use super::*;
-    use crate::commands::test_cloud::FakeCloud;
-    use crate::commands::test_http::Stub;
+    use crate::commands::test_cloud::{FakeCloud, sign_in, token_requests};
+    use crate::commands::test_http::serve;
     use crate::http::client;
 
     const ENDED: u64 = 1;
 
     fn signed_in(tag: &str, url: &str, refresh: &str, expires_at: u64) -> String {
         let home = temp_home(tag);
-        let profile = CloudProfile {
-            url: url.to_owned(),
-            token: "access-0".to_owned(),
-            refresh_token: Some(refresh.to_owned()),
-            expires_at: Some(expires_at),
-            client_id: Some(CLIENT_ID.to_owned()),
-            active: true,
-            ..CloudProfile::default()
-        };
-        save(&home, &profile).unwrap_or_else(|e| panic!("{e}"));
+        sign_in(&home, url, refresh, expires_at);
         home
     }
 
     fn stored(home: &str) -> CloudProfile {
         load(home).unwrap_or_else(|| panic!("cloud.json is gone"))
-    }
-
-    fn token_requests(stub: &Stub) -> usize {
-        let is_token = |r: &String| r.starts_with("POST /oauth/token ");
-        stub.requests().iter().filter(|r| is_token(r)).count()
     }
 
     fn temp_home(tag: &str) -> String {
@@ -175,15 +161,14 @@ mod tests {
     async fn an_expired_token_is_refreshed_and_the_rotated_pair_is_stored() {
         let (_, stub) = FakeCloud::start().await;
         let home = signed_in("refresh", &stub.url, "refresh-0", ENDED);
-        let http = client().unwrap_or_else(|e| panic!("{e}"));
 
-        let token = Bearer::for_url(&home, &stub.url).token(&http, None).await;
+        let token = Bearer::for_url(&home, &stub.url).token(None).await;
         assert_eq!(token, Ok(Some("access-1".to_owned())));
         let cur = stored(&home);
         assert_eq!(cur.token, "access-1");
         assert_eq!(cur.refresh_token.as_deref(), Some("refresh-1"));
         assert!(cur.expires_at.is_some_and(|at| at > now_secs() + 3000));
-        assert_eq!(token_requests(&stub), 1);
+        assert_eq!(token_requests(&stub).len(), 1);
 
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -202,12 +187,12 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert!(res.status().is_success(), "{}", res.status());
-        assert_eq!(token_requests(&stub), 1);
+        assert_eq!(token_requests(&stub).len(), 1);
 
         let fixed = Bearer::Key("another-token".to_owned());
         let res = fixed.send(health()).await.unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(res.status().as_u16(), 401);
-        assert_eq!(token_requests(&stub), 1);
+        assert_eq!(token_requests(&stub).len(), 1);
         let calls = |r: &&String| r.starts_with("GET /v1/health ");
         assert_eq!(stub.requests().iter().filter(calls).count(), 3);
 
@@ -218,28 +203,27 @@ mod tests {
     async fn a_failed_refresh_keeps_the_pair_and_an_ended_session_asks_for_a_login() {
         let (cloud, stub) = FakeCloud::start().await;
         cloud.down.store(true, Ordering::SeqCst);
-        let http = client().unwrap_or_else(|e| panic!("{e}"));
 
         let home = signed_in("down", &stub.url, "refresh-0", ENDED);
         let before = stored(&home);
         let bearer = Bearer::for_url(&home, &stub.url);
-        let failed = bearer.token(&http, None).await;
+        let failed = bearer.token(None).await;
         assert!(failed.is_err_and(|e| e.contains("could not refresh")));
         assert!(stored(&home) == before);
 
         let soon = signed_in("soon", &stub.url, "refresh-0", now_secs() + 60);
-        let still = Bearer::for_url(&soon, &stub.url).token(&http, None).await;
+        let still = Bearer::for_url(&soon, &stub.url).token(None).await;
         assert_eq!(still, Ok(Some("access-0".to_owned())));
 
         cloud.down.store(false, Ordering::SeqCst);
         let ended = signed_in("ended", &stub.url, "refresh-used", ENDED);
         let bearer = Bearer::for_url(&ended, &stub.url);
-        let sent = token_requests(&stub);
+        let sent = token_requests(&stub).len();
         for _ in 0..2 {
-            let failed = bearer.token(&http, None).await;
+            let failed = bearer.token(None).await;
             assert_eq!(failed, Err(SESSION_ENDED.to_owned()));
         }
-        assert_eq!(token_requests(&stub), sent + 1);
+        assert_eq!(token_requests(&stub).len(), sent + 1);
         assert_eq!(stored(&ended).refresh_token, None);
         assert!(!send_failure(&stub.url, SESSION_ENDED).contains("serve"));
 
@@ -248,13 +232,35 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_redirected_token_request_leaks_nothing_and_keeps_the_pair() {
+        let elsewhere = serve(|_| {
+            let pair = r#"{"access_token":"other","refresh_token":"other","expires_in":3600}"#;
+            (200, pair.to_owned())
+        })
+        .await;
+        let (cloud, stub) = FakeCloud::start().await;
+        if let Ok(mut url) = cloud.moved_to.lock() {
+            *url = Some(format!("{}/oauth/token", elsewhere.url));
+        }
+        let home = signed_in("moved", &stub.url, "refresh-0", ENDED);
+        let before = stored(&home);
+
+        let failed = Bearer::for_url(&home, &stub.url).token(None).await;
+        assert!(failed.is_err_and(|e| e.contains("HTTP 307")));
+        assert_eq!(token_requests(&stub).len(), 1);
+        assert!(elsewhere.requests().is_empty());
+        assert!(stored(&home) == before);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_mode_change_during_a_refresh_keeps_the_new_pair() {
         let (_, stub) = FakeCloud::start().await;
         let home = signed_in("mode", &stub.url, "refresh-0", ENDED);
-        let http = client().unwrap_or_else(|e| panic!("{e}"));
         let bearer = Bearer::for_url(&home, &stub.url);
-        let refresh = tokio::spawn(async move { bearer.token(&http, None).await });
+        let refresh = tokio::spawn(async move { bearer.token(None).await });
         while stub.requests().is_empty() {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }

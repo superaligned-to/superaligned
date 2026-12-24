@@ -558,14 +558,13 @@ fn login_failure(err: OauthError) -> String {
 }
 
 async fn cloud_login(base_url: &str, label: &str, browser: bool) -> Result<CloudProfile, String> {
-    let http = client()?;
-    if let Some(server) = discover(&http, base_url).await?
+    if let Some(server) = discover(base_url).await?
         && let Some(device_url) = &server.device_authorization
     {
         let res = if browser {
-            oauth_browser_login(&http, &server, label, true, LOOPBACK_TIMEOUT).await
+            oauth_browser_login(&server, label, true, LOOPBACK_TIMEOUT).await
         } else {
-            oauth_device_login(&http, &server, device_url, label, Duration::from_secs(1)).await
+            oauth_device_login(&server, device_url, label, Duration::from_secs(1)).await
         };
         match res {
             Ok(set) => {
@@ -591,7 +590,6 @@ async fn cloud_login(base_url: &str, label: &str, browser: bool) -> Result<Cloud
 }
 
 async fn oauth_browser_login(
-    http: &reqwest::Client,
     server: &AuthServer,
     label: &str,
     launch_browser: bool,
@@ -617,7 +615,6 @@ async fn oauth_browser_login(
     show_browser(authorize.as_str(), launch_browser);
     let code = await_loopback_code(listener, &state, Some(&server.issuer), timeout).await?;
     request_tokens(
-        http,
         server,
         CLIENT_ID,
         &[
@@ -631,7 +628,6 @@ async fn oauth_browser_login(
 }
 
 async fn oauth_device_login(
-    http: &reqwest::Client,
     server: &AuthServer,
     device_url: &str,
     label: &str,
@@ -639,7 +635,6 @@ async fn oauth_device_login(
 ) -> Result<TokenSet, OauthError> {
     let resource = format!("{}/mcp", server.issuer);
     let doc = post_form(
-        http,
         device_url,
         &[
             ("client_id", CLIENT_ID),
@@ -673,7 +668,6 @@ async fn oauth_device_login(
         tokio::time::sleep(second * u32::try_from(wait).unwrap_or(u32::MAX)).await;
         left -= wait;
         let res = request_tokens(
-            http,
             server,
             CLIENT_ID,
             &[("grant_type", DEVICE_GRANT), ("device_code", device_code)],
@@ -835,10 +829,7 @@ pub async fn run_logout(argv: &[String], sys: &Sys) -> CommandResult {
     }
 
     let revoked = if profile.client_id.is_some() {
-        match client() {
-            Ok(http) => revoke_refresh_token(&http, &sys.home).await,
-            Err(e) => Err(e),
-        }
+        revoke_refresh_token(&sys.home).await
     } else {
         revoke_token(&profile.url, &profile.token)
             .await
@@ -1134,14 +1125,13 @@ mod tests {
         if let Ok(mut queue) = cloud.answers.lock() {
             queue.extend(answers);
         }
-        let http = client().unwrap_or_else(|e| panic!("{e}"));
-        let server = discover(&http, &stub.url)
+        let server = discover(&stub.url)
             .await
             .ok()
             .flatten()
             .unwrap_or_else(|| panic!("no metadata"));
         let url = server.device_authorization.clone().unwrap_or_default();
-        let res = oauth_device_login(&http, &server, &url, "Test CLI", second).await;
+        let res = oauth_device_login(&server, &url, "Test CLI", second).await;
         (cloud, stub, res)
     }
 

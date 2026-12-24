@@ -57,14 +57,11 @@ pub fn tls_config() -> rustls::ClientConfig {
         .clone()
 }
 
-struct CloudTokens {
-    http: reqwest::Client,
-    bearer: Bearer,
-}
+struct CloudTokens(Bearer);
 
 impl TokenSource for CloudTokens {
     fn token<'a>(&'a self, rejected: Option<&'a str>) -> TokenFuture<'a> {
-        Box::pin(self.bearer.token(&self.http, rejected))
+        Box::pin(self.0.token(rejected))
     }
 }
 
@@ -73,10 +70,7 @@ pub fn client(cfg: &WorkerConfig) -> Result<Client, String> {
     let builder = match &cfg.token {
         Bearer::None => builder,
         Bearer::Key(key) => builder.bearer(key),
-        cloud @ Bearer::Cloud { .. } => builder.token_source(Arc::new(CloudTokens {
-            http: aclp_hooks::http::client()?,
-            bearer: cloud.clone(),
-        })),
+        cloud @ Bearer::Cloud { .. } => builder.token_source(Arc::new(CloudTokens(cloud.clone()))),
     };
     builder
         .build()

@@ -5,7 +5,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const REFRESH_LEEWAY_MS = 300_000;
-const REFRESH_TIMEOUT_MS = 30_000;
 
 interface CloudSession {
   readonly url: string;
@@ -31,15 +30,10 @@ let refreshing: Promise<void> | undefined;
 const refreshCloud = (url: string): Promise<void> => {
   const local = join(homedir(), ".local", "bin", "superaligned");
   refreshing ??= new Promise((resolve) => {
-    execFile(
-      existsSync(local) ? local : "superaligned",
-      ["status", "--url", url],
-      { timeout: REFRESH_TIMEOUT_MS, windowsHide: true },
-      () => {
-        refreshing = undefined;
-        resolve();
-      },
-    );
+    execFile(existsSync(local) ? local : "superaligned", ["status", "--url", url], { windowsHide: true }, () => {
+      refreshing = undefined;
+      resolve();
+    });
   });
   return refreshing;
 };

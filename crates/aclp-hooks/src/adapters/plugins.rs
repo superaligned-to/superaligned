@@ -62,7 +62,7 @@ let refreshing;
 
 function refreshCloud(url) {
   refreshing ??= new Promise((resolve) => {
-    execFile(SUPERALIGNED_BIN, ["status", "--url", url], { timeout: 30000, windowsHide: true }, () => {
+    execFile(SUPERALIGNED_BIN, ["status", "--url", url], { windowsHide: true }, () => {
       refreshing = undefined;
       resolve();
     });

@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 
 use superaligned_engine::core::compat::{Env, env_value};
 
-pub use aclp_hooks::process::{CREATE_NO_WINDOW, command, tokio_command};
+pub use aclp_hooks::process::{
+    CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, command, configure_background_process,
+    tokio_command,
+};
 
 #[cfg(unix)]
 use std::os::unix::fs::{
@@ -14,25 +17,11 @@ use std::os::unix::fs::{
 
 pub(crate) const UNIX_SOCKETS: bool = cfg!(unix);
 
-pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-
 pub fn configure_no_window(cmd: &mut std::process::Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
         cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = cmd;
-    }
-}
-
-pub fn configure_background_process(cmd: &mut std::process::Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     }
     #[cfg(not(windows))]
     {

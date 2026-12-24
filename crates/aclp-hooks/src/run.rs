@@ -159,10 +159,7 @@ async fn resolve_authorization(
     let cloud = Bearer::for_url(&env.home, &server.endpoint);
     if cloud.is_some() {
         let rejected = rejected.and_then(|h| h.strip_prefix("Bearer "));
-        let http = crate::http::client()?;
-        let token = tokio::time::timeout(limit, cloud.token(&http, rejected))
-            .await
-            .map_err(|_| "timed out while refreshing your cloud session".to_owned())??;
+        let token = cloud.token_within(rejected, limit).await?;
         return Ok(token.map(|t| format!("Bearer {t}")));
     }
     match &server.auth {

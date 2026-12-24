@@ -10,7 +10,6 @@ use superaligned_migrate::{
 use crate::args::{has, parse_bool_value};
 use crate::cloud::{self, Bearer};
 use crate::commands::use_mode::{CloudSwitchOptions, local_base_url, switch_to_cloud};
-use crate::http::client;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
@@ -198,16 +197,12 @@ pub(crate) async fn with_token<T>(
         status: 401,
         message,
     };
-    let http = client().map_err(failed)?;
-    let token = bearer.token(&http, None).await.map_err(failed)?;
+    let token = bearer.token(None).await.map_err(failed)?;
     let res = run(token.clone()).await;
     if !matches!(res, Err(MigrateError::Unauthorized { status: 401, .. })) {
         return res;
     }
-    let next = bearer
-        .token(&http, token.as_deref())
-        .await
-        .map_err(failed)?;
+    let next = bearer.token(token.as_deref()).await.map_err(failed)?;
     if next == token {
         return res;
     }
@@ -858,8 +853,91 @@ pub(crate) async fn migrate_local_to_cloud_for_use(
 
 #[cfg(test)]
 mod tests {
+    use aclp_hooks::cloud::now_secs;
+    use serde_json::Value;
+
     use super::*;
     use crate::args::strs;
+    use crate::commands::test_cloud::{FakeCloud, bearer, sign_in, token_requests};
+    use crate::commands::test_http::serve;
+
+    #[tokio::test]
+    async fn a_401_during_a_migration_refreshes_once_and_resumes_after_the_finished_batch() {
+        let local = serve(|req| {
+            let doc = if req.starts_with("GET /v1/graphs ") {
+                json!({"graphs": [{"name": "default"}]})
+            } else if req.starts_with("GET /v1/graphs/default/nodes") {
+                let node = |n: u8| json!({"id": format!("m{n}"), "type": "fact", "content": format!("memory {n}")});
+                json!({"nodes": [node(1), node(2), node(3)]})
+            } else {
+                json!({"edges": []})
+            };
+            (200, doc.to_string())
+        })
+        .await;
+        let (cloud, stub) = FakeCloud::start().await;
+        let home = std::env::temp_dir().join(format!("sa-migrate-{}", uuid::Uuid::new_v4()));
+        sign_in(&home, &stub.url, "refresh-0", now_secs() + 3000);
+        let session = Bearer::for_url(&home, &stub.url);
+        let dir = home.join("migrations");
+        let mut opts = MigrateOptions::new(
+            EndpointConfig::new(&local.url, None),
+            EndpointConfig::new(&stub.url, None),
+        );
+        opts.batch_size = 1;
+        opts.checkpoint_dir = Some(dir.clone());
+
+        cloud.accept_only("revoked-elsewhere");
+        let mut planned = with_token(&session, async |token| {
+            opts.target.token = token;
+            plan(&opts, |_| {}).await
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(token_requests(&stub).len(), 1);
+
+        let run_id = planned.run_id.clone();
+        let mut batches = 0;
+        let report = execute_with_token(&mut planned, &session, &dir, None, |ev| {
+            if matches!(ev, MigrateEvent::BatchProgress { .. }) {
+                batches += 1;
+                if batches == 1 {
+                    cloud.accept_only("revoked-again");
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(report.run_id, run_id);
+        assert_eq!(report.memories_created, 3);
+        assert_eq!(batches, 3);
+        assert_eq!(token_requests(&stub).len(), 2);
+
+        let sent = stub.requests();
+        let writes: Vec<(String, Value)> = sent
+            .iter()
+            .filter(|r| r.starts_with("POST /v1/graphs/default/apply "))
+            .map(|r| {
+                let body = r.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+                let doc: Value = serde_json::from_str(body).unwrap_or_default();
+                (bearer(r), doc["idempotency_key"].clone())
+            })
+            .collect();
+        let key = |range: &str| json!(format!("migrate:{run_id}:default:memories:{range}"));
+        assert_eq!(
+            writes,
+            [
+                ("access-1".to_owned(), key("0_1")),
+                ("access-1".to_owned(), key("1_2")),
+                ("access-2".to_owned(), key("1_2")),
+                ("access-2".to_owned(), key("2_3")),
+            ]
+        );
+        let created = |r: &&String| r.starts_with("POST /v1/graphs ");
+        assert_eq!(sent.iter().filter(created).count(), 1);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn parse_migrate_cloud_args_handles_all_flags_and_resume_variants() {

@@ -13,17 +13,13 @@ use std::time::Duration;
 
 use aclp_hooks::cloud::{CloudProfile, load, now_secs, save};
 use aclp_hooks::process::tokio_command;
-use aclp_hooks::{
-    DispatchOptions, HarnessScope, HookEnv, RunOptions, ServerAuth, ServerEntry, add_server,
-    run_hook,
-};
+use aclp_hooks::{HarnessScope, HookEnv, ServerAuth, ServerEntry, add_server};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::process::{Child, ChildStderr, ChildStdout};
 use url::Url;
 
-use test_cloud::{FakeCloud, bearer, field, form};
-use test_http::Stub;
+use test_cloud::{FakeCloud, bearer, field, sign_in, token_requests};
 
 struct Home(PathBuf);
 
@@ -36,24 +32,45 @@ impl Home {
     }
 
     fn sign_in(&self, url: &str, expires_at: u64) {
-        let profile = CloudProfile {
-            url: url.to_owned(),
-            token: "access-0".to_owned(),
-            refresh_token: Some("refresh-0".to_owned()),
-            expires_at: Some(expires_at),
-            client_id: Some("superaligned-cli".to_owned()),
-            active: true,
-            ..CloudProfile::default()
-        };
-        save(&self.0, &profile).unwrap_or_else(|e| panic!("{e}"));
+        sign_in(&self.0, url, "refresh-0", expires_at);
     }
 
     fn profile(&self) -> CloudProfile {
         load(&self.0).unwrap_or_else(|| panic!("no cloud.json"))
     }
 
+    fn add_hook_server(&self, url: &str, event: &str) {
+        let entry = ServerEntry {
+            name: "cloud".to_owned(),
+            endpoint: format!("{url}/aclp"),
+            harnesses: HarnessScope::All,
+            events: vec![event.to_owned()],
+            requests: vec![event.to_owned()],
+            auth: ServerAuth::None,
+            on_error: None,
+        };
+        add_server(&HookEnv::with_paths(&self.0, &self.0), entry).unwrap_or_else(|e| panic!("{e}"));
+    }
+
     fn spawn(&self, args: &[&str]) -> Child {
-        tokio_command(env!("CARGO_BIN_EXE_superaligned"))
+        self.spawn_bin(env!("CARGO_BIN_EXE_superaligned"), args)
+    }
+
+    async fn hook(&self, bin: &str, args: &[&str], payload: &str) -> (String, String) {
+        let mut child = self.spawn_bin(bin, args);
+        if let Some(mut pipe) = child.stdin.take() {
+            let _ = pipe.write_all(payload.as_bytes()).await;
+        }
+        let out = child
+            .wait_with_output()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let text = |raw: &[u8]| String::from_utf8_lossy(raw).into_owned();
+        (text(&out.stdout), text(&out.stderr))
+    }
+
+    fn spawn_bin(&self, bin: &str, args: &[&str]) -> Child {
+        tokio_command(bin)
             .args(args)
             .current_dir(&self.0)
             .env_clear()
@@ -74,14 +91,6 @@ impl Drop for Home {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-fn token_requests(stub: &Stub) -> Vec<Vec<(String, String)>> {
-    stub.requests()
-        .iter()
-        .filter(|r| r.starts_with("POST /oauth/token "))
-        .map(|r| form(r))
-        .collect()
 }
 
 async fn next_line<R: tokio::io::AsyncRead + Unpin>(lines: &mut Lines<BufReader<R>>) -> String {
@@ -323,31 +332,40 @@ async fn a_running_bridge_refreshes_after_a_401_and_follows_a_new_login() {
 }
 
 #[tokio::test]
-async fn a_hook_on_the_cloud_origin_uses_and_refreshes_the_session() {
+async fn a_hook_uses_a_valid_token_as_it_is_and_refreshes_a_refused_one() {
     let (cloud, stub) = FakeCloud::start().await;
     let home = Home::new("hook");
-    home.sign_in(&stub.url, now_secs() + 3000);
-    let env = HookEnv::with_paths(&home.0, &home.0);
-    let entry = ServerEntry {
-        name: "cloud".to_owned(),
-        endpoint: format!("{}/aclp", stub.url),
-        harnesses: HarnessScope::All,
-        events: vec!["input.submitted".to_owned()],
-        requests: vec!["input.submitted".to_owned()],
-        auth: ServerAuth::None,
-        on_error: None,
-    };
-    add_server(&env, entry).unwrap_or_else(|e| panic!("{e}"));
+    home.sign_in(&stub.url, now_secs() + 60);
+    home.add_hook_server(&stub.url, "input.submitted");
+    let prompt = r#"{"session_id":"s","prompt":"what did we decide"}"#;
+    let args = ["claude-code", "UserPromptSubmit"];
     for refreshes in 0..2 {
-        let opts = RunOptions {
-            env: Some(env.clone()),
-            dispatch: DispatchOptions::default(),
-        };
-        let prompt = r#"{"session_id":"s","prompt":"what did we decide"}"#;
-        let out = run_hook("claude-code", "UserPromptSubmit", prompt, opts).await;
-        let shown = out.stdout.unwrap_or_default();
-        assert!(shown.contains("memory from the cloud"), "{shown}");
+        let bin = env!("CARGO_BIN_EXE_aclp-hook");
+        let (shown, err) = home.hook(bin, &args, prompt).await;
+        assert!(shown.contains("memory from the cloud"), "{shown}{err}");
         assert_eq!(token_requests(&stub).len(), refreshes);
         cloud.accept_only("revoked-elsewhere");
     }
+    assert_eq!(home.profile().refresh_token.as_deref(), Some("refresh-1"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refresh_slower_than_the_hook_deadline_still_stores_the_new_pair() {
+    let (cloud, stub) = FakeCloud::start().await;
+    cloud.refresh_ms.store(3_000, Ordering::SeqCst);
+    let home = Home::new("slow");
+    home.sign_in(&stub.url, 1);
+    home.add_hook_server(&stub.url, "session.ended");
+    let bin = env!("CARGO_BIN_EXE_superaligned");
+    let args = ["hook", "crush", "SessionEnd"];
+    let (_, err) = home.hook(bin, &args, r#"{"session_id":"s"}"#).await;
+    assert!(err.contains("timed out while refreshing"), "{err}");
+    assert_eq!(home.profile().refresh_token.as_deref(), Some("refresh-0"));
+
+    let status = home.spawn(&["status", "--json"]).wait_with_output().await;
+    let out = status.unwrap_or_else(|e| panic!("{e}"));
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    assert_eq!(doc["server"]["healthy"], true, "{doc}");
+    assert_eq!(token_requests(&stub).len(), 1);
+    assert_eq!(home.profile().refresh_token.as_deref(), Some("refresh-1"));
 }
