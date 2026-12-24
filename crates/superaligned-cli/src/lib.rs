@@ -35,6 +35,12 @@ pub async fn run(argv: &[String]) -> i32 {
         let _ = writeln!(err, "{notice}");
         let _ = err.flush();
     }
+    let interactive = commands::init_wizard::is_interactive(&sys.env);
+    if let Some(hint) =
+        commands::star_hint::star_hint(argv, i64::from(res.exit_code), interactive, &sys)
+    {
+        println!("\n{hint}");
+    }
     i32::try_from(res.exit_code).unwrap_or(1)
 }
 
