@@ -16,11 +16,11 @@ use crate::checkpoint::{
 };
 use crate::error::MigrateError;
 use crate::events::{GraphExecutionStats, GraphPlanSummary, MigrateEvent, MigratePhase};
-use crate::http::{EndpointConfig, MigrateHttpClient, RetryPolicy};
+use crate::http::{EndpointConfig, MigrateHttpClient, RetryPolicy, validate_endpoint_url};
 use crate::ops::{
-    DeferredLinkOp, PreparedGraphData, SnapshotFilter, build_add_edge_op, build_add_links_op,
-    build_add_node_op, build_write_memory_op, diff_graph_data, extract_result_id,
-    prepare_graph_data,
+    MAX_BATCH_BYTES, PreparedGraphData, SnapshotFilter, build_add_edge_op, build_add_node_op,
+    build_all_memory_link_ops, build_write_memory_op, diff_graph_data, extract_result_id,
+    next_byte_bounded_batch_end, prepare_graph_data,
 };
 
 pub const MAX_GRAPHS_PER_USER: usize = 10;
@@ -203,6 +203,8 @@ pub async fn plan<F>(opts: &MigrateOptions, mut on_event: F) -> Result<Migration
 where
     F: FnMut(MigrateEvent),
 {
+    opts.source.validate()?;
+    opts.target.validate()?;
     let client = MigrateHttpClient::new(opts.retry_policy)?;
     let run_id = opts.run_id.clone().unwrap_or_else(new_run_id);
 
@@ -310,10 +312,14 @@ where
     let (target_graphs_raw, server_quotas) = client.list_graphs(&opts.target).await?;
 
     let mut target_graph_names: HashSet<String> = HashSet::new();
+    let mut target_custom_ontology_names: HashSet<String> = HashSet::new();
     for g in &target_graphs_raw {
         if let Some(name) = graph_name_of(g)
             && !is_system_ontology_graph(&name)
         {
+            if is_custom_ontology_graph(g) {
+                target_custom_ontology_names.insert(name.clone());
+            }
             target_graph_names.insert(name);
         }
     }
@@ -372,6 +378,7 @@ where
         };
 
         let (data, diff) = if is_custom_ont {
+            visited_target_graphs.insert(cloud_graph.clone());
             (
                 PreparedGraphData::default(),
                 crate::ops::GraphDiff::default(),
@@ -417,7 +424,9 @@ where
     }
 
     for other_target in &target_graph_names {
-        if visited_target_graphs.contains(other_target) {
+        if visited_target_graphs.contains(other_target)
+            || target_custom_ontology_names.contains(other_target)
+        {
             continue;
         }
         if let Ok(stats) = client.graph_stats(&opts.target, other_target).await {
@@ -481,6 +490,20 @@ fn check_cancelled(
     Ok(())
 }
 
+fn normalize_cancel_err(
+    err: MigrateError,
+    run_id: &str,
+    checkpoint_path: Option<&Path>,
+) -> MigrateError {
+    match err {
+        MigrateError::Cancelled { .. } => MigrateError::Cancelled {
+            run_id: run_id.to_owned(),
+            checkpoint_path: checkpoint_path.map(|p| p.display().to_string()),
+        },
+        other => other,
+    }
+}
+
 fn persist_cp(
     dir: Option<&Path>,
     cp: &mut MigrationCheckpoint,
@@ -492,6 +515,45 @@ fn persist_cp(
     }
 }
 
+async fn apply_ops_with_bisect(
+    client: &MigrateHttpClient,
+    target: &EndpointConfig,
+    cloud_name: &str,
+    idem_prefix: &str,
+    ops: &[Value],
+    scrub_pii: bool,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<Value>, MigrateError> {
+    let mut stack: Vec<(usize, usize, String)> = vec![(0, ops.len(), idem_prefix.to_owned())];
+    let mut collected: Vec<Value> = Vec::with_capacity(ops.len());
+
+    while let Some((lo, hi, key)) = stack.pop() {
+        let slice = &ops[lo..hi];
+        let body = json!({
+            "idempotency_key": key,
+            "operations": slice,
+        });
+        match client
+            .apply_batch_with_cancel(target, cloud_name, &body, scrub_pii, cancel)
+            .await
+        {
+            Ok(resp) => {
+                if let Some(results) = resp.get("results").and_then(Value::as_array) {
+                    collected.extend(results.iter().cloned());
+                }
+            }
+            Err(MigrateError::PayloadTooLarge { .. }) if slice.len() > 1 => {
+                let mid = lo + slice.len() / 2;
+                stack.push((mid, hi, format!("{idem_prefix}:r{mid}_{hi}")));
+                stack.push((lo, mid, format!("{idem_prefix}:l{lo}_{mid}")));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+
+    Ok(collected)
+}
+
 pub async fn execute<F>(
     plan: &MigrationPlan,
     cancel: Option<&AtomicBool>,
@@ -500,6 +562,8 @@ pub async fn execute<F>(
 where
     F: FnMut(MigrateEvent),
 {
+    plan.source.validate()?;
+    plan.target.validate()?;
     let now_str = Utc::now().to_rfc3339();
     let checkpoint = MigrationCheckpoint {
         version: CHECKPOINT_VERSION,
@@ -511,6 +575,7 @@ where
         include_candidates: plan.include_candidates,
         include_history: plan.include_history,
         scrub_pii: plan.scrub_pii,
+        batch_size: plan.batch_size,
         completed: false,
         graphs: plan
             .graphs
@@ -539,11 +604,16 @@ where
     execute_with_checkpoint(plan, checkpoint, cancel, on_event).await
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "resumes a checkpoint with explicit credentials, scrub_pii upgrade, retry, cancel, and event callback"
+)]
 pub async fn resume<F>(
     checkpoint_dir: &Path,
     run_id: Option<&str>,
     source_token: Option<String>,
     target_token: Option<String>,
+    scrub_pii: bool,
     retry_policy: RetryPolicy,
     cancel: Option<&AtomicBool>,
     mut on_event: F,
@@ -551,7 +621,7 @@ pub async fn resume<F>(
 where
     F: FnMut(MigrateEvent),
 {
-    let checkpoint = match run_id {
+    let mut checkpoint = match run_id {
         Some(id) => load_checkpoint(checkpoint_dir, id)?,
         None => match find_latest_incomplete_checkpoint(checkpoint_dir)? {
             Some((_, cp)) => cp,
@@ -566,6 +636,9 @@ where
         },
     };
 
+    validate_endpoint_url(&checkpoint.source_url)?;
+    validate_endpoint_url(&checkpoint.target_url)?;
+
     if checkpoint.completed {
         let report = report_from_checkpoint(
             &checkpoint,
@@ -575,6 +648,11 @@ where
             )),
         );
         return Ok(report);
+    }
+
+    if scrub_pii && !checkpoint.scrub_pii {
+        checkpoint.scrub_pii = true;
+        let _ = persist_cp(Some(checkpoint_dir), &mut checkpoint)?;
     }
 
     let mut opts = MigrateOptions::new(
@@ -589,6 +667,9 @@ where
     opts.include_candidates = checkpoint.include_candidates;
     opts.include_history = checkpoint.include_history;
     opts.scrub_pii = checkpoint.scrub_pii;
+    if checkpoint.batch_size > 0 {
+        opts.batch_size = checkpoint.batch_size;
+    }
     opts.checkpoint_dir = Some(checkpoint_dir.to_path_buf());
     opts.run_id = Some(checkpoint.run_id.clone());
     opts.retry_policy = retry_policy;
@@ -609,6 +690,7 @@ where
     let client = MigrateHttpClient::new(plan.retry_policy)?;
     let cp_dir = plan.checkpoint_dir.as_deref();
     let mut cp_path = persist_cp(cp_dir, &mut checkpoint)?;
+    let scrub_pii = plan.scrub_pii || checkpoint.scrub_pii;
 
     let graph_by_local: HashMap<&str, &GraphSnapshot> = plan
         .graphs
@@ -639,9 +721,10 @@ where
 
         if !checkpoint.graphs[idx].graph_created {
             let create_res = client
-                .create_graph(&plan.target, &cloud_name, ont_binding.as_deref())
+                .create_graph_with_cancel(&plan.target, &cloud_name, ont_binding.as_deref(), cancel)
                 .await;
-            if let Err(err) = create_res {
+            if let Err(raw_err) = create_res {
+                let err = normalize_cancel_err(raw_err, &checkpoint.run_id, cp_path.as_deref());
                 let _ = persist_cp(cp_dir, &mut checkpoint);
                 emit_error(&mut on_event, &err, &checkpoint.run_id);
                 return Err(err);
@@ -652,7 +735,11 @@ where
 
         if is_custom_ont && !checkpoint.graphs[idx].ontology_synced {
             if let Some(ref doc) = snap.ontology_doc {
-                if let Err(err) = client.import_ontology(&plan.target, &cloud_name, doc).await {
+                if let Err(raw_err) = client
+                    .import_ontology_with_cancel(&plan.target, &cloud_name, doc, cancel)
+                    .await
+                {
+                    let err = normalize_cancel_err(raw_err, &checkpoint.run_id, cp_path.as_deref());
                     let _ = persist_cp(cp_dir, &mut checkpoint);
                     emit_error(&mut on_event, &err, &checkpoint.run_id);
                     return Err(err);
@@ -673,41 +760,54 @@ where
         if !is_custom_ont {
             let total_entities = snap.data.entities.len();
             if !checkpoint.graphs[idx].nodes_done {
+                let entity_ops: Vec<Value> =
+                    snap.data.entities.iter().map(build_add_node_op).collect();
                 let mut cursor = checkpoint.graphs[idx].nodes_cursor;
                 while cursor < total_entities {
                     check_cancelled(cancel, &checkpoint.run_id, cp_path.as_deref())?;
-                    let end = (cursor + plan.batch_size).min(total_entities);
+                    let end = next_byte_bounded_batch_end(
+                        &entity_ops,
+                        cursor,
+                        plan.batch_size,
+                        MAX_BATCH_BYTES,
+                    );
                     let chunk = &snap.data.entities[cursor..end];
-                    let ops: Vec<Value> = chunk.iter().map(build_add_node_op).collect();
-                    let body = json!({
-                        "idempotency_key": format!(
-                            "migrate:{}:{}:entities:{cursor}",
-                            checkpoint.run_id, cloud_name
-                        ),
-                        "operations": ops,
-                    });
-                    let resp = match client
-                        .apply_batch(&plan.target, &cloud_name, &body, false)
-                        .await
+                    let idem_key = format!(
+                        "migrate:{}:{}:entities:{cursor}_{end}",
+                        checkpoint.run_id, cloud_name
+                    );
+                    let results = match apply_ops_with_bisect(
+                        &client,
+                        &plan.target,
+                        &cloud_name,
+                        &idem_key,
+                        &entity_ops[cursor..end],
+                        scrub_pii,
+                        cancel,
+                    )
+                    .await
                     {
                         Ok(v) => v,
-                        Err(err) => {
+                        Err(raw_err) => {
+                            let err = normalize_cancel_err(
+                                raw_err,
+                                &checkpoint.run_id,
+                                cp_path.as_deref(),
+                            );
                             let _ = persist_cp(cp_dir, &mut checkpoint);
                             emit_error(&mut on_event, &err, &checkpoint.run_id);
                             return Err(err);
                         }
                     };
-                    if let Some(results) = resp.get("results").and_then(Value::as_array) {
-                        for (node, res) in chunk.iter().zip(results.iter()) {
-                            if let Some((cloud_id, dedup)) = extract_result_id(res) {
-                                checkpoint.graphs[idx]
-                                    .id_map
-                                    .insert(node.local_id.clone(), cloud_id);
-                                if dedup {
-                                    checkpoint.graphs[idx].stats.entities_deduplicated += 1;
-                                } else {
-                                    checkpoint.graphs[idx].stats.entities_created += 1;
-                                }
+                    for (node, res) in chunk.iter().zip(results.iter()) {
+                        if let Some((cloud_id, dedup)) = extract_result_id(res) {
+                            checkpoint.graphs[idx]
+                                .id_map
+                                .insert(node.local_id.clone(), cloud_id);
+                            if dedup {
+                                checkpoint.graphs[idx].stats.entities_deduplicated += 1;
+                            } else {
+                                checkpoint.graphs[idx].stats.entities_created += 1;
                             }
                         }
                     }
@@ -728,64 +828,60 @@ where
                 cp_path = persist_cp(cp_dir, &mut checkpoint)?;
             }
 
-            let known_local_ids: HashSet<String> = snap
-                .data
-                .entities
-                .iter()
-                .map(|n| n.local_id.clone())
-                .chain(snap.data.memories.iter().map(|m| m.local_id.clone()))
-                .collect();
-
-            let mut deferred_links: Vec<DeferredLinkOp> = Vec::new();
             let total_memories = snap.data.memories.len();
             if !checkpoint.graphs[idx].memories_done {
                 let mut cursor = checkpoint.graphs[idx].memories_cursor;
                 while cursor < total_memories {
                     check_cancelled(cancel, &checkpoint.run_id, cp_path.as_deref())?;
-                    let end = (cursor + plan.batch_size).min(total_memories);
+                    let remaining_end = (cursor + plan.batch_size).min(total_memories);
+                    let candidate_ops: Vec<Value> = snap.data.memories[cursor..remaining_end]
+                        .iter()
+                        .map(|mem| build_write_memory_op(mem, &checkpoint.graphs[idx].id_map, None))
+                        .collect();
+                    let rel_end = next_byte_bounded_batch_end(
+                        &candidate_ops,
+                        0,
+                        plan.batch_size,
+                        MAX_BATCH_BYTES,
+                    );
+                    let end = cursor + rel_end;
                     let chunk = &snap.data.memories[cursor..end];
-                    let mut ops = Vec::with_capacity(chunk.len());
-                    for mem in chunk {
-                        let (op, maybe_deferred) = build_write_memory_op(
-                            mem,
-                            &checkpoint.graphs[idx].id_map,
-                            &known_local_ids,
-                            None,
-                        );
-                        ops.push(op);
-                        if let Some(d) = maybe_deferred {
-                            deferred_links.push(d);
-                        }
-                    }
-                    let body = json!({
-                        "idempotency_key": format!(
-                            "migrate:{}:{}:memories:{cursor}",
-                            checkpoint.run_id, cloud_name
-                        ),
-                        "operations": ops,
-                    });
-                    let resp = match client
-                        .apply_batch(&plan.target, &cloud_name, &body, plan.scrub_pii)
-                        .await
+                    let idem_key = format!(
+                        "migrate:{}:{}:memories:{cursor}_{end}",
+                        checkpoint.run_id, cloud_name
+                    );
+                    let results = match apply_ops_with_bisect(
+                        &client,
+                        &plan.target,
+                        &cloud_name,
+                        &idem_key,
+                        &candidate_ops[..rel_end],
+                        scrub_pii,
+                        cancel,
+                    )
+                    .await
                     {
                         Ok(v) => v,
-                        Err(err) => {
+                        Err(raw_err) => {
+                            let err = normalize_cancel_err(
+                                raw_err,
+                                &checkpoint.run_id,
+                                cp_path.as_deref(),
+                            );
                             let _ = persist_cp(cp_dir, &mut checkpoint);
                             emit_error(&mut on_event, &err, &checkpoint.run_id);
                             return Err(err);
                         }
                     };
-                    if let Some(results) = resp.get("results").and_then(Value::as_array) {
-                        for (mem, res) in chunk.iter().zip(results.iter()) {
-                            if let Some((cloud_id, dedup)) = extract_result_id(res) {
-                                checkpoint.graphs[idx]
-                                    .id_map
-                                    .insert(mem.local_id.clone(), cloud_id);
-                                if dedup {
-                                    checkpoint.graphs[idx].stats.memories_deduplicated += 1;
-                                } else {
-                                    checkpoint.graphs[idx].stats.memories_created += 1;
-                                }
+                    for (mem, res) in chunk.iter().zip(results.iter()) {
+                        if let Some((cloud_id, dedup)) = extract_result_id(res) {
+                            checkpoint.graphs[idx]
+                                .id_map
+                                .insert(mem.local_id.clone(), cloud_id);
+                            if dedup {
+                                checkpoint.graphs[idx].stats.memories_deduplicated += 1;
+                            } else {
+                                checkpoint.graphs[idx].stats.memories_created += 1;
                             }
                         }
                     }
@@ -807,44 +903,40 @@ where
             }
 
             if !checkpoint.graphs[idx].links_done {
-                if deferred_links.is_empty() {
-                    for mem in &snap.data.memories {
-                        if let Some(links) = mem.properties.get("links").and_then(Value::as_array)
-                            && !links.is_empty()
-                        {
-                            deferred_links.push(DeferredLinkOp {
-                                local_source_id: mem.local_id.clone(),
-                                raw_links: links.clone(),
-                            });
-                        }
-                    }
-                }
-                let link_ops: Vec<Value> = deferred_links
-                    .iter()
-                    .filter_map(|d| build_add_links_op(d, &checkpoint.graphs[idx].id_map))
-                    .collect();
+                let link_ops =
+                    build_all_memory_link_ops(&snap.data.memories, &checkpoint.graphs[idx].id_map);
                 let total_links = link_ops.len();
                 let mut cursor = checkpoint.graphs[idx].links_cursor;
                 while cursor < total_links {
                     check_cancelled(cancel, &checkpoint.run_id, cp_path.as_deref())?;
-                    let end = (cursor + plan.batch_size).min(total_links);
-                    let chunk = &link_ops[cursor..end];
-                    let body = json!({
-                        "idempotency_key": format!(
-                            "migrate:{}:{}:links:{cursor}",
-                            checkpoint.run_id, cloud_name
-                        ),
-                        "operations": chunk,
-                    });
-                    if let Err(err) = client
-                        .apply_batch(&plan.target, &cloud_name, &body, false)
-                        .await
+                    let end = next_byte_bounded_batch_end(
+                        &link_ops,
+                        cursor,
+                        plan.batch_size,
+                        MAX_BATCH_BYTES,
+                    );
+                    let idem_key = format!(
+                        "migrate:{}:{}:links:{cursor}_{end}",
+                        checkpoint.run_id, cloud_name
+                    );
+                    if let Err(raw_err) = apply_ops_with_bisect(
+                        &client,
+                        &plan.target,
+                        &cloud_name,
+                        &idem_key,
+                        &link_ops[cursor..end],
+                        scrub_pii,
+                        cancel,
+                    )
+                    .await
                     {
+                        let err =
+                            normalize_cancel_err(raw_err, &checkpoint.run_id, cp_path.as_deref());
                         let _ = persist_cp(cp_dir, &mut checkpoint);
                         emit_error(&mut on_event, &err, &checkpoint.run_id);
                         return Err(err);
                     }
-                    checkpoint.graphs[idx].stats.links_added += chunk.len();
+                    checkpoint.graphs[idx].stats.links_added += end - cursor;
                     cursor = end;
                     checkpoint.graphs[idx].links_cursor = cursor;
                     cp_path = persist_cp(cp_dir, &mut checkpoint)?;
@@ -876,34 +968,45 @@ where
                 let mut cursor = checkpoint.graphs[idx].edges_cursor;
                 while cursor < total_edges {
                     check_cancelled(cancel, &checkpoint.run_id, cp_path.as_deref())?;
-                    let end = (cursor + plan.batch_size).min(total_edges);
-                    let chunk = &edge_ops[cursor..end];
-                    let body = json!({
-                        "idempotency_key": format!(
-                            "migrate:{}:{}:edges:{cursor}",
-                            checkpoint.run_id, cloud_name
-                        ),
-                        "operations": chunk,
-                    });
-                    let resp = match client
-                        .apply_batch(&plan.target, &cloud_name, &body, false)
-                        .await
+                    let end = next_byte_bounded_batch_end(
+                        &edge_ops,
+                        cursor,
+                        plan.batch_size,
+                        MAX_BATCH_BYTES,
+                    );
+                    let idem_key = format!(
+                        "migrate:{}:{}:edges:{cursor}_{end}",
+                        checkpoint.run_id, cloud_name
+                    );
+                    let results = match apply_ops_with_bisect(
+                        &client,
+                        &plan.target,
+                        &cloud_name,
+                        &idem_key,
+                        &edge_ops[cursor..end],
+                        scrub_pii,
+                        cancel,
+                    )
+                    .await
                     {
                         Ok(v) => v,
-                        Err(err) => {
+                        Err(raw_err) => {
+                            let err = normalize_cancel_err(
+                                raw_err,
+                                &checkpoint.run_id,
+                                cp_path.as_deref(),
+                            );
                             let _ = persist_cp(cp_dir, &mut checkpoint);
                             emit_error(&mut on_event, &err, &checkpoint.run_id);
                             return Err(err);
                         }
                     };
-                    if let Some(results) = resp.get("results").and_then(Value::as_array) {
-                        for res in results {
-                            if let Some((_, dedup)) = extract_result_id(res) {
-                                if dedup {
-                                    checkpoint.graphs[idx].stats.edges_deduplicated += 1;
-                                } else {
-                                    checkpoint.graphs[idx].stats.edges_created += 1;
-                                }
+                    for res in &results {
+                        if let Some((_, dedup)) = extract_result_id(res) {
+                            if dedup {
+                                checkpoint.graphs[idx].stats.edges_deduplicated += 1;
+                            } else {
+                                checkpoint.graphs[idx].stats.edges_created += 1;
                             }
                         }
                     }
@@ -926,20 +1029,28 @@ where
         }
 
         if !checkpoint.graphs[idx].verified {
-            let stats_val = client.graph_stats(&plan.target, &cloud_name).await;
-            let (target_nodes, target_edges) = match stats_val {
-                Ok(v) => (
-                    v.get("nodes")
-                        .and_then(Value::as_u64)
-                        .and_then(|n| usize::try_from(n).ok())
-                        .unwrap_or(0),
-                    v.get("edges")
-                        .and_then(Value::as_u64)
-                        .and_then(|n| usize::try_from(n).ok())
-                        .unwrap_or(0),
-                ),
-                Err(_) => (0, 0),
+            let stats_val = match client
+                .graph_stats_with_cancel(&plan.target, &cloud_name, cancel)
+                .await
+            {
+                Ok(v) => v,
+                Err(raw_err) => {
+                    let err = normalize_cancel_err(raw_err, &checkpoint.run_id, cp_path.as_deref());
+                    let _ = persist_cp(cp_dir, &mut checkpoint);
+                    emit_error(&mut on_event, &err, &checkpoint.run_id);
+                    return Err(err);
+                }
             };
+            let target_nodes = stats_val
+                .get("nodes")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0);
+            let target_edges = stats_val
+                .get("edges")
+                .and_then(Value::as_u64)
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0);
             checkpoint.graphs[idx].stats.target_nodes_verified = target_nodes;
             checkpoint.graphs[idx].stats.target_edges_verified = target_edges;
             checkpoint.graphs[idx].verified = true;

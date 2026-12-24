@@ -1,20 +1,70 @@
+use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use url::Url;
 
 use crate::error::MigrateError;
 
 pub const DEFAULT_PAGE_LIMIT: usize = 1000;
 pub const DEFAULT_TIMEOUT_SECS: u64 = 60;
 pub const SCRUB_PII_HEADER: &str = "x-superaligned-scrub-pii";
+const MAX_ERROR_EXCERPT_CHARS: usize = 1024;
+const CANCEL_POLL_SLICE_MS: u64 = 50;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndpointConfig {
     pub url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing)]
     pub token: Option<String>,
+}
+
+impl fmt::Debug for EndpointConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EndpointConfig")
+            .field("url", &self.url)
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+pub fn validate_endpoint_url(raw: &str) -> Result<String, MigrateError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(MigrateError::InvalidArgument {
+            message: "endpoint URL must not be empty".to_owned(),
+        });
+    }
+    let parsed = Url::parse(trimmed).map_err(|e| MigrateError::InvalidArgument {
+        message: format!("invalid endpoint URL {trimmed:?}: {e}"),
+    })?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(MigrateError::InvalidArgument {
+            message: format!(
+                "endpoint URL must use http or https scheme, got {:?}",
+                parsed.scheme()
+            ),
+        });
+    }
+    if parsed.host_str().is_none_or(str::is_empty) {
+        return Err(MigrateError::InvalidArgument {
+            message: format!("endpoint URL must include a host: {trimmed:?}"),
+        });
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(MigrateError::InvalidArgument {
+            message: "endpoint URL must not contain embedded credentials".to_owned(),
+        });
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(MigrateError::InvalidArgument {
+            message: "endpoint URL must not contain query parameters or fragments".to_owned(),
+        });
+    }
+    Ok(parsed.as_str().trim_end_matches('/').to_owned())
 }
 
 impl EndpointConfig {
@@ -27,6 +77,10 @@ impl EndpointConfig {
                 (!trimmed.is_empty()).then_some(trimmed)
             }),
         }
+    }
+
+    pub fn validate(&self) -> Result<String, MigrateError> {
+        validate_endpoint_url(&self.url)
     }
 }
 
@@ -72,6 +126,7 @@ impl MigrateHttpClient {
         let tls = build_tls_config()?;
         let http = reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(retry.timeout_secs.max(1)))
             .build()
             .map_err(|e| MigrateError::Http {
@@ -89,8 +144,17 @@ impl MigrateHttpClient {
         &self,
         ep: &EndpointConfig,
     ) -> Result<(Vec<Value>, ServerQuotas), MigrateError> {
-        let url = format!("{}/v1/graphs", ep.url.trim_end_matches('/'));
-        let body = self.get_json(ep, &url).await?;
+        self.list_graphs_with_cancel(ep, None).await
+    }
+
+    pub async fn list_graphs_with_cancel(
+        &self,
+        ep: &EndpointConfig,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<(Vec<Value>, ServerQuotas), MigrateError> {
+        let base = ep.validate()?;
+        let url = format!("{base}/v1/graphs");
+        let body = self.get_json(ep, &url, cancel).await?;
         let graphs = body
             .as_array()
             .or_else(|| body.get("graphs").and_then(Value::as_array))
@@ -106,13 +170,32 @@ impl MigrateHttpClient {
         name: &str,
         ontology: Option<&str>,
     ) -> Result<CreateGraphOutcome, MigrateError> {
-        let url = format!("{}/v1/graphs", ep.url.trim_end_matches('/'));
+        self.create_graph_with_cancel(ep, name, ontology, None)
+            .await
+    }
+
+    pub async fn create_graph_with_cancel(
+        &self,
+        ep: &EndpointConfig,
+        name: &str,
+        ontology: Option<&str>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<CreateGraphOutcome, MigrateError> {
+        let base = ep.validate()?;
+        let _ = encode_segment(name)?;
+        let url = format!("{base}/v1/graphs");
         let payload = match ontology {
             Some(ont) => json!({ "name": name, "ontology": ont }),
             None => json!({ "name": name }),
         };
         let mut attempt = 0usize;
         loop {
+            if is_cancelled(cancel) {
+                return Err(MigrateError::Cancelled {
+                    run_id: String::new(),
+                    checkpoint_path: None,
+                });
+            }
             let mut req = self
                 .http
                 .post(&url)
@@ -134,7 +217,12 @@ impl MigrateHttpClient {
                     }
                     if let Some(wait) = self.retry_delay(status, retry_after, attempt, &text)? {
                         attempt += 1;
-                        tokio::time::sleep(wait).await;
+                        if sleep_with_cancel(wait, cancel).await {
+                            return Err(MigrateError::Cancelled {
+                                run_id: String::new(),
+                                checkpoint_path: None,
+                            });
+                        }
                         continue;
                     }
                     return Err(map_http_error(status, &text, retry_after));
@@ -143,12 +231,17 @@ impl MigrateHttpClient {
                     if attempt < self.retry.max_retries {
                         let wait = self.exponential_backoff(attempt);
                         attempt += 1;
-                        tokio::time::sleep(wait).await;
+                        if sleep_with_cancel(wait, cancel).await {
+                            return Err(MigrateError::Cancelled {
+                                run_id: String::new(),
+                                checkpoint_path: None,
+                            });
+                        }
                         continue;
                     }
                     return Err(MigrateError::Http {
                         status: None,
-                        message: format!("{}: {}", ep.url, failure_text(&err)),
+                        message: format!("{base}: {}", failure_text(&err)),
                     });
                 }
             }
@@ -160,12 +253,10 @@ impl MigrateHttpClient {
         ep: &EndpointConfig,
         graph: &str,
     ) -> Result<Value, MigrateError> {
-        let url = format!(
-            "{}/v1/graphs/{}/ontology",
-            ep.url.trim_end_matches('/'),
-            encode_segment(graph)
-        );
-        self.get_json(ep, &url).await
+        let base = ep.validate()?;
+        let seg = encode_segment(graph)?;
+        let url = format!("{base}/v1/graphs/{seg}/ontology");
+        self.get_json(ep, &url, None).await
     }
 
     pub async fn import_ontology(
@@ -174,12 +265,20 @@ impl MigrateHttpClient {
         graph: &str,
         doc: &Value,
     ) -> Result<Value, MigrateError> {
-        let url = format!(
-            "{}/v1/graphs/{}/ontology/import",
-            ep.url.trim_end_matches('/'),
-            encode_segment(graph)
-        );
-        self.post_json(ep, &url, doc, false).await
+        self.import_ontology_with_cancel(ep, graph, doc, None).await
+    }
+
+    pub async fn import_ontology_with_cancel(
+        &self,
+        ep: &EndpointConfig,
+        graph: &str,
+        doc: &Value,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Value, MigrateError> {
+        let base = ep.validate()?;
+        let seg = encode_segment(graph)?;
+        let url = format!("{base}/v1/graphs/{seg}/ontology/import");
+        self.post_json(ep, &url, doc, false, cancel).await
     }
 
     pub async fn graph_stats(
@@ -187,12 +286,19 @@ impl MigrateHttpClient {
         ep: &EndpointConfig,
         graph: &str,
     ) -> Result<Value, MigrateError> {
-        let url = format!(
-            "{}/v1/graphs/{}/stats",
-            ep.url.trim_end_matches('/'),
-            encode_segment(graph)
-        );
-        self.get_json(ep, &url).await
+        self.graph_stats_with_cancel(ep, graph, None).await
+    }
+
+    pub async fn graph_stats_with_cancel(
+        &self,
+        ep: &EndpointConfig,
+        graph: &str,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Value, MigrateError> {
+        let base = ep.validate()?;
+        let seg = encode_segment(graph)?;
+        let url = format!("{base}/v1/graphs/{seg}/stats");
+        self.get_json(ep, &url, cancel).await
     }
 
     pub async fn list_all_nodes(
@@ -200,7 +306,7 @@ impl MigrateHttpClient {
         ep: &EndpointConfig,
         graph: &str,
     ) -> Result<Vec<Value>, MigrateError> {
-        self.fetch_paged_collection(ep, graph, "nodes").await
+        self.fetch_paged_collection(ep, graph, "nodes", None).await
     }
 
     pub async fn list_all_edges(
@@ -208,7 +314,7 @@ impl MigrateHttpClient {
         ep: &EndpointConfig,
         graph: &str,
     ) -> Result<Vec<Value>, MigrateError> {
-        self.fetch_paged_collection(ep, graph, "edges").await
+        self.fetch_paged_collection(ep, graph, "edges", None).await
     }
 
     pub async fn apply_batch(
@@ -218,12 +324,22 @@ impl MigrateHttpClient {
         body: &Value,
         scrub_pii: bool,
     ) -> Result<Value, MigrateError> {
-        let url = format!(
-            "{}/v1/graphs/{}/apply",
-            ep.url.trim_end_matches('/'),
-            encode_segment(graph)
-        );
-        self.post_json(ep, &url, body, scrub_pii).await
+        self.apply_batch_with_cancel(ep, graph, body, scrub_pii, None)
+            .await
+    }
+
+    pub async fn apply_batch_with_cancel(
+        &self,
+        ep: &EndpointConfig,
+        graph: &str,
+        body: &Value,
+        scrub_pii: bool,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Value, MigrateError> {
+        let base = ep.validate()?;
+        let seg = encode_segment(graph)?;
+        let url = format!("{base}/v1/graphs/{seg}/apply");
+        self.post_json(ep, &url, body, scrub_pii, cancel).await
     }
 
     async fn fetch_paged_collection(
@@ -231,9 +347,10 @@ impl MigrateHttpClient {
         ep: &EndpointConfig,
         graph: &str,
         collection: &str,
+        cancel: Option<&AtomicBool>,
     ) -> Result<Vec<Value>, MigrateError> {
-        let base = ep.url.trim_end_matches('/');
-        let encoded_graph = encode_segment(graph);
+        let base = ep.validate()?;
+        let encoded_graph = encode_segment(graph)?;
         let mut items: Vec<Value> = Vec::new();
         let mut offset = 0usize;
 
@@ -241,7 +358,7 @@ impl MigrateHttpClient {
             let url = format!(
                 "{base}/v1/graphs/{encoded_graph}/{collection}?limit={DEFAULT_PAGE_LIMIT}&offset={offset}"
             );
-            let parsed = self.get_json(ep, &url).await?;
+            let parsed = self.get_json(ep, &url, cancel).await?;
             let page = parsed
                 .as_array()
                 .or_else(|| parsed.get(collection).and_then(Value::as_array))
@@ -271,9 +388,20 @@ impl MigrateHttpClient {
         Ok(items)
     }
 
-    async fn get_json(&self, ep: &EndpointConfig, url: &str) -> Result<Value, MigrateError> {
+    async fn get_json(
+        &self,
+        ep: &EndpointConfig,
+        url: &str,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Value, MigrateError> {
         let mut attempt = 0usize;
         loop {
+            if is_cancelled(cancel) {
+                return Err(MigrateError::Cancelled {
+                    run_id: String::new(),
+                    checkpoint_path: None,
+                });
+            }
             let mut req = self.http.get(url);
             if let Some(tok) = ep.token.as_deref() {
                 req = req.bearer_auth(tok);
@@ -290,7 +418,12 @@ impl MigrateHttpClient {
                     }
                     if let Some(wait) = self.retry_delay(status, retry_after, attempt, &text)? {
                         attempt += 1;
-                        tokio::time::sleep(wait).await;
+                        if sleep_with_cancel(wait, cancel).await {
+                            return Err(MigrateError::Cancelled {
+                                run_id: String::new(),
+                                checkpoint_path: None,
+                            });
+                        }
                         continue;
                     }
                     return Err(map_http_error(status, &text, retry_after));
@@ -299,7 +432,12 @@ impl MigrateHttpClient {
                     if attempt < self.retry.max_retries {
                         let wait = self.exponential_backoff(attempt);
                         attempt += 1;
-                        tokio::time::sleep(wait).await;
+                        if sleep_with_cancel(wait, cancel).await {
+                            return Err(MigrateError::Cancelled {
+                                run_id: String::new(),
+                                checkpoint_path: None,
+                            });
+                        }
                         continue;
                     }
                     return Err(MigrateError::Http {
@@ -317,10 +455,17 @@ impl MigrateHttpClient {
         url: &str,
         body: &Value,
         scrub_pii: bool,
+        cancel: Option<&AtomicBool>,
     ) -> Result<Value, MigrateError> {
         let serialized = body.to_string();
         let mut attempt = 0usize;
         loop {
+            if is_cancelled(cancel) {
+                return Err(MigrateError::Cancelled {
+                    run_id: String::new(),
+                    checkpoint_path: None,
+                });
+            }
             let mut req = self
                 .http
                 .post(url)
@@ -344,7 +489,12 @@ impl MigrateHttpClient {
                     }
                     if let Some(wait) = self.retry_delay(status, retry_after, attempt, &text)? {
                         attempt += 1;
-                        tokio::time::sleep(wait).await;
+                        if sleep_with_cancel(wait, cancel).await {
+                            return Err(MigrateError::Cancelled {
+                                run_id: String::new(),
+                                checkpoint_path: None,
+                            });
+                        }
                         continue;
                     }
                     return Err(map_http_error(status, &text, retry_after));
@@ -353,7 +503,12 @@ impl MigrateHttpClient {
                     if attempt < self.retry.max_retries {
                         let wait = self.exponential_backoff(attempt);
                         attempt += 1;
-                        tokio::time::sleep(wait).await;
+                        if sleep_with_cancel(wait, cancel).await {
+                            return Err(MigrateError::Cancelled {
+                                run_id: String::new(),
+                                checkpoint_path: None,
+                            });
+                        }
                         continue;
                     }
                     return Err(MigrateError::Http {
@@ -402,6 +557,31 @@ impl MigrateHttpClient {
     }
 }
 
+fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
+}
+
+async fn sleep_with_cancel(delay: Duration, cancel: Option<&AtomicBool>) -> bool {
+    if delay.is_zero() {
+        return is_cancelled(cancel);
+    }
+    let Some(flag) = cancel else {
+        tokio::time::sleep(delay).await;
+        return false;
+    };
+    let slice = Duration::from_millis(CANCEL_POLL_SLICE_MS);
+    let mut remaining = delay;
+    while !remaining.is_zero() {
+        if flag.load(Ordering::Relaxed) {
+            return true;
+        }
+        let step = remaining.min(slice);
+        tokio::time::sleep(step).await;
+        remaining = remaining.saturating_sub(step);
+    }
+    flag.load(Ordering::Relaxed)
+}
+
 fn build_tls_config() -> Result<rustls::ClientConfig, MigrateError> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mut roots = rustls::RootCertStore::empty();
@@ -422,8 +602,24 @@ fn build_tls_config() -> Result<rustls::ClientConfig, MigrateError> {
     Ok(cfg)
 }
 
-fn encode_segment(segment: &str) -> String {
-    url::form_urlencoded::byte_serialize(segment.as_bytes()).collect()
+pub fn encode_segment(segment: &str) -> Result<String, MigrateError> {
+    if segment.is_empty() || segment == "." || segment == ".." {
+        return Err(MigrateError::InvalidArgument {
+            message: format!("invalid graph path segment: {segment:?}"),
+        });
+    }
+    const HEX: [u8; 16] = *b"0123456789ABCDEF";
+    let mut out = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        }
+    }
+    Ok(out)
 }
 
 fn extract_retry_after(resp: &reqwest::Response) -> Option<u64> {
@@ -448,6 +644,16 @@ pub fn parse_retry_after_value(raw: &str) -> Option<u64> {
     None
 }
 
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let mut iter = text.chars();
+    let collected: String = iter.by_ref().take(max_chars).collect();
+    if iter.next().is_some() {
+        format!("{collected}...")
+    } else {
+        collected
+    }
+}
+
 fn extract_error_message(body: &str) -> String {
     let trimmed = body.trim();
     if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
@@ -458,11 +664,11 @@ fn extract_error_message(body: &str) -> String {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                return s.to_owned();
+                return truncate_chars(s, MAX_ERROR_EXCERPT_CHARS);
             }
         }
     }
-    trimmed.to_owned()
+    truncate_chars(trimmed, MAX_ERROR_EXCERPT_CHARS)
 }
 
 fn map_http_error(status: u16, body: &str, retry_after_secs: Option<u64>) -> MigrateError {
@@ -521,6 +727,11 @@ fn failure_text(err: &reqwest::Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::TcpListener;
+
     use super::*;
 
     #[test]
@@ -558,5 +769,121 @@ mod tests {
                 retry_after_secs: Some(5)
             }
         );
+
+        let long_body = "x".repeat(2048);
+        let excerpt = extract_error_message(&long_body);
+        assert!(excerpt.len() <= MAX_ERROR_EXCERPT_CHARS + 3);
+        assert!(excerpt.ends_with("..."));
+    }
+
+    #[test]
+    fn validates_endpoint_urls_and_redacts_tokens_in_debug_and_serde() {
+        assert_eq!(
+            validate_endpoint_url("https://app.superaligned.to/").ok(),
+            Some("https://app.superaligned.to".to_owned())
+        );
+        assert_eq!(
+            validate_endpoint_url("http://127.0.0.1:8787").ok(),
+            Some("http://127.0.0.1:8787".to_owned())
+        );
+
+        for bad in [
+            "",
+            "file:///etc/passwd",
+            "ftp://example.com",
+            "https://user:pass@example.com",
+            "https://user@example.com",
+            "https://example.com?foo=bar",
+            "https://example.com#frag",
+            "http://",
+        ] {
+            assert!(
+                validate_endpoint_url(bad).is_err(),
+                "expected invalid URL: {bad:?}"
+            );
+        }
+
+        let ep = EndpointConfig::new(
+            "https://app.superaligned.to",
+            Some("sa_pat_secret".to_owned()),
+        );
+        let dbg = format!("{ep:?}");
+        assert!(!dbg.contains("sa_pat_secret"), "{dbg}");
+        assert!(dbg.contains("<redacted>"), "{dbg}");
+
+        let serialized = serde_json::to_string(&ep).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!serialized.contains("sa_pat_secret"), "{serialized}");
+        assert!(!serialized.contains("token"), "{serialized}");
+
+        assert!(encode_segment("").is_err());
+        assert!(encode_segment(".").is_err());
+        assert!(encode_segment("..").is_err());
+        assert_eq!(encode_segment("a b/c").ok().as_deref(), Some("a%20b%2Fc"));
+    }
+
+    #[tokio::test]
+    async fn client_refuses_http_redirects_instead_of_following() {
+        let target_hits = Arc::new(AtomicUsize::new(0));
+        let target_hits_srv = Arc::clone(&target_hits);
+
+        let target_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let target_port = target_listener
+            .local_addr()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .port();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = target_listener.accept().await {
+                target_hits_srv.fetch_add(1, Ordering::SeqCst);
+                let mut buf = [0u8; 512];
+                let _ = sock.read(&mut buf).await;
+                let resp = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let redirect_listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let redirect_port = redirect_listener
+            .local_addr()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .port();
+        tokio::spawn(async move {
+            while let Ok((mut sock, _)) = redirect_listener.accept().await {
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{target_port}/steal\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let client = MigrateHttpClient::new(RetryPolicy {
+            max_retries: 0,
+            base_backoff_ms: 5,
+            max_backoff_ms: 10,
+            timeout_secs: 5,
+        })
+        .unwrap_or_else(|e| panic!("{e}"));
+        let ep = EndpointConfig::new(
+            format!("http://127.0.0.1:{redirect_port}"),
+            Some("sa_pat_secret".to_owned()),
+        );
+        let err = client
+            .apply_batch(&ep, "default", &json!({"operations": []}), false)
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("expected redirect to fail"));
+        assert!(matches!(
+            err,
+            MigrateError::Http {
+                status: Some(307),
+                ..
+            }
+        ));
+        assert_eq!(target_hits.load(Ordering::SeqCst), 0);
     }
 }

@@ -1013,3 +1013,281 @@ async fn use_cloud_migrate_migrates_and_switches_mode() {
         json!("Migrated via superaligned use cloud --migrate")
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_mid_memories_and_mid_links_preserves_all_links_and_enforces_origin_and_scrub() {
+    let (local, _local_dir) = start_engine("mig-lnk-src-").await;
+    let (cloud, _cloud_dir) = start_engine("mig-lnk-dst-").await;
+    let lp = local.port();
+    let cp = cloud.port();
+    let local_url = format!("http://127.0.0.1:{lp}");
+
+    let scrub_hits = Arc::new(AtomicUsize::new(0));
+    let scrub_hits_srv = Arc::clone(&scrub_hits);
+    let cloud_proxy = spawn_proxy(cp, move |req| {
+        if req.starts_with("POST /v1/graphs/default/apply ")
+            && req
+                .to_ascii_lowercase()
+                .contains("x-superaligned-scrub-pii: 1")
+        {
+            scrub_hits_srv.fetch_add(1, Ordering::SeqCst);
+        }
+        None
+    })
+    .await;
+
+    let (st, body) = http_req(
+        lp,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [
+                { "op": "write", "ref_id": "m1", "content": "Link root fact one.", "category": "fact" },
+                { "op": "write", "ref_id": "m2", "content": "Link child fact two.", "category": "fact", "links": [{"kind": "supports", "targetId": "$m1"}] },
+                { "op": "write", "ref_id": "m3", "content": "Link child fact three.", "category": "fact", "links": [{"kind": "supports", "targetId": "$m1"}] },
+                { "op": "write", "ref_id": "m4", "content": "Link child fact four.", "category": "fact", "links": [{"kind": "supports", "targetId": "$m2"}] }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(st, 200, "seed linked memories: {body}");
+
+    let home_dir = temp_dir("mig-lnk-home-");
+    let cp_dir = default_checkpoint_dir(&home_dir.path().to_string_lossy());
+    let mut opts = MigrateOptions::new(
+        EndpointConfig::new(&local_url, None),
+        EndpointConfig::new(&cloud_proxy.url, None),
+    );
+    opts.batch_size = 1;
+    opts.checkpoint_dir = Some(cp_dir.clone());
+
+    let p = plan(&opts, |_| {}).await.unwrap_or_else(|e| panic!("{e}"));
+    let run_id = p.run_id.clone();
+
+    let cancel_mem = Arc::new(AtomicBool::new(false));
+    let cancel_mem_cb = Arc::clone(&cancel_mem);
+    let r1 = execute(&p, Some(&cancel_mem), move |ev| {
+        if matches!(
+            ev,
+            MigrateEvent::BatchProgress {
+                phase: superaligned_migrate::MigratePhase::Memories,
+                processed: 2,
+                ..
+            }
+        ) {
+            cancel_mem_cb.store(true, Ordering::SeqCst);
+        }
+    })
+    .await;
+    assert!(matches!(r1, Err(MigrateError::Cancelled { .. })));
+
+    let cancel_links = Arc::new(AtomicBool::new(false));
+    let cancel_links_cb = Arc::clone(&cancel_links);
+    let r2 = superaligned_migrate::resume(
+        &cp_dir,
+        Some(&run_id),
+        None,
+        None,
+        false,
+        RetryPolicy::default(),
+        Some(&cancel_links),
+        move |ev| {
+            if matches!(
+                ev,
+                MigrateEvent::BatchProgress {
+                    phase: superaligned_migrate::MigratePhase::Links,
+                    ..
+                }
+            ) {
+                cancel_links_cb.store(true, Ordering::SeqCst);
+            }
+        },
+    )
+    .await;
+    assert!(matches!(r2, Err(MigrateError::Cancelled { .. })));
+
+    let sys = make_sys(home_dir.path());
+    let wrong_target = main_fn(
+        &strs(&[
+            "migrate",
+            "cloud",
+            "--resume",
+            &run_id,
+            "--url",
+            "https://evil.example",
+        ]),
+        &sys,
+    )
+    .await;
+    assert_eq!(wrong_target.exit_code, 1);
+    assert!(
+        wrong_target
+            .err
+            .join("\n")
+            .contains("does not match checkpoint target"),
+        "{:?}",
+        wrong_target.err
+    );
+
+    let dry_ndjson = main_fn(
+        &strs(&[
+            "migrate",
+            "cloud",
+            "--resume",
+            &run_id,
+            "--dry-run",
+            "--ndjson",
+        ]),
+        &sys,
+    )
+    .await;
+    assert_eq!(dry_ndjson.exit_code, 0, "{:?}", dry_ndjson.err);
+    assert!(
+        dry_ndjson
+            .out
+            .iter()
+            .any(|l| l.contains("\"event\":\"done\""))
+    );
+
+    let finish = main_fn(
+        &strs(&[
+            "migrate",
+            "cloud",
+            "--resume",
+            &run_id,
+            "--scrub-pii",
+            "--json",
+        ]),
+        &sys,
+    )
+    .await;
+    assert_eq!(finish.exit_code, 0, "{:?}", finish.err);
+    assert!(scrub_hits.load(Ordering::SeqCst) >= 1);
+
+    let final_cp = load_checkpoint(&cp_dir, &run_id).unwrap_or_else(|e| panic!("{e}"));
+    assert!(final_cp.completed);
+    assert!(final_cp.scrub_pii);
+
+    let (st, dst_nodes_val) =
+        http_req(cp, "GET", "/v1/graphs/default/nodes?limit=1000", None).await;
+    assert_eq!(st, 200);
+    let dst_nodes = dst_nodes_val["nodes"]
+        .as_array()
+        .unwrap_or_else(|| panic!("nodes"));
+    assert_eq!(dst_nodes.len(), 4);
+    let linked_count = dst_nodes
+        .iter()
+        .filter(|n| {
+            n["properties"]["links"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
+        })
+        .count();
+    assert_eq!(
+        linked_count, 3,
+        "all 3 linked memories must retain links: {dst_nodes:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn batch_413_bisects_and_succeeds_and_use_cloud_migrate_failure_preserves_local_mode() {
+    let (local, _local_dir) = start_engine("mig-bis-src-").await;
+    let (cloud, _cloud_dir) = start_engine("mig-bis-dst-").await;
+    let lp = local.port();
+    let cp = cloud.port();
+    let local_url = format!("http://127.0.0.1:{lp}");
+
+    let (st, body) = http_req(
+        lp,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [
+                { "op": "write", "content": "Bisect memory alpha.", "category": "fact" },
+                { "op": "write", "content": "Bisect memory beta.", "category": "fact" },
+                { "op": "write", "content": "Bisect memory gamma.", "category": "fact" },
+                { "op": "write", "content": "Bisect memory delta.", "category": "fact" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(st, 200, "{body}");
+
+    let proxy_bisect = spawn_proxy(cp, |req| {
+        if req.starts_with("POST /v1/graphs/default/apply ") {
+            let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+            if let Ok(parsed) = serde_json::from_str::<Value>(body)
+                && parsed["operations"]
+                    .as_array()
+                    .is_some_and(|ops| ops.len() > 2)
+            {
+                return Some((
+                    413,
+                    Vec::new(),
+                    json!({"error": "payload too large for >2 ops"}).to_string(),
+                ));
+            }
+        }
+        None
+    })
+    .await;
+
+    let opts = MigrateOptions::new(
+        EndpointConfig::new(&local_url, None),
+        EndpointConfig::new(&proxy_bisect.url, None),
+    );
+    let p = plan(&opts, |_| {}).await.unwrap_or_else(|e| panic!("{e}"));
+    let rep = execute(&p, None, |_| {})
+        .await
+        .unwrap_or_else(|e| panic!("expected 413 bisection to succeed: {e}"));
+    assert_eq!(rep.memories_created, 4);
+
+    let failing_cloud = spawn_proxy(cp, |req| {
+        if req.starts_with("GET /api/cloud/v1/me ") {
+            return Some((
+                200,
+                Vec::new(),
+                json!({ "user": { "id": "u1", "email": "alice@example.com" } }).to_string(),
+            ));
+        }
+        if req.starts_with("GET /v1/graphs ") {
+            return Some((
+                402,
+                Vec::new(),
+                json!({ "error": { "message": "subscription required" } }).to_string(),
+            ));
+        }
+        None
+    })
+    .await;
+
+    let home_dir = temp_dir("use-mig-fail-home-");
+    let sa_dir = home_dir.path().join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        sa_dir.join("config.toml"),
+        format!(
+            "listen_port = {lp}\ndatabase_url = \"postgres://postgres@127.0.0.1:5432/superaligned\"\n"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let sys = make_sys(home_dir.path());
+    let fail_res = main_fn(
+        &strs(&[
+            "use",
+            "cloud",
+            "--migrate",
+            "--url",
+            &failing_cloud.url,
+            "--token",
+            "sa_pat_fail",
+        ]),
+        &sys,
+    )
+    .await;
+    assert_eq!(fail_res.exit_code, 1);
+    assert!(
+        superaligned_cli::cloud::active(&sys.home).is_none(),
+        "failed use cloud --migrate must not leave cloud.json active=true"
+    );
+}

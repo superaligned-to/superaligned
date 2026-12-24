@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11,6 +11,7 @@ use crate::error::MigrateError;
 use crate::events::GraphExecutionStats;
 
 pub const CHECKPOINT_VERSION: u32 = 1;
+pub const MAX_CHECKPOINT_BYTES: u64 = 64 * 1024 * 1024;
 
 static TMP_SEQ: AtomicU32 = AtomicU32::new(0);
 
@@ -64,6 +65,8 @@ pub struct MigrationCheckpoint {
     #[serde(default)]
     pub scrub_pii: bool,
     #[serde(default)]
+    pub batch_size: usize,
+    #[serde(default)]
     pub completed: bool,
     #[serde(default)]
     pub graphs: Vec<GraphCheckpoint>,
@@ -80,10 +83,9 @@ pub fn checkpoint_path(dir: &Path, run_id: &str) -> PathBuf {
 }
 
 pub fn validate_run_id(run_id: &str) -> Result<(), MigrateError> {
-    let trimmed = run_id.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > 128
-        || !trimmed
+    if run_id.is_empty()
+        || run_id.len() > 128
+        || !run_id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
     {
@@ -102,7 +104,14 @@ pub fn save_checkpoint(dir: &Path, cp: &MigrationCheckpoint) -> Result<PathBuf, 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| {
+            MigrateError::Io {
+                message: format!(
+                    "could not set permissions on checkpoint dir {}: {e}",
+                    dir.display()
+                ),
+            }
+        })?;
     }
 
     let target = checkpoint_path(dir, &cp.run_id);
@@ -123,18 +132,49 @@ pub fn load_checkpoint(dir: &Path, run_id: &str) -> Result<MigrationCheckpoint, 
     load_checkpoint_file(&path)
 }
 
-pub fn load_checkpoint_file(path: &Path) -> Result<MigrationCheckpoint, MigrateError> {
-    let raw = fs::read_to_string(path).map_err(|e| {
+pub fn read_bounded_file(path: &Path, max_bytes: u64, label: &str) -> Result<String, MigrateError> {
+    let file = File::open(path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             MigrateError::CheckpointNotFound {
-                message: format!("migration checkpoint not found: {}", path.display()),
+                message: format!("{label} not found: {}", path.display()),
             }
         } else {
             MigrateError::Io {
-                message: format!("could not read checkpoint {}: {e}", path.display()),
+                message: format!("could not open {label} {}: {e}", path.display()),
             }
         }
     })?;
+    let meta = file.metadata().map_err(|e| MigrateError::Io {
+        message: format!("could not stat {label} {}: {e}", path.display()),
+    })?;
+    if !meta.is_file() {
+        return Err(MigrateError::InvalidArgument {
+            message: format!("{label} {} is not a regular file", path.display()),
+        });
+    }
+    let mut raw = String::new();
+    let read_res = file
+        .take(max_bytes.saturating_add(1))
+        .read_to_string(&mut raw);
+    if let Err(e) = read_res {
+        return Err(MigrateError::Io {
+            message: format!("could not read {label} {}: {e}", path.display()),
+        });
+    }
+    if raw.len() as u64 > max_bytes {
+        return Err(MigrateError::Io {
+            message: format!(
+                "{label} {} exceeds maximum allowed size of {} bytes",
+                path.display(),
+                max_bytes
+            ),
+        });
+    }
+    Ok(raw)
+}
+
+pub fn load_checkpoint_file(path: &Path) -> Result<MigrationCheckpoint, MigrateError> {
+    let raw = read_bounded_file(path, MAX_CHECKPOINT_BYTES, "migration checkpoint")?;
     let cp: MigrationCheckpoint = serde_json::from_str(&raw).map_err(|e| MigrateError::Json {
         message: format!("invalid checkpoint JSON in {}: {e}", path.display()),
     })?;
@@ -147,6 +187,7 @@ pub fn load_checkpoint_file(path: &Path) -> Result<MigrationCheckpoint, MigrateE
             ),
         });
     }
+    validate_run_id(&cp.run_id)?;
     Ok(cp)
 }
 
@@ -254,6 +295,7 @@ mod tests {
             include_candidates: false,
             include_history: false,
             scrub_pii: false,
+            batch_size: 100,
             completed: false,
             graphs: Vec::new(),
         };
@@ -294,6 +336,28 @@ mod tests {
         assert_eq!(latest.1.run_id, "mig_newer");
 
         assert!(validate_run_id("../escape").is_err());
+        assert!(validate_run_id(" mig_space").is_err());
+        assert!(validate_run_id("mig_space ").is_err());
+
+        let bad_cp_path = dir.join("tampered.json");
+        fs::write(
+            &bad_cp_path,
+            serde_json::json!({
+                "version": 1,
+                "run_id": "../evil",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "source_url": "http://127.0.0.1:8787",
+                "target_url": "https://app.superaligned.to"
+            })
+            .to_string(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(load_checkpoint_file(&bad_cp_path).is_err());
+
+        let tiny_limit = read_bounded_file(&p1, 8, "checkpoint");
+        assert!(tiny_limit.is_err());
+        assert!(read_bounded_file(&dir, 1024, "checkpoint").is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }

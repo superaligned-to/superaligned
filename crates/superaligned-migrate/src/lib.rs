@@ -16,9 +16,9 @@ pub use alias::{
     normalize_cloud_ontology_binding,
 };
 pub use checkpoint::{
-    CHECKPOINT_VERSION, GraphCheckpoint, MigrationCheckpoint, checkpoint_path,
-    default_checkpoint_dir, find_latest_incomplete_checkpoint, load_checkpoint,
-    load_checkpoint_file, save_checkpoint,
+    CHECKPOINT_VERSION, GraphCheckpoint, MAX_CHECKPOINT_BYTES, MigrationCheckpoint,
+    checkpoint_path, default_checkpoint_dir, find_latest_incomplete_checkpoint, load_checkpoint,
+    load_checkpoint_file, read_bounded_file, save_checkpoint, validate_run_id,
 };
 pub use engine::{
     DEFAULT_BATCH_SIZE, GraphMigrationResult, GraphSnapshot, MAX_GRAPHS_PER_USER,
@@ -27,7 +27,11 @@ pub use engine::{
 pub use error::MigrateError;
 pub use events::{GraphExecutionStats, GraphPlanSummary, MigrateEvent, MigratePhase};
 pub use hash::{compute_content_hash, normalize_content, sha256_hex};
-pub use http::{EndpointConfig, MigrateHttpClient, RetryPolicy, SCRUB_PII_HEADER};
+pub use http::{
+    EndpointConfig, MigrateHttpClient, RetryPolicy, SCRUB_PII_HEADER, encode_segment,
+    validate_endpoint_url,
+};
+pub use ops::MAX_BATCH_BYTES;
 pub use pack::{
     ContextPack, ExportNode, PACK_VERSION, PACK_VERSION_V1, PackImportReport,
     compute_pack_checksum, compute_pack_checksum_v2, export_pack, fetch_export_nodes, import_pack,

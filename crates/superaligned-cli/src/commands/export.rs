@@ -2,8 +2,11 @@ use std::path::Path;
 
 pub use superaligned_migrate::{ContextPack, ExportNode, render_markdown};
 use superaligned_migrate::{
-    EndpointConfig, RetryPolicy, export_pack, fetch_export_nodes, import_pack, verify_pack,
+    EndpointConfig, RetryPolicy, export_pack, fetch_export_nodes, import_pack, read_bounded_file,
+    validate_endpoint_url, verify_pack,
 };
+
+const MAX_PACK_BYTES: u64 = 128 * 1024 * 1024;
 
 use crate::args::has;
 use crate::commands::tool::{base_of, token_of};
@@ -130,7 +133,10 @@ pub async fn run_export(
         },
     };
     let server_url = match base_of(explicit_config, url_arg.as_deref(), sys) {
-        Ok(u) => u,
+        Ok(u) => match validate_endpoint_url(&u) {
+            Ok(valid) => valid,
+            Err(e) => return CommandResult::fail(vec![e.to_string()]),
+        },
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let token = token_of(&server_url, sys);
@@ -235,7 +241,10 @@ async fn run_pack_export(
         },
     };
     let server_url = match base_of(explicit_config, url_arg.as_deref(), sys) {
-        Ok(u) => u,
+        Ok(u) => match validate_endpoint_url(&u) {
+            Ok(valid) => valid,
+            Err(e) => return CommandResult::fail(vec![e.to_string()]),
+        },
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let token = token_of(&server_url, sys);
@@ -335,11 +344,9 @@ async fn run_pack_import(
     } else {
         Path::new(&sys.cwd).join(p)
     };
-    let raw = match std::fs::read_to_string(&path) {
+    let raw = match read_bounded_file(&path, MAX_PACK_BYTES, "context pack") {
         Ok(s) => s,
-        Err(e) => {
-            return CommandResult::fail(vec![format!("could not read {}: {e}", path.display())]);
-        }
+        Err(e) => return CommandResult::fail(vec![e.to_string()]),
     };
     let pack: ContextPack = match serde_json::from_str(&raw) {
         Ok(p) => p,
@@ -381,7 +388,10 @@ async fn run_pack_import(
     }
 
     let server_url = match base_of(explicit_config, url_arg.as_deref(), sys) {
-        Ok(u) => u,
+        Ok(u) => match validate_endpoint_url(&u) {
+            Ok(valid) => valid,
+            Err(e) => return CommandResult::fail(vec![e.to_string()]),
+        },
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let token = token_of(&server_url, sys);

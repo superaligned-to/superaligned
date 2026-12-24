@@ -23,39 +23,60 @@ async fn check(cfg: &WorkerConfig) -> i32 {
 }
 
 #[cfg(unix)]
-async fn shutdown_or_reload_signal(reload_requested: Arc<AtomicBool>) {
-    use tokio::signal::unix::{SignalKind, signal};
-    let (Ok(mut term), Ok(mut int)) = (
-        signal(SignalKind::terminate()),
-        signal(SignalKind::interrupt()),
-    ) else {
-        std::future::pending::<()>().await;
-        return;
-    };
-    let mut hup = signal(SignalKind::hangup()).ok();
-    match hup.as_mut() {
-        Some(hup_sig) => {
-            tokio::select! {
-                _ = term.recv() => {},
-                _ = int.recv() => {},
-                _ = hup_sig.recv() => {
-                    reload_requested.store(true, Ordering::SeqCst);
+struct SignalReceivers {
+    term: Option<tokio::signal::unix::Signal>,
+    int: Option<tokio::signal::unix::Signal>,
+    hup: Option<tokio::signal::unix::Signal>,
+}
+
+#[cfg(unix)]
+impl SignalReceivers {
+    fn new() -> Self {
+        use tokio::signal::unix::{SignalKind, signal};
+        Self {
+            term: signal(SignalKind::terminate()).ok(),
+            int: signal(SignalKind::interrupt()).ok(),
+            hup: signal(SignalKind::hangup()).ok(),
+        }
+    }
+
+    async fn wait(&mut self, reload_requested: Arc<AtomicBool>) {
+        match (self.term.as_mut(), self.int.as_mut(), self.hup.as_mut()) {
+            (Some(term), Some(int), Some(hup)) => {
+                tokio::select! {
+                    _ = term.recv() => {},
+                    _ = int.recv() => {},
+                    _ = hup.recv() => {
+                        reload_requested.store(true, Ordering::SeqCst);
+                    }
                 }
             }
-        }
-        None => {
-            tokio::select! {
-                _ = term.recv() => {},
-                _ = int.recv() => {},
+            (Some(term), Some(int), None) => {
+                tokio::select! {
+                    _ = term.recv() => {},
+                    _ = int.recv() => {},
+                }
+            }
+            _ => {
+                std::future::pending::<()>().await;
             }
         }
     }
 }
 
 #[cfg(not(unix))]
-async fn shutdown_or_reload_signal(_reload_requested: Arc<AtomicBool>) {
-    if tokio::signal::ctrl_c().await.is_err() {
-        std::future::pending::<()>().await;
+struct SignalReceivers;
+
+#[cfg(not(unix))]
+impl SignalReceivers {
+    fn new() -> Self {
+        Self
+    }
+
+    async fn wait(&mut self, _reload_requested: Arc<AtomicBool>) {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
     }
 }
 
@@ -79,13 +100,12 @@ async fn run_with_reload(
     args: &[String],
     env: &BTreeMap<String, String>,
 ) -> i32 {
+    let mut signals = SignalReceivers::new();
     loop {
         let reload_requested = Arc::new(AtomicBool::new(false));
-        let res = superaligned_worker::run(
-            cfg.clone(),
-            shutdown_or_reload_signal(Arc::clone(&reload_requested)),
-        )
-        .await;
+        let res =
+            superaligned_worker::run(cfg.clone(), signals.wait(Arc::clone(&reload_requested)))
+                .await;
         if let Err(e) = res {
             eprintln!("superaligned-worker: {e}");
             return 1;

@@ -8,6 +8,8 @@ use crate::hash::{
     sha256_hex,
 };
 
+pub const MAX_BATCH_BYTES: usize = 750_000;
+
 #[derive(Clone, Debug)]
 pub struct SnapshotFilter {
     pub include_candidates: bool,
@@ -137,6 +139,71 @@ pub fn is_co_occurs_edge(raw: &Value) -> bool {
         .is_some_and(|t| t.trim().eq_ignore_ascii_case("co_occurs"))
 }
 
+fn is_reserved_memory_property(key: &str) -> bool {
+    matches!(
+        key,
+        "id" | "category"
+            | "content"
+            | "contentHash"
+            | "namespace"
+            | "actor"
+            | "ontology_graph"
+            | "ontology_revision"
+            | "source"
+            | "sources"
+            | "valid_at"
+            | "invalid_at"
+            | "created"
+            | "created_at"
+            | "updated"
+            | "updated_at"
+            | "observedAt"
+            | "recorded_at"
+            | "status"
+            | "origin"
+            | "scope"
+            | "subject"
+            | "confidence"
+            | "tags"
+            | "entityRef"
+            | "workspace"
+            | "documentRef"
+            | "chunkHash"
+            | "threadId"
+            | "agent"
+            | "structuredAttributes"
+            | "links"
+            | "derivedFrom"
+            | "corroborations"
+            | "corroborationCount"
+            | "consolidated"
+            | "relations"
+            | "supersededBy"
+            | "supersededAt"
+            | "supersessionCause"
+            | "retractedAt"
+            | "retractionReason"
+            | "importance"
+            | "accessCount"
+            | "lastAccessed"
+            | "recurrence"
+            | "usage"
+            | "archived"
+            | "archivedAt"
+            | "forgottenAt"
+            | "confirmedAt"
+            | "lastCorroboratedAt"
+            | "attributeEdits"
+            | "supersedes"
+            | "entityStatus"
+            | "entityArchived"
+            | "pinned"
+            | "deleted"
+            | "derived"
+            | "provenance"
+    )
+}
+
 fn non_empty_str<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     map.get(key)
         .and_then(Value::as_str)
@@ -189,6 +256,32 @@ fn memory_status(node: &Value, props: &Map<String, Value>) -> String {
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "active".to_owned())
+}
+
+fn eligible_window_match(props: &Map<String, Value>) -> bool {
+    let status = props
+        .get("status")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_else(|| "active".to_owned());
+    if matches!(
+        status.as_str(),
+        "superseded" | "retired" | "archived" | "forgotten"
+    ) {
+        return false;
+    }
+    if props.contains_key("supersededBy")
+        || props.contains_key("supersessionCause")
+        || props.contains_key("retractedAt")
+    {
+        return false;
+    }
+    if props.get("deleted").and_then(Value::as_bool) == Some(true)
+        || props.get("archived").and_then(Value::as_bool) == Some(true)
+    {
+        return false;
+    }
+    true
 }
 
 fn memory_is_current(node: &Value, props: &Map<String, Value>, now: DateTime<Utc>) -> bool {
@@ -463,19 +556,7 @@ pub fn prepare_graph_data(
     entities.sort_by(|a, b| a.local_id.cmp(&b.local_id));
     assign_playbook_step_dedup_keys(raw_nodes, raw_edges, &mut entities);
 
-    memories.sort_by(|a, b| {
-        let a_has_links = a
-            .properties
-            .get("links")
-            .and_then(Value::as_array)
-            .is_some_and(|arr| !arr.is_empty());
-        let b_has_links = b
-            .properties
-            .get("links")
-            .and_then(Value::as_array)
-            .is_some_and(|arr| !arr.is_empty());
-        (a_has_links, &a.local_id).cmp(&(b_has_links, &b.local_id))
-    });
+    memories.sort_by(|a, b| a.local_id.cmp(&b.local_id));
 
     let kept_ids: HashSet<&str> = entities
         .iter()
@@ -591,14 +672,16 @@ pub fn diff_graph_data(
                 .entry(mem.content_hash.clone())
                 .or_insert_with(|| mem.local_id.clone());
         }
-        let wkey = (
-            mem.content_hash.clone(),
-            canonical_opt_instant(mem.valid_at.as_deref()),
-            canonical_opt_instant(mem.invalid_at.as_deref()),
-        );
-        target_window_mem
-            .entry(wkey)
-            .or_insert_with(|| mem.local_id.clone());
+        if eligible_window_match(&mem.properties) {
+            let wkey = (
+                mem.content_hash.clone(),
+                canonical_opt_instant(mem.valid_at.as_deref()),
+                canonical_opt_instant(mem.invalid_at.as_deref()),
+            );
+            target_window_mem
+                .entry(wkey)
+                .or_insert_with(|| mem.local_id.clone());
+        }
     }
 
     let mut target_edges: HashSet<EdgeDedupKey> = HashSet::new();
@@ -631,13 +714,15 @@ pub fn diff_graph_data(
     for mem in &source.memories {
         let matched = if mem.is_current {
             target_current_mem.get(&mem.content_hash)
-        } else {
+        } else if eligible_window_match(&mem.properties) {
             let wkey = (
                 mem.content_hash.clone(),
                 canonical_opt_instant(mem.valid_at.as_deref()),
                 canonical_opt_instant(mem.invalid_at.as_deref()),
             );
             target_window_mem.get(&wkey)
+        } else {
+            None
         };
         if let Some(cloud_id) = matched {
             already_memories += 1;
@@ -686,6 +771,30 @@ pub fn diff_graph_data(
 }
 
 #[must_use]
+pub fn next_byte_bounded_batch_end(
+    ops: &[Value],
+    start: usize,
+    max_ops: usize,
+    max_bytes: usize,
+) -> usize {
+    if start >= ops.len() {
+        return start;
+    }
+    let cap_end = start.saturating_add(max_ops.max(1)).min(ops.len());
+    let mut total_bytes: usize = 128;
+    let mut end = start;
+    while end < cap_end {
+        let op_bytes = serde_json::to_string(&ops[end]).map_or(0, |s| s.len().saturating_add(1));
+        if end > start && total_bytes.saturating_add(op_bytes) > max_bytes {
+            break;
+        }
+        total_bytes = total_bytes.saturating_add(op_bytes);
+        end += 1;
+    }
+    end.max(start + 1).min(ops.len())
+}
+
+#[must_use]
 pub fn build_add_node_op(node: &PreparedNode) -> Value {
     let mut op = Map::new();
     op.insert("op".to_owned(), json!("add_node"));
@@ -730,19 +839,36 @@ fn clean_string_array(raw: &Value) -> Option<Value> {
     (!items.is_empty()).then_some(Value::Array(items))
 }
 
-#[derive(Clone, Debug)]
-pub struct DeferredLinkOp {
-    pub local_source_id: String,
-    pub raw_links: Vec<Value>,
+fn clean_relations(raw: &Value) -> Option<Value> {
+    let arr = raw.as_array()?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        if let Some(obj) = item.as_object() {
+            let label = obj
+                .get("label")
+                .or_else(|| obj.get("type"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let target = obj
+                .get("target")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let (Some(l), Some(t)) = (label, target) {
+                out.push(json!({"type": l, "target": t}));
+            }
+        }
+    }
+    (!out.is_empty()).then_some(Value::Array(out))
 }
 
 #[must_use]
 pub fn build_write_memory_op(
     mem: &PreparedMemory,
     id_map: &BTreeMap<String, String>,
-    known_local_ids: &HashSet<String>,
     extra_tag_props: Option<&Map<String, Value>>,
-) -> (Value, Option<DeferredLinkOp>) {
+) -> Value {
     let props = &mem.properties;
     let prov = &mem.provenance;
     let mut op = Map::new();
@@ -825,6 +951,38 @@ pub fn build_write_memory_op(
     if let Some(corrs) = props.get("corroborations").and_then(clean_string_array) {
         op.insert("corroborations".to_owned(), corrs);
     }
+    if props.get("consolidated").and_then(Value::as_bool) == Some(true) {
+        op.insert("consolidated".to_owned(), json!(true));
+    }
+    if let Some(rels) = props.get("relations").and_then(clean_relations) {
+        op.insert("relations".to_owned(), rels);
+    }
+    if let Some(reason) = non_empty_str(props, "retractionReason")
+        .or_else(|| non_empty_str(props, "retraction_reason"))
+    {
+        op.insert("retraction_reason".to_owned(), json!(reason));
+    }
+    if let Some(cause) = non_empty_str(props, "supersessionCause")
+        .or_else(|| non_empty_str(props, "supersession_cause"))
+        && matches!(cause, "direct" | "correction" | "dependency")
+    {
+        op.insert("supersession_cause".to_owned(), json!(cause));
+    }
+    if let Some(derived) = props
+        .get("derivedFrom")
+        .or_else(|| props.get("derived_from"))
+        .and_then(Value::as_array)
+    {
+        let mapped: Vec<Value> = derived
+            .iter()
+            .filter_map(Value::as_str)
+            .filter_map(|id| id_map.get(id))
+            .map(|cloud_id| Value::String(cloud_id.clone()))
+            .collect();
+        if !mapped.is_empty() {
+            op.insert("derived_from".to_owned(), Value::Array(mapped));
+        }
+    }
     if let Some(s) = non_empty_str(props, "agent") {
         op.insert("agent".to_owned(), json!(s));
     }
@@ -837,10 +995,45 @@ pub fn build_write_memory_op(
     if let Some(sources) = prov.get("sources").filter(|v| v.is_array()) {
         op.insert("sources".to_owned(), sources.clone());
     }
+    if !prov.is_empty() {
+        op.insert("provenance".to_owned(), Value::Object(prov.clone()));
+    }
 
-    let mut deferred_links: Vec<Value> = Vec::new();
-    let mut ready_links: Vec<Value> = Vec::new();
-    if let Some(links) = props.get("links").and_then(Value::as_array) {
+    let mut extra_props = Map::new();
+    for (k, v) in props {
+        if !is_reserved_memory_property(k) && !v.is_null() {
+            extra_props.insert(k.clone(), v.clone());
+        }
+    }
+    if let Some(extra) = extra_tag_props {
+        for (k, v) in extra {
+            extra_props.insert(k.clone(), v.clone());
+        }
+    }
+    if !extra_props.is_empty() {
+        op.insert("properties".to_owned(), Value::Object(extra_props));
+    }
+
+    Value::Object(op)
+}
+
+#[must_use]
+pub fn build_all_memory_link_ops(
+    memories: &[PreparedMemory],
+    id_map: &BTreeMap<String, String>,
+) -> Vec<Value> {
+    let mut out = Vec::new();
+    for mem in memories {
+        let Some(links) = mem.properties.get("links").and_then(Value::as_array) else {
+            continue;
+        };
+        if links.is_empty() {
+            continue;
+        }
+        let Some(source_cloud_id) = id_map.get(&mem.local_id) else {
+            continue;
+        };
+        let mut remapped: Vec<Value> = Vec::new();
         for link in links {
             let Some(obj) = link.as_object() else {
                 continue;
@@ -851,73 +1044,25 @@ pub fn build_write_memory_op(
             if tid == mem.local_id {
                 continue;
             }
-            if let Some(cloud_tid) = id_map.get(tid) {
-                let mut remapped = obj.clone();
-                remapped.insert("targetId".to_owned(), json!(cloud_tid));
-                ready_links.push(Value::Object(remapped));
-            } else if known_local_ids.contains(tid) {
-                deferred_links.push(link.clone());
+            let Some(cloud_tid) = id_map.get(tid) else {
+                continue;
+            };
+            if cloud_tid == source_cloud_id {
+                continue;
             }
+            let mut copy = obj.clone();
+            copy.insert("targetId".to_owned(), json!(cloud_tid));
+            remapped.push(Value::Object(copy));
+        }
+        if !remapped.is_empty() {
+            out.push(json!({
+                "op": "add_links",
+                "target_id": source_cloud_id,
+                "links": remapped,
+            }));
         }
     }
-    if !ready_links.is_empty() {
-        op.insert("links".to_owned(), Value::Array(ready_links));
-    }
-
-    if !prov.is_empty() {
-        op.insert("provenance".to_owned(), Value::Object(prov.clone()));
-    }
-
-    let mut merged_props = props.clone();
-    if let Some(extra) = extra_tag_props {
-        for (k, v) in extra {
-            merged_props.insert(k.clone(), v.clone());
-        }
-    }
-    if !merged_props.is_empty() {
-        op.insert("properties".to_owned(), Value::Object(merged_props));
-    }
-
-    let deferred = (!deferred_links.is_empty()).then_some(DeferredLinkOp {
-        local_source_id: mem.local_id.clone(),
-        raw_links: deferred_links,
-    });
-
-    (Value::Object(op), deferred)
-}
-
-#[must_use]
-pub fn build_add_links_op(
-    deferred: &DeferredLinkOp,
-    id_map: &BTreeMap<String, String>,
-) -> Option<Value> {
-    let target_id = id_map.get(&deferred.local_source_id)?;
-    let mut remapped: Vec<Value> = Vec::new();
-    for link in &deferred.raw_links {
-        let Some(obj) = link.as_object() else {
-            continue;
-        };
-        let Some(tid) = obj.get("targetId").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(cloud_tid) = id_map.get(tid) else {
-            continue;
-        };
-        if cloud_tid == target_id {
-            continue;
-        }
-        let mut copy = obj.clone();
-        copy.insert("targetId".to_owned(), json!(cloud_tid));
-        remapped.push(Value::Object(copy));
-    }
-    if remapped.is_empty() {
-        return None;
-    }
-    Some(json!({
-        "op": "add_links",
-        "target_id": target_id,
-        "links": remapped,
-    }))
+    out
 }
 
 #[must_use]
@@ -1034,7 +1179,7 @@ mod tests {
     }
 
     #[test]
-    fn exact_diff_reports_zero_ghost_counts_and_detects_missing_items() {
+    fn exact_diff_reports_zero_ghost_counts_and_respects_eligible_window_match() {
         let now = Utc::now();
         let src_nodes = vec![
             json!({
@@ -1055,6 +1200,15 @@ mod tests {
                 "type": "decision",
                 "content": "Ship daily",
                 "properties": {"status": "active"},
+                "provenance": {}
+            }),
+            json!({
+                "id": "m_hist",
+                "type": "fact",
+                "content": "Archived fact",
+                "valid_at": "2025-01-01T00:00:00Z",
+                "invalid_at": "2025-02-01T00:00:00Z",
+                "properties": {"status": "superseded", "supersededBy": "m1"},
                 "provenance": {}
             }),
             json!({
@@ -1098,17 +1252,12 @@ mod tests {
                 "provenance": {}
             }),
             json!({
-                "id": "cloud_extra_1",
+                "id": "cloud_superseded",
                 "type": "fact",
-                "content": "Cloud-only memory A",
-                "properties": {"status": "active"},
-                "provenance": {}
-            }),
-            json!({
-                "id": "cloud_extra_2",
-                "type": "fact",
-                "content": "Cloud-only memory B",
-                "properties": {"status": "active"},
+                "content": "Archived fact",
+                "valid_at": "2025-01-01T00:00:00Z",
+                "invalid_at": "2025-02-01T00:00:00Z",
+                "properties": {"status": "superseded", "supersededBy": "cloud_m1"},
                 "provenance": {}
             }),
         ];
@@ -1126,7 +1275,7 @@ mod tests {
             &src_edges,
             &SnapshotFilter {
                 include_candidates: false,
-                include_history: false,
+                include_history: true,
                 now,
             },
         );
@@ -1134,11 +1283,60 @@ mod tests {
         assert_eq!(diff.local_entities, 1);
         assert_eq!(diff.already_on_cloud_entities, 1);
         assert_eq!(diff.new_entities, 0);
-        assert_eq!(diff.local_memories, 2);
+        assert_eq!(diff.local_memories, 3);
         assert_eq!(diff.already_on_cloud_memories, 1);
-        assert_eq!(diff.new_memories, 1);
+        assert_eq!(diff.new_memories, 2);
         assert_eq!(diff.local_edges, 1);
         assert_eq!(diff.already_on_cloud_edges, 1);
         assert_eq!(diff.new_edges, 0);
+    }
+
+    #[test]
+    fn write_op_strips_reserved_props_defers_links_and_bounds_batch_bytes() {
+        let raw_nodes = vec![json!({
+            "id": "m1",
+            "type": "fact",
+            "content": "Important fact",
+            "properties": {
+                "status": "active",
+                "workspace": "core",
+                "tags": ["a"],
+                "consolidated": true,
+                "relations": [{"type": "uses", "target": "tool:pg"}],
+                "links": [{"kind": "supports", "targetId": "m2"}],
+                "custom_flag": "keep"
+            },
+            "provenance": {"agent": "codex"}
+        })];
+        let prepared = prepare_graph_data(&raw_nodes, &[], &SnapshotFilter::default());
+        let id_map = BTreeMap::from([
+            ("m1".to_owned(), "c1".to_owned()),
+            ("m2".to_owned(), "c2".to_owned()),
+        ]);
+        let op = build_write_memory_op(&prepared.memories[0], &id_map, None);
+        assert!(op.get("links").is_none());
+        assert_eq!(op["consolidated"], json!(true));
+        assert_eq!(
+            op["relations"],
+            json!([{"type": "uses", "target": "tool:pg"}])
+        );
+        let extra = op["properties"]
+            .as_object()
+            .unwrap_or_else(|| panic!("expected extra properties"));
+        assert_eq!(extra.get("custom_flag"), Some(&json!("keep")));
+        assert!(!extra.contains_key("workspace"));
+        assert!(!extra.contains_key("tags"));
+        assert!(!extra.contains_key("links"));
+
+        let link_ops = build_all_memory_link_ops(&prepared.memories, &id_map);
+        assert_eq!(link_ops.len(), 1);
+        assert_eq!(link_ops[0]["op"], json!("add_links"));
+        assert_eq!(link_ops[0]["target_id"], json!("c1"));
+        assert_eq!(link_ops[0]["links"][0]["targetId"], json!("c2"));
+
+        let big = json!({"op": "write", "content": "x".repeat(400)});
+        let ops = vec![big.clone(), big.clone(), big];
+        assert_eq!(next_byte_bounded_batch_end(&ops, 0, 10, 600), 1);
+        assert_eq!(next_byte_bounded_batch_end(&ops, 0, 10, 1100), 2);
     }
 }

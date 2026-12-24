@@ -453,6 +453,7 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
         Some("cloud") => {
             if do_migrate {
                 let existing = cloud::load(&sys.home);
+                let prev_active = existing.as_ref().is_some_and(|p| p.active);
                 if existing.is_none() || url.is_some() || token.is_some() || token_stdin {
                     let mut login_args = Vec::new();
                     if let Some(ref u) = url {
@@ -472,6 +473,9 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                     let login = run_login(&login_args, sys).await;
                     if login.exit_code != 0 {
                         return login;
+                    }
+                    if let Err(e) = cloud::set_active(&sys.home, prev_active) {
+                        return CommandResult::fail(vec![e]);
                     }
                 }
                 let Some(profile_for_mig) = cloud::load(&sys.home) else {
