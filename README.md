@@ -33,7 +33,7 @@
     <img alt="Works with Claude Code, Codex, OpenCode, OpenClaw, Hermes, Cursor, Copilot CLI, Kiro CLI, Amp, Cline CLI, Devin CLI, and Claude Desktop" src="assets/logos/works-with-light.svg" width="100%">
   </picture>
   <br>
-  <sub>Agent harnesses via zero-Node <a href="https://github.com/superaligned-to/aclp">ACLP</a> hooks, Streamable HTTP MCP clients, a native OpenClaw plugin, and official TypeScript and Rust SDKs.</sub>
+  <sub>Agent harnesses via zero-Node <a href="https://github.com/superaligned-to/aclp">ACLP</a> hooks, Streamable HTTP MCP clients, native <a href="plugins/openclaw/README.md">OpenClaw</a> and <a href="plugins/hermes/README.md">Hermes</a> plugins, and official TypeScript and Rust SDKs.</sub>
 </p>
 
 ## Install
