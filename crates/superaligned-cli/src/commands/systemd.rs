@@ -371,7 +371,15 @@ fn listening(cfg: &Config) -> String {
 async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> CommandResult {
     let probe = systemctl(c, &["show-environment"]);
     if probe.status != Some(0) {
-        return res(1, Vec::new(), vec![failed("show-environment", &probe)]);
+        return res(
+            1,
+            Vec::new(),
+            vec![
+                failed("show-environment", &probe),
+                "no systemd user session here; keep `superaligned serve` running instead, then run `superaligned connect --all`"
+                    .to_owned(),
+            ],
+        );
     }
 
     let target = absolute(config_path);

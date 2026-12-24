@@ -14,6 +14,7 @@
   <a href="https://www.npmjs.com/package/@superaligned/sdk"><img alt="npm" src="https://img.shields.io/npm/v/@superaligned/sdk?label=%40superaligned%2Fsdk"></a>
   <a href="https://crates.io/crates/superaligned"><img alt="crates.io" src="https://img.shields.io/crates/v/superaligned"></a>
   <a href="https://superaligned.to/docs/mcp"><img alt="MCP server" src="https://img.shields.io/badge/MCP-server-black"></a>
+  <a href="https://glama.ai/mcp/servers/superaligned-to/superaligned"><img alt="Superaligned on Glama" src="https://glama.ai/mcp/servers/superaligned-to/superaligned/badges/score.svg"></a>
 </p>
 
 <p align="center">
@@ -53,7 +54,7 @@ $ superaligned recall "when do we ship?"
 - [decision | id:mem-bb079e57700f1d96b81ecc56] We ship on Tuesdays, never on Fridays.
 ```
 
-You don't have to type these commands. Once connected, your tools save and look up memories on their own. If something changes, correct it: the new version is used from then on, and the old one stays in the history.
+You don't have to type these commands. Once connected, your tools save and look up memories on their own. If something changes, correct it with `superaligned memory correct <id> "new text"`: the new version is used from then on, and the old one stays in the history.
 
 - **Yours.** Runs locally, no account and no API key needed.
 - **Fast and repeatable.** Looking something up never calls a model.
@@ -80,8 +81,12 @@ For non-interactive setup (local PostgreSQL 18 without Docker, unified engine + 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
 export PATH="$HOME/.local/bin:$PATH"
-superaligned init --yes && superaligned service install && superaligned connect --all
+superaligned init --yes
+superaligned service install
+superaligned connect --all
 ```
+
+No systemd, for example in a container or on some WSL setups? Keep `superaligned serve` running instead of `superaligned service install`.
 
 Update anytime with `superaligned update` (pass `--check` to check without modifying binaries). To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/quickstart.md](docs/quickstart.md).
 

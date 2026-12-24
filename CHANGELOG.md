@@ -11,6 +11,9 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 - **engine:** `session.usage` events are listed only to the account that recorded them, so people who share a graph no longer see each other's session stats
 - **engine:** Gave the `ontology` parameter of `graph_create` and `ontology_bind` a type in the MCP tool list
 - **packaging:** The Windows installer stops the service before setup and starts it again after
+- **hermes:** Added a native memory plugin for Hermes Agent
+- **plugins:** Added a plugin for Claude Code, Cursor and Gemini CLI, and a Personal Cloud plugin that connects to the hosted server
+- **cli:** Setup shows the GitHub link once when it is done
 
 ## [0.6.22] - 2026-12-24
 

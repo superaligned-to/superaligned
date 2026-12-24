@@ -36,3 +36,4 @@ url = { workspace = true }
 hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
+rust-stemmers = "1.2.0"

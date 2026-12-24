@@ -1,8 +1,11 @@
 use std::collections::{HashMap, HashSet};
 
+use rust_stemmers::{Algorithm, Stemmer};
+
 const K1: f64 = 1.2;
 const B: f64 = 0.75;
 const RARE_ANCHOR_RATIO: f64 = 0.8;
+const OTHER_FORM_WEIGHT: f64 = 0.8;
 
 pub(crate) fn words(text: &str) -> Vec<&str> {
     text.split(|c: char| !c.is_alphanumeric())
@@ -17,6 +20,37 @@ pub fn tokenize(text: &str) -> Vec<String> {
         .into_iter()
         .filter(|t| t.chars().count() > 1)
         .map(str::to_owned)
+        .collect()
+}
+
+fn stem(stemmer: &Stemmer, token: &str) -> String {
+    if token.chars().all(|c| c.is_ascii_alphabetic()) {
+        stemmer.stem(token).into_owned()
+    } else {
+        token.to_owned()
+    }
+}
+
+fn stems(tokens: &[String]) -> Vec<String> {
+    let stemmer = Stemmer::create(Algorithm::English);
+    tokens.iter().map(|token| stem(&stemmer, token)).collect()
+}
+
+struct QueryTerm {
+    word: String,
+    stem: String,
+}
+
+fn distinct_terms(words: Vec<String>) -> Vec<QueryTerm> {
+    let stemmer = Stemmer::create(Algorithm::English);
+    let mut seen: HashSet<String> = HashSet::new();
+    words
+        .into_iter()
+        .map(|word| QueryTerm {
+            stem: stem(&stemmer, &word),
+            word,
+        })
+        .filter(|term| seen.insert(term.stem.clone()))
         .collect()
 }
 
@@ -283,17 +317,6 @@ pub fn query_terms(text: &str) -> Vec<String> {
     terms
 }
 
-fn raw_query_terms(text: &str) -> Vec<String> {
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut terms: Vec<String> = Vec::new();
-    for token in tokenize(text) {
-        if seen.insert(token.clone()) {
-            terms.push(token);
-        }
-    }
-    terms
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScoredHit {
     pub id: String,
@@ -315,6 +338,7 @@ pub struct Bm25Index {
     docs: Vec<Doc>,
     df: HashMap<String, usize>,
     postings: HashMap<String, Vec<(usize, usize)>>,
+    words: HashMap<String, Vec<usize>>,
     at: HashMap<String, usize>,
     total: usize,
     alive: usize,
@@ -375,7 +399,7 @@ impl Bm25Index {
         let Some(i) = self.at.get(id).copied() else {
             return;
         };
-        for (token, _) in distinct(&tokenize(content)) {
+        for (token, _) in distinct(&stems(&tokenize(content))) {
             if let Some(df) = self.df.get_mut(&token) {
                 *df -= 1;
                 if *df == 0 {
@@ -398,8 +422,12 @@ impl Bm25Index {
     }
 
     fn push(&mut self, id: &str, content: &str) {
-        let tokens = tokenize(content);
+        let words = tokenize(content);
+        let tokens = stems(&words);
         let i = self.docs.len();
+        for (word, _) in distinct(&words) {
+            self.words.entry(word).or_default().push(i);
+        }
         for (token, tf) in distinct(&tokens) {
             *self.df.entry(token.clone()).or_insert(0) += 1;
             self.postings.entry(token).or_default().push((i, tf));
@@ -412,6 +440,14 @@ impl Bm25Index {
             length: tokens.len(),
             live: true,
         });
+    }
+
+    fn form_weight(&self, term: &QueryTerm, doc: usize) -> f64 {
+        let exact = self
+            .words
+            .get(&term.word)
+            .is_some_and(|docs| docs.binary_search(&doc).is_ok());
+        if exact { 1.0 } else { OTHER_FORM_WEIGHT }
     }
 
     fn recompute_stats(&mut self) {
@@ -427,13 +463,7 @@ impl Bm25Index {
         if limit <= 0 || self.alive == 0 {
             return Vec::new();
         }
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut terms: Vec<String> = Vec::new();
-        for token in tokenize(text) {
-            if seen.insert(token.clone()) {
-                terms.push(token);
-            }
-        }
+        let terms = distinct_terms(tokenize(text));
         if terms.is_empty() {
             return Vec::new();
         }
@@ -441,10 +471,10 @@ impl Bm25Index {
         let mut scores: Vec<f64> = vec![0.0; self.docs.len()];
         let mut touched: Vec<usize> = Vec::new();
         for term in &terms {
-            let Some(list) = self.postings.get(term) else {
+            let Some(list) = self.postings.get(&term.stem) else {
                 continue;
             };
-            let df = *self.df.get(term).unwrap_or(&0) as f64;
+            let df = *self.df.get(&term.stem).unwrap_or(&0) as f64;
             let idf = (1.0 + (n - df + 0.5) / (df + 0.5)).ln();
             for &(i, tf) in list.iter().filter(|(i, _)| self.docs[*i].live) {
                 let norm = if self.avg_length == 0.0 {
@@ -455,8 +485,9 @@ impl Bm25Index {
                 if scores[i] == 0.0 {
                     touched.push(i);
                 }
-                scores[i] +=
-                    idf * ((tf as f64 * (K1 + 1.0)) / (tf as f64 + K1 * (1.0 - B + B * norm)));
+                scores[i] += self.form_weight(term, i)
+                    * idf
+                    * ((tf as f64 * (K1 + 1.0)) / (tf as f64 + K1 * (1.0 - B + B * norm)));
             }
         }
         touched.sort_unstable();
@@ -508,17 +539,17 @@ impl Bm25Index {
         if !raw_terms && is_acknowledgement_prompt(text) {
             return Vec::new();
         }
-        let terms = if raw_terms {
-            raw_query_terms(text)
+        let terms = distinct_terms(if raw_terms {
+            tokenize(text)
         } else {
             query_terms(text)
-        };
+        });
         if terms.is_empty() {
             return Vec::new();
         }
         let mut admitted: Vec<usize> = terms
             .iter()
-            .filter_map(|term| self.postings.get(term))
+            .filter_map(|term| self.postings.get(&term.stem))
             .flatten()
             .map(|&(i, _)| i)
             .filter(|&i| self.docs[i].live)
@@ -546,7 +577,7 @@ impl Bm25Index {
         for term in &terms {
             let list: Vec<(usize, _)> = self
                 .postings
-                .get(term)
+                .get(&term.stem)
                 .into_iter()
                 .flatten()
                 .copied()
@@ -561,11 +592,13 @@ impl Bm25Index {
                 } else {
                     self.docs[i].length as f64 / self.avg_length
                 };
-                bm25[i] +=
-                    idf * ((tf as f64 * (K1 + 1.0)) / (tf as f64 + K1 * (1.0 - B + B * norm)));
-                matched_idf[i] += idf;
+                let weight = self.form_weight(term, i);
+                bm25[i] += weight
+                    * idf
+                    * ((tf as f64 * (K1 + 1.0)) / (tf as f64 + K1 * (1.0 - B + B * norm)));
+                matched_idf[i] += weight * idf;
                 matched[i] += 1;
-                top_idf[i] = top_idf[i].max(idf);
+                top_idf[i] = top_idf[i].max(weight * idf);
             }
         }
         let scale = (idf_rare / 3.0).clamp(0.0, 1.0);
@@ -638,6 +671,27 @@ impl Bm25Index {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_finds_a_memory_that_uses_other_word_forms() {
+        let mut index = Bm25Index::new();
+        index.replace(&[
+            ("rule", "Never run migrations before 6pm: checkout breaks."),
+            ("deploy", "We deployed billing to the fra region."),
+            ("invoice", "Invoices are sent on the first Monday."),
+        ]);
+        for (question, expected) in [
+            ("can I run the migration now", "rule"),
+            ("where do we deploy", "deploy"),
+            ("when is the invoice sent", "invoice"),
+        ] {
+            let hits = index.search_scored_where(question, 5, None);
+            assert_eq!(hits[0].id, expected, "{question}");
+            assert!(hits[0].relevance >= 0.42, "{question}: {hits:?}");
+        }
+        index.remove("rule", "Never run migrations before 6pm: checkout breaks.");
+        assert!(index.search("migration", 5).is_empty());
+    }
 
     fn index_of(entries: &[(&str, &str)]) -> Bm25Index {
         let mut index = Bm25Index::new();
