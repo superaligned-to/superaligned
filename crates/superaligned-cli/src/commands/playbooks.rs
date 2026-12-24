@@ -4,6 +4,7 @@ use serde_json::{Map, Value, json};
 use url::Url;
 
 use crate::args::{has, last_of, parse_mixed};
+use crate::cloud::Bearer;
 use crate::http::client as http_client;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -72,21 +73,18 @@ fn format_http_error(status: reqwest::StatusCode, val: &Value) -> String {
 async fn send_json_request(
     method: reqwest::Method,
     url: Url,
-    token: Option<&str>,
+    token: &Bearer,
     body: Option<Value>,
 ) -> Result<Value, String> {
     let client = http_client()?;
     let mut req = client
         .request(method, url.clone())
         .timeout(PLAYBOOKS_TIMEOUT);
-    if let Some(tok) = token {
-        req = req.bearer_auth(tok);
-    }
     if let Some(payload) = body {
         req = req.json(&payload);
     }
-    let resp = req
-        .send()
+    let resp = token
+        .send(req)
         .await
         .map_err(|e| format!("request to {url} failed: {e}"))?;
     let status = resp.status();
@@ -731,7 +729,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Ok(u) => u,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let doc = match send_json_request(reqwest::Method::GET, url, token.as_deref(), None).await {
+    let doc = match send_json_request(reqwest::Method::GET, url, &token, None).await {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e]),
     };
@@ -789,7 +787,7 @@ async fn run_show(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Ok(u) => u,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let doc = match send_json_request(reqwest::Method::GET, url, token.as_deref(), None).await {
+    let doc = match send_json_request(reqwest::Method::GET, url, &token, None).await {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e]),
     };
@@ -888,7 +886,7 @@ async fn run_verify(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
     let doc = match send_json_request(
         reqwest::Method::POST,
         url,
-        token.as_deref(),
+        &token,
         Some(Value::Object(body)),
     )
     .await
@@ -996,7 +994,7 @@ async fn run_stale(rest: &[String], explicit_config: Option<&str>, sys: &Sys) ->
     let doc = match send_json_request(
         reqwest::Method::POST,
         url,
-        token.as_deref(),
+        &token,
         Some(Value::Object(body)),
     )
     .await
@@ -1061,7 +1059,7 @@ async fn run_remove(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         Ok(u) => u,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let doc = match send_json_request(reqwest::Method::DELETE, url, token.as_deref(), None).await {
+    let doc = match send_json_request(reqwest::Method::DELETE, url, &token, None).await {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e]),
     };
@@ -1182,7 +1180,7 @@ async fn run_duplicates(
         Ok(u) => u,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let doc = match send_json_request(reqwest::Method::GET, url, token.as_deref(), None).await {
+    let doc = match send_json_request(reqwest::Method::GET, url, &token, None).await {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e]),
     };
@@ -1243,7 +1241,7 @@ async fn run_merge(rest: &[String], explicit_config: Option<&str>, sys: &Sys) ->
     let doc = match send_json_request(
         reqwest::Method::POST,
         url,
-        token.as_deref(),
+        &token,
         Some(json!({ "duplicateId": dup })),
     )
     .await
@@ -1329,7 +1327,7 @@ async fn run_reuse(rest: &[String], explicit_config: Option<&str>, sys: &Sys) ->
         Ok(u) => u,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let doc = match send_json_request(reqwest::Method::GET, url, token.as_deref(), None).await {
+    let doc = match send_json_request(reqwest::Method::GET, url, &token, None).await {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e]),
     };
@@ -1532,7 +1530,7 @@ async fn run_export_skills(
         Ok(u) => u,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let doc = match send_json_request(reqwest::Method::GET, url, token.as_deref(), None).await {
+    let doc = match send_json_request(reqwest::Method::GET, url, &token, None).await {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e]),
     };

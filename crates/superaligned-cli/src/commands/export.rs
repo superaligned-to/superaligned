@@ -9,6 +9,7 @@ use superaligned_migrate::{
 const MAX_PACK_BYTES: u64 = 128 * 1024 * 1024;
 
 use crate::args::has;
+use crate::commands::migrate::with_token;
 use crate::commands::tool::{base_of, token_of};
 use crate::graph_state::{active_graph, parse_graph_name};
 use crate::result::CommandResult;
@@ -139,10 +140,12 @@ pub async fn run_export(
         },
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = token_of(&server_url, sys);
-    let ep = EndpointConfig::new(server_url, token);
-
-    let nodes = match fetch_export_nodes(&ep, &graph, RetryPolicy::default()).await {
+    let nodes = match with_token(&token_of(&server_url, sys), async |token| {
+        let ep = EndpointConfig::new(&server_url, token);
+        fetch_export_nodes(&ep, &graph, RetryPolicy::default()).await
+    })
+    .await
+    {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e.to_string()]),
     };
@@ -247,17 +250,17 @@ async fn run_pack_export(
         },
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = token_of(&server_url, sys);
-    let ep = EndpointConfig::new(server_url, token);
-
-    let pack = match export_pack(
-        &ep,
-        &graph,
-        name_arg.as_deref(),
-        include_candidates,
-        include_history,
-        RetryPolicy::default(),
-    )
+    let pack = match with_token(&token_of(&server_url, sys), async |token| {
+        export_pack(
+            &EndpointConfig::new(&server_url, token),
+            &graph,
+            name_arg.as_deref(),
+            include_candidates,
+            include_history,
+            RetryPolicy::default(),
+        )
+        .await
+    })
     .await
     {
         Ok(p) => p,
@@ -394,10 +397,12 @@ async fn run_pack_import(
         },
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let token = token_of(&server_url, sys);
-    let ep = EndpointConfig::new(server_url, token);
-
-    let report = match import_pack(&ep, &graph, &pack, scrub_pii, RetryPolicy::default()).await {
+    let report = match with_token(&token_of(&server_url, sys), async |token| {
+        let ep = EndpointConfig::new(&server_url, token);
+        import_pack(&ep, &graph, &pack, scrub_pii, RetryPolicy::default()).await
+    })
+    .await
+    {
         Ok(r) => r,
         Err(e) => return CommandResult::fail(vec![e.to_string()]),
     };

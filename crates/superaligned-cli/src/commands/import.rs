@@ -9,11 +9,12 @@ use serde_json::{Map, Value, json};
 use superaligned_engine::core::compat::{env_value, state_dir};
 
 use crate::args::has;
+use crate::cloud::{Bearer, send_failure};
 use crate::commands::service::find_worker_binary;
 use crate::commands::tool::{base_of, token_of};
 use crate::commands::worker::{WorkerConfigSummary, load_worker_config_summary};
 use crate::graph_state::{active_graph, parse_graph_name};
-use crate::http::{client, failure_text};
+use crate::http::client;
 use crate::install_paths::hook_binary_path;
 use crate::private_file::write_private;
 use crate::result::CommandResult;
@@ -1121,7 +1122,7 @@ enum ExecutionMode {
     },
     Passthrough {
         server_url: String,
-        token: Option<String>,
+        token: Bearer,
     },
 }
 
@@ -1160,14 +1161,17 @@ fn select_execution_mode(
         }
     }
     let server_url = base_of(explicit_config, args.url.as_deref(), sys)?;
-    let token = token_of(&server_url, sys).or_else(|| worker_cfg.and_then(|c| c.token.clone()));
+    let token = match token_of(&server_url, sys) {
+        Bearer::None => worker_cfg.map(|c| c.token.clone()).unwrap_or_default(),
+        token => token,
+    };
     Ok(ExecutionMode::Passthrough { server_url, token })
 }
 
 async fn apply_passthrough(
     shared_http: Option<&reqwest::Client>,
     server_url: &str,
-    token: Option<&str>,
+    token: &Bearer,
     graph: &str,
     item: &ImportItem,
     text: &str,
@@ -1218,20 +1222,15 @@ async fn apply_passthrough(
             "session_key": item.session_key,
             "operations": ops,
         });
-        let mut req = http
+        let req = http
             .post(&url)
             .header("content-type", "application/json")
             .timeout(APPLY_TIMEOUT)
             .body(body.to_string());
-        if let Some(tok) = token.filter(|t| !t.trim().is_empty()) {
-            req = req.bearer_auth(tok);
-        }
-        let res = req.send().await.map_err(|e| {
-            format!(
-                "{server_url}: {}; is `superaligned serve` running there?",
-                failure_text(&e)
-            )
-        })?;
+        let res = token
+            .send(req)
+            .await
+            .map_err(|e| send_failure(server_url, &e))?;
         let status = res.status().as_u16();
         if !(200..300).contains(&status) {
             let text = res.text().await.unwrap_or_default();
@@ -1334,15 +1333,7 @@ async fn apply_item(
             .await
         }
         ExecutionMode::Passthrough { server_url, token } => {
-            apply_passthrough(
-                shared_http,
-                server_url,
-                token.as_deref(),
-                target_graph,
-                item,
-                &text,
-            )
-            .await
+            apply_passthrough(shared_http, server_url, &token, target_graph, item, &text).await
         }
     }
 }

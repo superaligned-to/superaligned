@@ -2,6 +2,7 @@ use superaligned_engine::core::compat::Env;
 use superaligned_engine::service::config::Config;
 
 use crate::args::{has, parse_long};
+use crate::cloud::Bearer;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
@@ -96,13 +97,10 @@ pub async fn run_cloud_doctor(sys: &Sys) -> CommandResult {
     match crate::http::client() {
         Ok(http) => {
             let health_url = format!("{}/v1/health", profile.url.trim_end_matches('/'));
-            match http
+            let req = http
                 .get(&health_url)
-                .bearer_auth(&profile.token)
-                .timeout(std::time::Duration::from_secs(5))
-                .send()
-                .await
-            {
+                .timeout(std::time::Duration::from_secs(5));
+            match Bearer::for_url(&sys.home, &profile.url).send(req).await {
                 Ok(resp) if resp.status().is_success() => {
                     res.out.push("cloud health: ok".to_owned());
                 }
@@ -114,8 +112,7 @@ pub async fn run_cloud_doctor(sys: &Sys) -> CommandResult {
                     res.exit_code = 1;
                 }
                 Err(e) => {
-                    res.err
-                        .push(format!("cloud health: {}", crate::http::failure_text(&e)));
+                    res.err.push(format!("cloud health: {e}"));
                     res.exit_code = 1;
                 }
             }

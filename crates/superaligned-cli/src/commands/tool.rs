@@ -9,11 +9,12 @@ use super::gc;
 use super::ontology::{self, SCHEMA_FLAG, parse_ontology_value};
 use super::stats;
 use crate::args::{has, last_of, parse_bool_value, parse_long, parse_long_with_bools};
+use crate::cloud::{Bearer, send_failure};
 use crate::graph_state::{
     DEFAULT_GRAPH, active_graph, clear_saved_graph_if_matches, parse_graph_name, write_saved_graph,
 };
 use crate::harness::settings::read_settings;
-use crate::http::{client, failure_text};
+use crate::http::client;
 use crate::install_paths::default_url;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -698,8 +699,8 @@ pub(crate) fn base_of(
     Ok(from_cfg.unwrap_or_else(|| DEFAULT_URL.to_owned()))
 }
 
-pub(crate) fn token_of(base: &str, sys: &Sys) -> Option<String> {
-    crate::cloud::token_for_url(&sys.home, &sys.env, base)
+pub(crate) fn token_of(base: &str, sys: &Sys) -> Bearer {
+    crate::cloud::bearer_for_url(&sys.home, &sys.env, base)
 }
 
 pub(crate) fn pretty_body(body: &str) -> String {
@@ -711,7 +712,7 @@ pub(crate) fn pretty_body(body: &str) -> String {
 
 pub(crate) async fn call_mcp_raw(
     base: &str,
-    token: Option<&str>,
+    token: &Bearer,
     name: &str,
     args: Map<String, Value>,
 ) -> Result<String, McpCallError> {
@@ -722,20 +723,15 @@ pub(crate) async fn call_mcp_raw(
         "method": "tools/call",
         "params": {"name": name, "arguments": args},
     });
-    let mut req = http
+    let req = http
         .post(format!("{base}/mcp"))
         .header("content-type", "application/json")
         .timeout(TIMEOUT)
         .body(rpc.to_string());
-    if let Some(t) = token {
-        req = req.bearer_auth(t);
-    }
-    let res = req.send().await.map_err(|e| {
-        McpCallError::Other(format!(
-            "{base}: {}; is `superaligned serve` running there?",
-            failure_text(&e)
-        ))
-    })?;
+    let res = token
+        .send(req)
+        .await
+        .map_err(|e| McpCallError::Other(send_failure(base, &e)))?;
     let status = res.status().as_u16();
     let text = res.text().await.unwrap_or_default();
     let doc = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
@@ -764,7 +760,7 @@ pub(crate) async fn call_mcp_raw(
 
 async fn call(
     base: &str,
-    token: Option<&str>,
+    token: &Bearer,
     name: &str,
     args: Map<String, Value>,
     pretty_json: bool,
@@ -784,7 +780,7 @@ async fn call(
 
 async fn call_client_paginated(
     base: &str,
-    token: Option<&str>,
+    token: &Bearer,
     name: &str,
     mut args: Map<String, Value>,
     parsed: &[(String, String)],
@@ -869,7 +865,7 @@ async fn call_client_paginated(
 
 async fn call_server_paginated(
     base: &str,
-    token: Option<&str>,
+    token: &Bearer,
     name: &str,
     mut args: Map<String, Value>,
     parsed: &[(String, String)],
@@ -1037,7 +1033,7 @@ async fn run_graph_use(rest: &[String], explicit_config: Option<&str>, sys: &Sys
     let token = token_of(&base, sys);
     let mut args = Map::new();
     args.insert("graph".to_owned(), json!(parsed.as_str()));
-    match call_mcp_raw(&base, token.as_deref(), "graph_get", args).await {
+    match call_mcp_raw(&base, &token, "graph_get", args).await {
         Ok(_) => {
             if let Err(e) = write_saved_graph(&sys.home, parsed.as_str()) {
                 return CommandResult::fail(vec![e]);
@@ -1116,30 +1112,12 @@ async fn run_tool(
         .flatten();
     let res = match spec.page {
         Some(s) if s.client_side => {
-            call_client_paginated(
-                &base,
-                token.as_deref(),
-                spec.tool,
-                args,
-                &parsed,
-                s,
-                show_all,
-            )
-            .await
+            call_client_paginated(&base, &token, spec.tool, args, &parsed, s, show_all).await
         }
         Some(s) => {
-            call_server_paginated(
-                &base,
-                token.as_deref(),
-                spec.tool,
-                args,
-                &parsed,
-                s,
-                show_all,
-            )
-            .await
+            call_server_paginated(&base, &token, spec.tool, args, &parsed, s, show_all).await
         }
-        None => call(&base, token.as_deref(), spec.tool, args, pretty_json).await,
+        None => call(&base, &token, spec.tool, args, pretty_json).await,
     };
     if res.exit_code == 0
         && let Some(name) = deleted_name

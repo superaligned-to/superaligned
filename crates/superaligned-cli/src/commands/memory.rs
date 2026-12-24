@@ -5,6 +5,7 @@ use superaligned_engine::core::brief::is_task_brief;
 use superaligned_engine::core::entity_alias::normalize_entity;
 
 use crate::args::{has, last_of, parse_mixed};
+use crate::cloud::Bearer;
 use crate::graph_state::{active_graph, parse_graph_name};
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -213,7 +214,7 @@ struct PageSpec<'a> {
 
 async fn fetch_paginated_array(
     base: &str,
-    token: Option<&str>,
+    token: &Bearer,
     tool_name: &str,
     mut args: Map<String, Value>,
     flags: &[(String, String)],
@@ -295,7 +296,7 @@ async fn fetch_paginated_array(
 
 pub(crate) async fn fetch_paginated_nodes(
     base: &str,
-    token: Option<&str>,
+    token: &Bearer,
     tool_name: &str,
     args: Map<String, Value>,
     flags: &[(String, String)],
@@ -629,7 +630,7 @@ async fn run_remember_with_topic(
         args.insert("idempotency_key".to_owned(), json!(idem));
     }
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "remember", args).await {
+    let body = match call_mcp_raw(&base, &token, "remember", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -842,7 +843,7 @@ async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
     args.insert("graph".to_owned(), json!(graph));
     args.insert("id".to_owned(), json!(id));
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "get", args).await {
+    let body = match call_mcp_raw(&base, &token, "get", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -965,7 +966,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
 
     let (doc, err) = match fetch_paginated_nodes(
         &base,
-        token.as_deref(),
+        &token,
         "list",
         args,
         &flags,
@@ -1079,7 +1080,7 @@ async fn run_search(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
 
     let (doc, err) = match fetch_paginated_array(
         &base,
-        token.as_deref(),
+        &token,
         "search",
         args,
         &flags,
@@ -1183,7 +1184,7 @@ async fn run_update(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         args.insert("links".to_owned(), Value::Array(links));
     }
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "update", args).await {
+    let body = match call_mcp_raw(&base, &token, "update", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -1295,7 +1296,7 @@ async fn run_correct(rest: &[String], explicit_config: Option<&str>, sys: &Sys) 
         args.insert("reason".to_owned(), json!(reason));
     }
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "correct", args).await {
+    let body = match call_mcp_raw(&base, &token, "correct", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -1375,7 +1376,7 @@ async fn run_retract(rest: &[String], explicit_config: Option<&str>, sys: &Sys) 
         args.insert("reason".to_owned(), json!(reason));
     }
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "retract", args).await {
+    let body = match call_mcp_raw(&base, &token, "retract", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -1432,7 +1433,7 @@ async fn run_forget(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
     args.insert("graph".to_owned(), json!(graph));
     args.insert("id".to_owned(), json!(id));
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "forget", args).await {
+    let body = match call_mcp_raw(&base, &token, "forget", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -1486,7 +1487,7 @@ pub(crate) async fn run_link_edge(
     args.insert("type".to_owned(), json!(kind.trim()));
     args.insert("to".to_owned(), json!(to_id.trim()));
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "link", args).await {
+    let body = match call_mcp_raw(&base, &token, "link", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -1628,7 +1629,7 @@ async fn run_neighbors(rest: &[String], explicit_config: Option<&str>, sys: &Sys
         args.insert("max_nodes".to_owned(), Value::from(limit));
     }
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "neighbors", args).await {
+    let body = match call_mcp_raw(&base, &token, "neighbors", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -1711,7 +1712,7 @@ async fn run_briefs(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
             args.insert("order".to_owned(), json!("desc"));
             args.insert("limit".to_owned(), Value::from(ALL_PAGE_SIZE));
             args.insert("offset".to_owned(), Value::from(offset));
-            let body = match call_mcp_raw(&base, token.as_deref(), "list", args).await {
+            let body = match call_mcp_raw(&base, &token, "list", args).await {
                 Ok(b) => b,
                 Err(e) => return CommandResult::fail(vec![e.into_message()]),
             };

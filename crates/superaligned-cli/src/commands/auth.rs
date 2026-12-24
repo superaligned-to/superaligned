@@ -1,9 +1,14 @@
 use std::io::Read as _;
 use std::time::Duration;
 
+use aclp_hooks::cloud::{
+    AuthServer, CLIENT_ID, OauthError, TokenSet, discover, post_form, request_tokens,
+    revoke_refresh_token,
+};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use superaligned_engine::core::access::GraphName;
+use superaligned_engine::core::compat::Env;
 use superaligned_engine::service::config::{load_config_file, read_config_path};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
@@ -21,6 +26,7 @@ use crate::harness::aclp::{
 };
 use crate::harness::detect::status_all;
 use crate::harness::disconnect;
+use crate::harness::install::reaches_cloud_in_raw;
 use crate::harness::plan::{HARNESS_IDS, mcp_config_path_in};
 use crate::harness::settings::read_settings;
 use crate::http::{client, failure_text};
@@ -31,6 +37,10 @@ use crate::sys::Sys;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 const LOOPBACK_TIMEOUT: Duration = Duration::from_secs(300);
 const CONN_READ_TIMEOUT: Duration = Duration::from_secs(5);
+const OAUTH_SCOPE: &str = "memory";
+const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
+const DEVICE_INTERVAL_SECS: u64 = 5;
+const DEVICE_EXPIRY_SECS: u64 = 600;
 
 const BASE64URL_ALPHABET: &[u8; 64] =
     b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -166,14 +176,15 @@ fn bad_request_html(msg: &str) -> String {
 async fn await_loopback_code(
     listener: TcpListener,
     expected_state: &str,
+    issuer: Option<&str>,
     timeout: Duration,
-) -> Result<String, String> {
+) -> Result<String, OauthError> {
     tokio::time::timeout(timeout, async {
         loop {
             let (mut stream, _) = listener
                 .accept()
                 .await
-                .map_err(|e| format!("loopback accept failed: {e}"))?;
+                .map_err(|e| OauthError::Failed(format!("loopback accept failed: {e}")))?;
             let mut buf = [0u8; 8192];
             let Ok(Ok(n)) = tokio::time::timeout(CONN_READ_TIMEOUT, stream.read(&mut buf)).await
             else {
@@ -204,11 +215,13 @@ async fn await_loopback_code(
             };
             let mut code: Option<String> = None;
             let mut state: Option<String> = None;
+            let mut iss: Option<String> = None;
             let mut err_param: Option<String> = None;
             for (k, v) in parsed.query_pairs() {
                 match k.as_ref() {
                     "code" => code = Some(v.into_owned()),
                     "state" => state = Some(v.into_owned()),
+                    "iss" => iss = Some(v.into_owned()),
                     "error" => err_param = Some(v.into_owned()),
                     _ => {}
                 }
@@ -223,6 +236,17 @@ async fn await_loopback_code(
                 let _ = stream.shutdown().await;
                 continue;
             }
+            if issuer.is_some() && iss.as_deref() != issuer {
+                let _ = stream
+                    .write_all(
+                        bad_request_html("The answer came from another sign-in service.").as_bytes(),
+                    )
+                    .await;
+                let _ = stream.shutdown().await;
+                return Err(OauthError::Failed(
+                    "the sign-in answer did not name the expected issuer".to_owned(),
+                ));
+            }
             if let Some(err_val) = err_param {
                 let _ = stream
                     .write_all(
@@ -234,7 +258,10 @@ async fn await_loopback_code(
                     )
                     .await;
                 let _ = stream.shutdown().await;
-                return Err(format!("sign-in cancelled: {err_val}"));
+                return Err(OauthError::Rejected {
+                    code: err_val,
+                    detail: String::new(),
+                });
             }
             if let Some(c) = code.filter(|s| !s.is_empty()) {
                 let _ = stream
@@ -253,11 +280,15 @@ async fn await_loopback_code(
                 .write_all(bad_request_html("Missing authorization code.").as_bytes())
                 .await;
             let _ = stream.shutdown().await;
-            return Err("callback did not include an authorization code".to_owned());
+            return Err(OauthError::Failed(
+                "callback did not include an authorization code".to_owned(),
+            ));
         }
     })
     .await
-    .map_err(|_| "timed out waiting for browser sign-in callback".to_owned())?
+    .map_err(|_| {
+        OauthError::Failed("timed out waiting for browser sign-in callback".to_owned())
+    })?
 }
 
 async fn validate_token(
@@ -360,8 +391,8 @@ async fn exchange_code(base_url: &str, code: &str, verifier: &str) -> Result<Clo
         token: token.to_owned(),
         user_email,
         user_name,
-        graph: None,
         active: true,
+        ..CloudProfile::default()
     })
 }
 
@@ -451,13 +482,15 @@ pub async fn run_login(argv: &[String], sys: &Sys) -> CommandResult {
             user_name,
             graph: graph.clone(),
             active: true,
+            ..CloudProfile::default()
         }
     } else {
         let label = last_of(&parsed, "--name")
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map_or_else(default_device_label, str::to_owned);
-        match browser_pkce_login(&base_url, &label, !no_browser, LOOPBACK_TIMEOUT).await {
+        let browser = !no_browser && has_browser(&sys.env);
+        match cloud_login(&base_url, &label, browser).await {
             Ok(p) => p,
             Err(e) => return CommandResult::fail(vec![e]),
         }
@@ -485,12 +518,22 @@ pub async fn run_login(argv: &[String], sys: &Sys) -> CommandResult {
     CommandResult::ok(out)
 }
 
-async fn browser_pkce_login(
-    base_url: &str,
-    label: &str,
-    launch_browser: bool,
-    timeout: Duration,
-) -> Result<CloudProfile, String> {
+fn has_browser(env: &Env) -> bool {
+    let set = |key: &str| env.get(key).is_some_and(|v| !v.trim().is_empty());
+    if set("SSH_CONNECTION") || set("SSH_TTY") {
+        return false;
+    }
+    !cfg!(target_os = "linux") || set("DISPLAY") || set("WAYLAND_DISPLAY")
+}
+
+fn show_browser(url: &str, launch_browser: bool) {
+    if launch_browser {
+        let _ = open_browser(url);
+    }
+    eprintln!("Open this URL in your browser to sign in:\n  {url}");
+}
+
+async fn bind_loopback() -> Result<(TcpListener, u16), String> {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .map_err(|e| format!("failed to bind loopback callback port: {e}"))?;
@@ -498,6 +541,166 @@ async fn browser_pkce_login(
         .local_addr()
         .map_err(|e| format!("failed to read loopback address: {e}"))?
         .port();
+    Ok((listener, port))
+}
+
+fn login_failure(err: OauthError) -> String {
+    match err {
+        OauthError::Rejected { code, .. } if code == "access_denied" => {
+            "sign-in cancelled: access was denied in the browser".to_owned()
+        }
+        OauthError::Rejected { code, .. } if code == "expired_token" => {
+            "the sign-in code expired; run `superaligned login` again".to_owned()
+        }
+        OauthError::Rejected { .. } => format!("sign-in failed: {err}"),
+        OauthError::Failed(msg) => msg,
+    }
+}
+
+async fn cloud_login(base_url: &str, label: &str, browser: bool) -> Result<CloudProfile, String> {
+    let http = client()?;
+    if let Some(server) = discover(&http, base_url).await?
+        && let Some(device_url) = &server.device_authorization
+    {
+        let res = if browser {
+            oauth_browser_login(&http, &server, label, true, LOOPBACK_TIMEOUT).await
+        } else {
+            oauth_device_login(&http, &server, device_url, label, Duration::from_secs(1)).await
+        };
+        match res {
+            Ok(set) => {
+                let (user_email, user_name) = validate_token(base_url, &set.access).await?;
+                return Ok(CloudProfile {
+                    url: base_url.to_owned(),
+                    token: set.access,
+                    refresh_token: set.refresh,
+                    expires_at: set.expires_at,
+                    client_id: Some(CLIENT_ID.to_owned()),
+                    user_email,
+                    user_name,
+                    active: true,
+                    ..CloudProfile::default()
+                });
+            }
+            Err(OauthError::Rejected { code, .. })
+                if matches!(code.as_str(), "invalid_client" | "unauthorized_client") => {}
+            Err(e) => return Err(login_failure(e)),
+        }
+    }
+    browser_pkce_login(base_url, label, browser, LOOPBACK_TIMEOUT).await
+}
+
+async fn oauth_browser_login(
+    http: &reqwest::Client,
+    server: &AuthServer,
+    label: &str,
+    launch_browser: bool,
+    timeout: Duration,
+) -> Result<TokenSet, OauthError> {
+    let (listener, port) = bind_loopback().await.map_err(OauthError::Failed)?;
+    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+    let verifier = base64url_encode(&random_bytes_32());
+    let state = base64url_encode(Uuid::new_v4().as_bytes());
+    let mut authorize = Url::parse(&server.authorization)
+        .map_err(|e| OauthError::Failed(format!("invalid authorize URL: {e}")))?;
+    authorize
+        .query_pairs_mut()
+        .append_pair("response_type", "code")
+        .append_pair("client_id", CLIENT_ID)
+        .append_pair("redirect_uri", &redirect_uri)
+        .append_pair("scope", OAUTH_SCOPE)
+        .append_pair("resource", &format!("{}/mcp", server.issuer))
+        .append_pair("state", &state)
+        .append_pair("code_challenge", &pkce_challenge(&verifier))
+        .append_pair("code_challenge_method", "S256")
+        .append_pair("device_name", label);
+    show_browser(authorize.as_str(), launch_browser);
+    let code = await_loopback_code(listener, &state, Some(&server.issuer), timeout).await?;
+    request_tokens(
+        http,
+        server,
+        CLIENT_ID,
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &code),
+            ("redirect_uri", &redirect_uri),
+            ("code_verifier", &verifier),
+        ],
+    )
+    .await
+}
+
+async fn oauth_device_login(
+    http: &reqwest::Client,
+    server: &AuthServer,
+    device_url: &str,
+    label: &str,
+    second: Duration,
+) -> Result<TokenSet, OauthError> {
+    let resource = format!("{}/mcp", server.issuer);
+    let doc = post_form(
+        http,
+        device_url,
+        &[
+            ("client_id", CLIENT_ID),
+            ("scope", OAUTH_SCOPE),
+            ("resource", &resource),
+            ("device_name", label),
+        ],
+    )
+    .await?;
+    let text = |key: &str| {
+        doc.get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+    };
+    let secs = |key: &str| doc.get(key).and_then(Value::as_u64);
+    let (Some(device_code), Some(user_code), Some(page)) = (
+        text("device_code"),
+        text("user_code"),
+        text("verification_uri_complete").or_else(|| text("verification_uri")),
+    ) else {
+        return Err(OauthError::Failed(
+            "the server did not return a sign-in code".to_owned(),
+        ));
+    };
+    eprintln!(
+        "Open this URL on any device to sign in:\n  {page}\nCheck that it shows this code:\n  {user_code}"
+    );
+    let mut wait = secs("interval").unwrap_or(DEVICE_INTERVAL_SECS).max(1);
+    let mut left = secs("expires_in").unwrap_or(DEVICE_EXPIRY_SECS);
+    while left >= wait {
+        tokio::time::sleep(second * u32::try_from(wait).unwrap_or(u32::MAX)).await;
+        left -= wait;
+        let res = request_tokens(
+            http,
+            server,
+            CLIENT_ID,
+            &[("grant_type", DEVICE_GRANT), ("device_code", device_code)],
+        )
+        .await;
+        match res {
+            Err(OauthError::Rejected { code, .. }) if code == "authorization_pending" => {}
+            Err(OauthError::Rejected { code, .. }) if code == "slow_down" => {
+                wait += DEVICE_INTERVAL_SECS;
+            }
+            Err(OauthError::Failed(_)) => wait += DEVICE_INTERVAL_SECS,
+            other => return other,
+        }
+    }
+    Err(OauthError::Rejected {
+        code: "expired_token".to_owned(),
+        detail: String::new(),
+    })
+}
+
+async fn browser_pkce_login(
+    base_url: &str,
+    label: &str,
+    launch_browser: bool,
+    timeout: Duration,
+) -> Result<CloudProfile, String> {
+    let (listener, port) = bind_loopback().await?;
     let verifier = base64url_encode(&random_bytes_32());
     let challenge = pkce_challenge(&verifier);
     let state = base64url_encode(Uuid::new_v4().as_bytes());
@@ -509,13 +712,10 @@ async fn browser_pkce_login(
         .append_pair("state", &state)
         .append_pair("challenge", &challenge)
         .append_pair("name", label);
-    let auth_url = authorize.to_string();
-
-    if launch_browser {
-        let _ = open_browser(&auth_url);
-    }
-    eprintln!("Open this URL in your browser to sign in:\n  {auth_url}");
-    let code = await_loopback_code(listener, &state, timeout).await?;
+    show_browser(authorize.as_str(), launch_browser);
+    let code = await_loopback_code(listener, &state, None, timeout)
+        .await
+        .map_err(login_failure)?;
     exchange_code(base_url, &code, &verifier).await
 }
 
@@ -538,11 +738,13 @@ async fn revoke_token(base_url: &str, token: &str) -> Result<(), String> {
     Err(format!("{url} returned HTTP {status}"))
 }
 
-fn disconnect_token_harnesses(token: &str, sys: &Sys) -> Result<Vec<String>, String> {
+fn disconnect_cloud_harnesses(profile: &CloudProfile, sys: &Sys) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     for id in HARNESS_IDS {
         let path = mcp_config_path_in(id, &sys.home, &sys.env);
-        if !std::fs::read_to_string(&path).is_ok_and(|raw| raw.contains(token)) {
+        if !std::fs::read_to_string(&path).is_ok_and(|raw| {
+            raw.contains(&profile.token) || reaches_cloud_in_raw(id, &raw, &profile.url)
+        }) {
             continue;
         }
         if let Some((path, note)) = disconnect(id, &sys.home, &sys.env, false).map_err(|e| e.0)? {
@@ -596,7 +798,7 @@ pub async fn run_logout(argv: &[String], sys: &Sys) -> CommandResult {
                 Err(e) => err.push(e),
             }
         }
-        match disconnect_token_harnesses(&profile.token, sys) {
+        match disconnect_cloud_harnesses(&profile, sys) {
             Ok(lines) => out.extend(lines),
             Err(e) => {
                 err.push(e);
@@ -632,12 +834,23 @@ pub async fn run_logout(argv: &[String], sys: &Sys) -> CommandResult {
         };
     }
 
-    match revoke_token(&profile.url, &profile.token).await {
-        Ok(()) => out.push(format!("Revoked token on {}", profile.url)),
+    let revoked = if profile.client_id.is_some() {
+        match client() {
+            Ok(http) => revoke_refresh_token(&http, &sys.home).await,
+            Err(e) => Err(e),
+        }
+    } else {
+        revoke_token(&profile.url, &profile.token)
+            .await
+            .map(|()| true)
+    };
+    match revoked {
+        Ok(false) => {}
+        Ok(true) => out.push(format!("Revoked token on {}", profile.url)),
         Err(e) => err.push(format!("warning: could not revoke token on server: {e}")),
     }
 
-    match disconnect_token_harnesses(&profile.token, sys) {
+    match disconnect_cloud_harnesses(&profile, sys) {
         Ok(lines) => out.extend(lines),
         Err(e) => {
             err.push(e);
@@ -724,14 +937,11 @@ pub async fn run_status(
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let health_url = format!("{base_url}/v1/health");
-    let mut req = http.get(&health_url).timeout(Duration::from_secs(5));
-    if let Some(tok) = &token {
-        req = req.bearer_auth(tok);
-    }
-    let (healthy, health_detail) = match req.send().await {
+    let req = http.get(&health_url).timeout(Duration::from_secs(5));
+    let (healthy, health_detail) = match token.send(req).await {
         Ok(r) if r.status().is_success() => (true, "ok".to_owned()),
         Ok(r) => (false, format!("HTTP {}", r.status())),
-        Err(e) => (false, failure_text(&e)),
+        Err(e) => (false, e),
     };
 
     let worker_cfg = load_worker_config_summary_for(sys).ok();
@@ -909,8 +1119,31 @@ pub async fn run_status(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::Instant;
+
     use super::*;
-    use crate::commands::test_http::serve;
+    use crate::commands::test_cloud::{FakeCloud, field, form};
+    use crate::commands::test_http::{Stub, serve};
+
+    async fn device_login(
+        answers: &[&'static str],
+        second: Duration,
+    ) -> (Arc<FakeCloud>, Stub, Result<TokenSet, OauthError>) {
+        let (cloud, stub) = FakeCloud::start().await;
+        if let Ok(mut queue) = cloud.answers.lock() {
+            queue.extend(answers);
+        }
+        let http = client().unwrap_or_else(|e| panic!("{e}"));
+        let server = discover(&http, &stub.url)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| panic!("no metadata"));
+        let url = server.device_authorization.clone().unwrap_or_default();
+        let res = oauth_device_login(&http, &server, &url, "Test CLI", second).await;
+        (cloud, stub, res)
+    }
 
     fn temp_sys(tag: &str) -> Sys {
         let dir = std::env::temp_dir().join(format!(
@@ -1040,10 +1273,8 @@ mod tests {
         let profile = CloudProfile {
             url: format!("http://127.0.0.1:{port}"),
             token: "sa_pat_down".to_owned(),
-            user_email: None,
-            user_name: None,
-            graph: None,
             active: true,
+            ..CloudProfile::default()
         };
         cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
 
@@ -1074,6 +1305,7 @@ mod tests {
             user_name: Some("Ada".to_owned()),
             graph: Some("work".to_owned()),
             active: true,
+            ..CloudProfile::default()
         };
         cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
 
@@ -1130,9 +1362,8 @@ mod tests {
                 url: "https://app.superaligned.to".to_owned(),
                 token: "sa_desktop_fail_case".to_owned(),
                 user_email: Some("ada@example.com".to_owned()),
-                user_name: None,
-                graph: None,
                 active: true,
+                ..CloudProfile::default()
             },
         )
         .unwrap_or_else(|e| panic!("{e}"));
@@ -1187,7 +1418,7 @@ mod tests {
                 .await;
         });
 
-        let code = await_loopback_code(listener, state, Duration::from_secs(5))
+        let code = await_loopback_code(listener, state, None, Duration::from_secs(5))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(code, "code_abc");
@@ -1200,6 +1431,97 @@ mod tests {
         assert_eq!(profile.user_email.as_deref(), Some("pkce@example.com"));
         let reqs = stub.requests();
         assert!(reqs.iter().any(|r| r.contains(verifier)));
+    }
+
+    #[tokio::test]
+    async fn device_login_waits_for_approval_and_slows_down_when_told() {
+        let second = Duration::from_millis(20);
+        let started = Instant::now();
+        let (_, stub, res) = device_login(&["authorization_pending", "slow_down"], second).await;
+        assert!(res.is_ok_and(|set| set.access == "access-1"));
+        assert!(started.elapsed() >= second * 8, "{:?}", started.elapsed());
+
+        let reqs = stub.requests();
+        let start = reqs
+            .iter()
+            .find(|r| r.starts_with("POST /oauth/device "))
+            .map(|r| form(r))
+            .unwrap_or_default();
+        assert_eq!(field(&start, "client_id"), "superaligned-cli");
+        assert_eq!(field(&start, "scope"), "memory");
+        assert_eq!(field(&start, "resource"), format!("{}/mcp", stub.url));
+        assert_eq!(field(&start, "device_name"), "Test CLI");
+        let polls: Vec<_> = reqs
+            .iter()
+            .filter(|r| r.starts_with("POST /oauth/token "))
+            .map(|r| form(r))
+            .collect();
+        assert_eq!(polls.len(), 3);
+        assert_eq!(field(&polls[0], "grant_type"), DEVICE_GRANT);
+        assert_eq!(field(&polls[0], "device_code"), "device-1");
+    }
+
+    #[tokio::test]
+    async fn device_login_ends_with_a_clear_message_when_denied_or_expired() {
+        for (code, want) in [
+            ("access_denied", "sign-in cancelled"),
+            ("expired_token", "run `superaligned login` again"),
+        ] {
+            let (_, _, res) = device_login(&[code], Duration::from_millis(1)).await;
+            let msg = res.err().map(login_failure).unwrap_or_default();
+            assert!(msg.contains(want), "{msg}");
+        }
+        let pending = ["authorization_pending"; 60];
+        let (_, stub, res) = device_login(&pending, Duration::from_millis(1)).await;
+        assert!(
+            res.err()
+                .map(login_failure)
+                .is_some_and(|m| m.contains("expired"))
+        );
+        let polls = |r: &&String| r.starts_with("POST /oauth/token ");
+        assert_eq!(stub.requests().iter().filter(polls).count(), 60);
+    }
+
+    #[tokio::test]
+    async fn logout_revokes_the_refresh_token_and_prints_no_token() {
+        let (_, stub) = FakeCloud::start().await;
+        let sys = temp_sys("oauth-logout");
+        let profile = CloudProfile {
+            url: stub.url.clone(),
+            token: "access-0".to_owned(),
+            refresh_token: Some("refresh-0".to_owned()),
+            expires_at: Some(aclp_hooks::cloud::now_secs() + 3000),
+            client_id: Some(CLIENT_ID.to_owned()),
+            active: true,
+            ..CloudProfile::default()
+        };
+        cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
+        for id in ["claude-code", "roo-code"] {
+            let res = crate::commands::install::run_install(None, &strs(&[id]), &sys);
+            assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        }
+
+        let res = run_logout(&[], &sys).await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        assert!(res.err.is_empty(), "{:?}", res.err);
+        assert!(cloud::load(&sys.home).is_none());
+        let shown = res.out.join("\n");
+        assert!(!shown.contains("access-0") && !shown.contains("refresh-0"));
+        assert!(shown.contains("disconnected claude-code"), "{shown}");
+        assert!(shown.contains("disconnected roo-code"), "{shown}");
+
+        let reqs = stub.requests();
+        assert!(!reqs.iter().any(|r| r.starts_with("DELETE ")));
+        let sent = reqs
+            .iter()
+            .find(|r| r.starts_with("POST /oauth/revoke "))
+            .map(|r| form(r))
+            .unwrap_or_default();
+        assert_eq!(field(&sent, "token"), "refresh-0");
+        assert_eq!(field(&sent, "token_type_hint"), "refresh_token");
+        assert_eq!(field(&sent, "client_id"), "superaligned-cli");
+
+        let _ = std::fs::remove_dir_all(&sys.home);
     }
 
     #[tokio::test]
@@ -1359,9 +1681,8 @@ mod tests {
                 url: srv_up.url.clone(),
                 token: "sa_pat_cloud".to_owned(),
                 user_email: Some("cloud@example.com".to_owned()),
-                user_name: None,
-                graph: None,
                 active: true,
+                ..CloudProfile::default()
             },
         )
         .unwrap_or_else(|e| panic!("{e}"));

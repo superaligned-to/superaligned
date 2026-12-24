@@ -1,6 +1,7 @@
 use serde_json::{Map, Value};
 
 use crate::args::{last_of, parse_mixed};
+use crate::cloud::Bearer;
 use crate::graph_state::{active_graph, parse_graph_name};
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -238,7 +239,7 @@ pub(crate) fn format_all_stats(entries: &[Value]) -> Vec<String> {
     out
 }
 
-async fn run_all(base: &str, token: Option<&str>, want_json: bool) -> CommandResult {
+async fn run_all(base: &str, token: &Bearer, want_json: bool) -> CommandResult {
     let list_body = match call_mcp_raw(base, token, "graph_list", Map::new()).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
@@ -311,7 +312,7 @@ pub(crate) async fn run(
             Err(e) => return CommandResult::fail(vec![e]),
         };
         let token = token_of(&base, sys);
-        return run_all(&base, token.as_deref(), want_json).await;
+        return run_all(&base, &token, want_json).await;
     }
     let graph_raw = match (pos.as_slice(), flag_graph) {
         ([], Some(g)) => g.to_owned(),
@@ -338,7 +339,7 @@ pub(crate) async fn run(
     let token = token_of(&base, sys);
     let mut args = Map::new();
     args.insert("graph".to_owned(), Value::String(graph.clone()));
-    let body = match call_mcp_raw(&base, token.as_deref(), "graph_stats", args).await {
+    let body = match call_mcp_raw(&base, &token, "graph_stats", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };

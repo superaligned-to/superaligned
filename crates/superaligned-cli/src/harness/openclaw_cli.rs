@@ -358,6 +358,27 @@ mod tests {
     }
 
     #[test]
+    fn connecting_to_the_cloud_removes_the_stored_token() {
+        let f = fx(
+            "cloud",
+            &json!({ "plugins": { "entries": { "superaligned": {
+                "enabled": true, "config": { "token": "sa_pat_old" }
+            } } } }),
+        );
+        let r = run_install(
+            None,
+            &strs(&["openclaw", "--url", "https://app.superaligned.to"]),
+            &f.sys,
+        );
+        assert_eq!(r.exit_code, 0, "{:?}", r.err);
+        let patch = patch_of(&calls(&f));
+        let config = &patch["plugins"]["entries"]["superaligned"]["config"];
+        assert_eq!(config["url"], "https://app.superaligned.to");
+        assert_eq!(config.get("token"), Some(&Value::Null));
+        let _ = fs::remove_dir_all(&f.sys.home);
+    }
+
+    #[test]
     fn disconnect_reverts_tool_policy_and_uninstalls_plugin_through_cli() {
         let f = fx(
             "disconnect",

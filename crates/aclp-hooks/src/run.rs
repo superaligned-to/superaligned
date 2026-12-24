@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::adapters::adapter_for;
+use crate::cloud::Bearer;
 use crate::credentials::read_file_credential;
 use crate::error::HookError;
 use crate::health::record_health;
@@ -149,7 +150,21 @@ fn cap_context(parts: Vec<String>) -> Vec<String> {
     out
 }
 
-fn resolve_authorization(env: &HookEnv, server: &ServerEntry) -> Result<Option<String>, String> {
+async fn resolve_authorization(
+    env: &HookEnv,
+    server: &ServerEntry,
+    rejected: Option<&str>,
+    limit: Duration,
+) -> Result<Option<String>, String> {
+    let cloud = Bearer::for_url(&env.home, &server.endpoint);
+    if cloud.is_some() {
+        let rejected = rejected.and_then(|h| h.strip_prefix("Bearer "));
+        let http = crate::http::client()?;
+        let token = tokio::time::timeout(limit, cloud.token(&http, rejected))
+            .await
+            .map_err(|_| "timed out while refreshing your cloud session".to_owned())??;
+        return Ok(token.map(|t| format!("Bearer {t}")));
+    }
     match &server.auth {
         ServerAuth::None => Ok(None),
         ServerAuth::Token | ServerAuth::Oauth { .. } => {
@@ -252,6 +267,27 @@ async fn run_for_server(
     ctx: ServerDispatchContext,
     server: ServerEntry,
 ) -> Option<ServerRunResult> {
+    let limit = Duration::from_millis(ctx.request_timeout_ms);
+    let auth = resolve_authorization(&ctx.env, &server, None, limit).await;
+    let res = send_to_server(ctx.clone(), server.clone(), auth.clone()).await;
+    let refused = ClientError::Status(401).to_string();
+    let Ok(Some(old)) = auth else {
+        return res;
+    };
+    if res.as_ref().and_then(|r| r.failure.as_ref()) != Some(&refused) {
+        return res;
+    }
+    match resolve_authorization(&ctx.env, &server, Some(&old), limit).await {
+        Ok(Some(next)) if next == old => res,
+        next => send_to_server(ctx, server, next).await,
+    }
+}
+
+async fn send_to_server(
+    ctx: ServerDispatchContext,
+    server: ServerEntry,
+    auth: Result<Option<String>, String>,
+) -> Option<ServerRunResult> {
     let wanted: Vec<&HookMessage> = ctx
         .messages
         .iter()
@@ -274,7 +310,7 @@ async fn run_for_server(
         ctx.notify_timeout_ms
     });
 
-    let auth_header = match resolve_authorization(&ctx.env, &server) {
+    let auth_header = match auth {
         Ok(header) => header,
         Err(reason) => return Some(setup_failure(server, &wanted, reason)),
     };

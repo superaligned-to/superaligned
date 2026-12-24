@@ -452,21 +452,32 @@ fn set_nested_section(doc: &mut Map<String, Value>, segments: &[&str], leaf: Map
 
 fn json_contains(actual: &Value, expected: &Value) -> bool {
     match (actual, expected) {
-        (Value::Object(a), Value::Object(e)) => e
-            .iter()
-            .all(|(k, v)| a.get(k).is_some_and(|av| json_contains(av, v))),
+        (Value::Object(a), Value::Object(e)) => e.iter().all(|(k, v)| match a.get(k) {
+            Some(av) => json_contains(av, v),
+            None => v.is_null(),
+        }),
         _ => actual == expected,
     }
 }
 
 fn merge_json_object(target: &mut Map<String, Value>, patch: &Map<String, Value>) {
     for (k, v) in patch {
-        if let Value::Object(patch_obj) = v
-            && let Some(Value::Object(target_obj)) = target.get_mut(k)
-        {
-            merge_json_object(target_obj, patch_obj);
-        } else {
-            target.insert(k.clone(), v.clone());
+        match v {
+            Value::Null => {
+                target.remove(k);
+            }
+            Value::Object(patch_obj) => {
+                let slot = target.entry(k.clone()).or_insert(Value::Null);
+                if !slot.is_object() {
+                    *slot = Value::Object(Map::new());
+                }
+                if let Value::Object(cur) = slot {
+                    merge_json_object(cur, patch_obj);
+                }
+            }
+            _ => {
+                target.insert(k.clone(), v.clone());
+            }
         }
     }
 }
@@ -539,10 +550,11 @@ pub fn apply_json(edit: &JsonEdit, harness: &str) -> Result<Change, HookError> {
             edit.key
         )));
     }
-    let next_value = if is_openclaw_plugin_entry(edit)
-        && let Some(Value::Object(existing_obj)) = current.get(&edit.key)
-    {
-        let mut merged = existing_obj.clone();
+    let next_value = if is_openclaw_plugin_entry(edit) {
+        let mut merged = match current.get(&edit.key) {
+            Some(Value::Object(cur)) => cur.clone(),
+            _ => Map::new(),
+        };
         merge_json_object(&mut merged, &edit.value);
         Value::Object(merged)
     } else {

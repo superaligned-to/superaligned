@@ -4,6 +4,7 @@ use aclp_hooks::{HarnessId, OpenclawPluginConfig, Support, adapter_for};
 use superaligned_engine::service::config::Config;
 
 use crate::args::{has, last_of, parse_long};
+use crate::cloud::{Bearer, is_cloud_url};
 use crate::commands::auth::is_loopback_host;
 use crate::commands::hook::hook_env_from_sys;
 use crate::harness::aclp::{
@@ -77,6 +78,8 @@ pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandR
 struct ConnectArgs {
     server: Option<String>,
     token: Option<String>,
+    cloud: bool,
+    has_credentials: bool,
     aclp_url: String,
     server_name: String,
     mcp_only: bool,
@@ -112,9 +115,13 @@ fn resolve_connect_args(
         Some(u) => Some(normalize_server_url(&u)?),
         None => None,
     };
-    let token = match server.as_deref() {
-        Some(s) => crate::cloud::token_for_url(&sys.home, &sys.env, s),
-        None => env_settings.token,
+    let cloud = server
+        .as_deref()
+        .is_some_and(|s| is_cloud_url(&sys.home, s));
+    let token = env_settings.token.filter(|_| !cloud);
+    let has_credentials = match server.as_deref() {
+        Some(s) if cloud => Bearer::for_url(&sys.home, s).is_some(),
+        _ => token.is_some(),
     };
     let aclp_url = resolve_aclp_url_with_env(last_of(&parsed, "--aclp-url"), &sys.home, &sys.env)?;
     let server_name = validate_server_name(
@@ -126,6 +133,8 @@ fn resolve_connect_args(
     Ok(ConnectArgs {
         server,
         token,
+        cloud,
+        has_credentials,
         aclp_url,
         server_name,
         mcp_only,
@@ -275,6 +284,7 @@ fn connect_one(
             aclp_url: Some(args.aclp_url.clone()),
             token: args.token.clone(),
             aclp_token: read_worker_aclp_token(&sys.home, &sys.env),
+            cloud: args.cloud,
         })
     });
     if !args.dry
@@ -303,7 +313,7 @@ fn connect_one(
             }
             push_unique_notes(notes, &res.notes);
         }
-        if args.token.is_none()
+        if !args.has_credentials
             && let Some(server) = &args.server
             && let Ok(url) = url::Url::parse(server)
             && url.host_str().is_some_and(|h| !is_loopback_host(h))
@@ -1410,7 +1420,7 @@ mod tests {
     }
 
     #[test]
-    fn connect_resolves_local_without_token_when_cloud_inactive_but_explicit_url_authenticates() {
+    fn connect_resolves_local_when_cloud_inactive_and_explicit_url_signs_in_without_a_token() {
         let sys = home("cloud-inactive");
         let sa_dir = Path::new(&sys.home).join(".superaligned");
         std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
@@ -1424,10 +1434,8 @@ mod tests {
             &crate::cloud::CloudProfile {
                 url: "https://app.superaligned.to".to_owned(),
                 token: "tok".to_owned(),
-                user_email: None,
-                user_name: None,
-                graph: None,
                 active: false,
+                ..crate::cloud::CloudProfile::default()
             },
         )
         .unwrap_or_else(|e| panic!("{e}"));
@@ -1435,12 +1443,16 @@ mod tests {
         let local = resolve_connect_args(None, &[], &sys).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(local.server, None);
         assert_eq!(local.token, None);
+        assert!(!local.cloud);
+        assert!(!local.has_credentials);
 
         let cloud =
             resolve_connect_args(None, &args(&["--url", "https://app.superaligned.to"]), &sys)
                 .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cloud.server.as_deref(), Some("https://app.superaligned.to"));
-        assert_eq!(cloud.token.as_deref(), Some("tok"));
+        assert_eq!(cloud.token, None);
+        assert!(cloud.cloud);
+        assert!(cloud.has_credentials);
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }
@@ -1940,8 +1952,138 @@ mod tests {
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 
+    fn files_with(dir: &Path, needles: &[&str]) -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let paths = entries.flatten().map(|e| e.path());
+        paths
+            .flat_map(|path| {
+                if path.is_dir() {
+                    return files_with(&path, needles);
+                }
+                let raw = std::fs::read(&path).unwrap_or_default();
+                let raw = String::from_utf8_lossy(&raw);
+                let found =
+                    !path.ends_with("cloud.json") && needles.iter().any(|n| raw.contains(n));
+                if found { vec![path] } else { Vec::new() }
+            })
+            .collect()
+    }
+
     #[test]
-    fn opencode_always_writes_oauth_false_for_local_and_remote_urls() {
+    fn connect_keeps_tokens_out_of_every_agent_config_when_the_cloud_is_active() {
+        use crate::commands::doctor::run_harness_doctor;
+        use crate::commands::uninstall::run_uninstall;
+        use crate::harness::detect::status_all;
+
+        const KEY: &str = "sa_pat_old_key";
+        const ACCESS: &str = "cloud-access-token";
+        const REFRESH: &str = "cloud-refresh-token";
+        let bridged = ["plasma", "roo-code", "continue", "zeroclaw", "picoclaw"];
+
+        for harness in all_connectable_harnesses() {
+            let mut sys = home(&format!("cloud-{harness}"));
+            let root = PathBuf::from(&sys.home);
+            sys.env
+                .insert("SUPERALIGNED_TOKEN".to_owned(), KEY.to_owned());
+            let own = run_install(
+                None,
+                &args(&[harness, "--url", "https://memory.example"]),
+                &sys,
+            );
+            assert_eq!(own.exit_code, 0, "{harness}: {:?}", own.err);
+            let writes_mcp = installs_mcp_config(harness, false);
+            assert_eq!(
+                !files_with(&root, &[KEY]).is_empty(),
+                writes_mcp || harness == "openclaw",
+                "{harness} on a self-hosted server"
+            );
+
+            crate::cloud::save(
+                &sys.home,
+                &crate::cloud::CloudProfile {
+                    url: "https://app.superaligned.to".to_owned(),
+                    token: ACCESS.to_owned(),
+                    refresh_token: Some(REFRESH.to_owned()),
+                    active: true,
+                    ..crate::cloud::CloudProfile::default()
+                },
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            let res = run_install(None, &args(&[harness]), &sys);
+            assert_eq!(res.exit_code, 0, "{harness}: {:?}", res.err);
+            assert_eq!(
+                files_with(&root, &[KEY, ACCESS, REFRESH]),
+                Vec::<PathBuf>::new(),
+                "{harness}"
+            );
+            let shown = [res.out, res.err].concat().join("\n");
+            assert!(!shown.contains(KEY) && !shown.contains(ACCESS), "{shown}");
+
+            if writes_mcp {
+                let path = mcp_config_path_in(harness, &sys.home, &sys.env);
+                let raw = std::fs::read_to_string(&path).unwrap_or_default();
+                let bridge = bridged.contains(&harness);
+                let url = "https://app.superaligned.to/mcp";
+                assert_eq!(raw.contains(url), !bridge, "{harness}: {raw}");
+                assert!(!raw.contains("memory.example"), "{harness}: {raw}");
+                let doctor = run_harness_doctor(&sys);
+                let found = [doctor.out, doctor.err].concat().join("\n");
+                assert!(found.contains(harness), "{found}");
+            }
+            let connected = |sys: &Sys| {
+                status_all(&sys.home, &sys.env, &[], "")
+                    .iter()
+                    .any(|s| s.id == harness && s.registered && s.mcp_connected == writes_mcp)
+            };
+            if writes_mcp {
+                assert!(connected(&sys), "{harness} is not listed as connected");
+            }
+            let off = run_uninstall(&args(&[harness]), &sys);
+            assert_eq!(off.exit_code, 0, "{harness}: {:?}", off.err);
+            assert!(!connected(&sys), "{harness} is still listed as connected");
+
+            let _ = std::fs::remove_dir_all(&sys.home);
+        }
+    }
+
+    #[test]
+    fn bridge_entry_names_the_server_when_the_session_is_not_the_active_mode() {
+        let sys = home("bridge-url");
+        let path = mcp_config_path_in("roo-code", &sys.home, &sys.env);
+        let entry = || {
+            let raw = std::fs::read_to_string(&path).unwrap_or_default();
+            let doc: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+            doc["mcpServers"]["superaligned"]["args"].clone()
+        };
+        let url = "https://app.superaligned.to";
+        let res = run_install(None, &args(&["roo-code", "--url", url]), &sys);
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        assert_eq!(
+            entry(),
+            serde_json::json!(["mcp", "roo-code", "--url", url])
+        );
+
+        crate::cloud::save(
+            &sys.home,
+            &crate::cloud::CloudProfile {
+                url: url.to_owned(),
+                token: "tok".to_owned(),
+                active: true,
+                ..crate::cloud::CloudProfile::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let res = run_install(None, &args(&["roo-code"]), &sys);
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        assert_eq!(entry(), serde_json::json!(["mcp", "roo-code"]));
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn opencode_writes_oauth_false_and_a_header_for_self_hosted_and_only_the_url_for_the_cloud() {
         use crate::commands::uninstall::run_uninstall;
 
         let mut sys = home("opencode-oauth");
@@ -1983,7 +2125,7 @@ mod tests {
             .insert("SUPERALIGNED_TOKEN".to_owned(), "sa_pat_remote".to_owned());
         let remote = run_install(
             None,
-            &args(&["opencode", "--url", "https://app.superaligned.to"]),
+            &args(&["opencode", "--url", "https://memory.example"]),
             &sys,
         );
         assert_eq!(remote.exit_code, 0, "{:?}", remote.err);
@@ -1993,13 +2135,28 @@ mod tests {
         assert_eq!(remote_doc["mcp"]["servers"]["superaligned"]["oauth"], false);
         assert_eq!(
             remote_doc["mcp"]["servers"]["superaligned"]["url"],
-            "https://app.superaligned.to/mcp"
+            "https://memory.example/mcp"
         );
         assert_eq!(
             remote_doc["mcp"]["servers"]["superaligned"]["headers"]["Authorization"],
             "Bearer sa_pat_remote"
         );
         assert!(remote_doc["mcp"]["servers"].get("sibling").is_some());
+
+        let cloud = run_install(
+            None,
+            &args(&["opencode", "--url", "https://app.superaligned.to"]),
+            &sys,
+        );
+        assert_eq!(cloud.exit_code, 0, "{:?}", cloud.err);
+        let cloud_doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap_or_default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            cloud_doc["mcp"]["servers"]["superaligned"],
+            serde_json::json!({"type": "remote", "url": "https://app.superaligned.to/mcp"})
+        );
+        assert!(cloud_doc["mcp"]["servers"].get("sibling").is_some());
 
         let off = run_uninstall(&args(&["opencode"]), &sys);
         assert_eq!(off.exit_code, 0, "{:?}", off.err);

@@ -23,6 +23,8 @@ pub mod star_hint;
 pub mod stats;
 pub mod systemd;
 #[cfg(test)]
+pub mod test_cloud;
+#[cfg(test)]
 pub mod test_http;
 pub mod tool;
 pub mod uninstall;

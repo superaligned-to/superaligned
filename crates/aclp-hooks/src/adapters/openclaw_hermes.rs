@@ -297,6 +297,9 @@ pub fn openclaw_plugin_entry(cfg: &OpenclawPluginConfig) -> Map<String, Value> {
             plugin_cfg.insert(k.to_owned(), Value::String(val.to_owned()));
         }
     }
+    if cfg.cloud {
+        plugin_cfg.insert("token".to_owned(), Value::Null);
+    }
     if !plugin_cfg.is_empty() {
         entry.insert("config".to_owned(), Value::Object(plugin_cfg));
     }

@@ -1,12 +1,10 @@
-use std::path::{Path, PathBuf};
-
-use serde::{Deserialize, Serialize};
-use superaligned_engine::core::compat::{Env, state_dir};
-use url::Url;
+pub use aclp_hooks::cloud::{
+    Bearer, CloudProfile, SESSION_ENDED, active, cloud_config_path, load, remove, same_origin,
+    save, set_active,
+};
+use superaligned_engine::core::compat::Env;
 
 use crate::harness::settings::read_settings;
-use crate::install_paths::normalize_server_url;
-use crate::private_file::write_private;
 
 pub const DEFAULT_CLOUD_URL: &str = "https://app.superaligned.to";
 pub const DESKTOP_TOKEN_PREFIX: &str = "sa_desktop_";
@@ -16,139 +14,63 @@ pub fn is_desktop_token(token: &str) -> bool {
     token.trim().starts_with(DESKTOP_TOKEN_PREFIX)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CloudProfile {
-    pub url: String,
-    pub token: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub user_email: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub user_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub graph: Option<String>,
-    #[serde(default = "default_active")]
-    pub active: bool,
-}
-
-const fn default_active() -> bool {
-    true
-}
-
 #[must_use]
-pub fn cloud_config_path(home: &str) -> PathBuf {
-    Path::new(&state_dir(home)).join("cloud.json")
-}
-
-#[must_use]
-pub fn load(home: &str) -> Option<CloudProfile> {
-    let raw = std::fs::read_to_string(cloud_config_path(home)).ok()?;
-    let mut profile: CloudProfile = serde_json::from_str(&raw).ok()?;
-    let url = normalize_server_url(profile.url.trim()).ok()?;
-    let token = profile.token.trim().to_owned();
-    if token.is_empty() {
-        return None;
-    }
-    profile.url = url;
-    profile.token = token;
-    profile.user_email = profile
-        .user_email
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty());
-    profile.user_name = profile
-        .user_name
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty());
-    profile.graph = profile
-        .graph
-        .map(|v| v.trim().to_owned())
-        .filter(|v| !v.is_empty());
-    Some(profile)
-}
-
-#[must_use]
-pub fn active(home: &str) -> Option<CloudProfile> {
-    load(home).filter(|p| p.active)
-}
-
-pub fn set_active(home: &str, active: bool) -> Result<Option<CloudProfile>, String> {
-    let Some(mut profile) = load(home) else {
-        return Ok(None);
-    };
-    profile.active = active;
-    save(home, &profile)?;
-    Ok(Some(profile))
-}
-
-pub fn save(home: &str, profile: &CloudProfile) -> Result<PathBuf, String> {
-    let url = normalize_server_url(profile.url.trim())?;
-    let token = profile.token.trim().to_owned();
-    if token.is_empty() {
-        return Err("cloud token must not be empty".to_owned());
-    }
-    let clean = CloudProfile {
-        url,
-        token,
-        user_email: profile
-            .user_email
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-        user_name: profile
-            .user_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-        graph: profile
-            .graph
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-        active: profile.active,
-    };
-    let path = cloud_config_path(home);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
-    }
-    let body = serde_json::to_string_pretty(&clean)
-        .map_err(|e| format!("serialize cloud profile: {e}"))?;
-    let target = path.to_string_lossy().into_owned();
-    write_private(&target, &format!("{body}\n"))
-        .map_err(|e| format!("write {}: {e}", path.display()))?;
-    Ok(path)
-}
-
-pub fn remove(home: &str) -> Result<bool, String> {
-    let path = cloud_config_path(home);
-    match std::fs::remove_file(&path) {
-        Ok(()) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(format!("remove {}: {e}", path.display())),
+pub fn bearer_for_url(home: &str, env: &Env, url: &str) -> Bearer {
+    match read_settings(env).token {
+        Some(key) => Bearer::Key(key),
+        None => Bearer::for_url(home, url),
     }
 }
 
 #[must_use]
-pub fn same_origin(left: &str, right: &str) -> bool {
-    let (Ok(a), Ok(b)) = (Url::parse(left.trim()), Url::parse(right.trim())) else {
-        return false;
-    };
-    a.origin() == b.origin()
+pub fn is_cloud_url(home: &str, url: &str) -> bool {
+    same_origin(url, DEFAULT_CLOUD_URL) || load(home).is_some_and(|p| same_origin(&p.url, url))
 }
 
 #[must_use]
-pub fn token_for_url(home: &str, env: &Env, resolved_url: &str) -> Option<String> {
-    if let Some(tok) = read_settings(env).token {
-        return Some(tok);
+pub fn send_failure(base: &str, err: &str) -> String {
+    if err == SESSION_ENDED {
+        return err.to_owned();
     }
-    let profile = load(home)?;
-    same_origin(&profile.url, resolved_url).then_some(profile.token)
+    format!("{base}: {err}; is `superaligned serve` running there?")
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
+    use aclp_hooks::cloud::{CLIENT_ID, now_secs};
+
     use super::*;
+    use crate::commands::test_cloud::FakeCloud;
+    use crate::commands::test_http::Stub;
+    use crate::http::client;
+
+    const ENDED: u64 = 1;
+
+    fn signed_in(tag: &str, url: &str, refresh: &str, expires_at: u64) -> String {
+        let home = temp_home(tag);
+        let profile = CloudProfile {
+            url: url.to_owned(),
+            token: "access-0".to_owned(),
+            refresh_token: Some(refresh.to_owned()),
+            expires_at: Some(expires_at),
+            client_id: Some(CLIENT_ID.to_owned()),
+            active: true,
+            ..CloudProfile::default()
+        };
+        save(&home, &profile).unwrap_or_else(|e| panic!("{e}"));
+        home
+    }
+
+    fn stored(home: &str) -> CloudProfile {
+        load(home).unwrap_or_else(|| panic!("cloud.json is gone"))
+    }
+
+    fn token_requests(stub: &Stub) -> usize {
+        let is_token = |r: &String| r.starts_with("POST /oauth/token ");
+        stub.requests().iter().filter(|r| is_token(r)).count()
+    }
 
     fn temp_home(tag: &str) -> String {
         let dir = std::env::temp_dir().join(format!(
@@ -172,6 +94,7 @@ mod tests {
             user_name: Some("Alice".to_owned()),
             graph: Some("default".to_owned()),
             active: true,
+            ..CloudProfile::default()
         };
         let path = save(&home, &profile).unwrap_or_else(|e| panic!("{e}"));
         assert!(path.is_file());
@@ -194,15 +117,22 @@ mod tests {
 
         let env = Env::new();
         assert_eq!(
-            token_for_url(&home, &env, "https://app.superaligned.to").as_deref(),
+            bearer_for_url(&home, &env, "https://app.superaligned.to")
+                .stored()
+                .as_deref(),
             Some("sa_pat_secret_123")
         );
-        assert_eq!(token_for_url(&home, &env, "http://127.0.0.1:8787"), None);
+        assert_eq!(
+            bearer_for_url(&home, &env, "http://127.0.0.1:8787").stored(),
+            None
+        );
 
         let mut env_override = Env::new();
         env_override.insert("SUPERALIGNED_TOKEN".to_owned(), "env_tok".to_owned());
         assert_eq!(
-            token_for_url(&home, &env_override, "http://127.0.0.1:8787").as_deref(),
+            bearer_for_url(&home, &env_override, "http://127.0.0.1:8787")
+                .stored()
+                .as_deref(),
             Some("env_tok")
         );
 
@@ -232,9 +162,113 @@ mod tests {
         assert!(load(&home).is_some_and(|p| !p.active));
         assert!(active(&home).is_none());
         assert_eq!(
-            token_for_url(&home, &Env::new(), "https://app.superaligned.to").as_deref(),
+            bearer_for_url(&home, &Env::new(), "https://app.superaligned.to")
+                .stored()
+                .as_deref(),
             Some("tok")
         );
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn an_expired_token_is_refreshed_and_the_rotated_pair_is_stored() {
+        let (_, stub) = FakeCloud::start().await;
+        let home = signed_in("refresh", &stub.url, "refresh-0", ENDED);
+        let http = client().unwrap_or_else(|e| panic!("{e}"));
+
+        let token = Bearer::for_url(&home, &stub.url).token(&http, None).await;
+        assert_eq!(token, Ok(Some("access-1".to_owned())));
+        let cur = stored(&home);
+        assert_eq!(cur.token, "access-1");
+        assert_eq!(cur.refresh_token.as_deref(), Some("refresh-1"));
+        assert!(cur.expires_at.is_some_and(|at| at > now_secs() + 3000));
+        assert_eq!(token_requests(&stub), 1);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn a_401_causes_one_refresh_and_one_retry() {
+        let (cloud, stub) = FakeCloud::start().await;
+        let home = signed_in("retry", &stub.url, "refresh-0", now_secs() + 3000);
+        cloud.accept_only("another-token");
+        let http = client().unwrap_or_else(|e| panic!("{e}"));
+        let bearer = Bearer::for_url(&home, &stub.url);
+        let health = || http.get(format!("{}/v1/health", stub.url));
+
+        let res = bearer
+            .send(health())
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(res.status().is_success(), "{}", res.status());
+        assert_eq!(token_requests(&stub), 1);
+
+        let fixed = Bearer::Key("another-token".to_owned());
+        let res = fixed.send(health()).await.unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(res.status().as_u16(), 401);
+        assert_eq!(token_requests(&stub), 1);
+        let calls = |r: &&String| r.starts_with("GET /v1/health ");
+        assert_eq!(stub.requests().iter().filter(calls).count(), 3);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn a_failed_refresh_keeps_the_pair_and_an_ended_session_asks_for_a_login() {
+        let (cloud, stub) = FakeCloud::start().await;
+        cloud.down.store(true, Ordering::SeqCst);
+        let http = client().unwrap_or_else(|e| panic!("{e}"));
+
+        let home = signed_in("down", &stub.url, "refresh-0", ENDED);
+        let before = stored(&home);
+        let bearer = Bearer::for_url(&home, &stub.url);
+        let failed = bearer.token(&http, None).await;
+        assert!(failed.is_err_and(|e| e.contains("could not refresh")));
+        assert!(stored(&home) == before);
+
+        let soon = signed_in("soon", &stub.url, "refresh-0", now_secs() + 60);
+        let still = Bearer::for_url(&soon, &stub.url).token(&http, None).await;
+        assert_eq!(still, Ok(Some("access-0".to_owned())));
+
+        cloud.down.store(false, Ordering::SeqCst);
+        let ended = signed_in("ended", &stub.url, "refresh-used", ENDED);
+        let bearer = Bearer::for_url(&ended, &stub.url);
+        let sent = token_requests(&stub);
+        for _ in 0..2 {
+            let failed = bearer.token(&http, None).await;
+            assert_eq!(failed, Err(SESSION_ENDED.to_owned()));
+        }
+        assert_eq!(token_requests(&stub), sent + 1);
+        assert_eq!(stored(&ended).refresh_token, None);
+        assert!(!send_failure(&stub.url, SESSION_ENDED).contains("serve"));
+
+        for dir in [home, soon, ended] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_mode_change_during_a_refresh_keeps_the_new_pair() {
+        let (_, stub) = FakeCloud::start().await;
+        let home = signed_in("mode", &stub.url, "refresh-0", ENDED);
+        let http = client().unwrap_or_else(|e| panic!("{e}"));
+        let bearer = Bearer::for_url(&home, &stub.url);
+        let refresh = tokio::spawn(async move { bearer.token(&http, None).await });
+        while stub.requests().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        set_active(&home, false).unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            refresh
+                .await
+                .is_ok_and(|r| r == Ok(Some("access-1".to_owned())))
+        );
+
+        let cur = stored(&home);
+        assert!(!cur.active);
+        assert_eq!(cur.token, "access-1");
+        assert_eq!(cur.refresh_token.as_deref(), Some("refresh-1"));
 
         let _ = std::fs::remove_dir_all(&home);
     }

@@ -1,0 +1,557 @@
+use std::fmt;
+use std::fs::{File, OpenOptions};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use reqwest::{Client, Request, RequestBuilder, Response, StatusCode};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use url::Url;
+
+use crate::files::write_atomic;
+use crate::http::failure_text;
+
+pub const CLIENT_ID: &str = "superaligned-cli";
+pub const SESSION_ENDED: &str =
+    "your Superaligned Cloud session ended; run `superaligned login` again";
+const REFRESH_LEEWAY_SECS: u64 = 300;
+const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloudProfile {
+    pub url: String,
+    pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<String>,
+    #[serde(default = "default_active")]
+    pub active: bool,
+}
+
+impl fmt::Debug for CloudProfile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CloudProfile")
+            .field("url", &self.url)
+            .field("active", &self.active)
+            .finish_non_exhaustive()
+    }
+}
+
+const fn default_active() -> bool {
+    true
+}
+
+fn clean(val: Option<&str>) -> Option<String> {
+    val.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+impl CloudProfile {
+    fn cleaned(&self) -> Result<Self, String> {
+        let token =
+            clean(Some(&self.token)).ok_or_else(|| "cloud token must not be empty".to_owned())?;
+        Ok(Self {
+            url: normalize_server_url(self.url.trim())?,
+            token,
+            refresh_token: clean(self.refresh_token.as_deref()),
+            expires_at: self.expires_at,
+            client_id: clean(self.client_id.as_deref()),
+            user_email: clean(self.user_email.as_deref()),
+            user_name: clean(self.user_name.as_deref()),
+            graph: clean(self.graph.as_deref()),
+            active: self.active,
+        })
+    }
+
+    fn usable_token(&self, rejected: Option<&str>) -> Option<Result<String, String>> {
+        let expired = |leeway: u64| {
+            self.expires_at
+                .is_some_and(|at| at <= now_secs().saturating_add(leeway))
+        };
+        let refused = rejected == Some(self.token.as_str());
+        if self.refresh_token.is_some() {
+            return (!refused && !expired(REFRESH_LEEWAY_SECS)).then(|| Ok(self.token.clone()));
+        }
+        if self.client_id.is_some() && (refused || expired(0)) {
+            return Some(Err(SESSION_ENDED.to_owned()));
+        }
+        Some(Ok(self.token.clone()))
+    }
+}
+
+#[must_use]
+pub fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+pub fn normalize_server_url(raw: &str) -> Result<String, String> {
+    let url = Url::parse(raw)
+        .map_err(|_| format!("not a URL: {raw} (a scheme such as http:// is required)"))?;
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return Err(format!("must be http or https: {raw}"));
+    }
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(format!(
+            "must be an origin and path only, with no credentials, query or fragment: {raw}"
+        ));
+    }
+    let origin = url.origin().ascii_serialization();
+    let path = url.path().trim_end_matches('/');
+    Ok(format!("{origin}{path}"))
+}
+
+#[must_use]
+pub fn same_origin(left: &str, right: &str) -> bool {
+    let (Ok(a), Ok(b)) = (Url::parse(left.trim()), Url::parse(right.trim())) else {
+        return false;
+    };
+    a.origin() == b.origin()
+}
+
+pub fn origin_of(url: &str) -> Result<String, String> {
+    Url::parse(url)
+        .map(|u| u.origin().ascii_serialization())
+        .map_err(|e| format!("invalid cloud URL: {e}"))
+}
+
+#[must_use]
+pub fn cloud_config_path(home: impl AsRef<Path>) -> PathBuf {
+    home.as_ref().join(".superaligned").join("cloud.json")
+}
+
+#[must_use]
+pub fn load(home: impl AsRef<Path>) -> Option<CloudProfile> {
+    let raw = std::fs::read_to_string(cloud_config_path(home)).ok()?;
+    serde_json::from_str::<CloudProfile>(&raw)
+        .ok()?
+        .cleaned()
+        .ok()
+}
+
+#[must_use]
+pub fn active(home: impl AsRef<Path>) -> Option<CloudProfile> {
+    load(home).filter(|p| p.active)
+}
+
+fn lock(home: &Path) -> Result<File, String> {
+    let path = cloud_config_path(home).with_file_name("cloud.lock");
+    let failed = |e: std::io::Error| format!("lock {}: {e}", path.display());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(failed)?;
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(failed)?;
+    file.lock().map_err(failed)?;
+    Ok(file)
+}
+
+fn write(home: &Path, profile: &CloudProfile) -> Result<PathBuf, String> {
+    let path = cloud_config_path(home);
+    let body = serde_json::to_string_pretty(&profile.cleaned()?)
+        .map_err(|e| format!("serialize cloud profile: {e}"))?;
+    write_atomic(&path, &format!("{body}\n"), 0o600)
+        .map_err(|e| format!("write {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+pub fn set_active(home: impl AsRef<Path>, active: bool) -> Result<Option<CloudProfile>, String> {
+    let home = home.as_ref();
+    if load(home).is_none() {
+        return Ok(None);
+    }
+    let _guard = lock(home)?;
+    let Some(mut profile) = load(home) else {
+        return Ok(None);
+    };
+    profile.active = active;
+    write(home, &profile)?;
+    Ok(Some(profile))
+}
+
+pub fn save(home: impl AsRef<Path>, profile: &CloudProfile) -> Result<PathBuf, String> {
+    let home = home.as_ref();
+    let _guard = lock(home)?;
+    write(home, profile)
+}
+
+pub fn remove(home: impl AsRef<Path>) -> Result<bool, String> {
+    let home = home.as_ref();
+    let path = cloud_config_path(home);
+    if !path.exists() {
+        return Ok(false);
+    }
+    let _guard = lock(home)?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("remove {}: {e}", path.display())),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthServer {
+    pub issuer: String,
+    pub authorization: String,
+    pub token: String,
+    pub device_authorization: Option<String>,
+    pub revocation: Option<String>,
+}
+
+pub async fn discover(http: &Client, base_url: &str) -> Result<Option<AuthServer>, String> {
+    let issuer = origin_of(base_url)?;
+    let url = format!("{issuer}/.well-known/oauth-authorization-server");
+    let res = http
+        .get(&url)
+        .timeout(HTTP_TIMEOUT)
+        .send()
+        .await
+        .map_err(|e| format!("request to {url} failed: {}", failure_text(&e)))?;
+    let status = res.status();
+    if status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS {
+        return Err(format!("{url} returned HTTP {status}"));
+    }
+    if !status.is_success() {
+        return Ok(None);
+    }
+    let Ok(doc) = res.json::<Value>().await else {
+        return Ok(None);
+    };
+    if doc.get("issuer").and_then(Value::as_str) != Some(issuer.as_str()) {
+        return Err(format!("{url} names another issuer"));
+    }
+    let endpoint = |key: &str| match doc.get(key).and_then(Value::as_str) {
+        Some(raw) if same_origin(raw, &issuer) => Ok(Some(raw.to_owned())),
+        Some(_) => Err(format!("{url} has a {key} on another origin")),
+        None => Ok(None),
+    };
+    let (Some(authorization), Some(token)) = (
+        endpoint("authorization_endpoint")?,
+        endpoint("token_endpoint")?,
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some(AuthServer {
+        authorization,
+        token,
+        device_authorization: endpoint("device_authorization_endpoint")?,
+        revocation: endpoint("revocation_endpoint")?,
+        issuer,
+    }))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OauthError {
+    Rejected { code: String, detail: String },
+    Failed(String),
+}
+
+impl fmt::Display for OauthError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Rejected { code, detail } if detail.is_empty() => f.write_str(code),
+            Self::Rejected { code, detail } => write!(f, "{code}: {detail}"),
+            Self::Failed(msg) => f.write_str(msg),
+        }
+    }
+}
+
+pub async fn post_form(
+    http: &Client,
+    url: &str,
+    pairs: &[(&str, &str)],
+) -> Result<Value, OauthError> {
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs)
+        .finish();
+    let res = http
+        .post(url)
+        .header(
+            reqwest::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
+        .timeout(HTTP_TIMEOUT)
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| {
+            OauthError::Failed(format!("request to {url} failed: {}", failure_text(&e)))
+        })?;
+    let status = res.status();
+    let text = res.text().await.map_err(|e| {
+        OauthError::Failed(format!("response from {url} failed: {}", failure_text(&e)))
+    })?;
+    let doc: Option<Value> = serde_json::from_str(&text).ok();
+    if status.is_success() {
+        return Ok(doc.unwrap_or(Value::Null));
+    }
+    let field = |key: &str| {
+        doc.as_ref()
+            .and_then(|d| d.get(key))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    match field("error") {
+        Some(code) if status.is_client_error() && status != StatusCode::TOO_MANY_REQUESTS => {
+            Err(OauthError::Rejected {
+                code,
+                detail: field("error_description").unwrap_or_default(),
+            })
+        }
+        _ => Err(OauthError::Failed(format!("{url} returned HTTP {status}"))),
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct TokenSet {
+    pub access: String,
+    pub refresh: Option<String>,
+    pub expires_at: Option<u64>,
+}
+
+pub async fn request_tokens(
+    http: &Client,
+    server: &AuthServer,
+    client_id: &str,
+    pairs: &[(&str, &str)],
+) -> Result<TokenSet, OauthError> {
+    let resource = format!("{}/mcp", server.issuer);
+    let mut form = pairs.to_vec();
+    form.extend([("client_id", client_id), ("resource", resource.as_str())]);
+    let doc = post_form(http, &server.token, &form).await?;
+    let text = |key: &str| clean(doc.get(key).and_then(Value::as_str));
+    let access = text("access_token").ok_or_else(|| {
+        OauthError::Failed("the token response did not include an access token".to_owned())
+    })?;
+    Ok(TokenSet {
+        access,
+        refresh: text("refresh_token"),
+        expires_at: doc
+            .get("expires_in")
+            .and_then(Value::as_u64)
+            .map(|secs| now_secs().saturating_add(secs)),
+    })
+}
+
+async fn lock_async(home: &Path) -> Result<File, String> {
+    let home = home.to_path_buf();
+    tokio::task::spawn_blocking(move || lock(&home))
+        .await
+        .map_err(|e| format!("lock the cloud profile: {e}"))?
+}
+
+pub async fn revoke_refresh_token(http: &Client, home: impl AsRef<Path>) -> Result<bool, String> {
+    let home = home.as_ref();
+    let _guard = lock_async(home).await?;
+    let Some(profile) = load(home) else {
+        return Ok(false);
+    };
+    let Some(token) = &profile.refresh_token else {
+        return Ok(false);
+    };
+    let endpoint = discover(http, &profile.url)
+        .await?
+        .and_then(|s| s.revocation)
+        .ok_or_else(|| format!("{} does not offer token revocation", profile.url))?;
+    let client_id = profile.client_id.as_deref().unwrap_or(CLIENT_ID);
+    post_form(
+        http,
+        &endpoint,
+        &[
+            ("token", token),
+            ("token_type_hint", "refresh_token"),
+            ("client_id", client_id),
+        ],
+    )
+    .await
+    .map(|_| true)
+    .map_err(|e| e.to_string())
+}
+
+async fn refresh(
+    http: Client,
+    home: PathBuf,
+    url: String,
+    rejected: Option<String>,
+) -> Result<Option<String>, String> {
+    let _guard = lock_async(&home).await?;
+    let Some(mut profile) = load(&home).filter(|p| same_origin(&p.url, &url)) else {
+        return Ok(None);
+    };
+    if let Some(done) = profile.usable_token(rejected.as_deref()) {
+        return done.map(Some);
+    }
+    let old = profile.refresh_token.clone().unwrap_or_default();
+    let client_id = profile.client_id.clone().unwrap_or(CLIENT_ID.to_owned());
+    let renewed = match discover(&http, &profile.url).await {
+        Ok(Some(server)) => {
+            request_tokens(
+                &http,
+                &server,
+                &client_id,
+                &[("grant_type", "refresh_token"), ("refresh_token", &old)],
+            )
+            .await
+        }
+        Ok(None) => Err(OauthError::Failed(format!(
+            "{} does not describe its sign-in service",
+            profile.url
+        ))),
+        Err(e) => Err(OauthError::Failed(e)),
+    };
+    match renewed {
+        Ok(set) => {
+            profile.token = set.access;
+            profile.refresh_token = set.refresh.or(profile.refresh_token);
+            profile.expires_at = set.expires_at;
+            write(&home, &profile)?;
+            Ok(Some(profile.token))
+        }
+        Err(OauthError::Rejected { code, .. }) if code == "invalid_grant" => {
+            profile.refresh_token = None;
+            profile.client_id = Some(client_id);
+            profile.expires_at = Some(0);
+            write(&home, &profile)?;
+            Err(SESSION_ENDED.to_owned())
+        }
+        Err(e) => {
+            let still_valid = rejected.as_deref() != Some(profile.token.as_str())
+                && profile.expires_at.is_some_and(|at| at > now_secs());
+            if still_valid {
+                return Ok(Some(profile.token));
+            }
+            Err(format!("could not refresh your cloud session: {e}"))
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub enum Bearer {
+    #[default]
+    None,
+    Key(String),
+    Cloud {
+        home: PathBuf,
+        url: String,
+    },
+}
+
+impl fmt::Debug for Bearer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::None => "None",
+            Self::Key(_) => "Key",
+            Self::Cloud { .. } => "Cloud",
+        })
+    }
+}
+
+impl From<Option<String>> for Bearer {
+    fn from(key: Option<String>) -> Self {
+        key.map_or(Self::None, Self::Key)
+    }
+}
+
+impl Bearer {
+    #[must_use]
+    pub fn for_url(home: impl AsRef<Path>, url: &str) -> Self {
+        let home = home.as_ref();
+        match load(home) {
+            Some(p) if same_origin(&p.url, url) => Self::Cloud {
+                home: home.to_path_buf(),
+                url: url.to_owned(),
+            },
+            _ => Self::None,
+        }
+    }
+
+    #[must_use]
+    pub fn is_some(&self) -> bool {
+        *self != Self::None
+    }
+
+    #[must_use]
+    pub fn stored(&self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Key(key) => Some(key.clone()),
+            Self::Cloud { home, url } => load(home)
+                .filter(|p| same_origin(&p.url, url))
+                .map(|p| p.token),
+        }
+    }
+
+    pub async fn token(
+        &self,
+        http: &Client,
+        rejected: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let (home, url) = match self {
+            Self::None => return Ok(None),
+            Self::Key(key) => return Ok(Some(key.clone())),
+            Self::Cloud { home, url } => (home, url),
+        };
+        let Some(profile) = load(home).filter(|p| same_origin(&p.url, url)) else {
+            return Ok(None);
+        };
+        if let Some(done) = profile.usable_token(rejected) {
+            return done.map(Some);
+        }
+        tokio::spawn(refresh(
+            http.clone(),
+            home.clone(),
+            url.clone(),
+            rejected.map(str::to_owned),
+        ))
+        .await
+        .map_err(|e| format!("refresh your cloud session: {e}"))?
+    }
+
+    pub async fn send(&self, req: RequestBuilder) -> Result<Response, String> {
+        let (http, req) = req.build_split();
+        let req = req.map_err(|e| failure_text(&e))?;
+        let again = req.try_clone();
+        let token = self.token(&http, None).await?;
+        let res = execute(&http, req, token.as_deref()).await?;
+        if res.status() != StatusCode::UNAUTHORIZED {
+            return Ok(res);
+        }
+        let (Self::Cloud { .. }, Some(token), Some(again)) = (self, token, again) else {
+            return Ok(res);
+        };
+        match self.token(&http, Some(&token)).await? {
+            Some(next) if next != token => execute(&http, again, Some(&next)).await,
+            _ => Ok(res),
+        }
+    }
+}
+
+async fn execute(http: &Client, mut req: Request, token: Option<&str>) -> Result<Response, String> {
+    if let Some(token) = token {
+        let mut val = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| "the access token is not a valid header value".to_owned())?;
+        val.set_sensitive(true);
+        req.headers_mut()
+            .insert(reqwest::header::AUTHORIZATION, val);
+    }
+    http.execute(req).await.map_err(|e| failure_text(&e))
+}

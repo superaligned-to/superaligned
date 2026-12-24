@@ -548,9 +548,8 @@ mod tests {
                 url: "https://app.superaligned.to".to_owned(),
                 token: "tok".to_owned(),
                 user_email: Some("alice@example.com".to_owned()),
-                user_name: None,
-                graph: None,
                 active: false,
+                ..crate::cloud::CloudProfile::default()
             },
         )
         .unwrap_or_else(|e| panic!("{e}"));

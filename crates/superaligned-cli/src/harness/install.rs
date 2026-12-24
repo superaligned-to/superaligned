@@ -4,11 +4,13 @@ use std::path::Path;
 use serde_json::{Map, Value};
 use superaligned_engine::core::compat::Env;
 
+use crate::cloud::same_origin;
+
 use super::plan::{
     InstallError, InstallOpts, InstallPlan, InstallTarget, Merge, is_harness_id, is_toml_harness,
     is_yaml_harness, mcp_config_path_in, mcp_key, plan_for_env,
 };
-use super::yaml::{merge_yaml_doc, registered_yaml_keys, remove_yaml_at};
+use super::yaml::{merge_yaml_doc, registered_yaml, remove_yaml_at};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ApplyResult {
@@ -164,10 +166,8 @@ fn write_path(root: &Obj, path: &[&str], val: Value) -> Obj {
     out
 }
 
-fn is_legacy_bridge_entry(entry: &Value) -> bool {
-    let Some(f) = entry.as_object() else {
-        return false;
-    };
+fn own_command_args(entry: &Value) -> Option<Vec<&str>> {
+    let f = entry.as_object()?;
     let typed = f
         .get("type")
         .is_none_or(|t| matches!(t.as_str(), Some("stdio" | "local")));
@@ -176,23 +176,27 @@ fn is_legacy_bridge_entry(entry: &Value) -> bool {
             .chain(a.iter().filter_map(Value::as_str))
             .collect(),
         (Some(Value::Array(c)), None) => c.iter().filter_map(Value::as_str).collect(),
-        _ => return false,
+        _ => return None,
     };
-    let Some((cmd, rest)) = argv.split_first() else {
-        return false;
-    };
+    let (cmd, rest) = argv.split_first()?;
     let stem = cmd.rsplit(['/', '\\']).next().unwrap_or(cmd);
     let stem = stem.strip_suffix(".exe").unwrap_or(stem);
     let current = std::env::current_exe()
         .ok()
         .is_some_and(|p| p.to_string_lossy() == *cmd);
-    typed
-        && rest.first().copied() == Some("mcp-bridge")
+    (typed
         && (current
             || matches!(
                 stem.to_ascii_lowercase().as_str(),
                 "memory" | "bfm" | "superaligned" | "superaligned-desktop"
-            ))
+            )))
+    .then(|| rest.to_vec())
+}
+
+fn is_bridge_entry(key: &str, entry: &Value) -> bool {
+    is_superaligned_key(key)
+        && own_command_args(entry)
+            .is_some_and(|args| matches!(args.as_slice(), ["mcp", id, ..] if is_harness_id(id)))
 }
 
 fn is_superaligned_key(key: &str) -> bool {
@@ -230,7 +234,9 @@ fn is_loopback(u: &url::Url) -> bool {
 
 #[must_use]
 pub fn is_current_mcp_client(key: &str, entry: &Value) -> bool {
-    if is_legacy_bridge_entry(entry) {
+    if own_command_args(entry).is_some_and(|args| args.first() == Some(&"mcp-bridge"))
+        || is_bridge_entry(key, entry)
+    {
         return true;
     }
     let Some(u) = http_mcp_url(entry) else {
@@ -248,9 +254,9 @@ pub(crate) fn servers_at<'a>(doc: &'a Obj, key: &[&str]) -> Option<&'a Obj> {
     o.get(*last)?.as_object()
 }
 
-pub(crate) fn registered_keys_in_raw(harness: &str, raw: &str) -> Vec<String> {
+fn registered_in_raw(harness: &str, raw: &str) -> Vec<(String, Value)> {
     if is_yaml_harness(harness) {
-        return registered_yaml_keys(raw, mcp_key(harness));
+        return registered_yaml(raw, mcp_key(harness));
     }
     let doc: Value = if is_toml_harness(harness) {
         match superaligned_engine::core::toml_json::parse(raw) {
@@ -271,10 +277,23 @@ pub(crate) fn registered_keys_in_raw(harness: &str, raw: &str) -> Vec<String> {
             servers
                 .iter()
                 .filter(|(k, v)| is_current_mcp_client(k, v))
-                .map(|(k, _)| k.clone())
+                .map(|(k, v)| (k.clone(), v.clone()))
                 .collect()
         })
         .unwrap_or_default()
+}
+
+pub(crate) fn registered_keys_in_raw(harness: &str, raw: &str) -> Vec<String> {
+    registered_in_raw(harness, raw)
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect()
+}
+
+pub(crate) fn reaches_cloud_in_raw(harness: &str, raw: &str, cloud_url: &str) -> bool {
+    registered_in_raw(harness, raw).iter().any(|(k, v)| {
+        is_bridge_entry(k, v) || http_mcp_url(v).is_some_and(|u| same_origin(u.as_str(), cloud_url))
+    })
 }
 
 pub(crate) fn is_registered_in_raw(harness: &str, raw: &str) -> bool {
