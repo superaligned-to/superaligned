@@ -14,6 +14,7 @@
   <a href="https://www.npmjs.com/package/@superaligned/sdk"><img alt="npm" src="https://img.shields.io/npm/v/@superaligned/sdk?label=%40superaligned%2Fsdk"></a>
   <a href="https://crates.io/crates/superaligned"><img alt="crates.io" src="https://img.shields.io/crates/v/superaligned"></a>
   <a href="https://superaligned.to/docs/mcp"><img alt="MCP server" src="https://img.shields.io/badge/MCP-server-black"></a>
+  <a href="https://glama.ai/mcp/servers/superaligned-to/superaligned"><img alt="Superaligned on Glama" src="https://glama.ai/mcp/servers/superaligned-to/superaligned/badges/score.svg"></a>
 </p>
 
 <p align="center">
