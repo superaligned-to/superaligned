@@ -136,13 +136,13 @@ fn an_all_superseded_corpus_returns_empty_context_and_says_so() {
         None => panic!("trace missing"),
     };
     assert!(
-        !trace.merged.is_empty(),
-        "the seeds were found; policy is what dropped them"
+        trace.merged.is_empty(),
+        "a closed memory never takes a seed slot"
     );
     assert_eq!(
         trace.dropped.len(),
-        trace.merged.len(),
-        "every seed is dropped with a named reason"
+        2,
+        "both matches were found; policy dropped each with a named reason"
     );
     assert!(
         trace

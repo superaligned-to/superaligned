@@ -11,7 +11,12 @@ use crate::core::entity_type::classify_entity_subtype_in;
 use crate::core::ontology::{PropMatch, prop_matches};
 use crate::core::search::bm25::words;
 use crate::core::search::vector::Vectors;
-use crate::core::temporal::{is_valid_as_of, iso_instant, parse_instant};
+use crate::core::supersession::{
+    SINGLE_VALUE, attribute_identity, changes_value_of, states_replacement_of,
+};
+use crate::core::temporal::{
+    effective_valid_at, is_indexable, is_valid_as_of, iso_instant, parse_instant,
+};
 use crate::core::types::{MemoryFile, MemoryOrigin, MemoryStatus, SupersessionCause};
 use crate::core::vocab::{Vocabulary, default_dormancy_days};
 use crate::service::fault::Fault;
@@ -138,6 +143,40 @@ fn already_linked_contradicts(a: &MemoryFile, b_id: &str) -> bool {
     })
 }
 
+fn stated_at(file: &MemoryFile) -> f64 {
+    effective_valid_at(&file.frontmatter)
+        .and_then(parse_instant)
+        .unwrap_or(f64::NEG_INFINITY)
+}
+
+fn attribute_pairs(file: &MemoryFile) -> Vec<(String, String)> {
+    let attributes = file.frontmatter.get("structuredAttributes");
+    attributes
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| {
+            let text = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            (key.clone(), text)
+        })
+        .collect()
+}
+
+fn states_another_value(a: &MemoryFile, b: &MemoryFile) -> bool {
+    let attributes = |file: &MemoryFile| {
+        file.frontmatter
+            .get("structuredAttributes")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let (a, b) = (attributes(a), attributes(b));
+    a.iter()
+        .any(|(key, value)| b.get(key).is_some_and(|other| other != value))
+}
+
 fn is_consolidatable_category(cat: &str) -> bool {
     matches!(
         cat,
@@ -258,6 +297,7 @@ fn large_bucket_vector_neighbors(
 
 struct PlanInput {
     live: Vec<MemoryFile>,
+    single_valued: HashSet<String>,
     vectors: Vectors,
     proj: Option<Arc<Projection>>,
     vocab: Arc<Vocabulary>,
@@ -274,6 +314,7 @@ struct PlanInput {
 fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
     let PlanInput {
         live,
+        single_valued,
         vectors,
         proj,
         vocab,
@@ -350,6 +391,7 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
             }
             if other.frontmatter.category_name().unwrap_or("fact") != base_cat
                 || workspace_key(other) != base_ws
+                || cluster.iter().any(|m| states_another_value(m, other))
             {
                 continue;
             }
@@ -474,7 +516,9 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
                 let Some(other_id) = other.frontmatter.id() else {
                     continue;
                 };
-                if visited.contains(other_id) {
+                if visited.contains(other_id)
+                    || cluster.iter().any(|m| states_another_value(m, other))
+                {
                     continue;
                 }
                 let sim = match (tokens.get(base_id), tokens.get(other_id)) {
@@ -530,6 +574,19 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
             if let Some(scope) = canonical.frontmatter.scope() {
                 write_op.scope = Some(scope.to_owned());
             }
+            let latest_first = {
+                let mut members = cluster.clone();
+                members.sort_by(|a, b| stated_at(b).total_cmp(&stated_at(a)));
+                members
+            };
+            write_op.valid_at = latest_first
+                .first()
+                .and_then(|m| effective_valid_at(&m.frontmatter))
+                .map(str::to_owned);
+            write_op.structured_attributes = latest_first
+                .iter()
+                .map(|m| attribute_pairs(m))
+                .find(|pairs| !pairs.is_empty());
             write_op.derived_from = Some(member_ids.clone());
             write_op.consolidated = true;
             write_op.supersedes = member_ids.clone();
@@ -578,7 +635,13 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
                     continue;
                 }
                 let b_neg = has_negation_cue(&b.content);
-                if a_neg == b_neg {
+                let replaced = [(*a, b), (b, *a)].into_iter().any(|(newer, older)| {
+                    states_replacement_of(newer, older)
+                        || (changes_value_of(newer, older)
+                            && attribute_identity(&newer.frontmatter)
+                                .is_some_and(|identity| single_valued.contains(&identity)))
+                });
+                if a_neg == b_neg && !replaced {
                     continue;
                 }
                 if already_linked_contradicts(a, b_id) || already_linked_contradicts(b, a_id) {
@@ -588,7 +651,9 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
                     (Some(ta), Some(tb)) => jaccard(ta, tb),
                     _ => 0.0,
                 };
-                if !(CONTRADICTION_JACCARD_MIN..CONTRADICTION_JACCARD_MAX).contains(&sim) {
+                if !replaced
+                    && !(CONTRADICTION_JACCARD_MIN..CONTRADICTION_JACCARD_MAX).contains(&sim)
+                {
                     continue;
                 }
                 let pair = if a_id < b_id {
@@ -679,6 +744,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let budget = opts.limit.clamp(1, MAX_CONSOLIDATE_LIMIT);
         let now_ms = (self.clock.wall_ms)();
         let all = self.storage.read_all_memories(Some(&namespace)).await?;
+        let single_valued: HashSet<String> = all
+            .iter()
+            .filter(|f| {
+                is_indexable(&f.frontmatter)
+                    && f.frontmatter.get(SINGLE_VALUE) == Some(&Value::Bool(true))
+            })
+            .filter_map(|f| attribute_identity(&f.frontmatter))
+            .collect();
         let live: Vec<MemoryFile> = all
             .into_iter()
             .filter(|f| {
@@ -711,6 +784,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let threshold = usize::try_from(self.learning.corroboration_threshold).unwrap_or(2);
         let plan_input = PlanInput {
             live,
+            single_valued,
             vectors,
             proj,
             vocab: Arc::clone(&self.vocab),

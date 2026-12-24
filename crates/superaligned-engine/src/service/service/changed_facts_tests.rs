@@ -22,20 +22,52 @@ use super::{
     ServiceDeps, WriteCondition,
 };
 
-const RECORDED_KNOWN_BAD_BASELINE: [ModeCounts; 2] = [
+const RECORDED_KNOWN_BAD_BASELINE: [ModeCounts; 6] = [
     ModeCounts {
         mode: Mode::ExplicitSupersede,
+        unrelated_facts: 0,
         old_still_recalled: 0,
-        new_recalled: 25,
+        new_recalled: 52,
         controls_wrongly_hidden: 5,
     },
     ModeCounts {
         mode: Mode::PlainThenConsolidate,
+        unrelated_facts: 0,
         old_still_recalled: 30,
-        new_recalled: 19,
+        new_recalled: 26,
         controls_wrongly_hidden: 3,
     },
+    ModeCounts {
+        mode: Mode::ExplicitSupersede,
+        unrelated_facts: UNRELATED_FACTS,
+        old_still_recalled: 0,
+        new_recalled: 49,
+        controls_wrongly_hidden: 3,
+    },
+    ModeCounts {
+        mode: Mode::PlainThenConsolidate,
+        unrelated_facts: UNRELATED_FACTS,
+        old_still_recalled: 48,
+        new_recalled: 45,
+        controls_wrongly_hidden: 1,
+    },
+    ModeCounts {
+        mode: Mode::DeclaredThenPlain,
+        unrelated_facts: 0,
+        old_still_recalled: 0,
+        new_recalled: 33,
+        controls_wrongly_hidden: 6,
+    },
+    ModeCounts {
+        mode: Mode::DeclaredThenPlain,
+        unrelated_facts: UNRELATED_FACTS,
+        old_still_recalled: 0,
+        new_recalled: 51,
+        controls_wrongly_hidden: 4,
+    },
 ];
+
+const UNRELATED_FACTS: usize = 30;
 
 const FIXTURE: &str = include_str!("../../../../../fixtures/changed-facts/cases.json");
 
@@ -52,11 +84,13 @@ const LOW_OVERLAP_JACCARD_BELOW: f64 = 0.25;
 enum Mode {
     ExplicitSupersede,
     PlainThenConsolidate,
+    DeclaredThenPlain,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ModeCounts {
     mode: Mode,
+    unrelated_facts: usize,
     old_still_recalled: usize,
     new_recalled: usize,
     controls_wrongly_hidden: usize,
@@ -208,7 +242,8 @@ impl IsolatedGraph {
         self.clock.set(at);
         let mut op = BatchWriteOp::new(&fact.text, &fact.category);
         op.entity_ref = Some(fact.entity.clone());
-        op.structured_attributes = Some(vec![(fact.attribute.clone(), fact.value.clone())]);
+        op.structured_attributes = (!fact.attribute.is_empty())
+            .then(|| vec![(fact.attribute.clone(), fact.value.clone())]);
         op.valid_at = Some(fact.valid_at.clone());
         op.workspace.clone_from(&fact.workspace);
         op.condition = condition;
@@ -296,13 +331,15 @@ impl IsolatedGraph {
     }
 
     async fn write_in_arrival_order(&self, mode: Mode, first: &Fact, second: &Fact) {
-        let condition = || match mode {
-            Mode::ExplicitSupersede => WriteCondition::SupersedeByKey { cause: None },
-            Mode::PlainThenConsolidate => WriteCondition::Always,
+        let explicit = WriteCondition::SupersedeByKey { cause: None };
+        let (first_condition, second_condition) = match mode {
+            Mode::ExplicitSupersede => (explicit.clone(), explicit),
+            Mode::PlainThenConsolidate => (WriteCondition::Always, WriteCondition::Always),
+            Mode::DeclaredThenPlain => (explicit, WriteCondition::Always),
         };
-        self.write(FIRST_WRITE_AT, first, condition()).await;
-        self.write(SECOND_WRITE_AT, second, condition()).await;
-        if mode == Mode::PlainThenConsolidate {
+        self.write(FIRST_WRITE_AT, first, first_condition).await;
+        self.write(SECOND_WRITE_AT, second, second_condition).await;
+        if mode != Mode::ExplicitSupersede {
             self.consolidate().await;
         }
     }
@@ -311,11 +348,12 @@ impl IsolatedGraph {
 struct Measured {
     counts: ModeCounts,
     reversals_not_replaced: Vec<String>,
+    new_facts_retired: Vec<String>,
     kinds_with_retired_controls: BTreeMap<ControlKind, usize>,
     report: String,
 }
 
-async fn measure(mode: Mode) -> Measured {
+async fn measure(mode: Mode, unrelated_facts: usize) -> Measured {
     let dir = temp_dir("superaligned-changed-facts-");
     let Fixture {
         reversals,
@@ -325,8 +363,15 @@ async fn measure(mode: Mode) -> Measured {
     let mut old_still_recalled = Vec::new();
     let mut new_missing = Vec::new();
     let mut reversals_not_replaced = Vec::new();
+    let mut new_facts_retired = Vec::new();
     for (index, case) in reversals.iter().enumerate() {
         let graph = IsolatedGraph::open(&dir, &format!("reversal_{index}"));
+        let unrelated = reversals.iter().filter(|other| other.id != case.id);
+        for other in unrelated.take(unrelated_facts) {
+            graph
+                .write(FIRST_WRITE_AT, &other.new, WriteCondition::Always)
+                .await;
+        }
         graph
             .write_in_arrival_order(mode, &case.old, &case.new)
             .await;
@@ -334,6 +379,9 @@ async fn measure(mode: Mode) -> Measured {
             || !graph.is_stored_active(&case.new.text).await
         {
             reversals_not_replaced.push(case.id.clone());
+        }
+        if !graph.is_stored_active(&case.new.text).await {
+            new_facts_retired.push(case.id.clone());
         }
         let recalled = graph
             .recalled_texts(&case.question, case.new.workspace.as_deref())
@@ -355,6 +403,11 @@ async fn measure(mode: Mode) -> Measured {
     let mut kinds_with_retired_controls = BTreeMap::new();
     for (index, case) in controls.iter().enumerate() {
         let graph = IsolatedGraph::open(&dir, &format!("control_{index}"));
+        for other in reversals.iter().take(unrelated_facts) {
+            graph
+                .write(FIRST_WRITE_AT, &other.new, WriteCondition::Always)
+                .await;
+        }
         graph
             .write_in_arrival_order(mode, &case.first.fact(), &case.second.fact())
             .await;
@@ -383,12 +436,13 @@ async fn measure(mode: Mode) -> Measured {
 
     let counts = ModeCounts {
         mode,
+        unrelated_facts,
         old_still_recalled: old_still_recalled.len(),
         new_recalled: reversals.len() - new_missing.len(),
         controls_wrongly_hidden: controls_hidden.len(),
     };
     let mut report = format!(
-        "changed facts, {mode:?}: old still recalled {}/{}, new recalled {}/{}, controls wrongly hidden {}/{}",
+        "changed facts, {mode:?} among {unrelated_facts} unrelated: old still recalled {}/{}, new recalled {}/{}, controls wrongly hidden {}/{}",
         counts.old_still_recalled,
         reversals.len(),
         counts.new_recalled,
@@ -409,17 +463,18 @@ async fn measure(mode: Mode) -> Measured {
     Measured {
         counts,
         reversals_not_replaced,
+        new_facts_retired,
         kinds_with_retired_controls,
         report,
     }
 }
 
-async fn assert_matches_recorded_baseline(mode: Mode) -> Measured {
+async fn assert_matches_recorded_baseline(mode: Mode, unrelated_facts: usize) -> Measured {
     let recorded = RECORDED_KNOWN_BAD_BASELINE
         .into_iter()
-        .find(|counts| counts.mode == mode)
+        .find(|counts| counts.mode == mode && counts.unrelated_facts == unrelated_facts)
         .unwrap_or_else(|| panic!("no recorded baseline for {mode:?}"));
-    let measured = measure(mode).await;
+    let measured = measure(mode, unrelated_facts).await;
     println!("{}", measured.report);
     assert_eq!(measured.counts, recorded, "{}", measured.report);
     measured
@@ -427,7 +482,7 @@ async fn assert_matches_recorded_baseline(mode: Mode) -> Measured {
 
 #[tokio::test]
 async fn explicit_supersede_replaces_every_reversal_and_retires_only_multi_valued_controls() {
-    let measured = assert_matches_recorded_baseline(Mode::ExplicitSupersede).await;
+    let measured = assert_matches_recorded_baseline(Mode::ExplicitSupersede, 0).await;
     assert_eq!(
         measured.reversals_not_replaced,
         Vec::<String>::new(),
@@ -444,7 +499,112 @@ async fn explicit_supersede_replaces_every_reversal_and_retires_only_multi_value
 
 #[tokio::test]
 async fn plain_then_consolidate_recall_matches_recorded_known_bad_baseline() {
-    assert_matches_recorded_baseline(Mode::PlainThenConsolidate).await;
+    let measured = assert_matches_recorded_baseline(Mode::PlainThenConsolidate, 0).await;
+    assert_eq!(
+        measured.new_facts_retired,
+        Vec::<String>::new(),
+        "{}",
+        measured.report
+    );
+}
+
+#[tokio::test]
+async fn explicit_supersede_among_unrelated_facts_matches_the_recorded_baseline() {
+    assert_matches_recorded_baseline(Mode::ExplicitSupersede, UNRELATED_FACTS).await;
+}
+
+#[tokio::test]
+async fn plain_then_consolidate_among_unrelated_facts_matches_the_recorded_baseline() {
+    assert_matches_recorded_baseline(Mode::PlainThenConsolidate, UNRELATED_FACTS).await;
+}
+
+#[tokio::test]
+async fn a_plain_change_of_a_declared_attribute_matches_the_recorded_baseline() {
+    assert_matches_recorded_baseline(Mode::DeclaredThenPlain, 0).await;
+}
+
+#[tokio::test]
+async fn a_plain_change_of_a_declared_attribute_among_unrelated_facts_matches_the_baseline() {
+    assert_matches_recorded_baseline(Mode::DeclaredThenPlain, UNRELATED_FACTS).await;
+}
+
+#[tokio::test]
+async fn a_fact_merged_from_duplicates_keeps_its_date_and_can_still_be_replaced() {
+    let dir = temp_dir("superaligned-changed-facts-merged-");
+    let graph = IsolatedGraph::open(&dir, "merged");
+    let stated = |value: &str, text: &str, valid_at: &str| Fact {
+        entity: "service:checkout".to_owned(),
+        attribute: "session_store".to_owned(),
+        value: value.to_owned(),
+        text: text.to_owned(),
+        valid_at: valid_at.to_owned(),
+        category: "decision".to_owned(),
+        workspace: None,
+    };
+    let restated = Fact {
+        attribute: String::new(),
+        ..stated(
+            "",
+            "Checkout keeps all user sessions in a shared Redis cluster.",
+            "2026-02-12T00:00:00.000Z",
+        )
+    };
+    let detailed = stated(
+        "redis",
+        "Checkout keeps user sessions in a shared Redis cluster.",
+        "2026-01-12T00:00:00.000Z",
+    );
+    let elsewhere = Fact {
+        workspace: Some("atlas".to_owned()),
+        ..stated(
+            "redis",
+            "Atlas checkout sessions sit in Redis.",
+            "2025-12-01T00:00:00.000Z",
+        )
+    };
+    for (fact, condition) in [
+        (&elsewhere, WriteCondition::Always),
+        (&detailed, WriteCondition::SupersedeByKey { cause: None }),
+        (&restated, WriteCondition::Always),
+    ] {
+        graph.write(FIRST_WRITE_AT, fact, condition).await;
+    }
+    graph.consolidate().await;
+    assert!(graph.is_stored_active(&elsewhere.text).await);
+    let open: Vec<_> = graph
+        .svc
+        .storage()
+        .read_all_memories(Some(graph.graph.as_str()))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .filter(|memory| memory.frontmatter.invalid_at().is_none())
+        .filter(|memory| memory.content != elsewhere.text)
+        .collect();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].content, restated.text);
+    assert_eq!(
+        open[0].frontmatter.valid_at(),
+        Some("2026-02-12T00:00:00.000Z")
+    );
+
+    let current = stated(
+        "signed_cookies",
+        "Checkout user sessions travel in signed cookies.",
+        "2026-05-14T00:00:00.000Z",
+    );
+    graph
+        .write(
+            RECALL_AT,
+            &current,
+            WriteCondition::SupersedeByKey { cause: None },
+        )
+        .await;
+    let recalled = graph
+        .recalled_texts("Where does checkout keep user sessions?", None)
+        .await;
+    assert!(recalled.contains(&current.text), "{recalled:?}");
+    assert!(!recalled.contains(&restated.text), "{recalled:?}");
 }
 
 fn word_overlap(a: &str, b: &str) -> f64 {
