@@ -24,7 +24,18 @@ pub fn bearer_for_url(home: &str, env: &Env, url: &str) -> Bearer {
 
 #[must_use]
 pub fn is_cloud_url(home: &str, url: &str) -> bool {
-    same_origin(url, DEFAULT_CLOUD_URL) || load(home).is_some_and(|p| same_origin(&p.url, url))
+    same_origin(url, DEFAULT_CLOUD_URL)
+        || active(home).is_some_and(|p| {
+            let has_account = p.client_id.is_some() || p.user_email.is_some();
+            has_account && same_origin(&p.url, url)
+        })
+}
+
+#[must_use]
+pub fn stored_key(home: &str, url: &str) -> Option<String> {
+    load(home)
+        .filter(|p| p.client_id.is_none() && same_origin(&p.url, url))
+        .map(|p| p.token)
 }
 
 #[must_use]

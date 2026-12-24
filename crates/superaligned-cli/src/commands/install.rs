@@ -4,7 +4,7 @@ use aclp_hooks::{HarnessId, OpenclawPluginConfig, Support, adapter_for};
 use superaligned_engine::service::config::Config;
 
 use crate::args::{has, last_of, parse_long};
-use crate::cloud::{Bearer, is_cloud_url, is_loopback_host};
+use crate::cloud::{Bearer, is_cloud_url, is_loopback_host, stored_key};
 use crate::commands::hook::hook_env_from_sys;
 use crate::harness::aclp::{
     DEFAULT_ACLP_SERVER_NAME, all_connectable_harnesses, apply_connect_with_openclaw,
@@ -117,11 +117,15 @@ fn resolve_connect_args(
     let cloud = server
         .as_deref()
         .is_some_and(|s| is_cloud_url(&sys.home, s));
-    let token = env_settings.token.filter(|_| !cloud);
-    let has_credentials = match server.as_deref() {
-        Some(s) if cloud => Bearer::for_url(&sys.home, s).is_some(),
-        _ => token.is_some(),
+    let token = if cloud {
+        None
+    } else {
+        env_settings
+            .token
+            .or_else(|| stored_key(&sys.home, server.as_deref()?))
     };
+    let has_session = |s: &str| cloud && Bearer::for_url(&sys.home, s).is_some();
+    let has_credentials = token.is_some() || server.as_deref().is_some_and(has_session);
     let aclp_url = resolve_aclp_url_with_env(last_of(&parsed, "--aclp-url"), &sys.home, &sys.env)?;
     let server_name = validate_server_name(
         last_of(&parsed, "--server-name").unwrap_or(DEFAULT_ACLP_SERVER_NAME),
@@ -2045,6 +2049,41 @@ mod tests {
 
             let _ = std::fs::remove_dir_all(&sys.home);
         }
+    }
+
+    #[test]
+    fn connect_keeps_the_header_for_a_self_hosted_server_with_a_saved_key() {
+        let url = "https://memory.example";
+        let mut sys = home("self-hosted-key");
+        let auth = |sys: &Sys| {
+            let res = run_install(None, &args(&["cursor", "--url", url]), sys);
+            assert_eq!(res.exit_code, 0, "{:?}", res.err);
+            assert!(!res.out.join("\n").contains("signs in"), "{:?}", res.out);
+            let path = mcp_config_path_in("cursor", &sys.home, &sys.env);
+            let raw = std::fs::read_to_string(&path).unwrap_or_default();
+            let doc: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+            doc["mcpServers"]["superaligned"]["headers"]["Authorization"].clone()
+        };
+        let mut profile = crate::cloud::CloudProfile {
+            url: url.to_owned(),
+            token: "self_key".to_owned(),
+            active: true,
+            ..crate::cloud::CloudProfile::default()
+        };
+        for active in [true, false] {
+            profile.active = active;
+            crate::cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(auth(&sys), "Bearer self_key", "active: {active}");
+        }
+
+        profile.client_id = Some("superaligned-cli".to_owned());
+        crate::cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(auth(&sys), serde_json::Value::Null);
+        sys.env
+            .insert("SUPERALIGNED_TOKEN".to_owned(), "env_key".to_owned());
+        assert_eq!(auth(&sys), "Bearer env_key");
+
+        let _ = std::fs::remove_dir_all(&sys.home);
     }
 
     #[test]
