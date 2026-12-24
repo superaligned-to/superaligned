@@ -1,55 +1,15 @@
-use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
-use superaligned_engine::core::content_hash::sha256_hex;
+pub use superaligned_migrate::{ContextPack, ExportNode, render_markdown};
+use superaligned_migrate::{
+    EndpointConfig, RetryPolicy, export_pack, fetch_export_nodes, import_pack, verify_pack,
+};
 
 use crate::args::has;
 use crate::commands::tool::{base_of, token_of};
 use crate::graph_state::{active_graph, parse_graph_name};
-use crate::http::{client, failure_text};
 use crate::result::CommandResult;
 use crate::sys::Sys;
-
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
-
-const PACK_VERSION: u32 = 1;
-
-const PAGE_LIMIT: usize = 1000;
-
-const APPLY_CHUNK_SIZE: usize = 25;
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct ExportNode {
-    pub id: String,
-    pub category: String,
-    pub content: String,
-    pub status: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub origin: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entity_ref: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<String>,
-    #[serde(default, skip_serializing_if = "Map::is_empty")]
-    pub properties: Map<String, Value>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct ContextPack {
-    pub version: u32,
-    pub name: String,
-    pub graph: String,
-    pub exported_at: String,
-    pub sha256: String,
-    pub nodes: Vec<ExportNode>,
-    #[serde(default)]
-    pub edges: Vec<Value>,
-}
 
 fn export_usage() -> Vec<String> {
     vec![
@@ -62,187 +22,22 @@ fn export_usage() -> Vec<String> {
 fn pack_usage() -> Vec<String> {
     vec![
         "Usage:".to_owned(),
-        "  superaligned pack export --out <file.sapack.json> [--name <label>] [--graph <name>] [--url <url>]".to_owned(),
-        "  superaligned pack import <file.sapack.json> [--graph <name>] [--dry-run] [--url <url>]".to_owned(),
+        "  superaligned pack export --out <file.sapack.json> [--name <label>] [--graph <name>] [--include-candidates] [--include-history] [--url <url>]".to_owned(),
+        "  superaligned pack import <file.sapack.json> [--graph <name>] [--dry-run] [--scrub-pii] [--url <url>]".to_owned(),
         "".to_owned(),
-        "Create or import portable, checksum-verified Superaligned Context Packs.".to_owned(),
+        "Create or import portable, lossless, checksum-verified Superaligned Context Packs.".to_owned(),
     ]
 }
 
-fn str_field(obj: &Map<String, Value>, keys: &[&str]) -> Option<String> {
-    for k in keys {
-        if let Some(s) = obj.get(*k).and_then(Value::as_str) {
-            let trimmed = s.trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_owned());
-            }
-        }
-    }
-    None
-}
-
-fn normalize_export_node(raw: &Value) -> Option<ExportNode> {
-    let obj = raw.as_object()?;
-    let id = str_field(obj, &["id"])?;
-    let props = obj
-        .get("properties")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let content = str_field(obj, &["content", "label"])
-        .or_else(|| str_field(&props, &["content", "name", "title"]))
-        .unwrap_or_default();
-    let category = str_field(obj, &["type", "category"])
-        .or_else(|| str_field(&props, &["category"]))
-        .unwrap_or_else(|| "fact".to_owned());
-    let status = str_field(obj, &["status"])
-        .or_else(|| str_field(&props, &["status"]))
-        .unwrap_or_else(|| "active".to_owned());
-    let origin = str_field(obj, &["origin"]).or_else(|| str_field(&props, &["origin"]));
-    let workspace = str_field(obj, &["workspace"]).or_else(|| str_field(&props, &["workspace"]));
-    let entity_ref =
-        str_field(obj, &["about"]).or_else(|| str_field(&props, &["about", "entity_ref"]));
-    let created_at = str_field(obj, &["created_at", "createdAt", "recorded_at"]);
-    Some(ExportNode {
-        id,
-        category,
-        content,
-        status,
-        origin,
-        workspace,
-        entity_ref,
-        created_at,
-        properties: props,
-    })
-}
-
-async fn fetch_paged_collection(
-    http: &reqwest::Client,
-    server_url: &str,
-    token: Option<&str>,
-    graph: &str,
-    collection: &str,
-) -> Result<Vec<Value>, String> {
-    let base = server_url.trim_end_matches('/');
-    let mut items: Vec<Value> = Vec::new();
-    let mut offset = 0usize;
-
-    loop {
-        let url =
-            format!("{base}/v1/graphs/{graph}/{collection}?limit={PAGE_LIMIT}&offset={offset}");
-        let mut req = http.get(&url).timeout(REQUEST_TIMEOUT);
-        if let Some(tok) = token.filter(|t| !t.trim().is_empty()) {
-            req = req.bearer_auth(tok);
-        }
-
-        let res = req.send().await.map_err(|e| {
-            format!(
-                "{server_url}: {}; is `superaligned serve` running there?",
-                failure_text(&e)
-            )
-        })?;
-
-        let status = res.status().as_u16();
-        let body = res.text().await.unwrap_or_default();
-        if !(200..300).contains(&status) {
-            return Err(format!("HTTP {status}: {}", body.trim()));
-        }
-
-        let parsed: Value =
-            serde_json::from_str(&body).map_err(|e| format!("invalid {collection} JSON: {e}"))?;
-        let page = parsed
-            .as_array()
-            .or_else(|| parsed.get(collection).and_then(Value::as_array))
-            .cloned()
-            .unwrap_or_default();
-        let page_len = page.len();
-        items.extend(page);
-
-        let has_more = parsed
-            .get("has_more")
-            .and_then(Value::as_bool)
-            .unwrap_or(page_len >= PAGE_LIMIT);
-        if !has_more {
-            break;
-        }
-
-        let next_offset = parsed
-            .get("next_offset")
-            .and_then(Value::as_u64)
-            .and_then(|v| usize::try_from(v).ok());
-
-        match next_offset {
-            Some(next) if next > offset => offset = next,
-            Some(_) => break,
-            None if page_len == 0 => break,
-            None => offset = offset.saturating_add(page_len),
-        }
-    }
-
-    Ok(items)
-}
-
-async fn fetch_graph_snapshot(
-    server_url: &str,
-    token: Option<&str>,
-    graph: &str,
-) -> Result<(Vec<ExportNode>, Vec<Value>), String> {
-    let http = client()?;
-    let raw_nodes = fetch_paged_collection(&http, server_url, token, graph, "nodes").await?;
-    let nodes: Vec<ExportNode> = raw_nodes.iter().filter_map(normalize_export_node).collect();
-    let edges = fetch_paged_collection(&http, server_url, token, graph, "edges").await?;
-    Ok((nodes, edges))
-}
-
-pub fn render_markdown(graph: &str, nodes: &[ExportNode]) -> String {
-    let mut grouped: BTreeMap<String, Vec<&ExportNode>> = BTreeMap::new();
-    for n in nodes {
-        grouped.entry(n.category.clone()).or_default().push(n);
-    }
-    let mut out = String::new();
-    out.push_str("---\n");
-    out.push_str(&format!("graph: {graph}\n"));
-    out.push_str(&format!("memories: {}\n", nodes.len()));
-    out.push_str("---\n\n");
-    out.push_str(&format!("# Superaligned Memory Export ({graph})\n\n"));
-    for (category, items) in grouped {
-        out.push_str(&format!("## {category}\n\n"));
-        for item in items {
-            let mut meta = vec![format!("id:{}", item.id), format!("status:{}", item.status)];
-            if let Some(ref ws) = item.workspace {
-                meta.push(format!("workspace:{ws}"));
-            }
-            if let Some(ref ent) = item.entity_ref {
-                meta.push(format!("about:{ent}"));
-            }
-            out.push_str(&format!(
-                "- {} ({})\n",
-                item.content.replace('\n', " "),
-                meta.join(", ")
-            ));
-        }
-        out.push('\n');
-    }
-    out
-}
-
 pub fn render_jsonl(nodes: &[ExportNode]) -> Result<String, String> {
-    let mut lines = Vec::with_capacity(nodes.len());
-    for n in nodes {
-        let line = serde_json::to_string(n).map_err(|e| format!("serialize failed: {e}"))?;
-        lines.push(line);
-    }
-    let mut out = lines.join("\n");
-    if !out.is_empty() {
-        out.push('\n');
-    }
-    Ok(out)
+    superaligned_migrate::render_jsonl(nodes).map_err(|e| e.to_string())
 }
 
-pub fn compute_pack_checksum(nodes: &[ExportNode], edges: &[Value]) -> Result<String, String> {
-    let canonical = serde_json::to_string(&json!({ "nodes": nodes, "edges": edges }))
-        .map_err(|e| format!("pack checksum serialize failed: {e}"))?;
-    Ok(sha256_hex(&canonical))
+pub fn compute_pack_checksum(
+    nodes: &[ExportNode],
+    edges: &[serde_json::Value],
+) -> Result<String, String> {
+    superaligned_migrate::compute_pack_checksum(nodes, edges).map_err(|e| e.to_string())
 }
 
 fn write_or_return(
@@ -339,10 +134,11 @@ pub async fn run_export(
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let token = token_of(&server_url, sys);
+    let ep = EndpointConfig::new(server_url, token);
 
-    let (nodes, _edges) = match fetch_graph_snapshot(&server_url, token.as_deref(), &graph).await {
+    let nodes = match fetch_export_nodes(&ep, &graph, RetryPolicy::default()).await {
         Ok(v) => v,
-        Err(e) => return CommandResult::fail(vec![e]),
+        Err(e) => return CommandResult::fail(vec![e.to_string()]),
     };
     let count = nodes.len();
     let body = if format == "jsonl" {
@@ -386,6 +182,8 @@ async fn run_pack_export(
     let mut name_arg: Option<String> = None;
     let mut graph_arg: Option<String> = None;
     let mut url_arg: Option<String> = None;
+    let mut include_candidates = false;
+    let mut include_history = false;
 
     let mut i = 0;
     while i < argv.len() {
@@ -393,6 +191,20 @@ async fn run_pack_export(
         i += 1;
         let eq = tok.find('=');
         let name = eq.map_or(tok, |idx| &tok[..idx]);
+        if name == "--include-candidates" {
+            if eq.is_some() {
+                return CommandResult::fail(vec!["--include-candidates takes no value".to_owned()]);
+            }
+            include_candidates = true;
+            continue;
+        }
+        if name == "--include-history" {
+            if eq.is_some() {
+                return CommandResult::fail(vec!["--include-history takes no value".to_owned()]);
+            }
+            include_history = true;
+            continue;
+        }
         if !matches!(name, "--out" | "--name" | "--graph" | "--url") {
             return CommandResult::fail(vec![format!("unknown flag: {name}")]);
         }
@@ -427,40 +239,42 @@ async fn run_pack_export(
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let token = token_of(&server_url, sys);
-    let (nodes, edges) = match fetch_graph_snapshot(&server_url, token.as_deref(), &graph).await {
-        Ok(v) => v,
-        Err(e) => return CommandResult::fail(vec![e]),
+    let ep = EndpointConfig::new(server_url, token);
+
+    let pack = match export_pack(
+        &ep,
+        &graph,
+        name_arg.as_deref(),
+        include_candidates,
+        include_history,
+        RetryPolicy::default(),
+    )
+    .await
+    {
+        Ok(p) => p,
+        Err(e) => return CommandResult::fail(vec![e.to_string()]),
     };
-    let active_nodes: Vec<ExportNode> =
-        nodes.into_iter().filter(|n| n.status == "active").collect();
-    let checksum = match compute_pack_checksum(&active_nodes, &edges) {
-        Ok(h) => h,
-        Err(e) => return CommandResult::fail(vec![e]),
-    };
-    let pack = ContextPack {
-        version: PACK_VERSION,
-        name: name_arg.unwrap_or_else(|| graph.clone()),
-        graph: graph.clone(),
-        exported_at: chrono::Utc::now().to_rfc3339(),
-        sha256: checksum,
-        nodes: active_nodes,
-        edges,
-    };
+
     let mut rendered = match serde_json::to_string_pretty(&pack) {
         Ok(s) => s,
         Err(e) => return CommandResult::fail(vec![format!("pack serialize failed: {e}")]),
     };
     rendered.push('\n');
-    write_or_return(
-        out_path.as_deref(),
-        &sys.cwd,
-        rendered,
+    let summary = if pack.entities.is_empty() {
         format!(
             "packed {} active memories from graph {graph} (sha256: {})",
             pack.nodes.len(),
             &pack.sha256[..pack.sha256.len().min(12)]
-        ),
-    )
+        )
+    } else {
+        format!(
+            "packed {} entities and {} memories from graph {graph} (sha256: {})",
+            pack.entities.len(),
+            pack.nodes.len(),
+            &pack.sha256[..pack.sha256.len().min(12)]
+        )
+    };
+    write_or_return(out_path.as_deref(), &sys.cwd, rendered, summary)
 }
 
 async fn run_pack_import(
@@ -472,6 +286,7 @@ async fn run_pack_import(
     let mut graph_arg: Option<String> = None;
     let mut url_arg: Option<String> = None;
     let mut dry_run = false;
+    let mut scrub_pii = false;
 
     let mut i = 0;
     while i < argv.len() {
@@ -488,6 +303,10 @@ async fn run_pack_import(
         let name = eq.map_or(tok, |idx| &tok[..idx]);
         if name == "--dry-run" {
             dry_run = true;
+            continue;
+        }
+        if name == "--scrub-pii" {
+            scrub_pii = true;
             continue;
         }
         if !matches!(name, "--graph" | "--url") {
@@ -526,20 +345,14 @@ async fn run_pack_import(
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![format!("invalid pack JSON: {e}")]),
     };
-    if pack.version != PACK_VERSION {
-        return CommandResult::fail(vec![format!(
-            "unsupported pack version {} (expected {PACK_VERSION})",
-            pack.version
-        )]);
-    }
-    let expected = match compute_pack_checksum(&pack.nodes, &pack.edges) {
-        Ok(h) => h,
-        Err(e) => return CommandResult::fail(vec![e]),
-    };
-    if expected != pack.sha256 {
-        return CommandResult::fail(vec![
-            "context pack checksum mismatch; refusing to import corrupted bundle".to_owned(),
-        ]);
+    if let Err(err) = verify_pack(&pack) {
+        let msg = match err {
+            superaligned_migrate::MigrateError::ChecksumMismatch { .. } => {
+                "context pack checksum mismatch; refusing to import corrupted bundle".to_owned()
+            }
+            other => other.to_string(),
+        };
+        return CommandResult::fail(vec![msg]);
     }
 
     let graph = match &graph_arg {
@@ -553,14 +366,18 @@ async fn run_pack_import(
         },
     };
     if dry_run {
-        return CommandResult::ok(vec![
+        let mut lines = vec![
             format!("pack: {} (v{})", pack.name, pack.version),
             format!("target graph: {graph}"),
             format!("verified sha256: {}", pack.sha256),
-            format!("memories ready to import: {}", pack.nodes.len()),
-            format!("edges ready to import: {}", pack.edges.len()),
-            "dry run: no memories were imported".to_owned(),
-        ]);
+        ];
+        if !pack.entities.is_empty() {
+            lines.push(format!("entities ready to import: {}", pack.entities.len()));
+        }
+        lines.push(format!("memories ready to import: {}", pack.nodes.len()));
+        lines.push(format!("edges ready to import: {}", pack.edges.len()));
+        lines.push("dry run: no memories were imported".to_owned());
+        return CommandResult::ok(lines);
     }
 
     let server_url = match base_of(explicit_config, url_arg.as_deref(), sys) {
@@ -568,164 +385,36 @@ async fn run_pack_import(
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let token = token_of(&server_url, sys);
-    let http = match client() {
-        Ok(c) => c,
-        Err(e) => return CommandResult::fail(vec![e]),
+    let ep = EndpointConfig::new(server_url, token);
+
+    let report = match import_pack(&ep, &graph, &pack, scrub_pii, RetryPolicy::default()).await {
+        Ok(r) => r,
+        Err(e) => return CommandResult::fail(vec![e.to_string()]),
     };
-    let apply_url = format!(
-        "{}/v1/graphs/{graph}/apply",
-        server_url.trim_end_matches('/')
-    );
-    let sha16 = &pack.sha256[..16.min(pack.sha256.len())];
 
-    let mut id_map: BTreeMap<String, String> = BTreeMap::new();
-    let mut imported = 0usize;
+    let entities_total = report.entities_imported + report.entities_deduplicated;
+    let memories_total = report.memories_imported + report.memories_deduplicated;
+    let edges_total = report.edges_imported + report.edges_deduplicated;
 
-    for (batch_idx, chunk) in pack.nodes.chunks(APPLY_CHUNK_SIZE).enumerate() {
-        let mut ops = Vec::with_capacity(chunk.len());
-        for node in chunk {
-            let mut props = node.properties.clone();
-            props.insert("pack_name".to_owned(), json!(pack.name));
-            props.insert("pack_sha256".to_owned(), json!(pack.sha256));
-            let origin = match node.origin.as_deref() {
-                Some("inferred") => "inferred",
-                _ => "explicit",
-            };
-            let mut op = Map::new();
-            op.insert("op".to_owned(), json!("write"));
-            op.insert("content".to_owned(), json!(node.content));
-            op.insert("category".to_owned(), json!(node.category));
-            op.insert("origin".to_owned(), json!(origin));
-            op.insert("status".to_owned(), json!("active"));
-            op.insert("condition".to_owned(), json!("if_absent_by_hash"));
-            op.insert("properties".to_owned(), Value::Object(props));
-            if let Some(ref ws) = node.workspace {
-                op.insert("workspace".to_owned(), json!(ws));
-            }
-            ops.push(Value::Object(op));
-        }
-
-        let body = json!({
-            "idempotency_key": format!("pack:{graph}:{sha16}:{batch_idx}"),
-            "operations": ops,
-        });
-        let parsed = match post_apply(&http, &apply_url, &server_url, token.as_deref(), &body).await
-        {
-            Ok(v) => v,
-            Err(e) => return CommandResult::fail(vec![e]),
-        };
-
-        if let Some(results) = parsed.get("results").and_then(Value::as_array) {
-            for (node, result) in chunk.iter().zip(results.iter()) {
-                if let Some(target_id) = result_node_id(result) {
-                    id_map.insert(node.id.clone(), target_id.to_owned());
-                }
-            }
-        }
-        imported += chunk.len();
-    }
-
-    let mut edge_ops: Vec<Value> = Vec::new();
-    let mut skipped_edges = 0usize;
-
-    for raw_edge in &pack.edges {
-        match build_add_edge_op(raw_edge, &id_map) {
-            Some(op) => edge_ops.push(op),
-            None => skipped_edges += 1,
-        }
-    }
-
-    let mut imported_edges = 0usize;
-    for (batch_idx, chunk) in edge_ops.chunks(APPLY_CHUNK_SIZE).enumerate() {
-        let body = json!({
-            "idempotency_key": format!("pack:{graph}:{sha16}:edges:{batch_idx}"),
-            "operations": chunk,
-        });
-        if let Err(e) = post_apply(&http, &apply_url, &server_url, token.as_deref(), &body).await {
-            return CommandResult::fail(vec![e]);
-        }
-        imported_edges += chunk.len();
-    }
-
-    CommandResult::ok(vec![format!(
-        "imported {imported} memories and {imported_edges} edges ({skipped_edges} skipped) from pack {} into graph {graph}",
-        pack.name
-    )])
-}
-
-async fn post_apply(
-    http: &reqwest::Client,
-    apply_url: &str,
-    server_url: &str,
-    token: Option<&str>,
-    body: &Value,
-) -> Result<Value, String> {
-    let mut req = http
-        .post(apply_url)
-        .header("content-type", "application/json")
-        .timeout(REQUEST_TIMEOUT)
-        .body(body.to_string());
-    if let Some(tok) = token.filter(|t| !t.trim().is_empty()) {
-        req = req.bearer_auth(tok);
-    }
-
-    let res = req
-        .send()
-        .await
-        .map_err(|e| format!("{server_url}: {}", failure_text(&e)))?;
-    let status = res.status().as_u16();
-    let txt = res.text().await.unwrap_or_default();
-    if !(200..300).contains(&status) {
-        return Err(format!("HTTP {status}: {}", txt.trim()));
-    }
-
-    serde_json::from_str(&txt).map_err(|e| format!("invalid apply JSON: {e}"))
-}
-
-fn result_node_id(result: &Value) -> Option<&str> {
-    let obj = result.as_object()?;
-    match obj.get("kind").and_then(Value::as_str)? {
-        "written" => obj.get("id").and_then(Value::as_str),
-        "deduplicated" => obj.get("kept_id").and_then(Value::as_str),
-        _ => None,
-    }
-}
-
-fn build_add_edge_op(raw_edge: &Value, id_map: &BTreeMap<String, String>) -> Option<Value> {
-    let obj = raw_edge.as_object()?;
-    let kind = obj
-        .get("type")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())?;
-    let from = obj
-        .get("from")
-        .and_then(Value::as_str)
-        .and_then(|id| id_map.get(id))?;
-    let to = obj
-        .get("to")
-        .and_then(Value::as_str)
-        .and_then(|id| id_map.get(id))?;
-
-    let mut op = Map::new();
-    op.insert("op".to_owned(), json!("add_edge"));
-    op.insert("type".to_owned(), json!(kind));
-    op.insert("from".to_owned(), json!(from));
-    op.insert("to".to_owned(), json!(to));
-    if let Some(props) = obj.get("properties").and_then(Value::as_object) {
-        op.insert("properties".to_owned(), Value::Object(props.clone()));
-    }
-    if let Some(valid_at) = obj.get("valid_at").and_then(Value::as_str) {
-        op.insert("valid_at".to_owned(), json!(valid_at));
-    }
-    if let Some(invalid_at) = obj.get("invalid_at").and_then(Value::as_str) {
-        op.insert("invalid_at".to_owned(), json!(invalid_at));
-    }
-    Some(Value::Object(op))
+    let msg = if entities_total == 0 {
+        format!(
+            "imported {memories_total} memories and {edges_total} edges ({} skipped) from pack {} into graph {graph}",
+            report.edges_skipped, pack.name
+        )
+    } else {
+        format!(
+            "imported {entities_total} entities, {memories_total} memories, and {edges_total} edges ({} skipped) from pack {} into graph {graph}",
+            report.edges_skipped, pack.name
+        )
+    };
+    CommandResult::ok(vec![msg])
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{Map, Value, json};
+    use superaligned_migrate::PACK_VERSION_V1;
+
     use super::*;
     use crate::args::strs;
 
@@ -838,7 +527,7 @@ mod tests {
         )
         .await;
         assert_eq!(pk_imp.exit_code, 0, "{:?}", pk_imp.err);
-        assert_eq!(applied.lock().unwrap().len(), 1);
+        assert_eq!(applied.lock().unwrap_or_else(|e| panic!("{e}")).len(), 1);
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }
@@ -1001,6 +690,9 @@ mod tests {
                 workspace: Some("superaligned".to_owned()),
                 entity_ref: None,
                 created_at: None,
+                valid_at: None,
+                invalid_at: None,
+                provenance: Map::new(),
                 properties: Map::new(),
             },
             ExportNode {
@@ -1012,6 +704,9 @@ mod tests {
                 workspace: Some("superaligned".to_owned()),
                 entity_ref: None,
                 created_at: None,
+                valid_at: None,
+                invalid_at: None,
+                provenance: Map::new(),
                 properties: Map::new(),
             },
         ];
@@ -1035,13 +730,15 @@ mod tests {
         ];
         let checksum = compute_pack_checksum(&nodes, &edges).unwrap_or_else(|e| panic!("{e}"));
         let pack = ContextPack {
-            version: PACK_VERSION,
+            version: PACK_VERSION_V1,
             name: "local-copy".to_owned(),
             graph: "default".to_owned(),
             exported_at: "2026-01-01T00:00:00Z".to_owned(),
             sha256: checksum,
             nodes,
+            entities: Vec::new(),
             edges,
+            ontology: None,
         };
         let pack_file = format!("{}/edges.sapack.json", sys.cwd);
         std::fs::write(
@@ -1090,11 +787,177 @@ mod tests {
         assert_eq!(edge_ops.len(), 1);
         assert_eq!(edge_ops[0]["op"], json!("add_edge"));
         assert_eq!(edge_ops[0]["type"], json!("supports"));
+        assert_eq!(edge_ops[0]["condition"], json!("if_absent"));
         assert_eq!(edge_ops[0]["from"], json!("cloud-n1"));
         assert_eq!(edge_ops[0]["to"], json!("cloud-n2"));
         assert_eq!(edge_ops[0]["properties"], json!({ "note": "verified" }));
         assert_eq!(edge_ops[0]["valid_at"], json!("2026-01-01T00:00:00Z"));
         assert_eq!(edge_ops[0]["invalid_at"], json!("2027-01-01T00:00:00Z"));
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn pack_preserves_entities_playbooks_timestamps_and_custom_properties() {
+        let batches: std::sync::Arc<std::sync::Mutex<Vec<Value>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let batches_srv = std::sync::Arc::clone(&batches);
+
+        let stub = crate::commands::test_http::serve(move |req| {
+            let line = req.lines().next().unwrap_or_default();
+            if line.starts_with("GET /v1/graphs/default/nodes") {
+                return (
+                    200,
+                    json!({
+                        "nodes": [
+                            {
+                                "id": "ent-1",
+                                "type": "person",
+                                "properties": { "name": "Alice Chen", "role": "staff" },
+                                "provenance": { "agent": "cursor" }
+                            },
+                            {
+                                "id": "pb-1",
+                                "type": "playbook",
+                                "properties": { "name": "Deploy API", "workspace": "core" },
+                                "provenance": {}
+                            },
+                            {
+                                "id": "step-1",
+                                "type": "step",
+                                "properties": { "title": "Build", "action": "cargo build", "order": 1 },
+                                "provenance": {}
+                            },
+                            {
+                                "id": "mem-1",
+                                "type": "principle",
+                                "content": "Always snapshot before migrating",
+                                "valid_at": "2026-01-01T00:00:00Z",
+                                "properties": {
+                                    "status": "active",
+                                    "pinned": true,
+                                    "custom_tag": "infra"
+                                },
+                                "provenance": { "agent": "claude-code" }
+                            }
+                        ],
+                        "has_more": false
+                    })
+                    .to_string(),
+                );
+            }
+            if line.starts_with("GET /v1/graphs/default/edges") {
+                return (
+                    200,
+                    json!({
+                        "edges": [
+                            {
+                                "id": "e1",
+                                "type": "starts_at",
+                                "from": "pb-1",
+                                "to": "step-1",
+                                "properties": {},
+                                "provenance": {}
+                            }
+                        ],
+                        "has_more": false
+                    })
+                    .to_string(),
+                );
+            }
+            if line.starts_with("POST /v1/graphs/default/apply") {
+                let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+                let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+                let key = parsed
+                    .get("idempotency_key")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                if let Ok(mut g) = batches_srv.lock() {
+                    g.push(parsed);
+                }
+                if key.contains(":entities:") {
+                    return (
+                        200,
+                        json!({
+                            "revision": 1,
+                            "results": [
+                                { "kind": "node_added", "id": "c-ent-1" },
+                                { "kind": "node_added", "id": "c-pb-1" },
+                                { "kind": "node_added", "id": "c-step-1" }
+                            ]
+                        })
+                        .to_string(),
+                    );
+                }
+                if key.contains(":edges:") {
+                    return (
+                        200,
+                        json!({
+                            "revision": 3,
+                            "results": [{ "kind": "edge_added", "id": "c-e1" }]
+                        })
+                        .to_string(),
+                    );
+                }
+                return (
+                    200,
+                    json!({
+                        "revision": 2,
+                        "results": [{ "kind": "written", "id": "c-mem-1", "superseded_ids": [] }]
+                    })
+                    .to_string(),
+                );
+            }
+            (404, json!({ "error": "not found" }).to_string())
+        })
+        .await;
+
+        let sys = temp_sys("lossless-pack");
+        let pack_file = format!("{}/lossless.sapack.json", sys.cwd);
+        let exp = run_pack(
+            &strs(&["export", "--out", &pack_file, "--url", &stub.url]),
+            None,
+            &sys,
+        )
+        .await;
+        assert_eq!(exp.exit_code, 0, "{:?}", exp.err);
+
+        let raw = std::fs::read_to_string(&pack_file).unwrap_or_default();
+        let pack: ContextPack = serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(pack.entities.len(), 3);
+        assert_eq!(pack.nodes.len(), 1);
+        assert_eq!(pack.edges.len(), 1);
+        assert_eq!(
+            pack.nodes[0].valid_at.as_deref(),
+            Some("2026-01-01T00:00:00Z")
+        );
+        assert_eq!(
+            pack.nodes[0].properties.get("custom_tag"),
+            Some(&json!("infra"))
+        );
+
+        let imp = run_pack(
+            &strs(&["import", &pack_file, "--url", &stub.url]),
+            None,
+            &sys,
+        )
+        .await;
+        assert_eq!(imp.exit_code, 0, "{:?}", imp.err);
+        let sent = batches.lock().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(sent.len(), 3, "{:?}", *sent);
+        assert_eq!(sent[0]["operations"][0]["op"], json!("add_node"));
+        assert_eq!(
+            sent[0]["operations"][0]["condition"],
+            json!("if_absent_by_name")
+        );
+        assert_eq!(sent[1]["operations"][0]["op"], json!("write"));
+        assert_eq!(
+            sent[1]["operations"][0]["valid_at"],
+            json!("2026-01-01T00:00:00Z")
+        );
+        assert_eq!(sent[2]["operations"][0]["op"], json!("add_edge"));
+        assert_eq!(sent[2]["operations"][0]["condition"], json!("if_absent"));
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

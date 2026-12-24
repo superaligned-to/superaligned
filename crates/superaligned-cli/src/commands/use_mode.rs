@@ -403,7 +403,13 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
     let parsed = match parse_long(
         &flag_tokens,
         &["--url", "--token"],
-        &["--token-stdin", "--no-browser", "--all", "--json"],
+        &[
+            "--token-stdin",
+            "--no-browser",
+            "--all",
+            "--migrate",
+            "--json",
+        ],
     ) {
         Ok(v) => v,
         Err(e) => {
@@ -415,11 +421,13 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
 
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
     let connect_all = parsed.iter().any(|(k, _)| k == "--all");
+    let do_migrate = parsed.iter().any(|(k, _)| k == "--migrate");
     let url = last_of(&parsed, "--url").map(str::to_owned);
     let token = last_of(&parsed, "--token").map(str::to_owned);
     let token_stdin = parsed.iter().any(|(k, _)| k == "--token-stdin");
     let no_browser = parsed.iter().any(|(k, _)| k == "--no-browser");
-    let has_cloud_auth_flags = url.is_some() || token.is_some() || token_stdin || no_browser;
+    let has_cloud_auth_flags =
+        url.is_some() || token.is_some() || token_stdin || no_browser || do_migrate;
 
     match target {
         None => {
@@ -443,6 +451,90 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
             CommandResult::ok(vec![format!("{mode}  {current_url}")])
         }
         Some("cloud") => {
+            if do_migrate {
+                let existing = cloud::load(&sys.home);
+                if existing.is_none() || url.is_some() || token.is_some() || token_stdin {
+                    let mut login_args = Vec::new();
+                    if let Some(ref u) = url {
+                        login_args.push("--url".to_owned());
+                        login_args.push(u.clone());
+                    }
+                    if let Some(ref t) = token {
+                        login_args.push("--token".to_owned());
+                        login_args.push(t.clone());
+                    }
+                    if token_stdin {
+                        login_args.push("--token-stdin".to_owned());
+                    }
+                    if no_browser {
+                        login_args.push("--no-browser".to_owned());
+                    }
+                    let login = run_login(&login_args, sys).await;
+                    if login.exit_code != 0 {
+                        return login;
+                    }
+                }
+                let Some(profile_for_mig) = cloud::load(&sys.home) else {
+                    return CommandResult::fail(vec![
+                        "Cloud credentials were not saved. Run `superaligned login` and retry."
+                            .to_owned(),
+                    ]);
+                };
+                let mig_report = match crate::commands::migrate::migrate_local_to_cloud_for_use(
+                    &profile_for_mig.url,
+                    Some(profile_for_mig.token.clone()),
+                    explicit_config,
+                    sys,
+                )
+                .await
+                {
+                    Ok(r) => r,
+                    Err(e) => return CommandResult::fail(vec![format!("migration failed: {e}")]),
+                };
+                let opts = CloudSwitchOptions {
+                    url: None,
+                    token: None,
+                    token_stdin: false,
+                    no_browser,
+                    connect_all,
+                    no_connect: false,
+                    mcp_only: false,
+                    no_instructions: false,
+                    restart_worker: true,
+                    provider_choice: None,
+                    harness_model: None,
+                    force_worker_config: false,
+                };
+                let outcome = match switch_to_cloud(&opts, explicit_config, sys).await {
+                    Ok(v) => v,
+                    Err(res) => return res,
+                };
+                if as_json {
+                    let payload = json!({
+                        "mode": "cloud",
+                        "url": outcome.profile.url,
+                        "cloud_signed_in": true,
+                        "reconnected": outcome.reconnected,
+                        "migration": mig_report,
+                    });
+                    let text = serde_json::to_string_pretty(&payload)
+                        .unwrap_or_else(|_| payload.to_string());
+                    return CommandResult::ok(vec![text]);
+                }
+                let mut lines = vec![format!(
+                    "migrated {} graphs (+{} entities, +{} memories, +{} edges)",
+                    mig_report.graphs.len(),
+                    mig_report.entities_created,
+                    mig_report.memories_created,
+                    mig_report.edges_created,
+                )];
+                lines.push(format!("mode: cloud  {}", outcome.profile.url));
+                if !outcome.reconnected.is_empty() {
+                    lines.push(format!("reconnected: {}", outcome.reconnected.join(", ")));
+                }
+                lines.extend(outcome.out);
+                return CommandResult::ok(lines);
+            }
             let opts = CloudSwitchOptions {
                 url,
                 token,
@@ -494,7 +586,7 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
         Some("local") => {
             if has_cloud_auth_flags {
                 return CommandResult::fail(vec![
-                    "--url, --token, --token-stdin, and --no-browser apply only to `use cloud`"
+                    "--url, --token, --token-stdin, --no-browser, and --migrate apply only to `use cloud`"
                         .to_owned(),
                 ]);
             }

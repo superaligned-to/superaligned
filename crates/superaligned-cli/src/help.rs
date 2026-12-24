@@ -29,6 +29,10 @@ const TOP: &[(&str, Rows)] = &[
                 "use [local|cloud]",
                 "Show or switch between Local and Cloud mode",
             ),
+            (
+                "migrate <target>",
+                "Migrate local memory graphs to Superaligned Cloud",
+            ),
             ("init", "Set up local storage, config, and worker"),
             (
                 "config [action]",
@@ -2176,12 +2180,16 @@ pub fn page(topic: &str) -> Option<Page> {
             usage: &[
                 "use [--json]",
                 "use local [--all] [--json]",
-                "use cloud [--url <url>] [--token-stdin] [--all] [--json]",
+                "use cloud [--migrate] [--url <url>] [--all] [--json]",
             ],
             about: "Print the active mode and URL, or switch between Local and Personal Cloud mode, updating worker.toml and reconnecting harnesses.",
             sections: &[(
                 "Options",
                 &[
+                    (
+                        "--migrate",
+                        "Migrate local graphs to Cloud before switching (with `use cloud`)",
+                    ),
                     (
                         "--url <url>",
                         "Cloud server URL when signing in (with `use cloud`)",
@@ -2210,7 +2218,78 @@ pub fn page(topic: &str) -> Option<Page> {
             note: Some(
                 "Switching to local keeps saved Cloud credentials with active=false so switching back needs no re-login.",
             ),
-            example: Some("superaligned use cloud"),
+            example: Some("superaligned use cloud --migrate"),
+            footer: None,
+        },
+        "migrate" => Page {
+            usage: &["migrate cloud [options]"],
+            about: "Migrate local memory graphs, entities, playbooks, custom ontologies, and edges losslessly to Superaligned Personal Cloud with resumable checkpoints.",
+            sections: &[
+                (
+                    "Targets",
+                    &[("cloud", "Migrate local graphs to Superaligned Cloud")],
+                ),
+                ("Options", &[CONFIG_ROW, HELP_ROW]),
+            ],
+            note: Some(
+                "Migration is idempotent, resumable via --resume, and always preserves the local database.",
+            ),
+            example: Some("superaligned migrate cloud --dry-run"),
+            footer: Some("Run `superaligned migrate cloud --help` for options."),
+        },
+        "migrate cloud" => Page {
+            usage: &["migrate cloud [options]"],
+            about: "Plan and execute a lossless, resumable, idempotent migration from your local Superaligned server to Superaligned Cloud.",
+            sections: &[(
+                "Options",
+                &[
+                    ("--dry-run", "Compute exact diff without mutating Cloud"),
+                    (
+                        "--graphs <a,b>",
+                        "Migrate only the specified comma-separated graphs",
+                    ),
+                    ("--all", "Migrate all local graphs (default)"),
+                    (
+                        "--include-candidates",
+                        "Include unconfirmed candidate memories",
+                    ),
+                    (
+                        "--include-history",
+                        "Include dormant, retracted, and expired history",
+                    ),
+                    (
+                        "--scrub-pii",
+                        "Request server-side PII scrubbing on write batches",
+                    ),
+                    (
+                        "--resume [run-id]",
+                        "Resume an interrupted migration from its checkpoint",
+                    ),
+                    (
+                        "--switch",
+                        "Switch active mode to Cloud after target verification",
+                    ),
+                    (
+                        "--no-switch",
+                        "Keep active mode unchanged after migration (default)",
+                    ),
+                    (
+                        "--keep-local",
+                        "Preserve local database after migration (always true)",
+                    ),
+                    ("--url <url>", "Target Cloud server URL override"),
+                    ("--token <token>", "Target Cloud bearer token override"),
+                    ("--local-url <url>", "Source local server URL override"),
+                    JSON_ROW,
+                    ("--ndjson", "Emit newline-delimited JSON progress events"),
+                    CONFIG_ROW,
+                    HELP_ROW,
+                ],
+            )],
+            note: Some(
+                "Checkpoints are written atomically to ~/.superaligned/migrations/<run-id>.json.",
+            ),
+            example: Some("superaligned migrate cloud --switch"),
             footer: None,
         },
         "events" => Page {
@@ -2397,6 +2476,8 @@ mod tests {
         "logout",
         "status",
         "use",
+        "migrate",
+        "migrate cloud",
     ];
 
     #[test]

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
   "crates/superaligned-engine",
   "crates/aclp-hooks",
+  "crates/superaligned-migrate",
   "crates/superaligned-cli",
   "crates/superaligned-tests",
 ]
@@ -29,6 +30,7 @@ dbg_macro = "warn"
 aclp = { version = "0.1", default-features = false }
 aclp-hooks = { path = "crates/aclp-hooks", version = "0.6.21" }
 superaligned-engine = { path = "crates/superaligned-engine", version = "0.6.21" }
+superaligned-migrate = { path = "crates/superaligned-migrate", version = "0.6.21" }
 superaligned-cli = { path = "crates/superaligned-cli", version = "0.6.21" }
 tokio = { version = "1.53", features = [
   "rt-multi-thread",
