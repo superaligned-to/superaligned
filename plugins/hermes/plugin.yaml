@@ -1,0 +1,11 @@
+name: superaligned
+version: "0.1.0"
+description: "One memory shared by Hermes and your other AI tools, on your own machine or in Personal Cloud"
+author: "Superaligned"
+license: "MIT"
+requires_hermes: ">=0.21.6"
+capabilities:
+  provides_tools: []
+  provides_hooks: []
+  provides_middleware: []
+  requires_env: []
