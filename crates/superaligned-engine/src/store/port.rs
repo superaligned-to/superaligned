@@ -158,6 +158,7 @@ pub struct GraphEventRecord {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GraphEventQuery {
+    pub reader: String,
     pub after_id: i64,
     pub kinds: Vec<String>,
     pub workspace: Option<String>,

@@ -663,3 +663,40 @@ async fn per_graph_scopes_and_provenance_actor_are_enforced_across_surfaces() {
 
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_stats_are_listed_only_to_the_person_they_belong_to() {
+    let (live, _dir) = start(auth_config()).await;
+    let port = live.port();
+    let target = "/v1/graphs/default/events";
+    let people = [(EVE, "eve-session"), (SERVICE, "ci-session")];
+    for (token, session) in people {
+        for kind in ["session.usage", "deploy.done"] {
+            let req = Req {
+                method: "POST",
+                body: json!({"kind": kind, "sessionKey": session, "payload": {"edits": 3}})
+                    .to_string(),
+                ..get(target)
+            };
+            let res = send(port, &req, &bearer(token)).await;
+            assert_eq!(res.status, 200, "{}", res.body);
+        }
+    }
+    for (token, own) in people {
+        let res = send(port, &get(target), &bearer(token)).await;
+        assert_eq!(res.status, 200, "{}", res.body);
+        let page: Value = serde_json::from_str(&res.body).unwrap_or(Value::Null);
+        let sessions = |kind: &str| -> Vec<&str> {
+            page["events"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|ev| ev["kind"] == kind)
+                .filter_map(|ev| ev["sessionKey"].as_str())
+                .collect()
+        };
+        assert_eq!(sessions("session.usage"), [own]);
+        assert_eq!(sessions("deploy.done"), ["eve-session", "ci-session"]);
+    }
+    live.stop().await;
+}

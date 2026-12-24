@@ -999,6 +999,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let events = self
             .storage
             .list_graph_events(&GraphEventQuery {
+                reader: permit.actor().origin().principal,
                 after_id,
                 kinds,
                 workspace,

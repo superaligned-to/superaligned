@@ -96,6 +96,7 @@ values (coalesce(nullif($1, '')::timestamptz, now()), $2, $3, $4, $5, $6, $7, $8
 returning id, to_char(at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
 kind, actor, agent, session_key, workspace, targets, payload::text";
 
+const OWNER_ONLY_EVENT: &str = "session.usage";
 const PRUNE_GRAPH_EVENTS: &str = "delete from graph_events where at < $1::text::timestamptz";
 
 const PLAYBOOK_RECALL_AGENTS: &str = "select pb_id, array_agg(distinct btrim(re.agent) order by btrim(re.agent)) \
@@ -977,9 +978,10 @@ impl Backend {
         let mut sql = String::from(
             "select id, to_char(at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
              kind, actor, agent, session_key, workspace, targets, payload::text \
-             from graph_events where id > $1",
+             from graph_events where id > $1 and (kind <> $2 or actor = $3)",
         );
-        let mut params: Vec<&(dyn ToSql + Sync)> = vec![&query.after_id];
+        let mut params: Vec<&(dyn ToSql + Sync)> =
+            vec![&query.after_id, &OWNER_ONLY_EVENT, &query.reader];
         let kinds = &query.kinds;
         if !kinds.is_empty() {
             params.push(kinds);
