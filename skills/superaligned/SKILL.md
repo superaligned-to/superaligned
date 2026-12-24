@@ -1,7 +1,7 @@
 ---
 
 name: superaligned
-description: Connect and operate Superaligned as a persistent, deterministic, bitemporal knowledge graph memory across MCP, CLI, and native memory plugins for ZeroClaw, PicoClaw, IronClaw, Nanobot, OpenHands, Hermes Agent, OpenClaw, and generic agents.
+description: One memory shared by OpenClaw, Claude Code, Codex, Cursor and your other AI tools. Use it to look up past decisions, preferences and how things are done, to save something that will matter later, or to correct what changed. Also covers install and setup.
 license: MIT
 compatibility: Requires a local or remote Superaligned engine (HTTP API on port 8787 and Streamable HTTP MCP at /mcp) or the superaligned CLI. Works with ZeroClaw, PicoClaw, IronClaw, Nanobot, OpenHands, Hermes Agent, OpenClaw, and any Streamable HTTP MCP or shell agent.
 metadata: {"author": "Superaligned", "version": "0.1.0", "homepage": "https://superaligned.to", "repository": "https://github.com/superaligned-to/superaligned"}
@@ -9,7 +9,7 @@ metadata: {"author": "Superaligned", "version": "0.1.0", "homepage": "https://su
 
 # Superaligned Memory Skill
 
-Use Superaligned as your durable, deterministic, bitemporal knowledge graph across sessions and projects. Superaligned stores named graphs in PostgreSQL with versioned ontologies, atomic apply batches, BM25 lexical search, structured queries, best-first graph traversal, and token-budgeted recall.
+Superaligned gives you a memory that lasts between sessions and is shared with the user's other AI tools. Look things up before you answer, save what will still matter later, and correct what changed. Old versions stay in the history. It runs on the user's own machine by default.
 
 ## Quick Install
 
