@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::error::Error as StdError;
 use std::fmt;
 use std::time::Duration;
@@ -77,7 +78,7 @@ pub struct Error {
     status: Option<u16>,
     code: Option<String>,
     message: Option<String>,
-    detail: Option<&'static str>,
+    detail: Option<Cow<'static, str>>,
     retry_after: Option<Duration>,
     request_sent: bool,
     source: Option<Box<dyn StdError + Send + Sync>>,
@@ -99,14 +100,21 @@ impl Error {
 
     pub(crate) fn config(detail: &'static str) -> Self {
         Self {
-            detail: Some(detail),
+            detail: Some(detail.into()),
             ..Self::new(ErrorKind::Config)
+        }
+    }
+
+    pub(crate) fn unauthenticated(detail: String) -> Self {
+        Self {
+            detail: Some(detail.into()),
+            ..Self::new(ErrorKind::Unauthenticated)
         }
     }
 
     pub(crate) fn too_large(detail: &'static str) -> Self {
         Self {
-            detail: Some(detail),
+            detail: Some(detail.into()),
             ..Self::new(ErrorKind::TooLarge)
         }
     }
@@ -121,7 +129,7 @@ impl Error {
         };
         Self {
             status: Some(status),
-            detail: Some(detail),
+            detail: Some(detail.into()),
             request_sent: true,
             ..Self::new(ErrorKind::Decode)
         }
@@ -130,7 +138,7 @@ impl Error {
     pub(crate) fn unexpected_status(status: u16) -> Self {
         Self {
             status: Some(status),
-            detail: Some("the server answered with a status this call does not expect"),
+            detail: Some("the server answered with a status this call does not expect".into()),
             request_sent: true,
             ..Self::new(ErrorKind::Transport)
         }
@@ -138,7 +146,7 @@ impl Error {
 
     pub(crate) fn oversized_response() -> Self {
         Self {
-            detail: Some("the response is over the size limit"),
+            detail: Some("the response is over the size limit".into()),
             request_sent: true,
             ..Self::new(ErrorKind::TooLarge)
         }
@@ -212,7 +220,7 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.kind.describe())?;
-        if let Some(detail) = self.detail {
+        if let Some(detail) = &self.detail {
             write!(f, ": {detail}")?;
         }
         if let Some(status) = self.status {

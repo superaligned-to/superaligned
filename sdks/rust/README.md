@@ -93,7 +93,7 @@ async fn supersede(client: &Client, old_id: &str) -> Result<(), superaligned::Er
 
 Every call returns `Result<T, superaligned::Error>`. Match on `err.kind()`. Server codes map to the kinds of the same name (`InvalidRequest`, `NotFound`, `RateLimited`, and so on). `Transport` and `Timeout` mean no usable answer, and `request_sent()` says whether the request may have arrived. `Display` never prints a body, a token, or a prompt.
 
-Use `Client::builder(url).bearer(token).build()?` when authenticating against Personal Cloud or a token-protected server (`auth_mode = "tokens"`). Calls time out after 30 seconds (`ClientBuilder::timeout`).
+Use `Client::builder(url).bearer(token).build()?` when authenticating against Personal Cloud or a token-protected server (`auth_mode = "tokens"`). For tokens that refresh, pass a `TokenSource` to `ClientBuilder::token_source`: the client asks it for the token on every call and, after a 401, asks once more with the refused token. Calls time out after 30 seconds (`ClientBuilder::timeout`).
 
 ## ACLP
 

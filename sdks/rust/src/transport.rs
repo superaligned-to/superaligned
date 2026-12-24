@@ -4,7 +4,7 @@ use reqwest::header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::client::Client;
+use crate::client::{Auth, Client};
 use crate::error::Error;
 use crate::ops::{Op, Verb};
 
@@ -58,6 +58,13 @@ impl Call {
     }
 }
 
+fn with_bearer(req: reqwest::RequestBuilder, token: Option<&str>) -> reqwest::RequestBuilder {
+    match token {
+        Some(token) => req.bearer_auth(token),
+        None => req,
+    }
+}
+
 impl Client {
     fn url(&self, call: &Call) -> Result<reqwest::Url, Error> {
         let mut url = self.cfg.base.clone();
@@ -85,6 +92,16 @@ impl Client {
         Ok(url)
     }
 
+    async fn token(&self, rejected: Option<&str>) -> Result<Option<String>, Error> {
+        match &self.cfg.auth {
+            None => Ok(None),
+            Some(Auth::Fixed(token)) => Ok(Some(token.clone())),
+            Some(Auth::Source(source)) => {
+                source.token(rejected).await.map_err(Error::unauthenticated)
+            }
+        }
+    }
+
     async fn send_raw(&self, call: Call, accept_header: &str) -> Result<(u16, Vec<u8>), Error> {
         let url = self.url(&call)?;
         let mut req = self
@@ -92,9 +109,6 @@ impl Client {
             .request(call.op.verb.method(), url)
             .timeout(self.cfg.timeout)
             .header(ACCEPT, accept_header);
-        if let Some(token) = &self.cfg.bearer {
-            req = req.bearer_auth(token);
-        }
         if let Some(origin) = &self.cfg.on_behalf_of {
             req = req.header("Superaligned-On-Behalf-Of", origin);
         }
@@ -106,7 +120,24 @@ impl Client {
             None if call.op.verb != Verb::Get => req.header(CONTENT_TYPE, "application/json"),
             None => req,
         };
-        let mut res = req.send().await.map_err(Error::transport)?;
+        let token = self.token(None).await?;
+        let retry = req.try_clone();
+        let mut res = with_bearer(req, token.as_deref())
+            .send()
+            .await
+            .map_err(Error::transport)?;
+        if res.status().as_u16() == 401
+            && token.is_some()
+            && let Some(req) = retry
+        {
+            let next = self.token(token.as_deref()).await?;
+            if next.is_some() && next != token {
+                res = with_bearer(req, next.as_deref())
+                    .send()
+                    .await
+                    .map_err(Error::transport)?;
+            }
+        }
         let status = res.status().as_u16();
         let retry_after = res
             .headers()
