@@ -63,14 +63,11 @@ pub async fn run_consolidate(
         Ok(c) => c,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let mut req = client
+    let req = client
         .post(&url)
         .timeout(CONSOLIDATE_TIMEOUT)
         .json(&json!({ "dryRun": dry_run, "limit": limit }));
-    if let Some(tok) = token {
-        req = req.bearer_auth(tok);
-    }
-    let resp = match req.send().await {
+    let resp = match token.send(req).await {
         Ok(r) => r,
         Err(e) => return CommandResult::fail(vec![format!("request to {url} failed: {e}")]),
     };

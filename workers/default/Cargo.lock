@@ -28,11 +28,15 @@ version = "0.6.24"
 dependencies = [
  "aclp",
  "chrono",
+ "reqwest",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "tokio",
  "toml_edit",
  "url",
+ "webpki-roots",
 ]
 
 [[package]]

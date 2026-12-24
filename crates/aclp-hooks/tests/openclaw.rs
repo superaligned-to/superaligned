@@ -733,6 +733,7 @@ fn openclaw_persists_config_with_0600_mode_and_respects_native_superaligned_plug
             aclp_url: Some("http://127.0.0.1:9788/aclp".to_owned()),
             token: Some("secret-api-tok".to_owned()),
             aclp_token: Some("secret-aclp-tok".to_owned()),
+            cloud: false,
         },
     );
     let opts = PlanOptions {
@@ -833,6 +834,159 @@ fn openclaw_persists_config_with_0600_mode_and_respects_native_superaligned_plug
 }
 
 #[test]
+fn openclaw_reconnect_to_the_cloud_removes_a_stored_token() {
+    for id in ["aclp", "superaligned"] {
+        let tmp = TempDir::new("cloud-token");
+        let env = tmp.env();
+        let cfg_path = env.home.join(".openclaw").join("openclaw.json");
+        let old = json!({ "plugins": {
+            "slots": { "memory": if id == "aclp" { "memory-core" } else { id } },
+            "entries": { id: { "enabled": true, "config": {
+                "url": "https://cloud.example", "token": "sa_pat_old", "graph": "work"
+            } } }
+        } });
+        fs::create_dir_all(env.home.join(".openclaw")).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(&cfg_path, format!("// mine\n{old}")).unwrap_or_else(|e| panic!("{e}"));
+
+        let runtime = HookRuntime::stable("/bin/aclp-hook", "/bin/superaligned")
+            .with_openclaw_config(OpenclawPluginConfig {
+                url: Some("https://cloud.example".to_owned()),
+                cloud: true,
+                ..OpenclawPluginConfig::default()
+            });
+        let opts = PlanOptions {
+            runtime,
+            ..PlanOptions::default()
+        };
+        let p = plan(HarnessId::Openclaw, &env, &opts);
+        assert!(!status(&p).is_ok_and(|s| s.installed), "{id}");
+        install(&p).unwrap_or_else(|e| panic!("{e}"));
+        assert!(status(&p).is_ok_and(|s| s.installed), "{id}");
+
+        let after: Value = fs::read_to_string(&cfg_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_else(|| panic!("invalid openclaw.json"));
+        let config = &after["plugins"]["entries"][id]["config"];
+        assert_eq!(config["url"], "https://cloud.example", "{after}");
+        assert_eq!(config["graph"], "work", "{after}");
+        assert_eq!(config.get("token"), None, "{after}");
+
+        let bak = cfg_path.with_file_name("openclaw.json.memory-bak");
+        let kept = fs::read_to_string(&bak).unwrap_or_default();
+        assert!(kept.starts_with("// mine\n"), "{kept}");
+        assert!(!kept.contains("sa_pat_old"), "{kept}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(&bak).map(|m| m.permissions().mode() & 0o777);
+            assert_eq!(mode.ok(), Some(0o600));
+        }
+        let update = p.notes.iter().any(|n| n.contains("plugins install"));
+        assert_eq!(update, id == "superaligned", "{:?}", p.notes);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn openclaw_generated_plugin_reads_the_cloud_token_and_refreshes_through_the_cli() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let node = aclp_hooks::process::command("node")
+        .arg("--version")
+        .output();
+    if !node.is_ok_and(|o| o.status.success()) {
+        return;
+    }
+    let tmp = TempDir::new("node-cloud");
+    let bin = tmp.0.join("superaligned");
+    let script = "#!/bin/sh\necho \"$@\" >> \"$HOME/calls\"\n[ -f \"$HOME/slow\" ] && sleep 0.5\ncp \"$HOME/next.json\" \"$HOME/.superaligned/cloud.json\"\n";
+    fs::write(&bin, script).unwrap_or_else(|e| panic!("{e}"));
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap_or_else(|e| panic!("{e}"));
+    let js = openclaw_plugin_file(&HookRuntime::superaligned(bin.to_string_lossy()));
+    fs::write(tmp.0.join("plugin.mjs"), js).unwrap_or_else(|e| panic!("{e}"));
+    let smoke = r#"import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import plugin from "./plugin.mjs";
+
+const home = process.env.HOME;
+const now = Math.floor(Date.now() / 1000);
+const profile = (token, expires_at) =>
+  JSON.stringify({ url: "https://cloud.example", token, refresh_token: "r", expires_at });
+mkdirSync(`${home}/.superaligned`);
+const store = (token, expires_at) => writeFileSync(`${home}/.superaligned/cloud.json`, profile(token, expires_at));
+const next = (token) => writeFileSync(`${home}/next.json`, profile(token, now + 3600));
+const refreshes = () => {
+  try {
+    return readFileSync(`${home}/calls`, "utf8").trim().split("\n");
+  } catch {
+    return [];
+  }
+};
+
+let accepted = "one";
+const seen = [];
+globalThis.fetch = async (_url, init) => {
+  const sent = init?.headers?.authorization;
+  seen.push(sent);
+  if (sent !== `Bearer ${accepted}`) return new Response("{}", { status: 401 });
+  return new Response(JSON.stringify({ hits: [] }), { status: 200 });
+};
+
+let factory;
+plugin.register({
+  pluginConfig: { url: "https://cloud.example", aclpUrl: "http://127.0.0.1:9788/aclp" },
+  on() {},
+  registerTool: (f) => { factory = f; },
+  logger: { warn() {}, info() {}, error() {}, debug() {} },
+});
+const search = factory({ sessionKey: "s" }).find((t) => t.name === "superaligned_search");
+const call = () => search.execute("id", { text: "x" });
+
+store("one", now + 3600);
+await call();
+assert.deepEqual(seen.splice(0), ["Bearer one"]);
+assert.deepEqual(refreshes(), []);
+
+next("two");
+accepted = "two";
+await call();
+assert.deepEqual(seen.splice(0), ["Bearer one", "Bearer two"]);
+assert.deepEqual(refreshes(), ["status --url https://cloud.example"]);
+
+store("two", now - 1);
+next("three");
+accepted = "three";
+writeFileSync(`${home}/slow`, "");
+await search.execute("id", { text: "x" }, AbortSignal.timeout(50)).catch(() => undefined);
+assert.deepEqual(seen, []);
+await Promise.all([call(), call()]);
+assert.deepEqual(seen.splice(0), ["Bearer three", "Bearer three"]);
+assert.equal(refreshes().length, 2);
+
+store("three", now + 60);
+next("four");
+await call();
+assert.deepEqual(seen.splice(0), ["Bearer three"]);
+while (refreshes().length < 3) await new Promise((resolve) => setTimeout(resolve, 10));
+"#;
+    let smoke_path = tmp.0.join("smoke.mjs");
+    fs::write(&smoke_path, smoke).unwrap_or_else(|e| panic!("{e}"));
+    let out = aclp_hooks::process::command("node")
+        .arg(&smoke_path)
+        .env("HOME", &tmp.0)
+        .env_remove("SUPERALIGNED_TOKEN")
+        .env_remove("SUPERALIGNED_URL")
+        .output()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
 fn openclaw_native_upgrade_removes_stale_aclp_entry_and_extension_dir() {
     let tmp = TempDir::new("native-upgrade");
     let env = tmp.env();
@@ -872,6 +1026,7 @@ fn openclaw_native_upgrade_removes_stale_aclp_entry_and_extension_dir() {
                 aclp_url: Some("http://127.0.0.1:9788/aclp".to_owned()),
                 token: Some("secret-upgrade-tok".to_owned()),
                 aclp_token: None,
+                cloud: false,
             },
         ),
         ..PlanOptions::default()

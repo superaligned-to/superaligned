@@ -1,4 +1,5 @@
 use std::fmt;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,9 +23,23 @@ pub(crate) fn tls_config() -> rustls::ClientConfig {
     cfg
 }
 
+pub type TokenFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Option<String>, String>> + Send + 'a>>;
+
+pub trait TokenSource: Send + Sync {
+    fn token<'a>(&'a self, rejected: Option<&'a str>) -> TokenFuture<'a>;
+}
+
+#[derive(Clone)]
+pub(crate) enum Auth {
+    Fixed(String),
+    Source(Arc<dyn TokenSource>),
+}
+
+#[derive(Clone)]
 pub(crate) struct Config {
     pub(crate) base: Url,
-    pub(crate) bearer: Option<String>,
+    pub(crate) auth: Option<Auth>,
     pub(crate) on_behalf_of: Option<String>,
     pub(crate) traceparent: Option<String>,
     pub(crate) graph: Option<String>,
@@ -63,7 +78,7 @@ impl Client {
     pub fn builder(base_url: impl Into<String>) -> ClientBuilder {
         ClientBuilder {
             base_url: base_url.into(),
-            bearer: None,
+            auth: None,
             on_behalf_of: None,
             graph: None,
             timeout: DEFAULT_TIMEOUT,
@@ -78,12 +93,8 @@ impl Client {
     #[must_use]
     pub fn with_graph(&self, graph: impl Into<String>) -> Self {
         let cfg = Config {
-            base: self.cfg.base.clone(),
-            bearer: self.cfg.bearer.clone(),
-            on_behalf_of: self.cfg.on_behalf_of.clone(),
-            traceparent: self.cfg.traceparent.clone(),
             graph: Some(graph.into()),
-            timeout: self.cfg.timeout,
+            ..self.cfg.as_ref().clone()
         };
         Self {
             http: self.http.clone(),
@@ -94,12 +105,8 @@ impl Client {
     #[must_use]
     pub fn with_timeout(&self, timeout: Duration) -> Self {
         let cfg = Config {
-            base: self.cfg.base.clone(),
-            bearer: self.cfg.bearer.clone(),
-            on_behalf_of: self.cfg.on_behalf_of.clone(),
-            traceparent: self.cfg.traceparent.clone(),
-            graph: self.cfg.graph.clone(),
             timeout,
+            ..self.cfg.as_ref().clone()
         };
         Self {
             http: self.http.clone(),
@@ -111,12 +118,8 @@ impl Client {
         let token_id = token_id.into();
         validate_on_behalf_of(&token_id)?;
         let cfg = Config {
-            base: self.cfg.base.clone(),
-            bearer: self.cfg.bearer.clone(),
             on_behalf_of: Some(token_id),
-            traceparent: self.cfg.traceparent.clone(),
-            graph: self.cfg.graph.clone(),
-            timeout: self.cfg.timeout,
+            ..self.cfg.as_ref().clone()
         };
         Ok(Self {
             http: self.http.clone(),
@@ -127,12 +130,8 @@ impl Client {
     #[must_use]
     pub fn without_on_behalf_of(&self) -> Self {
         let cfg = Config {
-            base: self.cfg.base.clone(),
-            bearer: self.cfg.bearer.clone(),
             on_behalf_of: None,
-            traceparent: self.cfg.traceparent.clone(),
-            graph: self.cfg.graph.clone(),
-            timeout: self.cfg.timeout,
+            ..self.cfg.as_ref().clone()
         };
         Self {
             http: self.http.clone(),
@@ -144,12 +143,8 @@ impl Client {
         let traceparent = traceparent.into();
         validate_traceparent(&traceparent)?;
         let cfg = Config {
-            base: self.cfg.base.clone(),
-            bearer: self.cfg.bearer.clone(),
-            on_behalf_of: self.cfg.on_behalf_of.clone(),
             traceparent: Some(traceparent),
-            graph: self.cfg.graph.clone(),
-            timeout: self.cfg.timeout,
+            ..self.cfg.as_ref().clone()
         };
         Ok(Self {
             http: self.http.clone(),
@@ -160,12 +155,8 @@ impl Client {
     #[must_use]
     pub fn without_traceparent(&self) -> Self {
         let cfg = Config {
-            base: self.cfg.base.clone(),
-            bearer: self.cfg.bearer.clone(),
-            on_behalf_of: self.cfg.on_behalf_of.clone(),
             traceparent: None,
-            graph: self.cfg.graph.clone(),
-            timeout: self.cfg.timeout,
+            ..self.cfg.as_ref().clone()
         };
         Self {
             http: self.http.clone(),
@@ -180,7 +171,7 @@ impl fmt::Debug for Client {
             .field("base", &self.cfg.base.as_str())
             .field("timeout", &self.cfg.timeout)
             .field("graph", &self.cfg.graph)
-            .field("bearer", &self.cfg.bearer.as_ref().map(|_| "<redacted>"))
+            .field("bearer", &self.cfg.auth.as_ref().map(|_| "<redacted>"))
             .field("on_behalf_of", &self.cfg.on_behalf_of)
             .finish()
     }
@@ -189,7 +180,7 @@ impl fmt::Debug for Client {
 #[derive(Clone)]
 pub struct ClientBuilder {
     base_url: String,
-    bearer: Option<String>,
+    auth: Option<Auth>,
     on_behalf_of: Option<String>,
     graph: Option<String>,
     timeout: Duration,
@@ -198,7 +189,13 @@ pub struct ClientBuilder {
 impl ClientBuilder {
     #[must_use]
     pub fn bearer(mut self, token: impl Into<String>) -> Self {
-        self.bearer = Some(token.into());
+        self.auth = Some(Auth::Fixed(token.into()));
+        self
+    }
+
+    #[must_use]
+    pub fn token_source(mut self, source: Arc<dyn TokenSource>) -> Self {
+        self.auth = Some(Auth::Source(source));
         self
     }
 
@@ -233,7 +230,7 @@ impl ClientBuilder {
         }
         base.set_query(None);
         base.set_fragment(None);
-        if self.bearer.as_deref().is_some_and(str::is_empty) {
+        if matches!(&self.auth, Some(Auth::Fixed(token)) if token.is_empty()) {
             return Err(Error::config("the bearer token is empty"));
         }
         if let Some(token_id) = &self.on_behalf_of {
@@ -257,7 +254,7 @@ impl ClientBuilder {
             http,
             cfg: Arc::new(Config {
                 base,
-                bearer: self.bearer,
+                auth: self.auth,
                 on_behalf_of: self.on_behalf_of,
                 traceparent: None,
                 graph: self.graph,
@@ -272,7 +269,7 @@ impl fmt::Debug for ClientBuilder {
         f.debug_struct("ClientBuilder")
             .field("timeout", &self.timeout)
             .field("graph", &self.graph)
-            .field("bearer", &self.bearer.as_ref().map(|_| "<redacted>"))
+            .field("bearer", &self.auth.as_ref().map(|_| "<redacted>"))
             .field("on_behalf_of", &self.on_behalf_of)
             .finish_non_exhaustive()
     }

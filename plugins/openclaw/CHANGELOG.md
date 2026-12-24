@@ -2,6 +2,13 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [openclaw-plugin-v0.3.5] - 2026-12-24
+
+### Changes
+
+- **openclaw:** Without a `token`, requests to Personal Cloud use the `superaligned login` session and refresh it before it expires or after a 401
+- **openclaw:** The package states the oldest OpenClaw version it works with (2026.6.11), and the README says that newer versions ask for consent during the install
+
 ## [openclaw-plugin-v0.3.4] - 2026-12-13
 
 ### Security

@@ -20,6 +20,8 @@ use crate::types::{
     Outcome, Plan, PlanOptions, Scope, Support, YamlListEdit,
 };
 
+pub const OPENCLAW_CLOUD_PLUGIN: &str = "npm:@superaligned/openclaw@0.3.5";
+
 const OPENCLAW_EVENTS: &[&str] = &[
     "session_start",
     "before_prompt_build",
@@ -297,6 +299,9 @@ pub fn openclaw_plugin_entry(cfg: &OpenclawPluginConfig) -> Map<String, Value> {
             plugin_cfg.insert(k.to_owned(), Value::String(val.to_owned()));
         }
     }
+    if cfg.cloud {
+        plugin_cfg.insert("token".to_owned(), Value::Null);
+    }
     if !plugin_cfg.is_empty() {
         entry.insert("config".to_owned(), Value::Object(plugin_cfg));
     }
@@ -394,15 +399,22 @@ impl Adapter for OpenclawAdapter {
                     executable: false,
                 }));
             }
+            let mut notes = vec![
+                "Detected @superaligned/openclaw; updated plugins.entries.superaligned instead of installing the standalone aclp extension.".to_owned(),
+                "Restart the OpenClaw gateway if it is currently running to load the updated plugin config.".to_owned(),
+                "OpenClaw plugins are installed per user; --project has no effect.".to_owned(),
+            ];
+            if opts.runtime.openclaw_config.cloud {
+                notes.insert(
+                    1,
+                    format!("Update the plugin so that it can use your cloud session: openclaw plugins install {OPENCLAW_CLOUD_PLUGIN} --pin --force"),
+                );
+            }
             return Plan {
                 harness: HarnessId::Openclaw,
                 scope: Scope::User,
                 edits,
-                notes: vec![
-                    "Detected @superaligned/openclaw; updated plugins.entries.superaligned instead of installing the standalone aclp extension.".to_owned(),
-                    "Restart the OpenClaw gateway if it is currently running to load the updated plugin config.".to_owned(),
-                    "OpenClaw plugins are installed per user; --project has no effect.".to_owned(),
-                ],
+                notes,
             };
         }
         let pkg = serde_json::to_string_pretty(&json!({

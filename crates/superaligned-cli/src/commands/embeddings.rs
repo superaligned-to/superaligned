@@ -11,8 +11,10 @@ use superaligned_engine::service::config::{
 use toml_edit::{DocumentMut, Item, Table};
 
 use crate::args::{has, last_of, parse_long};
+use crate::cloud::Bearer;
 use crate::commands::init::listen_port_from_config;
 use crate::commands::service;
+use crate::commands::tool::token_of;
 use crate::harness::settings::read_settings;
 use crate::http::client as http_client;
 use crate::install_paths::{default_url, normalize_server_url};
@@ -367,11 +369,6 @@ fn resolve_server_url(
     format!("http://127.0.0.1:{port}")
 }
 
-fn resolve_server_token(base_url: &str, sys: &Sys) -> Option<String> {
-    crate::cloud::token_for_url(&sys.home, &sys.env, base_url)
-        .or_else(|| read_settings(&sys.env).token)
-}
-
 fn resolve_server_config_path(explicit_config: Option<&str>, sys: &Sys) -> String {
     explicit_config
         .map(str::to_owned)
@@ -382,19 +379,16 @@ fn resolve_server_config_path(explicit_config: Option<&str>, sys: &Sys) -> Strin
 async fn api_get_status(
     base_url: &str,
     graph: Option<&str>,
-    token: Option<&str>,
+    token: &Bearer,
 ) -> Result<Value, String> {
     let client = http_client()?;
     let url = match graph {
         Some(g) => format!("{base_url}/v1/internal/embeddings/status?graph={g}"),
         None => format!("{base_url}/v1/internal/embeddings/status"),
     };
-    let mut req = client.get(&url).timeout(API_TIMEOUT);
-    if let Some(tok) = token.map(str::trim).filter(|t| !t.is_empty()) {
-        req = req.bearer_auth(tok);
-    }
-    let resp = req
-        .send()
+    let req = client.get(&url).timeout(API_TIMEOUT);
+    let resp = token
+        .send(req)
         .await
         .map_err(|e| format!("request to {url} failed: {e}"))?;
     let status = resp.status();
@@ -412,16 +406,13 @@ async fn api_post(
     base_url: &str,
     path: &str,
     body: &Value,
-    token: Option<&str>,
+    token: &Bearer,
 ) -> Result<Value, String> {
     let client = http_client()?;
     let url = format!("{base_url}{path}");
-    let mut req = client.post(&url).timeout(API_TIMEOUT).json(body);
-    if let Some(tok) = token.map(str::trim).filter(|t| !t.is_empty()) {
-        req = req.bearer_auth(tok);
-    }
-    let resp = req
-        .send()
+    let req = client.post(&url).timeout(API_TIMEOUT).json(body);
+    let resp = token
+        .send(req)
         .await
         .map_err(|e| format!("request to {url} failed: {e}"))?;
     let status = resp.status();
@@ -492,8 +483,8 @@ async fn run_status(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
     let graph = last_of(&parsed, "--graph");
     let base_url = resolve_server_url(last_of(&parsed, "--url"), explicit_config, sys);
-    let token = resolve_server_token(&base_url, sys);
-    match api_get_status(&base_url, graph, token.as_deref()).await {
+    let token = token_of(&base_url, sys);
+    match api_get_status(&base_url, graph, &token).await {
         Ok(val) => {
             if as_json {
                 let text = serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string());
@@ -567,7 +558,7 @@ async fn run_backfill(
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
     let graph = last_of(&parsed, "--graph");
     let base_url = resolve_server_url(last_of(&parsed, "--url"), explicit_config, sys);
-    let token = resolve_server_token(&base_url, sys);
+    let token = token_of(&base_url, sys);
     let mut payload = json!({ "rebuild": rebuild });
     if let Some(g) = graph {
         payload["graph"] = Value::String(g.to_owned());
@@ -576,7 +567,7 @@ async fn run_backfill(
         &base_url,
         "/v1/internal/embeddings/backfill",
         &payload,
-        token.as_deref(),
+        &token,
     )
     .await
     {
@@ -613,19 +604,12 @@ async fn run_clear(argv: &[String], explicit_config: Option<&str>, sys: &Sys) ->
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
     let graph = last_of(&parsed, "--graph");
     let base_url = resolve_server_url(last_of(&parsed, "--url"), explicit_config, sys);
-    let token = resolve_server_token(&base_url, sys);
+    let token = token_of(&base_url, sys);
     let mut payload = json!({});
     if let Some(g) = graph {
         payload["graph"] = Value::String(g.to_owned());
     }
-    match api_post(
-        &base_url,
-        "/v1/internal/embeddings/clear",
-        &payload,
-        token.as_deref(),
-    )
-    .await
-    {
+    match api_post(&base_url, "/v1/internal/embeddings/clear", &payload, &token).await {
         Ok(val) => {
             if as_json {
                 let text = serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string());
@@ -838,8 +822,8 @@ pub async fn doctor_report_in(cfg: &Config, sys: &Sys) -> Vec<String> {
         .url
         .and_then(|u| normalize_server_url(&u).ok())
         .unwrap_or_else(|| default_url(cfg));
-    let token = resolve_server_token(&local_url, sys);
-    if let Ok(val) = api_get_status(&local_url, None, token.as_deref()).await {
+    let token = token_of(&local_url, sys);
+    if let Ok(val) = api_get_status(&local_url, None, &token).await {
         let embedded = val.get("embedded").and_then(Value::as_u64).unwrap_or(0);
         let total = val.get("total").and_then(Value::as_u64).unwrap_or(0);
         let pending = val.get("pending").and_then(Value::as_u64).unwrap_or(0);

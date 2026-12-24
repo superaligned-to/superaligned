@@ -1,6 +1,7 @@
 use std::ffi::OsStr;
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 fn apply_creation_flags(cmd: &mut std::process::Command) {
     #[cfg(windows)]
@@ -11,6 +12,19 @@ fn apply_creation_flags(cmd: &mut std::process::Command) {
     #[cfg(not(windows))]
     {
         let _ = cmd;
+    }
+}
+
+pub fn configure_background_process(cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        cmd.process_group(0);
     }
 }
 

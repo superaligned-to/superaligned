@@ -24,8 +24,9 @@ use std::io::Read as _;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use superaligned::Client;
+use aclp_hooks::cloud::Bearer;
 use superaligned::graphs::{ApplyBatch, BatchOp, BatchWrite, BatchWriteCondition};
+use superaligned::{Client, TokenFuture, TokenSource};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
@@ -56,12 +57,23 @@ pub fn tls_config() -> rustls::ClientConfig {
         .clone()
 }
 
-pub fn client(cfg: &WorkerConfig) -> Result<Client, String> {
-    let mut b = Client::builder(&cfg.server_url);
-    if let Some(tok) = &cfg.token {
-        b = b.bearer(tok);
+struct CloudTokens(Bearer);
+
+impl TokenSource for CloudTokens {
+    fn token<'a>(&'a self, rejected: Option<&'a str>) -> TokenFuture<'a> {
+        Box::pin(self.0.token(rejected))
     }
-    b.build()
+}
+
+pub fn client(cfg: &WorkerConfig) -> Result<Client, String> {
+    let builder = Client::builder(&cfg.server_url);
+    let builder = match &cfg.token {
+        Bearer::None => builder,
+        Bearer::Key(key) => builder.bearer(key),
+        cloud @ Bearer::Cloud { .. } => builder.token_source(Arc::new(CloudTokens(cloud.clone()))),
+    };
+    builder
+        .build()
         .map_err(|e| format!("build Superaligned SDK client: {e}"))
 }
 
@@ -756,14 +768,10 @@ fn format_consolidation_failure(
 async fn discover_graphs(
     http: &reqwest::Client,
     server_url: &str,
-    token: Option<&str>,
+    token: &Bearer,
 ) -> Option<Vec<String>> {
     let url = format!("{server_url}/v1/graphs");
-    let mut req = http.get(&url);
-    if let Some(tok) = token {
-        req = req.bearer_auth(tok);
-    }
-    let resp = req.send().await.ok()?;
+    let resp = token.send(http.get(&url)).await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -783,7 +791,7 @@ async fn discover_graphs(
 async fn consolidate_once(
     http: &reqwest::Client,
     server_url: &str,
-    token: Option<&str>,
+    token: &Bearer,
     graphs: &mut Vec<String>,
     missing_graphs: &mut HashSet<String>,
     limit: usize,
@@ -802,11 +810,8 @@ async fn consolidate_once(
             continue;
         }
         let url = format!("{server_url}/v1/internal/graphs/{g}/consolidate");
-        let mut req = http.post(&url).json(&serde_json::json!({ "limit": limit }));
-        if let Some(tok) = token {
-            req = req.bearer_auth(tok);
-        }
-        match req.send().await {
+        let req = http.post(&url).json(&serde_json::json!({ "limit": limit }));
+        match token.send(req).await {
             Ok(resp) if resp.status().is_success() => {}
             Ok(resp) => {
                 let status = resp.status();
@@ -814,11 +819,11 @@ async fn consolidate_once(
                     missing_graphs.insert(g.clone());
                 }
                 let raw = read_bounded_error_body(resp).await;
-                let detail = format_consolidation_detail(&raw, token);
+                let detail = format_consolidation_detail(&raw, token.stored().as_deref());
                 warnings.push(format_consolidation_failure(g, server_url, status, &detail));
             }
             Err(err) => {
-                let safe = crate::agent::redact_secrets(&err.to_string(), token);
+                let safe = crate::agent::redact_secrets(&err, token.stored().as_deref());
                 warnings.push(format!(
                     "superaligned-worker: consolidation on graph {g} failed: {safe}"
                 ));
@@ -884,7 +889,7 @@ pub async fn serve(
                 for warning in consolidate_once(
                     &http,
                     &server_url,
-                    token.as_deref(),
+                    &token,
                     &mut graphs,
                     &mut missing_graphs,
                     limit,
@@ -1340,7 +1345,7 @@ mod workspace_hint_tests {
 
         let mut cfg = crate::config::WorkerConfig {
             server_url: format!("http://{addr}"),
-            token: Some("tok-secret".to_owned()),
+            token: aclp_hooks::cloud::Bearer::Key("tok-secret".to_owned()),
             provider: crate::config::InferenceProvider::Passthrough,
             default_graph: "default".to_owned(),
             workspace_graphs: BTreeMap::new(),
@@ -1383,7 +1388,7 @@ mod workspace_hint_tests {
         let warnings = super::consolidate_once(
             &http,
             &cfg.server_url,
-            cfg.token.as_deref(),
+            &cfg.token,
             &mut graphs,
             &mut missing,
             50,

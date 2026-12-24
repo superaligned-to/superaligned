@@ -84,7 +84,7 @@ async fn run_add(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
         args.insert("invalid_at".to_owned(), json!(v));
     }
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "entity_create", args).await {
+    let body = match call_mcp_raw(&base, &token, "entity_create", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -179,7 +179,7 @@ async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
     args.insert("graph".to_owned(), json!(graph));
     args.insert("id".to_owned(), json!(id));
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "get", args).await {
+    let body = match call_mcp_raw(&base, &token, "get", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };
@@ -279,7 +279,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
 
     let (doc, err) = match fetch_paginated_nodes(
         &base,
-        token.as_deref(),
+        &token,
         "list",
         args,
         &flags,
@@ -336,7 +336,7 @@ async fn run_close(rest: &[String], explicit_config: Option<&str>, sys: &Sys) ->
     args.insert("graph".to_owned(), json!(graph));
     args.insert("id".to_owned(), json!(id.trim()));
 
-    let body = match call_mcp_raw(&base, token.as_deref(), "entity_close", args).await {
+    let body = match call_mcp_raw(&base, &token, "entity_close", args).await {
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e.into_message()]),
     };

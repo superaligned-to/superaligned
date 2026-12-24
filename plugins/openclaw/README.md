@@ -40,6 +40,8 @@ openclaw config set plugins.entries.superaligned.hooks.allowPromptModification t
 
 The plugin is published on npm, not ClawHub. OpenClaw installs from ClawHub by default, so the `npm:` prefix is required; `--force` confirms the non-ClawHub source and replaces an existing install, and `--pin` records the exact resolved version.
 
+OpenClaw 2026.8.1 and later ask you to accept what the plugin may do. Without a terminal, for example in a script, the install stops there. Read the list it prints, then add `--accept-capabilities`. OpenClaw 2026.12.20 lists the four tools through its `tool_search`.
+
 If the agent uses a restricted tool profile (for example `tools.profile: "coding"`), the four `superaligned_*` tools are registered but hidden from the agent until the plugin id is allowed. Add `superaligned` to `agents.entries.<id>.tools.alsoAllow` for one agent, or to `tools.alsoAllow` for all agents.
 
 If an earlier `superaligned connect openclaw` installed the legacy `aclp` extension (`~/.openclaw/extensions/aclp`), remove it so tools and hooks do not register twice. `openclaw plugins uninstall aclp` refuses it because it was copied in rather than installed by OpenClaw. Run `superaligned connect openclaw` again once the native plugin is enabled, which removes the extension directory and `plugins.entries.aclp`; `superaligned disconnect openclaw` removes them too.
@@ -66,6 +68,8 @@ Settings resolve in order: plugin config, environment variable, default.
 | `flush`           | `SUPERALIGNED_OPENCLAW_FLUSH`                          | `file`                       | `file` writes a pre-compaction flush plan, `off` disables it        |
 | `recallLimit`     | `SUPERALIGNED_RECALL_LIMIT`                            | `8`                          | Max memories returned per recall (1 to 50)                          |
 | `timeoutMs`       | `SUPERALIGNED_TIMEOUT_MS`                              | `5000`                       | Per-request timeout in ms (100 to 60000)                            |
+
+On Personal Cloud, leave `token` out. The plugin then reads the `superaligned login` session from `~/.superaligned/cloud.json` for each request whose URL is on the same origin, and runs `superaligned status` to refresh it before it expires or after a 401. `superaligned connect openclaw` removes a token that an earlier version stored.
 
 ## Development
 

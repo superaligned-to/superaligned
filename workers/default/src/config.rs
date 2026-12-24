@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use aclp_hooks::cloud::{self, Bearer};
 use serde::Deserialize;
 
 pub const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:8787";
@@ -228,7 +229,7 @@ impl Default for LearningConfig {
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkerConfig {
     pub server_url: String,
-    pub token: Option<String>,
+    pub token: Bearer,
     pub provider: InferenceProvider,
     pub default_graph: String,
     pub workspace_graphs: BTreeMap<String, String>,
@@ -731,34 +732,6 @@ fn parse_probe_args(args: &[String]) -> Result<ParseOutcome, String> {
     Ok(ParseOutcome::Probe { url: target })
 }
 
-const DEFAULT_CLOUD_CONFIG: &str = "~/.superaligned/cloud.json";
-
-#[derive(Deserialize)]
-struct CloudFallback {
-    url: Option<String>,
-    token: Option<String>,
-    active: Option<bool>,
-}
-
-fn load_cloud_fallback(env: &BTreeMap<String, String>) -> Option<(String, String)> {
-    let path = expand(DEFAULT_CLOUD_CONFIG, env);
-    let raw = std::fs::read_to_string(path).ok()?;
-    let parsed: CloudFallback = serde_json::from_str(&raw).ok()?;
-    if parsed.active == Some(false) {
-        return None;
-    }
-    let url = non_empty(parsed.url)?.trim_end_matches('/').to_owned();
-    let token = non_empty(parsed.token)?;
-    Some((url, token))
-}
-
-fn same_origin(left: &str, right: &str) -> bool {
-    let (Ok(a), Ok(b)) = (url::Url::parse(left.trim()), url::Url::parse(right.trim())) else {
-        return false;
-    };
-    a.origin() == b.origin()
-}
-
 pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<ParseOutcome, String> {
     let sub = args.first().map(String::as_str);
     if sub == Some("probe") {
@@ -848,19 +821,12 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         return Err("curator.candidate_limit must be a positive integer".to_owned());
     }
 
-    let cloud_fallback = load_cloud_fallback(env);
+    let home = aclp_hooks::paths::home_dir_from_vars(env, aclp_hooks::Platform::current());
     let mut server_url = env_first(env, &["SUPERALIGNED_URL"])
         .or_else(|| non_empty(file_cfg.server_url))
-        .or_else(|| cloud_fallback.as_ref().map(|(u, _)| u.clone()))
+        .or_else(|| home.as_ref().and_then(cloud::active).map(|p| p.url))
         .unwrap_or_else(|| DEFAULT_SERVER_URL.to_owned());
-    let mut token = env_first(env, &["SUPERALIGNED_TOKEN"])
-        .or_else(|| non_empty(file_cfg.token))
-        .or_else(|| {
-            cloud_fallback
-                .as_ref()
-                .filter(|(u, _)| same_origin(u, &server_url))
-                .map(|(_, t)| t.clone())
-        });
+    let mut token = env_first(env, &["SUPERALIGNED_TOKEN"]).or_else(|| non_empty(file_cfg.token));
     let mut aclp_listen_address = non_empty(file_cfg.aclp_listen_address)
         .unwrap_or_else(|| DEFAULT_LISTEN_ADDRESS.to_owned());
     let mut aclp_port = file_cfg.aclp_port.unwrap_or(DEFAULT_ACLP_PORT);
@@ -1428,6 +1394,15 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         sample_ratio: telemetry_sample_ratio,
         sdk_disabled: telemetry_sdk_disabled,
     };
+    let token = match (token, home) {
+        (Some(key), _) => Bearer::Key(key),
+        (None, Some(home)) => Bearer::Cloud {
+            home,
+            url: server_url.clone(),
+            active_only: true,
+        },
+        (None, None) => Bearer::None,
+    };
     let cfg = Box::new(WorkerConfig {
         server_url,
         token,
@@ -1625,7 +1600,7 @@ mod tests {
             panic!("expected Run");
         };
         assert_eq!(cfg.server_url, "http://127.0.0.1:9999");
-        assert_eq!(cfg.token.as_deref(), Some("tok-worker-1"));
+        assert_eq!(cfg.token.stored().as_deref(), Some("tok-worker-1"));
         assert_eq!(cfg.aclp_listen_address, "0.0.0.0");
         assert_eq!(cfg.aclp_port, 9100);
         assert_eq!(cfg.state_dir, PathBuf::from("/var/lib/superaligned"));
@@ -2066,7 +2041,7 @@ instructions = "Extract incidents and affected services."
             panic!("expected Run");
         };
         assert_eq!(cfg.server_url, "http://superaligned:8787");
-        assert_eq!(cfg.token.as_deref(), Some("admin-tok-123"));
+        assert_eq!(cfg.token.stored().as_deref(), Some("admin-tok-123"));
         assert_eq!(cfg.aclp_listen_address, DEFAULT_LISTEN_ADDRESS);
         assert_eq!(cfg.aclp_port, DEFAULT_ACLP_PORT);
         assert_eq!(cfg.aclp_token.as_deref(), Some("worker-secret-tok"));
@@ -2765,7 +2740,7 @@ model = "local-curator"
             panic!("expected Run");
         };
         assert_eq!(cfg.server_url, "https://app.superaligned.to");
-        assert_eq!(cfg.token.as_deref(), Some("sa_pat_worker_123"));
+        assert_eq!(cfg.token.stored().as_deref(), Some("sa_pat_worker_123"));
 
         let other_host_env = BTreeMap::from([
             ("HOME".to_owned(), dir.to_string_lossy().into_owned()),
@@ -2780,7 +2755,7 @@ model = "local-curator"
             panic!("expected Run");
         };
         assert_eq!(local_cfg.server_url, "http://127.0.0.1:8787");
-        assert_eq!(local_cfg.token, None);
+        assert_eq!(local_cfg.token.stored(), None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2806,7 +2781,7 @@ model = "local-curator"
             panic!("expected Run");
         };
         assert_ne!(cfg.server_url, "https://app.superaligned.to");
-        assert_eq!(cfg.token, None);
+        assert_eq!(cfg.token.stored(), None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

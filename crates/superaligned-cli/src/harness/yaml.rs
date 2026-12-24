@@ -256,7 +256,7 @@ fn validate_yaml_root(raw: &str, path: &str) -> Result<(), InstallError> {
 }
 
 #[must_use]
-pub fn registered_yaml_keys(raw: &str, key: &[&str]) -> Vec<String> {
+pub fn registered_yaml(raw: &str, key: &[&str]) -> Vec<(String, Value)> {
     let Some(&section) = key.first() else {
         return Vec::new();
     };
@@ -267,7 +267,7 @@ pub fn registered_yaml_keys(raw: &str, key: &[&str]) -> Vec<String> {
     sec.entries
         .into_iter()
         .filter(|e| is_current_mcp_client(&e.key, &e.value))
-        .map(|e| e.key)
+        .map(|e| (e.key, e.value))
         .collect()
 }
 
@@ -461,8 +461,8 @@ mod tests {
         assert!(!merged.contains("  bfm:\n"), "{merged}");
         assert!(merged.contains("TELEMETRY: false\n"));
         assert_eq!(
-            registered_yaml_keys(&merged, &["extensions"]),
-            vec!["superaligned".to_owned()]
+            registered_yaml(&merged, &["extensions"]),
+            vec![("superaligned".to_owned(), entry.clone())]
         );
 
         fs::write(&path, &merged).unwrap_or_else(|e| panic!("{e}"));

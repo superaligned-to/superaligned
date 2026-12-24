@@ -2,6 +2,7 @@ use superaligned_engine::core::compat::Env;
 
 use super::*;
 use crate::args::strs;
+use crate::commands::test_cloud::{FakeCloud, bearer, sign_in, token_requests};
 use crate::commands::test_http;
 
 fn temp_sys(tag: &str) -> Sys {
@@ -1405,6 +1406,42 @@ async fn worker_import_transcripts_are_private_and_removed_on_failure() {
     let listing = lines.next().unwrap_or_default();
     assert!(listing.starts_with("-rw-------"), "{recorded}");
     assert!(!Path::new(tmp).exists(), "{tmp}");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn import_to_another_origin_sends_neither_the_cloud_token_nor_the_worker_key() {
+    let (_, cloud) = FakeCloud::start().await;
+    let own = test_http::serve(|_| (200, "{}".to_owned())).await;
+    let other = test_http::serve(|_| (401, "{}".to_owned())).await;
+    let sys = temp_sys("other-origin");
+    let expires_at = aclp_hooks::cloud::now_secs() + 3000;
+    sign_in(&sys.home, &cloud.url, "refresh-0", expires_at);
+    let note = Path::new(&sys.home).join("note.md");
+    std::fs::write(&note, "Deploy on Tuesdays.\n").unwrap_or_else(|e| panic!("{e}"));
+    let note = note.display().to_string();
+    let import = async |url: &str| {
+        let argv = strs(&[&note, "--url", url, "--graph", "work"]);
+        run_import(&argv, None, &sys).await.exit_code
+    };
+
+    assert_eq!(import(&other.url).await, 1);
+    let worker = format!(
+        "server_url = \"{}\"\ntoken = \"worker-key\"\nprovider = \"passthrough\"\n",
+        own.url
+    );
+    let path = Path::new(&sys.home).join(".superaligned/worker.toml");
+    std::fs::write(path, worker).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(import(&other.url).await, 1);
+    assert_eq!(import(&own.url).await, 0);
+
+    let sent = |stub: &test_http::Stub| -> Vec<String> {
+        stub.requests().iter().map(|r| bearer(r)).collect()
+    };
+    assert_eq!(sent(&other), ["", ""]);
+    assert_eq!(sent(&own), ["worker-key"]);
+    assert!(token_requests(&cloud).is_empty());
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }

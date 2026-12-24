@@ -37,9 +37,6 @@ sha2 = { workspace = true }
 uuid = { workspace = true }
 toml_edit = { workspace = true }
 chrono = { workspace = true }
-rustls = { workspace = true }
-rustls-native-certs = { workspace = true }
-webpki-roots = { workspace = true }
 rprompts = { workspace = true }
 rusqlite = { workspace = true }
 ruzstd = { workspace = true }

@@ -1,5 +1,6 @@
 use std::io::Read as _;
 
+use aclp_hooks::cloud::{Bearer, REFRESH_SESSION};
 use aclp_hooks::{DispatchOptions, HookEnv, MAX_STDIN_BYTES, RunOptions};
 
 use crate::args::has;
@@ -88,7 +89,18 @@ pub async fn run_hook(argv: &[String], sys: &Sys) -> CommandResult {
     })
     .await
     .unwrap_or_default();
+    if argv[0] == REFRESH_SESSION {
+        return refresh_session(&argv[1], &stdin, sys).await;
+    }
     run_hook_with_stdin(argv, &stdin, sys).await
+}
+
+async fn refresh_session(url: &str, rejected: &str, sys: &Sys) -> CommandResult {
+    let rejected = (!rejected.is_empty()).then_some(rejected);
+    match Bearer::for_url(&sys.home, url).token(rejected).await {
+        Ok(_) => CommandResult::ok(Vec::new()),
+        Err(e) => CommandResult::fail(vec![e]),
+    }
 }
 
 #[cfg(test)]

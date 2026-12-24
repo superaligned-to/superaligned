@@ -19,6 +19,7 @@ import {
   DEFAULT_MAX_BYTES,
   isFillerPrompt,
 } from "@superaligned/sdk/aclp";
+import { withCloudToken } from "./cloud.ts";
 import { resolveConfig } from "./config.ts";
 import { buildFlushPlan } from "./flush-plan.ts";
 import type {
@@ -53,7 +54,7 @@ import type {
 export const PLUGIN_ID = "superaligned" as const;
 export const PLUGIN_NAME = "Superaligned Memory" as const;
 export const PLUGIN_KIND = "memory" as const;
-export const PLUGIN_VERSION = "0.3.4" as const;
+export const PLUGIN_VERSION = "0.3.5" as const;
 
 const TOOL_NAMES = [
   "superaligned_recall",
@@ -903,6 +904,7 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
   register(api: OpenClawPluginApi): void {
     const cfg = resolveConfig(api.pluginConfig ?? pluginConfigFromRoot(api.config) ?? options?.config, options?.env);
     const fetchImpl = options?.fetch ?? globalThis.fetch;
+    const cloudFetch = withCloudToken(fetchImpl);
     const hookToken = cfg.aclpToken ?? cfg.token;
 
     let clientPromise: Promise<SuperalignedClient> | undefined;
@@ -912,8 +914,7 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
           makeSuperalignedClient({
             baseUrl: cfg.url,
             timeoutMs: cfg.timeoutMs,
-            ...(cfg.token === undefined ? {} : { bearer: cfg.token }),
-            ...(options?.fetch === undefined ? {} : { fetch: options.fetch }),
+            ...(cfg.token === undefined ? { fetch: cloudFetch } : { bearer: cfg.token, fetch: fetchImpl }),
           }),
         );
       }
@@ -936,7 +937,8 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
         if (hookToken !== undefined) {
           headers.authorization = `Bearer ${hookToken}`;
         }
-        const response = await fetchImpl(aclpHookUrl(event), {
+        const send = hookToken === undefined ? cloudFetch : fetchImpl;
+        const response = await send(aclpHookUrl(event), {
           method: "POST",
           headers,
           body: JSON.stringify(payload),

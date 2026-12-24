@@ -1114,7 +1114,7 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
         .collect();
     let config = WorkerConfig {
         server_url: engine_url,
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::Passthrough,
         default_graph: "fallback".to_owned(),
         workspace_graphs,

@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use aclp_hooks::cloud::Bearer;
 use serde_json::{Value, json};
 
 pub const SERVER: &str = "superaligned";
@@ -28,7 +29,7 @@ pub const TOOLS: [&str; 8] = [
 pub struct Mcp {
     http: reqwest::Client,
     pub url: String,
-    pub token: Option<String>,
+    pub token: Bearer,
 }
 
 struct RpcError {
@@ -51,7 +52,7 @@ fn is_fatal_rpc_error(err: &RpcError) -> bool {
 }
 
 impl Mcp {
-    pub fn new(server_url: &str, token: Option<String>) -> Result<Self, String> {
+    pub fn new(server_url: &str, token: Bearer) -> Result<Self, String> {
         let http = reqwest::Client::builder()
             .tls_backend_preconfigured(crate::tls_config())
             .timeout(Duration::from_secs(60))
@@ -67,25 +68,24 @@ impl Mcp {
     async fn rpc(&self, method: &str, params: Value) -> Result<Result<Value, RpcError>, String> {
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
         let mut req = self.http.post(&self.url).json(&body);
-        if let Some(t) = &self.token {
-            req = req.bearer_auth(t);
-        }
         if let Some(tp) = crate::telemetry::current_traceparent() {
             req = req.header("traceparent", tp);
         }
-        let res = req.send().await.map_err(|e| {
-            let safe = crate::agent::redact_secrets(&e.to_string(), self.token.as_deref());
+        let sent = self.token.send(req).await;
+        let token = self.token.stored();
+        let res = sent.map_err(|e| {
+            let safe = crate::agent::redact_secrets(&e, token.as_deref());
             format!("mcp {method}: {safe}")
         })?;
         let status = res.status();
         let text = res.text().await.unwrap_or_default();
-        let safe_text = crate::agent::redact_secrets(&text, self.token.as_deref());
+        let safe_text = crate::agent::redact_secrets(&text, token.as_deref());
         let doc = serde_json::from_str::<Value>(&text).ok();
         if !status.is_success() {
             let detail = doc
                 .as_ref()
                 .and_then(|d| d.pointer("/error/message").and_then(Value::as_str))
-                .map(|m| crate::agent::redact_secrets(m, self.token.as_deref()))
+                .map(|m| crate::agent::redact_secrets(m, token.as_deref()))
                 .unwrap_or_else(|| crate::hook::truncate_chars(&safe_text, 400));
             return Err(format!("mcp {method}: HTTP {status}: {detail}"));
         }
@@ -107,7 +107,7 @@ impl Mcp {
                 .and_then(Value::as_str)
                 .or_else(|| err_obj.get("code").and_then(Value::as_str))
                 .map(str::to_owned);
-            let message = crate::agent::redact_secrets(m, self.token.as_deref());
+            let message = crate::agent::redact_secrets(m, token.as_deref());
             return Ok(Err(RpcError {
                 code,
                 data_code,
@@ -170,14 +170,13 @@ impl Mcp {
         let base = self.url.strip_suffix("/mcp").unwrap_or(&self.url);
         let url = format!("{base}/v1/graphs/{graph}/ontology");
         let mut req = self.http.get(&url).timeout(Duration::from_secs(5));
-        if let Some(t) = &self.token {
-            req = req.bearer_auth(t);
-        }
         if let Some(tp) = crate::telemetry::current_traceparent() {
             req = req.header("traceparent", tp);
         }
-        let res = req.send().await.map_err(|e| {
-            let safe = crate::agent::redact_secrets(&e.to_string(), self.token.as_deref());
+        let sent = self.token.send(req).await;
+        let token = self.token.stored();
+        let res = sent.map_err(|e| {
+            let safe = crate::agent::redact_secrets(&e, token.as_deref());
             format!("fetch ontology {graph}: {safe}")
         })?;
         let status = res.status();
@@ -185,7 +184,7 @@ impl Mcp {
             return Err(format!("fetch ontology {graph}: HTTP {status}"));
         }
         res.json::<Value>().await.map_err(|e| {
-            let safe = crate::agent::redact_secrets(&e.to_string(), self.token.as_deref());
+            let safe = crate::agent::redact_secrets(&e.to_string(), token.as_deref());
             format!("decode ontology {graph}: {safe}")
         })
     }
@@ -278,7 +277,7 @@ mod tests {
         ])
         .await;
 
-        let mcp = Mcp::new(&url, Some(secret.to_owned())).unwrap_or_else(|e| panic!("{e}"));
+        let mcp = Mcp::new(&url, Bearer::Key(secret.to_owned())).unwrap_or_else(|e| panic!("{e}"));
 
         let err_401 = mcp
             .call("ontology_get", json!({"graph": "default"}))

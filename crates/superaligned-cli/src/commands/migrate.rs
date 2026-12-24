@@ -1,3 +1,6 @@
+use std::cell::Cell;
+use std::path::Path;
+
 use serde_json::json;
 use superaligned_migrate::{
     EndpointConfig, MigrateError, MigrateEvent, MigrateOptions, MigrationPlan, MigrationReport,
@@ -6,7 +9,7 @@ use superaligned_migrate::{
 };
 
 use crate::args::{has, parse_bool_value};
-use crate::cloud;
+use crate::cloud::{self, Bearer};
 use crate::commands::use_mode::{CloudSwitchOptions, local_base_url, switch_to_cloud};
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -187,11 +190,105 @@ fn resolve_local_token(sys: &Sys) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+pub(crate) async fn with_token<T>(
+    bearer: &Bearer,
+    run: impl AsyncFnMut(Option<String>) -> Result<T, MigrateError>,
+) -> Result<T, MigrateError> {
+    rerun_on_401(bearer, &Cell::new(true), run).await
+}
+
+async fn rerun_on_401<T>(
+    bearer: &Bearer,
+    may_rerun: &Cell<bool>,
+    mut run: impl AsyncFnMut(Option<String>) -> Result<T, MigrateError>,
+) -> Result<T, MigrateError> {
+    let failed = |message| MigrateError::Unauthorized {
+        status: 401,
+        message,
+    };
+    let mut token = bearer.token(None).await.map_err(failed)?;
+    loop {
+        let res = run(token.clone()).await;
+        let refused = matches!(res, Err(MigrateError::Unauthorized { status: 401, .. }));
+        if !refused || !may_rerun.replace(false) {
+            return res;
+        }
+        let next = bearer.token(token.as_deref()).await.map_err(failed)?;
+        if next == token {
+            return res;
+        }
+        token = next;
+    }
+}
+
+async fn migrate_with_token(
+    bearer: &Bearer,
+    mut on_event: impl FnMut(MigrateEvent),
+    mut run: impl AsyncFnMut(
+        Option<String>,
+        &mut dyn FnMut(MigrateEvent),
+    ) -> Result<MigrationReport, MigrateError>,
+) -> Result<MigrationReport, MigrateError> {
+    let may_rerun = Cell::new(true);
+    let mut track = |ev: MigrateEvent| {
+        if matches!(
+            ev,
+            MigrateEvent::OntologySynced { .. }
+                | MigrateEvent::BatchProgress { .. }
+                | MigrateEvent::GraphVerified { .. }
+        ) {
+            may_rerun.set(true);
+        }
+        on_event(ev);
+    };
+    rerun_on_401(bearer, &may_rerun, async |token| {
+        run(token, &mut track).await
+    })
+    .await
+}
+
+fn push_event(lines: &mut Vec<String>, ev: &MigrateEvent) {
+    if !matches!(ev, MigrateEvent::Error { .. })
+        && let Ok(line) = serde_json::to_string(ev)
+    {
+        lines.push(line);
+    }
+}
+
+async fn execute_with_token(
+    migration_plan: &mut MigrationPlan,
+    bearer: &Bearer,
+    checkpoint_dir: &Path,
+    local_token: Option<String>,
+    on_event: impl FnMut(MigrateEvent),
+) -> Result<MigrationReport, MigrateError> {
+    let mut started = false;
+    migrate_with_token(bearer, on_event, async |token, on_event| {
+        if started {
+            return resume(
+                checkpoint_dir,
+                Some(&migration_plan.run_id),
+                local_token.clone(),
+                token,
+                migration_plan.scrub_pii,
+                migration_plan.retry_policy,
+                None,
+                on_event,
+            )
+            .await;
+        }
+        started = true;
+        migration_plan.target.token = token;
+        execute(migration_plan, None, on_event).await
+    })
+    .await
+}
+
 fn resolve_cloud_target(
     url_override: Option<&str>,
     token_override: Option<&str>,
     sys: &Sys,
-) -> Result<EndpointConfig, MigrateError> {
+) -> Result<(String, Bearer), MigrateError> {
     let saved = cloud::load(&sys.home);
     let raw_url = url_override
         .map(str::trim)
@@ -202,12 +299,11 @@ fn resolve_cloud_target(
             message: "not signed in to Superaligned Cloud; run `superaligned login` or pass --url <cloud-url>".to_owned(),
         })?;
     let url = validate_endpoint_url(&raw_url)?;
-    let token = token_override
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .or_else(|| cloud::token_for_url(&sys.home, &sys.env, &url));
-    Ok(EndpointConfig::new(url, token))
+    let bearer = match token_override.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(key) => Bearer::Key(key.to_owned()),
+        None => cloud::bearer_for_url(&sys.home, &sys.env, &url),
+    };
+    Ok((url, bearer))
 }
 
 fn format_dry_run_human(p: &MigrationPlan) -> Vec<String> {
@@ -463,12 +559,12 @@ async fn run_migrate_cloud(
             }
         }
 
-        let target_ep = match resolve_cloud_target(
+        let (_, bearer) = match resolve_cloud_target(
             Some(cp_target_url.as_str()),
             parsed.cloud_token.as_deref(),
             sys,
         ) {
-            Ok(ep) => ep,
+            Ok(target) => target,
             Err(e) => {
                 return fail_migrate(&e, Some(&cp.run_id), parsed.ndjson_out, ndjson_lines);
             }
@@ -533,20 +629,25 @@ async fn run_migrate_cloud(
             ]);
         }
 
-        let report = match resume(
-            &checkpoint_dir,
-            Some(&cp.run_id),
-            local_token,
-            target_ep.token.clone(),
-            parsed.scrub_pii,
-            RetryPolicy::default(),
-            None,
+        let report = match migrate_with_token(
+            &bearer,
             |ev| {
-                if parsed.ndjson_out
-                    && let Ok(line) = serde_json::to_string(&ev)
-                {
-                    ndjson_lines.push(line);
+                if parsed.ndjson_out {
+                    push_event(&mut ndjson_lines, &ev);
                 }
+            },
+            async |token, on_event| {
+                resume(
+                    &checkpoint_dir,
+                    Some(&cp.run_id),
+                    local_token.clone(),
+                    token,
+                    parsed.scrub_pii,
+                    RetryPolicy::default(),
+                    None,
+                    on_event,
+                )
+                .await
             },
         )
         .await
@@ -577,28 +678,33 @@ async fn run_migrate_cloud(
         Ok(u) => u,
         Err(e) => return fail_migrate(&e, None, parsed.ndjson_out, ndjson_lines),
     };
-    let target_ep = match resolve_cloud_target(
+    let (target_url, bearer) = match resolve_cloud_target(
         parsed.cloud_url.as_deref(),
         parsed.cloud_token.as_deref(),
         sys,
     ) {
-        Ok(ep) => ep,
+        Ok(target) => target,
         Err(e) => return fail_migrate(&e, None, parsed.ndjson_out, ndjson_lines),
     };
 
-    let mut opts = MigrateOptions::new(EndpointConfig::new(local_url, local_token), target_ep);
+    let mut opts = MigrateOptions::new(
+        EndpointConfig::new(local_url, local_token.clone()),
+        EndpointConfig::new(target_url, None),
+    );
     opts.graphs = parsed.graphs.clone();
     opts.include_candidates = parsed.include_candidates;
     opts.include_history = parsed.include_history;
     opts.scrub_pii = parsed.scrub_pii;
-    opts.checkpoint_dir = Some(checkpoint_dir);
+    opts.checkpoint_dir = Some(checkpoint_dir.clone());
 
-    let migration_plan = match plan(&opts, |ev| {
-        if parsed.ndjson_out
-            && let Ok(line) = serde_json::to_string(&ev)
-        {
-            ndjson_lines.push(line);
-        }
+    let mut migration_plan = match with_token(&bearer, async |token| {
+        opts.target.token = token;
+        plan(&opts, |ev| {
+            if parsed.ndjson_out {
+                push_event(&mut ndjson_lines, &ev);
+            }
+        })
+        .await
     })
     .await
     {
@@ -650,13 +756,17 @@ async fn run_migrate_cloud(
     }
 
     let plan_run_id = migration_plan.run_id.clone();
-    let report = match execute(&migration_plan, None, |ev| {
-        if parsed.ndjson_out
-            && let Ok(line) = serde_json::to_string(&ev)
-        {
-            ndjson_lines.push(line);
-        }
-    })
+    let report = match execute_with_token(
+        &mut migration_plan,
+        &bearer,
+        &checkpoint_dir,
+        local_token,
+        |ev| {
+            if parsed.ndjson_out {
+                push_event(&mut ndjson_lines, &ev);
+            }
+        },
+    )
     .await
     {
         Ok(r) => r,
@@ -752,7 +862,6 @@ async fn finish_with_optional_switch(
 
 pub(crate) async fn migrate_local_to_cloud_for_use(
     target_url: &str,
-    target_token: Option<String>,
     explicit_config: Option<&str>,
     sys: &Sys,
 ) -> Result<MigrationReport, String> {
@@ -760,21 +869,205 @@ pub(crate) async fn migrate_local_to_cloud_for_use(
         validate_endpoint_url(&local_base_url(explicit_config, sys)).map_err(|e| e.to_string())?;
     let valid_target = validate_endpoint_url(target_url).map_err(|e| e.to_string())?;
     let local_token = resolve_local_token(sys);
+    let bearer = Bearer::for_url(&sys.home, &valid_target);
+    let checkpoint_dir = default_checkpoint_dir(&sys.home);
     let mut opts = MigrateOptions::new(
-        EndpointConfig::new(local_url, local_token),
-        EndpointConfig::new(valid_target, target_token),
+        EndpointConfig::new(local_url, local_token.clone()),
+        EndpointConfig::new(valid_target, None),
     );
-    opts.checkpoint_dir = Some(default_checkpoint_dir(&sys.home));
-    let migration_plan = plan(&opts, |_| {}).await.map_err(|e| e.to_string())?;
-    execute(&migration_plan, None, |_| {})
-        .await
-        .map_err(|e| e.to_string())
+    opts.checkpoint_dir = Some(checkpoint_dir.clone());
+    let mut migration_plan = with_token(&bearer, async |token| {
+        opts.target.token = token;
+        plan(&opts, |_| {}).await
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    execute_with_token(
+        &mut migration_plan,
+        &bearer,
+        &checkpoint_dir,
+        local_token,
+        |_| {},
+    )
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use aclp_hooks::cloud::now_secs;
+    use serde_json::Value;
+    use superaligned_engine::core::compat::Env;
+
     use super::*;
     use crate::args::strs;
+    use crate::commands::test_cloud::{FakeCloud, bearer, sign_in, token_requests};
+    use crate::commands::test_http::{Stub, serve};
+
+    async fn local_graph() -> Stub {
+        serve(|req| {
+            let doc = if req.starts_with("GET /v1/graphs ") {
+                json!({"graphs": [{"name": "default"}]})
+            } else if req.starts_with("GET /v1/graphs/default/nodes") {
+                let node = |n: u8| json!({"id": format!("m{n}"), "type": "fact", "content": format!("memory {n}")});
+                json!({"nodes": [node(1), node(2), node(3)]})
+            } else {
+                json!({"edges": []})
+            };
+            (200, doc.to_string())
+        })
+        .await
+    }
+
+    fn signed_in(url: &str) -> (PathBuf, Bearer, PathBuf) {
+        let home = std::env::temp_dir().join(format!("sa-migrate-{}", uuid::Uuid::new_v4()));
+        sign_in(&home, url, "refresh-0", now_secs() + 3000);
+        let session = Bearer::for_url(&home, url);
+        let dir = default_checkpoint_dir(&home.to_string_lossy());
+        (home, session, dir)
+    }
+
+    fn one_by_one(local: &Stub, cloud: &Stub, dir: &Path) -> MigrateOptions {
+        let mut opts = MigrateOptions::new(
+            EndpointConfig::new(&local.url, None),
+            EndpointConfig::new(&cloud.url, Some("access-0".to_owned())),
+        );
+        opts.batch_size = 1;
+        opts.checkpoint_dir = Some(dir.to_path_buf());
+        opts
+    }
+
+    #[tokio::test]
+    async fn a_migration_and_its_resume_outlive_any_number_of_tokens() {
+        let local = local_graph().await;
+        let (cloud, stub) = FakeCloud::start().await;
+        let (home, session, dir) = signed_in(&stub.url);
+        let opts = one_by_one(&local, &stub, &dir);
+        let mut whole = plan(&opts, |_| {}).await.unwrap_or_else(|e| panic!("{e}"));
+        let halted = plan(&opts, |_| {}).await.unwrap_or_else(|e| panic!("{e}"));
+        cloud.ends_after_write.store(true, Ordering::SeqCst);
+
+        let cancel = AtomicBool::new(false);
+        let stopped = execute(&halted, Some(&cancel), |ev| {
+            if matches!(ev, MigrateEvent::BatchProgress { .. }) {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        })
+        .await;
+        assert!(matches!(stopped, Err(MigrateError::Cancelled { .. })));
+        assert!(token_requests(&stub).is_empty());
+
+        let sys = Sys {
+            home: home.to_string_lossy().into_owned(),
+            cwd: home.to_string_lossy().into_owned(),
+            env: Env::new(),
+        };
+        let args = strs(&["cloud", "--resume", &halted.run_id, "--ndjson"]);
+        let resumed = run_migrate(&args, None, &sys).await;
+        assert_eq!(resumed.exit_code, 0, "{:?}", resumed.err);
+        let done: Value = resumed
+            .out
+            .last()
+            .and_then(|l| serde_json::from_str(l).ok())
+            .unwrap_or_default();
+        assert_eq!(done["event"], "done");
+        assert_eq!(done["memories_created"], 3);
+        assert_eq!(token_requests(&stub).len(), 3);
+
+        let report = execute_with_token(&mut whole, &session, &dir, None, |_| {})
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(report.memories_created, 3);
+        assert_eq!(token_requests(&stub).len(), 6);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn a_migration_stops_when_a_new_token_is_refused_before_any_progress() {
+        let local = local_graph().await;
+        let (cloud, stub) = FakeCloud::start().await;
+        let (home, session, dir) = signed_in(&stub.url);
+        let mut planned = plan(&one_by_one(&local, &stub, &dir), |_| {})
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let failed = execute_with_token(&mut planned, &session, &dir, None, |ev| {
+            if matches!(ev, MigrateEvent::GraphStart { .. }) {
+                cloud.accept_only("revoked-again");
+            }
+        })
+        .await;
+        assert!(matches!(
+            failed,
+            Err(MigrateError::Unauthorized { status: 401, .. })
+        ));
+        assert_eq!(token_requests(&stub).len(), 1);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn a_401_during_a_migration_refreshes_once_and_resumes_after_the_finished_batch() {
+        let local = local_graph().await;
+        let (cloud, stub) = FakeCloud::start().await;
+        let (home, session, dir) = signed_in(&stub.url);
+        let mut opts = one_by_one(&local, &stub, &dir);
+
+        cloud.accept_only("revoked-elsewhere");
+        let mut planned = with_token(&session, async |token| {
+            opts.target.token = token;
+            plan(&opts, |_| {}).await
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(token_requests(&stub).len(), 1);
+
+        let run_id = planned.run_id.clone();
+        let mut batches = 0;
+        let report = execute_with_token(&mut planned, &session, &dir, None, |ev| {
+            if matches!(ev, MigrateEvent::BatchProgress { .. }) {
+                batches += 1;
+                if batches == 1 {
+                    cloud.accept_only("revoked-again");
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(report.run_id, run_id);
+        assert_eq!(report.memories_created, 3);
+        assert_eq!(batches, 3);
+        assert_eq!(token_requests(&stub).len(), 2);
+
+        let sent = stub.requests();
+        let writes: Vec<(String, Value)> = sent
+            .iter()
+            .filter(|r| r.starts_with("POST /v1/graphs/default/apply "))
+            .map(|r| {
+                let body = r.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+                let doc: Value = serde_json::from_str(body).unwrap_or_default();
+                (bearer(r), doc["idempotency_key"].clone())
+            })
+            .collect();
+        let key = |range: &str| json!(format!("migrate:{run_id}:default:memories:{range}"));
+        assert_eq!(
+            writes,
+            [
+                ("access-1".to_owned(), key("0_1")),
+                ("access-1".to_owned(), key("1_2")),
+                ("access-2".to_owned(), key("1_2")),
+                ("access-2".to_owned(), key("2_3")),
+            ]
+        );
+        let created = |r: &&String| r.starts_with("POST /v1/graphs ");
+        assert_eq!(sent.iter().filter(created).count(), 1);
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn parse_migrate_cloud_args_handles_all_flags_and_resume_variants() {

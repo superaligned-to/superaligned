@@ -137,7 +137,7 @@ fn tmp() -> PathBuf {
 fn cfg(url: &str, dir: &std::path::Path, idle: Duration) -> WorkerConfig {
     WorkerConfig {
         server_url: url.to_owned(),
-        token: None,
+        token: aclp_hooks::cloud::Bearer::None,
         provider: InferenceProvider::Passthrough,
         default_graph: DEFAULT_GRAPH.to_owned(),
         workspace_graphs: BTreeMap::new(),

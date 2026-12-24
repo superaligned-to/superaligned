@@ -4,6 +4,7 @@ use serde_json::{Map, Value, json};
 use url::Url;
 
 use crate::args::{has, last_of, parse_mixed};
+use crate::cloud::Bearer;
 use crate::http::client as http_client;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -49,19 +50,16 @@ fn format_http_error(status: reqwest::StatusCode, val: &Value) -> String {
 async fn send_json_request(
     method: reqwest::Method,
     url: Url,
-    token: Option<&str>,
+    token: &Bearer,
     body: Option<Value>,
 ) -> Result<Value, String> {
     let client = http_client()?;
     let mut req = client.request(method, url.clone()).timeout(EVENTS_TIMEOUT);
-    if let Some(tok) = token {
-        req = req.bearer_auth(tok);
-    }
     if let Some(payload) = body {
         req = req.json(&payload);
     }
-    let resp = req
-        .send()
+    let resp = token
+        .send(req)
         .await
         .map_err(|e| format!("request to {url} failed: {e}"))?;
     let status = resp.status();
@@ -100,13 +98,9 @@ fn parse_usize_range(raw: &str, flag: &str, min: usize, max: usize) -> Result<us
     }
 }
 
-fn resolve_token(
-    flags: &[(String, String)],
-    base: &str,
-    sys: &Sys,
-) -> Result<Option<String>, String> {
+fn resolve_token(flags: &[(String, String)], base: &str, sys: &Sys) -> Result<Bearer, String> {
     match non_empty_flag(flags, "--token")? {
-        Some(t) => Ok(Some(t)),
+        Some(t) => Ok(Bearer::Key(t)),
         None => Ok(token_of(base, sys)),
     }
 }
@@ -270,7 +264,7 @@ async fn run_emit(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
     let doc = match send_json_request(
         reqwest::Method::POST,
         url,
-        token.as_deref(),
+        &token,
         Some(Value::Object(body)),
     )
     .await
@@ -382,7 +376,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Ok(u) => u,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let doc = match send_json_request(reqwest::Method::GET, url, token.as_deref(), None).await {
+    let doc = match send_json_request(reqwest::Method::GET, url, &token, None).await {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e]),
     };
@@ -686,7 +680,7 @@ async fn run_usage(rest: &[String], explicit_config: Option<&str>, sys: &Sys) ->
             Ok(u) => u,
             Err(e) => return CommandResult::fail(vec![e]),
         };
-        let doc = match send_json_request(reqwest::Method::GET, url, token.as_deref(), None).await {
+        let doc = match send_json_request(reqwest::Method::GET, url, &token, None).await {
             Ok(v) => v,
             Err(e) => return CommandResult::fail(vec![e]),
         };

@@ -4,6 +4,9 @@ use std::path::Path;
 use serde_json::Value;
 use superaligned_engine::core::compat::{Env, env_value_for};
 
+use crate::cloud::{active, is_cloud_url, same_origin};
+use crate::install_paths::mcp_binary_path;
+
 pub const HARNESS_IDS: [&str; 24] = [
     "claude-code",
     "openclaw",
@@ -30,6 +33,8 @@ pub const HARNESS_IDS: [&str; 24] = [
     "qwen-code",
     "omp",
 ];
+
+const BRIDGED: [&str; 5] = ["plasma", "roo-code", "continue", "zeroclaw", "picoclaw"];
 
 #[must_use]
 pub fn is_harness_id(raw: &str) -> bool {
@@ -379,6 +384,68 @@ pub fn mcp_key(harness: &str) -> &'static [&'static str] {
     }
 }
 
+fn bridge_entry(harness: &str, url: Option<&str>) -> Value {
+    let mut args = vec![s("mcp"), s(harness)];
+    if let Some(url) = url {
+        args.extend([s("--url"), s(url)]);
+    }
+    let mut entries = vec![
+        ("command", s(&mcp_binary_path())),
+        ("args", Value::Array(args)),
+    ];
+    match harness {
+        "continue" => entries.push(("type", s("stdio"))),
+        "zeroclaw" => entries.push(("transport", s("stdio"))),
+        "picoclaw" => entries.push(("enabled", Value::Bool(true))),
+        _ => {}
+    }
+    obj(entries)
+}
+
+fn cloud_entry(opts: &InstallOpts, mcp_url: &str) -> Value {
+    let harness = opts.harness.as_str();
+    if BRIDGED.contains(&harness) {
+        let in_use = active(&opts.home).is_some_and(|p| same_origin(&p.url, &opts.url));
+        return bridge_entry(harness, (!in_use).then_some(opts.url.as_str()));
+    }
+    let mut entry = mcp_entry(harness, mcp_url, None);
+    if let Some(fields) = entry.as_object_mut() {
+        match harness {
+            "opencode" => {
+                fields.remove("oauth");
+            }
+            "hermes" | "openclaw" | "openhands" => {
+                fields.insert("auth".to_owned(), s("oauth"));
+            }
+            _ => {}
+        }
+    }
+    entry
+}
+
+fn cloud_note(harness: &str) -> String {
+    let login = match harness {
+        h if BRIDGED.contains(&h) => {
+            return format!(
+                "{harness} reaches Superaligned Cloud through `superaligned mcp {harness}`, which uses your `superaligned login` session."
+            );
+        }
+        "claude-code" => "/mcp".to_owned(),
+        "copilot-cli" => format!("/mcp auth {MCP_NAME}"),
+        "omp" => format!("/mcp reauth {MCP_NAME}"),
+        "codex" | "hermes" | "openclaw" | "devin-cli" => {
+            let bin = harness.trim_end_matches("-cli");
+            format!("{bin} mcp login {MCP_NAME}")
+        }
+        _ => {
+            return format!(
+                "{harness} signs in to Superaligned Cloud on its own; approve it in the browser when it asks."
+            );
+        }
+    };
+    format!("{harness} signs in to Superaligned Cloud on its own; start it with `{login}`.")
+}
+
 #[must_use]
 pub fn mcp_entry(harness: &str, mcp_url: &str, token: Option<&str>) -> Value {
     let auth = token
@@ -549,16 +616,21 @@ fn target(path: String, contents: String, mode: u32, merge: Merge) -> InstallTar
 
 pub fn plan_for_env(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, InstallError> {
     let mcp_url = validate(opts)?;
-    let header_token = opts.token.as_deref();
+    let cloud = is_cloud_url(&opts.home, &opts.url);
     let mut notes = vec![format!(
-        "{} connects to Superaligned over HTTP MCP at {mcp_url}; restart it after installation.",
+        "{} connects to Superaligned at {mcp_url}; restart it after installation.",
         opts.harness
     )];
     if opts.harness == "claude-code" {
         notes.push("Quit Claude Code before installing; it rewrites ~/.claude.json while running. Restart it, then confirm with: superaligned doctor and /mcp".into());
     }
     let key = mcp_key(&opts.harness);
-    let entry = mcp_entry(&opts.harness, &mcp_url, header_token);
+    let entry = if cloud {
+        notes.push(cloud_note(&opts.harness));
+        cloud_entry(opts, &mcp_url)
+    } else {
+        mcp_entry(&opts.harness, &mcp_url, opts.token.as_deref())
+    };
     let (contents, merge) = if is_yaml_harness(&opts.harness) {
         (
             super::yaml::render_yaml_doc(key[0], MCP_NAME, &entry),

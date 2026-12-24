@@ -483,7 +483,7 @@ fn superaligned_env_vars_override_worker_toml_and_legacy_fallbacks() {
 
     let summary = load_worker_config_summary_in(&sys.home, &env).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(summary.server_url, "http://127.0.0.1:18787");
-    assert_eq!(summary.token.as_deref(), Some("srv-env"));
+    assert_eq!(summary.token.stored().as_deref(), Some("srv-env"));
     assert_eq!(summary.aclp_token.as_deref(), Some("wk-env"));
     assert_eq!(summary.default_graph, "eng");
 
@@ -743,7 +743,8 @@ async fn inspect_worker_log_falls_back_to_state_dir_and_routed_graphs_handles_un
     );
 
     let auth_fail_srv = test_http::serve(|_| (401, r#"{"error":"unauthorized"}"#.to_owned())).await;
-    let unavail = inspect_routed_graphs(&auth_fail_srv.url, None, &["work".to_owned()]).await;
+    let unavail =
+        inspect_routed_graphs(&auth_fail_srv.url, &Bearer::None, &["work".to_owned()]).await;
     assert_eq!(
         unavail,
         Some(vec![RoutedGraphStatus {
@@ -754,12 +755,12 @@ async fn inspect_worker_log_falls_back_to_state_dir_and_routed_graphs_handles_un
         }])
     );
 
-    let empty_probe = inspect_routed_graphs("http://127.0.0.1:1", None, &[]).await;
+    let empty_probe = inspect_routed_graphs("http://127.0.0.1:1", &Bearer::None, &[]).await;
     assert_eq!(empty_probe, None);
 
     let unreachable = inspect_routed_graphs(
         "http://127.0.0.1:1",
-        None,
+        &Bearer::None,
         &["a".to_owned(), "b".to_owned()],
     )
     .await;
@@ -1275,21 +1276,19 @@ fn worker_summary_ignores_inactive_cloud_profile() {
     let mut profile = crate::cloud::CloudProfile {
         url: "https://app.superaligned.to".to_owned(),
         token: "tok".to_owned(),
-        user_email: None,
-        user_name: None,
-        graph: None,
         active: true,
+        ..crate::cloud::CloudProfile::default()
     };
     crate::cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
     let cloud = load_worker_config_summary_for(&sys).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(cloud.server_url, "https://app.superaligned.to");
-    assert_eq!(cloud.token.as_deref(), Some("tok"));
+    assert_eq!(cloud.token.stored().as_deref(), Some("tok"));
 
     profile.active = false;
     crate::cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
     let local = load_worker_config_summary_for(&sys).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(local.server_url, DEFAULT_SERVER_URL);
-    assert_eq!(local.token, None);
+    assert_eq!(local.token, Bearer::None);
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
@@ -1368,7 +1367,7 @@ async fn worker_check_direct_anthropic_models_fallback_and_401_redaction() {
         path: PathBuf::from("/tmp/worker.toml"),
         exists: true,
         server_url: DEFAULT_SERVER_URL.to_owned(),
-        token: None,
+        token: Bearer::None,
         provider: "anthropic".to_owned(),
         llm_base_url: Some(stub_ok.url.clone()),
         llm_model: Some("claude-haiku-4-5".to_owned()),
