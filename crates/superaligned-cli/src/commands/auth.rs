@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use aclp_hooks::cloud::{
     AuthServer, CLIENT_ID, OauthError, TokenSet, discover, post_form, request_tokens,
-    revoke_refresh_token,
+    revoke_refresh_token, validate_endpoint_url,
 };
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -95,28 +95,6 @@ fn default_device_label() -> String {
             .take(80)
             .collect::<String>(),
         None => "Superaligned CLI".to_owned(),
-    }
-}
-
-pub(crate) fn is_loopback_host(host: &str) -> bool {
-    matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]")
-}
-
-fn validate_endpoint_url(label: &str, raw: &str) -> Result<String, String> {
-    let trimmed = raw.trim().trim_end_matches('/');
-    let parsed = Url::parse(trimmed).map_err(|e| format!("invalid {label} URL: {e}"))?;
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(format!("{label} must not embed credentials"));
-    }
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| format!("{label} must include a host"))?;
-    match parsed.scheme() {
-        "https" => Ok(trimmed.to_owned()),
-        "http" if is_loopback_host(host) => Ok(trimmed.to_owned()),
-        other => Err(format!(
-            "{label} must use https:// (http:// is allowed only for loopback hosts, got {other}://{host})"
-        )),
     }
 }
 

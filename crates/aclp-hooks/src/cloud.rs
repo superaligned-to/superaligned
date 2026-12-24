@@ -122,6 +122,29 @@ pub fn normalize_server_url(raw: &str) -> Result<String, String> {
 }
 
 #[must_use]
+pub fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]")
+}
+
+pub fn validate_endpoint_url(label: &str, raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let parsed = Url::parse(trimmed).map_err(|e| format!("invalid {label}: {e}"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(format!("{label} must not embed credentials"));
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| format!("{label} must include a host"))?;
+    match parsed.scheme() {
+        "https" => Ok(trimmed.to_owned()),
+        "http" if is_loopback_host(host) => Ok(trimmed.to_owned()),
+        other => Err(format!(
+            "{label} must use https:// (http:// is allowed only for loopback hosts, got {other}://{host})"
+        )),
+    }
+}
+
+#[must_use]
 pub fn same_origin(left: &str, right: &str) -> bool {
     let (Ok(a), Ok(b)) = (Url::parse(left.trim()), Url::parse(right.trim())) else {
         return false;
@@ -224,6 +247,7 @@ pub struct AuthServer {
 
 pub async fn discover(base_url: &str) -> Result<Option<AuthServer>, String> {
     let issuer = origin_of(base_url)?;
+    validate_endpoint_url("the sign-in URL", &issuer)?;
     let url = format!("{issuer}/.well-known/oauth-authorization-server");
     let res = client_without_redirects()?
         .get(&url)

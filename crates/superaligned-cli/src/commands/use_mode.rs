@@ -10,8 +10,8 @@ use toml_edit::DocumentMut;
 use url::Url;
 
 use crate::args::{has, last_of, parse_long};
-use crate::cloud::{self, CloudProfile};
-use crate::commands::auth::{is_loopback_host, run_login};
+use crate::cloud::{self, CloudProfile, is_loopback_host};
+use crate::commands::auth::run_login;
 use crate::commands::doctor::harness::{installed, installed_aclp};
 use crate::commands::init::{
     DEFAULT_LISTEN_PORT, WorkerProviderChoice, default_cloud_provider_for,

@@ -1,6 +1,6 @@
 pub use aclp_hooks::cloud::{
-    Bearer, CloudProfile, SESSION_ENDED, active, cloud_config_path, load, remove, same_origin,
-    save, set_active,
+    Bearer, CloudProfile, SESSION_ENDED, active, cloud_config_path, is_loopback_host, load, remove,
+    same_origin, save, set_active,
 };
 use superaligned_engine::core::compat::Env;
 

@@ -4,8 +4,7 @@ use aclp_hooks::{HarnessId, OpenclawPluginConfig, Support, adapter_for};
 use superaligned_engine::service::config::Config;
 
 use crate::args::{has, last_of, parse_long};
-use crate::cloud::{Bearer, is_cloud_url};
-use crate::commands::auth::is_loopback_host;
+use crate::cloud::{Bearer, is_cloud_url, is_loopback_host};
 use crate::commands::hook::hook_env_from_sys;
 use crate::harness::aclp::{
     DEFAULT_ACLP_SERVER_NAME, all_connectable_harnesses, apply_connect_with_openclaw,
