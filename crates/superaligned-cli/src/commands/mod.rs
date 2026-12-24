@@ -19,6 +19,7 @@ pub mod ontology;
 pub mod playbooks;
 pub mod serve;
 pub mod service;
+pub mod star_hint;
 pub mod stats;
 pub mod systemd;
 #[cfg(test)]
