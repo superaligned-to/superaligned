@@ -1635,6 +1635,7 @@
           "description": "graph name"
         },
         "ontology": {
+          "type": ["string", "object"],
           "description": "ontology binding: default, none, metamodel, <profile>, <profile>@<rev>, or JSON object"
         }
       }
@@ -1820,6 +1821,7 @@
           "description": "graph name (defaults to default)"
         },
         "ontology": {
+          "type": ["string", "object"],
           "description": "target ontology: default, none, <profile>, <profile>@<rev>, or JSON object"
         }
       }
