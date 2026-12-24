@@ -112,7 +112,7 @@ case ":${PATH}:" in
   *":${INSTALL_DIR}:"*)
     ;;
   *)
-    echo "add ${INSTALL_DIR} to PATH to run superaligned from a shell." >&2
+    echo "to use superaligned in this shell, run: export PATH=\"${INSTALL_DIR}:\$PATH\"" >&2
     ;;
 esac
 
