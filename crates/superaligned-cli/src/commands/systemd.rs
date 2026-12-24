@@ -376,7 +376,7 @@ async fn install<O: Ops>(cfg: &Config, config_path: &str, c: &Linux<'_, O>) -> C
             Vec::new(),
             vec![
                 failed("show-environment", &probe),
-                "no systemd user session here; keep `superaligned serve` running instead, then run `superaligned connect --all`"
+                "no systemd user session here; keep `superaligned serve` and `superaligned-worker` running instead, then run `superaligned connect --all`"
                     .to_owned(),
             ],
         );
@@ -1572,6 +1572,8 @@ mod tests {
             .await
             .unwrap_or_else(|| panic!("install"));
         assert_eq!(failed.exit_code, 1);
+        let hint = failed.err.join("\n");
+        assert!(hint.contains("`superaligned serve` and `superaligned-worker`"));
         assert!(!Path::new(&unit_path_in(&home, &env)).exists());
 
         let fail_enable = |p: &str, a: &[&str]| {
