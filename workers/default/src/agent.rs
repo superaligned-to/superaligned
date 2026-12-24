@@ -2219,6 +2219,7 @@ mod tests {
 
     type Envs = Vec<(String, Option<String>)>;
 
+    #[cfg(unix)]
     fn mcp(token: Option<&str>) -> Mcp {
         Mcp::new("http://127.0.0.1:8787/", token.map(str::to_owned).into())
             .unwrap_or_else(|e| panic!("{e}"))
