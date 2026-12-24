@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use aclp_hooks::cloud::{Bearer, CloudProfile, load, now_secs, remove, save};
+use aclp_hooks::cloud::{Bearer, CloudProfile, load, now_secs, remove, save, set_active};
 use axum::extract::{Request, State};
 use axum::http::StatusCode;
 use axum::{Json, Router};
@@ -11,12 +11,14 @@ use serde_json::{Value, json};
 use superaligned_worker::config::{ParseOutcome, WorkerConfig, parse_args};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 #[derive(Default)]
 struct Cloud {
     accepted: Mutex<String>,
     refreshes: AtomicUsize,
     served: Mutex<Vec<String>>,
+    sent: Mutex<Vec<String>>,
 }
 
 impl Cloud {
@@ -26,6 +28,10 @@ impl Cloud {
 
     fn served(&self) -> Vec<String> {
         std::mem::take(&mut self.served.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn sent(&self) -> Vec<String> {
+        std::mem::take(&mut self.sent.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -52,6 +58,11 @@ async fn answer(State(cloud): State<Arc<Cloud>>, req: Request) -> (StatusCode, J
         let doc = json!({"access_token": access, "refresh_token": "r", "expires_in": 3600});
         return (StatusCode::OK, Json(doc));
     }
+    cloud
+        .sent
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(sent.clone());
     let want = format!(
         "Bearer {}",
         cloud
@@ -121,6 +132,49 @@ fn config(home: &Path) -> WorkerConfig {
     }
 }
 
+fn config_with_server_url(home: &Path, url: &str) -> WorkerConfig {
+    let path = home.join(".superaligned/worker.toml");
+    std::fs::write(path, format!("server_url = \"{url}\"\n")).unwrap_or_else(|e| panic!("{e}"));
+    let cfg = config(home);
+    assert_eq!(cfg.server_url, url);
+    cfg
+}
+
+struct Running {
+    hook: String,
+    stop: oneshot::Sender<()>,
+    worker: JoinHandle<Result<(), String>>,
+}
+
+impl Running {
+    async fn start(cfg: WorkerConfig) -> Self {
+        let l = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let hook = l
+            .local_addr()
+            .map(|a| format!("http://{a}/aclp/hooks/claude-code?event=UserPromptSubmit"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let (stop, rx) = oneshot::channel::<()>();
+        let worker = tokio::spawn(superaligned_worker::serve(cfg, l, async {
+            let _ = rx.await;
+        }));
+        Self { hook, stop, worker }
+    }
+
+    async fn prompt(&self, session: &str) {
+        let http = aclp_hooks::http::client().unwrap_or_else(|e| panic!("{e}"));
+        let body = json!({"session_id": session, "prompt": "what did we decide about storage?"});
+        let res = http.post(&self.hook).json(&body).send().await;
+        assert!(res.is_ok_and(|r| r.status().is_success()));
+    }
+
+    async fn stop(self) {
+        let _ = self.stop.send(());
+        let _ = tokio::time::timeout(Duration::from_secs(10), self.worker).await;
+    }
+}
+
 #[tokio::test]
 async fn a_worker_with_an_expired_token_refreshes_and_follows_every_new_login() {
     let (url, cloud) = cloud().await;
@@ -135,22 +189,9 @@ async fn a_worker_with_an_expired_token_refreshes_and_follows_every_new_login() 
     assert_eq!(load(&home).map(|p| p.token).as_deref(), Some("refreshed-1"));
     assert_eq!(cloud.served(), ["health"]);
 
-    let l = TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap_or_else(|e| panic!("{e}"));
-    let hook = l
-        .local_addr()
-        .map(|a| format!("http://{a}/aclp/hooks/claude-code?event=UserPromptSubmit"))
-        .unwrap_or_else(|e| panic!("{e}"));
-    let (stop, rx) = oneshot::channel::<()>();
-    let worker = tokio::spawn(superaligned_worker::serve(cfg.clone(), l, async {
-        let _ = rx.await;
-    }));
-    let http = aclp_hooks::http::client().unwrap_or_else(|e| panic!("{e}"));
+    let worker = Running::start(cfg.clone()).await;
     let prompt = async |session: &str| {
-        let body = json!({"session_id": session, "prompt": "what did we decide about storage?"});
-        let res = http.post(&hook).json(&body).send().await;
-        assert!(res.is_ok_and(|r| r.status().is_success()));
+        worker.prompt(session).await;
         cloud.served()
     };
 
@@ -172,8 +213,62 @@ async fn a_worker_with_an_expired_token_refreshes_and_follows_every_new_login() 
     assert!(prompt("s4").await.is_empty());
     assert!(sdk.health().await.is_err());
 
-    let _ = stop.send(());
-    let _ = tokio::time::timeout(Duration::from_secs(10), worker).await;
+    worker.stop().await;
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test]
+async fn a_running_worker_stops_using_the_session_while_the_profile_is_inactive() {
+    let (url, cloud) = cloud().await;
+    let home = home();
+    cloud.accept("access");
+    sign_in(&home, &url, "access", now_secs() + 3600);
+    let worker = Running::start(config_with_server_url(&home, &url)).await;
+    let activate = |active: bool| {
+        let changed = set_active(&home, active).unwrap_or_else(|e| panic!("{e}"));
+        assert!(changed.is_some_and(|p| p.active == active));
+    };
+
+    worker.prompt("s1").await;
+    let first = cloud.served();
+    assert!(first.contains(&"recalls".to_owned()), "{first:?}");
+
+    activate(false);
+    cloud.sent();
+    worker.prompt("s2").await;
+    assert!(cloud.served().is_empty());
+    let sent = cloud.sent();
+    assert!(!sent.is_empty() && sent.iter().all(String::is_empty));
+    assert_eq!(cloud.refreshes.load(Ordering::SeqCst), 0);
+
+    activate(true);
+    worker.prompt("s3").await;
+    let again = cloud.served();
+    assert!(again.contains(&"recalls".to_owned()), "{again:?}");
+    assert_eq!(cloud.refreshes.load(Ordering::SeqCst), 0);
+
+    worker.stop().await;
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test]
+async fn a_worker_started_with_an_inactive_profile_sends_no_token_and_does_not_refresh() {
+    let (url, cloud) = cloud().await;
+    let home = home();
+    sign_in(&home, &url, "expired", 1);
+    set_active(&home, false).unwrap_or_else(|e| panic!("{e}"));
+    let cfg = config_with_server_url(&home, &url);
+    assert_eq!(cfg.token.token(None).await, Ok(None));
+    assert_eq!(cfg.token.token(Some("expired")).await, Ok(None));
+    let worker = Running::start(cfg).await;
+
+    worker.prompt("s1").await;
+    let sent = cloud.sent();
+    assert!(!sent.is_empty() && sent.iter().all(String::is_empty));
+    assert!(cloud.served().is_empty());
+    assert_eq!(cloud.refreshes.load(Ordering::SeqCst), 0);
+
+    worker.stop().await;
     let _ = std::fs::remove_dir_all(&home);
 }
 

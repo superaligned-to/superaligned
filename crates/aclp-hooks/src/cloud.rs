@@ -475,6 +475,7 @@ pub enum Bearer {
     Cloud {
         home: PathBuf,
         url: String,
+        active_only: bool,
     },
 }
 
@@ -502,6 +503,7 @@ impl Bearer {
             Some(p) if same_origin(&p.url, url) => Self::Cloud {
                 home: home.to_path_buf(),
                 url: url.to_owned(),
+                active_only: false,
             },
             _ => Self::None,
         }
@@ -517,19 +519,31 @@ impl Bearer {
         match self {
             Self::None => None,
             Self::Key(key) => Some(key.clone()),
-            Self::Cloud { home, url } => load(home)
+            Self::Cloud { home, url, .. } => load(home)
                 .filter(|p| same_origin(&p.url, url))
                 .map(|p| p.token),
         }
+    }
+
+    fn profile(&self) -> Option<CloudProfile> {
+        let Self::Cloud {
+            home,
+            url,
+            active_only,
+        } = self
+        else {
+            return None;
+        };
+        load(home).filter(|p| same_origin(&p.url, url) && (p.active || !active_only))
     }
 
     pub async fn token(&self, rejected: Option<&str>) -> Result<Option<String>, String> {
         let (home, url) = match self {
             Self::None => return Ok(None),
             Self::Key(key) => return Ok(Some(key.clone())),
-            Self::Cloud { home, url } => (home, url),
+            Self::Cloud { home, url, .. } => (home, url),
         };
-        let Some(profile) = load(home).filter(|p| same_origin(&p.url, url)) else {
+        let Some(profile) = self.profile() else {
             return Ok(None);
         };
         if let Some(done) = profile.usable_token(rejected, REFRESH_LEEWAY_SECS) {
@@ -549,11 +563,10 @@ impl Bearer {
         rejected: Option<&str>,
         limit: Duration,
     ) -> Result<Option<String>, String> {
-        let Self::Cloud { home, url } = self else {
+        if !matches!(self, Self::Cloud { .. }) {
             return Ok(self.stored());
-        };
-        let read = || load(home).filter(|p| same_origin(&p.url, url));
-        let Some(profile) = read() else {
+        }
+        let Some(profile) = self.profile() else {
             return Ok(None);
         };
         if let Some(done) = profile.usable_token(rejected, 0) {
@@ -562,7 +575,7 @@ impl Bearer {
         let refreshed = tokio::time::timeout(limit, refresh_in_background(&profile.url, rejected))
             .await
             .map_err(|_| "timed out while refreshing your cloud session".to_owned())?;
-        let Some(profile) = read() else {
+        let Some(profile) = self.profile() else {
             return Ok(None);
         };
         match profile.usable_token(rejected, 0) {

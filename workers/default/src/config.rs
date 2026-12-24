@@ -1399,6 +1399,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         (None, Some(home)) => Bearer::Cloud {
             home,
             url: server_url.clone(),
+            active_only: true,
         },
         (None, None) => Bearer::None,
     };
