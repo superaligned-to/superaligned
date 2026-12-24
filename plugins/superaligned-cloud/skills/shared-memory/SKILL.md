@@ -17,4 +17,4 @@ The `superaligned` tools give you a memory that lasts between sessions. The user
 
 ## If the tools are missing
 
-Superaligned is probably not connected. Ask the user to sign in to the Superaligned connector. It needs a Personal Cloud plan from superaligned.to.
+Superaligned is probably not connected. Ask the user to sign in to the Superaligned connector.
