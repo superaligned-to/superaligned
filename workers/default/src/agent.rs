@@ -1575,6 +1575,27 @@ async fn spawn(
     prompt: &str,
     dir: &Path,
 ) -> Result<String, String> {
+    if let Some(done) = spawn_once(kind, bin, model, mcp, prompt, dir).await? {
+        return done;
+    }
+    spawn_once(kind, bin, model, mcp, prompt, dir)
+        .await?
+        .unwrap_or_else(|| {
+            Err(format!(
+                "the cloud session changed while {} was running, so its writes may be missing",
+                kind.as_str()
+            ))
+        })
+}
+
+async fn spawn_once(
+    kind: HarnessKind,
+    bin: Option<&str>,
+    model: Option<&str>,
+    mcp: &Mcp,
+    prompt: &str,
+    dir: &Path,
+) -> Result<Option<Result<String, String>>, String> {
     let name = kind.as_str();
     let token = mcp.token.token_for(TIMEOUT).await?;
     let mut cmd = command(kind, bin, model, &mcp.url, token.as_deref(), dir)?;
@@ -1601,14 +1622,9 @@ async fn spawn(
         .await
         .map_err(|_| format!("{name} timed out"))?
         .map_err(|e| format!("wait for {name}: {e}"))?;
-    let text =
-        evaluate_harness_output(name, out.status, &out.stdout, &out.stderr, token.as_deref())?;
-    if !mcp.token.is_current(token.as_deref()) {
-        return Err(format!(
-            "the cloud session changed while {name} was running, so its writes may be missing"
-        ));
-    }
-    Ok(text)
+    Ok(mcp.token.is_current(token.as_deref()).then(|| {
+        evaluate_harness_output(name, out.status, &out.stdout, &out.stderr, token.as_deref())
+    }))
 }
 
 pub async fn chat(

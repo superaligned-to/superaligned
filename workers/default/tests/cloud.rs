@@ -342,9 +342,6 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     let run = async { tokio::join!(flush(&worker, &buf, Duration::ZERO), rotate) };
     let rotated = tokio::time::timeout(Duration::from_secs(30), run).await;
     assert!(rotated.is_ok_and(|(_, next)| next == Ok(Some("refreshed-2".to_owned()))));
-    assert_eq!(buf.pending(), 1);
-
-    flush(&worker, &buf, Duration::ZERO).await;
     assert_eq!(buf.pending(), 0);
     let runs = std::fs::read_to_string(&started).unwrap_or_default();
     let given: Vec<&str> = runs
