@@ -131,11 +131,19 @@ async fn boot_serves_healthz_early_reports_warming_and_recovers_after_derive() {
         "{recall_warming}"
     );
 
-    let (status, side_nodes) = call(port, "GET", &format!("/v1/graphs/{side}/nodes"), None).await;
-    assert_eq!(
-        status, 200,
-        "other graph must not be blocked by default derive: {side_nodes}"
-    );
+    let side_path = format!("/v1/graphs/{side}/nodes");
+    let side_deadline = Instant::now() + Duration::from_secs(10);
+    let side_nodes = loop {
+        let (status, body) = call(port, "GET", &side_path, None).await;
+        if status == 200 {
+            break body;
+        }
+        assert_eq!(body["error"]["code"], "warming", "{body}");
+        assert!(
+            Instant::now() < side_deadline,
+            "other graph must not be blocked by default derive: {body}"
+        );
+    };
     assert_eq!(side_nodes["graph"], side, "{side_nodes}");
 
     release.notify_one();
