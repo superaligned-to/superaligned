@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -16,6 +16,7 @@ pub struct FakeCloud {
     pub down: AtomicBool,
     pub ends_after_write: AtomicBool,
     pub refresh_ms: AtomicU64,
+    pub me_status: AtomicU16,
     pub moved_to: Mutex<Option<String>>,
     pub answers: Mutex<VecDeque<&'static str>>,
     current: Mutex<(String, String)>,
@@ -84,6 +85,7 @@ impl FakeCloud {
             down: AtomicBool::new(false),
             ends_after_write: AtomicBool::new(false),
             refresh_ms: AtomicU64::new(200),
+            me_status: AtomicU16::new(200),
             moved_to: Mutex::new(None),
             answers: Mutex::new(VecDeque::new()),
             current: Mutex::new(("access-0".to_owned(), "refresh-0".to_owned())),
@@ -178,7 +180,7 @@ impl FakeCloud {
         }
         if target.starts_with("GET /api/cloud/v1/me ") {
             let me = json!({"user": {"id": "u1", "email": "ada@example.com", "name": "Ada"}});
-            return (200, me.to_string());
+            return (self.me_status.load(Ordering::SeqCst), me.to_string());
         }
         let body = req.split_once("\r\n\r\n").map_or("", |(_, b)| b);
         let sent = serde_json::from_str::<Value>(body).unwrap_or_default();

@@ -272,8 +272,12 @@ async fn await_loopback_code(
 async fn validate_token(
     base_url: &str,
     token: &str,
-) -> Result<(Option<String>, Option<String>), String> {
-    let http = client()?;
+) -> Result<(Option<String>, Option<String>), OauthError> {
+    let refused = || OauthError::Rejected {
+        code: "authentication failed".to_owned(),
+        detail: "token is invalid or revoked".to_owned(),
+    };
+    let http = client().map_err(OauthError::Failed)?;
     let me_url = format!("{base_url}/api/cloud/v1/me");
     let me_res = http
         .get(&me_url)
@@ -281,13 +285,15 @@ async fn validate_token(
         .timeout(HTTP_TIMEOUT)
         .send()
         .await
-        .map_err(|e| format!("request to {me_url} failed: {}", failure_text(&e)))?;
+        .map_err(|e| {
+            OauthError::Failed(format!("request to {me_url} failed: {}", failure_text(&e)))
+        })?;
     let me_status = me_res.status();
     if me_status.is_success() {
         let body: Value = me_res
             .json()
             .await
-            .map_err(|e| format!("invalid response from {me_url}: {e}"))?;
+            .map_err(|e| OauthError::Failed(format!("invalid response from {me_url}: {e}")))?;
         let email = body
             .pointer("/user/email")
             .and_then(Value::as_str)
@@ -299,7 +305,7 @@ async fn validate_token(
         return Ok((email, name));
     }
     if me_status.as_u16() == 401 || me_status.as_u16() == 403 {
-        return Err("authentication failed: token is invalid or revoked".to_owned());
+        return Err(refused());
     }
     if me_status.as_u16() == 404 {
         let health_url = format!("{base_url}/v1/health");
@@ -309,21 +315,26 @@ async fn validate_token(
             .timeout(HTTP_TIMEOUT)
             .send()
             .await
-            .map_err(|e| format!("request to {health_url} failed: {}", failure_text(&e)))?;
+            .map_err(|e| {
+                OauthError::Failed(format!(
+                    "request to {health_url} failed: {}",
+                    failure_text(&e)
+                ))
+            })?;
         let health_status = health_res.status();
         if health_status.is_success() {
             return Ok((None, None));
         }
         if health_status.as_u16() == 401 || health_status.as_u16() == 403 {
-            return Err("authentication failed: token is invalid or revoked".to_owned());
+            return Err(refused());
         }
-        return Err(format!(
+        return Err(OauthError::Failed(format!(
             "server health check failed at {health_url} (HTTP {health_status})"
-        ));
+        )));
     }
-    Err(format!(
+    Err(OauthError::Failed(format!(
         "authentication check failed at {me_url} (HTTP {me_status})"
-    ))
+    )))
 }
 
 async fn exchange_code(base_url: &str, code: &str, verifier: &str) -> Result<CloudProfile, String> {
@@ -451,7 +462,7 @@ pub async fn run_login(argv: &[String], sys: &Sys) -> CommandResult {
         }
         let (user_email, user_name) = match validate_token(&base_url, &trimmed).await {
             Ok(info) => info,
-            Err(e) => return CommandResult::fail(vec![e]),
+            Err(e) => return CommandResult::fail(vec![e.to_string()]),
         };
         CloudProfile {
             url: base_url.clone(),
@@ -524,8 +535,11 @@ async fn bind_loopback() -> Result<(TcpListener, u16), String> {
 
 fn login_failure(err: OauthError) -> String {
     match err {
-        OauthError::Rejected { code, .. } if code == "access_denied" => {
-            "sign-in cancelled: access was denied in the browser".to_owned()
+        OauthError::Rejected { code, detail } if code == "access_denied" => {
+            if detail.is_empty() {
+                return "sign-in cancelled: access was denied in the browser".to_owned();
+            }
+            format!("sign-in failed: {detail}")
         }
         OauthError::Rejected { code, .. } if code == "expired_token" => {
             "the sign-in code expired; run `superaligned login` again".to_owned()
@@ -546,7 +560,11 @@ async fn cloud_login(base_url: &str, label: &str, browser: bool) -> Result<Cloud
         };
         match res {
             Ok(set) => {
-                let (user_email, user_name) = validate_token(base_url, &set.access).await?;
+                let (user_email, user_name) = match validate_token(base_url, &set.access).await {
+                    Ok(info) => info,
+                    Err(OauthError::Failed(_)) => (None, None),
+                    Err(e) => return Err(e.to_string()),
+                };
                 return Ok(CloudProfile {
                     url: base_url.to_owned(),
                     token: set.access,
@@ -1448,6 +1466,52 @@ mod tests {
         );
         let polls = |r: &&String| r.starts_with("POST /oauth/token ");
         assert_eq!(stub.requests().iter().filter(polls).count(), 60);
+    }
+
+    #[test]
+    fn login_failure_shows_why_the_server_refused_an_approved_sign_in() {
+        let msg = login_failure(OauthError::Rejected {
+            code: "access_denied".to_owned(),
+            detail: "Remove an unused one first.".to_owned(),
+        });
+        assert_eq!(msg, "sign-in failed: Remove an unused one first.");
+    }
+
+    #[tokio::test]
+    async fn login_keeps_the_session_when_only_the_account_lookup_is_down() {
+        for (status, kept) in [(503, true), (401, false)] {
+            let (cloud, stub) = FakeCloud::start().await;
+            cloud
+                .me_status
+                .store(status, std::sync::atomic::Ordering::SeqCst);
+            let sys = temp_sys("me-down");
+            let args = strs(&["--url", &stub.url, "--no-browser"]);
+            let res = run_login(&args, &sys).await;
+            assert_eq!(res.exit_code == 0, kept, "{status}: {:?}", res.err);
+            let saved = cloud::load(&sys.home).and_then(|p| p.refresh_token);
+            assert_eq!(saved.is_some(), kept, "{status}");
+            let _ = std::fs::remove_dir_all(&sys.home);
+        }
+    }
+
+    #[test]
+    fn login_uses_the_browser_only_where_one_can_open() {
+        let opens = |vars: &[(&str, &str)]| {
+            let env = vars
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            has_browser(&env)
+        };
+        let screen = ("DISPLAY", ":0");
+        assert!(opens(&[screen]));
+        assert!(opens(&[("WAYLAND_DISPLAY", "wayland-0")]));
+        assert!(!opens(&[
+            screen,
+            ("SSH_CONNECTION", "10.0.0.1 1 10.0.0.2 22")
+        ]));
+        assert!(!opens(&[screen, ("SSH_TTY", "/dev/pts/0")]));
+        assert_eq!(opens(&[]), !cfg!(target_os = "linux"));
     }
 
     #[tokio::test]
