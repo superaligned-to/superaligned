@@ -1,10 +1,11 @@
 <p align="center">
-  <img alt="Superaligned: the open-source memory layer for AI agents and teams." src="assets/banner.png" width="100%">
+  <img alt="Superaligned connects Claude Code, Codex, Cursor and other AI tools to one memory." src="assets/banner.png" width="100%">
 </p>
 
 <p align="center">
-  <b>The open-source memory layer for AI agents and teams.</b><br>
-  Superaligned gives your agents persistent, shared memory across tools and sessions. Save context in Claude Code, pick it up in Codex or OpenClaw, and correct it when things change without losing the history. Built in Rust on PostgreSQL, with fast, deterministic recall.
+  <b>One memory for all your AI tools.</b><br>
+  Tell Claude Code something once. Codex, Cursor, OpenClaw and Hermes know it too.<br>
+  Open source, and it runs on your own machine.
 </p>
 
 <p align="center">
@@ -35,6 +36,30 @@
   <br>
   <sub>Agent harnesses via zero-Node <a href="https://github.com/superaligned-to/aclp">ACLP</a> hooks, Streamable HTTP MCP clients, a native OpenClaw plugin, and official TypeScript and Rust SDKs.</sub>
 </p>
+
+## See it work
+
+You decide something while working in Claude Code:
+
+```console
+$ superaligned remember "We ship on Tuesdays, never on Fridays." --type decision
+remembered mem-bb079e57700f1d96b81ecc56 [decision] (rev 1)
+```
+
+Next week you ask Codex to plan a release. Before it answers, it gets this (shortened):
+
+```console
+$ superaligned recall "when do we ship?"
+- [decision | id:mem-bb079e57700f1d96b81ecc56] We ship on Tuesdays, never on Fridays.
+```
+
+You don't have to type these commands. Once connected, your tools save and look up memories on their own. If something changes, correct it: the new version is used from then on, and the old one stays in the history.
+
+- **Yours.** Runs locally, no account and no API key needed.
+- **Fast and repeatable.** Looking something up never calls a model.
+- **Honest about change.** You can see what was true before, and when it changed.
+
+If this is useful to you, a star helps other people find it.
 
 ## Install
 
