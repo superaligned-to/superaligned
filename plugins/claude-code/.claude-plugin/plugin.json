@@ -1,0 +1,14 @@
+{
+  "name": "superaligned",
+  "version": "0.1.0",
+  "description": "One memory shared by Claude Code, Codex, Cursor and your other AI tools. Runs on your own machine.",
+  "author": {
+    "name": "Superaligned",
+    "url": "https://superaligned.to"
+  },
+  "homepage": "https://superaligned.to",
+  "repository": "https://github.com/superaligned-to/superaligned",
+  "license": "MIT",
+  "keywords": ["memory", "mcp", "codex", "cursor"],
+  "privacyPolicyUrl": "https://superaligned.to/privacy"
+}
