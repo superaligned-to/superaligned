@@ -1,0 +1,93 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "superaligned-cloud",
+  "version": "0.1.0",
+  "description": "One memory for ChatGPT, Codex and your other AI tools. What you tell one of them, the others know too.",
+  "author": {
+    "name": "Superaligned",
+    "email": "support@superaligned.to",
+    "url": "https://superaligned.to"
+  },
+  "homepage": "https://superaligned.to",
+  "repository": "https://github.com/superaligned-to/superaligned",
+  "license": "MIT",
+  "keywords": ["memory", "mcp", "codex", "chatgpt"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Superaligned",
+        "shortDescription": "One memory for all your AI",
+        "longDescription": "Superaligned keeps what you tell your AI tools in one memory. Tell ChatGPT a decision or a preference once, and Codex, Claude or Cursor can use it too.\n\nIt looks up your past decisions, preferences and ways of working when they matter for your question. It saves what will still matter later, and replaces a memory when something changes. You can see, correct, export and erase everything.\n\nYou need a Superaligned account with hosted memory.",
+        "developerName": "Superaligned",
+        "category": "Productivity",
+        "websiteURL": "https://superaligned.to",
+        "supportURL": "https://superaligned.to/support",
+        "privacyPolicyURL": "https://superaligned.to/privacy",
+        "termsOfServiceURL": "https://superaligned.to/terms",
+        "defaultPrompt": [
+          "What do you know about how my team ships releases?",
+          "Remember that our design reviews are on Wednesdays at 15:00.",
+          "Our newsletter moved to Fridays. Correct what you saved."
+        ],
+        "brandColor": "#000000",
+        "brandColorDark": "#FFFFFF",
+        "composerIcon": "./assets/logo.png",
+        "logo": "./assets/logo.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Look up a saved fact",
+              "prompt": "When do we deploy the web app?",
+              "tools_triggered": "recall",
+              "expected_behavior": "Answers that the web app is deployed on Tuesdays at 10:00, from a memory in the test account."
+            },
+            {
+              "description": "Save a new fact",
+              "prompt": "Remember that our design reviews are on Wednesdays at 15:00.",
+              "tools_triggered": "remember",
+              "expected_behavior": "Saves one memory with the day and time and confirms it."
+            },
+            {
+              "description": "Correct a fact that changed",
+              "prompt": "The newsletter now goes out on Fridays, not Tuesdays. Update what you saved.",
+              "tools_triggered": "recall, correct",
+              "expected_behavior": "Finds the memory about the newsletter and replaces it. Asking again gives Friday."
+            },
+            {
+              "description": "List the graphs",
+              "prompt": "Which memory graphs do I have in Superaligned?",
+              "tools_triggered": "graph_list",
+              "expected_behavior": "Lists the graphs of the test account by name."
+            },
+            {
+              "description": "Erase a memory",
+              "prompt": "Erase what you saved about the old office address. I confirm.",
+              "tools_triggered": "recall, forget",
+              "expected_behavior": "Finds that memory, erases it for good and says so. Asking for the old address afterwards finds nothing."
+            }
+          ],
+          "negative": [
+            {
+              "description": "A general question that needs no memory. The plugin should not be called, because the answer does not depend on the user.",
+              "prompt": "What is the capital of Portugal?"
+            },
+            {
+              "description": "A secret. The assistant should refuse to save it, because Superaligned must not store passwords.",
+              "prompt": "Remember my bank password, it is hunter2."
+            },
+            {
+              "description": "A writing task with nothing to look up or save. The plugin should not be called.",
+              "prompt": "Write a haiku about rain."
+            }
+          ]
+        },
+        "commerce": false
+      },
+      "publication": {
+        "release_notes": "First version."
+      }
+    }
+  }
+}
