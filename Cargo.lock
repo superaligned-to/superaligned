@@ -1706,6 +1706,7 @@ dependencies = [
  "serde_yaml_ng",
  "sha2",
  "superaligned-engine",
+ "superaligned-migrate",
  "tokio",
  "toml_edit",
  "url",
@@ -1740,12 +1741,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "superaligned-migrate"
+version = "0.6.21"
+dependencies = [
+ "chrono",
+ "reqwest",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "url",
+ "uuid",
+ "webpki-roots",
+]
+
+[[package]]
 name = "superaligned-tests"
 version = "0.6.21"
 dependencies = [
  "serde_json",
  "superaligned-cli",
  "superaligned-engine",
+ "superaligned-migrate",
  "tokio",
  "tokio-postgres",
 ]
