@@ -2109,10 +2109,22 @@ describe("@superaligned/openclaw cloud session", () => {
     assert.equal((await send("https://cloud.example/v1/health")).status, 200);
     assert.deepEqual(seen.splice(0), ["Bearer one", "Bearer two"]);
 
-    write(".superaligned/cloud.json", "two", now + 60);
+    writeFileSync(cli, '#!/bin/sh\nsleep 0.5\ncp "$HOME/next.json" "$HOME/.superaligned/cloud.json"\n');
+    write(".superaligned/cloud.json", "two", now - 1);
     write("next.json", "three", now + 3600);
     accepted = "three";
+    const signal = AbortSignal.timeout(50);
+    await assert.rejects(send("https://cloud.example/v1/health", { signal }), { name: "TimeoutError" });
+    assert.deepEqual(seen, []);
     assert.equal((await send("https://cloud.example/v1/health")).status, 200);
     assert.deepEqual(seen.splice(0), ["Bearer three"]);
+
+    write(".superaligned/cloud.json", "three", now + 60);
+    write("next.json", "four", now + 3600);
+    assert.equal((await send("https://cloud.example/v1/health")).status, 200);
+    assert.deepEqual(seen.splice(0), ["Bearer three"]);
+    while (!readFileSync(join(home, ".superaligned", "cloud.json"), "utf8").includes("four")) {
+      await new Promise((done) => setTimeout(done, 10));
+    }
   });
 });

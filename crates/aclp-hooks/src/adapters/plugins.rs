@@ -70,13 +70,30 @@ function refreshCloud(url) {
   return refreshing;
 }
 
-async function cloudToken(url, rejected) {
+async function untilAborted(work, signal) {
+  signal.throwIfAborted();
+  let abort;
+  const aborted = new Promise((_resolve, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort);
+  });
+  try {
+    await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
+async function cloudToken(url, signal, rejected) {
   const cloud = await readCloud(url);
   const token = trimStr(cloud?.token);
   if (trimStr(cloud?.refresh_token) === undefined) return token;
-  const stale = cloud.expires_at * 1000 <= Date.now() + REFRESH_LEEWAY_MS;
-  if (token !== rejected && !stale) return token;
-  await refreshCloud(cloud.url);
+  const left = cloud.expires_at * 1000 - Date.now();
+  const due = token === rejected || left <= REFRESH_LEEWAY_MS;
+  if (!due) return token;
+  const refreshed = refreshCloud(cloud.url);
+  if (token !== rejected && left > 0) return token;
+  await untilAborted(refreshed, signal);
   return trimStr((await readCloud(url))?.token);
 }
 
@@ -87,10 +104,10 @@ async function authFetch(url, init, token) {
       headers: { ...init.headers, ...(tok === undefined ? {} : { authorization: `Bearer ${tok}` }) },
     });
   if (token !== undefined) return send(token);
-  const cur = await cloudToken(url);
+  const cur = await cloudToken(url, init.signal);
   const res = await send(cur);
   if (res.status !== 401 || cur === undefined) return res;
-  const next = await cloudToken(url, cur);
+  const next = await cloudToken(url, init.signal, cur);
   return next === undefined || next === cur ? res : send(next);
 }
 

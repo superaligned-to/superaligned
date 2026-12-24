@@ -900,7 +900,7 @@ fn openclaw_generated_plugin_reads_the_cloud_token_and_refreshes_through_the_cli
     }
     let tmp = TempDir::new("node-cloud");
     let bin = tmp.0.join("superaligned");
-    let script = "#!/bin/sh\necho \"$@\" >> \"$HOME/calls\"\ncp \"$HOME/next.json\" \"$HOME/.superaligned/cloud.json\"\n";
+    let script = "#!/bin/sh\necho \"$@\" >> \"$HOME/calls\"\n[ -f \"$HOME/slow\" ] && sleep 0.5\ncp \"$HOME/next.json\" \"$HOME/.superaligned/cloud.json\"\n";
     fs::write(&bin, script).unwrap_or_else(|e| panic!("{e}"));
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap_or_else(|e| panic!("{e}"));
     let js = openclaw_plugin_file(&HookRuntime::superaligned(bin.to_string_lossy()));
@@ -954,12 +954,21 @@ await call();
 assert.deepEqual(seen.splice(0), ["Bearer one", "Bearer two"]);
 assert.deepEqual(refreshes(), ["status --url https://cloud.example"]);
 
-store("two", now + 60);
+store("two", now - 1);
 next("three");
 accepted = "three";
+writeFileSync(`${home}/slow`, "");
+await search.execute("id", { text: "x" }, AbortSignal.timeout(50)).catch(() => undefined);
+assert.deepEqual(seen, []);
 await Promise.all([call(), call()]);
 assert.deepEqual(seen.splice(0), ["Bearer three", "Bearer three"]);
 assert.equal(refreshes().length, 2);
+
+store("three", now + 60);
+next("four");
+await call();
+assert.deepEqual(seen.splice(0), ["Bearer three"]);
+while (refreshes().length < 3) await new Promise((resolve) => setTimeout(resolve, 10));
 "#;
     let smoke_path = tmp.0.join("smoke.mjs");
     fs::write(&smoke_path, smoke).unwrap_or_else(|e| panic!("{e}"));

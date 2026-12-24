@@ -38,16 +38,37 @@ const refreshCloud = (url: string): Promise<void> => {
   return refreshing;
 };
 
-const cloudToken = async (url: string, rejected?: string): Promise<string | undefined> => {
+const untilAborted = async (work: Promise<void>, signal: AbortSignal): Promise<void> => {
+  signal.throwIfAborted();
+  const aborted = Promise.withResolvers<never>();
+  const abort = (): void => aborted.reject(signal.reason);
+  signal.addEventListener("abort", abort);
+  try {
+    await Promise.race([work, aborted.promise]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+};
+
+const cloudToken = async (
+  url: string,
+  signal: AbortSignal | null | undefined,
+  rejected?: string,
+): Promise<string | undefined> => {
   const cloud = await readCloud(url);
   if (cloud?.refresh_token === undefined) {
     return cloud?.token;
   }
-  const stale = (cloud.expires_at ?? Number.POSITIVE_INFINITY) * 1000 <= Date.now() + REFRESH_LEEWAY_MS;
-  if (cloud.token !== rejected && !stale) {
+  const left = (cloud.expires_at ?? Number.POSITIVE_INFINITY) * 1000 - Date.now();
+  const due = cloud.token === rejected || left <= REFRESH_LEEWAY_MS;
+  if (!due) {
     return cloud.token;
   }
-  await refreshCloud(cloud.url);
+  const refreshed = refreshCloud(cloud.url);
+  if (cloud.token !== rejected && left > 0) {
+    return cloud.token;
+  }
+  await (signal ? untilAborted(refreshed, signal) : refreshed);
   return (await readCloud(url))?.token;
 };
 
@@ -62,11 +83,12 @@ export const withCloudToken =
       }
       return fetchImpl(input, { ...init, headers });
     };
-    const token = await cloudToken(url);
+    const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    const token = await cloudToken(url, signal);
     const res = await send(token);
     if (res.status !== 401 || token === undefined) {
       return res;
     }
-    const next = await cloudToken(url, token);
+    const next = await cloudToken(url, signal, token);
     return next === undefined || next === token ? res : send(next);
   };
