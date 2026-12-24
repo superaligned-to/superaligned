@@ -1,0 +1,15 @@
+{
+  "name": "superaligned-cloud",
+  "version": "0.1.0",
+  "description": "One memory for Claude and your other AI tools. Needs a Superaligned Personal Cloud plan.",
+  "author": {
+    "name": "Superaligned",
+    "url": "https://superaligned.to"
+  },
+  "homepage": "https://superaligned.to",
+  "repository": "https://github.com/superaligned-to/superaligned",
+  "license": "MIT",
+  "keywords": ["memory", "mcp", "codex", "cursor"],
+  "privacyPolicyUrl": "https://superaligned.to/privacy",
+  "displayName": "Superaligned"
+}
