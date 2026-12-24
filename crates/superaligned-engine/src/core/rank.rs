@@ -18,7 +18,7 @@ use crate::core::temporal::{
     effective_invalid_at, effective_valid_at, is_archived_or_retired, is_consolidated, is_derived,
     is_indexable, is_valid_as_of, parse_instant,
 };
-use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryStatus};
+use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryOrigin, MemoryStatus};
 use crate::core::vocab::default_decay_days;
 use crate::store::port::EntityVectorHit;
 
@@ -1778,6 +1778,51 @@ fn fuse_rrf(lexical: &[SearchHit], vector: &[VectorHit]) -> Vec<SearchHit> {
     scale_hits(&fused)
 }
 
+fn contradicted_positions(
+    ranked: &[Ranked],
+    peers: &HashMap<String, Vec<String>>,
+    aliases: Option<&AliasTable>,
+) -> HashSet<usize> {
+    let valid_from = |position: usize| {
+        effective_valid_at(&ranked[position].file.frontmatter)
+            .and_then(parse_instant)
+            .unwrap_or(f64::NEG_INFINITY)
+    };
+    let inferred = |position: usize| {
+        ranked[position].file.frontmatter.origin() == Some(MemoryOrigin::Inferred)
+    };
+    let workspace = |position: usize| {
+        let raw = ranked[position].file.frontmatter.get("workspace");
+        canonical_workspace(raw.and_then(Value::as_str).unwrap_or_default(), aliases)
+    };
+    let mut newest_first: Vec<usize> = (0..ranked.len()).collect();
+    newest_first.sort_by(|&a, &b| valid_from(b).total_cmp(&valid_from(a)));
+    let mut hidden: HashSet<usize> = HashSet::new();
+    for (order, &newer) in newest_first.iter().enumerate() {
+        if hidden.contains(&newer) {
+            continue;
+        }
+        let Some(contradicted) = ranked[newer]
+            .file
+            .frontmatter
+            .id()
+            .and_then(|id| peers.get(id))
+        else {
+            continue;
+        };
+        hidden.extend(newest_first[order + 1..].iter().filter(|&&older| {
+            (!inferred(newer) || inferred(older))
+                && workspace(newer) == workspace(older)
+                && ranked[older]
+                    .file
+                    .frontmatter
+                    .id()
+                    .is_some_and(|id| contradicted.iter().any(|peer| peer == id))
+        }));
+    }
+    hidden
+}
+
 #[must_use]
 pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutcome) -> Ranking {
     let as_of_ms = seeded.as_of_ms;
@@ -2251,25 +2296,20 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
                 }
             }
         }
-        let mut suppressed: HashSet<String> = HashSet::new();
+        let hidden = contradicted_positions(&ranked, &peers, deps.aliases);
         let mut kept = Vec::with_capacity(ranked.len());
-        for entry in ranked {
-            let id = entry.file.frontmatter.id().unwrap_or_default().to_owned();
-            if !id.is_empty() && suppressed.contains(&id) {
-                if dropped_ids.insert(id.clone()) {
-                    dropped.push(DroppedCandidate {
-                        id,
-                        reason: "contradicted".to_owned(),
-                    });
-                }
+        for (position, entry) in ranked.into_iter().enumerate() {
+            if !hidden.contains(&position) {
+                kept.push(entry);
                 continue;
             }
-            if let Some(list) = peers.get(&id) {
-                for peer in list {
-                    suppressed.insert(peer.clone());
-                }
+            let id = entry.file.frontmatter.id().unwrap_or_default().to_owned();
+            if dropped_ids.insert(id.clone()) {
+                dropped.push(DroppedCandidate {
+                    id,
+                    reason: "contradicted".to_owned(),
+                });
             }
-            kept.push(entry);
         }
         ranked = kept;
     }
@@ -2442,6 +2482,45 @@ mod tests {
         assert_eq!(ids(&with_history.picked), ["now"]);
         assert_eq!(with_history.merged.len(), 1);
         assert_eq!(with_history.dropped.len(), 40);
+    }
+
+    #[test]
+    fn of_two_contradicting_memories_the_newer_is_kept_unless_only_it_is_inferred() {
+        let kept = |older: &[(&str, Value)], newer: &[(&str, Value)]| {
+            let mut old = mem("old", "staging port staging port", "team", older);
+            old.frontmatter.set("valid_at", "2026-01-01T00:00:00.000Z");
+            let mut new = mem("new", "the staging port moved to 9443", "team", newer);
+            new.frontmatter.set(
+                "links",
+                serde_json::json!([{ "kind": "contradicts", "targetId": "old" }]),
+            );
+            let got = ranked(
+                &[old, new],
+                &RankRequest {
+                    suppress_contradictions: true,
+                    ..request(weights())
+                },
+            );
+            let mut kept: Vec<String> = ids(&got.ranked).into_iter().map(str::to_owned).collect();
+            kept.sort_unstable();
+            for hidden in &got.dropped {
+                assert_eq!(hidden.reason, "contradicted");
+            }
+            kept
+        };
+        let inferred = [("origin", Value::from("inferred"))];
+        let explicit = [("origin", Value::from("explicit"))];
+        assert_eq!(kept(&[], &[]), ["new"]);
+        assert_eq!(kept(&inferred, &explicit), ["new"]);
+        assert_eq!(kept(&inferred, &inferred), ["new"]);
+        assert_eq!(kept(&explicit, &inferred), ["new", "old"]);
+        assert_eq!(kept(&[], &inferred), ["new", "old"]);
+        let workspace = |name: &str| [("workspace", Value::from(name))];
+        assert_eq!(
+            kept(&workspace("project:atlas"), &workspace("atlas")),
+            ["new"]
+        );
+        assert_eq!(kept(&workspace("atlas"), &[]), ["new", "old"]);
     }
 
     #[test]
