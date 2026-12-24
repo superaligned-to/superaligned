@@ -3,6 +3,10 @@ Unicode True
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "WinMessages.nsh"
+!include "StrFunc.nsh"
+
+${Using:StrFunc} StrStr
+${Using:StrFunc} UnStrStr
 
 Name "Superaligned CLI ${VERSION}"
 OutFile "${OUTPUT_FILE}"
@@ -226,8 +230,58 @@ VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "Copyright (c) Superalign
   Pop $0
 !macroend
 
+!macro FIND_LOGIN_ENTRY UN OUT NAME TASK_FILE
+  ${If} ${OUT} == ""
+    ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${NAME}"
+    ${${UN}StrStr} ${OUT} "$0" "$INSTDIR\bin\"
+  ${EndIf}
+  ClearErrors
+  FileOpen $0 "$PROFILE\.superaligned\service\${TASK_FILE}" r
+  ${IfNot} ${Errors}
+    ${Do}
+      FileReadUTF16LE $0 $1
+      ${If} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      ${If} ${OUT} == ""
+        ${${UN}StrStr} ${OUT} "$1" "$INSTDIR\bin\"
+      ${EndIf}
+    ${Loop}
+    FileClose $0
+  ${EndIf}
+  ClearErrors
+!macroend
+
+!macro FIND_SERVICE UN OUT
+  StrCpy ${OUT} ""
+  !insertmacro FIND_LOGIN_ENTRY "${UN}" ${OUT} "Superaligned" "server-task.xml"
+  !insertmacro FIND_LOGIN_ENTRY "${UN}" ${OUT} "SuperalignedWorker" "worker-task.xml"
+!macroend
+
+!macro CLOSE_CLI
+  System::Call 'rstrtmgr::RmStartSession(*i .r0, i 0, w .r1) i .r2'
+  ${If} $2 == 0
+    System::Call 'rstrtmgr::RmRegisterResources(i r0, i 1, *w "$INSTDIR\bin\superaligned.exe", i 0, p 0, i 0, p 0)'
+    System::Call 'rstrtmgr::RmRegisterResources(i r0, i 1, *w "$INSTDIR\bin\superaligned-worker.exe", i 0, p 0, i 0, p 0)'
+    System::Call 'rstrtmgr::RmRegisterResources(i r0, i 1, *w "$INSTDIR\bin\aclp-hook.exe", i 0, p 0, i 0, p 0)'
+    System::Call 'rstrtmgr::RmShutdown(i r0, i 1, p 0)'
+    System::Call 'rstrtmgr::RmEndSession(i r0)'
+  ${EndIf}
+!macroend
+
 Section "Superaligned CLI" SecMain
   SectionIn RO
+  !insertmacro FIND_SERVICE "" $R9
+  ${IfNot} ${FileExists} "$PROFILE\.superaligned\service\*.pid"
+    StrCpy $R9 ""
+  ${EndIf}
+  ${If} $R9 != ""
+    DetailPrint "Stopping the Superaligned service"
+    nsExec::Exec '"$INSTDIR\bin\superaligned.exe" service stop'
+    Pop $0
+  ${EndIf}
+  !insertmacro CLOSE_CLI
+
   SetOutPath "$INSTDIR\bin"
   File "${STAGE_DIR}\superaligned.exe"
   File "${STAGE_DIR}\aclp-hook.exe"
@@ -248,9 +302,23 @@ Section "Superaligned CLI" SecMain
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Superaligned CLI" "NoRepair" 1
 
   !insertmacro UPDATE_USER_PATH "add" "$INSTDIR\bin"
+
+  ${If} $R9 != ""
+    DetailPrint "Starting the Superaligned service"
+    nsExec::Exec '"$INSTDIR\bin\superaligned.exe" service start'
+    Pop $0
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"
+  !insertmacro FIND_SERVICE "Un" $R9
+  ${If} $R9 != ""
+    DetailPrint "Removing the Superaligned service"
+    nsExec::Exec '"$INSTDIR\bin\superaligned.exe" service uninstall'
+    Pop $0
+  ${EndIf}
+  !insertmacro CLOSE_CLI
+
   !insertmacro UPDATE_USER_PATH "remove" "$INSTDIR\bin"
 
   Delete "$INSTDIR\bin\superaligned.exe"
