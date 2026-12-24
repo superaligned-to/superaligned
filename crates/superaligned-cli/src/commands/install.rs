@@ -1996,6 +1996,11 @@ mod tests {
                 &sys,
             );
             assert_eq!(own.exit_code, 0, "{harness}: {:?}", own.err);
+            if harness == "openclaw" {
+                let opts = ["openclaw", "--url", "https://memory.example", "--mcp-only"];
+                let mcp = run_install(None, &args(&opts), &sys);
+                assert_eq!(mcp.exit_code, 0, "{:?}", mcp.err);
+            }
             let writes_mcp = installs_mcp_config(harness, false);
             assert_eq!(
                 !files_with(&root, &[KEY]).is_empty(),

@@ -10,6 +10,7 @@ use aclp_hooks::{
 use serde_json::Value;
 use superaligned_engine::core::compat::{Env, state_dir};
 
+use super::install::disconnect;
 use super::openclaw_cli;
 use super::plan::{HARNESS_IDS, is_harness_id};
 use crate::commands::hook::hook_env_from_sys;
@@ -234,11 +235,16 @@ pub fn preview_connect_with_openclaw(
         ));
         return (lines, Vec::new());
     }
+    let to_cloud = openclaw_config.as_ref().is_some_and(|c| c.cloud);
     let (env, p) = plan_for_sys_with_openclaw(harness, openclaw_config, sys);
     let mut lines: Vec<String> = describe(&p)
         .into_iter()
         .map(|d| format!("aclp hook: {d}"))
         .collect();
+    if to_cloud {
+        let old = openclaw_cli::mcp_entries(sys).into_iter();
+        lines.extend(old.map(|name| format!("aclp hook: remove mcp.servers.{name}")));
+    }
     lines.push(format!(
         "aclp server: register {server_name} ({aclp_url}) in {}",
         env.registry_path().display()
@@ -290,6 +296,7 @@ pub fn apply_connect_with_openclaw(
             sys,
         );
     }
+    let to_cloud = effective_openclaw.as_ref().is_some_and(|c| c.cloud);
     let (env, p) = plan_for_sys_with_openclaw(harness, effective_openclaw, sys);
     let mut notes = p.notes.clone();
     if let Err(e) = ensure_hook_binary(&env) {
@@ -297,6 +304,12 @@ pub fn apply_connect_with_openclaw(
             "warning: could not install {}: {e}; hooks will not run until the aclp-hook binary is installed",
             env.hook_binary_path().display()
         ));
+    }
+    if to_cloud
+        && let Some((_, note)) =
+            disconnect(harness.as_str(), &sys.home, &sys.env, false).map_err(|e| e.0)?
+    {
+        notes.extend(note);
     }
     let changes = install(&p).map_err(|e| e.to_string())?;
     register_worker_server_with_token(&env, server_name, aclp_url, harness, aclp_token.as_deref())?;

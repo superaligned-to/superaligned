@@ -8,6 +8,8 @@ use aclp_hooks::files::read_json_object;
 use serde_json::{Map, Value, json};
 use superaligned_engine::core::compat::env_value;
 
+use super::install::{is_current_mcp_client, servers_at};
+use super::plan::mcp_key;
 use crate::platform::{command, find_bin};
 use crate::sys::Sys;
 
@@ -78,6 +80,18 @@ fn has_native(doc: &Value) -> bool {
         || doc.pointer("/plugins/slots/memory").and_then(Value::as_str) == Some(PLUGIN_ID)
 }
 
+#[must_use]
+pub fn mcp_entries(sys: &Sys) -> Vec<String> {
+    load(sys)
+        .as_object()
+        .and_then(|o| servers_at(o, mcp_key("openclaw")))
+        .into_iter()
+        .flatten()
+        .filter(|(k, v)| is_current_mcp_client(k, v))
+        .map(|(k, _)| k.clone())
+        .collect()
+}
+
 fn also_allow(doc: &Value, patch: &mut Patch, add: bool) {
     let mut lists: Vec<(Vec<&str>, &Vec<Value>)> = Vec::new();
     if let Some(list) = doc.pointer("/tools/alsoAllow").and_then(Value::as_array) {
@@ -111,7 +125,7 @@ fn also_allow(doc: &Value, patch: &mut Patch, add: bool) {
 pub fn connect_steps(cfg: &OpenclawPluginConfig, sys: &Sys) -> Vec<Step> {
     let doc = load(sys);
     let mut steps = Vec::new();
-    if !has_native(&doc) {
+    if cfg.cloud || !has_native(&doc) {
         steps.push(Step::Run(
             ["plugins", "install", PLUGIN_SPEC, "--pin", "--force"]
                 .map(str::to_owned)
@@ -125,6 +139,11 @@ pub fn connect_steps(cfg: &OpenclawPluginConfig, sys: &Sys) -> Vec<Step> {
     );
     if doc.pointer("/plugins/entries/aclp").is_some() {
         patch.set(&["plugins", "entries", "aclp"], Value::Null);
+    }
+    if cfg.cloud {
+        for name in mcp_entries(sys) {
+            patch.set(&["mcp", "servers", &name], Value::Null);
+        }
     }
     also_allow(&doc, &mut patch, true);
     steps.push(Step::Patch(patch));
@@ -358,12 +377,21 @@ mod tests {
     }
 
     #[test]
-    fn connecting_to_the_cloud_removes_the_stored_token() {
+    fn connecting_to_the_cloud_updates_the_plugin_and_removes_every_stored_token() {
         let f = fx(
             "cloud",
-            &json!({ "plugins": { "entries": { "superaligned": {
-                "enabled": true, "config": { "token": "sa_pat_old" }
-            } } } }),
+            &json!({
+                "plugins": { "entries": { "superaligned": {
+                    "enabled": true, "config": { "token": "sa_pat_old" }
+                } } },
+                "mcp": { "servers": {
+                    "superaligned": {
+                        "url": "https://app.superaligned.to/mcp",
+                        "headers": { "Authorization": "Bearer sa_pat_old" }
+                    },
+                    "other": { "url": "https://other.example/mcp" }
+                } }
+            }),
         );
         let r = run_install(
             None,
@@ -371,7 +399,13 @@ mod tests {
             &f.sys,
         );
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
-        let patch = patch_of(&calls(&f));
+        let lines = calls(&f);
+        assert_eq!(
+            lines[0],
+            "ARGS plugins install npm:@superaligned/openclaw --pin --force"
+        );
+        let patch = patch_of(&lines);
+        assert_eq!(patch["mcp"], json!({ "servers": { "superaligned": null } }));
         let config = &patch["plugins"]["entries"]["superaligned"]["config"];
         assert_eq!(config["url"], "https://app.superaligned.to");
         assert_eq!(config.get("token"), Some(&Value::Null));
