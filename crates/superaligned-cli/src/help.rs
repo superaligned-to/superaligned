@@ -64,7 +64,7 @@ const TOP: &[(&str, Rows)] = &[
             ),
             (
                 "mcp [harness]",
-                "Run the STDIO MCP bridge to the local server",
+                "Run the STDIO MCP bridge to the active server",
             ),
         ],
     ),
@@ -844,7 +844,9 @@ pub fn page(topic: &str) -> Option<Page> {
                     HELP_ROW,
                 ],
             )],
-            note: None,
+            note: Some(
+                "On Personal Cloud no token is written: agents sign in with their own OAuth or go through `superaligned mcp <harness>`. On a self-hosted server SUPERALIGNED_TOKEN is written as a header.",
+            ),
             example: Some("superaligned connect --all"),
             footer: None,
         },
@@ -1111,7 +1113,9 @@ pub fn page(topic: &str) -> Option<Page> {
                 ),
                 ("Options", &[URL_ROW, CONFIG_ROW, HELP_ROW]),
             ],
-            note: None,
+            note: Some(
+                "On Personal Cloud the bridge uses your `superaligned login` session and refreshes it while it runs.",
+            ),
             example: Some("superaligned mcp"),
             footer: None,
         },
@@ -2132,7 +2136,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "login" => Page {
             usage: &["login [options]"],
-            about: "Sign in to Superaligned Personal Cloud and save credentials in ~/.superaligned/cloud.json.",
+            about: "Sign in to Superaligned Personal Cloud in the browser and save the session in ~/.superaligned/cloud.json. Without a browser, or over SSH, it shows a page and a code to approve on any device.",
             sections: &[(
                 "Options",
                 &[
@@ -2145,7 +2149,10 @@ pub fn page(topic: &str) -> Option<Page> {
                         "Authenticate with an existing Personal API token",
                     ),
                     ("--token-stdin", "Read a Personal API token from stdin"),
-                    ("--name <label>", "Device label for browser CLI login"),
+                    (
+                        "--name <label>",
+                        "Device label shown when you approve the login",
+                    ),
                     ("--graph <name>", "Set the default graph after login"),
                     (
                         "--no-browser",
@@ -2155,14 +2162,14 @@ pub fn page(topic: &str) -> Option<Page> {
                 ],
             )],
             note: Some(
-                "Credentials are stored with 0600 permissions separate from local config.toml.",
+                "The session refreshes itself and is stored with 0600 permissions, separate from config.toml. Use --token or --token-stdin in CI.",
             ),
             example: Some("superaligned login"),
             footer: None,
         },
         "logout" => Page {
             usage: &["logout"],
-            about: "Switch to local mode first when local config exists, revoke the Personal Cloud token on the server, disconnect harnesses that still use it, and remove ~/.superaligned/cloud.json.",
+            about: "Switch to local mode first when local config exists, revoke the Personal Cloud session or token on the server, disconnect harnesses that still use it, and remove ~/.superaligned/cloud.json.",
             sections: &[("Options", &[HELP_ROW])],
             note: Some("Local OSS configuration and data are left untouched."),
             example: Some("superaligned logout"),

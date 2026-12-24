@@ -173,6 +173,8 @@ corroboration_threshold = 2
 instructions = "Track P0/P1 incidents and affected services."
 ```
 
+On Personal Cloud, leave `token` out: the worker then reads the `superaligned login` session from `~/.superaligned/cloud.json` for each request and refreshes it when it expires. A new login or a logout takes effect without a restart. An agent that the worker starts gets the current token once, at its start.
+
 ### Top-level keys
 
 | Key                          | Default                       | Flag / environment                                                                   |
@@ -288,7 +290,7 @@ When a session is due, the worker renders its turns as a transcript (`[at role i
 
 Before running extraction, the worker fetches and briefly caches the target graph's ontology (`GET /v1/graphs/{graph}/ontology`, failing open to the default composite schema if unreachable). When `learning.enabled` and `learning.playbooks` are true and the ontology declares extractable `role: composite` types or recall `channels` (`subgraph_chain`, `subgraph_bag`, `pinned`, `alerts`), the extraction prompt dynamically incorporates the ontology's actual root/item types, custom properties, edge roles, `extract_guidance`, `upsert_by` keys, declared `channels`, and declared `signals`, along with an auto-generated minimal `batch` JSON example matching the active schema. It instructs the extractor to keep single-line procedures flat, deduplicate structured nodes via `list(graph, type="<root>", workspace="<ws>")` (since structured nodes carry `content: NULL`), report recovered playbook runs with `outcome="recovered"` (`playbook_report` or `emit_event` with `kind="playbook.recovered"`) so guards and recovery hints attach while keeping the playbook `active`, and emit any ontology-declared custom signals via `emit_event`. When all composite root types set `extract: false`, or when the ontology omits composite types and extractable channels (or `learning.playbooks = false`), structured extraction instructions are omitted cleanly.
 
-The agent works the graph only through these MCP tools on `<server_url>/mcp`, with `token` as the bearer:
+The agent works the graph only through these MCP tools on `<server_url>/mcp`, with `token` or the cloud session as the bearer:
 
 `ontology_get`, `search`, `list`, `get`, `neighbors`, `batch`, `playbook_report`, `emit_event`
 
