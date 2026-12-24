@@ -585,6 +585,7 @@ async fn run_remember_with_topic(
     args.insert("graph".to_owned(), json!(graph));
     args.insert("content".to_owned(), json!(content));
     args.insert("type".to_owned(), json!(category));
+    args.insert("origin".to_owned(), json!("explicit"));
     if let Some(entity) = &about {
         args.insert("about".to_owned(), json!(entity));
     }
@@ -2171,6 +2172,7 @@ mod tests {
                 "idempotency_key": "idem-1",
                 "content": "Postgres runs on 5432",
                 "type": "decision",
+                "origin": "explicit",
                 "about": "tool:postgres",
                 "workspace": "superaligned",
                 "tags": ["db", "infra", "prod"],

@@ -305,12 +305,35 @@ impl ScopeIndex {
     }
 }
 
+fn workspace_folder_name(workspace: &str) -> Option<&str> {
+    let is_path = workspace.starts_with('/')
+        || workspace.starts_with("~/")
+        || workspace.get(1..3).is_some_and(|s| s == ":\\" || s == ":/");
+    if !is_path {
+        return None;
+    }
+    workspace
+        .rsplit(['/', '\\'])
+        .find(|part| !part.is_empty() && !part.ends_with(':'))
+}
+
 fn workspace_matches(candidate: &str, target: &str) -> bool {
     if candidate == target {
         return true;
     }
     if candidate.starts_with("openclaw:") || target.starts_with("openclaw:") {
         return false;
+    }
+    let (candidate, target) = match (
+        workspace_folder_name(candidate),
+        workspace_folder_name(target),
+    ) {
+        (Some(folder), None) => (folder, target),
+        (None, Some(folder)) => (candidate, folder),
+        _ => (candidate, target),
+    };
+    if candidate == target {
+        return true;
     }
     candidate
         .strip_prefix(target)
@@ -3199,6 +3222,15 @@ mod tests {
             resolve_principal_entity_id(&view, "person:acme", Some(&aliases)),
             None
         );
+    }
+
+    #[test]
+    fn a_folder_path_matches_the_project_name_but_not_another_path() {
+        assert!(workspace_matches("shop", "/users/ana/repos/shop"));
+        assert!(workspace_matches("/users/ana/repos/shop/", "shop"));
+        assert!(workspace_matches("shop", "c:\\code\\shop"));
+        assert!(!workspace_matches("shop", "/users/ana/repos/billing"));
+        assert!(!workspace_matches("/work/acme/api", "/work/globex/api"));
     }
 
     #[test]

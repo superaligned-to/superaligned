@@ -202,7 +202,7 @@
         },
         "type": {
           "type": "string",
-          "description": "memory category from the graph ontology (default fact)"
+          "description": "memory category from the graph ontology. By default: fact, decision, preference, principle (also for rules and constraints), procedure, commitment, moment, skill, relationship, correction. Omit for fact"
         },
         "about": {
           "type": "string",
