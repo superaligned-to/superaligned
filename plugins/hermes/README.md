@@ -30,11 +30,11 @@ If you ran `superaligned connect hermes` before, run `superaligned disconnect he
 
 ## Settings
 
-| Setting | Default | |
-| --- | --- | --- |
-| `url` | `http://127.0.0.1:8787` | Where Superaligned runs |
-| `graph` | `default` | Which memory to use |
-| `SUPERALIGNED_TOKEN` | none | Only for Personal Cloud or a protected server |
+| Setting              | Default                 |                                               |
+| -------------------- | ----------------------- | --------------------------------------------- |
+| `url`                | `http://127.0.0.1:8787` | Where Superaligned runs                       |
+| `graph`              | `default`               | Which memory to use                           |
+| `SUPERALIGNED_TOKEN` | none                    | Only for Personal Cloud or a protected server |
 
 All Hermes profiles use the same memory by default. To keep a profile separate, create a graph with `superaligned graph create work` and set `graph` to `work` in that profile.
 
