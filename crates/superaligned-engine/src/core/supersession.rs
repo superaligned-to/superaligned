@@ -3,7 +3,9 @@ use std::collections::BTreeSet;
 use crate::core::entity_alias::normalize_entity;
 use crate::core::rank::canonical_workspace;
 use crate::core::temporal::effective_valid_at;
-use crate::core::types::{MemoryFile, MemoryFrontmatter, SupersessionCause};
+use crate::core::types::{
+    MemoryFile, MemoryFrontmatter, MemoryOrigin, MemoryStatus, SupersessionCause,
+};
 use serde_json::Value;
 
 type Resolve<'a> = Option<&'a dyn Fn(&str) -> String>;
@@ -92,14 +94,22 @@ impl<'a> ReplacementIdentity<'a> {
     }
 }
 
-fn subjects_conflict(a: &MemoryFrontmatter, b: &MemoryFrontmatter) -> bool {
-    let subject_of = |fm: &MemoryFrontmatter| {
-        fm.get("subject")
+fn declarations_conflict(a: &MemoryFrontmatter, b: &MemoryFrontmatter, field: &str) -> bool {
+    let declared = |fm: &MemoryFrontmatter| {
+        fm.get(field)
             .and_then(Value::as_str)
-            .map(|subject| subject.trim().to_owned())
-            .filter(|subject| !subject.is_empty())
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
     };
-    matches!((subject_of(a), subject_of(b)), (Some(a), Some(b)) if a != b)
+    matches!((declared(a), declared(b)), (Some(a), Some(b)) if a != b)
+}
+
+fn has_standing_to_replace(candidate: &MemoryFrontmatter, existing: &MemoryFrontmatter) -> bool {
+    let active = |fm: &MemoryFrontmatter| {
+        fm.status().unwrap_or(MemoryStatus::Active) == MemoryStatus::Active
+    };
+    let inferred = |fm: &MemoryFrontmatter| fm.origin() == Some(MemoryOrigin::Inferred);
+    (active(candidate) || !active(existing)) && (!inferred(candidate) || inferred(existing))
 }
 
 #[must_use]
@@ -115,12 +125,17 @@ pub fn plan_explicit_replacement(
     candidate: &MemoryFrontmatter,
     corpus: &[MemoryFile],
 ) -> Vec<SupersessionPlan> {
+    if candidate.invalid_at().is_some() {
+        return Vec::new();
+    }
     let Some(identity) = ReplacementIdentity::of(candidate) else {
         return Vec::new();
     };
     plan(candidate, corpus, &|existing| {
         ReplacementIdentity::of(existing).as_ref() == Some(&identity)
-            && !subjects_conflict(candidate, existing)
+            && !declarations_conflict(candidate, existing, "subject")
+            && !declarations_conflict(candidate, existing, "scope")
+            && has_standing_to_replace(candidate, existing)
     })
 }
 

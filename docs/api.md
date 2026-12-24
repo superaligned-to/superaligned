@@ -102,7 +102,9 @@ A `write` with the `supersede_by_key` condition retires every older open memory 
 - the same `entity_ref`, ignoring case and surrounding spaces;
 - exactly the same set of `structured_attributes` keys, in any order and whatever the values;
 - the same `workspace`, where `project:orbit` and `orbit` are equal. A memory without a workspace matches only a write without one;
-- no conflicting `subject`. Two different subjects block the match; a missing subject does not.
+- no conflicting `subject` or `scope`. Two different values block the match; a missing one does not.
+
+A write never retires a memory of higher standing. A `candidate` or `dormant` write leaves active memories open, an `inferred` write leaves explicit ones open, and a task-scoped write, which expires, retires nothing. Both memories then stay open and `superseded_ids` omits the kept one.
 
 `category` does not limit the match. Only memories with a strictly earlier `valid_at` are retired, so an older fact that arrives late, or one with an equal `valid_at`, retires nothing. Already closed memories are left as they are. Retired ids are returned in `superseded_ids`, and each retired memory gets `supersededBy`, `supersessionCause` and an `invalid_at` equal to the new `valid_at`, so a read with an earlier `as_of` still returns it.
 

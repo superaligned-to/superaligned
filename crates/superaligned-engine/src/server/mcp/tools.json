@@ -346,7 +346,7 @@
         },
         "supersede_by_key": {
           "type": "boolean",
-          "description": "retire older active memories with the same entity, workspace and exact set of structured attribute keys, whatever their values; use only for attributes that hold one current value"
+          "description": "retire older active memories with the same entity, workspace and exact set of structured attribute keys, whatever their values; use only for attributes that hold one current value. A candidate, inferred or task-scoped write never retires an active explicit memory"
         },
         "if_absent": {
           "type": "boolean",
