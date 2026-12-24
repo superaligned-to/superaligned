@@ -570,7 +570,9 @@ pub async fn run_logout(argv: &[String], sys: &Sys) -> CommandResult {
     let mut out = Vec::new();
     let mut err = Vec::new();
     let desktop_managed = cloud::is_desktop_token(&profile.token);
-    if profile.active && crate::commands::use_mode::local_target_for(None, sys).is_some() {
+    let has_local_target = crate::commands::use_mode::local_target_for(None, sys).is_some();
+    let mut switch_failed = false;
+    if profile.active && has_local_target {
         match crate::commands::use_mode::switch_to_local(false, None, sys).await {
             Ok(switched) => {
                 out.push(format!("mode: local  {}", switched.url));
@@ -580,22 +582,20 @@ pub async fn run_logout(argv: &[String], sys: &Sys) -> CommandResult {
                 out.extend(switched.out);
             }
             Err(failed) => {
+                switch_failed = true;
                 err.extend(failed.err);
             }
         }
-    } else if desktop_managed
-        && profile.active
-        && let Err(e) = cloud::set_active(&sys.home, false)
-    {
-        err.push(e);
-        return CommandResult {
-            exit_code: 1,
-            out,
-            err,
-        };
     }
 
     if desktop_managed {
+        let mut deactivated = !profile.active || (has_local_target && !switch_failed);
+        if profile.active && !deactivated {
+            match cloud::set_active(&sys.home, false) {
+                Ok(_) => deactivated = true,
+                Err(e) => err.push(e),
+            }
+        }
         match disconnect_token_harnesses(&profile.token, sys) {
             Ok(lines) => out.extend(lines),
             Err(e) => {
@@ -606,6 +606,19 @@ pub async fn run_logout(argv: &[String], sys: &Sys) -> CommandResult {
                     err,
                 };
             }
+        }
+        if !deactivated || switch_failed {
+            if deactivated {
+                out.push(
+                    "Cloud session is managed by Superaligned Desktop; deactivated CLI cloud mode without revoking your Desktop session."
+                        .to_owned(),
+                );
+            }
+            return CommandResult {
+                exit_code: 1,
+                out,
+                err,
+            };
         }
         out.push(
             "Cloud session is managed by Superaligned Desktop; deactivated CLI cloud mode without revoking your Desktop session."
@@ -1094,6 +1107,42 @@ mod tests {
 
         let claude_after = std::fs::read_to_string(&claude_path).unwrap_or_default();
         assert!(!claude_after.contains("sa_desktop_session_secret"));
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn logout_returns_nonzero_when_desktop_switch_to_local_fails_but_still_deactivates() {
+        let sys = temp_sys("logout-desktop-switch-fail");
+        let sa_dir = std::path::Path::new(&sys.home).join(".superaligned");
+        std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            sa_dir.join("config.toml"),
+            "listen_port = 18791\ndatabase_url = \"postgres://u@127.0.0.1:5432/x\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(sa_dir.join("worker.toml"), "not valid [ toml\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        cloud::save(
+            &sys.home,
+            &CloudProfile {
+                url: "https://app.superaligned.to".to_owned(),
+                token: "sa_desktop_fail_case".to_owned(),
+                user_email: Some("ada@example.com".to_owned()),
+                user_name: None,
+                graph: None,
+                active: true,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let out = run_logout(&[], &sys).await;
+        assert_eq!(out.exit_code, 1);
+        assert!(!out.err.is_empty());
+        let kept = cloud::load(&sys.home).unwrap_or_else(|| panic!("cloud.json kept"));
+        assert!(!kept.active);
+        assert_eq!(kept.token, "sa_desktop_fail_case");
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

@@ -1,4 +1,6 @@
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use aclp_hooks::HarnessId;
 use serde_json::json;
@@ -71,6 +73,7 @@ const DESKTOP_APP_IDS: [&str; 3] = [
     "to.superaligned.desktop.preview",
     "to.superaligned.desktop.dev",
 ];
+const SERVICE_URL_CONNECT_TIMEOUT: Duration = Duration::from_millis(150);
 
 fn desktop_service_url_candidates(home: &str, env: &Env) -> Vec<PathBuf> {
     let mut out = vec![Path::new(&state_dir(home)).join("service.url")];
@@ -110,13 +113,38 @@ fn read_loopback_service_url(path: &Path) -> Option<String> {
     let normalized = normalize_server_url(trimmed).ok()?;
     let parsed = Url::parse(&normalized).ok()?;
     let host = parsed.host_str()?;
-    (parsed.scheme() == "http" && is_loopback_host(host)).then_some(normalized)
+    (parsed.scheme() == "http"
+        && is_loopback_host(host)
+        && parsed.port().is_some()
+        && matches!(parsed.path(), "" | "/"))
+    .then_some(normalized)
 }
 
-pub(crate) fn shared_local_service_url(home: &str, env: &Env) -> Option<String> {
-    desktop_service_url_candidates(home, env)
+fn is_loopback_url_reachable(url: &str) -> bool {
+    let Ok(parsed) = Url::parse(url) else {
+        return false;
+    };
+    let (Some(host), Some(port)) = (parsed.host_str(), parsed.port()) else {
+        return false;
+    };
+    let clean_host = host.trim_start_matches('[').trim_end_matches(']');
+    let Ok(addrs) = (clean_host, port).to_socket_addrs() else {
+        return false;
+    };
+    addrs
         .into_iter()
-        .find_map(|p| read_loopback_service_url(&p))
+        .any(|addr| TcpStream::connect_timeout(&addr, SERVICE_URL_CONNECT_TIMEOUT).is_ok())
+}
+
+fn shared_local_service_url(home: &str, env: &Env) -> Option<(String, bool)> {
+    let candidates: Vec<String> = desktop_service_url_candidates(home, env)
+        .into_iter()
+        .filter_map(|p| read_loopback_service_url(&p))
+        .collect();
+    if let Some(live) = candidates.iter().find(|u| is_loopback_url_reachable(u)) {
+        return Some((live.clone(), true));
+    }
+    candidates.into_iter().next().map(|u| (u, false))
 }
 
 pub(crate) fn local_config_for(
@@ -144,10 +172,12 @@ pub(crate) fn local_target_for(
             .map(|(_, cfg)| (default_url(&cfg), Some(cfg)));
     }
     let cfg = local_config_for(None, sys).map(|(_, c)| c);
-    if let Some(shared) = shared_local_service_url(&sys.home, &sys.env) {
-        return Some((shared, cfg));
+    match shared_local_service_url(&sys.home, &sys.env) {
+        Some((live, true)) => Some((live, cfg)),
+        _ if cfg.is_some() => cfg.map(|c| (default_url(&c), Some(c))),
+        Some((fallback, false)) => Some((fallback, None)),
+        None => None,
     }
-    cfg.map(|c| (default_url(&c), Some(c)))
 }
 
 pub(crate) fn local_base_url(explicit_config: Option<&str>, sys: &Sys) -> String {
@@ -953,19 +983,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn use_local_discovers_shared_service_url_and_rejects_non_loopback() {
+    async fn use_local_discovers_shared_service_url_and_falls_back_when_stale() {
         let sys = temp_sys("shared-service-url");
         let sa_dir = Path::new(&sys.home).join(".superaligned");
         std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
-        std::fs::write(sa_dir.join("service.url"), "https://evil.example:9999\n")
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(shared_local_service_url(&sys.home, &sys.env), None);
 
-        std::fs::write(sa_dir.join("service.url"), "http://127.0.0.1:54329\n")
+        for bad in [
+            "https://evil.example:9999\n",
+            "http://127.0.0.1\n",
+            "http://127.0.0.1:54329/extra\n",
+        ] {
+            std::fs::write(sa_dir.join("service.url"), bad).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(shared_local_service_url(&sys.home, &sys.env), None, "{bad}");
+        }
+
+        let live_listener =
+            std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
+        let live_port = live_listener
+            .local_addr()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .port();
+        let live_url = format!("http://127.0.0.1:{live_port}");
+
+        std::fs::write(sa_dir.join("service.url"), format!("{live_url}\n"))
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
-            shared_local_service_url(&sys.home, &sys.env).as_deref(),
-            Some("http://127.0.0.1:54329")
+            shared_local_service_url(&sys.home, &sys.env),
+            Some((live_url.clone(), true))
         );
 
         cloud::save(
@@ -986,22 +1030,25 @@ mod tests {
         assert!(
             res.out
                 .iter()
-                .any(|l| l == "mode: local  http://127.0.0.1:54329"),
+                .any(|l| l == &format!("mode: local  {live_url}")),
             "{:?}",
             res.out
         );
         assert_eq!(
             run_use(&[], None, &sys).await.out,
-            vec!["local  http://127.0.0.1:54329"]
+            vec![format!("local  {live_url}")]
         );
 
         write_local_config(&sys.home, 8787);
-        assert_eq!(local_base_url(None, &sys), "http://127.0.0.1:54329");
+        assert_eq!(local_base_url(None, &sys), live_url);
         let explicit = sa_dir.join("config.toml").to_string_lossy().into_owned();
         assert_eq!(
             local_base_url(Some(&explicit), &sys),
             "http://127.0.0.1:8787"
         );
+
+        drop(live_listener);
+        assert_eq!(local_base_url(None, &sys), "http://127.0.0.1:8787");
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }
