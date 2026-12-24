@@ -36,7 +36,8 @@ pub use agent::clamp;
 pub use batch::{
     ApplyOutcome, ApplyRequest, BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp,
     BatchCloseNodeOp, BatchOp, BatchOpResult, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp,
-    BatchUpdateAttributesOp, BatchUpdateLifecycleOp, BatchWriteOp, WriteCondition,
+    BatchUpdateAttributesOp, BatchUpdateLifecycleOp, BatchWriteOp, EdgeCondition, MAX_BATCH_OPS,
+    MAX_DEDUP_FIELD_NAME_LEN, MAX_DEDUP_FIELDS, NodeCondition, WriteCondition,
 };
 pub use channels::{
     ChannelStructuresView, StructureEdgeItemView, StructureEdgeSectionView, StructureListQuery,
