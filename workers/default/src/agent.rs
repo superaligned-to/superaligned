@@ -208,8 +208,8 @@ export default async function (pi) {{
     )
 }
 
-fn plasma_config_toml(mcp: &Mcp) -> String {
-    let url = serde_json::to_string(&mcp.url).unwrap_or_else(|_| "\"\"".to_owned());
+fn plasma_config_toml(url: &str, authenticated: bool) -> String {
+    let url = serde_json::to_string(url).unwrap_or_else(|_| "\"\"".to_owned());
     let tools: Vec<String> = TOOLS
         .iter()
         .map(|t| serde_json::to_string(t).unwrap_or_else(|_| format!("\"{t}\"")))
@@ -218,7 +218,7 @@ fn plasma_config_toml(mcp: &Mcp) -> String {
         "[mcp.{SERVER}]\nurl = {url}\ntools = [{}]\n",
         tools.join(", ")
     );
-    if mcp.token.is_some() {
+    if authenticated {
         out.push_str(&format!(
             "\n[mcp.{SERVER}.headers]\nAuthorization = \"Bearer ${{{TOKEN_ENV}}}\"\n"
         ));
@@ -466,15 +466,16 @@ pub fn command(
     kind: HarnessKind,
     bin: Option<&str>,
     model: Option<&str>,
-    mcp: &Mcp,
+    mcp_url: &str,
+    token: Option<&str>,
     dir: &Path,
 ) -> Result<Command, String> {
     let program = resolve_program(bin.unwrap_or(kind.default_bin()));
     let mut cmd = aclp_hooks::process::tokio_command(&program);
     match kind {
         HarnessKind::ClaudeCode => {
-            let mut server = json!({"type": "http", "url": mcp.url});
-            if let Some(t) = &mcp.token {
+            let mut server = json!({"type": "http", "url": mcp_url});
+            if let Some(t) = token {
                 server["headers"] = json!({"Authorization": format!("Bearer {t}")});
             }
             let p = dir.join("mcp.json");
@@ -528,7 +529,7 @@ pub fn command(
                 "web_search=\"disabled\"",
                 "-c",
             ])
-            .arg(format!("mcp_servers.{SERVER}.url=\"{}\"", mcp.url))
+            .arg(format!("mcp_servers.{SERVER}.url=\"{mcp_url}\""))
             .arg("-c")
             .arg(format!(
                 "mcp_servers.{SERVER}.enabled_tools=[{}]",
@@ -538,7 +539,7 @@ pub fn command(
             .arg(format!(
                 "mcp_servers.{SERVER}.default_tools_approval_mode=\"approve\""
             ));
-            if let Some(t) = &mcp.token {
+            if let Some(t) = token {
                 cmd.arg("-c")
                     .arg(format!(
                         "mcp_servers.{SERVER}.bearer_token_env_var=\"{TOKEN_ENV}\""
@@ -547,8 +548,8 @@ pub fn command(
             }
         }
         HarnessKind::OpenCode => {
-            let mut server = json!({"type": "remote", "url": mcp.url});
-            if let Some(t) = &mcp.token {
+            let mut server = json!({"type": "remote", "url": mcp_url});
+            if let Some(t) = token {
                 server["headers"] = json!({"Authorization": format!("Bearer {t}")});
             }
             let mut perms = vec![
@@ -564,8 +565,8 @@ pub fn command(
                 .env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
         }
         HarnessKind::Antigravity => {
-            let mut server = json!({"serverUrl": mcp.url});
-            if let Some(t) = &mcp.token {
+            let mut server = json!({"serverUrl": mcp_url});
+            if let Some(t) = token {
                 server["headers"] = json!({"Authorization": format!("Bearer {t}")});
             }
             let p = dir.join(".agents").join("mcp_config.json");
@@ -582,7 +583,7 @@ pub fn command(
         }
         HarnessKind::Pi => {
             let ext = dir.join("superaligned-tools.mjs");
-            write_private_file(&ext, &pi_extension_script(&mcp.url))?;
+            write_private_file(&ext, &pi_extension_script(mcp_url))?;
             cmd.args([
                 "-p",
                 "--mode",
@@ -593,23 +594,23 @@ pub fn command(
                 "-e",
             ])
             .arg(&ext);
-            if let Some(t) = &mcp.token {
+            if let Some(t) = token {
                 cmd.env(TOKEN_ENV, t);
             }
         }
         HarnessKind::Plasma => {
             let cfg = dir.join(".plasma").join("config.toml");
-            write_private_file(&cfg, &plasma_config_toml(mcp))?;
+            write_private_file(&cfg, &plasma_config_toml(mcp_url, token.is_some()))?;
             cmd.args(["run", "--dir"])
                 .arg(dir)
                 .args(["--archived", "--json"]);
-            if let Some(t) = &mcp.token {
+            if let Some(t) = token {
                 cmd.env(TOKEN_ENV, t);
             }
         }
         HarnessKind::Cursor => {
-            let mut server = json!({"url": mcp.url});
-            if let Some(t) = &mcp.token {
+            let mut server = json!({"url": mcp_url});
+            if let Some(t) = token {
                 server["headers"] = json!({"Authorization": format!("Bearer {t}")});
             }
             let p = dir.join(".cursor").join("mcp.json");
@@ -617,8 +618,8 @@ pub fn command(
             cmd.args(["-p", "--output-format", "stream-json", "--force"]);
         }
         HarnessKind::Amp => {
-            let mut server = json!({"url": mcp.url});
-            if let Some(t) = &mcp.token {
+            let mut server = json!({"url": mcp_url});
+            if let Some(t) = token {
                 server["headers"] = json!({"Authorization": format!("Bearer {t}")});
             }
             let p = dir.join("mcp.json");
@@ -632,12 +633,12 @@ pub fn command(
             .arg(&p);
         }
         HarnessKind::Goose => {
-            if let Some(t) = &mcp.token {
+            if let Some(t) = token {
                 let goose_dir = dir.join("goose");
                 let cfg_path = goose_dir.join("config.yaml");
                 let yaml = format!(
                     "extensions:\n  {SERVER}:\n    name: {SERVER}\n    type: streamable_http\n    uri: {}\n    enabled: true\n    headers:\n      Authorization: {}\n",
-                    serde_json::to_string(&mcp.url).unwrap_or_else(|_| format!("\"{}\"", mcp.url)),
+                    serde_json::to_string(mcp_url).unwrap_or_else(|_| format!("\"{mcp_url}\"")),
                     serde_json::to_string(&format!("Bearer {t}"))
                         .unwrap_or_else(|_| format!("\"Bearer {t}\"")),
                 );
@@ -652,17 +653,17 @@ pub fn command(
                     "--output-format",
                     "stream-json",
                     "--with-remote-extension",
-                    mcp.url.as_str(),
+                    mcp_url,
                 ]);
             }
         }
         HarnessKind::Copilot => {
             let mut server = json!({
                 "type": "http",
-                "url": mcp.url,
+                "url": mcp_url,
                 "tools": TOOLS,
             });
-            if let Some(t) = &mcp.token {
+            if let Some(t) = token {
                 server["headers"] = json!({"Authorization": format!("Bearer {t}")});
             }
             let p = dir.join("mcp.json");
@@ -1575,7 +1576,8 @@ async fn spawn(
     dir: &Path,
 ) -> Result<String, String> {
     let name = kind.as_str();
-    let mut cmd = command(kind, bin, model, mcp, dir)?;
+    let token = mcp.current_token().await?;
+    let mut cmd = command(kind, bin, model, &mcp.url, token.as_deref(), dir)?;
     if kind == HarnessKind::Copilot {
         let program = PathBuf::from(cmd.as_std().get_program());
         let arg = copilot_prompt(&program, prompt);
@@ -1599,13 +1601,7 @@ async fn spawn(
         .await
         .map_err(|_| format!("{name} timed out"))?
         .map_err(|e| format!("wait for {name}: {e}"))?;
-    evaluate_harness_output(
-        name,
-        out.status,
-        &out.stdout,
-        &out.stderr,
-        mcp.token.as_deref(),
-    )
+    evaluate_harness_output(name, out.status, &out.stdout, &out.stderr, token.as_deref())
 }
 
 pub async fn chat(
@@ -1758,7 +1754,7 @@ pub async fn chat_with_prompt(
             let res = req.send().await.map_err(|e| {
                 format!(
                     "llm request: {}",
-                    redact_tokens(&e.to_string(), api_key, mcp.token.as_deref())
+                    redact_tokens(&e.to_string(), api_key, mcp.token.stored().as_deref())
                 )
             })?;
             let status = res.status();
@@ -1786,7 +1782,7 @@ pub async fn chat_with_prompt(
                 continue;
             }
             let safe = crate::hook::truncate_chars(
-                &redact_tokens(&text, api_key, mcp.token.as_deref()),
+                &redact_tokens(&text, api_key, mcp.token.stored().as_deref()),
                 MAX_ERROR_CHARS,
             );
             return Err(format!("llm returned HTTP {status}: {safe}"));
@@ -1794,7 +1790,7 @@ pub async fn chat_with_prompt(
         let raw: Value = res.json().await.map_err(|e| {
             format!(
                 "decode llm response: {}",
-                redact_tokens(&e.to_string(), api_key, mcp.token.as_deref())
+                redact_tokens(&e.to_string(), api_key, mcp.token.stored().as_deref())
             )
         })?;
         let msg = raw
@@ -1944,7 +1940,7 @@ pub async fn anthropic_with_prompt(
             let res = req.send().await.map_err(|e| {
                 format!(
                     "anthropic request: {}",
-                    redact_tokens(&e.to_string(), api_key, mcp.token.as_deref())
+                    redact_tokens(&e.to_string(), api_key, mcp.token.stored().as_deref())
                 )
             })?;
             let status = res.status();
@@ -1972,7 +1968,7 @@ pub async fn anthropic_with_prompt(
                 continue;
             }
             let safe = crate::hook::truncate_chars(
-                &redact_tokens(&text, api_key, mcp.token.as_deref()),
+                &redact_tokens(&text, api_key, mcp.token.stored().as_deref()),
                 MAX_ERROR_CHARS,
             );
             return Err(format!("anthropic returned HTTP {status}: {safe}"));
@@ -1980,7 +1976,7 @@ pub async fn anthropic_with_prompt(
         let raw: Value = res.json().await.map_err(|e| {
             format!(
                 "decode anthropic response: {}",
-                redact_tokens(&e.to_string(), api_key, mcp.token.as_deref())
+                redact_tokens(&e.to_string(), api_key, mcp.token.stored().as_deref())
             )
         })?;
         let content = raw
@@ -2201,7 +2197,7 @@ mod tests {
     type Envs = Vec<(String, Option<String>)>;
 
     fn mcp(token: Option<&str>) -> Mcp {
-        Mcp::new("http://127.0.0.1:8787/", token.map(str::to_owned))
+        Mcp::new("http://127.0.0.1:8787/", token.map(str::to_owned).into())
             .unwrap_or_else(|e| panic!("{e}"))
     }
 
@@ -2211,8 +2207,15 @@ mod tests {
             uuid::Uuid::new_v4().simple()
         ));
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        let cmd =
-            command(kind, None, Some("m1"), &mcp(token), &dir).unwrap_or_else(|e| panic!("{e}"));
+        let cmd = command(
+            kind,
+            None,
+            Some("m1"),
+            "http://127.0.0.1:8787/mcp",
+            token,
+            &dir,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         let std = cmd.as_std();
         let mut args = vec![std.get_program().to_string_lossy().into_owned()];
         args.extend(std.get_args().map(|a| a.to_string_lossy().into_owned()));

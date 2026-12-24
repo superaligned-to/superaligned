@@ -36,7 +36,7 @@ pub async fn probe(cfg: &WorkerConfig) -> Result<String, String> {
             }
             _ => {}
         }
-        redact_secrets(&err, cfg.token.as_deref())
+        redact_secrets(&err, cfg.token.stored().as_deref())
     })
 }
 
@@ -64,7 +64,8 @@ async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
         .await?;
     if !called(&w.agent.provider, &out, "ontology_get") {
         if matches!(w.agent.provider, InferenceProvider::Harness { .. })
-            && let Some(detail) = extract_harness_output_hint(&out, w.agent.mcp.token.as_deref())
+            && let Some(detail) =
+                extract_harness_output_hint(&out, w.agent.mcp.token.stored().as_deref())
         {
             return Err(format!(
                 "the agent finished without calling ontology_get: {detail}"
@@ -122,7 +123,7 @@ mod tests {
     fn harness_cfg(server_url: &str, bin: String, state_dir: std::path::PathBuf) -> WorkerConfig {
         WorkerConfig {
             server_url: server_url.to_owned(),
-            token: None,
+            token: aclp_hooks::cloud::Bearer::None,
             provider: InferenceProvider::Harness {
                 kind: HarnessKind::OpenCode,
                 model: Some("varco/deepseek-v4.1-flash".to_owned()),
@@ -208,7 +209,7 @@ mod tests {
             "#!/bin/sh\nprintf '%s\\n' 'provider authentication required for cfg-secret-4242 (Authorization: Bearer live-tok-88)'\nexit 0\n",
         );
         let mut plain_cfg = harness_cfg(&url, plain, dir.clone());
-        plain_cfg.token = Some("cfg-secret-4242".to_owned());
+        plain_cfg.token = aclp_hooks::cloud::Bearer::Key("cfg-secret-4242".to_owned());
         let err_plain = probe(&plain_cfg)
             .await
             .err()
