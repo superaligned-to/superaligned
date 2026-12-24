@@ -39,16 +39,16 @@
 
 ## See it work
 
-You decide something while working in Claude Code:
+Tell Claude Code something once. Later, Codex knows it too.
+
+<img alt="In Claude Code: we never run migrations before 6pm, checkout breaks. Then in Codex: it's 2pm, can I run the migration now? Codex answers: no, wait until 6 p.m." src="assets/demo.gif" width="100%">
+
+This is a real recording, with no edits except shorter waiting times. You can do the same from the command line:
 
 ```console
 $ superaligned remember "We ship on Tuesdays, never on Fridays." --type decision
 remembered mem-bb079e57700f1d96b81ecc56 [decision] (rev 1)
-```
 
-Next week you ask Codex to plan a release. Before it answers, it gets this (shortened):
-
-```console
 $ superaligned recall "when do we ship?"
 - [decision | id:mem-bb079e57700f1d96b81ecc56] We ship on Tuesdays, never on Fridays.
 ```
