@@ -1,8 +1,8 @@
 use std::fmt;
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use reqwest::{Client, Request, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,8 @@ pub const SESSION_ENDED: &str =
 pub const REFRESH_SESSION: &str = "refresh-session";
 const REFRESH_LEEWAY_SECS: u64 = 300;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
+const LOCK_TIMEOUT: Duration = Duration::from_secs(50);
+const LOCK_POLL: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudProfile {
@@ -178,19 +180,42 @@ pub fn active(home: impl AsRef<Path>) -> Option<CloudProfile> {
 }
 
 fn lock(home: &Path) -> Result<File, String> {
+    lock_within(home, LOCK_TIMEOUT)
+}
+
+fn lock_within(home: &Path, limit: Duration) -> Result<File, String> {
     let path = cloud_config_path(home).with_file_name("cloud.lock");
     let failed = |e: std::io::Error| format!("lock {}: {e}", path.display());
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(failed)?;
     }
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .map_err(failed)?;
-    file.lock().map_err(failed)?;
-    Ok(file)
+    let mut opts = OpenOptions::new();
+    opts.create(true).truncate(false).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(0o600);
+    }
+    let file = opts.open(&path).map_err(failed)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+    }
+    let deadline = Instant::now() + limit;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::Error(e)) => return Err(failed(e)),
+            Err(TryLockError::WouldBlock) if Instant::now() >= deadline => {
+                return Err(format!(
+                    "another process holds {}; stop it and try again",
+                    path.display()
+                ));
+            }
+            Err(TryLockError::WouldBlock) => std::thread::sleep(LOCK_POLL),
+        }
+    }
 }
 
 fn write(home: &Path, profile: &CloudProfile) -> Result<PathBuf, String> {
@@ -641,4 +666,38 @@ async fn execute(http: &Client, mut req: Request, token: Option<&str>) -> Result
             .insert(reqwest::header::AUTHORIZATION, val);
     }
     http.execute(req).await.map_err(|e| failure_text(&e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_lock_ends_in_an_error_and_the_lock_file_is_private() {
+        let home = std::env::temp_dir().join(format!("aclp-lock-{}", std::process::id()));
+        let path = cloud_config_path(&home).with_file_name("cloud.lock");
+        std::fs::create_dir_all(home.join(".superaligned")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&path, "").unwrap_or_else(|e| panic!("{e}"));
+
+        let holder = File::open(&path).unwrap_or_else(|e| panic!("{e}"));
+        holder.lock().unwrap_or_else(|e| panic!("{e}"));
+        let held = lock_within(&home, Duration::from_millis(60));
+        assert!(held.is_err_and(|e| e.contains("another process holds")));
+        drop(holder);
+        assert!(lock_within(&home, Duration::ZERO).is_ok());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).map(|m| m.permissions().mode() & 0o777);
+            assert_eq!(mode.ok(), Some(0o600));
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn oauth_discovery_refuses_plain_http_to_another_host() {
+        let refused = discover("http://192.0.2.1:8787").await;
+        assert!(refused.is_err_and(|e| e.contains("must use https://")));
+    }
 }
