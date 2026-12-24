@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { dirname, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { withCloudToken } from "./cloud.ts";
 import {
   createSuperalignedPlugin,
   DEFAULT_ACLP_URL,
@@ -2063,5 +2065,54 @@ describe("@superaligned/openclaw memory flush plan contract", () => {
     });
     assert.ok(badTz !== null);
     assert.match(badTz.relativePath, /^memory\/\d{4}-\d{2}-\d{2}\.md$/);
+  });
+});
+
+describe("@superaligned/openclaw cloud session", () => {
+  it("reads the token per request and refreshes it through the cli", {
+    skip: process.platform === "win32",
+  }, async (t) => {
+    const home = mkdtempSync(join(tmpdir(), "superaligned-openclaw-"));
+    const previous = process.env.HOME;
+    process.env.HOME = home;
+    t.after(() => {
+      process.env.HOME = previous;
+      rmSync(home, { recursive: true });
+    });
+    const now = Math.floor(Date.now() / 1000);
+    const write = (file: string, token: string, expiresAt: number): void =>
+      writeFileSync(
+        join(home, file),
+        JSON.stringify({ url: "https://cloud.example", token, refresh_token: "r", expires_at: expiresAt }),
+      );
+    mkdirSync(join(home, ".superaligned"));
+    mkdirSync(join(home, ".local", "bin"), { recursive: true });
+    const cli = join(home, ".local", "bin", "superaligned");
+    writeFileSync(cli, '#!/bin/sh\ncp "$HOME/next.json" "$HOME/.superaligned/cloud.json"\n');
+    chmodSync(cli, 0o755);
+
+    let accepted = "one";
+    const seen: (string | null)[] = [];
+    const send = withCloudToken(async (_input, init) => {
+      const sent = new Headers(init?.headers).get("authorization");
+      seen.push(sent);
+      return new Response(null, { status: sent === `Bearer ${accepted}` ? 200 : 401 });
+    });
+
+    write(".superaligned/cloud.json", "one", now + 3600);
+    assert.equal((await send("https://cloud.example/v1/health")).status, 200);
+    assert.equal((await send("http://127.0.0.1:8788/aclp")).status, 401);
+    assert.deepEqual(seen.splice(0), ["Bearer one", null]);
+
+    write("next.json", "two", now + 3600);
+    accepted = "two";
+    assert.equal((await send("https://cloud.example/v1/health")).status, 200);
+    assert.deepEqual(seen.splice(0), ["Bearer one", "Bearer two"]);
+
+    write(".superaligned/cloud.json", "two", now + 60);
+    write("next.json", "three", now + 3600);
+    accepted = "three";
+    assert.equal((await send("https://cloud.example/v1/health")).status, 200);
+    assert.deepEqual(seen.splice(0), ["Bearer three"]);
   });
 });

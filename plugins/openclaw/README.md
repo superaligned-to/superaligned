@@ -67,6 +67,8 @@ Settings resolve in order: plugin config, environment variable, default.
 | `recallLimit`     | `SUPERALIGNED_RECALL_LIMIT`                            | `8`                          | Max memories returned per recall (1 to 50)                          |
 | `timeoutMs`       | `SUPERALIGNED_TIMEOUT_MS`                              | `5000`                       | Per-request timeout in ms (100 to 60000)                            |
 
+On Personal Cloud, leave `token` out. The plugin then reads the `superaligned login` session from `~/.superaligned/cloud.json` for each request whose URL is on the same origin, and runs `superaligned status` to refresh it before it expires or after a 401. `superaligned connect openclaw` removes a token that an earlier version stored.
+
 ## Development
 
 ```bash
