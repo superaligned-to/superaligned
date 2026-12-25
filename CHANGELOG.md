@@ -4,6 +4,12 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.27] - 2026-12-26
+
+### Fixes
+
+- **cli:** On Windows, `superaligned update` no longer fails when another program still has the previous version's backup open
+
 ## [0.6.26] - 2026-12-25
 
 ### Changes

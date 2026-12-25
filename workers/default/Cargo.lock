@@ -24,7 +24,7 @@ dependencies = [
 
 [[package]]
 name = "aclp-hooks"
-version = "0.6.26"
+version = "0.6.27"
 dependencies = [
  "aclp",
  "chrono",
@@ -1591,7 +1591,7 @@ dependencies = [
 
 [[package]]
 name = "superaligned-worker"
-version = "0.6.26"
+version = "0.6.27"
 dependencies = [
  "aclp",
  "aclp-hooks",
