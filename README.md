@@ -68,7 +68,16 @@ irm https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.
 
 The setup connects the AI tools you already have. When it's done, restart them and check with `superaligned doctor`.
 
-For non-interactive setup (local PostgreSQL 18 without Docker, unified engine + [ACLP](https://github.com/superaligned-to/aclp) worker background service, and auto-connecting every installed agent harness):
+Update anytime with `superaligned update` (pass `--check` to check without modifying binaries). To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/quickstart.md](docs/quickstart.md).
+
+### As a plugin
+
+With Superaligned installed, you can also add it from inside your tool:
+
+- **Claude Code:** `/plugin marketplace add superaligned-to/superaligned`, then `/plugin install superaligned@superaligned`
+- **Gemini CLI:** `gemini extensions install https://github.com/superaligned-to/superaligned`
+
+### From a script or in a container
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
@@ -79,15 +88,6 @@ superaligned connect --all
 ```
 
 No systemd, for example in a container or on some WSL setups? Keep `superaligned serve` and `superaligned-worker` running instead of `superaligned service install`. Without the worker, your tools don't save or look up memories on their own.
-
-Update anytime with `superaligned update` (pass `--check` to check without modifying binaries). To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/quickstart.md](docs/quickstart.md).
-
-### As a plugin
-
-With Superaligned installed, you can also add it from inside your tool:
-
-- **Claude Code:** `/plugin marketplace add superaligned-to/superaligned`, then `/plugin install superaligned@superaligned`
-- **Gemini CLI:** `gemini extensions install https://github.com/superaligned-to/superaligned`
 
 ## Agent setup prompt
 
@@ -101,6 +101,20 @@ Install and set up Superaligned as my local persistent memory graph:
 3. Verify with `superaligned doctor`, `superaligned worker status`, and `superaligned graph stats`, then report what was configured and whether any harness needs a restart.
 ```
 
+## FAQ
+
+**What is Superaligned?**
+An open-source memory layer for AI agents. It stores facts, decisions, and preferences in one place on your machine, so Claude Code, Cursor, Codex, and any other MCP client share one long-term memory instead of starting from zero every session.
+
+**How is it different from Mem0, Zep, Letta, or Supermemory?**
+Recall runs BM25 search and graph traversal directly on Postgres, with no LLM call on the read path, so the same query returns the same context. Every fact keeps its revision history and can be read as of any point in time. One local binary serves every agent harness at once. See [superaligned.to/compare](https://superaligned.to/compare) for side-by-side comparisons.
+
+**Do I need a cloud account or an API key?**
+No. Self-hosting is free and runs on a local PostgreSQL. An LLM key is only used for optional background extraction (`superaligned worker setup`). [Personal Cloud](https://superaligned.to/pricing) adds sync across devices.
+
+**Is this related to superalignment research?**
+No. Superaligned is an agent memory product by Superaligned S.r.l. The name is about keeping people and agents aligned on one shared memory.
+
 ## Features
 
 - **Named graphs & YAML ontologies:** Isolated PostgreSQL schemas per graph with versioned [YAML ontology profiles](docs/ontologies/README.md) (`default`, `none`, or custom schemas).
@@ -110,29 +124,6 @@ Install and set up Superaligned as my local persistent memory graph:
 - **Harnesses, MCP clients & native plugins:** Zero-Node [ACLP](https://github.com/superaligned-to/aclp) hooks, Streamable HTTP MCP clients (`superaligned connect --all`), native [OpenClaw](plugins/openclaw/README.md) (`@superaligned/openclaw`) and [Hermes](plugins/hermes/README.md) plugins, OpenClaw backfill (`superaligned import openclaw`), and portable skills in [skills/superaligned/SKILL.md](skills/superaligned/SKILL.md).
 - **Official SDKs:** Idiomatic [TypeScript](sdks/typescript/README.md) (`@superaligned/sdk`) and [Rust](sdks/rust/README.md) (`superaligned`) clients for custom and production agents.
 - **Local, Personal Cloud, or self-hosted:** Runs locally on PostgreSQL 18 without Docker (`superaligned init`), connects to Personal Cloud (`superaligned login`), or runs in Docker Compose (`db` + `server` + `worker`) for VPS deployments. See [docs/self-hosting.md](docs/self-hosting.md).
-
-## Quickstart
-
-```bash
-superaligned init
-superaligned service install
-superaligned connect --all
-
-superaligned remember "Deploy services with zero-downtime rolling updates." --type procedure --workspace backend
-superaligned remember "Use PostgreSQL as our primary database." --type decision --workspace backend
-superaligned recall "Which database do we use?" --workspace backend
-superaligned config show
-```
-
-### Graphs, ontologies & worker
-
-```bash
-superaligned graph create work --schema docs/ontologies/coding.yaml --use
-superaligned graph ontology get --graph default > custom.yaml
-superaligned config enable curator --restart
-superaligned worker status
-superaligned import openclaw
-```
 
 ## SDKs
 
@@ -186,20 +177,6 @@ async fn main() -> Result<(), superaligned::Error> {
     Ok(())
 }
 ```
-
-## FAQ
-
-**What is Superaligned?**
-An open-source memory layer for AI agents. It stores facts, decisions, and preferences in one place on your machine, so Claude Code, Cursor, Codex, and any other MCP client share one long-term memory instead of starting from zero every session.
-
-**How is it different from Mem0, Zep, Letta, or Supermemory?**
-Recall runs BM25 search and graph traversal directly on Postgres, with no LLM call on the read path, so the same query returns the same context. Every fact keeps its revision history and can be read as of any point in time. One local binary serves every agent harness at once. See [superaligned.to/compare](https://superaligned.to/compare) for side-by-side comparisons.
-
-**Do I need a cloud account or an API key?**
-No. Self-hosting is free and runs on a local PostgreSQL. An LLM key is only used for optional background extraction (`superaligned worker setup`). [Personal Cloud](https://superaligned.to/pricing) adds sync across devices.
-
-**Is this related to superalignment research?**
-No. Superaligned is an agent memory product by Superaligned S.r.l. The name is about keeping people and agents aligned on one shared memory.
 
 ## Documentation
 
