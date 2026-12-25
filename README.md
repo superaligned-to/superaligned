@@ -13,6 +13,7 @@
 <p align="center">
   <a href="https://github.com/superaligned-to/superaligned/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/superaligned-to/superaligned?label=release"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <a href="https://nipunaranasinghe.github.io/awesome-ai-agents/#emerging?q=Superaligned"><img alt="Emerging in Awesome AI Agents" src="https://img.shields.io/badge/Emerging_in-Awesome_AI_Agents-0969da"></a>
 </p>
 
 <p align="center">
