@@ -4,6 +4,21 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.26] - 2026-12-25
+
+### Changes
+
+- **schemas:** Ontologies are now called schemas in the CLI, the API, the agent tools and the docs. The old names still work
+- **cli:** `superaligned graph schema` replaces `superaligned graph ontology`, and `--schema` takes a YAML file or a schema name such as `default` or `coding@2`
+- **api:** `/v1/graphs/{graph}/schema` replaces `/ontology`. Requests accept `schema` or `ontology`, and responses carry both. The scope is now `schema-admin`
+- **mcp:** The tools are now `schema_get`, `schema_bind` and `schema_import`. Update the server and the worker together: a 0.6.25 worker looks for `ontology_get` in the tool list of the server
+- **cli:** `superaligned graph create --schema <file>` names the paired schema `<graph>_schema`. It was `<graph>_ontology`
+
+### Fixes
+
+- **worker:** On Personal Cloud the worker no longer asks for clean-up that the cloud runs itself, so its log stays quiet
+- **cli:** Without systemd, `superaligned service install` tells you to keep `superaligned-worker` running too (#115)
+
 ## [0.6.25] - 2026-12-24
 
 ### Changes
