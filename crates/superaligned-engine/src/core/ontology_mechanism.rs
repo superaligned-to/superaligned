@@ -517,18 +517,18 @@ pub fn validate_mechanisms(
     signals: &[SignalSpec],
 ) -> Result<(), String> {
     if channels.len() > MAX_CHANNELS {
-        return Err(format!("ontology exceeds max channels ({MAX_CHANNELS})"));
+        return Err(format!("schema exceeds max channels ({MAX_CHANNELS})"));
     }
     if rules.len() > MAX_RULES {
-        return Err(format!("ontology exceeds max rules ({MAX_RULES})"));
+        return Err(format!("schema exceeds max rules ({MAX_RULES})"));
     }
     if lifecycle_rules.len() > MAX_LIFECYCLE_RULES {
         return Err(format!(
-            "ontology exceeds max lifecycle_rules ({MAX_LIFECYCLE_RULES})"
+            "schema exceeds max lifecycle_rules ({MAX_LIFECYCLE_RULES})"
         ));
     }
     if signals.len() > MAX_SIGNALS {
-        return Err(format!("ontology exceeds max signals ({MAX_SIGNALS})"));
+        return Err(format!("schema exceeds max signals ({MAX_SIGNALS})"));
     }
 
     let mut channel_names: BTreeSet<&str> = BTreeSet::new();

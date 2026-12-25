@@ -24,7 +24,7 @@ fn auth_extra() -> Value {
                 "user": "ada",
                 "hash": token_hash(ADA_TOK),
                 "catalog": ["admin"],
-                "grants": {"*": ["read", "write", "lifecycle", "ontology-admin", "erase"]},
+                "grants": {"*": ["read", "write", "lifecycle", "schema-admin", "erase"]},
                 "revoked": false
             },
             {

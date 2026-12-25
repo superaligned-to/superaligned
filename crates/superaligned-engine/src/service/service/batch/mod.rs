@@ -2359,7 +2359,7 @@ fn validate_entity_ref_typed(
     }
     if classify_entity_subtype_in(vocab, trimmed).is_none() && vocab.fallback_entity().is_none() {
         return Err(Fault::bad_request(format!(
-            "{label} {trimmed:?} requires an explicit entity type prefix because this ontology declares no fallback entity type"
+            "{label} {trimmed:?} requires an explicit entity type prefix because this schema declares no fallback entity type"
         )));
     }
     Ok(())

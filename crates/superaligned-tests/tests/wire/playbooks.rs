@@ -38,7 +38,7 @@ fn auth_extra() -> Value {
                 "user": "ada",
                 "hash": token_hash(ADMIN_TOK),
                 "catalog": ["admin"],
-                "grants": {"*": ["read", "write", "lifecycle", "ontology-admin", "erase"]},
+                "grants": {"*": ["read", "write", "lifecycle", "schema-admin", "erase"]},
                 "revoked": false
             },
             {
@@ -46,7 +46,7 @@ fn auth_extra() -> Value {
                 "user": "bob",
                 "hash": token_hash(ALPHA_RW_TOK),
                 "catalog": [],
-                "grants": {"alpha": ["read", "write", "ontology-admin"]},
+                "grants": {"alpha": ["read", "write", "schema-admin"]},
                 "revoked": false
             },
             {
@@ -667,7 +667,7 @@ async fn internal_playbook_and_reuse_routes_enforce_graph_scopes() {
         Some(ADMIN_TOK),
         "POST",
         "/v1/graphs",
-        Some(json!({ "name": "alpha", "ontology": "default" })),
+        Some(json!({ "name": "alpha", "schema": "default" })),
     )
     .await;
 
@@ -785,7 +785,7 @@ async fn custom_agent_ontology_and_toggle_off() {
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({ "name": "onto_ops", "ontology": "metamodel" })),
+        Some(json!({ "name": "onto_ops", "schema": "metamodel" })),
     )
     .await;
 
@@ -793,7 +793,7 @@ async fn custom_agent_ontology_and_toggle_off() {
         port,
         None,
         "POST",
-        "/v1/graphs/onto_ops/ontology/import",
+        "/v1/graphs/onto_ops/schema/import",
         Some(json!({
             "name": "ops_custom",
             "node_types": [
@@ -841,11 +841,11 @@ async fn custom_agent_ontology_and_toggle_off() {
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({ "name": "ops", "ontology": "onto_ops" })),
+        Some(json!({ "name": "ops", "schema": "onto_ops" })),
     )
     .await;
 
-    let ont = json_ok(port, None, "GET", "/v1/graphs/ops/ontology", None).await;
+    let ont = json_ok(port, None, "GET", "/v1/graphs/ops/schema", None).await;
     let runbook_def = ont["node_types"]
         .as_array()
         .and_then(|arr| arr.iter().find(|n| n["name"] == "runbook"))
@@ -975,14 +975,14 @@ async fn custom_agent_ontology_and_toggle_off() {
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({ "name": "onto_plain", "ontology": "metamodel" })),
+        Some(json!({ "name": "onto_plain", "schema": "metamodel" })),
     )
     .await;
     let _ = json_ok(
         port,
         None,
         "POST",
-        "/v1/graphs/onto_plain/ontology/import",
+        "/v1/graphs/onto_plain/schema/import",
         Some(json!({
             "name": "plain_only",
             "node_types": [
@@ -997,7 +997,7 @@ async fn custom_agent_ontology_and_toggle_off() {
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({ "name": "plain", "ontology": "onto_plain" })),
+        Some(json!({ "name": "plain", "schema": "onto_plain" })),
     )
     .await;
     let _ = json_ok(
@@ -1005,7 +1005,7 @@ async fn custom_agent_ontology_and_toggle_off() {
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({ "name": "free", "ontology": "none" })),
+        Some(json!({ "name": "free", "schema": "none" })),
     )
     .await;
 
@@ -2303,14 +2303,14 @@ async fn reuse_ledger_attributes_playbook_and_custom_runbook_cross_harness_trans
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({ "name": "onto_ops_reuse", "ontology": "metamodel" })),
+        Some(json!({ "name": "onto_ops_reuse", "schema": "metamodel" })),
     )
     .await;
     let _ = json_ok(
         port,
         None,
         "POST",
-        "/v1/graphs/onto_ops_reuse/ontology/import",
+        "/v1/graphs/onto_ops_reuse/schema/import",
         Some(json!({
             "name": "ops_reuse_custom",
             "node_types": [
@@ -2346,7 +2346,7 @@ async fn reuse_ledger_attributes_playbook_and_custom_runbook_cross_harness_trans
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({ "name": "ops_reuse", "ontology": "onto_ops_reuse" })),
+        Some(json!({ "name": "ops_reuse", "schema": "onto_ops_reuse" })),
     )
     .await;
 
@@ -3997,14 +3997,14 @@ async fn playbook_report_appends_step_recovery_deduped_capped_and_preserves_coun
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({"name": "onto_custom_patch", "ontology": "metamodel"})),
+        Some(json!({"name": "onto_custom_patch", "schema": "metamodel"})),
     )
     .await;
     let _ = json_ok(
         port,
         None,
         "POST",
-        "/v1/graphs/onto_custom_patch/ontology/import",
+        "/v1/graphs/onto_custom_patch/schema/import",
         Some(json!({
             "name": "custom_patch_replace",
             "node_types": [
@@ -4041,7 +4041,7 @@ async fn playbook_report_appends_step_recovery_deduped_capped_and_preserves_coun
         port,
         None,
         "GET",
-        "/v1/graphs/onto_custom_patch/ontology",
+        "/v1/graphs/onto_custom_patch/schema",
         None,
     )
     .await;
@@ -4056,7 +4056,7 @@ async fn playbook_report_appends_step_recovery_deduped_capped_and_preserves_coun
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({"name": "custom_patch", "ontology": {"graph": "onto_custom_patch"}})),
+        Some(json!({"name": "custom_patch", "schema": {"graph": "onto_custom_patch"}})),
     )
     .await;
 

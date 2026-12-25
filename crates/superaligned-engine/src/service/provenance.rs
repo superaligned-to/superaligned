@@ -185,7 +185,7 @@ pub(crate) fn parse_links_with_refs(
         let Some(kind) = raw_kind.filter(|k| kinds.contains(k)) else {
             if kinds.is_empty() {
                 return bad(format!(
-                    "{at}.kind: no public link kinds are enabled by this ontology"
+                    "{at}.kind: no public link kinds are enabled by this schema"
                 ));
             }
             return bad(format!("{at}.kind must be one of: {}", kinds.join(", ")));

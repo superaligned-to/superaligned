@@ -29,7 +29,7 @@ fn token_auth_config(db_url: &str) -> Value {
                 "user": "admin",
                 "hash": token_hash(ADMIN_TOK),
                 "catalog": ["admin"],
-                "grants": {"*": ["read", "write", "lifecycle", "ontology-admin", "erase"]}
+                "grants": {"*": ["read", "write", "lifecycle", "schema-admin", "erase"]}
             },
             {
                 "id": "t-alpha",
@@ -144,7 +144,7 @@ async fn plain_pg18_baseline_write_recall_correct_erase_restart_and_graph_isolat
             port1,
             "POST",
             "/v1/graphs",
-            Some(&json!({"name": graph, "ontology": "none"})),
+            Some(&json!({"name": graph, "schema": "none"})),
             Some(ADMIN_TOK),
         )
         .await;

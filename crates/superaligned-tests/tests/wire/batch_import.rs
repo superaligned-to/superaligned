@@ -277,7 +277,7 @@ async fn lossless_graph_round_trip_import_preserves_all_fields_and_is_idempotent
             port,
             "POST",
             "/v1/graphs",
-            Some(&json!({"name": name, "ontology": "default"})),
+            Some(&json!({"name": name, "schema": "default"})),
             None,
         )
         .await;
@@ -875,7 +875,7 @@ async fn batch_import_enforces_actor_integrity_validates_inputs_and_dedups_by_fi
             "user": "tenant-a",
             "hash": token_hash(secret),
             "catalog": ["admin"],
-            "grants": {"*": ["read", "write", "lifecycle", "erase", "ontology-admin"]}
+            "grants": {"*": ["read", "write", "lifecycle", "erase", "schema-admin"]}
         }]
     }))
     .await;
@@ -1124,7 +1124,7 @@ async fn batch_hardening_prevents_overwrite_strips_internal_fields_skips_derived
                 "user": "admin",
                 "hash": token_hash(admin_secret),
                 "catalog": ["admin"],
-                "grants": {"*": ["read", "write", "lifecycle", "erase", "ontology-admin"]}
+                "grants": {"*": ["read", "write", "lifecycle", "erase", "schema-admin"]}
             },
             {
                 "id": "tok-writer",
@@ -1142,7 +1142,7 @@ async fn batch_hardening_prevents_overwrite_strips_internal_fields_skips_derived
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "schemaless_g", "ontology": "none"})),
+        Some(&json!({"name": "schemaless_g", "schema": "none"})),
         Some(admin_secret),
     )
     .await;

@@ -27,13 +27,16 @@ impl Scope {
             Self::Read => "read",
             Self::Write => "write",
             Self::Lifecycle => "lifecycle",
-            Self::OntologyAdmin => "ontology-admin",
+            Self::OntologyAdmin => "schema-admin",
             Self::Erase => "erase",
         }
     }
 
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
+        if name == "ontology-admin" {
+            return Some(Self::OntologyAdmin);
+        }
         Self::ALL.into_iter().find(|scope| scope.as_str() == name)
     }
 }
@@ -552,6 +555,8 @@ mod tests {
                 assert_eq!(only.has(other), other == scope, "{scope:?} {other:?}");
             }
         }
+        assert_eq!(Scope::OntologyAdmin.as_str(), "schema-admin");
+        assert_eq!(Scope::parse("ontology-admin"), Some(Scope::OntologyAdmin));
         assert_eq!(Scope::parse("admin"), None);
         assert_eq!(Scopes::ALL.bits(), 31);
         assert_eq!(Scopes::from_bits(255), Scopes::ALL);

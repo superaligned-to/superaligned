@@ -143,7 +143,7 @@ impl GraphServicesInner {
     ) -> Result<Arc<CompiledOntology>, Fault> {
         let key = (ontology_graph.to_owned(), revision);
         let not_found =
-            || Fault::not_found(format!("ontology graph {ontology_graph} does not exist"));
+            || Fault::not_found(format!("schema graph {ontology_graph} does not exist"));
         let standing = self
             .graphs
             .standing(ontology_graph)
@@ -166,7 +166,7 @@ impl GraphServicesInner {
         }
         if revision < 0 || revision > current_rev {
             return Err(Fault::bad_request(format!(
-                "ontology graph {ontology_graph} revision {revision} is out of range (current: {current_rev})"
+                "schema graph {ontology_graph} revision {revision} is out of range (current: {current_rev})"
             )));
         }
         let nodes = store.storage().nodes_at(Some(revision)).await?;
@@ -488,7 +488,7 @@ impl GraphServices {
         }
         if matches!(ontology, CreateGraphOntology::Metamodel) {
             return Err(Fault::bad_request(
-                "cannot convert an existing graph into a metamodel ontology graph",
+                "cannot convert an existing graph into a metamodel schema graph",
             ));
         }
         let gate = self.inner.gate(graph);
@@ -501,7 +501,7 @@ impl GraphServices {
             .ok_or_else(|| Fault::not_found(format!("graph {graph} does not exist")))?;
         if meta.ontology_ref.is_metamodel() {
             return Err(Fault::bad_request(format!(
-                "graph {graph} is an ontology graph and cannot be rebound"
+                "graph {graph} is a schema graph and cannot be rebound"
             )));
         }
         let binding = self.resolve_create_ontology(ontology).await?;
@@ -580,7 +580,7 @@ impl GraphServices {
                     Fault::service(ServiceCode::Conflict, msg)
                 } else if msg.contains("Invalid graph name")
                     || msg.contains("cannot unset default graph")
-                    || msg.contains("ontology graph cannot be set as the default graph")
+                    || msg.contains("schema graph cannot be set as the default graph")
                 {
                     Fault::bad_request(msg)
                 } else {
@@ -652,7 +652,7 @@ impl GraphServices {
             return Err(Fault::service(
                 ServiceCode::Conflict,
                 format!(
-                    "graph {name} is the ontology of graphs: {}",
+                    "graph {name} is the schema of graphs: {}",
                     pinned.join(", ")
                 ),
             ));
@@ -703,11 +703,11 @@ impl GraphServices {
             .get(ontology_graph)
             .await?
             .ok_or_else(|| {
-                Fault::not_found(format!("ontology graph {ontology_graph} does not exist"))
+                Fault::not_found(format!("schema graph {ontology_graph} does not exist"))
             })?;
         if !meta.ontology_ref.is_metamodel() {
             return Err(Fault::bad_request(format!(
-                "graph {ontology_graph} is not an ontology graph"
+                "graph {ontology_graph} is not a schema graph"
             )));
         }
         let store = self
@@ -716,7 +716,7 @@ impl GraphServices {
             .open_graph(ontology_graph)
             .await?
             .ok_or_else(|| {
-                Fault::not_found(format!("ontology graph {ontology_graph} does not exist"))
+                Fault::not_found(format!("schema graph {ontology_graph} does not exist"))
             })?;
         let rev = match revision {
             Some(r) => r,
@@ -747,11 +747,11 @@ impl GraphServices {
             .get(ontology_graph)
             .await?
             .ok_or_else(|| {
-                Fault::not_found(format!("ontology graph {ontology_graph} does not exist"))
+                Fault::not_found(format!("schema graph {ontology_graph} does not exist"))
             })?;
         if !meta.ontology_ref.is_metamodel() {
             return Err(Fault::bad_request(format!(
-                "graph {ontology_graph} is not an ontology graph"
+                "graph {ontology_graph} is not a schema graph"
             )));
         }
 
@@ -793,7 +793,7 @@ impl GraphServices {
     ) -> Result<OntologyImportOutcome, Fault> {
         if admin.graph().as_str() != ontology_graph {
             return Err(Fault::bad_request(format!(
-                "ontology-admin permit is for graph {}, not {ontology_graph}",
+                "schema-admin permit is for graph {}, not {ontology_graph}",
                 admin.graph()
             )));
         }
@@ -823,7 +823,7 @@ impl GraphServices {
             .open_graph(ontology_graph)
             .await?
             .ok_or_else(|| {
-                Fault::not_found(format!("ontology graph {ontology_graph} does not exist"))
+                Fault::not_found(format!("schema graph {ontology_graph} does not exist"))
             })?;
         let rev = match revision {
             Some(r) => r,
@@ -846,11 +846,11 @@ impl GraphServices {
             Some(meta) => {
                 if !meta.ontology_ref.is_metamodel() {
                     return Err(Fault::bad_request(format!(
-                        "graph {target} is not an ontology graph"
+                        "graph {target} is not a schema graph"
                     )));
                 }
                 let store = self.inner.graphs.open_graph(target).await?.ok_or_else(|| {
-                    Fault::not_found(format!("ontology graph {target} does not exist"))
+                    Fault::not_found(format!("schema graph {target} does not exist"))
                 })?;
                 let rev = store.storage().revision().await?;
                 let current = self.compiled_ontology(target, rev).await?;
@@ -860,7 +860,7 @@ impl GraphServices {
 
         if needs_import {
             let graph_name = GraphName::parse(target)
-                .ok_or_else(|| Fault::bad_request(format!("invalid ontology graph {target}")))?;
+                .ok_or_else(|| Fault::bad_request(format!("invalid schema graph {target}")))?;
             let access = Access {
                 actor: Actor {
                     principal: LOCAL.to_owned(),
@@ -1007,7 +1007,7 @@ fn validate_graph_against_ontology(
         if node.content.is_some() {
             if !compiled.vocab.accepts_category(&node.kind) {
                 return Err(Fault::bad_request(format!(
-                    "memory {} has category {:?}, which is not allowed by target ontology",
+                    "memory {} has category {:?}, which is not allowed by target schema",
                     node.id, node.kind
                 )));
             }
@@ -1017,7 +1017,7 @@ fn validate_graph_against_ontology(
             .schema
             .validate_node(&node.kind, &node.properties)
             .map_err(|err| {
-                Fault::bad_request(format!("node {} fails target ontology: {err}", node.id))
+                Fault::bad_request(format!("node {} fails target schema: {err}", node.id))
             })?;
     }
     for edge in edges {
@@ -1027,7 +1027,7 @@ fn validate_graph_against_ontology(
         if edge.provenance.get("field").and_then(Value::as_str) == Some("links") {
             if !compiled.vocab.is_link(&edge.kind) {
                 return Err(Fault::bad_request(format!(
-                    "edge {} has link type {:?}, which is not allowed by target ontology",
+                    "edge {} has link type {:?}, which is not allowed by target schema",
                     edge.id, edge.kind
                 )));
             }
@@ -1049,7 +1049,7 @@ fn validate_graph_against_ontology(
             .schema
             .validate_edge(&edge.kind, from_kind, to_kind, &edge.properties)
             .map_err(|err| {
-                Fault::bad_request(format!("edge {} fails target ontology: {err}", edge.id))
+                Fault::bad_request(format!("edge {} fails target schema: {err}", edge.id))
             })?;
     }
     Ok(())
@@ -1341,7 +1341,7 @@ mod tests {
             }
         }
         let graph_name = GraphName::parse(DEFAULT_ONTOLOGY_GRAPH)
-            .unwrap_or_else(|| panic!("invalid default ontology graph"));
+            .unwrap_or_else(|| panic!("invalid default schema graph"));
         let access = Access {
             actor: Actor {
                 principal: LOCAL.to_owned(),
@@ -1365,7 +1365,7 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let GraphOntology::Pinned(upgraded_ref) = &upgraded else {
-            panic!("expected pinned default ontology, got {upgraded:?}");
+            panic!("expected pinned default schema, got {upgraded:?}");
         };
         assert_eq!(upgraded_ref.graph, DEFAULT_ONTOLOGY_GRAPH);
         assert!(upgraded_ref.revision > seeded.revision);
@@ -1406,7 +1406,7 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         let graph_name = GraphName::parse(DEFAULT_ONTOLOGY_GRAPH)
-            .unwrap_or_else(|| panic!("invalid default ontology graph"));
+            .unwrap_or_else(|| panic!("invalid default schema graph"));
         let access = Access {
             actor: Actor {
                 principal: LOCAL.to_owned(),

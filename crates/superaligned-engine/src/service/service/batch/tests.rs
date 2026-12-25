@@ -1194,7 +1194,7 @@ async fn add_node_and_set_node_reject_memory_categories_while_entities_and_write
         )
         .await
         .err()
-        .unwrap_or_else(|| panic!("custom ontology category must be rejected on add_node"));
+        .unwrap_or_else(|| panic!("custom schema category must be rejected on add_node"));
     assert_eq!(fault_code(&err_custom), Some(ServiceCode::BadRequest));
 
     let free_dir = temp_dir("superaligned-batch-schemaless-node-");

@@ -75,7 +75,7 @@ async fn lexical_and_query_honor_visibility_revisions_and_caps() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "g_none", "ontology": "none"})),
+        Some(&json!({"name": "g_none", "schema": "none"})),
         None,
     )
     .await;
@@ -463,7 +463,7 @@ async fn search_and_query_enforce_per_graph_read_scopes() {
             port,
             "POST",
             "/v1/graphs",
-            Some(&json!({"name": name, "ontology": "none"})),
+            Some(&json!({"name": name, "schema": "none"})),
             Some(admin_tok),
         )
         .await;

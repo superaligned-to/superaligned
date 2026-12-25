@@ -313,7 +313,7 @@ fn active_ontology_rides_ahead_of_memories_and_omits_when_empty() {
         Err(error) => panic!("{error}"),
     };
     assert!(
-        result.context.starts_with("## Active ontology"),
+        result.context.starts_with("## Active schema"),
         "{}",
         result.context
     );
@@ -340,7 +340,7 @@ fn active_ontology_rides_ahead_of_memories_and_omits_when_empty() {
         Err(error) => panic!("{error}"),
     };
     assert!(
-        !schemaless.context.contains("## Active ontology"),
+        !schemaless.context.contains("## Active schema"),
         "{}",
         schemaless.context
     );
@@ -412,11 +412,7 @@ fn traversed_relations_and_entity_roles_appear_in_context_and_result() {
     let got = run_full(&source, &ask, Some(&view), Some(&graph_options()), None)
         .unwrap_or_else(|e| panic!("{e}"));
 
-    assert!(
-        got.context.contains("## Active ontology"),
-        "{}",
-        got.context
-    );
+    assert!(got.context.contains("## Active schema"), "{}", got.context);
     assert!(
         got.context.contains("### person:alice (actor)"),
         "{}",

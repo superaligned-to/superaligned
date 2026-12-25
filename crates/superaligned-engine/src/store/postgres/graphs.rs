@@ -409,7 +409,7 @@ impl Graphs {
                 }
                 if is_default == Some(true) && current.ontology_ref.is_metamodel() {
                     return Err(StoreError::message(
-                        "ontology graph cannot be set as the default graph",
+                        "schema graph cannot be set as the default graph",
                     ));
                 }
                 let mut active_name = name.to_owned();

@@ -134,7 +134,7 @@ async fn traceparent_otlp_export_and_prometheus_metrics_work_end_to_end() {
                 "user": "admin",
                 "hash": token_hash(&admin_token),
                 "catalog": ["admin", "graph-create"],
-                "grants": {"*": ["read", "write", "erase", "lifecycle", "ontology-admin"]}
+                "grants": {"*": ["read", "write", "erase", "lifecycle", "schema-admin"]}
             },
             {
                 "id": "t_reader",

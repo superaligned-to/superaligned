@@ -20,7 +20,7 @@ pub const DEFAULT_ONTOLOGY_GRAPH: &str = "ontology_default";
 pub fn parse_ontology_spec(raw: &str) -> Result<CreateGraphOntology, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("ontology must not be empty".to_owned());
+        return Err("schema must not be empty".to_owned());
     }
     match trimmed.to_ascii_lowercase().as_str() {
         "default" => return Ok(CreateGraphOntology::Default),
@@ -30,14 +30,19 @@ pub fn parse_ontology_spec(raw: &str) -> Result<CreateGraphOntology, String> {
     }
     if let Some((graph, rev_raw)) = trimmed.split_once('@') {
         if GraphName::parse(graph).is_none() {
-            return Err(format!("invalid ontology profile name: {graph:?}"));
+            return Err(format!("invalid schema profile name: {graph:?}"));
         }
         let rev = rev_raw.parse::<i64>().map_err(|_| {
-            format!("invalid ontology revision {rev_raw:?}; expected a non-negative integer")
+            format!("invalid schema revision {rev_raw:?}; expected a non-negative integer")
         })?;
         if rev < 0 {
-            return Err(format!("ontology revision must be non-negative, got {rev}"));
+            return Err(format!("schema revision must be non-negative, got {rev}"));
         }
+        let graph = if graph == "default" {
+            DEFAULT_ONTOLOGY_GRAPH
+        } else {
+            graph
+        };
         return Ok(CreateGraphOntology::Ref {
             graph: graph.to_owned(),
             revision: Some(rev),
@@ -45,7 +50,7 @@ pub fn parse_ontology_spec(raw: &str) -> Result<CreateGraphOntology, String> {
     }
     if GraphName::parse(trimmed).is_none() {
         return Err(format!(
-            "invalid ontology {trimmed:?}; expected \"default\", \"none\", \"metamodel\", \"<profile>\", \"<profile>@<rev>\", or {{\"graph\", \"revision\"?}}"
+            "invalid schema {trimmed:?}; expected \"default\", \"none\", \"metamodel\", \"<profile>\", \"<profile>@<rev>\", or {{\"graph\", \"revision\"?}}"
         ));
     }
     Ok(CreateGraphOntology::Ref {
@@ -375,28 +380,24 @@ pub fn document_to_batch_ops(
 
 pub fn compile_document(doc: &OntologyDocument) -> Result<CompiledOntology, String> {
     if doc.node_types.len() > MAX_NODE_TYPES {
-        return Err(format!(
-            "ontology exceeds max node types ({MAX_NODE_TYPES})"
-        ));
+        return Err(format!("schema exceeds max node types ({MAX_NODE_TYPES})"));
     }
     if doc.edge_types.len() > MAX_EDGE_TYPES {
-        return Err(format!(
-            "ontology exceeds max edge types ({MAX_EDGE_TYPES})"
-        ));
+        return Err(format!("schema exceeds max edge types ({MAX_EDGE_TYPES})"));
     }
     if doc.channels.len() > MAX_CHANNELS {
-        return Err(format!("ontology exceeds max channels ({MAX_CHANNELS})"));
+        return Err(format!("schema exceeds max channels ({MAX_CHANNELS})"));
     }
     if doc.rules.len() > MAX_RULES {
-        return Err(format!("ontology exceeds max rules ({MAX_RULES})"));
+        return Err(format!("schema exceeds max rules ({MAX_RULES})"));
     }
     if doc.lifecycle_rules.len() > MAX_LIFECYCLE_RULES {
         return Err(format!(
-            "ontology exceeds max lifecycle_rules ({MAX_LIFECYCLE_RULES})"
+            "schema exceeds max lifecycle_rules ({MAX_LIFECYCLE_RULES})"
         ));
     }
     if doc.signals.len() > MAX_SIGNALS {
-        return Err(format!("ontology exceeds max signals ({MAX_SIGNALS})"));
+        return Err(format!("schema exceeds max signals ({MAX_SIGNALS})"));
     }
     let prop_count: usize = doc
         .node_types
@@ -405,9 +406,7 @@ pub fn compile_document(doc: &OntologyDocument) -> Result<CompiledOntology, Stri
         .chain(doc.edge_types.iter().map(|et| et.properties.len()))
         .sum();
     if prop_count > MAX_PROPERTIES {
-        return Err(format!(
-            "ontology exceeds max properties ({MAX_PROPERTIES})"
-        ));
+        return Err(format!("schema exceeds max properties ({MAX_PROPERTIES})"));
     }
 
     let ops = document_to_batch_ops(doc, &[], &[]);
@@ -633,7 +632,7 @@ mod tests {
         let profiles = [
             (
                 "coding",
-                include_str!("../../../../docs/ontologies/coding.yaml"),
+                include_str!("../../../../docs/schemas/coding.yaml"),
                 &[
                     "repository",
                     "service",
@@ -649,13 +648,13 @@ mod tests {
             ),
             (
                 "personal",
-                include_str!("../../../../docs/ontologies/personal.yaml"),
+                include_str!("../../../../docs/schemas/personal.yaml"),
                 &["person", "project", "place", "habit", "objective", "goal"][..],
                 &["knows", "works_on", "tracks"][..],
             ),
             (
                 "team",
-                include_str!("../../../../docs/ontologies/team.yaml"),
+                include_str!("../../../../docs/schemas/team.yaml"),
                 &[
                     "account",
                     "contact",
@@ -668,7 +667,7 @@ mod tests {
             ),
             (
                 "founder",
-                include_str!("../../../../docs/ontologies/founder.yaml"),
+                include_str!("../../../../docs/schemas/founder.yaml"),
                 &[
                     "product",
                     "repository",
@@ -701,7 +700,7 @@ mod tests {
                     assert_eq!(
                         cat.base_importance,
                         default_vocab.base_importance(&cat.name),
-                        "{expected_name}.{} must match default ontology",
+                        "{expected_name}.{} must match default schema",
                         cat.name
                     );
                 }
@@ -766,7 +765,7 @@ mod tests {
         let spec = compiled
             .schema
             .composite_spec()
-            .unwrap_or_else(|| panic!("default ontology must declare composite schema"));
+            .unwrap_or_else(|| panic!("default schema must declare composites"));
         assert_eq!(spec.root_types, vec!["playbook".to_owned()]);
         assert_eq!(spec.item_types, vec!["step".to_owned()]);
         assert_eq!(spec.entry_edges, vec!["starts_at".to_owned()]);

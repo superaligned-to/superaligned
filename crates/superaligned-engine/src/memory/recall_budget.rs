@@ -263,17 +263,14 @@ mod tests {
         let r = assemble_sections(
             &[
                 SectionBucket::new(SectionId::Memories, vec![memory("a", "the memory")]),
-                SectionBucket::new(
-                    SectionId::Ontology,
-                    vec![SectionChunk::text("the ontology")],
-                ),
+                SectionBucket::new(SectionId::Ontology, vec![SectionChunk::text("the schema")]),
             ],
             Budget {
                 chars: 500,
                 tokens: 200,
             },
         );
-        let ontology = r.context.find("the ontology").unwrap_or(usize::MAX);
+        let ontology = r.context.find("the schema").unwrap_or(usize::MAX);
         let memory = r.context.find("the memory").unwrap_or(0);
         assert!(ontology < memory);
     }
@@ -308,7 +305,7 @@ mod tests {
         );
         assert!(
             r.context.chars().count() < 500,
-            "the ontology cap is 400 chars"
+            "the schema cap is 400 chars"
         );
     }
 
@@ -332,7 +329,7 @@ mod tests {
         );
         assert_eq!(
             r.context,
-            "## Active ontology\n\nCategories: fact, decision\n\n---\n\n## Relevant memories\n\n- staging runs on port 3000"
+            "## Active schema\n\nCategories: fact, decision\n\n---\n\n## Relevant memories\n\n- staging runs on port 3000"
         );
         assert!(!r.truncated);
     }

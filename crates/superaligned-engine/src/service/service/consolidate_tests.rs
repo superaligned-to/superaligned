@@ -776,7 +776,7 @@ async fn consolidation_drops_untyped_legacy_entity_ref_under_strict_ontology() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
 
-    let raw = include_str!("../../../../../docs/ontologies/founder.yaml");
+    let raw = include_str!("../../../../../docs/schemas/founder.yaml");
     let doc: crate::core::ontology::OntologyDocument =
         serde_yaml_ng::from_str(raw).unwrap_or_else(|e| panic!("{e}"));
     let compiled = Arc::new(

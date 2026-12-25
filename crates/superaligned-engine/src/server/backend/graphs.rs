@@ -36,6 +36,10 @@ fn graph_json(graph: &Graph, revision: Option<i64>) -> Value {
     let mut out = Map::new();
     out.insert("name".to_owned(), Value::String(graph.name.clone()));
     out.insert(
+        "schema".to_owned(),
+        ontology_binding_json(&graph.ontology_ref),
+    );
+    out.insert(
         "ontology".to_owned(),
         ontology_binding_json(&graph.ontology_ref),
     );
@@ -208,18 +212,18 @@ fn parse_ontology_value(val: &Value, allow_metamodel: bool) -> Result<CreateGrap
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .ok_or_else(|| Fail::range("ontology.graph must be a non-empty string"))?;
+                .ok_or_else(|| Fail::range("schema.graph must be a non-empty string"))?;
             if GraphName::parse(graph).is_none() {
-                return Err(Fail::range(format!("invalid ontology graph name: {graph}")));
+                return Err(Fail::range(format!("invalid schema graph name: {graph}")));
             }
             let revision = match map.get("revision") {
                 None | Some(Value::Null) => None,
                 Some(v) => {
                     let rev = v
                         .as_i64()
-                        .ok_or_else(|| Fail::range("ontology.revision must be an integer"))?;
+                        .ok_or_else(|| Fail::range("schema.revision must be an integer"))?;
                     if rev < 0 {
-                        return Err(Fail::range("ontology.revision must be non-negative"));
+                        return Err(Fail::range("schema.revision must be non-negative"));
                     }
                     Some(rev)
                 }
@@ -231,31 +235,41 @@ fn parse_ontology_value(val: &Value, allow_metamodel: bool) -> Result<CreateGrap
         }
         _ => {
             let msg = if allow_metamodel {
-                "ontology must be \"default\", \"none\", \"metamodel\", \"<profile>\", \"<profile>@<rev>\", or an object {\"graph\", \"revision\"?}"
+                "schema must be \"default\", \"none\", \"metamodel\", \"<profile>\", \"<profile>@<rev>\", or an object {\"graph\", \"revision\"?}"
             } else {
-                "ontology must be \"default\", \"none\", \"<profile>\", \"<profile>@<rev>\", or an object {\"graph\", \"revision\"?}"
+                "schema must be \"default\", \"none\", \"<profile>\", \"<profile>@<rev>\", or an object {\"graph\", \"revision\"?}"
             };
             return Err(Fail::range(msg));
         }
     };
     if !allow_metamodel && matches!(parsed, CreateGraphOntology::Metamodel) {
         return Err(Fail::range(
-            "cannot convert an existing graph into a metamodel ontology graph",
+            "cannot convert an existing graph into a metamodel schema graph",
         ));
     }
     Ok(parsed)
 }
 
+fn schema_field(body: &Value) -> Result<Option<&Value>, Fail> {
+    let given = |field: &str| body.get(field).filter(|v| !v.is_null());
+    match (given("schema"), given("ontology")) {
+        (Some(schema), Some(ontology)) if schema != ontology => Err(Fail::range(
+            "schema and ontology must match when both are given",
+        )),
+        (schema, ontology) => Ok(schema.or(ontology)),
+    }
+}
+
 fn parse_create_ontology(body: &Value) -> Result<CreateGraphOntology, Fail> {
-    match body.get("ontology") {
-        None | Some(Value::Null) => Ok(CreateGraphOntology::Default),
+    match schema_field(body)? {
+        None => Ok(CreateGraphOntology::Default),
         Some(v) => parse_ontology_value(v, true),
     }
 }
 
 fn parse_bind_ontology(body: &Value) -> Result<CreateGraphOntology, Fail> {
-    match body.get("ontology") {
-        None | Some(Value::Null) => Err(Fail::range("ontology is required")),
+    match schema_field(body)? {
+        None => Err(Fail::range("schema is required")),
         Some(v) => parse_ontology_value(v, false),
     }
 }
@@ -784,14 +798,14 @@ fn parse_ontology_import(c: &Call<'_>) -> Result<OntologyDocument, Fail> {
     let body = c
         .body
         .as_object()
-        .ok_or_else(|| Fail::range("request body must be a JSON ontology document"))?;
+        .ok_or_else(|| Fail::range("request body must be a schema document in JSON"))?;
     if !body.contains_key("node_types") && !body.contains_key("edge_types") {
         return Err(Fail::range(
-            "ontology import requires a JSON ontology document with node_types or edge_types",
+            "schema import requires a schema document in JSON with node_types or edge_types",
         ));
     }
     serde_json::from_value(c.body.clone())
-        .map_err(|e| Fail::range(format!("invalid ontology JSON: {e}")))
+        .map_err(|e| Fail::range(format!("invalid schema JSON: {e}")))
 }
 
 pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Out, Fail>> {
@@ -842,7 +856,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                 } = ontology
                 {
                     let ont_graph = GraphName::parse(ont_name).ok_or_else(|| {
-                        Fail::range(format!("invalid ontology graph name: {ont_name}"))
+                        Fail::range(format!("invalid schema graph name: {ont_name}"))
                     })?;
                     let _ont_read = c.access.permit::<Read>(&ont_graph)?;
                 }
@@ -964,6 +978,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                 Ok(Out::Json(json!({
                     "graph": graph_name,
                     "revision": rev,
+                    "schema": ontology_binding_json(&meta.ontology_ref),
                     "ontology": ontology_binding_json(&meta.ontology_ref),
                     "nodes": stats.nodes,
                     "edges": stats.edges,
@@ -1217,7 +1232,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
             }
             .await
         }
-        "GET /v1/graphs/{graph}/ontology" => {
+        "GET /v1/graphs/{graph}/schema" | "GET /v1/graphs/{graph}/ontology" => {
             async {
                 let _read = c.permit::<Read>()?;
                 b.ensure_graph_ontology_ready(graph_name).await?;
@@ -1237,14 +1252,14 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                         .map_err(fault)?,
                     GraphOntology::Pinned(r) => {
                         let ont_graph = GraphName::parse(&r.graph).ok_or_else(|| {
-                            Fail::new(500, format!("invalid ontology graph name: {}", r.graph))
+                            Fail::new(500, format!("invalid schema graph name: {}", r.graph))
                         })?;
                         let _ont_read = c.access.permit::<Read>(&ont_graph)?;
                         if let Some(req_rev) = revision
                             && req_rev != r.revision
                         {
                             return Err(Fail::range(format!(
-                                "graph {graph_name} is pinned to ontology revision {}, cannot export revision {req_rev}",
+                                "graph {graph_name} is pinned to schema revision {}, cannot export revision {req_rev}",
                                 r.revision
                             )));
                         }
@@ -1259,12 +1274,12 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     },
                 };
                 let val = serde_json::to_value(&doc)
-                    .map_err(|e| Fail::other(format!("serialize ontology: {e}")))?;
+                    .map_err(|e| Fail::other(format!("serialize schema: {e}")))?;
                 Ok(Out::Json(val))
             }
             .await
         }
-        "PUT /v1/graphs/{graph}/ontology" => {
+        "PUT /v1/graphs/{graph}/schema" | "PUT /v1/graphs/{graph}/ontology" => {
             async {
                 let _admin = c.permit::<OntologyAdmin>()?;
                 let ontology = parse_bind_ontology(c.body)?;
@@ -1277,7 +1292,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                 } = ontology
                 {
                     let ont_graph = GraphName::parse(ont_name).ok_or_else(|| {
-                        Fail::range(format!("invalid ontology graph name: {ont_name}"))
+                        Fail::range(format!("invalid schema graph name: {ont_name}"))
                     })?;
                     let _ont_read = c.access.permit::<Read>(&ont_graph)?;
                 }
@@ -1297,7 +1312,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
             }
             .await
         }
-        "POST /v1/graphs/{graph}/ontology/import" => {
+        "POST /v1/graphs/{graph}/schema/import" | "POST /v1/graphs/{graph}/ontology/import" => {
             async {
                 let admin = c.permit::<OntologyAdmin>()?;
                 let doc = parse_ontology_import(c)?;
@@ -1307,7 +1322,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     .await
                     .map_err(fault)?;
                 let val = serde_json::to_value(&outcome)
-                    .map_err(|e| Fail::other(format!("serialize ontology import outcome: {e}")))?;
+                    .map_err(|e| Fail::other(format!("serialize schema import outcome: {e}")))?;
                 Ok(Out::Json(val))
             }
             .await

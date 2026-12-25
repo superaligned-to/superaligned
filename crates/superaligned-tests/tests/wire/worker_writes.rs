@@ -222,7 +222,7 @@ async fn scopes_and_on_behalf_of_attribution_enforce_doc_304_rules() {
             port,
             "POST",
             "/v1/graphs",
-            Some(&json!({"name": g, "ontology": "none"})),
+            Some(&json!({"name": g, "schema": "none"})),
             Some(admin_secret),
         )
         .await;

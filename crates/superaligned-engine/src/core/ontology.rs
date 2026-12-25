@@ -324,7 +324,7 @@ impl OntologySchema {
             META_NODE_TYPE.to_owned(),
             NodeTypeDef {
                 name: META_NODE_TYPE.to_owned(),
-                description: Some("Declares a node type in an ontology".to_owned()),
+                description: Some("Declares a node type in a schema".to_owned()),
                 extends: Vec::new(),
                 properties: BTreeMap::from([
                     prop("name", PropertyType::String, true),
@@ -354,7 +354,7 @@ impl OntologySchema {
             META_EDGE_TYPE.to_owned(),
             NodeTypeDef {
                 name: META_EDGE_TYPE.to_owned(),
-                description: Some("Declares an edge type in an ontology".to_owned()),
+                description: Some("Declares an edge type in a schema".to_owned()),
                 extends: Vec::new(),
                 properties: BTreeMap::from([
                     prop("name", PropertyType::String, true),
@@ -378,7 +378,7 @@ impl OntologySchema {
             META_PROPERTY_DEF.to_owned(),
             NodeTypeDef {
                 name: META_PROPERTY_DEF.to_owned(),
-                description: Some("Declares a property definition in an ontology".to_owned()),
+                description: Some("Declares a property definition in a schema".to_owned()),
                 extends: Vec::new(),
                 properties: BTreeMap::from([
                     prop("name", PropertyType::String, true),
@@ -1015,7 +1015,7 @@ pub fn compile_ontology_with_limits(
                 }
                 if node_types.len() >= limits.max_node_types {
                     return Err(format!(
-                        "ontology exceeds max node types ({})",
+                        "schema exceeds max node types ({})",
                         limits.max_node_types
                     ));
                 }
@@ -1046,7 +1046,7 @@ pub fn compile_ontology_with_limits(
                 }
                 if edge_types.len() >= limits.max_edge_types {
                     return Err(format!(
-                        "ontology exceeds max edge types ({})",
+                        "schema exceeds max edge types ({})",
                         limits.max_edge_types
                     ));
                 }
@@ -1068,7 +1068,7 @@ pub fn compile_ontology_with_limits(
                 validate_metamodel_node(META_PROPERTY_DEF, &node.properties)?;
                 if prop_def_by_id.len() >= limits.max_properties {
                     return Err(format!(
-                        "ontology exceeds max properties ({})",
+                        "schema exceeds max properties ({})",
                         limits.max_properties
                     ));
                 }
@@ -1144,7 +1144,7 @@ pub fn compile_ontology_with_limits(
             }
             other => {
                 return Err(format!(
-                    "ontology graph contains non-metamodel node type {other:?}"
+                    "schema graph contains non-metamodel node type {other:?}"
                 ));
             }
         }
@@ -1192,7 +1192,7 @@ pub fn compile_ontology_with_limits(
                 attached_props += 1;
                 if attached_props > limits.max_properties {
                     return Err(format!(
-                        "ontology exceeds max properties ({})",
+                        "schema exceeds max properties ({})",
                         limits.max_properties
                     ));
                 }
@@ -1261,7 +1261,7 @@ pub fn compile_ontology_with_limits(
             }
             other => {
                 return Err(format!(
-                    "ontology graph contains non-metamodel edge type {other:?}"
+                    "schema graph contains non-metamodel edge type {other:?}"
                 ));
             }
         }
@@ -1591,7 +1591,7 @@ fn build_vocabulary(
                 if nt.fallback {
                     if let Some(prev) = &fallback_entity {
                         return Err(format!(
-                            "ontology declares multiple fallback entity types: {prev:?} and {:?}",
+                            "schema declares multiple fallback entity types: {prev:?} and {:?}",
                             nt.name
                         ));
                     }

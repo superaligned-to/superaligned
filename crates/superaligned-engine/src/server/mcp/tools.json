@@ -50,21 +50,21 @@
         },
         "includePlaybooks": {
           "type": "boolean",
-          "description": "include matched structured playbooks in recall context (defaults to true when defined by the graph ontology)"
+          "description": "include matched structured playbooks in recall context (defaults to true when defined by the graph schema)"
         },
         "channels": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "optional list of declared ontology channel names to evaluate during recall"
+          "description": "optional list of declared schema channel names to evaluate during recall"
         },
         "contextTags": {
           "type": "object",
           "additionalProperties": {
             "type": "string"
           },
-          "description": "optional key-value context tags (for example {\"surface\": \"ui\"}) matched against pinned ontology channels"
+          "description": "optional key-value context tags (for example {\"surface\": \"ui\"}) matched against pinned schema channels"
         },
         "taskContext": {
           "type": "string",
@@ -202,7 +202,7 @@
         },
         "type": {
           "type": "string",
-          "description": "memory category from the graph ontology. By default: fact, decision, preference, principle (also for rules and constraints), procedure, commitment, moment, skill, relationship, correction. Omit for fact"
+          "description": "memory category from the graph schema. By default: fact, decision, preference, principle (also for rules and constraints), procedure, commitment, moment, skill, relationship, correction. Omit for fact"
         },
         "about": {
           "type": "string",
@@ -1082,7 +1082,7 @@
                   },
                   "category": {
                     "type": "string",
-                    "description": "memory category name from graph ontology"
+                    "description": "memory category name from graph schema"
                   },
                   "ref_id": {
                     "type": "string",
@@ -1599,7 +1599,7 @@
     "name": "graph_list",
     "title": "List Graphs",
     "scope": "admin",
-    "description": "List all graphs and their ontology bindings.",
+    "description": "List all graphs and their schema bindings.",
     "annotations": {
       "title": "List Graphs",
       "readOnlyHint": true,
@@ -1617,7 +1617,7 @@
     "name": "graph_create",
     "title": "Create Graph",
     "scope": "graph-create",
-    "description": "Create a named graph with an optional ontology binding.",
+    "description": "Create a named graph with an optional schema binding.",
     "annotations": {
       "title": "Create Graph",
       "readOnlyHint": false,
@@ -1634,9 +1634,9 @@
           "type": "string",
           "description": "graph name"
         },
-        "ontology": {
+        "schema": {
           "type": ["string", "object"],
-          "description": "ontology binding: default, none, metamodel, <profile>, <profile>@<rev>, or JSON object"
+          "description": "schema binding: default, none, metamodel, <profile>, <profile>@<rev>, or JSON object"
         }
       }
     }
@@ -1645,7 +1645,7 @@
     "name": "graph_get",
     "title": "Get Graph Info",
     "scope": "read",
-    "description": "Read metadata, ontology binding, and current revision of one graph.",
+    "description": "Read metadata, schema binding, and current revision of one graph.",
     "annotations": {
       "title": "Get Graph Info",
       "readOnlyHint": true,
@@ -1701,7 +1701,7 @@
     "name": "graph_delete",
     "title": "Delete Graph",
     "scope": "admin",
-    "description": "Delete a named graph and all of its stored schema state.",
+    "description": "Delete a named graph and everything stored in it.",
     "annotations": {
       "title": "Delete Graph",
       "readOnlyHint": false,
@@ -1772,12 +1772,12 @@
     }
   },
   {
-    "name": "ontology_get",
-    "title": "Get Graph Ontology",
+    "name": "schema_get",
+    "title": "Get Graph Schema",
     "scope": "read",
-    "description": "Inspect the effective node and edge type definitions of a graph's ontology.",
+    "description": "Inspect the effective node and edge type definitions of a graph's schema.",
     "annotations": {
-      "title": "Get Graph Ontology",
+      "title": "Get Graph Schema",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -1794,18 +1794,18 @@
         "revision": {
           "type": "integer",
           "minimum": 0,
-          "description": "optional non-negative ontology revision"
+          "description": "optional non-negative schema revision"
         }
       }
     }
   },
   {
-    "name": "ontology_bind",
-    "title": "Bind Graph Ontology",
-    "scope": "ontology-admin",
-    "description": "Bind a graph to an ontology profile or schemaless mode.",
+    "name": "schema_bind",
+    "title": "Bind Graph Schema",
+    "scope": "schema-admin",
+    "description": "Bind a graph to a schema profile or schemaless mode.",
     "annotations": {
-      "title": "Bind Graph Ontology",
+      "title": "Bind Graph Schema",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": true,
@@ -1813,27 +1813,27 @@
     },
     "inputSchema": {
       "type": "object",
-      "required": ["ontology"],
+      "required": ["schema"],
       "additionalProperties": false,
       "properties": {
         "graph": {
           "type": "string",
           "description": "graph name (defaults to default)"
         },
-        "ontology": {
+        "schema": {
           "type": ["string", "object"],
-          "description": "target ontology: default, none, <profile>, <profile>@<rev>, or JSON object"
+          "description": "target schema: default, none, <profile>, <profile>@<rev>, or JSON object"
         }
       }
     }
   },
   {
-    "name": "ontology_import",
-    "title": "Import Graph Ontology",
-    "scope": "ontology-admin",
-    "description": "Import node and edge type definitions into an ontology graph.",
+    "name": "schema_import",
+    "title": "Import Graph Schema",
+    "scope": "schema-admin",
+    "description": "Import node and edge type definitions into a schema graph.",
     "annotations": {
-      "title": "Import Graph Ontology",
+      "title": "Import Graph Schema",
       "readOnlyHint": false,
       "destructiveHint": false,
       "idempotentHint": false,
@@ -1845,11 +1845,11 @@
       "properties": {
         "graph": {
           "type": "string",
-          "description": "target ontology graph name (defaults to default)"
+          "description": "target schema graph name (defaults to default)"
         },
         "name": {
           "type": "string",
-          "description": "optional ontology document name"
+          "description": "optional schema document name"
         },
         "node_types": {
           "type": "array",
@@ -2099,7 +2099,7 @@
     "name": "emit_event",
     "title": "Emit Graph Event",
     "scope": "write",
-    "description": "Append a durable event to the graph event log and atomically fold any matching declarative ontology signals onto target nodes.",
+    "description": "Append a durable event to the graph event log and atomically fold any matching declarative schema signals onto target nodes.",
     "annotations": {
       "title": "Emit Graph Event",
       "readOnlyHint": false,
@@ -2149,7 +2149,7 @@
         },
         "payload": {
           "type": "object",
-          "description": "optional JSON payload fields available to ontology signal fold operations"
+          "description": "optional JSON payload fields available to schema signal fold operations"
         }
       }
     }

@@ -26,7 +26,7 @@ fn auth_extra() -> Value {
                 "user": "ada",
                 "hash": token_hash(ADMIN_TOK),
                 "catalog": ["admin"],
-                "grants": {"*": ["read", "write", "lifecycle", "ontology-admin", "erase"]},
+                "grants": {"*": ["read", "write", "lifecycle", "schema-admin", "erase"]},
                 "revoked": false
             },
             {
@@ -34,7 +34,7 @@ fn auth_extra() -> Value {
                 "user": "bob",
                 "hash": token_hash(ALPHA_RW_TOK),
                 "catalog": [],
-                "grants": {"alpha": ["read", "write", "ontology-admin"]},
+                "grants": {"alpha": ["read", "write", "schema-admin"]},
                 "revoked": false
             },
             {
@@ -159,7 +159,7 @@ async fn pinned_channel_zero_keyword_bag_and_ewma_signal_folding() {
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({"name": "onto_style", "ontology": "metamodel"})),
+        Some(json!({"name": "onto_style", "schema": "metamodel"})),
     )
     .await;
 
@@ -242,7 +242,7 @@ async fn pinned_channel_zero_keyword_bag_and_ewma_signal_folding() {
         port,
         None,
         "POST",
-        "/v1/graphs/onto_style/ontology/import",
+        "/v1/graphs/onto_style/schema/import",
         Some(style_ontology),
     )
     .await;
@@ -252,7 +252,7 @@ async fn pinned_channel_zero_keyword_bag_and_ewma_signal_folding() {
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({"name": "style_data", "ontology": {"graph": "onto_style"}})),
+        Some(json!({"name": "style_data", "schema": {"graph": "onto_style"}})),
     )
     .await;
 
@@ -434,7 +434,7 @@ async fn transitive_multi_hop_reactive_rule_depth_3() {
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({"name": "onto_chain", "ontology": "metamodel"})),
+        Some(json!({"name": "onto_chain", "schema": "metamodel"})),
     )
     .await;
 
@@ -482,7 +482,7 @@ async fn transitive_multi_hop_reactive_rule_depth_3() {
         port,
         None,
         "POST",
-        "/v1/graphs/onto_chain/ontology/import",
+        "/v1/graphs/onto_chain/schema/import",
         Some(chain_ontology),
     )
     .await;
@@ -492,7 +492,7 @@ async fn transitive_multi_hop_reactive_rule_depth_3() {
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({"name": "chain_data", "ontology": {"graph": "onto_chain"}})),
+        Some(json!({"name": "chain_data", "schema": {"graph": "onto_chain"}})),
     )
     .await;
 
@@ -571,7 +571,7 @@ async fn resumable_event_stream_cursor_and_per_graph_auth() {
         Some(ADMIN_TOK),
         "POST",
         "/v1/graphs",
-        Some(json!({"name": "alpha", "ontology": "default"})),
+        Some(json!({"name": "alpha", "schema": "default"})),
     )
     .await;
 
@@ -710,7 +710,7 @@ async fn ontology_mechanisms_import_export_round_trip() {
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({"name": "onto_rt", "ontology": "metamodel"})),
+        Some(json!({"name": "onto_rt", "schema": "metamodel"})),
     )
     .await;
 
@@ -796,12 +796,12 @@ async fn ontology_mechanisms_import_export_round_trip() {
         port,
         None,
         "POST",
-        "/v1/graphs/onto_rt/ontology/import",
+        "/v1/graphs/onto_rt/schema/import",
         Some(doc),
     )
     .await;
 
-    let exported = json_ok(port, None, "GET", "/v1/graphs/onto_rt/ontology", None).await;
+    let exported = json_ok(port, None, "GET", "/v1/graphs/onto_rt/schema", None).await;
     let guide_nt = exported["node_types"]
         .as_array()
         .unwrap()
@@ -836,7 +836,7 @@ async fn ontology_mechanisms_import_export_round_trip() {
         port,
         None,
         "POST",
-        "/v1/graphs/onto_rt/ontology/import",
+        "/v1/graphs/onto_rt/schema/import",
         Some(json!({
             "name": "bad_depth",
             "node_types": [
@@ -874,7 +874,7 @@ async fn playbooks_parity_recovered_guards_custom_props_and_mcp_validation() {
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({"name": "onto_ops", "ontology": "metamodel"})),
+        Some(json!({"name": "onto_ops", "schema": "metamodel"})),
     )
     .await;
 
@@ -918,7 +918,7 @@ async fn playbooks_parity_recovered_guards_custom_props_and_mcp_validation() {
         port,
         None,
         "POST",
-        "/v1/graphs/onto_ops/ontology/import",
+        "/v1/graphs/onto_ops/schema/import",
         Some(ops_ontology),
     )
     .await;
@@ -928,7 +928,7 @@ async fn playbooks_parity_recovered_guards_custom_props_and_mcp_validation() {
         None,
         "POST",
         "/v1/graphs",
-        Some(json!({"name": "ops_data", "ontology": {"graph": "onto_ops"}})),
+        Some(json!({"name": "ops_data", "schema": {"graph": "onto_ops"}})),
     )
     .await;
 

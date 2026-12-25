@@ -5,7 +5,7 @@ use crate::core::temporal::{iso_instant, parse_instant};
 use serde_json::{Map, Value, json};
 
 use super::tools::{
-    find_tool, has_graph_arg, is_read_only_tool, known_args, need_of, public_tool,
+    accepts_arg, find_tool, has_graph_arg, is_read_only_tool, need_of, public_tool,
     read_only_tool_message, tools,
 };
 use super::{Ctx, ErrKind, McpBackend, McpError, McpResult, RouteCall, ServiceCode};
@@ -324,7 +324,7 @@ const ROUTE_TOOLS: [RouteTool; 14] = [
         "POST /v1/graphs",
         None,
         &[],
-        &["name", "ontology"],
+        &["name", "schema"],
     ),
     graph_route("graph_get", "GET /v1/graphs/{graph}", None, &[], &[]),
     graph_route(
@@ -350,22 +350,22 @@ const ROUTE_TOOLS: [RouteTool; 14] = [
         &["dry_run"],
     ),
     opt_graph_route(
-        "ontology_get",
-        "GET /v1/graphs/{graph}/ontology",
+        "schema_get",
+        "GET /v1/graphs/{graph}/schema",
         None,
         &["revision"],
         &[],
     ),
     opt_graph_route(
-        "ontology_bind",
-        "PUT /v1/graphs/{graph}/ontology",
+        "schema_bind",
+        "PUT /v1/graphs/{graph}/schema",
         None,
         &[],
-        &["ontology"],
+        &["schema"],
     ),
     opt_graph_route(
-        "ontology_import",
-        "POST /v1/graphs/{graph}/ontology/import",
+        "schema_import",
+        "POST /v1/graphs/{graph}/schema/import",
         None,
         &[],
         &[
@@ -524,6 +524,11 @@ async fn run_route<B: McpBackend>(
         .iter()
         .filter_map(|k| a.raw(k).map(|v| ((*k).to_owned(), v.clone())))
         .collect();
+    if tool.body.contains(&"schema")
+        && let Some(v) = a.raw("ontology")
+    {
+        body.insert("ontology".to_owned(), v.clone());
+    }
     if tool.name == "recall" && !body.get("taskContext").is_some_and(|v| !v.is_null()) {
         body.insert("taskContext".to_owned(), text("use"));
     }
@@ -1505,9 +1510,10 @@ pub async fn dispatch_mcp_with_read_only<B: McpBackend>(
 
     let params_obj = params.filter(|p| matches!(p, Value::Object(_)));
     let name = params_obj.and_then(|p| p.get("name"));
-    let canonical = name.and_then(Value::as_str);
-    let tool = canonical.and_then(find_tool);
-    let (Some(canonical), Some(tool)) = (canonical, tool) else {
+    let called = name.and_then(Value::as_str);
+    let tool = called.and_then(find_tool);
+    let canonical = tool.and_then(|t| t.get("name")).and_then(Value::as_str);
+    let (Some(called), Some(tool), Some(canonical)) = (called, tool, canonical) else {
         let shown = match name {
             Some(Value::String(s)) => s.clone(),
             other => other.unwrap_or(&Value::Null).to_string(),
@@ -1520,7 +1526,7 @@ pub async fn dispatch_mcp_with_read_only<B: McpBackend>(
         );
     };
     if read_only && !is_read_only_tool(tool) {
-        return fail(id, REFUSED, &read_only_tool_message(canonical), "forbidden");
+        return fail(id, REFUSED, &read_only_tool_message(called), "forbidden");
     }
     let raw_args = params_obj.and_then(|p| p.get("arguments"));
     if !matches!(raw_args, None | Some(Value::Null) | Some(Value::Object(_))) {
@@ -1533,18 +1539,13 @@ pub async fn dispatch_mcp_with_read_only<B: McpBackend>(
     }
     let args = Args::of(raw_args);
 
-    let unknown: Vec<String> = {
-        let known = known_args(tool);
-        args.keys()
-            .into_iter()
-            .filter(|k| !known.contains(&k.as_str()))
-            .collect()
-    };
+    let unknown: Vec<String> = args
+        .keys()
+        .into_iter()
+        .filter(|k| !accepts_arg(tool, k))
+        .collect();
     if !unknown.is_empty() {
-        let msg = format!(
-            "unknown argument(s) for {canonical}: {}",
-            unknown.join(", ")
-        );
+        let msg = format!("unknown argument(s) for {called}: {}", unknown.join(", "));
         return fail(id, INVALID_PARAMS, &msg, "invalid_request");
     }
 
@@ -1606,6 +1607,7 @@ async fn run_tool<B: McpBackend>(
 mod tests {
     use std::sync::{Mutex, PoisonError};
 
+    use super::super::tools::known_args;
     use super::*;
     use crate::core::access::{Access, Actor, CatalogScopes, Grants, Scope, Scopes};
     use crate::server::routes::ROUTES;
@@ -1805,7 +1807,7 @@ mod tests {
             "batch",
             "graph_get",
             "graph_stats",
-            "ontology_get",
+            "schema_get",
         ] {
             assert!(
                 names_alpha.contains(&expected),
@@ -1816,8 +1818,8 @@ mod tests {
             "retract",
             "forget",
             "graph_gc",
-            "ontology_bind",
-            "ontology_import",
+            "schema_bind",
+            "schema_import",
             "graph_list",
             "graph_create",
             "graph_rename",
@@ -2564,7 +2566,7 @@ mod tests {
             "graph_list",
             "graph_get",
             "graph_stats",
-            "ontology_get",
+            "schema_get",
         ];
         assert_eq!(names.len(), expected_ro.len(), "{names:?}");
         for ro in expected_ro {
@@ -2607,8 +2609,8 @@ mod tests {
             "graph_delete",
             "graph_gc",
             "graph_rename",
-            "ontology_import",
-            "ontology_bind",
+            "schema_import",
+            "schema_bind",
             "playbook_report",
             "emit_event",
         ] {
@@ -2637,5 +2639,74 @@ mod tests {
             backend.take().is_empty(),
             "blocked write tools must never reach the backend"
         );
+    }
+    #[tokio::test]
+    async fn old_ontology_tools_and_arguments_reach_the_schema_routes() {
+        let backend = CaptureBackend::new();
+        let default = GraphName::default();
+        let access = Access::full("ada");
+        let ctx = Ctx {
+            access: &access,
+            graph: &default,
+        };
+        let calls = [
+            (
+                "ontology_get",
+                json!({"revision": 2}),
+                "GET /v1/graphs/{graph}/schema",
+                json!({}),
+            ),
+            (
+                "ontology_bind",
+                json!({"ontology": "none"}),
+                "PUT /v1/graphs/{graph}/schema",
+                json!({"ontology": "none"}),
+            ),
+            (
+                "schema_bind",
+                json!({"schema": "none"}),
+                "PUT /v1/graphs/{graph}/schema",
+                json!({"schema": "none"}),
+            ),
+            (
+                "ontology_import",
+                json!({"node_types": []}),
+                "POST /v1/graphs/{graph}/schema/import",
+                json!({"node_types": []}),
+            ),
+            (
+                "graph_create",
+                json!({"name": "team", "schema": "none", "ontology": "default"}),
+                "POST /v1/graphs",
+                json!({"name": "team", "schema": "none", "ontology": "default"}),
+            ),
+        ];
+        for (name, args, key, body) in calls {
+            let res = dispatch_mcp_with_read_only(
+                &backend,
+                &ctx,
+                &Value::from(1),
+                "tools/call",
+                Some(&json!({"name": name, "arguments": args})),
+                false,
+            )
+            .await;
+            assert!(res.get("error").is_none(), "{name}: {res}");
+            let seen = backend.take();
+            assert_eq!(seen.len(), 1, "{name}");
+            assert_eq!(seen[0].key, key, "{name}");
+            assert_eq!(seen[0].body, body, "{name}");
+        }
+
+        let refused = dispatch_mcp_with_read_only(
+            &backend,
+            &ctx,
+            &Value::from(2),
+            "tools/call",
+            Some(&json!({"name": "graph_get", "arguments": {"graph": "team", "ontology": "none"}})),
+            false,
+        )
+        .await;
+        assert_eq!(refused["error"]["code"], INVALID_PARAMS, "{refused}");
     }
 }

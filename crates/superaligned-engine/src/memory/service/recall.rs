@@ -768,7 +768,7 @@ mod tests {
         let with_ctx = recall(&svc, permit, &with_ctx_req)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
-        assert!(with_ctx.result.context.contains("## Active ontology"));
+        assert!(with_ctx.result.context.contains("## Active schema"));
         assert!(with_ctx.result.context.contains("## Relevant memories"));
         assert!(with_ctx.result.context.contains("### svc-staging"));
         assert_eq!(storage.source_calls.load(Ordering::SeqCst), 1);

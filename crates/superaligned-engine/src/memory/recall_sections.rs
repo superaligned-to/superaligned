@@ -28,7 +28,7 @@ pub struct Section {
 pub const SECTIONS: [Section; 4] = [
     Section {
         id: SectionId::Ontology,
-        title: "Active ontology",
+        title: "Active schema",
         max_chars: Some(400),
     },
     Section {

@@ -6,7 +6,7 @@ use serde_json::Value;
 use serde_json::json;
 use superaligned_engine::core::compat::Env;
 use superaligned_engine::server::boot::{BootOpts, boot};
-use superaligned_engine::server::routes::ROUTES;
+use superaligned_engine::server::routes::documented;
 use superaligned_engine::service::config::parse_config;
 use superaligned_tests::http_bridge::{exchange, parse, wire};
 use superaligned_tests::temp_dir;
@@ -243,17 +243,17 @@ async fn real_responses_match_their_documented_schemas() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "onto_oapi", "ontology": "metamodel"})),
+        Some(&json!({"name": "onto_oapi", "schema": "metamodel"})),
     )
     .await;
     assert_eq!(onto_created.status, 201, "{:?}", onto_created.body);
     run("POST /v1/graphs", onto_created, &d);
     run(
-        "POST /v1/graphs/{graph}/ontology/import",
+        "POST /v1/graphs/{graph}/schema/import",
         call(
             port,
             "POST",
-            "/v1/graphs/onto_oapi/ontology/import",
+            "/v1/graphs/onto_oapi/schema/import",
             Some(&json!({
                 "name": "onto_oapi",
                 "node_types": [
@@ -268,15 +268,15 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
     run(
-        "GET /v1/graphs/{graph}/ontology",
-        call(port, "GET", "/v1/graphs/onto_oapi/ontology", None).await,
+        "GET /v1/graphs/{graph}/schema",
+        call(port, "GET", "/v1/graphs/onto_oapi/schema", None).await,
         &d,
     );
     let data_graph = call(
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "data_oapi", "ontology": {"graph": "onto_oapi"}})),
+        Some(&json!({"name": "data_oapi", "schema": {"graph": "onto_oapi"}})),
     )
     .await;
     assert_eq!(data_graph.status, 201, "{:?}", data_graph.body);
@@ -297,12 +297,12 @@ async fn real_responses_match_their_documented_schemas() {
         &d,
     );
     run(
-        "PUT /v1/graphs/{graph}/ontology",
+        "PUT /v1/graphs/{graph}/schema",
         call(
             port,
             "PUT",
-            "/v1/graphs/data_oapi/ontology",
-            Some(&json!({"ontology": {"graph": "onto_oapi"}})),
+            "/v1/graphs/data_oapi/schema",
+            Some(&json!({"schema": {"graph": "onto_oapi"}})),
         )
         .await,
         &d,
@@ -484,8 +484,7 @@ async fn real_responses_match_their_documented_schemas() {
     );
     let _ = call(port, "DELETE", "/v1/graphs/onto_oapi", None).await;
 
-    let missing: Vec<&str> = ROUTES
-        .iter()
+    let missing: Vec<&str> = documented()
         .map(|r| r.key)
         .filter(|r| !covered.contains(*r))
         .collect();

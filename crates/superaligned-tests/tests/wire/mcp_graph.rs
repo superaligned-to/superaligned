@@ -26,7 +26,7 @@ fn auth_extra() -> Value {
                 "user": "ada",
                 "hash": token_hash(ADMIN_TOK),
                 "catalog": ["admin"],
-                "grants": {"*": ["read", "write", "lifecycle", "ontology-admin", "erase"]},
+                "grants": {"*": ["read", "write", "lifecycle", "schema-admin", "erase"]},
                 "revoked": false
             },
             {
@@ -34,7 +34,7 @@ fn auth_extra() -> Value {
                 "user": "bob",
                 "hash": token_hash(ALPHA_RW_TOK),
                 "catalog": [],
-                "grants": {"alpha": ["read", "write", "ontology-admin"]},
+                "grants": {"alpha": ["read", "write", "schema-admin"]},
                 "revoked": false
             },
             {
@@ -144,7 +144,7 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
         port,
         ADMIN_TOK,
         "graph_create",
-        json!({"name": "onto_svc", "ontology": "metamodel"}),
+        json!({"name": "onto_svc", "schema": "metamodel"}),
     )
     .await;
     assert_eq!(created_onto["name"], "onto_svc");
@@ -152,7 +152,7 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let imported = call_ok(
         port,
         ADMIN_TOK,
-        "ontology_import",
+        "schema_import",
         json!({
             "graph": "onto_svc",
             "name": "onto_svc",
@@ -182,29 +182,23 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     assert_eq!(imported["node_types"], 2);
     assert_eq!(imported["edge_types"], 2);
 
-    let onto_json = call_ok(
-        port,
-        ADMIN_TOK,
-        "ontology_get",
-        json!({"graph": "onto_svc"}),
-    )
-    .await;
+    let onto_json = call_ok(port, ADMIN_TOK, "schema_get", json!({"graph": "onto_svc"})).await;
     assert_eq!(onto_json["node_types"].as_array().map(Vec::len), Some(2));
 
     let created_alpha = call_ok(
         port,
         ADMIN_TOK,
         "graph_create",
-        json!({"name": "alpha", "ontology": {"graph": "onto_svc", "revision": 1}}),
+        json!({"name": "alpha", "schema": {"graph": "onto_svc", "revision": 1}}),
     )
     .await;
-    assert_eq!(created_alpha["ontology"]["mode"], "pinned");
+    assert_eq!(created_alpha["schema"]["mode"], "pinned");
 
     let created_beta = call_ok(
         port,
         ADMIN_TOK,
         "graph_create",
-        json!({"name": "beta", "ontology": "none"}),
+        json!({"name": "beta", "schema": "none"}),
     )
     .await;
     assert_eq!(created_beta["name"], "beta");
@@ -212,23 +206,23 @@ async fn mcp_tools_cover_graphs_ontology_mutations_retrieval_and_projections() {
     let bound_beta = call_ok(
         port,
         ADMIN_TOK,
-        "ontology_bind",
-        json!({"graph": "beta", "ontology": "onto_svc@1"}),
+        "schema_bind",
+        json!({"graph": "beta", "schema": "onto_svc@1"}),
     )
     .await;
     assert_eq!(bound_beta["name"], "beta");
-    assert_eq!(bound_beta["ontology"]["mode"], "pinned");
-    assert_eq!(bound_beta["ontology"]["graph"], "onto_svc");
-    assert_eq!(bound_beta["ontology"]["revision"], 1);
+    assert_eq!(bound_beta["schema"]["mode"], "pinned");
+    assert_eq!(bound_beta["schema"]["graph"], "onto_svc");
+    assert_eq!(bound_beta["schema"]["revision"], 1);
 
     let unbound_beta = call_ok(
         port,
         ADMIN_TOK,
-        "ontology_bind",
-        json!({"graph": "beta", "ontology": "none"}),
+        "schema_bind",
+        json!({"graph": "beta", "schema": "none"}),
     )
     .await;
-    assert_eq!(unbound_beta["ontology"]["mode"], "none");
+    assert_eq!(unbound_beta["schema"]["mode"], "none");
 
     let listed_graphs = call_ok(port, ADMIN_TOK, "graph_list", json!({})).await;
     let names: Vec<&str> = listed_graphs["graphs"]
@@ -614,14 +608,14 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
         port,
         ADMIN_TOK,
         "graph_create",
-        json!({"name": "alpha", "ontology": "none"}),
+        json!({"name": "alpha", "schema": "none"}),
     )
     .await;
     call_ok(
         port,
         ADMIN_TOK,
         "graph_create",
-        json!({"name": "beta", "ontology": "none"}),
+        json!({"name": "beta", "schema": "none"}),
     )
     .await;
 
@@ -653,11 +647,11 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     assert!(names_alpha.contains(&"get"));
     assert!(names_alpha.contains(&"search"));
     assert!(names_alpha.contains(&"neighbors"));
-    assert!(names_alpha.contains(&"ontology_get"));
+    assert!(names_alpha.contains(&"schema_get"));
     assert!(!names_alpha.contains(&"remember"));
     assert!(!names_alpha.contains(&"batch"));
-    assert!(!names_alpha.contains(&"ontology_bind"));
-    assert!(!names_alpha.contains(&"ontology_import"));
+    assert!(!names_alpha.contains(&"schema_bind"));
+    assert!(!names_alpha.contains(&"schema_import"));
     assert!(!names_alpha.contains(&"retract"));
     assert!(!names_alpha.contains(&"forget"));
     assert!(!names_alpha.contains(&"graph_gc"));
@@ -793,8 +787,8 @@ async fn mcp_tools_list_and_calls_enforce_per_graph_scopes() {
     let err_bind = call_err(
         port,
         ALPHA_READ_TOK,
-        "ontology_bind",
-        json!({"graph": "alpha", "ontology": "none"}),
+        "schema_bind",
+        json!({"graph": "alpha", "schema": "none"}),
     )
     .await;
     assert_eq!(err_bind["error"]["data"]["code"], "forbidden");
@@ -855,7 +849,7 @@ async fn mcp_graph_rename_renames_graph_moves_default_and_enforces_admin() {
         port,
         ADMIN_TOK,
         "graph_create",
-        json!({"name": "alpha", "ontology": "default"}),
+        json!({"name": "alpha", "schema": "default"}),
     )
     .await;
     assert_eq!(created["name"], "alpha");

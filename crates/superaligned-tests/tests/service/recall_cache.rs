@@ -530,7 +530,7 @@ async fn with_memories_populates_metadata_workspace_and_relations() {
     .await
     .unwrap_or_else(|e| panic!("{e}"));
 
-    assert!(out.result.context.contains("## Active ontology"));
+    assert!(out.result.context.contains("## Active schema"));
     assert!(out.result.context.contains("  -> contradicts "));
     assert!(out.result.context.contains("  -> depends_on project:orbit"));
 

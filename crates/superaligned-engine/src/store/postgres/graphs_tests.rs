@@ -670,7 +670,7 @@ async fn rename_merges_overlapping_token_grants_and_rejects_metamodel_as_default
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(
         refusal(graphs.update_graph("onto_meta", None, Some(true)).await)
-            .contains("ontology graph cannot be set as the default graph")
+            .contains("schema graph cannot be set as the default graph")
     );
 
     let alpha = graphs

@@ -9,7 +9,7 @@ async fn erased_content_is_absent_at_every_revision_and_tombstone_recorded() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "alpha", "ontology": "none"})),
+        Some(&json!({"name": "alpha", "schema": "none"})),
         Some(ADMIN_TOK),
     )
     .await;

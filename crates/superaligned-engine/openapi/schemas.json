@@ -138,7 +138,7 @@
       },
       "includePlaybooks": {
         "type": "boolean",
-        "description": "Include matched structured playbooks in recall context (defaults to true when defined by the graph ontology)."
+        "description": "Include matched structured playbooks in recall context (defaults to true when defined by the graph schema)."
       },
       "withMemories": {
         "type": "boolean",
@@ -165,14 +165,14 @@
         "items": {
           "type": "string"
         },
-        "description": "Optional list of declared ontology channel names to evaluate during recall."
+        "description": "Optional list of declared schema channel names to evaluate during recall."
       },
       "contextTags": {
         "type": "object",
         "additionalProperties": {
           "type": "string"
         },
-        "description": "Optional key-value context tags (for example {\"surface\": \"ui\"}) matched against pinned ontology channels."
+        "description": "Optional key-value context tags (for example {\"surface\": \"ui\"}) matched against pinned schema channels."
       },
       "taskContext": {
         "type": "string",
@@ -474,7 +474,7 @@
     },
     "additionalProperties": true
   },
-  "GraphOntologyBinding": {
+  "GraphSchemaBinding": {
     "type": "object",
     "required": ["mode"],
     "properties": {
@@ -493,13 +493,18 @@
   },
   "GraphInfo": {
     "type": "object",
-    "required": ["name", "ontology", "is_default"],
+    "required": ["name", "schema", "ontology", "is_default"],
     "properties": {
       "name": {
         "type": "string"
       },
+      "schema": {
+        "$ref": "#/components/schemas/GraphSchemaBinding"
+      },
       "ontology": {
-        "$ref": "#/components/schemas/GraphOntologyBinding"
+        "$ref": "#/components/schemas/GraphSchemaBinding",
+        "deprecated": true,
+        "description": "Use schema. Always the same value."
       },
       "is_default": {
         "type": "boolean"
@@ -542,7 +547,7 @@
       "name": {
         "type": "string"
       },
-      "ontology": {
+      "schema": {
         "oneOf": [
           {
             "type": "string",
@@ -565,11 +570,11 @@
       }
     }
   },
-  "BindGraphOntologyRequest": {
+  "BindGraphSchemaRequest": {
     "type": "object",
-    "required": ["ontology"],
+    "required": ["schema"],
     "properties": {
-      "ontology": {
+      "schema": {
         "oneOf": [
           {
             "type": "string",
@@ -608,7 +613,17 @@
   },
   "GraphStats": {
     "type": "object",
-    "required": ["graph", "revision", "ontology", "nodes", "edges", "untyped_nodes", "node_types", "edge_types"],
+    "required": [
+      "graph",
+      "revision",
+      "schema",
+      "ontology",
+      "nodes",
+      "edges",
+      "untyped_nodes",
+      "node_types",
+      "edge_types"
+    ],
     "properties": {
       "graph": {
         "type": "string"
@@ -617,8 +632,13 @@
         "type": "integer",
         "minimum": 0
       },
+      "schema": {
+        "$ref": "#/components/schemas/GraphSchemaBinding"
+      },
       "ontology": {
-        "$ref": "#/components/schemas/GraphOntologyBinding"
+        "$ref": "#/components/schemas/GraphSchemaBinding",
+        "deprecated": true,
+        "description": "Use schema. Always the same value."
       },
       "nodes": {
         "type": "integer",
@@ -1038,7 +1058,7 @@
       }
     }
   },
-  "OntologyDocument": {
+  "SchemaDocument": {
     "type": "object",
     "required": ["node_types", "edge_types"],
     "properties": {
@@ -1090,11 +1110,11 @@
     },
     "additionalProperties": true
   },
-  "OntologyImportRequest": {
+  "SchemaImportRequest": {
     "type": "object",
     "additionalProperties": true
   },
-  "OntologyImportOutcome": {
+  "SchemaImportOutcome": {
     "type": "object",
     "required": ["graph", "revision", "node_types", "edge_types"],
     "properties": {

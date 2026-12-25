@@ -57,7 +57,7 @@ async fn traverse_honors_filters_weights_caps_validity_and_revisions() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "algo_g", "ontology": "none"})),
+        Some(&json!({"name": "algo_g", "schema": "none"})),
         None,
     )
     .await;
@@ -344,7 +344,7 @@ async fn read_scopes_control_traversal_per_graph() {
                 "user": "admin",
                 "hash": token_hash(admin_tok),
                 "catalog": ["admin"],
-                "grants": {"*": ["read", "write", "lifecycle", "ontology-admin", "erase"]}
+                "grants": {"*": ["read", "write", "lifecycle", "schema-admin", "erase"]}
             },
             {
                 "id": "t-read-x",
@@ -370,7 +370,7 @@ async fn read_scopes_control_traversal_per_graph() {
             port,
             "POST",
             "/v1/graphs",
-            Some(&json!({"name": name, "ontology": "none"})),
+            Some(&json!({"name": name, "schema": "none"})),
             Some(admin_tok),
         )
         .await;

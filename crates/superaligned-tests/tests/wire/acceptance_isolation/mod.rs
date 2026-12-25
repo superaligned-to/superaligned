@@ -44,7 +44,7 @@ fn token_auth_config() -> Value {
                 "user": "admin",
                 "hash": token_hash(ADMIN_TOK),
                 "catalog": ["admin"],
-                "grants": {"*": ["read", "write", "lifecycle", "ontology-admin", "erase"]}
+                "grants": {"*": ["read", "write", "lifecycle", "schema-admin", "erase"]}
             },
             {
                 "id": "t-alpha",
@@ -52,7 +52,7 @@ fn token_auth_config() -> Value {
                 "hash": token_hash(ALPHA_TOK),
                 "catalog": [],
                 "grants": {
-                    "alpha": ["read", "write", "lifecycle", "ontology-admin", "erase"],
+                    "alpha": ["read", "write", "lifecycle", "schema-admin", "erase"],
                     "onto_alpha": ["read"]
                 }
             },
@@ -62,7 +62,7 @@ fn token_auth_config() -> Value {
                 "hash": token_hash(BETA_TOK),
                 "catalog": [],
                 "grants": {
-                    "beta": ["read", "write", "lifecycle", "ontology-admin", "erase"],
+                    "beta": ["read", "write", "lifecycle", "schema-admin", "erase"],
                     "onto_beta": ["read"]
                 }
             }
@@ -121,7 +121,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
             port,
             "POST",
             "/v1/graphs",
-            Some(&json!({"name": onto, "ontology": "metamodel"})),
+            Some(&json!({"name": onto, "schema": "metamodel"})),
             Some(ADMIN_TOK),
         )
         .await;
@@ -131,7 +131,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     let (st, v, _) = req(
         port,
         "POST",
-        "/v1/graphs/onto_alpha/ontology/import",
+        "/v1/graphs/onto_alpha/schema/import",
         Some(&json!({
             "name": "onto_alpha",
             "node_types": [
@@ -163,7 +163,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     let (st, v, _) = req(
         port,
         "POST",
-        "/v1/graphs/onto_beta/ontology/import",
+        "/v1/graphs/onto_beta/schema/import",
         Some(&json!({
             "name": "onto_beta",
             "node_types": [
@@ -196,7 +196,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "alpha", "ontology": {"graph": "onto_alpha", "revision": 1}})),
+        Some(&json!({"name": "alpha", "schema": {"graph": "onto_alpha", "revision": 1}})),
         Some(ADMIN_TOK),
     )
     .await;
@@ -206,7 +206,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "beta", "ontology": {"graph": "onto_beta", "revision": 1}})),
+        Some(&json!({"name": "beta", "schema": {"graph": "onto_beta", "revision": 1}})),
         Some(ADMIN_TOK),
     )
     .await;
@@ -215,7 +215,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     for (method, path) in [
         ("GET", "/v1/graphs/beta"),
         ("GET", "/v1/graphs/beta/nodes"),
-        ("GET", "/v1/graphs/beta/ontology"),
+        ("GET", "/v1/graphs/beta/schema"),
     ] {
         let (st, _, _) = req(port, method, path, None, Some(ALPHA_TOK)).await;
         assert_eq!(st, 403, "alpha token must be denied on {method} {path}");
@@ -223,7 +223,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     for (method, path) in [
         ("GET", "/v1/graphs/alpha"),
         ("GET", "/v1/graphs/alpha/nodes"),
-        ("GET", "/v1/graphs/alpha/ontology"),
+        ("GET", "/v1/graphs/alpha/schema"),
     ] {
         let (st, _, _) = req(port, method, path, None, Some(BETA_TOK)).await;
         assert_eq!(st, 403, "beta token must be denied on {method} {path}");
@@ -256,7 +256,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     let (st, alpha_onto, _) = req(
         port,
         "GET",
-        "/v1/graphs/alpha/ontology",
+        "/v1/graphs/alpha/schema",
         None,
         Some(ALPHA_TOK),
     )
@@ -265,14 +265,7 @@ async fn two_graphs_two_ontologies_no_leaks() {
     assert!(alpha_onto.to_string().contains("researcher"));
     assert!(!alpha_onto.to_string().contains("incident"));
 
-    let (st, beta_onto, _) = req(
-        port,
-        "GET",
-        "/v1/graphs/beta/ontology",
-        None,
-        Some(BETA_TOK),
-    )
-    .await;
+    let (st, beta_onto, _) = req(port, "GET", "/v1/graphs/beta/schema", None, Some(BETA_TOK)).await;
     assert_eq!(st, 200, "{beta_onto}");
     assert!(beta_onto.to_string().contains("service"));
     assert!(!beta_onto.to_string().contains("researcher"));
@@ -557,7 +550,7 @@ async fn read_at_revision_is_stable_across_updates_and_ontology_change() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "onto_hist", "ontology": "metamodel"})),
+        Some(&json!({"name": "onto_hist", "schema": "metamodel"})),
         Some(ADMIN_TOK),
     )
     .await;
@@ -566,7 +559,7 @@ async fn read_at_revision_is_stable_across_updates_and_ontology_change() {
     let (st, v, _) = req(
         port,
         "POST",
-        "/v1/graphs/onto_hist/ontology/import",
+        "/v1/graphs/onto_hist/schema/import",
         Some(&json!({
             "name": "onto_hist",
             "node_types": [
@@ -597,7 +590,7 @@ async fn read_at_revision_is_stable_across_updates_and_ontology_change() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "alpha", "ontology": {"graph": "onto_hist", "revision": 1}})),
+        Some(&json!({"name": "alpha", "schema": {"graph": "onto_hist", "revision": 1}})),
         Some(ADMIN_TOK),
     )
     .await;
@@ -723,7 +716,7 @@ async fn read_at_revision_is_stable_across_updates_and_ontology_change() {
     let (st, ov2, _) = req(
         port,
         "POST",
-        "/v1/graphs/onto_hist/ontology/import",
+        "/v1/graphs/onto_hist/schema/import",
         Some(&json!({
             "name": "onto_hist",
             "node_types": [

@@ -196,7 +196,7 @@ pub(crate) fn validate_tokens(path: &mut Vec<String>, value: &Value, issues: &mu
             (
                 "grants",
                 false,
-                "must map a graph name or '*' to a non-empty list of scopes: 'read', 'write', 'lifecycle', 'ontology-admin', 'erase'",
+                "must map a graph name or '*' to a non-empty list of scopes: 'read', 'write', 'lifecycle', 'schema-admin', 'erase'",
             ),
             is_grants,
             issues,

@@ -49,7 +49,7 @@ async fn req(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
+async fn graph_crud_schema_apply_temporal_vectors_and_erase() {
     let (live, _dir) = start(json!({})).await;
     let port = live.port();
 
@@ -57,19 +57,19 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "onto_app", "ontology": "metamodel"})),
+        Some(&json!({"name": "onto_app", "schema": "metamodel"})),
         None,
     )
     .await;
     assert_eq!(st, 201, "{v}");
     assert_eq!(v["name"], "onto_app");
-    assert_eq!(v["ontology"]["mode"], "metamodel");
+    assert_eq!(v["schema"]["mode"], "metamodel");
 
     let (st, _, _) = req(
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "onto_app", "ontology": "metamodel"})),
+        Some(&json!({"name": "onto_app", "schema": "metamodel"})),
         None,
     )
     .await;
@@ -79,7 +79,7 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "Bad-Name!", "ontology": "none"})),
+        Some(&json!({"name": "Bad-Name!", "schema": "none"})),
         None,
     )
     .await;
@@ -88,7 +88,7 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     let (st, v, _) = req(
         port,
         "POST",
-        "/v1/graphs/onto_app/ontology/import",
+        "/v1/graphs/onto_app/schema/import",
         Some(&json!({
             "name": "onto_app",
             "node_types": [
@@ -124,7 +124,7 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert_eq!(v["node_types"], 2);
     assert_eq!(v["edge_types"], 1);
 
-    let (st, doc_json, _) = req(port, "GET", "/v1/graphs/onto_app/ontology", None, None).await;
+    let (st, doc_json, _) = req(port, "GET", "/v1/graphs/onto_app/schema", None, None).await;
     assert_eq!(st, 200, "{doc_json}");
     assert_eq!(doc_json["node_types"].as_array().map(Vec::len), Some(2));
     assert_eq!(doc_json["edge_types"].as_array().map(Vec::len), Some(1));
@@ -133,14 +133,14 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "team_graph", "ontology": {"graph": "onto_app", "revision": 1}})),
+        Some(&json!({"name": "team_graph", "schema": {"graph": "onto_app", "revision": 1}})),
         None,
     )
     .await;
     assert_eq!(st, 201, "{v}");
-    assert_eq!(v["ontology"]["mode"], "pinned");
-    assert_eq!(v["ontology"]["graph"], "onto_app");
-    assert_eq!(v["ontology"]["revision"], 1);
+    assert_eq!(v["schema"]["mode"], "pinned");
+    assert_eq!(v["schema"]["graph"], "onto_app");
+    assert_eq!(v["schema"]["revision"], 1);
 
     let (st, list, _) = req(port, "GET", "/v1/graphs", None, None).await;
     assert_eq!(st, 200, "{list}");
@@ -345,9 +345,9 @@ async fn graph_crud_ontology_apply_temporal_vectors_and_erase() {
     assert_eq!(st, 200, "{stats}");
     assert_eq!(stats["graph"], "team_graph");
     assert_eq!(stats["revision"], rev2);
-    assert_eq!(stats["ontology"]["mode"], "pinned");
-    assert_eq!(stats["ontology"]["graph"], "onto_app");
-    assert_eq!(stats["ontology"]["revision"], 1);
+    assert_eq!(stats["schema"]["mode"], "pinned");
+    assert_eq!(stats["schema"]["graph"], "onto_app");
+    assert_eq!(stats["schema"]["revision"], 1);
     assert_eq!(stats["nodes"], 2);
     assert_eq!(stats["edges"], 1);
     assert_eq!(stats["untyped_nodes"], 0);
@@ -499,7 +499,7 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
                 "user": "admin",
                 "hash": token_hash(admin_tok),
                 "catalog": ["admin"],
-                "grants": {"*": ["read", "write", "lifecycle", "ontology-admin", "erase"]}
+                "grants": {"*": ["read", "write", "lifecycle", "schema-admin", "erase"]}
             },
             {
                 "id": "t-graph-x",
@@ -520,7 +520,7 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
                 "user": "onto_mgr",
                 "hash": token_hash(onto_x_tok),
                 "catalog": [],
-                "grants": {"onto_x": ["read", "ontology-admin"]}
+                "grants": {"onto_x": ["read", "schema-admin"]}
             }
         ]
     }))
@@ -537,7 +537,7 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
             port,
             "POST",
             "/v1/graphs",
-            Some(&json!({"name": name, "ontology": onto})),
+            Some(&json!({"name": name, "schema": onto})),
             Some(admin_tok),
         )
         .await;
@@ -549,7 +549,7 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
         (
             "POST",
             "/v1/graphs",
-            Some(json!({"name": "nope", "ontology": "none"})),
+            Some(json!({"name": "nope", "schema": "none"})),
         ),
         ("DELETE", "/v1/graphs/graph_x", None),
     ] {
@@ -704,7 +704,7 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     let (st, v, _) = req(
         port,
         "POST",
-        "/v1/graphs/onto_x/ontology/import",
+        "/v1/graphs/onto_x/schema/import",
         Some(&onto_doc),
         Some(onto_x_tok),
     )
@@ -713,7 +713,7 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
     let (st, _, _) = req(
         port,
         "POST",
-        "/v1/graphs/onto_y/ontology/import",
+        "/v1/graphs/onto_y/schema/import",
         Some(&onto_doc),
         Some(onto_x_tok),
     )
@@ -735,7 +735,7 @@ async fn per_graph_scopes_return_403_on_wrong_graph_or_missing_scope() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mismatching_revision() {
+async fn pinned_schema_export_requires_read_on_schema_graph_and_rejects_mismatching_revision() {
     let admin_tok = "tok-pinned-admin-111111111111111111111111";
     let pin_only_tok = "tok-pinned-only-2222222222222222222222222";
     let both_tok = "tok-pinned-both-3333333333333333333333333";
@@ -748,7 +748,7 @@ async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mism
                 "user": "u1",
                 "hash": token_hash(admin_tok),
                 "catalog": ["admin"],
-                "grants": {"*": ["read", "write", "lifecycle", "ontology-admin", "erase"]}
+                "grants": {"*": ["read", "write", "lifecycle", "schema-admin", "erase"]}
             },
             {
                 "id": "pin-only",
@@ -771,7 +771,7 @@ async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mism
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "onto_g", "ontology": "metamodel"})),
+        Some(&json!({"name": "onto_g", "schema": "metamodel"})),
         Some(admin_tok),
     )
     .await;
@@ -784,7 +784,7 @@ async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mism
     let (st, rev1_out, _) = req(
         port,
         "POST",
-        "/v1/graphs/onto_g/ontology/import",
+        "/v1/graphs/onto_g/schema/import",
         Some(&rev1),
         Some(admin_tok),
     )
@@ -801,7 +801,7 @@ async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mism
     let (st, rev2_out, _) = req(
         port,
         "POST",
-        "/v1/graphs/onto_g/ontology/import",
+        "/v1/graphs/onto_g/schema/import",
         Some(&rev2),
         Some(admin_tok),
     )
@@ -816,7 +816,7 @@ async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mism
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "pinned_g", "ontology": {"graph": "onto_g", "revision": rev1_num}})),
+        Some(&json!({"name": "pinned_g", "schema": {"graph": "onto_g", "revision": rev1_num}})),
         Some(admin_tok),
     )
     .await;
@@ -825,7 +825,7 @@ async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mism
     let (st, v, _) = req(
         port,
         "GET",
-        "/v1/graphs/pinned_g/ontology",
+        "/v1/graphs/pinned_g/schema",
         None,
         Some(pin_only_tok),
     )
@@ -835,7 +835,7 @@ async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mism
     let (st, v, _) = req(
         port,
         "GET",
-        &format!("/v1/graphs/pinned_g/ontology?revision={rev2_num}"),
+        &format!("/v1/graphs/pinned_g/schema?revision={rev2_num}"),
         None,
         Some(both_tok),
     )
@@ -843,8 +843,8 @@ async fn pinned_ontology_export_requires_read_on_ontology_graph_and_rejects_mism
     assert_eq!(st, 400, "expected 400 on mismatching ?revision=: {v}");
 
     for target in [
-        "/v1/graphs/pinned_g/ontology".to_owned(),
-        format!("/v1/graphs/pinned_g/ontology?revision={rev1_num}"),
+        "/v1/graphs/pinned_g/schema".to_owned(),
+        format!("/v1/graphs/pinned_g/schema?revision={rev1_num}"),
     ] {
         let (st, doc, _) = req(port, "GET", &target, None, Some(both_tok)).await;
         assert_eq!(st, 200, "{target}: {doc}");
@@ -886,7 +886,7 @@ async fn post_graphs_accepts_graph_create_or_admin_scope() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "g_by_creator", "ontology": "none"})),
+        Some(&json!({"name": "g_by_creator", "schema": "none"})),
         Some(creator_tok),
     )
     .await;
@@ -909,7 +909,7 @@ async fn post_graphs_accepts_graph_create_or_admin_scope() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "g_by_reader", "ontology": "none"})),
+        Some(&json!({"name": "g_by_reader", "schema": "none"})),
         Some(reader_tok),
     )
     .await;
@@ -919,7 +919,7 @@ async fn post_graphs_accepts_graph_create_or_admin_scope() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "g_by_admin", "ontology": "none"})),
+        Some(&json!({"name": "g_by_admin", "schema": "none"})),
         Some(admin_tok),
     )
     .await;
@@ -929,7 +929,7 @@ async fn post_graphs_accepts_graph_create_or_admin_scope() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
+async fn put_graph_schema_rebinds_with_validation_shorthand_and_scopes() {
     let admin_tok = "adm-bind-111111111111111111111111111111111111";
     let write_only_tok = "wro-bind-222222222222222222222222222222222222";
     let admin_no_ont_read = "anr-bind-333333333333333333333333333333333333";
@@ -944,7 +944,7 @@ async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
                 "user": "u1",
                 "hash": token_hash(admin_tok),
                 "catalog": ["admin"],
-                "grants": {"*": ["read", "write", "lifecycle", "ontology-admin", "erase"]}
+                "grants": {"*": ["read", "write", "lifecycle", "schema-admin", "erase"]}
             },
             {
                 "id": "t-write-only",
@@ -956,14 +956,14 @@ async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
                 "id": "t-no-ont-read",
                 "user": "u1",
                 "hash": token_hash(admin_no_ont_read),
-                "grants": {"work_g": ["read", "write", "ontology-admin"]}
+                "grants": {"work_g": ["read", "write", "schema-admin"]}
             },
             {
                 "id": "t-with-ont-read",
                 "user": "u1",
                 "hash": token_hash(admin_with_ont_read),
                 "grants": {
-                    "work_g": ["read", "write", "ontology-admin"],
+                    "work_g": ["read", "write", "schema-admin"],
                     "onto_bind": ["read"]
                 }
             }
@@ -976,7 +976,7 @@ async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "onto_bind", "ontology": "metamodel"})),
+        Some(&json!({"name": "onto_bind", "schema": "metamodel"})),
         Some(admin_tok),
     )
     .await;
@@ -985,7 +985,7 @@ async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
     let (st, r1, _) = req(
         port,
         "POST",
-        "/v1/graphs/onto_bind/ontology/import",
+        "/v1/graphs/onto_bind/schema/import",
         Some(&json!({
             "node_types": [
                 {"name": "item", "properties": [{"name": "name", "value_type": "string", "required": true}]}
@@ -1001,7 +1001,7 @@ async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
     let (st, r2, _) = req(
         port,
         "POST",
-        "/v1/graphs/onto_bind/ontology/import",
+        "/v1/graphs/onto_bind/schema/import",
         Some(&json!({
             "node_types": [
                 {
@@ -1024,7 +1024,7 @@ async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
     let (st, r3, _) = req(
         port,
         "POST",
-        "/v1/graphs/onto_bind/ontology/import",
+        "/v1/graphs/onto_bind/schema/import",
         Some(&json!({
             "node_types": [
                 {
@@ -1047,14 +1047,14 @@ async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "work_g", "ontology": format!("onto_bind@{rev1}")})),
+        Some(&json!({"name": "work_g", "schema": format!("onto_bind@{rev1}")})),
         Some(admin_tok),
     )
     .await;
     assert_eq!(st, 201, "{created}");
-    assert_eq!(created["ontology"]["mode"], "pinned");
-    assert_eq!(created["ontology"]["graph"], "onto_bind");
-    assert_eq!(created["ontology"]["revision"], rev1);
+    assert_eq!(created["schema"]["mode"], "pinned");
+    assert_eq!(created["schema"]["graph"], "onto_bind");
+    assert_eq!(created["schema"]["revision"], rev1);
 
     let (st, _, _) = req(
         port,
@@ -1073,8 +1073,8 @@ async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
     let (st, _, _) = req(
         port,
         "PUT",
-        "/v1/graphs/work_g/ontology",
-        Some(&json!({"ontology": format!("onto_bind@{rev2}")})),
+        "/v1/graphs/work_g/schema",
+        Some(&json!({"schema": format!("onto_bind@{rev2}")})),
         Some(write_only_tok),
     )
     .await;
@@ -1083,8 +1083,8 @@ async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
     let (st, _, _) = req(
         port,
         "PUT",
-        "/v1/graphs/work_g/ontology",
-        Some(&json!({"ontology": format!("onto_bind@{rev2}")})),
+        "/v1/graphs/work_g/schema",
+        Some(&json!({"schema": format!("onto_bind@{rev2}")})),
         Some(admin_no_ont_read),
     )
     .await;
@@ -1093,7 +1093,7 @@ async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
     let (st, _, _) = req(
         port,
         "PUT",
-        "/v1/graphs/work_g/ontology",
+        "/v1/graphs/work_g/schema",
         Some(&json!({})),
         Some(admin_with_ont_read),
     )
@@ -1103,8 +1103,8 @@ async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
     let (st, _, _) = req(
         port,
         "PUT",
-        "/v1/graphs/work_g/ontology",
-        Some(&json!({"ontology": "metamodel"})),
+        "/v1/graphs/work_g/schema",
+        Some(&json!({"schema": "metamodel"})),
         Some(admin_with_ont_read),
     )
     .await;
@@ -1113,8 +1113,8 @@ async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
     let (st, bad, _) = req(
         port,
         "PUT",
-        "/v1/graphs/work_g/ontology",
-        Some(&json!({"ontology": format!("onto_bind@{rev3}")})),
+        "/v1/graphs/work_g/schema",
+        Some(&json!({"schema": format!("onto_bind@{rev3}")})),
         Some(admin_with_ont_read),
     )
     .await;
@@ -1123,28 +1123,28 @@ async fn put_graph_ontology_rebinds_with_validation_shorthand_and_scopes() {
     let (st, ok_v2, _) = req(
         port,
         "PUT",
-        "/v1/graphs/work_g/ontology",
-        Some(&json!({"ontology": format!("onto_bind@{rev2}")})),
+        "/v1/graphs/work_g/schema",
+        Some(&json!({"schema": format!("onto_bind@{rev2}")})),
         Some(admin_with_ont_read),
     )
     .await;
     assert_eq!(st, 200, "{ok_v2}");
     assert_eq!(ok_v2["name"], "work_g");
-    assert_eq!(ok_v2["ontology"]["mode"], "pinned");
-    assert_eq!(ok_v2["ontology"]["graph"], "onto_bind");
-    assert_eq!(ok_v2["ontology"]["revision"], rev2);
+    assert_eq!(ok_v2["schema"]["mode"], "pinned");
+    assert_eq!(ok_v2["schema"]["graph"], "onto_bind");
+    assert_eq!(ok_v2["schema"]["revision"], rev2);
     assert!(ok_v2["revision"].is_i64());
 
     let (st, ok_none, _) = req(
         port,
         "PUT",
-        "/v1/graphs/work_g/ontology",
-        Some(&json!({"ontology": "none"})),
+        "/v1/graphs/work_g/schema",
+        Some(&json!({"schema": "none"})),
         Some(admin_no_ont_read),
     )
     .await;
     assert_eq!(st, 200, "{ok_none}");
-    assert_eq!(ok_none["ontology"]["mode"], "none");
+    assert_eq!(ok_none["schema"]["mode"], "none");
 
     live.stop().await;
 }
@@ -1158,7 +1158,7 @@ async fn nodes_and_edges_paginate_with_offset_has_more_and_as_of() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "pg_page", "ontology": "none"})),
+        Some(&json!({"name": "pg_page", "schema": "none"})),
         None,
     )
     .await;
@@ -1799,7 +1799,7 @@ async fn apply_rejects_memory_category_node_ops_and_gc_repairs_legacy_malformed_
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn post_graphs_pinning_an_ontology_requires_read_on_it() {
+async fn post_graphs_pinning_a_schema_requires_read_on_it() {
     let admin_tok = "adm-pin-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
     let creator_tok = "crt-pin-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
     let reader_tok = "rdr-pin-1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b";
@@ -1808,7 +1808,7 @@ async fn post_graphs_pinning_an_ontology_requires_read_on_it() {
         "auth_mode": "tokens",
         "users": [{"id": "u1", "kind": "user", "name": "U1"}],
         "tokens": [
-            {"id": "t-adm", "user": "u1", "hash": token_hash(admin_tok), "catalog": ["admin"], "grants": {"*": ["read", "write", "ontology-admin"]}},
+            {"id": "t-adm", "user": "u1", "hash": token_hash(admin_tok), "catalog": ["admin"], "grants": {"*": ["read", "write", "schema-admin"]}},
             {"id": "t-crt", "user": "u1", "hash": token_hash(creator_tok), "catalog": ["graph-create"], "grants": {}},
             {"id": "t-rdr", "user": "u1", "hash": token_hash(reader_tok), "catalog": ["graph-create"], "grants": {"priv_onto": ["read"]}}
         ]
@@ -1820,7 +1820,7 @@ async fn post_graphs_pinning_an_ontology_requires_read_on_it() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "priv_onto", "ontology": "metamodel"})),
+        Some(&json!({"name": "priv_onto", "schema": "metamodel"})),
         Some(admin_tok),
     )
     .await;
@@ -1828,7 +1828,7 @@ async fn post_graphs_pinning_an_ontology_requires_read_on_it() {
     let (st, v, _) = req(
         port,
         "POST",
-        "/v1/graphs/priv_onto/ontology/import",
+        "/v1/graphs/priv_onto/schema/import",
         Some(&json!({
             "name": "priv_onto",
             "node_types": [{"name": "person", "description": "A person"}],
@@ -1843,7 +1843,7 @@ async fn post_graphs_pinning_an_ontology_requires_read_on_it() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "g_pin_denied", "ontology": {"graph": "priv_onto"}})),
+        Some(&json!({"name": "g_pin_denied", "schema": {"graph": "priv_onto"}})),
         Some(creator_tok),
     )
     .await;
@@ -1853,7 +1853,7 @@ async fn post_graphs_pinning_an_ontology_requires_read_on_it() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "g_pin_ok", "ontology": {"graph": "priv_onto"}})),
+        Some(&json!({"name": "g_pin_ok", "schema": {"graph": "priv_onto"}})),
         Some(reader_tok),
     )
     .await;
@@ -1882,7 +1882,7 @@ async fn internal_embedding_routes_check_scope_on_the_requested_graph() {
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "alpha", "ontology": "none"})),
+        Some(&json!({"name": "alpha", "schema": "none"})),
         Some(admin_tok),
     )
     .await;
@@ -1958,7 +1958,7 @@ async fn patch_graph_renames_moves_default_and_blocks_deleting_current_default()
         port,
         "POST",
         "/v1/graphs",
-        Some(&json!({"name": "work", "ontology": "default"})),
+        Some(&json!({"name": "work", "schema": "default"})),
         None,
     )
     .await;
@@ -2079,6 +2079,193 @@ async fn patch_graph_renames_moves_default_and_blocks_deleting_current_default()
     let (st, deleted, _) = req(port, "DELETE", "/v1/graphs/personal", None, None).await;
     assert_eq!(st, 200, "{deleted}");
     assert_eq!(deleted["deleted"], true);
+
+    live.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn old_ontology_routes_fields_tools_and_scope_still_work() {
+    let tok = "old-names-11111111111111111111111111111111111";
+    let reader = "old-names-22222222222222222222222222222222222";
+    let (live, _dir) = start(json!({
+        "auth_mode": "tokens",
+        "users": [{"id": "u1", "kind": "user", "name": "U1"}],
+        "tokens": [
+            {
+                "id": "t-old",
+                "user": "u1",
+                "hash": token_hash(tok),
+                "catalog": ["admin"],
+                "grants": {"*": ["read", "write", "ontology-admin"]}
+            },
+            {
+                "id": "t-read",
+                "user": "u1",
+                "hash": token_hash(reader),
+                "grants": {"*": ["read"]}
+            }
+        ]
+    }))
+    .await;
+    let port = live.port();
+    let send = async |method: &str, target: &str, body: Option<Value>, token: &str| {
+        let (st, v, _) = req(port, method, target, body.as_ref(), Some(token)).await;
+        (st, v)
+    };
+    let rpc = async |method: &str, params: Value| {
+        let msg = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        send("POST", "/mcp", Some(msg), tok).await.1
+    };
+
+    let (st, onto) = send(
+        "POST",
+        "/v1/graphs",
+        Some(json!({"name": "onto_old", "ontology": "metamodel"})),
+        tok,
+    )
+    .await;
+    assert_eq!(st, 201, "{onto}");
+    assert_eq!(onto["schema"], json!({"mode": "metamodel"}));
+    assert_eq!(onto["ontology"], onto["schema"]);
+
+    let doc = json!({"node_types": [{"name": "item"}], "edge_types": []});
+    let (st, imported) = send(
+        "POST",
+        "/v1/graphs/onto_old/ontology/import",
+        Some(doc.clone()),
+        tok,
+    )
+    .await;
+    assert_eq!(st, 200, "{imported}");
+    assert_eq!(imported["node_types"], 1);
+    for path in ["ontology/import", "schema/import"] {
+        let target = format!("/v1/graphs/onto_old/{path}");
+        let (st, v) = send("POST", &target, Some(doc.clone()), reader).await;
+        assert_eq!(st, 403, "{path}: {v}");
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("schema-admin")),
+            "{path}: {v}"
+        );
+    }
+    assert_eq!(
+        send("GET", "/v1/graphs/onto_old/ontology", None, tok).await,
+        send("GET", "/v1/graphs/onto_old/schema", None, tok).await
+    );
+
+    let (st, both) = send(
+        "POST",
+        "/v1/graphs",
+        Some(json!({"name": "app", "schema": "none", "ontology": "none"})),
+        tok,
+    )
+    .await;
+    assert_eq!(st, 201, "{both}");
+    let (st, bound) = send(
+        "PUT",
+        "/v1/graphs/app/ontology",
+        Some(json!({"ontology": "onto_old@1"})),
+        tok,
+    )
+    .await;
+    assert_eq!(st, 200, "{bound}");
+    assert_eq!(
+        bound["schema"],
+        json!({"mode": "pinned", "graph": "onto_old", "revision": 1})
+    );
+    assert_eq!(bound["ontology"], bound["schema"]);
+    for target in ["/v1/graphs/app", "/v1/graphs/app/stats"] {
+        let (st, v) = send("GET", target, None, tok).await;
+        assert_eq!(st, 200, "{v}");
+        assert_eq!(v["schema"], bound["schema"], "{target}");
+        assert_eq!(v["ontology"], bound["schema"], "{target}");
+    }
+    let (_, listed) = send("GET", "/v1/graphs", None, tok).await;
+    for g in listed["graphs"].as_array().into_iter().flatten() {
+        assert!(g["schema"]["mode"].is_string(), "{g}");
+        assert_eq!(g["ontology"], g["schema"]);
+    }
+
+    let conflict = "schema and ontology must match when both are given";
+    for (method, target, body) in [
+        (
+            "POST",
+            "/v1/graphs",
+            json!({"name": "bad", "schema": "none", "ontology": "default"}),
+        ),
+        (
+            "PUT",
+            "/v1/graphs/app/schema",
+            json!({"schema": "none", "ontology": "onto_old@1"}),
+        ),
+        (
+            "PUT",
+            "/v1/graphs/app/ontology",
+            json!({"schema": "none", "ontology": "onto_old@1"}),
+        ),
+    ] {
+        let (st, v) = send(method, target, Some(body), tok).await;
+        assert_eq!(st, 400, "{method} {target}: {v}");
+        assert_eq!(v["error"]["code"], "invalid_request");
+        assert_eq!(v["error"]["message"], conflict);
+    }
+
+    let tools = rpc("tools/list", json!({})).await;
+    let names: Vec<&str> = tools["result"]["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    for name in ["schema_get", "schema_bind", "schema_import"] {
+        assert!(names.contains(&name), "{name} missing from {names:?}");
+    }
+    assert!(!tools.to_string().to_lowercase().contains("ontolog"));
+
+    let mut docs = Vec::new();
+    for name in ["ontology_get", "schema_get"] {
+        let got = rpc(
+            "tools/call",
+            json!({"name": name, "arguments": {"graph": "onto_old"}}),
+        )
+        .await;
+        assert!(got.get("error").is_none(), "{name}: {got}");
+        docs.push(got["result"].clone());
+    }
+    assert_eq!(docs[0], docs[1]);
+    for (name, args) in [
+        ("ontology_import", {
+            let mut args = doc.clone();
+            args["graph"] = json!("onto_old");
+            args
+        }),
+        (
+            "ontology_bind",
+            json!({"graph": "app", "ontology": "onto_old"}),
+        ),
+        (
+            "graph_create",
+            json!({"name": "app_mcp", "ontology": "none"}),
+        ),
+    ] {
+        let got = rpc("tools/call", json!({"name": name, "arguments": args})).await;
+        assert_eq!(got["result"]["isError"], false, "{name}: {got}");
+    }
+    for (name, args) in [
+        (
+            "schema_bind",
+            json!({"graph": "app", "schema": "none", "ontology": "default"}),
+        ),
+        (
+            "graph_create",
+            json!({"name": "bad", "schema": "none", "ontology": "default"}),
+        ),
+    ] {
+        let got = rpc("tools/call", json!({"name": name, "arguments": args})).await;
+        assert_eq!(got["error"]["message"], conflict, "{name}: {got}");
+        assert_eq!(got["error"]["data"]["code"], "invalid_request");
+    }
 
     live.stop().await;
 }

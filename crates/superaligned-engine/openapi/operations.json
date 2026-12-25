@@ -151,6 +151,11 @@
         "example": {
           "graph": "default",
           "revision": 42,
+          "schema": {
+            "mode": "pinned",
+            "graph": "ontology_default",
+            "revision": 3
+          },
           "ontology": {
             "mode": "pinned",
             "graph": "ontology_default",
@@ -402,11 +407,11 @@
     },
     "errors": [400, 401, 403, 404, 503, 504]
   },
-  "GET /v1/graphs/{graph}/ontology": {
-    "operationId": "graphs.ontology.export",
+  "GET /v1/graphs/{graph}/schema": {
+    "operationId": "graphs.schema.export",
     "tag": "graphs",
     "coverage": "full",
-    "summary": "Export a graph's ontology as JSON",
+    "summary": "Export a graph's schema of node and edge types as JSON",
     "query": [
       {
         "name": "revision",
@@ -415,22 +420,22 @@
     ],
     "responses": {
       "200": {
-        "ref": "OntologyDocument"
+        "ref": "SchemaDocument"
       }
     },
     "errors": [400, 401, 403, 404]
   },
-  "PUT /v1/graphs/{graph}/ontology": {
-    "operationId": "graphs.ontology.bind",
+  "PUT /v1/graphs/{graph}/schema": {
+    "operationId": "graphs.schema.bind",
     "tag": "graphs",
     "coverage": "full",
-    "summary": "Bind or rebind a graph to an ontology profile or schemaless mode",
-    "description": "Validates live nodes and edges against the target ontology before updating the graph's ontology binding.",
+    "summary": "Bind or rebind a graph to a schema profile or schemaless mode",
+    "description": "Validates live nodes and edges against the target schema before updating the graph's schema binding.",
     "body": {
-      "ref": "BindGraphOntologyRequest",
+      "ref": "BindGraphSchemaRequest",
       "required": true,
       "example": {
-        "ontology": {
+        "schema": {
           "graph": "onto_team",
           "revision": 2
         }
@@ -443,18 +448,18 @@
     },
     "errors": [400, 401, 403, 404]
   },
-  "POST /v1/graphs/{graph}/ontology/import": {
-    "operationId": "graphs.ontology.import",
+  "POST /v1/graphs/{graph}/schema/import": {
+    "operationId": "graphs.schema.import",
     "tag": "graphs",
     "coverage": "full",
-    "summary": "Import a JSON ontology document into an ontology graph",
+    "summary": "Import a schema document into a schema graph",
     "body": {
-      "ref": "OntologyImportRequest",
+      "ref": "SchemaImportRequest",
       "required": true
     },
     "responses": {
       "200": {
-        "ref": "OntologyImportOutcome"
+        "ref": "SchemaImportOutcome"
       }
     },
     "errors": [400, 401, 403, 404, 413]
@@ -577,8 +582,8 @@
     "operationId": "graphs.events.emit",
     "tag": "graphs",
     "coverage": "full",
-    "summary": "Append a durable graph event and atomically fold matching ontology signals",
-    "description": "Appends an immutable event row to the graph event log and applies any matching declarative ontology signals onto the target nodes in the same transaction.",
+    "summary": "Append a durable graph event and atomically fold matching schema signals",
+    "description": "Appends an immutable event row to the graph event log and applies any matching declarative schema signals onto the target nodes in the same transaction.",
     "body": {
       "ref": "EmitEventRequest",
       "required": true,

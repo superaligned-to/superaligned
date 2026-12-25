@@ -97,14 +97,14 @@ const fn erase(key: &'static str) -> Route {
     }
 }
 
-const fn ontology_admin(key: &'static str) -> Route {
+const fn schema_admin(key: &'static str) -> Route {
     Route {
         key,
         need: Need::Graph(Scope::OntologyAdmin),
     }
 }
 
-pub const ROUTES: [Route; 24] = [
+pub const ROUTES: [Route; 27] = [
     open("GET /v1/health"),
     read("POST /v1/recalls"),
     admin("GET /v1/graphs"),
@@ -122,9 +122,12 @@ pub const ROUTES: [Route; 24] = [
     write("POST /v1/graphs/{graph}/apply"),
     read("POST /v1/graphs/{graph}/search/lexical"),
     read("POST /v1/graphs/{graph}/query"),
+    read("GET /v1/graphs/{graph}/schema"),
+    schema_admin("PUT /v1/graphs/{graph}/schema"),
+    schema_admin("POST /v1/graphs/{graph}/schema/import"),
     read("GET /v1/graphs/{graph}/ontology"),
-    ontology_admin("PUT /v1/graphs/{graph}/ontology"),
-    ontology_admin("POST /v1/graphs/{graph}/ontology/import"),
+    schema_admin("PUT /v1/graphs/{graph}/ontology"),
+    schema_admin("POST /v1/graphs/{graph}/ontology/import"),
     read("POST /v1/graphs/{graph}/traverse"),
     read("POST /v1/graphs/{graph}/recalls"),
     write("POST /v1/graphs/{graph}/events"),
@@ -145,6 +148,10 @@ pub const INTERNAL_ROUTES: [Route; 12] = [
     read("GET /v1/internal/graphs/{graph}/reuse"),
     read("GET /v1/internal/graphs/{graph}/structures"),
 ];
+
+pub fn documented() -> impl Iterator<Item = &'static Route> {
+    ROUTES.iter().filter(|r| !r.key.contains("/ontology"))
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PathParams<'k> {
@@ -238,8 +245,8 @@ mod tests {
         assert_eq!(p.len(), 2);
 
         let (k, p) =
-            hit("POST /v1/graphs/onto_team/ontology/import").unwrap_or_else(|| panic!("match"));
-        assert_eq!(k, "POST /v1/graphs/{graph}/ontology/import");
+            hit("POST /v1/graphs/onto_team/schema/import").unwrap_or_else(|| panic!("match"));
+        assert_eq!(k, "POST /v1/graphs/{graph}/schema/import");
         assert_eq!(p.graph(), Some("onto_team"));
         assert_eq!(p.id(), None);
 
@@ -252,6 +259,25 @@ mod tests {
         assert_eq!(k, "POST /v1/graphs/{graph}/gc");
         assert_eq!(p.graph(), Some("alpha"));
         assert_eq!(p.id(), None);
+    }
+
+    #[test]
+    fn every_schema_route_keeps_its_old_ontology_path() {
+        let schema: Vec<&Route> = ROUTES
+            .iter()
+            .filter(|r| r.key.contains("/schema"))
+            .collect();
+        assert_eq!(schema.len(), 3);
+        for route in schema {
+            let key = route.key.replace("/schema", "/ontology");
+            let old = ROUTES
+                .iter()
+                .find(|r| r.key == key)
+                .unwrap_or_else(|| panic!("{key}"));
+            assert_eq!(old.need, route.need, "{key}");
+            assert!(!documented().any(|r| r.key == key), "{key}");
+        }
+        assert_eq!(documented().count(), ROUTES.len() - 3);
     }
 
     #[test]

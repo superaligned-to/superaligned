@@ -15,7 +15,7 @@
     "SECURITY.md",
     "assets/logos/README.md",
     "docs/*.md",
-    "docs/ontologies/README.md",
+    "docs/schemas/README.md",
     "plugins/*/README.md",
     "sdks/README.md",
     "sdks/*/README.md",

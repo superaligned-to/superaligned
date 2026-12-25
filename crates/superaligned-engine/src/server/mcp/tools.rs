@@ -48,8 +48,18 @@ pub fn tools() -> &'static [Value] {
     })
 }
 
+const OLD_NAMES: [(&str, &str); 3] = [
+    ("ontology_get", "schema_get"),
+    ("ontology_bind", "schema_bind"),
+    ("ontology_import", "schema_import"),
+];
+
 #[must_use]
 pub fn find_tool(name: &str) -> Option<&'static Value> {
+    let name = OLD_NAMES
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map_or(name, |(_, new)| *new);
     tools()
         .iter()
         .find(|t| t.get("name").and_then(Value::as_str) == Some(name))
@@ -69,6 +79,12 @@ pub fn known_args(tool: &Value) -> Vec<&str> {
         .and_then(Value::as_object)
         .map(|p| p.iter().map(|(k, _)| k.as_str()).collect())
         .unwrap_or_default()
+}
+
+#[must_use]
+pub fn accepts_arg(tool: &Value, arg: &str) -> bool {
+    let known = known_args(tool);
+    known.contains(&arg) || (arg == "ontology" && known.contains(&"schema"))
 }
 
 #[must_use]
@@ -156,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn structured_schemas_cover_batch_ops_ontology_import_and_list_where() {
+    fn structured_schemas_cover_batch_ops_schema_import_and_list_where() {
         assert_eq!(tools().len(), 26);
         assert!(find_tool("graph_rename").is_some());
         assert!(find_tool("playbook_report").is_some());
@@ -184,8 +200,7 @@ mod tests {
             assert!(ops.contains(expected), "missing op schema: {expected}");
         }
 
-        let import =
-            find_tool("ontology_import").unwrap_or_else(|| panic!("ontology_import missing"));
+        let import = find_tool("schema_import").unwrap_or_else(|| panic!("schema_import missing"));
         assert_eq!(
             import["inputSchema"]["properties"]["node_types"]["items"]["type"].as_str(),
             Some("object")
@@ -227,6 +242,25 @@ mod tests {
     }
 
     #[test]
+    fn old_ontology_names_find_the_schema_tools_and_are_not_listed() {
+        assert!(!TOOLS_JSON.to_lowercase().contains("ontolog"));
+        for (old, new) in OLD_NAMES {
+            let tool = find_tool(old).unwrap_or_else(|| panic!("{old}"));
+            assert_eq!(tool["name"], new);
+            assert_eq!(is_read_only_tool_name(old), is_read_only_tool_name(new));
+        }
+        for name in ["graph_create", "schema_bind"] {
+            let tool = find_tool(name).unwrap_or_else(|| panic!("{name}"));
+            assert!(!known_args(tool).contains(&"ontology"), "{name}");
+            assert!(accepts_arg(tool, "schema"), "{name}");
+            assert!(accepts_arg(tool, "ontology"), "{name}");
+            assert!(!accepts_arg(tool, "ontologies"), "{name}");
+        }
+        let recall = find_tool("recall").unwrap_or_else(|| panic!("recall"));
+        assert!(!accepts_arg(recall, "ontology"));
+    }
+
+    #[test]
     fn read_only_helpers_match_env_values_and_read_only_tool_allowlist() {
         for truthy in ["1", "true", "TRUE", " True ", " 1 "] {
             assert!(is_read_only_value(truthy), "{truthy:?}");
@@ -243,7 +277,7 @@ mod tests {
             "graph_list",
             "graph_get",
             "graph_stats",
-            "ontology_get",
+            "schema_get",
         ];
         let blocked = [
             "remember",
@@ -259,8 +293,8 @@ mod tests {
             "graph_delete",
             "graph_gc",
             "graph_rename",
-            "ontology_import",
-            "ontology_bind",
+            "schema_import",
+            "schema_bind",
             "playbook_report",
             "emit_event",
         ];

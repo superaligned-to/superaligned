@@ -1,6 +1,6 @@
 use serde_json::{Map, Value, json};
 
-use crate::server::routes::ROUTES;
+use crate::server::routes::documented;
 
 const OPERATIONS: &str = include_str!("../../openapi/operations.json");
 const SCHEMAS: &str = include_str!("../../openapi/schemas.json");
@@ -220,7 +220,7 @@ pub fn document() -> Result<Value, String> {
         serde_json::from_str(OPERATIONS).map_err(|e| format!("operations.json: {e}"))?;
     let schemas: Map<String, Value> =
         serde_json::from_str(SCHEMAS).map_err(|e| format!("schemas.json: {e}"))?;
-    let keys: Vec<&str> = ROUTES.iter().map(|r| r.key).collect();
+    let keys: Vec<&str> = documented().map(|r| r.key).collect();
     for k in ops.keys() {
         if !keys.contains(&k.as_str()) {
             return Err(format!("{k} is described but is not in the route table"));
@@ -319,7 +319,7 @@ mod tests {
             .filter_map(Value::as_object)
             .map(Map::len)
             .sum();
-        assert_eq!(n, ROUTES.len());
+        assert_eq!(n, documented().count());
     }
 
     #[test]
