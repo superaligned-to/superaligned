@@ -66,6 +66,8 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.ps1 | iex
 ```
 
+The setup connects the AI tools you already have. When it's done, restart them and check with `superaligned doctor`.
+
 For non-interactive setup (local PostgreSQL 18 without Docker, unified engine + [ACLP](https://github.com/superaligned-to/aclp) worker background service, and auto-connecting every installed agent harness):
 
 ```sh
