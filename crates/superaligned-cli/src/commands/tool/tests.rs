@@ -96,7 +96,6 @@ fn every_cli_command_resolves_to_a_live_mcp_tool_with_collision_free_flags() {
         }
         if spec.tool == "graph_create" {
             seen.push(USE_FLAG.to_owned());
-            seen.push(SCHEMA_FLAG.to_owned());
         }
         if let Some(s) = spec.page {
             seen.push(ALL_FLAG.to_owned());
@@ -298,13 +297,7 @@ fn help_and_graph_listing_come_from_the_tool_table() {
     }
 
     let listed = graph_help().join("\n");
-    for section in [
-        "Graphs:",
-        "Ontology:",
-        "Nodes & Edges:",
-        "Query:",
-        "Options:",
-    ] {
+    for section in ["Graphs:", "Schema:", "Nodes & Edges:", "Query:", "Options:"] {
         assert!(
             listed.lines().any(|l| l == section),
             "missing section {section}:\n{listed}"
@@ -959,7 +952,7 @@ async fn paginated_commands_default_bound_merge_all_and_emit_stderr_hint() {
 }
 
 #[tokio::test]
-async fn graph_create_aliases_route_through_ontology_handler() {
+async fn graph_create_aliases_route_through_schema_handler() {
     let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
     let seen_srv = Arc::clone(&seen);
     let stub = super::super::test_http::serve(move |req| {
@@ -1031,14 +1024,14 @@ async fn graph_create_aliases_route_through_ontology_handler() {
     let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
     assert_eq!(calls.len(), 4, "{calls:?}");
     assert_eq!(calls[0].0, "graph_create");
-    assert_eq!(calls[0].1["name"], json!("alpha_ontology"));
+    assert_eq!(calls[0].1["name"], json!("alpha_schema"));
     assert_eq!(calls[0].1["ontology"], json!("metamodel"));
     assert_eq!(calls[1].0, "ontology_import");
     assert_eq!(calls[2].0, "graph_create");
     assert_eq!(calls[2].1["name"], json!("alpha"));
     assert_eq!(
         calls[2].1["ontology"],
-        json!({"graph": "alpha_ontology", "revision": 1})
+        json!({"graph": "alpha_schema", "revision": 1})
     );
     assert_eq!(calls[3].0, "graph_create");
     assert_eq!(calls[3].1["name"], json!("beta"));

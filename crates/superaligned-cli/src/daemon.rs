@@ -83,7 +83,12 @@ pub fn format_startup_lines(info: &StartupInfo) -> Vec<String> {
         } else {
             0.0
         };
-        out.push(format!("  {}: {secs:.1}s", phase.name));
+        let name = if phase.name == "ontology" {
+            "schema"
+        } else {
+            &phase.name
+        };
+        out.push(format!("  {name}: {secs:.1}s"));
     }
     out
 }
@@ -250,7 +255,7 @@ mod tests {
                 "  warming: default",
                 "  store open: 23.5s",
                 "  listen: 0.0s",
-                "  ontology: 0.1s",
+                "  schema: 0.1s",
                 "  derive: 12.3s",
             ]
         );

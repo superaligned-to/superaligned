@@ -1,9 +1,12 @@
 use std::io::Read as _;
+use std::path::Path;
 
 use serde_json::{Map, Value, json};
 use superaligned_engine::core::access::GraphName;
 use superaligned_engine::core::ontology::{CreateGraphOntology, OntologyDocument};
-use superaligned_engine::service::ontology::{compile_document, parse_ontology_spec};
+use superaligned_engine::service::ontology::{
+    DEFAULT_ONTOLOGY_GRAPH, compile_document, parse_ontology_spec,
+};
 
 use crate::args::{last_of, parse_mixed};
 use crate::cloud::Bearer;
@@ -12,22 +15,61 @@ use crate::result::CommandResult;
 use crate::sys::Sys;
 
 use super::tool::{
-    ALL_FLAG, DEFAULT_PAGE_LIMIT, HELP, JSON_OUT, USE_FLAG, base_of, call_mcp_raw,
+    ALL_FLAG, DEFAULT_PAGE_LIMIT, HELP, JSON_OUT, McpCallError, USE_FLAG, base_of, call_mcp_raw,
     graph_create_help, pagination_hint, parse_limit_flag, parse_offset_flag, pretty_body, text_of,
     token_of,
 };
 
 pub(crate) const SCHEMA_FLAG: &str = "--schema";
+const OLD_SCHEMA_FLAG: &str = "--ontology";
+const BOTH_FLAGS: &str = "cannot use both --schema and --ontology";
+
+#[derive(Debug)]
+enum SchemaArg {
+    Spec(Value),
+    Doc(OntologyDocument),
+}
+
+pub(crate) fn schema_label(graph: &str) -> &str {
+    if graph == DEFAULT_ONTOLOGY_GRAPH {
+        "default"
+    } else {
+        graph
+    }
+}
+
+fn parse_schema_arg(raw: &str, allow_metamodel: bool) -> Result<SchemaArg, String> {
+    let path = raw.strip_prefix('@').unwrap_or(raw);
+    let is_file = path != raw || raw == "-" || Path::new(raw).metadata().is_ok_and(|m| !m.is_dir());
+    if is_file {
+        let text = read_text_source(path)?;
+        return match parse_and_validate_doc(&text, path) {
+            Ok(doc) => Ok(SchemaArg::Doc(doc)),
+            Err(e) => parse_spec(&text, allow_metamodel)
+                .map(SchemaArg::Spec)
+                .map_err(|_| e),
+        };
+    }
+    if !raw.trim_start().starts_with(['{', '"']) && raw.contains(['/', '\\', '.']) {
+        return Err(format!(
+            "{raw}: no such file; pass a schema YAML file, default, none, <profile>, <profile>@<rev>, or a JSON object"
+        ));
+    }
+    parse_spec(raw, allow_metamodel).map(SchemaArg::Spec)
+}
 
 pub(crate) fn parse_ontology_value(raw: &str, allow_metamodel: bool) -> Result<Value, String> {
-    let text = text_of(raw)?;
+    parse_spec(&text_of(raw)?, allow_metamodel)
+}
+
+fn parse_spec(text: &str, allow_metamodel: bool) -> Result<Value, String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return Err("--ontology requires a value".to_owned());
+        return Err("--schema requires a value".to_owned());
     }
     if trimmed.starts_with('{') || trimmed.starts_with('"') {
         let val: Value = serde_json::from_str(trimmed)
-            .map_err(|e| format!("--ontology takes JSON or a profile spec: {e}"))?;
+            .map_err(|e| format!("--schema takes JSON or a profile spec: {e}"))?;
         return match val {
             Value::String(s) => spec_to_value(&s, allow_metamodel),
             Value::Object(map) => {
@@ -36,22 +78,22 @@ pub(crate) fn parse_ontology_value(raw: &str, allow_metamodel: bool) -> Result<V
                     .and_then(Value::as_str)
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .ok_or_else(|| "ontology.graph must be a non-empty string".to_owned())?;
+                    .ok_or_else(|| "schema.graph must be a non-empty string".to_owned())?;
                 if GraphName::parse(graph).is_none() {
-                    return Err(format!("invalid ontology graph name: {graph}"));
+                    return Err(format!("invalid schema graph name: {graph}"));
                 }
                 if let Some(rev_val) = map.get("revision").filter(|v| !v.is_null()) {
                     let rev = rev_val
                         .as_i64()
-                        .ok_or_else(|| "ontology.revision must be an integer".to_owned())?;
+                        .ok_or_else(|| "schema.revision must be an integer".to_owned())?;
                     if rev < 0 {
-                        return Err("ontology.revision must be non-negative".to_owned());
+                        return Err("schema.revision must be non-negative".to_owned());
                     }
                 }
                 Ok(Value::Object(map))
             }
             _ => Err(
-                "--ontology expects default, none, <profile>, <profile>@<rev>, or a JSON object"
+                "--schema expects default, none, <profile>, <profile>@<rev>, or a JSON object"
                     .to_owned(),
             ),
         };
@@ -99,43 +141,43 @@ fn load_ontology_doc(path: &str) -> Result<OntologyDocument, String> {
 
 fn parse_and_validate_doc(raw: &str, label: &str) -> Result<OntologyDocument, String> {
     let val: Value =
-        serde_yaml_ng::from_str(raw).map_err(|e| format!("{label}: invalid ontology YAML: {e}"))?;
+        serde_yaml_ng::from_str(raw).map_err(|e| format!("{label}: invalid schema YAML: {e}"))?;
     let Some(obj) = val.as_object() else {
-        return Err(format!("{label}: ontology document must be a YAML mapping"));
+        return Err(format!("{label}: schema document must be a YAML mapping"));
     };
     if !obj.contains_key("node_types") && !obj.contains_key("edge_types") {
         return Err(format!(
-            "{label}: ontology document must include node_types or edge_types"
+            "{label}: schema document must include node_types or edge_types"
         ));
     }
     let doc: OntologyDocument = serde_json::from_value(val)
-        .map_err(|e| format!("{label}: invalid ontology document: {e}"))?;
-    compile_document(&doc).map_err(|e| format!("{label}: invalid ontology: {e}"))?;
+        .map_err(|e| format!("{label}: invalid schema document: {e}"))?;
+    compile_document(&doc).map_err(|e| format!("{label}: invalid schema: {e}"))?;
     Ok(doc)
 }
 
 pub(crate) fn ontology_help() -> Vec<String> {
-    crate::help::for_topic("graph ontology")
+    crate::help::for_topic("graph schema")
 }
 
 fn list_help() -> Vec<String> {
-    crate::help::for_topic("graph ontology list")
+    crate::help::for_topic("graph schema list")
 }
 
 fn create_help() -> Vec<String> {
-    crate::help::for_topic("graph ontology create")
+    crate::help::for_topic("graph schema create")
 }
 
 fn get_help() -> Vec<String> {
-    crate::help::for_topic("graph ontology get")
+    crate::help::for_topic("graph schema get")
 }
 
 fn import_help() -> Vec<String> {
-    crate::help::for_topic("graph ontology import")
+    crate::help::for_topic("graph schema import")
 }
 
 fn bind_help() -> Vec<String> {
-    crate::help::for_topic("graph ontology bind")
+    crate::help::for_topic("graph schema bind")
 }
 
 async fn import_doc_to_profile(
@@ -179,8 +221,65 @@ fn format_import_result(
         .and_then(Value::as_u64)
         .unwrap_or(0);
     CommandResult::ok(vec![format!(
-        "{prefix} {graph} at rev {rev} ({nt} node types, {et} edge types)"
+        "{prefix} {} at rev {rev} ({nt} node types, {et} edge types)",
+        schema_label(graph)
     )])
+}
+
+struct PairedProfile {
+    name: String,
+    created: bool,
+    binding: Value,
+}
+
+async fn import_paired_profile(
+    base: &str,
+    token: &Bearer,
+    graph: &str,
+    doc: &OntologyDocument,
+    reuse: bool,
+) -> Result<PairedProfile, String> {
+    let name = format!("{graph}_schema");
+    parse_graph_name(&name)
+        .map_err(|e| format!("cannot derive paired schema profile name '{name}': {e}"))?;
+    let exists = reuse && {
+        let mut args = Map::new();
+        args.insert("graph".to_owned(), Value::String(name.clone()));
+        match call_mcp_raw(base, token, "graph_get", args).await {
+            Ok(_) => true,
+            Err(McpCallError::NotFound(_)) => false,
+            Err(e) => return Err(e.into_message()),
+        }
+    };
+    if !exists {
+        let mut args = Map::new();
+        args.insert("name".to_owned(), Value::String(name.clone()));
+        args.insert("ontology".to_owned(), Value::String("metamodel".to_owned()));
+        call_mcp_raw(base, token, "graph_create", args)
+            .await
+            .map_err(McpCallError::into_message)?;
+    }
+    let body = match import_doc_to_profile(base, token, &name, doc).await {
+        Ok(b) => b,
+        Err(e) => {
+            if !exists {
+                delete_graph_quietly(base, token, &name).await;
+            }
+            return Err(e);
+        }
+    };
+    let rev = serde_json::from_str::<Value>(&body)
+        .ok()
+        .and_then(|v| v.get("revision").and_then(Value::as_i64));
+    let binding = match rev {
+        Some(r) => json!({ "graph": name, "revision": r }),
+        None => json!({ "graph": name }),
+    };
+    Ok(PairedProfile {
+        name,
+        created: !exists,
+        binding,
+    })
 }
 
 async fn delete_graph_quietly(base: &str, token: &Bearer, graph: &str) {
@@ -199,7 +298,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Err(e) => {
             return CommandResult::fail(vec![
                 e,
-                "see superaligned graph ontology list --help".to_owned(),
+                "see superaligned graph schema list --help".to_owned(),
             ]);
         }
     };
@@ -208,8 +307,8 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
     }
     if !pos.is_empty() {
         return CommandResult::fail(vec![
-            "superaligned graph ontology list takes no positional argument".to_owned(),
-            "see superaligned graph ontology list --help".to_owned(),
+            "superaligned graph schema list takes no positional argument".to_owned(),
+            "see superaligned graph schema list --help".to_owned(),
         ]);
     }
     let show_all = flags.iter().any(|(k, _)| k == ALL_FLAG);
@@ -295,7 +394,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
     if let Some(next) = next_offset {
         err.push(pagination_hint(
             profiles.len(),
-            "ontology profiles",
+            "schema profiles",
             offset,
             next,
         ));
@@ -306,6 +405,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
             .map(|(name, rev)| json!({ "name": name, "revision": rev }))
             .collect();
         let mut doc = Map::new();
+        doc.insert("schemas".to_owned(), Value::Array(items.clone()));
         doc.insert("ontologies".to_owned(), Value::Array(items));
         doc.insert("has_more".to_owned(), Value::Bool(has_more));
         if let Some(next) = next_offset {
@@ -320,17 +420,17 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         };
     }
     if profiles.is_empty() {
-        return CommandResult::ok(vec!["No ontology profiles found.".to_owned()]);
+        return CommandResult::ok(vec!["No schema profiles found.".to_owned()]);
     }
     let width = profiles
         .iter()
-        .map(|(n, _)| n.len())
+        .map(|(n, _)| schema_label(n).len())
         .max()
         .unwrap_or(0)
         .max(16);
     let lines: Vec<String> = profiles
         .into_iter()
-        .map(|(name, rev)| format!("{name:<width$}  rev {rev}"))
+        .map(|(name, rev)| format!("{:<width$}  rev {rev}", schema_label(&name)))
         .collect();
     CommandResult {
         exit_code: 0,
@@ -345,7 +445,7 @@ async fn run_create(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         Err(e) => {
             return CommandResult::fail(vec![
                 e,
-                "see superaligned graph ontology create --help".to_owned(),
+                "see superaligned graph schema create --help".to_owned(),
             ]);
         }
     };
@@ -354,14 +454,14 @@ async fn run_create(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
     }
     if pos.is_empty() {
         return CommandResult::fail(vec![
-            "superaligned graph ontology create requires <profile>".to_owned(),
-            "see superaligned graph ontology create --help".to_owned(),
+            "superaligned graph schema create requires <profile>".to_owned(),
+            "see superaligned graph schema create --help".to_owned(),
         ]);
     }
     if pos.len() > 1 {
         return CommandResult::fail(vec![
-            "superaligned graph ontology create takes at most <profile>".to_owned(),
-            "see superaligned graph ontology create --help".to_owned(),
+            "superaligned graph schema create takes at most <profile>".to_owned(),
+            "see superaligned graph schema create --help".to_owned(),
         ]);
     }
     let profile = match parse_graph_name(&pos[0]) {
@@ -427,42 +527,44 @@ async fn run_create(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
                 return CommandResult::fail(vec![e]);
             }
         };
-        return format_import_result(
-            "created ontology profile",
-            &profile,
-            &import_body,
-            want_json,
-        );
+        return format_import_result("created schema profile", &profile, &import_body, want_json);
     }
 
     if want_json {
         return CommandResult::ok(vec![pretty_body(&created_body)]);
     }
-    CommandResult::ok(vec![format!("created ontology profile {profile} at rev 0")])
+    CommandResult::ok(vec![format!("created schema profile {profile} at rev 0")])
 }
 
 async fn run_bind(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let (pos, flags) =
-        match parse_mixed(rest, &["--graph", "--ontology", "--url"], &[JSON_OUT, HELP]) {
-            Ok(v) => v,
-            Err(e) => {
-                return CommandResult::fail(vec![
-                    e,
-                    "see superaligned graph ontology bind --help".to_owned(),
-                ]);
-            }
-        };
+    let (pos, flags) = match parse_mixed(
+        rest,
+        &["--graph", SCHEMA_FLAG, OLD_SCHEMA_FLAG, "--url"],
+        &[JSON_OUT, HELP],
+    ) {
+        Ok(v) => v,
+        Err(e) => {
+            return CommandResult::fail(vec![
+                e,
+                "see superaligned graph schema bind --help".to_owned(),
+            ]);
+        }
+    };
     if flags.iter().any(|(k, _)| k == HELP) {
         return CommandResult::ok(bind_help());
     }
 
     let flag_graph = last_of(&flags, "--graph");
-    let flag_onto = last_of(&flags, "--ontology");
-    let (graph_raw, onto_raw) = match (pos.as_slice(), flag_graph, flag_onto) {
+    let flag_old = last_of(&flags, OLD_SCHEMA_FLAG);
+    let flag_schema = last_of(&flags, SCHEMA_FLAG);
+    if flag_schema.is_some() && flag_old.is_some() {
+        return CommandResult::fail(vec![BOTH_FLAGS.to_owned()]);
+    }
+    let (graph_raw, schema_raw) = match (pos.as_slice(), flag_graph, flag_schema.or(flag_old)) {
         ([], _, None) => {
             return CommandResult::fail(vec![
-                "superaligned graph ontology bind requires an ontology".to_owned(),
-                "see superaligned graph ontology bind --help".to_owned(),
+                "superaligned graph schema bind requires a schema".to_owned(),
+                "see superaligned graph schema bind --help".to_owned(),
             ]);
         }
         ([], Some(g), Some(o)) => (g.to_owned(), o.to_owned()),
@@ -484,13 +586,13 @@ async fn run_bind(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         ([g, o], None, None) => (g.clone(), o.clone()),
         ([_, _], _, Some(_)) => {
             return CommandResult::fail(vec![
-                "ontology specified both positionally and with --ontology".to_owned(),
+                "schema specified both positionally and with --schema".to_owned(),
             ]);
         }
         _ => {
             return CommandResult::fail(vec![
-                "superaligned graph ontology bind takes at most [graph] <ontology>".to_owned(),
-                "see superaligned graph ontology bind --help".to_owned(),
+                "superaligned graph schema bind takes at most [graph] <schema>".to_owned(),
+                "see superaligned graph schema bind --help".to_owned(),
             ]);
         }
     };
@@ -499,7 +601,12 @@ async fn run_bind(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Ok(g) => g.as_str().to_owned(),
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    let ontology_val = match parse_ontology_value(&onto_raw, false) {
+    let parsed = if flag_old.is_some() {
+        parse_ontology_value(&schema_raw, false).map(SchemaArg::Spec)
+    } else {
+        parse_schema_arg(&schema_raw, false)
+    };
+    let schema = match parsed {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e]),
     };
@@ -510,12 +617,26 @@ async fn run_bind(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
     };
     let token = token_of(&base, sys);
 
+    let (binding, created) = match schema {
+        SchemaArg::Spec(v) => (v, None),
+        SchemaArg::Doc(doc) => {
+            match import_paired_profile(&base, &token, &graph, &doc, true).await {
+                Ok(p) => (p.binding, p.created.then_some(p.name)),
+                Err(e) => return CommandResult::fail(vec![e]),
+            }
+        }
+    };
     let mut args = Map::new();
     args.insert("graph".to_owned(), Value::String(graph.clone()));
-    args.insert("ontology".to_owned(), ontology_val);
+    args.insert("ontology".to_owned(), binding);
     let body = match call_mcp_raw(&base, &token, "ontology_bind", args).await {
         Ok(b) => b,
-        Err(e) => return CommandResult::fail(vec![e.into_message()]),
+        Err(e) => {
+            if let Some(profile) = created {
+                delete_graph_quietly(&base, &token, &profile).await;
+            }
+            return CommandResult::fail(vec![e.into_message()]);
+        }
     };
     if want_json {
         return CommandResult::ok(vec![pretty_body(&body)]);
@@ -531,7 +652,7 @@ async fn run_bind(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
                 .pointer("/ontology/revision")
                 .and_then(Value::as_i64)
                 .unwrap_or(0);
-            format!("bound graph {graph} to {og}@{rev}")
+            format!("bound graph {graph} to {}@{rev}", schema_label(og))
         }
         Some("none") => format!("bound graph {graph} to none"),
         _ => pretty_body(&body),
@@ -546,7 +667,7 @@ async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
             Err(e) => {
                 return CommandResult::fail(vec![
                     e,
-                    "see superaligned graph ontology get --help".to_owned(),
+                    "see superaligned graph schema get --help".to_owned(),
                 ]);
             }
         };
@@ -568,8 +689,8 @@ async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
         }
         _ => {
             return CommandResult::fail(vec![
-                "superaligned graph ontology get takes at most [graph]".to_owned(),
-                "see superaligned graph ontology get --help".to_owned(),
+                "superaligned graph schema get takes at most [graph]".to_owned(),
+                "see superaligned graph schema get --help".to_owned(),
             ]);
         }
     };
@@ -610,13 +731,13 @@ async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
     let parsed: Value = match serde_json::from_str(&body) {
         Ok(v) => v,
         Err(e) => {
-            return CommandResult::fail(vec![format!("invalid ontology_get response: {e}")]);
+            return CommandResult::fail(vec![format!("invalid schema response: {e}")]);
         }
     };
     let rendered = match serde_yaml_ng::to_string(&parsed) {
         Ok(y) => y.trim_end_matches('\n').to_owned(),
         Err(e) => {
-            return CommandResult::fail(vec![format!("failed to render ontology YAML: {e}")]);
+            return CommandResult::fail(vec![format!("failed to render schema YAML: {e}")]);
         }
     };
     CommandResult::ok(vec![rendered])
@@ -632,7 +753,7 @@ async fn run_import(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         Err(e) => {
             return CommandResult::fail(vec![
                 e,
-                "see superaligned graph ontology import --help".to_owned(),
+                "see superaligned graph schema import --help".to_owned(),
             ]);
         }
     };
@@ -651,8 +772,8 @@ async fn run_import(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         }
         _ => {
             return CommandResult::fail(vec![
-                "superaligned graph ontology import takes at most [graph]".to_owned(),
-                "see superaligned graph ontology import --help".to_owned(),
+                "superaligned graph schema import takes at most [graph]".to_owned(),
+                "see superaligned graph schema import --help".to_owned(),
             ]);
         }
     };
@@ -675,8 +796,8 @@ async fn run_import(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         },
         (None, None) => {
             return CommandResult::fail(vec![
-                "superaligned graph ontology import requires --file or --input".to_owned(),
-                "see superaligned graph ontology import --help".to_owned(),
+                "superaligned graph schema import requires --file or --input".to_owned(),
+                "see superaligned graph schema import --help".to_owned(),
             ]);
         }
     };
@@ -712,7 +833,7 @@ async fn run_import(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         Ok(b) => b,
         Err(e) => return CommandResult::fail(vec![e]),
     };
-    format_import_result("imported ontology into", &graph, &import_body, want_json)
+    format_import_result("imported schema into", &graph, &import_body, want_json)
 }
 
 pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
@@ -729,7 +850,7 @@ pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
         Some("get") => run_get(&rest[1..], explicit_config, sys).await,
         Some("import") => run_import(&rest[1..], explicit_config, sys).await,
         Some(other) => {
-            let mut err = vec![format!("unknown graph ontology command: {other}")];
+            let mut err = vec![format!("unknown graph schema command: {other}")];
             err.extend(ontology_help());
             CommandResult::fail(err)
         }
@@ -743,7 +864,7 @@ pub async fn run_graph_create(
 ) -> CommandResult {
     let (pos, flags) = match parse_mixed(
         rest,
-        &["--name", "--ontology", SCHEMA_FLAG, "--input", "--url"],
+        &["--name", SCHEMA_FLAG, OLD_SCHEMA_FLAG, "--input", "--url"],
         &[USE_FLAG, HELP],
     ) {
         Ok(v) => v,
@@ -777,19 +898,38 @@ pub async fn run_graph_create(
     if let Some(name) = last_of(&flags, "--name") {
         args.insert("name".to_owned(), Value::String(name.to_owned()));
     }
-    let schema_path = last_of(&flags, SCHEMA_FLAG);
-    let onto_flag = last_of(&flags, "--ontology");
-    if schema_path.is_some() && (onto_flag.is_some() || args.contains_key("ontology")) {
-        return CommandResult::fail(vec!["cannot use both --schema and --ontology".to_owned()]);
-    }
-    if let Some(onto_raw) = onto_flag {
-        match parse_ontology_value(onto_raw, true) {
-            Ok(v) => {
-                args.insert("ontology".to_owned(), v);
-            }
-            Err(e) => return CommandResult::fail(vec![e]),
+    if let Some(input) = args.remove("schema").filter(|v| !v.is_null()) {
+        let old = args.insert("ontology".to_owned(), input.clone());
+        if old.is_some_and(|v| !v.is_null() && v != input) {
+            return CommandResult::fail(vec![
+                "schema and ontology must match when both are given".to_owned(),
+            ]);
         }
     }
+    let flag_schema = last_of(&flags, SCHEMA_FLAG);
+    let flag_old = last_of(&flags, OLD_SCHEMA_FLAG);
+    if flag_schema.is_some() && flag_old.is_some() {
+        return CommandResult::fail(vec![BOTH_FLAGS.to_owned()]);
+    }
+    if flag_schema.is_some() && args.contains_key("ontology") {
+        return CommandResult::fail(vec![
+            "cannot use both --schema and a schema in --input".to_owned(),
+        ]);
+    }
+    let parsed = match (flag_schema, flag_old) {
+        (Some(raw), _) => Some(parse_schema_arg(raw, true)),
+        (None, Some(raw)) => Some(parse_ontology_value(raw, true).map(SchemaArg::Spec)),
+        (None, None) => None,
+    };
+    let doc = match parsed.transpose() {
+        Ok(Some(SchemaArg::Doc(doc))) => Some(doc),
+        Ok(Some(SchemaArg::Spec(v))) => {
+            args.insert("ontology".to_owned(), v);
+            None
+        }
+        Ok(None) => None,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
     let Some(name) = args
         .get("name")
         .and_then(Value::as_str)
@@ -809,49 +949,21 @@ pub async fn run_graph_create(
     };
     let token = token_of(&base, sys);
 
-    if let Some(path) = schema_path {
+    if let Some(doc) = doc {
         let valid_name = match parse_graph_name(&name) {
             Ok(g) => g.as_str().to_owned(),
             Err(e) => return CommandResult::fail(vec![e]),
         };
-        let profile = format!("{valid_name}_ontology");
-        if let Err(e) = parse_graph_name(&profile) {
-            return CommandResult::fail(vec![format!(
-                "cannot derive paired ontology profile name '{profile}': {e}"
-            )]);
-        }
-        let doc = match load_ontology_doc(path) {
-            Ok(d) => d,
+        let paired = match import_paired_profile(&base, &token, &valid_name, &doc, false).await {
+            Ok(p) => p,
             Err(e) => return CommandResult::fail(vec![e]),
         };
-
-        let mut profile_args = Map::new();
-        profile_args.insert("name".to_owned(), Value::String(profile.clone()));
-        profile_args.insert("ontology".to_owned(), Value::String("metamodel".to_owned()));
-        if let Err(e) = call_mcp_raw(&base, &token, "graph_create", profile_args).await {
-            return CommandResult::fail(vec![e.into_message()]);
-        }
-
-        let import_body = match import_doc_to_profile(&base, &token, &profile, &doc).await {
-            Ok(b) => b,
-            Err(e) => {
-                delete_graph_quietly(&base, &token, &profile).await;
-                return CommandResult::fail(vec![e]);
-            }
-        };
-        let rev = serde_json::from_str::<Value>(&import_body)
-            .ok()
-            .and_then(|v| v.get("revision").and_then(Value::as_i64));
-        let binding = match rev {
-            Some(r) => json!({ "graph": profile, "revision": r }),
-            None => json!({ "graph": profile }),
-        };
-        args.insert("ontology".to_owned(), binding);
+        args.insert("ontology".to_owned(), paired.binding);
 
         let body = match call_mcp_raw(&base, &token, "graph_create", args).await {
             Ok(b) => b,
             Err(e) => {
-                delete_graph_quietly(&base, &token, &profile).await;
+                delete_graph_quietly(&base, &token, &paired.name).await;
                 return CommandResult::fail(vec![e.into_message()]);
             }
         };

@@ -982,6 +982,8 @@ mod tests {
             "graph_delete",
             "graph_gc",
             "graph_rename",
+            "schema_import",
+            "schema_bind",
             "ontology_import",
             "ontology_bind",
             "playbook_report",

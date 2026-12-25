@@ -299,12 +299,12 @@ async fn help_and_usage_leave_the_home_untouched() {
         &["update", "--help"],
         &["graph", "--help"],
         &["graph", "create", "--help"],
-        &["graph", "ontology", "--help"],
-        &["graph", "ontology", "list", "--help"],
-        &["graph", "ontology", "create", "--help"],
-        &["graph", "ontology", "bind", "--help"],
-        &["graph", "ontology", "get", "--help"],
-        &["graph", "ontology", "import", "--help"],
+        &["graph", "schema", "--help"],
+        &["graph", "schema", "list", "--help"],
+        &["graph", "schema", "create", "--help"],
+        &["graph", "schema", "bind", "--help"],
+        &["graph", "schema", "get", "--help"],
+        &["graph", "schema", "import", "--help"],
         &["graph", "use", "--help"],
         &["graph", "current", "--help"],
         &["graph", "stats", "--help"],
@@ -507,7 +507,7 @@ async fn multi_graph_use_current_create_and_delete_work_end_to_end() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server() {
+async fn cli_schema_profiles_and_graph_create_schema_work_against_live_server() {
     use serde_json::{Value, json};
     use superaligned_engine::server::boot::{BootOpts, boot};
     use superaligned_engine::service::config::parse_config;
@@ -533,12 +533,12 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
     let url = format!("http://127.0.0.1:{}", live.port());
 
     let listed = ws
-        .run(&["graph", "ontology", "list", "--json", "--url", &url])
+        .run(&["graph", "schema", "list", "--json", "--url", &url])
         .await;
     assert_eq!(listed.exit_code, 0, "{:?}", listed.err);
     let list_doc: Value = serde_json::from_str(&listed.out[0]).unwrap_or(Value::Null);
     assert!(
-        list_doc["ontologies"]
+        list_doc["schemas"]
             .as_array()
             .into_iter()
             .flatten()
@@ -548,13 +548,13 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
     );
 
     let coding_path = format!(
-        "{}/../../docs/ontologies/coding.yaml",
+        "{}/../../docs/schemas/coding.yaml",
         env!("CARGO_MANIFEST_DIR")
     );
     let created_prof = ws
         .run(&[
             "graph",
-            "ontology",
+            "schema",
             "create",
             "coding_prof",
             "--file",
@@ -565,7 +565,7 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
         .await;
     assert_eq!(created_prof.exit_code, 0, "{:?}", created_prof.err);
     assert!(
-        created_prof.out[0].contains("created ontology profile coding_prof at rev 1"),
+        created_prof.out[0].contains("created schema profile coding_prof at rev 1"),
         "{:?}",
         created_prof.out
     );
@@ -573,7 +573,7 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
     let cloned = ws
         .run(&[
             "graph",
-            "ontology",
+            "schema",
             "create",
             "cloned_def",
             "--from",
@@ -584,7 +584,7 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
         .await;
     assert_eq!(cloned.exit_code, 0, "{:?}", cloned.err);
     assert!(
-        cloned.out[0].contains("created ontology profile cloned_def at rev 1"),
+        cloned.out[0].contains("created schema profile cloned_def at rev 1"),
         "{:?}",
         cloned.out
     );
@@ -594,7 +594,7 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
             "graph",
             "create",
             "eng_app",
-            "--ontology",
+            "--schema",
             "coding_prof@1",
             "--use",
             "--url",
@@ -607,17 +607,57 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
         created_shorthand.err
     );
     let eng_doc: Value = serde_json::from_str(&created_shorthand.out[0]).unwrap_or(Value::Null);
-    assert_eq!(eng_doc["ontology"]["mode"], "pinned");
-    assert_eq!(eng_doc["ontology"]["graph"], "coding_prof");
-    assert_eq!(eng_doc["ontology"]["revision"], 1);
+    assert_eq!(eng_doc["schema"]["mode"], "pinned");
+    assert_eq!(eng_doc["schema"]["graph"], "coding_prof");
+    assert_eq!(eng_doc["schema"]["revision"], 1);
     assert_eq!(ws.run(&["graph", "current"]).await.out, ["eng_app"]);
 
-    let rebound = ws
+    let to_file = ws
+        .run(&[
+            "graph",
+            "schema",
+            "bind",
+            "eng_app",
+            &coding_path,
+            "--url",
+            &url,
+        ])
+        .await;
+    assert_eq!(
+        to_file.out,
+        ["bound graph eng_app to eng_app_schema@1"],
+        "{:?}",
+        to_file.err
+    );
+    let old_names = ws
         .run(&[
             "graph",
             "ontology",
             "bind",
             "--ontology",
+            "default",
+            "--url",
+            &url,
+        ])
+        .await;
+    assert_eq!(old_names.exit_code, 0, "{:?}", old_names.err);
+    assert!(
+        old_names.out[0].starts_with("bound graph eng_app to default@"),
+        "{:?}",
+        old_names.out
+    );
+    let label = old_names.out[0].rsplit(' ').next().unwrap_or_default();
+    let by_label = ws
+        .run(&["graph", "schema", "bind", "eng_app", label, "--url", &url])
+        .await;
+    assert_eq!(by_label.out, old_names.out, "{:?}", by_label.err);
+
+    let rebound = ws
+        .run(&[
+            "graph",
+            "schema",
+            "bind",
+            "--schema",
             "cloned_def",
             "--url",
             &url,
@@ -628,7 +668,7 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
 
     let exported = ws
         .run(&[
-            "graph", "ontology", "get", "--graph", "default", "--url", &url,
+            "graph", "schema", "get", "--graph", "default", "--url", &url,
         ])
         .await;
     assert_eq!(exported.exit_code, 0, "{:?}", exported.err);
@@ -642,7 +682,7 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
     let reimported = ws
         .run(&[
             "graph",
-            "ontology",
+            "schema",
             "import",
             "--graph",
             "cloned_def",
@@ -654,13 +694,13 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
         .await;
     assert_eq!(reimported.exit_code, 0, "{:?}", reimported.err);
     assert!(
-        reimported.out[0].contains("imported ontology into cloned_def at rev 2"),
+        reimported.out[0].contains("imported schema into cloned_def at rev 2"),
         "{:?}",
         reimported.out
     );
     let exported_json = ws
         .run(&[
-            "graph", "ontology", "get", "--graph", "default", "--json", "--url", &url,
+            "graph", "schema", "get", "--graph", "default", "--json", "--url", &url,
         ])
         .await;
     assert_eq!(exported_json.exit_code, 0, "{:?}", exported_json.err);
@@ -668,7 +708,7 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
     assert!(exported_val["node_types"].is_array(), "{exported_val}");
 
     let team_path = format!(
-        "{}/../../docs/ontologies/team.yaml",
+        "{}/../../docs/schemas/team.yaml",
         env!("CARGO_MANIFEST_DIR")
     );
     let created_schema = ws
@@ -679,15 +719,15 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
     assert_eq!(created_schema.exit_code, 0, "{:?}", created_schema.err);
     let crm_doc: Value = serde_json::from_str(&created_schema.out[0]).unwrap_or(Value::Null);
     assert_eq!(crm_doc["name"], "crm_app");
-    assert_eq!(crm_doc["ontology"]["mode"], "pinned");
-    assert_eq!(crm_doc["ontology"]["graph"], "crm_app_ontology");
-    assert_eq!(crm_doc["ontology"]["revision"], 1);
+    assert_eq!(crm_doc["schema"]["mode"], "pinned");
+    assert_eq!(crm_doc["schema"]["graph"], "crm_app_schema");
+    assert_eq!(crm_doc["schema"]["revision"], 1);
     assert_eq!(ws.run(&["graph", "current"]).await.out, ["crm_app"]);
 
     let stats_human = ws.run(&["graph", "stats", "--url", &url]).await;
     assert_eq!(stats_human.exit_code, 0, "{:?}", stats_human.err);
     assert!(
-        stats_human.out[0].contains("graph: crm_app (rev 0, ontology: crm_app_ontology@1)"),
+        stats_human.out[0].contains("graph: crm_app (rev 0, schema: crm_app_schema@1)"),
         "{:?}",
         stats_human.out
     );
@@ -719,9 +759,10 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
             "cloned_def",
             "coding_prof",
             "crm_app",
-            "crm_app_ontology",
+            "crm_app_schema",
             "default",
             "eng_app",
+            "eng_app_schema",
             "ontology_default",
         ],
         "{all_val}"
@@ -734,33 +775,34 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
     };
     let crm_stats = by_name("crm_app");
     assert_eq!(crm_stats["revision"], 0);
-    assert_eq!(crm_stats["ontology"]["mode"], "pinned");
-    assert_eq!(crm_stats["ontology"]["graph"], "crm_app_ontology");
-    assert_eq!(crm_stats["ontology"]["revision"], 1);
+    assert_eq!(crm_stats["schema"]["mode"], "pinned");
+    assert_eq!(crm_stats["ontology"], crm_stats["schema"]);
+    assert_eq!(crm_stats["schema"]["graph"], "crm_app_schema");
+    assert_eq!(crm_stats["schema"]["revision"], 1);
     assert_eq!(crm_stats["nodes"], 0);
     assert_eq!(crm_stats["untyped_nodes"], 0);
     assert_eq!(crm_stats["edges"], 0);
 
     let eng_stats = by_name("eng_app");
     assert_eq!(eng_stats["revision"], 0);
-    assert_eq!(eng_stats["ontology"]["mode"], "pinned");
-    assert_eq!(eng_stats["ontology"]["graph"], "cloned_def");
-    assert_eq!(eng_stats["ontology"]["revision"], 1);
+    assert_eq!(eng_stats["schema"]["mode"], "pinned");
+    assert_eq!(eng_stats["schema"]["graph"], "cloned_def");
+    assert_eq!(eng_stats["schema"]["revision"], 1);
     assert_eq!(eng_stats["nodes"], 0);
     assert_eq!(eng_stats["untyped_nodes"], 0);
     assert_eq!(eng_stats["edges"], 0);
 
     let default_stats = by_name("default");
     assert_eq!(default_stats["revision"], 0);
-    assert_eq!(default_stats["ontology"]["mode"], "pinned");
-    assert_eq!(default_stats["ontology"]["graph"], "ontology_default");
+    assert_eq!(default_stats["schema"]["mode"], "pinned");
+    assert_eq!(default_stats["schema"]["graph"], "ontology_default");
     assert_eq!(default_stats["nodes"], 0);
     assert_eq!(default_stats["untyped_nodes"], 0);
     assert_eq!(default_stats["edges"], 0);
 
     let cloned_stats = by_name("cloned_def");
     assert_eq!(cloned_stats["revision"], 2);
-    assert_eq!(cloned_stats["ontology"]["mode"], "metamodel");
+    assert_eq!(cloned_stats["schema"]["mode"], "metamodel");
     assert!(
         cloned_stats["nodes"].as_u64().is_some_and(|n| n > 0),
         "{cloned_stats}"
@@ -768,15 +810,15 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
 
     let coding_stats = by_name("coding_prof");
     assert_eq!(coding_stats["revision"], 1);
-    assert_eq!(coding_stats["ontology"]["mode"], "metamodel");
+    assert_eq!(coding_stats["schema"]["mode"], "metamodel");
     assert!(
         coding_stats["nodes"].as_u64().is_some_and(|n| n > 0),
         "{coding_stats}"
     );
 
-    let crm_onto_stats = by_name("crm_app_ontology");
+    let crm_onto_stats = by_name("crm_app_schema");
     assert_eq!(crm_onto_stats["revision"], 1);
-    assert_eq!(crm_onto_stats["ontology"]["mode"], "metamodel");
+    assert_eq!(crm_onto_stats["schema"]["mode"], "metamodel");
     assert!(
         crm_onto_stats["nodes"].as_u64().is_some_and(|n| n > 0),
         "{crm_onto_stats}"
@@ -787,7 +829,7 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
         onto_def_stats["revision"].as_i64().is_some_and(|r| r >= 1),
         "{onto_def_stats}"
     );
-    assert_eq!(onto_def_stats["ontology"]["mode"], "metamodel");
+    assert_eq!(onto_def_stats["schema"]["mode"], "metamodel");
     assert!(
         onto_def_stats["nodes"].as_u64().is_some_and(|n| n > 0),
         "{onto_def_stats}"
@@ -804,13 +846,16 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
     let header_cols: Vec<&str> = stats_all_human.out[0].split_whitespace().collect();
     assert_eq!(
         header_cols,
-        vec!["GRAPH", "REV", "ONTOLOGY", "NODES", "UNTYPED", "EDGES"]
+        vec!["GRAPH", "REV", "SCHEMA", "NODES", "UNTYPED", "EDGES"]
     );
     for (idx, entry) in all_graphs.iter().enumerate() {
-        let expected_onto = match entry["ontology"]["mode"].as_str() {
+        let expected_schema = match entry["schema"]["mode"].as_str() {
             Some("pinned") => {
-                let g = entry["ontology"]["graph"].as_str().unwrap_or("unknown");
-                match entry["ontology"]["revision"].as_i64() {
+                let g = match entry["schema"]["graph"].as_str() {
+                    Some("ontology_default") => "default",
+                    g => g.unwrap_or("unknown"),
+                };
+                match entry["schema"]["revision"].as_i64() {
                     Some(rev) => format!("{g}@{rev}"),
                     None => g.to_owned(),
                 }
@@ -818,19 +863,24 @@ async fn cli_ontology_profiles_and_graph_create_schema_work_against_live_server(
             Some(mode) => mode.to_owned(),
             None => "unset".to_owned(),
         };
-        let expected_cols = vec![
-            entry["graph"].as_str().unwrap_or_default().to_owned(),
+        let expected_graph = match entry["graph"].as_str() {
+            Some("ontology_default") => "default schema",
+            g => g.unwrap_or_default(),
+        };
+        let expected_cols = [
+            expected_graph.to_owned(),
             entry["revision"].as_i64().unwrap_or(0).to_string(),
-            expected_onto,
+            expected_schema,
             entry["nodes"].as_u64().unwrap_or(0).to_string(),
             entry["untyped_nodes"].as_u64().unwrap_or(0).to_string(),
             entry["edges"].as_u64().unwrap_or(0).to_string(),
         ];
-        let actual_cols: Vec<String> = stats_all_human.out[idx + 1]
-            .split_whitespace()
-            .map(ToOwned::to_owned)
-            .collect();
-        assert_eq!(actual_cols, expected_cols, "row {idx} mismatch");
+        let actual_cols: Vec<&str> = stats_all_human.out[idx + 1].split_whitespace().collect();
+        assert_eq!(
+            actual_cols.join(" "),
+            expected_cols.join(" "),
+            "row {idx} mismatch"
+        );
     }
 
     let gc_dry_json = ws

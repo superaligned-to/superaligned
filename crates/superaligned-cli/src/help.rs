@@ -83,7 +83,7 @@ const TOP: &[(&str, Rows)] = &[
             ),
             (
                 "graph <action>",
-                "Manage graphs, nodes, edges, ontology, and stats",
+                "Manage graphs, nodes, edges, schema, and stats",
             ),
             (
                 "playbooks [action]",
@@ -1659,15 +1659,15 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "graph" => Page {
             usage: &["graph <action> [arguments] [options]"],
-            about: "Manage knowledge graphs, ontology profiles, nodes, edges, lexical search, structured queries, and traversal.",
+            about: "Manage knowledge graphs, schema profiles, nodes, edges, lexical search, structured queries, and traversal.",
             sections: &[
                 (
                     "Graphs",
                     &[
-                        ("list", "List all graphs and their ontology bindings"),
+                        ("list", "List all graphs and their schema bindings"),
                         (
                             "create <name>",
-                            "Create a named graph (optionally with --schema)",
+                            "Create a named graph (--schema takes a file or spec)",
                         ),
                         ("get [graph]", "Inspect metadata, binding, and revision"),
                         (
@@ -1687,10 +1687,10 @@ pub fn page(topic: &str) -> Option<Page> {
                     ],
                 ),
                 (
-                    "Ontology",
+                    "Schema",
                     &[(
-                        "ontology <action>",
-                        "List, create, inspect, import, or bind ontologies",
+                        "schema <action>",
+                        "List, create, inspect, import, or bind schemas",
                     )],
                 ),
                 (
@@ -1776,40 +1776,40 @@ pub fn page(topic: &str) -> Option<Page> {
             example: Some("superaligned graph gc default --dry-run"),
             footer: None,
         },
-        "graph ontology" => Page {
-            usage: &["graph ontology <action> [arguments] [options]"],
-            about: "List, create, inspect, import, and bind YAML ontology profiles for knowledge graphs.",
+        "graph schema" => Page {
+            usage: &["graph schema <action> [arguments] [options]"],
+            about: "List, create, inspect, import, and bind YAML schema profiles for knowledge graphs.",
             sections: &[
                 (
                     "Commands",
                     &[
-                        ("list", "List ontology profiles and revisions"),
-                        ("create <profile>", "Create an ontology profile"),
-                        ("bind [graph] <ontology>", "Bind a graph to an ontology"),
-                        ("get [graph]", "Inspect a graph's ontology as YAML or JSON"),
+                        ("list", "List schema profiles and revisions"),
+                        ("create <profile>", "Create a schema profile"),
+                        ("bind [graph] <schema>", "Bind a graph to a schema"),
+                        ("get [graph]", "Inspect a graph's schema as YAML or JSON"),
                         (
                             "import [graph]",
-                            "Import a YAML ontology document into a profile",
+                            "Import a YAML schema document into a profile",
                         ),
                     ],
                 ),
                 ("Options", &[HELP_ROW]),
             ],
             note: None,
-            example: Some("superaligned graph ontology get default"),
+            example: Some("superaligned graph schema get default"),
             footer: Some(
-                "Run `superaligned graph ontology <action> --help` for an action's options.",
+                "Run `superaligned graph schema <action> --help` for an action's options.",
             ),
         },
-        "graph ontology list" => Page {
-            usage: &["graph ontology list [options]"],
-            about: "List ontology profiles and their current revisions.",
+        "graph schema list" => Page {
+            usage: &["graph schema list [options]"],
+            about: "List schema profiles and their current revisions.",
             sections: &[(
                 "Options",
                 &[
                     ("--limit <n>", "Maximum profiles to return (default: 50)"),
                     ("--offset <n>", "Number of profiles to skip (default: 0)"),
-                    ("--all", "Return all ontology profiles without pagination"),
+                    ("--all", "Return all schema profiles without pagination"),
                     JSON_ROW,
                     URL_ROW,
                     CONFIG_ROW,
@@ -1817,17 +1817,17 @@ pub fn page(topic: &str) -> Option<Page> {
                 ],
             )],
             note: None,
-            example: Some("superaligned graph ontology list"),
+            example: Some("superaligned graph schema list"),
             footer: None,
         },
-        "graph ontology create" => Page {
-            usage: &["graph ontology create <profile> [options]"],
-            about: "Create an ontology profile, optionally seeded from a YAML file or an existing graph.",
+        "graph schema create" => Page {
+            usage: &["graph schema create <profile> [options]"],
+            about: "Create a schema profile, optionally seeded from a YAML file or an existing graph.",
             sections: &[(
                 "Options",
                 &[
-                    ("--file <path>", "Import ontology YAML from a file or -"),
-                    ("--from <graph>", "Clone the ontology of an existing graph"),
+                    ("--file <path>", "Import schema YAML from a file or -"),
+                    ("--from <graph>", "Clone the schema of an existing graph"),
                     JSON_ROW,
                     URL_ROW,
                     CONFIG_ROW,
@@ -1835,19 +1835,19 @@ pub fn page(topic: &str) -> Option<Page> {
                 ],
             )],
             note: None,
-            example: Some("superaligned graph ontology create coding_profile --file coding.yaml"),
+            example: Some("superaligned graph schema create coding_profile --file coding.yaml"),
             footer: None,
         },
-        "graph ontology get" => Page {
-            usage: &["graph ontology get [graph] [options]"],
-            about: "Inspect the effective node and edge type definitions of a graph's ontology.",
+        "graph schema get" => Page {
+            usage: &["graph schema get [graph] [options]"],
+            about: "Inspect the effective node and edge type definitions of a graph's schema.",
             sections: &[(
                 "Options",
                 &[
                     ("--graph <name>", "Graph name (default: active graph)"),
                     (
                         "--revision <integer>",
-                        "Optional non-negative ontology revision",
+                        "Optional non-negative schema revision",
                     ),
                     ("--json", "Print JSON output instead of YAML"),
                     URL_ROW,
@@ -1856,23 +1856,23 @@ pub fn page(topic: &str) -> Option<Page> {
                 ],
             )],
             note: None,
-            example: Some("superaligned graph ontology get default"),
+            example: Some("superaligned graph schema get default"),
             footer: None,
         },
-        "graph ontology import" => Page {
-            usage: &["graph ontology import [graph] [options]"],
-            about: "Import a YAML ontology document into an ontology profile graph.",
+        "graph schema import" => Page {
+            usage: &["graph schema import [graph] [options]"],
+            about: "Import a YAML schema document into a schema profile graph.",
             sections: &[(
                 "Options",
                 &[
                     (
                         "--graph <name>",
-                        "Target ontology graph (default: active graph)",
+                        "Target schema graph (default: active graph)",
                     ),
-                    ("--file <path>", "Import ontology YAML from a file or -"),
+                    ("--file <path>", "Import schema YAML from a file or -"),
                     (
                         "--input <@file|yaml|->",
-                        "Pass ontology YAML or JSON as @file, inline text, or -",
+                        "Pass schema YAML or JSON as @file, inline text, or -",
                     ),
                     JSON_ROW,
                     URL_ROW,
@@ -1881,14 +1881,12 @@ pub fn page(topic: &str) -> Option<Page> {
                 ],
             )],
             note: None,
-            example: Some(
-                "superaligned graph ontology import ontology_default --file default.yaml",
-            ),
+            example: Some("superaligned graph schema import coding_profile --file coding.yaml"),
             footer: None,
         },
-        "graph ontology bind" => Page {
-            usage: &["graph ontology bind [graph] <ontology> [options]"],
-            about: "Bind a graph to an ontology profile or schemaless mode.",
+        "graph schema bind" => Page {
+            usage: &["graph schema bind [graph] <schema> [options]"],
+            about: "Bind a graph to a schema profile, a schema YAML file, or schemaless mode.",
             sections: &[(
                 "Options",
                 &[
@@ -1897,8 +1895,8 @@ pub fn page(topic: &str) -> Option<Page> {
                         "Target graph name (default: active graph)",
                     ),
                     (
-                        "--ontology <spec>",
-                        "default, none, <profile>, <profile>@<rev>, or JSON",
+                        "--schema <file|spec>",
+                        "Schema YAML file (imported as <graph>_schema), or default, none, <profile>, <profile>@<rev>, or JSON",
                     ),
                     JSON_ROW,
                     URL_ROW,
@@ -1907,12 +1905,12 @@ pub fn page(topic: &str) -> Option<Page> {
                 ],
             )],
             note: None,
-            example: Some("superaligned graph ontology bind default coding_profile"),
+            example: Some("superaligned graph schema bind default coding_profile"),
             footer: None,
         },
         "playbooks" => Page {
             usage: &["playbooks [action] [options]"],
-            about: "Inspect, verify, stale, remove, and measure cross-harness reuse for ontology-driven structured playbooks.",
+            about: "Inspect, verify, stale, remove, and measure cross-harness reuse for schema-driven structured playbooks.",
             sections: &[
                 (
                     "Actions",
@@ -1953,7 +1951,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "playbooks list" => Page {
             usage: &["playbooks [list] [options]"],
-            about: "List structured playbooks or custom ontology composite procedures.",
+            about: "List structured playbooks or custom schema composite procedures.",
             sections: &[(
                 "Options",
                 &[
@@ -2230,7 +2228,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "migrate" => Page {
             usage: &["migrate cloud [options]"],
-            about: "Migrate local memory graphs, entities, playbooks, custom ontologies, and edges losslessly to Superaligned Personal Cloud with resumable checkpoints.",
+            about: "Migrate local memory graphs, entities, playbooks, custom schemas, and edges losslessly to Superaligned Personal Cloud with resumable checkpoints.",
             sections: &[
                 (
                     "Targets",
@@ -2305,7 +2303,7 @@ pub fn page(topic: &str) -> Option<Page> {
                 "events list [options]",
                 "events usage [options]",
             ],
-            about: "Append durable graph events that atomically fold ontology signals, or stream the resumable event log.",
+            about: "Append durable graph events that atomically fold schema signals, or stream the resumable event log.",
             sections: &[
                 (
                     "Commands",
@@ -2332,7 +2330,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "events emit" => Page {
             usage: &["events emit <kind> [options]"],
-            about: "Append an immutable event to the graph event log and fold matching ontology signals onto target nodes.",
+            about: "Append an immutable event to the graph event log and fold matching schema signals onto target nodes.",
             sections: &[(
                 "Options",
                 &[
@@ -2459,12 +2457,12 @@ mod tests {
         "graph current",
         "graph stats",
         "graph gc",
-        "graph ontology",
-        "graph ontology list",
-        "graph ontology create",
-        "graph ontology get",
-        "graph ontology import",
-        "graph ontology bind",
+        "graph schema",
+        "graph schema list",
+        "graph schema create",
+        "graph schema get",
+        "graph schema import",
+        "graph schema bind",
         "playbooks",
         "playbooks list",
         "playbooks show",

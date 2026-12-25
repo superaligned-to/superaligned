@@ -96,15 +96,15 @@ fn parse_and_validate_doc_accepts_yaml_and_json_and_rejects_invalid() {
         ),
         (
             "coding.yaml",
-            include_str!("../../../../../docs/ontologies/coding.yaml"),
+            include_str!("../../../../../docs/schemas/coding.yaml"),
         ),
         (
             "personal.yaml",
-            include_str!("../../../../../docs/ontologies/personal.yaml"),
+            include_str!("../../../../../docs/schemas/personal.yaml"),
         ),
         (
             "team.yaml",
-            include_str!("../../../../../docs/ontologies/team.yaml"),
+            include_str!("../../../../../docs/schemas/team.yaml"),
         ),
     ] {
         let doc = parse_and_validate_doc(raw, label).unwrap_or_else(|e| panic!("{e}"));
@@ -116,7 +116,7 @@ fn parse_and_validate_doc_accepts_yaml_and_json_and_rejects_invalid() {
     let bad_syntax = parse_and_validate_doc("node_types: [", "bad.yaml")
         .err()
         .unwrap_or_default();
-    assert!(bad_syntax.contains("invalid ontology YAML"), "{bad_syntax}");
+    assert!(bad_syntax.contains("invalid schema YAML"), "{bad_syntax}");
     for non_map in ["", "- item\n", "42\n"] {
         let err = parse_and_validate_doc(non_map, "nonmap.yaml")
             .err()
@@ -136,12 +136,12 @@ fn parse_and_validate_doc_accepts_yaml_and_json_and_rejects_invalid() {
 async fn help_commands_succeed_without_network() {
     let s = temp_sys("help");
     for argv in [
-        &["graph", "ontology", "--help"][..],
-        &["graph", "ontology", "list", "--help"],
-        &["graph", "ontology", "create", "--help"],
-        &["graph", "ontology", "bind", "--help"],
-        &["graph", "ontology", "get", "--help"],
-        &["graph", "ontology", "import", "--help"],
+        &["graph", "schema", "--help"][..],
+        &["graph", "schema", "list", "--help"],
+        &["graph", "schema", "create", "--help"],
+        &["graph", "schema", "bind", "--help"],
+        &["graph", "schema", "get", "--help"],
+        &["graph", "schema", "import", "--help"],
         &["graph", "create", "--help"],
     ] {
         let res = run_tool_cli(&strs(argv), None, &s)
@@ -150,27 +150,33 @@ async fn help_commands_succeed_without_network() {
         assert_eq!(res.exit_code, 0, "{argv:?}: {:?}", res.err);
         assert!(!res.out.is_empty(), "{argv:?}");
     }
-    let bare = run_tool_cli(&strs(&["graph", "ontology"]), None, &s)
+    let bare = run_tool_cli(&strs(&["graph", "schema"]), None, &s)
         .await
         .unwrap_or_else(|| panic!("bare"));
     assert_eq!(bare.exit_code, 1);
-    assert!(bare.out.join("\n").contains("superaligned graph ontology"));
+    assert!(bare.out.join("\n").contains("superaligned graph schema"));
 
     let create_help = run_tool_cli(&strs(&["graph", "create", "--help"]), None, &s)
         .await
         .unwrap_or_else(|| panic!("create help"))
         .out
         .join("\n");
-    assert!(create_help.contains("--schema <file>"), "{create_help}");
+    assert!(
+        create_help.contains("--schema <file|spec>"),
+        "{create_help}"
+    );
     assert!(create_help.contains("YAML"), "{create_help}");
-    assert!(create_help.contains("--ontology <spec>"), "{create_help}");
+    assert!(
+        !create_help.to_lowercase().contains("ontology"),
+        "{create_help}"
+    );
     assert!(create_help.contains("--use"), "{create_help}");
 
     let _ = std::fs::remove_dir_all(&s.home);
 }
 
 #[tokio::test]
-async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tools() {
+async fn schema_list_create_bind_and_graph_create_workflows_call_expected_tools() {
     let calls: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
     let calls_srv = Arc::clone(&calls);
     let stub = serve(move |req| {
@@ -248,7 +254,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     write_saved_graph(&s.home, "eng").unwrap_or_else(|e| panic!("{e}"));
 
     let listed = run_tool_cli(
-        &strs(&["graph", "ontology", "list", "--url", &stub.url]),
+        &strs(&["graph", "schema", "list", "--url", &stub.url]),
         None,
         &s,
     )
@@ -258,17 +264,14 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     assert!(listed.err.is_empty());
     let text = listed.out.join("\n");
     assert!(text.contains("coding") && text.contains("rev 2"), "{text}");
+    assert_eq!(listed.out.len(), 2, "{text}");
     assert!(
-        text.contains("ontology_default") && text.contains("rev 1"),
-        "{text}"
-    );
-    assert!(
-        !listed.out.iter().any(|line| line.starts_with("default ")),
+        listed.out[1].starts_with("default ") && listed.out[1].ends_with("rev 1"),
         "{text}"
     );
 
     let listed_json = run_tool_cli(
-        &strs(&["graph", "ontology", "list", "--json", "--url", &stub.url]),
+        &strs(&["graph", "schema", "list", "--json", "--url", &stub.url]),
         None,
         &s,
     )
@@ -277,7 +280,9 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     assert_eq!(listed_json.exit_code, 0, "{:?}", listed_json.err);
     assert!(listed_json.err.is_empty());
     let parsed: Value = serde_json::from_str(&listed_json.out[0]).unwrap_or(Value::Null);
-    assert_eq!(parsed["ontologies"].as_array().map(Vec::len), Some(2));
+    assert_eq!(parsed["schemas"].as_array().map(Vec::len), Some(2));
+    assert_eq!(parsed["schemas"][1]["name"], "ontology_default");
+    assert_eq!(parsed["ontologies"], parsed["schemas"]);
     assert_eq!(parsed["has_more"], false);
 
     let schema_path = format!("{}/schema.yaml", s.home);
@@ -301,7 +306,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     let both_err = run_tool_cli(
         &strs(&[
             "graph",
-            "ontology",
+            "schema",
             "create",
             "bad_both",
             "--file",
@@ -322,7 +327,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     let created_file = run_tool_cli(
         &strs(&[
             "graph",
-            "ontology",
+            "schema",
             "create",
             "my_onto",
             "--file",
@@ -337,7 +342,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     .unwrap_or_else(|| panic!("create file"));
     assert_eq!(created_file.exit_code, 0, "{:?}", created_file.err);
     assert!(
-        created_file.out[0].contains("created ontology profile my_onto at rev 1"),
+        created_file.out[0].contains("created schema profile my_onto at rev 1"),
         "{:?}",
         created_file.out
     );
@@ -345,7 +350,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     let created_from = run_tool_cli(
         &strs(&[
             "graph",
-            "ontology",
+            "schema",
             "create",
             "cloned_onto",
             "--from",
@@ -365,13 +370,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
 
     let bound_active = run_tool_cli(
         &strs(&[
-            "graph",
-            "ontology",
-            "bind",
-            "--ontology",
-            "coding@2",
-            "--url",
-            &stub.url,
+            "graph", "schema", "bind", "--schema", "coding@2", "--url", &stub.url,
         ]),
         None,
         &s,
@@ -382,9 +381,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     assert_eq!(bound_active.out, ["bound graph eng to coding@2"]);
 
     let bound_pos = run_tool_cli(
-        &strs(&[
-            "graph", "ontology", "bind", "ops", "none", "--url", &stub.url,
-        ]),
+        &strs(&["graph", "schema", "bind", "ops", "none", "--url", &stub.url]),
         None,
         &s,
     )
@@ -398,7 +395,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
             "graph",
             "create",
             "svc_graph",
-            "--ontology",
+            "--schema",
             "coding@2",
             "--url",
             &stub.url,
@@ -455,7 +452,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
 
     let got_yaml = cli(
         &[
-            "graph", "ontology", "get", "--graph", "default", "--url", &stub.url,
+            "graph", "schema", "get", "--graph", "default", "--url", &stub.url,
         ],
         &s,
     )
@@ -471,7 +468,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     let roundtrip_create = cli(
         &[
             "graph",
-            "ontology",
+            "schema",
             "create",
             "rt_onto",
             "--file",
@@ -487,7 +484,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     let got_json = cli(
         &[
             "graph",
-            "ontology",
+            "schema",
             "get",
             "default",
             "--revision",
@@ -503,13 +500,13 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     let got_parsed: Value = serde_json::from_str(&got_json.out[0]).unwrap_or(Value::Null);
     assert_eq!(got_parsed["name"], "default");
 
-    let bad_rev = cli(&["graph", "ontology", "get", "--revision", "-1"], &s).await;
+    let bad_rev = cli(&["graph", "schema", "get", "--revision", "-1"], &s).await;
     assert_eq!(bad_rev.exit_code, 1);
 
     let imported_yaml = cli(
         &[
             "graph",
-            "ontology",
+            "schema",
             "import",
             "--graph",
             "coding",
@@ -523,7 +520,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     .await;
     assert_eq!(imported_yaml.exit_code, 0, "{:?}", imported_yaml.err);
     assert!(
-        imported_yaml.out[0].contains("imported ontology into coding at rev 1"),
+        imported_yaml.out[0].contains("imported schema into coding at rev 1"),
         "{:?}",
         imported_yaml.out
     );
@@ -531,7 +528,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     let at_json = format!("@{json_schema_path}");
     let imported_json_input = cli(
         &[
-            "graph", "ontology", "import", "--graph", "coding", "--input", &at_json, "--json",
+            "graph", "schema", "import", "--graph", "coding", "--input", &at_json, "--json",
             "--url", &stub.url,
         ],
         &s,
@@ -550,7 +547,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     let imported_inline = cli(
         &[
             "graph",
-            "ontology",
+            "schema",
             "import",
             "coding",
             "--input",
@@ -566,7 +563,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     let import_conflict = cli(
         &[
             "graph",
-            "ontology",
+            "schema",
             "import",
             "--graph",
             "coding",
@@ -581,7 +578,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
     assert_eq!(import_conflict.exit_code, 1);
     assert!(import_conflict.err[0].contains("cannot use both --file and --input"));
 
-    let import_missing = cli(&["graph", "ontology", "import", "--graph", "coding"], &s).await;
+    let import_missing = cli(&["graph", "schema", "import", "--graph", "coding"], &s).await;
     assert_eq!(import_missing.exit_code, 1);
     assert!(import_missing.err[0].contains("requires --file or --input"));
 
@@ -600,17 +597,17 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
             && args["ontology"] == json!({"graph": "coding", "revision": 2})
     }));
     assert!(recorded.iter().any(|(name, args)| {
-        name == "graph_create" && args["name"] == "crm_ontology" && args["ontology"] == "metamodel"
+        name == "graph_create" && args["name"] == "crm_schema" && args["ontology"] == "metamodel"
     }));
     assert!(
         recorded
             .iter()
-            .any(|(name, args)| { name == "ontology_import" && args["graph"] == "crm_ontology" })
+            .any(|(name, args)| { name == "ontology_import" && args["graph"] == "crm_schema" })
     );
     assert!(recorded.iter().any(|(name, args)| {
         name == "graph_create"
             && args["name"] == "crm"
-            && args["ontology"] == json!({"graph": "crm_ontology", "revision": 1})
+            && args["ontology"] == json!({"graph": "crm_schema", "revision": 1})
     }));
     assert!(recorded.iter().any(|(name, args)| {
         name == "ontology_bind"
@@ -622,7 +619,7 @@ async fn ontology_list_create_bind_and_graph_create_workflows_call_expected_tool
 }
 
 #[tokio::test]
-async fn ontology_list_supports_limit_offset_all_and_stderr_hint() {
+async fn schema_list_supports_limit_offset_all_and_stderr_hint() {
     let fetched_gets: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let gets_srv = Arc::clone(&fetched_gets);
     let stub = serve(move |req| {
@@ -663,7 +660,7 @@ async fn ontology_list_supports_limit_offset_all_and_stderr_hint() {
 
     let conflict = cli(
         &[
-            "graph", "ontology", "list", "--all", "--limit", "5", "--url", &stub.url,
+            "graph", "schema", "list", "--all", "--limit", "5", "--url", &stub.url,
         ],
         &s,
     )
@@ -673,7 +670,7 @@ async fn ontology_list_supports_limit_offset_all_and_stderr_hint() {
 
     let page_human = cli(
         &[
-            "graph", "ontology", "list", "--limit", "2", "--offset", "1", "--url", &stub.url,
+            "graph", "schema", "list", "--limit", "2", "--offset", "1", "--url", &stub.url,
         ],
         &s,
     )
@@ -685,7 +682,7 @@ async fn ontology_list_supports_limit_offset_all_and_stderr_hint() {
     assert_eq!(
         page_human.err,
         [
-            "showing 2 ontology profiles (offset 1); more available. Pass --offset 3 for the next page, --limit <n>, or --all for all results."
+            "showing 2 schema profiles (offset 1); more available. Pass --offset 3 for the next page, --limit <n>, or --all for all results."
         ]
     );
     assert_eq!(
@@ -694,25 +691,25 @@ async fn ontology_list_supports_limit_offset_all_and_stderr_hint() {
     );
 
     let default_json = cli(
-        &["graph", "ontology", "list", "--json", "--url", &stub.url],
+        &["graph", "schema", "list", "--json", "--url", &stub.url],
         &s,
     )
     .await;
     assert_eq!(default_json.exit_code, 0);
     let dj: Value = serde_json::from_str(&default_json.out[0]).unwrap_or(Value::Null);
-    assert_eq!(dj["ontologies"].as_array().map(Vec::len), Some(50));
+    assert_eq!(dj["schemas"].as_array().map(Vec::len), Some(50));
     assert_eq!(dj["has_more"], true);
     assert_eq!(dj["next_offset"], 50);
     assert_eq!(
         default_json.err,
         [
-            "showing 50 ontology profiles (offset 0); more available. Pass --offset 50 for the next page, --limit <n>, or --all for all results."
+            "showing 50 schema profiles (offset 0); more available. Pass --offset 50 for the next page, --limit <n>, or --all for all results."
         ]
     );
 
     let tail_json = cli(
         &[
-            "graph", "ontology", "list", "--offset", "50", "--json", "--url", &stub.url,
+            "graph", "schema", "list", "--offset", "50", "--json", "--url", &stub.url,
         ],
         &s,
     )
@@ -720,13 +717,13 @@ async fn ontology_list_supports_limit_offset_all_and_stderr_hint() {
     assert_eq!(tail_json.exit_code, 0);
     assert!(tail_json.err.is_empty());
     let tj: Value = serde_json::from_str(&tail_json.out[0]).unwrap_or(Value::Null);
-    assert_eq!(tj["ontologies"].as_array().map(Vec::len), Some(5));
+    assert_eq!(tj["schemas"].as_array().map(Vec::len), Some(5));
     assert_eq!(tj["has_more"], false);
     assert!(tj.get("next_offset").is_none());
 
     let all_json = cli(
         &[
-            "graph", "ontology", "list", "--all", "--json", "--url", &stub.url,
+            "graph", "schema", "list", "--all", "--json", "--url", &stub.url,
         ],
         &s,
     )
@@ -734,9 +731,330 @@ async fn ontology_list_supports_limit_offset_all_and_stderr_hint() {
     assert_eq!(all_json.exit_code, 0);
     assert!(all_json.err.is_empty());
     let aj: Value = serde_json::from_str(&all_json.out[0]).unwrap_or(Value::Null);
-    assert_eq!(aj["ontologies"].as_array().map(Vec::len), Some(55));
+    assert_eq!(aj["schemas"].as_array().map(Vec::len), Some(55));
     assert_eq!(aj["has_more"], false);
     assert!(aj.get("next_offset").is_none());
+
+    let _ = std::fs::remove_dir_all(&s.home);
+}
+
+#[test]
+fn a_schema_argument_is_a_file_when_it_names_one_and_a_spec_otherwise() {
+    let s = temp_sys("schema-arg");
+    let doc = format!("{}/doc.yaml", s.home);
+    let spec = format!("{}/spec.json", s.home);
+    let broken = format!("{}/broken.yaml", s.home);
+    std::fs::write(&doc, "node_types:\n  - name: service\n").unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(&spec, r#"{"graph": "team", "revision": 2}"#).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(&broken, "node_types: [").unwrap_or_else(|e| panic!("{e}"));
+
+    for raw in [doc.clone(), format!("@{doc}")] {
+        match parse_schema_arg(&raw, false) {
+            Ok(SchemaArg::Doc(d)) => assert_eq!(d.node_types.len(), 1),
+            other => panic!("{raw}: {other:?}"),
+        }
+    }
+    for (raw, want) in [
+        ("default", json!("default")),
+        ("none", json!("none")),
+        ("coding", json!({"graph": "coding"})),
+        ("coding@3", json!({"graph": "coding", "revision": 3})),
+        (
+            "default@3",
+            json!({"graph": "ontology_default", "revision": 3}),
+        ),
+        (
+            r#"{"graph":"team","revision":2}"#,
+            json!({"graph": "team", "revision": 2}),
+        ),
+        (&format!("@{spec}"), json!({"graph": "team", "revision": 2})),
+    ] {
+        match parse_schema_arg(raw, false) {
+            Ok(SchemaArg::Spec(v)) => assert_eq!(v, want, "{raw}"),
+            other => panic!("{raw}: {other:?}"),
+        }
+    }
+
+    let missing = format!("{}/missing.yaml", s.home);
+    for (raw, want) in [
+        (missing.as_str(), "no such file"),
+        (&format!("@{missing}"), "missing.yaml"),
+        (broken.as_str(), "invalid schema YAML"),
+        ("", "--schema requires a value"),
+        ("metamodel", "cannot bind an existing graph to metamodel"),
+    ] {
+        let err = parse_schema_arg(raw, false)
+            .err()
+            .unwrap_or_else(|| panic!("{raw} should fail"));
+        assert!(err.contains(want), "{raw}: {err}");
+        assert!(!err.contains("ontology"), "{raw}: {err}");
+    }
+
+    let _ = std::fs::remove_dir_all(&s.home);
+}
+
+type Calls = Arc<Mutex<Vec<(String, Value)>>>;
+
+async fn recording_stub(
+    profiles: &'static [&'static str],
+) -> (crate::commands::test_http::Stub, Calls) {
+    let calls: Calls = Arc::new(Mutex::new(Vec::new()));
+    let calls_srv = Arc::clone(&calls);
+    let stub = serve(move |req| {
+        let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let rpc: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let tool = rpc["params"]["name"].as_str().unwrap_or_default().to_owned();
+        let args = rpc["params"]["arguments"].clone();
+        if let Ok(mut guard) = calls_srv.lock() {
+            guard.push((tool.clone(), args.clone()));
+        }
+        let graph = args["graph"].as_str().unwrap_or_default();
+        if tool == "graph_get" && !profiles.contains(&graph) {
+            return (
+                200,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "error": {"code": -32602, "message": format!("graph {graph} does not exist"), "data": {"code": "not_found"}}
+                })
+                .to_string(),
+            );
+        }
+        if tool == "ontology_bind" && args["graph"] == "strict" {
+            return (
+                200,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "error": {"code": -32602, "message": "node n1 fails target schema"}
+                })
+                .to_string(),
+            );
+        }
+        ok_rpc(match tool.as_str() {
+            "ontology_import" => {
+                json!({"graph": graph, "revision": 4, "node_types": 1, "edge_types": 0})
+            }
+            "ontology_bind" => {
+                let binding = match &args["ontology"] {
+                    Value::Object(m) => {
+                        json!({"mode": "pinned", "graph": m["graph"], "revision": m.get("revision")})
+                    }
+                    Value::String(mode) if mode == "default" => {
+                        json!({"mode": "pinned", "graph": "ontology_default", "revision": 3})
+                    }
+                    mode => json!({"mode": mode}),
+                };
+                json!({"name": graph, "ontology": binding, "revision": 1})
+            }
+            _ => json!({"name": args["name"], "revision": 0}),
+        })
+    })
+    .await;
+    (stub, calls)
+}
+
+fn names(calls: &Calls) -> Vec<String> {
+    calls
+        .lock()
+        .map(|mut g| g.drain(..).map(|(name, _)| name).collect())
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn binding_a_file_imports_the_paired_profile_first() {
+    let (stub, calls) = recording_stub(&["known_schema"]).await;
+    let s = temp_sys("bind-file");
+    let doc = format!("{}/doc.yaml", s.home);
+    std::fs::write(&doc, "node_types:\n  - name: service\n").unwrap_or_else(|e| panic!("{e}"));
+
+    let fresh = cli(
+        &["graph", "schema", "bind", "eng", &doc, "--url", &stub.url],
+        &s,
+    )
+    .await;
+    assert_eq!(
+        fresh.out,
+        ["bound graph eng to eng_schema@4"],
+        "{:?}",
+        fresh.err
+    );
+    assert_eq!(
+        names(&calls),
+        [
+            "graph_get",
+            "graph_create",
+            "ontology_import",
+            "ontology_bind"
+        ]
+    );
+
+    let known = cli(
+        &[
+            "graph", "schema", "bind", "--graph", "known", "--schema", &doc, "--url", &stub.url,
+        ],
+        &s,
+    )
+    .await;
+    assert_eq!(
+        known.out,
+        ["bound graph known to known_schema@4"],
+        "{:?}",
+        known.err
+    );
+    assert_eq!(
+        names(&calls),
+        ["graph_get", "ontology_import", "ontology_bind"]
+    );
+
+    let refused = cli(
+        &[
+            "graph", "schema", "bind", "strict", &doc, "--url", &stub.url,
+        ],
+        &s,
+    )
+    .await;
+    assert_eq!(refused.exit_code, 1);
+    assert_eq!(refused.err, ["node n1 fails target schema"]);
+    assert_eq!(
+        names(&calls),
+        [
+            "graph_get",
+            "graph_create",
+            "ontology_import",
+            "ontology_bind",
+            "graph_delete"
+        ]
+    );
+
+    let _ = std::fs::remove_dir_all(&s.home);
+}
+
+#[tokio::test]
+async fn the_old_ontology_command_and_flag_still_work() {
+    let (stub, calls) = recording_stub(&[]).await;
+    let s = temp_sys("old-names");
+    let url = stub.url.as_str();
+
+    let help = cli(&["graph", "ontology", "bind", "--help"], &s).await;
+    assert_eq!(
+        help.out,
+        cli(&["graph", "schema", "bind", "--help"], &s).await.out
+    );
+
+    for argv in [
+        &["graph", "ontology", "bind", "eng", "default", "--url", url][..],
+        &[
+            "graph",
+            "ontology",
+            "bind",
+            "eng",
+            "--ontology",
+            "default",
+            "--url",
+            url,
+        ],
+        &[
+            "graph",
+            "schema",
+            "bind",
+            "eng",
+            "--ontology",
+            "default",
+            "--url",
+            url,
+        ],
+    ] {
+        let res = cli(argv, &s).await;
+        assert_eq!(
+            res.out,
+            ["bound graph eng to default@3"],
+            "{argv:?}: {:?}",
+            res.err
+        );
+    }
+    let _ = names(&calls);
+
+    for argv in [
+        &["graph", "create", "ops", "--ontology", "none", "--url", url][..],
+        &["graph", "create", "ops", "--schema", "none", "--url", url],
+        &[
+            "graph",
+            "create",
+            "ops",
+            "--input",
+            r#"{"schema": "none"}"#,
+            "--url",
+            url,
+        ],
+        &[
+            "graph",
+            "create",
+            "ops",
+            "--input",
+            r#"{"ontology": "none"}"#,
+            "--url",
+            url,
+        ],
+    ] {
+        let res = cli(argv, &s).await;
+        assert_eq!(res.exit_code, 0, "{argv:?}: {:?}", res.err);
+        let sent = calls
+            .lock()
+            .map(|mut g| std::mem::take(&mut *g))
+            .unwrap_or_default();
+        assert_eq!(
+            sent,
+            [(
+                "graph_create".to_owned(),
+                json!({"name": "ops", "ontology": "none"})
+            )],
+            "{argv:?}"
+        );
+    }
+
+    for (argv, want) in [
+        (
+            &[
+                "graph",
+                "schema",
+                "bind",
+                "eng",
+                "--schema",
+                "none",
+                "--ontology",
+                "none",
+            ][..],
+            "cannot use both --schema and --ontology",
+        ),
+        (
+            &[
+                "graph",
+                "create",
+                "ops",
+                "--input",
+                r#"{"schema": "none", "ontology": "default"}"#,
+            ],
+            "schema and ontology must match when both are given",
+        ),
+        (
+            &[
+                "graph",
+                "create",
+                "ops",
+                "--schema",
+                "none",
+                "--input",
+                r#"{"schema": "default"}"#,
+            ],
+            "cannot use both --schema and a schema in --input",
+        ),
+    ] {
+        let res = cli(argv, &s).await;
+        assert_eq!(res.exit_code, 1, "{argv:?}");
+        assert_eq!(res.err, [want], "{argv:?}");
+    }
+    assert!(names(&calls).is_empty());
 
     let _ = std::fs::remove_dir_all(&s.home);
 }

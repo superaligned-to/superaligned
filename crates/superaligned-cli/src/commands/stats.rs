@@ -1,4 +1,5 @@
 use serde_json::{Map, Value};
+use superaligned_engine::service::ontology::DEFAULT_ONTOLOGY_GRAPH;
 
 use crate::args::{last_of, parse_mixed};
 use crate::cloud::Bearer;
@@ -6,6 +7,7 @@ use crate::graph_state::{active_graph, parse_graph_name};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
+use super::ontology::schema_label;
 use super::tool::{HELP, JSON_OUT, base_of, call_mcp_raw, pretty_body, token_of};
 
 const BAR_MAX: usize = 20;
@@ -22,6 +24,14 @@ pub(crate) fn stats_help() -> Vec<String> {
     crate::help::for_topic("graph stats")
 }
 
+fn graph_label(graph: &str) -> &str {
+    if graph == DEFAULT_ONTOLOGY_GRAPH {
+        "default schema"
+    } else {
+        graph
+    }
+}
+
 fn format_binding(ontology: Option<&Value>) -> String {
     let Some(obj) = ontology.and_then(Value::as_object) else {
         return "unset".to_owned();
@@ -33,8 +43,8 @@ fn format_binding(ontology: Option<&Value>) -> String {
                 .and_then(Value::as_str)
                 .unwrap_or("unknown");
             match obj.get("revision").and_then(Value::as_i64) {
-                Some(rev) => format!("{graph}@{rev}"),
-                None => graph.to_owned(),
+                Some(rev) => format!("{}@{rev}", schema_label(graph)),
+                None => schema_label(graph).to_owned(),
             }
         }
         Some(mode) => mode.to_owned(),
@@ -125,7 +135,10 @@ pub(crate) fn format_stats(body: &str, fallback_graph: &str) -> Vec<String> {
         .unwrap_or(0);
 
     let mut out = vec![
-        format!("graph: {graph} (rev {rev}, ontology: {binding})"),
+        format!(
+            "graph: {} (rev {rev}, schema: {binding})",
+            graph_label(graph)
+        ),
         format!("nodes: {nodes} ({untyped} untyped)  edges: {edges}"),
         String::new(),
     ];
@@ -159,11 +172,13 @@ pub(crate) fn format_all_stats(entries: &[Value]) -> Vec<String> {
     let rows: Vec<AllStatsRow> = entries
         .iter()
         .map(|entry| AllStatsRow {
-            graph: entry
-                .get("graph")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown")
-                .to_owned(),
+            graph: graph_label(
+                entry
+                    .get("graph")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown"),
+            )
+            .to_owned(),
             rev: entry
                 .get("revision")
                 .and_then(Value::as_i64)
@@ -205,7 +220,7 @@ pub(crate) fn format_all_stats(entries: &[Value]) -> Vec<String> {
         .map(|r| r.ontology.len())
         .max()
         .unwrap_or(0)
-        .max("ONTOLOGY".len());
+        .max("SCHEMA".len());
     let nodes_w = rows
         .iter()
         .map(|r| r.nodes.len())
@@ -228,7 +243,7 @@ pub(crate) fn format_all_stats(entries: &[Value]) -> Vec<String> {
     let mut out = Vec::with_capacity(rows.len() + 1);
     out.push(format!(
         "{:<graph_w$}  {:>rev_w$}  {:<onto_w$}  {:>nodes_w$}  {:>untyped_w$}  {:>edges_w$}",
-        "GRAPH", "REV", "ONTOLOGY", "NODES", "UNTYPED", "EDGES"
+        "GRAPH", "REV", "SCHEMA", "NODES", "UNTYPED", "EDGES"
     ));
     for row in rows {
         out.push(format!(
@@ -387,10 +402,7 @@ mod tests {
         })
         .to_string();
         let lines = format_stats(&payload, "default");
-        assert_eq!(
-            lines[0],
-            "graph: default (rev 42, ontology: ontology_default@3)"
-        );
+        assert_eq!(lines[0], "graph: default (rev 42, schema: default@3)");
         assert_eq!(lines[1], "nodes: 105 (5 untyped)  edges: 340");
         assert_eq!(lines[3], "node types:");
         assert_eq!(lines[4], "  fact       80   76.2%  ####################");
@@ -415,7 +427,7 @@ mod tests {
         })
         .to_string();
         let lines = format_stats(&payload, "scratch");
-        assert_eq!(lines[0], "graph: scratch (rev 0, ontology: none)");
+        assert_eq!(lines[0], "graph: scratch (rev 0, schema: none)");
         assert_eq!(lines[1], "nodes: 0 (0 untyped)  edges: 0");
         assert_eq!(lines[3], "node types:");
         assert_eq!(lines[4], "  (none)");
@@ -472,12 +484,12 @@ mod tests {
 
         let active = run(&strs(&["--url", &stub.url]), None, &s).await;
         assert_eq!(active.exit_code, 0, "{:?}", active.err);
-        assert_eq!(active.out[0], "graph: ops (rev 7, ontology: metamodel)");
+        assert_eq!(active.out[0], "graph: ops (rev 7, schema: metamodel)");
         assert_eq!(active.out[1], "nodes: 3 (1 untyped)  edges: 1");
 
         let positional = run(&strs(&["eng", "--url", &stub.url]), None, &s).await;
         assert_eq!(positional.exit_code, 0, "{:?}", positional.err);
-        assert_eq!(positional.out[0], "graph: eng (rev 7, ontology: metamodel)");
+        assert_eq!(positional.out[0], "graph: eng (rev 7, schema: metamodel)");
 
         let json_out = run(
             &strs(&["--graph", "alpha", "--json", "--url", &stub.url]),
@@ -583,11 +595,11 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                "GRAPH             REV  ONTOLOGY            NODES  UNTYPED  EDGES",
-                "default            42  ontology_default@3    105        5    340",
-                "ontology_default    3  metamodel              12        0      8",
-                "scratch             0  none                    0        0      0",
-                "legacy              1  unset                   2        2      0",
+                "GRAPH           REV  SCHEMA     NODES  UNTYPED  EDGES",
+                "default          42  default@3    105        5    340",
+                "default schema    3  metamodel     12        0      8",
+                "scratch           0  none           0        0      0",
+                "legacy            1  unset          2        2      0",
             ]
         );
     }
@@ -671,10 +683,10 @@ mod tests {
         assert_eq!(
             human.out,
             vec![
-                "GRAPH             REV  ONTOLOGY            NODES  UNTYPED  EDGES",
-                "default            12  ontology_default@2     40        3     18",
-                "ontology_default    2  metamodel               9        0      4",
-                "scratch             0  none                    0        0      0",
+                "GRAPH           REV  SCHEMA     NODES  UNTYPED  EDGES",
+                "default          12  default@2     40        3     18",
+                "default schema    2  metamodel      9        0      4",
+                "scratch           0  none           0        0      0",
             ]
         );
 

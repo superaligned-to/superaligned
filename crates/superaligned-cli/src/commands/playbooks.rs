@@ -129,7 +129,7 @@ fn parse_usize_range(raw: &str, flag: &str, min: usize, max: usize) -> Result<us
 
 fn disabled_message(graph: &str) -> String {
     format!(
-        "Structured playbooks are disabled in graph \"{graph}\"'s ontology (no node type with role: composite)."
+        "Structured playbooks are disabled in graph \"{graph}\"'s schema (no node type with role: composite)."
     )
 }
 
@@ -1975,7 +1975,7 @@ mod tests {
             disabled
                 .out
                 .join("\n")
-                .contains("disabled in graph \"disabled_g\"'s ontology"),
+                .contains("disabled in graph \"disabled_g\"'s schema"),
             "{:?}",
             disabled.out
         );

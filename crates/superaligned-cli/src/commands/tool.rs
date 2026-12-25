@@ -393,7 +393,7 @@ pub(crate) fn text_of(raw: &str) -> Result<String, String> {
 }
 
 fn coerce(key: &str, schema: &Value, raw: &str) -> Result<Value, String> {
-    if key == "ontology" {
+    if key == "schema" {
         return parse_ontology_value(raw, true);
     }
     let f = flag(key);
@@ -534,8 +534,8 @@ fn help(spec: &CliCommand, tool: &Value) -> Vec<String> {
     let ps = props_for(spec, tool);
     let mut options: Vec<(String, String)> = Vec::new();
     for (key, schema) in &ps {
-        let left = if *key == "ontology" {
-            format!("{} <spec>", flag(key))
+        let left = if *key == "schema" {
+            format!("{SCHEMA_FLAG} <file|spec>")
         } else {
             match kind(schema) {
                 "boolean" => flag(key),
@@ -545,6 +545,8 @@ fn help(spec: &CliCommand, tool: &Value) -> Vec<String> {
         let mut right = text_at(schema, "description").to_owned();
         if *key == "graph" {
             right = "Graph name (default: active graph)".to_owned();
+        } else if *key == "schema" {
+            right = "Schema YAML file (imported as <name>_schema), or default, none, metamodel, <profile>, <profile>@<rev>, or JSON".to_owned();
         } else if req.contains(key) {
             right = format!("Required. {right}").trim_end().to_owned();
         } else if *key == "limit"
@@ -581,10 +583,6 @@ fn help(spec: &CliCommand, tool: &Value) -> Vec<String> {
         ));
     }
     if spec.tool == "graph_create" {
-        options.push((
-            format!("{SCHEMA_FLAG} <file>"),
-            "Create a paired ontology profile from a schema YAML file".to_owned(),
-        ));
         options.push((
             "--use".to_owned(),
             "Set the new graph as the active graph".to_owned(),
@@ -1145,7 +1143,7 @@ pub async fn run(
             Some("--help" | "-h") => return Some(CommandResult::ok(graph_help())),
             Some("use") => return Some(run_graph_use(&argv[2..], explicit_config, sys).await),
             Some("current") => return Some(run_graph_current(&argv[2..], sys)),
-            Some("ontology") => {
+            Some("schema" | "ontology") => {
                 return Some(ontology::run(&argv[2..], explicit_config, sys).await);
             }
             Some("create") => {

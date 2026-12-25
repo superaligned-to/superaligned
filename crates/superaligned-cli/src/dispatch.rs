@@ -60,7 +60,7 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         if topic.is_empty() {
             return CommandResult::ok(usage());
         }
-        let joined = topic.join(" ");
+        let joined = topic.join(" ").replace("graph ontology", "graph schema");
         if let Some(pg) = crate::help::page(&joined) {
             return CommandResult::ok(crate::help::render_page(&pg));
         }

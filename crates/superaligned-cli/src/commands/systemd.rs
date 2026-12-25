@@ -2312,11 +2312,7 @@ mod tests {
             "{:?}",
             st.out
         );
-        assert!(
-            st.out.iter().any(|l| l == "  ontology: 0.3s"),
-            "{:?}",
-            st.out
-        );
+        assert!(st.out.iter().any(|l| l == "  schema: 0.3s"), "{:?}", st.out);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

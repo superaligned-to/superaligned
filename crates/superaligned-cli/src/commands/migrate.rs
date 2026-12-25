@@ -324,7 +324,7 @@ fn format_dry_run_human(p: &MigrationPlan) -> Vec<String> {
     for g in &p.graphs {
         let s = &g.summary;
         let kind_tag = if s.is_custom_ontology {
-            "custom-ontology"
+            "custom-schema"
         } else if s.exists_on_cloud {
             "existing"
         } else {
@@ -366,7 +366,7 @@ fn format_report_human(
         };
         if g.is_custom_ontology {
             out.push(format!(
-                "  {alias} [custom-ontology]: imported={}",
+                "  {alias} [custom-schema]: imported={}",
                 g.ontology_imported
             ));
         } else {
