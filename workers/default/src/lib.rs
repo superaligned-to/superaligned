@@ -733,6 +733,12 @@ fn format_consolidation_detail(raw: &str, token: Option<&str>) -> String {
     crate::hook::truncate_chars(&collapsed, MAX_CONSOLIDATION_ERROR_CHARS)
 }
 
+fn is_delegated_refusal(raw: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(raw).is_ok_and(|doc| {
+        doc.get("code").and_then(serde_json::Value::as_str) == Some("forbidden_delegated")
+    })
+}
+
 fn format_consolidation_failure(
     graph: &str,
     server_url: &str,
@@ -819,6 +825,9 @@ async fn consolidate_once(
                     missing_graphs.insert(g.clone());
                 }
                 let raw = read_bounded_error_body(resp).await;
+                if is_delegated_refusal(&raw) {
+                    return warnings;
+                }
                 let detail = format_consolidation_detail(&raw, token.stored().as_deref());
                 warnings.push(format_consolidation_failure(g, server_url, status, &detail));
             }
@@ -1283,6 +1292,64 @@ mod workspace_hint_tests {
         );
     }
 
+    fn consolidation_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .tls_backend_preconfigured(super::tls_config())
+            .build()
+            .unwrap_or_else(|e| panic!("client: {e}"))
+    }
+
+    #[tokio::test]
+    async fn consolidation_stops_quietly_when_the_cloud_runs_clean_up_itself() {
+        use axum::http::StatusCode;
+        use axum::routing::{get, post};
+        use axum::{Json, Router};
+        use serde_json::json;
+        use std::collections::HashSet;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&calls);
+        let router = Router::new()
+            .route(
+                "/v1/graphs",
+                get(|| async { Json(json!({"graphs": [{"name": "default"}, {"name": "work"}]})) }),
+            )
+            .route(
+                "/v1/internal/graphs/{graph}/consolidate",
+                post(move || async move {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                    (
+                        StatusCode::FORBIDDEN,
+                        Json(json!({
+                            "error": "Delegated tokens cannot run maintenance.",
+                            "code": "forbidden_delegated"
+                        })),
+                    )
+                }),
+            );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("bind: {e}"));
+        let addr = l.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(l, router).await;
+        });
+
+        let warnings = super::consolidate_once(
+            &consolidation_client(),
+            &format!("http://{addr}"),
+            &aclp_hooks::cloud::Bearer::Key("tok".to_owned()),
+            &mut vec!["default".to_owned()],
+            &mut HashSet::new(),
+            50,
+        )
+        .await;
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
     #[tokio::test]
     async fn consolidation_includes_instruction_graphs_reads_error_bodies_and_distinguishes_401_vs_403()
      {
@@ -1383,7 +1450,7 @@ mod workspace_hint_tests {
         let mut graphs = super::initial_consolidation_graphs(&cfg);
         assert_eq!(graphs, vec!["default".to_owned(), "extra".to_owned()]);
 
-        let http = reqwest::Client::new();
+        let http = consolidation_client();
         let mut missing = HashSet::new();
         let warnings = super::consolidate_once(
             &http,
