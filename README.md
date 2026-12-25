@@ -8,13 +8,11 @@
   Open source, and it runs on your own machine.
 </p>
 
+<img alt="In Claude Code: we never run migrations before 6pm, checkout breaks. Then in Codex: it's 2pm, can I run the migration now? Codex answers: no, wait until 6 p.m." src="assets/demo.gif" width="100%">
+
 <p align="center">
   <a href="https://github.com/superaligned-to/superaligned/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/superaligned-to/superaligned?label=release"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
-  <a href="https://www.npmjs.com/package/@superaligned/sdk"><img alt="npm" src="https://img.shields.io/npm/v/@superaligned/sdk?label=%40superaligned%2Fsdk"></a>
-  <a href="https://crates.io/crates/superaligned"><img alt="crates.io" src="https://img.shields.io/crates/v/superaligned"></a>
-  <a href="https://superaligned.to/docs/mcp"><img alt="MCP server" src="https://img.shields.io/badge/MCP-server-black"></a>
-  <a href="https://glama.ai/mcp/servers/superaligned-to/superaligned"><img alt="Superaligned on Glama" src="https://glama.ai/mcp/servers/superaligned-to/superaligned/badges/score.svg"></a>
 </p>
 
 <p align="center">
@@ -32,19 +30,11 @@
   <sub>Works with</sub><br>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logos/works-with-dark.svg">
-    <img alt="Works with Claude Code, Codex, OpenCode, OpenClaw, Hermes, Cursor, Copilot CLI, Kiro CLI, Amp, Cline CLI, Devin CLI, and Claude Desktop" src="assets/logos/works-with-light.svg" width="100%">
+    <img alt="Works with Claude Code, Codex, OpenCode, OpenClaw, OMP, Cursor, Copilot CLI, Kiro CLI, Amp, Cline CLI, Devin CLI, and Claude Desktop" src="assets/logos/works-with-light.svg" width="100%">
   </picture>
-  <br>
-  <sub>Agent harnesses via zero-Node <a href="https://github.com/superaligned-to/aclp">ACLP</a> hooks, Streamable HTTP MCP clients, native <a href="plugins/openclaw/README.md">OpenClaw</a> and <a href="plugins/hermes/README.md">Hermes</a> plugins, and official TypeScript and Rust SDKs.</sub>
 </p>
 
-## See it work
-
-Tell Claude Code something once. Later, Codex knows it too.
-
-<img alt="In Claude Code: we never run migrations before 6pm, checkout breaks. Then in Codex: it's 2pm, can I run the migration now? Codex answers: no, wait until 6 p.m." src="assets/demo.gif" width="100%">
-
-This is a real recording, with the waiting cut out. You can do the same from the command line:
+The demo is a real recording, with the waiting cut out. You can do the same from the command line:
 
 ```console
 $ superaligned remember "We ship on Tuesdays, never on Fridays." --type decision
@@ -115,7 +105,7 @@ Install and set up Superaligned as my local persistent memory graph:
 - **Bitemporal graph engine:** Atomic apply batches, conditional writes, hard erasure, and time-travel reads by `revision` and `as_of` with zero model calls on the serving path.
 - **Deterministic retrieval:** BM25 lexical search, structured property queries, best-first traversal, and token-budgeted recall with strict workspace scoping, minimum relevance threshold (`minRelevance`), and archive filtering over HTTP (`/v1/*`) and Streamable HTTP MCP (`/mcp`).
 - **Automatic capture & injection via [ACLP](https://github.com/superaligned-to/aclp):** [ACLP (Agent Context Lifecycle Protocol)](https://github.com/superaligned-to/aclp) is the open lifecycle hook protocol Superaligned uses to inject relevant context before prompts and tool calls, observe session turns, and trigger memory extraction on compaction or session end without per-harness glue code. [`superaligned-worker`](docs/worker.md) serves `/aclp` and `/aclp/hooks/*`, deduplicates injected memories per session, runs an optional async context curator (`tool.requested` / `PreToolUse`), and extracts memories with your configured LLM (`superaligned worker setup`, `superaligned config`). Build custom lifecycle integrations with [aclp-sdk](https://github.com/superaligned-to/aclp-sdk).
-- **Harnesses, MCP clients & native plugins:** Zero-Node [ACLP](https://github.com/superaligned-to/aclp) hooks, Streamable HTTP MCP clients (`superaligned connect --all`), a native [OpenClaw](plugins/openclaw/README.md) plugin (`@superaligned/openclaw`), OpenClaw backfill (`superaligned import openclaw`), and portable skills in [skills/superaligned/SKILL.md](skills/superaligned/SKILL.md).
+- **Harnesses, MCP clients & native plugins:** Zero-Node [ACLP](https://github.com/superaligned-to/aclp) hooks, Streamable HTTP MCP clients (`superaligned connect --all`), native [OpenClaw](plugins/openclaw/README.md) (`@superaligned/openclaw`) and [Hermes](plugins/hermes/README.md) plugins, OpenClaw backfill (`superaligned import openclaw`), and portable skills in [skills/superaligned/SKILL.md](skills/superaligned/SKILL.md).
 - **Official SDKs:** Idiomatic [TypeScript](sdks/typescript/README.md) (`@superaligned/sdk`) and [Rust](sdks/rust/README.md) (`superaligned`) clients for custom and production agents.
 - **Local, Personal Cloud, or self-hosted:** Runs locally on PostgreSQL 18 without Docker (`superaligned init`), connects to Personal Cloud (`superaligned login`), or runs in Docker Compose (`db` + `server` + `worker`) for VPS deployments. See [docs/self-hosting.md](docs/self-hosting.md).
 
@@ -198,7 +188,7 @@ async fn main() -> Result<(), superaligned::Error> {
 ## FAQ
 
 **What is Superaligned?**
-An open-source memory layer for AI agents. It stores facts, decisions, and preferences in a knowledge graph on PostgreSQL, so Claude Code, Cursor, Codex, and any other MCP client share one long-term memory instead of starting from zero every session.
+An open-source memory layer for AI agents. It stores facts, decisions, and preferences in one place on your machine, so Claude Code, Cursor, Codex, and any other MCP client share one long-term memory instead of starting from zero every session.
 
 **How is it different from Mem0, Zep, Letta, or Supermemory?**
 Recall runs BM25 search and graph traversal directly on Postgres, with no LLM call on the read path, so the same query returns the same context. Every fact keeps its revision history and can be read as of any point in time. One local binary serves every agent harness at once. See [superaligned.to/compare](https://superaligned.to/compare) for side-by-side comparisons.
