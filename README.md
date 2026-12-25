@@ -66,7 +66,11 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.ps1 | iex
 ```
 
-The setup connects the AI tools you already have. When it's done, restart them and check with `superaligned doctor`.
+This installs the `superaligned` command, sets up a local database in `~/.superaligned`, and connects the AI tools you already have.
+
+When it's done, restart your tools and run `superaligned doctor`. If it says the worker is not reachable, run `superaligned service install`.
+
+Then try it: tell Claude Code "we never deploy on Fridays, remember it", and ask Codex "can I deploy on Friday?".
 
 Update anytime with `superaligned update` (pass `--check` to check without modifying binaries). To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/quickstart.md](docs/quickstart.md).
 
@@ -97,7 +101,7 @@ Paste this into any agent with a shell (Claude Code, Codex, OpenClaw, Cursor, He
 Install and set up Superaligned as my local persistent memory graph:
 
 1. Run `curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh` and make sure `~/.local/bin` is on `PATH`.
-2. Use `superaligned --help` (and subcommand `--help`) to initialize local storage, start the background service, configure background LLM extraction (`superaligned worker setup`; ask me before picking a paid API key), connect my installed agent harnesses (`superaligned connect --all`), and offer to backfill existing memories (such as `superaligned import openclaw`) or bind a YAML ontology preset if relevant.
+2. Use `superaligned --help` (and subcommand `--help`) to initialize local storage, start the background service, configure background LLM extraction (`superaligned worker setup`; optional, ask me before picking a paid API key), connect my installed agent harnesses (`superaligned connect --all`), and offer to backfill existing memories (such as `superaligned import openclaw`) or bind a YAML ontology preset if relevant.
 3. Verify with `superaligned doctor`, `superaligned worker status`, and `superaligned graph stats`, then report what was configured and whether any harness needs a restart.
 ```
 
