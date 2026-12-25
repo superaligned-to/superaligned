@@ -30,12 +30,14 @@ describe('graphs API', () => {
   it('covers catalog CRUD routes and status codes', async () => {
     const info = {
       name: 'team',
+      schema: { mode: 'pinned', graph: 'onto', revision: 1 },
       ontology: { mode: 'pinned', graph: 'onto', revision: 1 },
       is_default: false,
       revision: 0,
     }
     const updatedInfo = {
       name: 'work',
+      schema: { mode: 'pinned', graph: 'onto', revision: 1 },
       ontology: { mode: 'pinned', graph: 'onto', revision: 1 },
       is_default: true,
       revision: 0,
@@ -61,9 +63,9 @@ describe('graphs API', () => {
     expect(
       (
         await Effect.runPromise(
-          c.graphs.create({ name: 'team', ontology: { graph: 'onto', revision: 1 } }),
+          c.graphs.create({ name: 'team', schema: { graph: 'onto', revision: 1 } }),
         )
-      ).ontology.mode,
+      ).schema.mode,
     ).toBe('pinned')
     expect((await Effect.runPromise(c.graphs.get('team/a'))).name).toBe('team')
     const patched = await Effect.runPromise(
@@ -73,26 +75,29 @@ describe('graphs API', () => {
     expect(patched.is_default).toBe(true)
     expect((await Effect.runPromise(c.graphs.delete('work'))).deleted).toBe(true)
 
-    expect(m.calls[1]?.body).toEqual({ name: 'team', ontology: { graph: 'onto', revision: 1 } })
+    expect(m.calls[1]?.body).toEqual({ name: 'team', schema: { graph: 'onto', revision: 1 } })
     expect(m.calls[2]?.url.pathname).toBe('/v1/graphs/team%2Fa')
     expect(m.calls[3]?.method).toBe('PATCH')
     expect(m.calls[3]?.body).toEqual({ name: 'work', is_default: true })
   })
 
-  it('accepts profile and profile@rev ontology strings when creating graphs', async () => {
+  it('accepts profile and profile@rev schema strings and the old ontology name when creating graphs', async () => {
     const info = {
       name: 'team',
+      schema: { mode: 'pinned', graph: 'founder', revision: 2 },
       ontology: { mode: 'pinned', graph: 'founder', revision: 2 },
       revision: 0,
     }
     const m = mockFetch(() => json(info, { status: 201 }))
     const c = await clientOf(m.fetch)
 
-    await Effect.runPromise(c.graphs.create({ name: 'team-profile', ontology: 'founder' }))
-    await Effect.runPromise(c.graphs.create({ name: 'team-pinned', ontology: 'onto_team@2' }))
+    await Effect.runPromise(c.graphs.create({ name: 'team-profile', schema: 'founder' }))
+    await Effect.runPromise(c.graphs.create({ name: 'team-pinned', schema: 'onto_team@2' }))
+    await Effect.runPromise(c.graphs.create({ name: 'team-old', ontology: 'founder' }))
 
-    expect(m.calls[0]?.body).toEqual({ name: 'team-profile', ontology: 'founder' })
-    expect(m.calls[1]?.body).toEqual({ name: 'team-pinned', ontology: 'onto_team@2' })
+    expect(m.calls[0]?.body).toEqual({ name: 'team-profile', schema: 'founder' })
+    expect(m.calls[1]?.body).toEqual({ name: 'team-pinned', schema: 'onto_team@2' })
+    expect(m.calls[2]?.body).toEqual({ name: 'team-old', ontology: 'founder' })
   })
 
   it('covers nodes, edges, apply, search, and query with as_of and revision', async () => {
@@ -199,28 +204,21 @@ describe('graphs API', () => {
     expect(m.calls[7]?.body).toMatchObject({ limit: 10, offset: 3 })
   })
 
-  it('covers ontology and traverse', async () => {
+  it('covers schema and traverse, with the old ontology names as aliases', async () => {
     const m = mockFetch((s) => {
       const p = s.url.pathname
-      if (p.endsWith('/ontology') && s.method === 'PUT') {
-        const body = s.body as { ontology: string | { graph: string; revision?: number } }
-        if (typeof body.ontology === 'string') {
-          return json({ name: 'g', ontology: { mode: body.ontology }, revision: 2 })
-        }
-        return json({
-          name: 'g',
-          ontology: {
-            mode: 'pinned',
-            graph: body.ontology.graph,
-            revision: body.ontology.revision,
-          },
-          revision: 2,
-        })
+      if (p.endsWith('/schema') && s.method === 'PUT') {
+        const body = s.body as { schema: string | { graph: string; revision?: number } }
+        const binding =
+          typeof body.schema === 'string'
+            ? { mode: body.schema }
+            : { mode: 'pinned', graph: body.schema.graph, revision: body.schema.revision }
+        return json({ name: 'g', schema: binding, ontology: binding, revision: 2 })
       }
-      if (p.endsWith('/ontology')) {
+      if (p.endsWith('/schema')) {
         return json({ name: 'onto', node_types: [], edge_types: [] })
       }
-      if (p.endsWith('/ontology/import')) {
+      if (p.endsWith('/schema/import')) {
         return json({ graph: 'onto', revision: 1, node_types: 1, edge_types: 1 })
       }
       return json({
@@ -243,28 +241,43 @@ describe('graphs API', () => {
     })
     const c = await clientOf(m.fetch)
 
-    expect((await Effect.runPromise(c.graphs.ontology.export('onto', { revision: 1 }))).name).toBe(
+    expect((await Effect.runPromise(c.graphs.schema.export('onto', { revision: 1 }))).name).toBe(
       'onto',
     )
     const bound = await Effect.runPromise(
-      c.graphs.ontology.bind('g/1', { ontology: { graph: 'onto_team', revision: 2 } }),
+      c.graphs.schema.bind('g/1', { schema: { graph: 'onto_team', revision: 2 } }),
     )
-    expect(bound.ontology).toEqual({ mode: 'pinned', graph: 'onto_team', revision: 2 })
+    expect(bound.schema).toEqual({ mode: 'pinned', graph: 'onto_team', revision: 2 })
     expect(m.calls[1]?.method).toBe('PUT')
-    expect(m.calls[1]?.url.pathname).toBe('/v1/graphs/g%2F1/ontology')
-    expect(m.calls[1]?.body).toEqual({ ontology: { graph: 'onto_team', revision: 2 } })
+    expect(m.calls[1]?.url.pathname).toBe('/v1/graphs/g%2F1/schema')
+    expect(m.calls[1]?.body).toEqual({ schema: { graph: 'onto_team', revision: 2 } })
 
-    const unbound = await Effect.runPromise(c.graphs.ontology.bind('g', { ontology: 'none' }))
-    expect(unbound.ontology.mode).toBe('none')
-    expect(m.calls[2]?.body).toEqual({ ontology: 'none' })
+    const unbound = await Effect.runPromise(c.graphs.schema.bind('g', { schema: 'none' }))
+    expect(unbound.schema.mode).toBe('none')
+    expect(m.calls[2]?.body).toEqual({ schema: 'none' })
 
     expect(
       (
         await Effect.runPromise(
-          c.graphs.ontology.import('onto', { name: 'onto', node_types: [], edge_types: [] }),
+          c.graphs.schema.import('onto', { name: 'onto', node_types: [], edge_types: [] }),
         )
       ).node_types,
     ).toBe(1)
+
+    const old = c.graphs.ontology
+    expect((await Effect.runPromise(old.export('onto'))).name).toBe('onto')
+    expect((await Effect.runPromise(old.bind('g', { ontology: 'none' }))).ontology.mode).toBe(
+      'none',
+    )
+    expect(
+      (await Effect.runPromise(old.import('onto', { node_types: [], edge_types: [] }))).revision,
+    ).toBe(1)
+    expect(m.calls.slice(4).map((s) => `${s.method} ${s.url.pathname}`)).toEqual([
+      'GET /v1/graphs/onto/schema',
+      'PUT /v1/graphs/g/schema',
+      'POST /v1/graphs/onto/schema/import',
+    ])
+    expect(m.calls[5]?.body).toEqual({ schema: 'none' })
 
     expect(
       (await Effect.runPromise(c.graphs.traverse('g', { seeds: ['n1'], revision: 2 }))).hits,
@@ -315,6 +328,7 @@ describe('graphs API', () => {
       json({
         graph: 'team/a',
         revision: 42,
+        schema: { mode: 'pinned', graph: 'ontology_default', revision: 3 },
         ontology: { mode: 'pinned', graph: 'ontology_default', revision: 3 },
         nodes: 105,
         edges: 340,
@@ -327,7 +341,7 @@ describe('graphs API', () => {
     const res = await Effect.runPromise(c.graphs.stats('team/a'))
     expect(res.graph).toBe('team/a')
     expect(res.revision).toBe(42)
-    expect(res.ontology).toEqual({ mode: 'pinned', graph: 'ontology_default', revision: 3 })
+    expect(res.schema).toEqual({ mode: 'pinned', graph: 'ontology_default', revision: 3 })
     expect(res.nodes).toBe(105)
     expect(res.edges).toBe(340)
     expect(res.untyped_nodes).toBe(5)

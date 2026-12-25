@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use serde_json::json;
 use superaligned::{
     ApplyBatch, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchRetract, BatchSetEdge,
-    BatchSetNode, BatchWrite, BatchWriteCondition, BindGraphOntology, Client, CreateGraph,
-    EdgeListQuery, GraphDirection, GraphGc, GraphOntologyInit, GraphSeed, GraphTraverse, GraphView,
-    LexicalSearch, Link, LinkKind, NodeListQuery, NodeQuery, OntologyDocument, QueryOrder, Recall,
+    BatchSetNode, BatchWrite, BatchWriteCondition, BindGraphSchema, Client, CreateGraph,
+    EdgeListQuery, GraphDirection, GraphGc, GraphSchemaInit, GraphSeed, GraphTraverse, GraphView,
+    LexicalSearch, Link, LinkKind, NodeListQuery, NodeQuery, QueryOrder, Recall, SchemaDocument,
     Source, SupersessionCause, UpdateGraph,
 };
 
@@ -13,8 +13,8 @@ use crate::support::{Mock, Reply, client};
 
 #[tokio::test]
 async fn graph_catalog_crud_routes_and_statuses() {
-    let info = json!({"name": "team", "ontology": {"mode": "metamodel"}, "is_default": false, "revision": 0});
-    let updated_info = json!({"name": "work", "ontology": {"mode": "metamodel"}, "is_default": true, "revision": 0});
+    let info = json!({"name": "team", "schema": {"mode": "metamodel"}, "ontology": {"mode": "metamodel"}, "is_default": false, "revision": 0});
+    let updated_info = json!({"name": "work", "schema": {"mode": "metamodel"}, "ontology": {"mode": "metamodel"}, "is_default": true, "revision": 0});
     let mock = Mock::start(vec![
         Reply::json(200, &json!({"graphs": [info]})),
         Reply::json(201, &info),
@@ -27,17 +27,15 @@ async fn graph_catalog_crud_routes_and_statuses() {
 
     let list = c.graphs().list().await.unwrap();
     assert_eq!(list.graphs.len(), 1);
-    assert_eq!(list.graphs[0].ontology.mode, "metamodel");
+    assert_eq!(list.graphs[0].schema.mode, "metamodel");
     assert!(!list.graphs[0].is_default);
 
     let created = c
         .graphs()
-        .create(
-            &CreateGraph::new("team").ontology(GraphOntologyInit::Pinned {
-                graph: "onto".to_owned(),
-                revision: Some(2),
-            }),
-        )
+        .create(&CreateGraph::new("team").schema(GraphSchemaInit::Pinned {
+            graph: "onto".to_owned(),
+            revision: Some(2),
+        }))
         .await
         .unwrap();
     assert_eq!(created.revision, Some(0));
@@ -64,7 +62,7 @@ async fn graph_catalog_crud_routes_and_statuses() {
     assert_eq!(seen[1].method, "POST");
     assert_eq!(
         seen[1].json(),
-        json!({"name": "team", "ontology": {"graph": "onto", "revision": 2}})
+        json!({"name": "team", "schema": {"graph": "onto", "revision": 2}})
     );
     assert_eq!(seen[2].path, "/v1/graphs/team%2Fa");
     assert_eq!(
@@ -372,7 +370,7 @@ async fn lexical_search_and_structured_query_routes() {
 }
 
 #[tokio::test]
-async fn ontology_and_traverse_routes() {
+async fn schema_and_traverse_routes() {
     let mock = Mock::start(vec![
         Reply::json(
             200,
@@ -380,11 +378,11 @@ async fn ontology_and_traverse_routes() {
         ),
         Reply::json(
             200,
-            &json!({"name": "g", "ontology": {"mode": "pinned", "graph": "onto_team", "revision": 2}, "revision": 3}),
+            &json!({"name": "g", "schema": {"mode": "pinned", "graph": "onto_team", "revision": 2}, "ontology": {"mode": "pinned", "graph": "onto_team", "revision": 2}, "revision": 3}),
         ),
         Reply::json(
             200,
-            &json!({"name": "g", "ontology": {"mode": "none"}, "revision": 3}),
+            &json!({"name": "g", "schema": {"mode": "none"}, "ontology": {"mode": "none"}, "revision": 3}),
         ),
         Reply::json(
             200,
@@ -408,30 +406,30 @@ async fn ontology_and_traverse_routes() {
     .await;
     let c = client(&mock);
 
-    let doc = c.graphs().export_ontology("onto", Some(1)).await.unwrap();
+    let doc = c.graphs().export_schema("onto", Some(1)).await.unwrap();
     assert_eq!(doc.name.as_deref(), Some("onto"));
 
     let bound = c
         .graphs()
-        .bind_ontology("g/1", &BindGraphOntology::pinned("onto_team", Some(2)))
+        .bind_schema("g/1", &BindGraphSchema::pinned("onto_team", Some(2)))
         .await
         .unwrap();
-    assert_eq!(bound.ontology.mode, "pinned");
-    assert_eq!(bound.ontology.graph.as_deref(), Some("onto_team"));
-    assert_eq!(bound.ontology.revision, Some(2));
+    assert_eq!(bound.schema.mode, "pinned");
+    assert_eq!(bound.schema.graph.as_deref(), Some("onto_team"));
+    assert_eq!(bound.schema.revision, Some(2));
 
     let unbound = c
         .graphs()
-        .bind_ontology("g", &BindGraphOntology::none())
+        .bind_schema("g", &BindGraphSchema::none())
         .await
         .unwrap();
-    assert_eq!(unbound.ontology.mode, "none");
+    assert_eq!(unbound.schema.mode, "none");
 
     let imp = c
         .graphs()
-        .import_ontology(
+        .import_schema(
             "onto",
-            &OntologyDocument {
+            &SchemaDocument {
                 name: None,
                 node_types: Vec::new(),
                 edge_types: Vec::new(),
@@ -445,13 +443,13 @@ async fn ontology_and_traverse_routes() {
     assert_eq!(seen[0].query, "revision=1");
     assert_eq!(
         (seen[1].method.as_str(), seen[1].path.as_str()),
-        ("PUT", "/v1/graphs/g%2F1/ontology")
+        ("PUT", "/v1/graphs/g%2F1/schema")
     );
     assert_eq!(
         seen[1].json(),
-        json!({"ontology": {"graph": "onto_team", "revision": 2}})
+        json!({"schema": {"graph": "onto_team", "revision": 2}})
     );
-    assert_eq!(seen[2].json(), json!({"ontology": "none"}));
+    assert_eq!(seen[2].json(), json!({"schema": "none"}));
     assert_eq!(seen[3].json(), json!({"node_types": [], "edge_types": []}));
 
     let trav = c
@@ -518,15 +516,15 @@ async fn graph_recall_posts_to_named_graph_and_decodes_result() {
 }
 
 #[tokio::test]
-async fn graph_create_accepts_profile_ontology_strings() {
+async fn graph_create_accepts_profile_schema_strings() {
     let mock = Mock::start(vec![
         Reply::json(
             201,
-            &json!({"name": "founders", "ontology": {"mode": "pinned", "graph": "founder"}, "revision": 0}),
+            &json!({"name": "founders", "schema": {"mode": "pinned", "graph": "founder"}, "ontology": {"mode": "pinned", "graph": "founder"}, "revision": 0}),
         ),
         Reply::json(
             201,
-            &json!({"name": "team2", "ontology": {"mode": "pinned", "graph": "onto_team", "revision": 2}, "revision": 0}),
+            &json!({"name": "team2", "schema": {"mode": "pinned", "graph": "onto_team", "revision": 2}, "ontology": {"mode": "pinned", "graph": "onto_team", "revision": 2}, "revision": 0}),
         ),
     ])
     .await;
@@ -535,8 +533,7 @@ async fn graph_create_accepts_profile_ontology_strings() {
     let first = c
         .graphs()
         .create(
-            &CreateGraph::new("founders")
-                .ontology(GraphOntologyInit::Profile("founder".to_owned())),
+            &CreateGraph::new("founders").schema(GraphSchemaInit::Profile("founder".to_owned())),
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -545,8 +542,7 @@ async fn graph_create_accepts_profile_ontology_strings() {
     let second = c
         .graphs()
         .create(
-            &CreateGraph::new("team2")
-                .ontology(GraphOntologyInit::Profile("onto_team@2".to_owned())),
+            &CreateGraph::new("team2").schema(GraphSchemaInit::Profile("onto_team@2".to_owned())),
         )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
@@ -555,11 +551,11 @@ async fn graph_create_accepts_profile_ontology_strings() {
     let seen = mock.seen();
     assert_eq!(
         seen[0].json(),
-        json!({"name": "founders", "ontology": "founder"})
+        json!({"name": "founders", "schema": "founder"})
     );
     assert_eq!(
         seen[1].json(),
-        json!({"name": "team2", "ontology": "onto_team@2"})
+        json!({"name": "team2", "schema": "onto_team@2"})
     );
 }
 
@@ -570,7 +566,7 @@ async fn graph_stats_gets_named_graph_and_decodes_counts() {
         &json!({
             "graph": "team/a",
             "revision": 42,
-            "ontology": {"mode": "pinned", "graph": "ontology_default", "revision": 3},
+            "schema": {"mode": "pinned", "graph": "ontology_default", "revision": 3}, "ontology": {"mode": "pinned", "graph": "ontology_default", "revision": 3},
             "nodes": 105,
             "edges": 340,
             "untyped_nodes": 5,
@@ -584,9 +580,9 @@ async fn graph_stats_gets_named_graph_and_decodes_counts() {
     let stats = c.graphs().stats("team/a").await.unwrap();
     assert_eq!(stats.graph, "team/a");
     assert_eq!(stats.revision, 42);
-    assert_eq!(stats.ontology.mode, "pinned");
-    assert_eq!(stats.ontology.graph.as_deref(), Some("ontology_default"));
-    assert_eq!(stats.ontology.revision, Some(3));
+    assert_eq!(stats.schema.mode, "pinned");
+    assert_eq!(stats.schema.graph.as_deref(), Some("ontology_default"));
+    assert_eq!(stats.schema.revision, Some(3));
     assert_eq!(stats.nodes, 105);
     assert_eq!(stats.edges, 340);
     assert_eq!(stats.untyped_nodes, 5);
@@ -667,4 +663,41 @@ async fn graph_gc_posts_to_named_graph_and_decodes_counts() {
     assert_eq!(seen[1].method, "POST");
     assert_eq!(seen[1].path, "/v1/graphs/team%2Fa/gc");
     assert_eq!(seen[1].json(), json!({}));
+}
+
+#[tokio::test]
+#[expect(deprecated, reason = "the old names must keep working")]
+async fn old_ontology_names_send_the_schema_calls() {
+    let info = json!({"name": "g", "schema": {"mode": "none"}, "ontology": {"mode": "none"}, "revision": 1});
+    let mock = Mock::start(vec![
+        Reply::json(201, &info),
+        Reply::json(200, &info),
+        Reply::json(200, &json!({"node_types": [], "edge_types": []})),
+        Reply::json(
+            200,
+            &json!({"graph": "onto", "revision": 1, "node_types": 0, "edge_types": 0}),
+        ),
+    ])
+    .await;
+    let c = client(&mock);
+
+    let created = c
+        .graphs()
+        .create(&CreateGraph::new("g").ontology(superaligned::GraphOntologyInit::None))
+        .await
+        .unwrap();
+    assert_eq!(created.ontology, created.schema);
+    c.graphs()
+        .bind_ontology("g", &superaligned::BindGraphOntology::default_ontology())
+        .await
+        .unwrap();
+    let doc: superaligned::OntologyDocument = c.graphs().export_ontology("g", None).await.unwrap();
+    c.graphs().import_ontology("onto", &doc).await.unwrap();
+
+    let seen = mock.seen();
+    assert_eq!(seen[0].json(), json!({"name": "g", "schema": "none"}));
+    assert_eq!(seen[1].path, "/v1/graphs/g/schema");
+    assert_eq!(seen[1].json(), json!({"schema": "default"}));
+    assert_eq!(seen[2].path, "/v1/graphs/g/schema");
+    assert_eq!(seen[3].path, "/v1/graphs/onto/schema/import");
 }

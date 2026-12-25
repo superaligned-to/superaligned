@@ -49,7 +49,7 @@ const bodies: ReadonlyArray<readonly [string, Schema.Decoder<unknown>, Schema.De
   ['graphs.stats', S.GraphStats, S.GraphStats],
   ['graphs.update', S.UpdateGraphRequest, S.GraphInfo],
   ['graphs.gc', S.GraphGcRequest, S.GraphGcResponse],
-  ['graphs.ontology.bind', S.BindGraphOntologyRequest, S.GraphInfo],
+  ['graphs.schema.bind', S.BindGraphSchemaRequest, S.GraphInfo],
   ['graphs.traverse', S.GraphTraverseRequest, S.GraphTraverseResponse],
   ['graphs.events.emit', S.EmitEventRequest, S.EmitEventResponse],
   ['graphs.events.list', S.ListEventsResponse, S.ListEventsResponse],
@@ -161,15 +161,15 @@ describe('documented examples', () => {
     expect(Schema.decodeUnknownSync(S.RecallRequest)(payload)).toEqual(payload)
   })
 
-  it('CreateGraphRequest accepts <profile> and <profile>@<rev> ontology strings', () => {
+  it('CreateGraphRequest accepts <profile> and <profile>@<rev> strings under schema and the old name', () => {
     const decode = Schema.decodeUnknownSync(S.CreateGraphRequest)
-    expect(decode({ name: 'team', ontology: 'founder' })).toEqual({
-      name: 'team',
-      ontology: 'founder',
-    })
-    expect(decode({ name: 'team-rev', ontology: 'onto_team@2' })).toEqual({
-      name: 'team-rev',
-      ontology: 'onto_team@2',
-    })
+    for (const req of [
+      { name: 'team', schema: 'founder' },
+      { name: 'team-rev', schema: 'onto_team@2' },
+      { name: 'team', ontology: 'founder' },
+      { name: 'team-rev', ontology: 'onto_team@2' },
+    ]) {
+      expect(decode(req)).toEqual(req)
+    }
   })
 })

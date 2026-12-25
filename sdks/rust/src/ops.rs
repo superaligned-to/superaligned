@@ -65,20 +65,17 @@ pub(crate) const GRAPHS_SEARCH_LEXICAL: Op = op(
     "/v1/graphs/{graph}/search/lexical",
 );
 pub(crate) const GRAPHS_QUERY: Op = op("graphs.query", Verb::Post, "/v1/graphs/{graph}/query");
-pub(crate) const GRAPHS_ONTOLOGY_EXPORT: Op = op(
-    "graphs.ontology.export",
+pub(crate) const GRAPHS_SCHEMA_EXPORT: Op = op(
+    "graphs.schema.export",
     Verb::Get,
-    "/v1/graphs/{graph}/ontology",
+    "/v1/graphs/{graph}/schema",
 );
-pub(crate) const GRAPHS_ONTOLOGY_BIND: Op = op(
-    "graphs.ontology.bind",
-    Verb::Put,
-    "/v1/graphs/{graph}/ontology",
-);
-pub(crate) const GRAPHS_ONTOLOGY_IMPORT: Op = op(
-    "graphs.ontology.import",
+pub(crate) const GRAPHS_SCHEMA_BIND: Op =
+    op("graphs.schema.bind", Verb::Put, "/v1/graphs/{graph}/schema");
+pub(crate) const GRAPHS_SCHEMA_IMPORT: Op = op(
+    "graphs.schema.import",
     Verb::Post,
-    "/v1/graphs/{graph}/ontology/import",
+    "/v1/graphs/{graph}/schema/import",
 );
 pub(crate) const GRAPHS_TRAVERSE: Op =
     op("graphs.traverse", Verb::Post, "/v1/graphs/{graph}/traverse");
@@ -110,9 +107,9 @@ pub(crate) const ALL: &[Op] = &[
     GRAPHS_APPLY,
     GRAPHS_SEARCH_LEXICAL,
     GRAPHS_QUERY,
-    GRAPHS_ONTOLOGY_EXPORT,
-    GRAPHS_ONTOLOGY_BIND,
-    GRAPHS_ONTOLOGY_IMPORT,
+    GRAPHS_SCHEMA_EXPORT,
+    GRAPHS_SCHEMA_BIND,
+    GRAPHS_SCHEMA_IMPORT,
     GRAPHS_TRAVERSE,
     GRAPHS_RECALL,
     GRAPHS_EVENTS_EMIT,

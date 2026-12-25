@@ -7,8 +7,8 @@ use std::time::Duration;
 use serde_json::json;
 use superaligned::{
     ApplyBatch, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult, BatchWrite, Client,
-    CreateGraph, EdgeListQuery, ErrorKind, GraphOntologyInit, GraphTraverse, GraphView,
-    LexicalSearch, Link, LinkKind, NodeListQuery, NodeQuery, OntologyDocument, Recall, Source,
+    CreateGraph, EdgeListQuery, ErrorKind, GraphSchemaInit, GraphTraverse, GraphView,
+    LexicalSearch, Link, LinkKind, NodeListQuery, NodeQuery, Recall, SchemaDocument, Source,
 };
 use tokio::process::{Child, Command};
 
@@ -203,13 +203,13 @@ async fn graph_api_routes_work_against_a_real_server() {
     let graphs = client.graphs();
 
     let onto = graphs
-        .create(&CreateGraph::new("onto_live").ontology(GraphOntologyInit::Metamodel))
+        .create(&CreateGraph::new("onto_live").schema(GraphSchemaInit::Metamodel))
         .await
         .unwrap();
     assert_eq!(onto.name, "onto_live");
-    assert_eq!(onto.ontology.mode, "metamodel");
+    assert_eq!(onto.schema.mode, "metamodel");
 
-    let doc = OntologyDocument {
+    let doc = SchemaDocument {
         name: Some("onto_live".to_owned()),
         node_types: vec![json!({
             "name": "person",
@@ -223,23 +223,23 @@ async fn graph_api_routes_work_against_a_real_server() {
         })],
         extra: Default::default(),
     };
-    let imported = graphs.import_ontology("onto_live", &doc).await.unwrap();
+    let imported = graphs.import_schema("onto_live", &doc).await.unwrap();
     assert_eq!(imported.node_types, 1);
     assert_eq!(imported.edge_types, 1);
 
-    let exported = graphs.export_ontology("onto_live", None).await.unwrap();
+    let exported = graphs.export_schema("onto_live", None).await.unwrap();
     assert!(exported.node_types.iter().any(|t| t["name"] == "person"));
 
     let data = graphs
         .create(
-            &CreateGraph::new("data_live").ontology(GraphOntologyInit::Pinned {
+            &CreateGraph::new("data_live").schema(GraphSchemaInit::Pinned {
                 graph: "onto_live".to_owned(),
                 revision: None,
             }),
         )
         .await
         .unwrap();
-    assert_eq!(data.ontology.mode, "pinned");
+    assert_eq!(data.schema.mode, "pinned");
     assert!(
         graphs
             .list()

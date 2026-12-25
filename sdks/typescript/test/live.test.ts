@@ -125,11 +125,11 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
 
   it('exercises the graph API, as-of queries, and Superaligned-On-Behalf-Of', async () => {
     const run = Effect.runPromise
-    const onto = await run(client.graphs.create({ name: 'onto_ts', ontology: 'metamodel' }))
-    expect(onto.ontology.mode).toBe('metamodel')
+    const onto = await run(client.graphs.create({ name: 'onto_ts', schema: 'metamodel' }))
+    expect(onto.schema.mode).toBe('metamodel')
 
     const imp = await run(
-      client.graphs.ontology.import('onto_ts', {
+      client.graphs.schema.import('onto_ts', {
         name: 'onto_ts',
         node_types: [
           {
@@ -142,14 +142,10 @@ describe.skipIf(bin === undefined || db === undefined)('live server', () => {
       }),
     )
     expect(imp.node_types).toBe(1)
-    expect((await run(client.graphs.ontology.export('onto_ts'))).node_types.length).toBeGreaterThan(
-      0,
-    )
+    expect((await run(client.graphs.schema.export('onto_ts'))).node_types.length).toBeGreaterThan(0)
 
-    const data = await run(
-      client.graphs.create({ name: 'data_ts', ontology: { graph: 'onto_ts' } }),
-    )
-    expect(data.ontology.mode).toBe('pinned')
+    const data = await run(client.graphs.create({ name: 'data_ts', schema: { graph: 'onto_ts' } }))
+    expect(data.schema.mode).toBe('pinned')
     expect((await run(client.graphs.list())).graphs.map((g) => g.name)).toContain('data_ts')
     expect((await run(client.graphs.get('data_ts'))).name).toBe('data_ts')
 

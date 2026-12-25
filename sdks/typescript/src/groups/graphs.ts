@@ -6,6 +6,7 @@ import {
   ApplyBatchRequest,
   ApplyBatchResponse,
   BindGraphOntologyRequest,
+  BindGraphSchemaRequest,
   CreateGraphRequest,
   EdgeList,
   EmitEventRequest,
@@ -26,10 +27,10 @@ import {
   NodeErased,
   NodeList,
   NodeQueryRequest,
-  OntologyDocument,
-  OntologyImportOutcome,
   RecallRequest,
   RecallResult,
+  SchemaDocument,
+  SchemaImportOutcome,
   UpdateGraphRequest,
 } from '../schemas/index.ts'
 import { call, graphPathOf, validated } from '../transport.ts'
@@ -53,9 +54,11 @@ export interface GraphEdgeListOptions extends GraphViewOptions {
   readonly offset?: number
 }
 
-export interface OntologyExportOptions extends RequestOptions {
+export interface SchemaExportOptions extends RequestOptions {
   readonly revision?: number
 }
+
+export type OntologyExportOptions = SchemaExportOptions
 
 export interface GraphEventListOptions extends RequestOptions {
   readonly after?: number
@@ -65,44 +68,52 @@ export interface GraphEventListOptions extends RequestOptions {
   readonly limit?: number
 }
 
-export interface OntologyGroup {
+export interface SchemaGroup {
   export(
     graph: string,
-    opts?: OntologyExportOptions,
-  ): Effect.Effect<OntologyDocument, SuperalignedError>
+    opts?: SchemaExportOptions,
+  ): Effect.Effect<SchemaDocument, SuperalignedError>
+  bind(
+    graph: string,
+    input: BindGraphSchemaRequest,
+    opts?: RequestOptions,
+  ): Effect.Effect<GraphInfo, SuperalignedError>
+  import(
+    graph: string,
+    input: SchemaDocument,
+    opts?: RequestOptions,
+  ): Effect.Effect<SchemaImportOutcome, SuperalignedError>
+}
+
+export interface OntologyGroup extends Omit<SchemaGroup, 'bind'> {
   bind(
     graph: string,
     input: BindGraphOntologyRequest,
     opts?: RequestOptions,
   ): Effect.Effect<GraphInfo, SuperalignedError>
-  import(
-    graph: string,
-    input: OntologyDocument,
-    opts?: RequestOptions,
-  ): Effect.Effect<OntologyImportOutcome, SuperalignedError>
 }
 
 export const graphs = (settings: Settings) => {
-  const ontology: OntologyGroup = {
+  const schema: SchemaGroup = {
     export: (graph, opts) =>
       call(
         settings,
         {
-          op: OPERATIONS.graphsOntologyExport,
-          path: graphPathOf(OPERATIONS.graphsOntologyExport, graph),
+          op: OPERATIONS.graphsSchemaExport,
+          path: graphPathOf(OPERATIONS.graphsSchemaExport, graph),
           query: { revision: opts?.revision },
-          response: OntologyDocument,
+          response: SchemaDocument,
         },
         opts,
       ),
     bind: (graph, input, opts) =>
-      validated(BindGraphOntologyRequest, input, 'ontology bind').pipe(
+      validated(BindGraphSchemaRequest, input, 'schema bind').pipe(
         Effect.flatMap((body) =>
           call(
             settings,
             {
-              op: OPERATIONS.graphsOntologyBind,
-              path: graphPathOf(OPERATIONS.graphsOntologyBind, graph),
+              op: OPERATIONS.graphsSchemaBind,
+              path: graphPathOf(OPERATIONS.graphsSchemaBind, graph),
               body,
               response: GraphInfo,
             },
@@ -111,19 +122,26 @@ export const graphs = (settings: Settings) => {
         ),
       ),
     import: (graph, input, opts) =>
-      validated(OntologyDocument, input, 'ontology import').pipe(
+      validated(SchemaDocument, input, 'schema import').pipe(
         Effect.flatMap((body) =>
           call(
             settings,
             {
-              op: OPERATIONS.graphsOntologyImport,
-              path: graphPathOf(OPERATIONS.graphsOntologyImport, graph),
+              op: OPERATIONS.graphsSchemaImport,
+              path: graphPathOf(OPERATIONS.graphsSchemaImport, graph),
               body,
-              response: OntologyImportOutcome,
+              response: SchemaImportOutcome,
             },
             opts,
           ),
         ),
+      ),
+  }
+  const ontology: OntologyGroup = {
+    ...schema,
+    bind: (graph, input, opts) =>
+      validated(BindGraphOntologyRequest, input, 'schema bind').pipe(
+        Effect.flatMap((body) => schema.bind(graph, { schema: body.ontology }, opts)),
       ),
   }
 
@@ -422,6 +440,8 @@ export const graphs = (settings: Settings) => {
           ),
         ),
     },
+
+    schema,
 
     ontology,
 

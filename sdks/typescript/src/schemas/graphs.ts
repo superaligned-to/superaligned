@@ -17,41 +17,56 @@ const timeoutBounded = Schema.Int.check(
 const jsonObject = Schema.Record(Schema.String, Schema.Unknown)
 const countMap = Schema.Record(Schema.String, nonNegative)
 
-export const GraphOntologyInit = Schema.Union([
+export const GraphSchemaInit = Schema.Union([
   Schema.String,
   Schema.Struct({
     graph: Schema.String,
     revision: Schema.optionalKey(nonNegative),
   }),
 ])
-export type GraphOntologyInit = typeof GraphOntologyInit.Type
+export type GraphSchemaInit = typeof GraphSchemaInit.Type
+
+export const GraphOntologyInit = GraphSchemaInit
+export type GraphOntologyInit = GraphSchemaInit
 
 export const CreateGraphRequest = Schema.Struct({
   name: Schema.String,
-  ontology: Schema.optionalKey(GraphOntologyInit),
+  schema: Schema.optionalKey(GraphSchemaInit),
+  ontology: Schema.optionalKey(GraphSchemaInit),
 })
 export type CreateGraphRequest = typeof CreateGraphRequest.Type
 
-export const GraphOntologyTarget = Schema.Union([
+export const GraphSchemaTarget = Schema.Union([
   Schema.String,
   Schema.Struct({
     graph: Schema.String,
     revision: Schema.optionalKey(nonNegative),
   }),
 ])
-export type GraphOntologyTarget = typeof GraphOntologyTarget.Type
+export type GraphSchemaTarget = typeof GraphSchemaTarget.Type
+
+export const GraphOntologyTarget = GraphSchemaTarget
+export type GraphOntologyTarget = GraphSchemaTarget
+
+export const BindGraphSchemaRequest = Schema.Struct({
+  schema: GraphSchemaTarget,
+})
+export type BindGraphSchemaRequest = typeof BindGraphSchemaRequest.Type
 
 export const BindGraphOntologyRequest = Schema.Struct({
-  ontology: GraphOntologyTarget,
+  ontology: GraphSchemaTarget,
 })
 export type BindGraphOntologyRequest = typeof BindGraphOntologyRequest.Type
 
-export const GraphOntologyBinding = Schema.Struct({
+export const GraphSchemaBinding = Schema.Struct({
   mode: Schema.Literals(['unset', 'none', 'metamodel', 'pinned']),
   graph: Schema.optionalKey(Schema.String),
   revision: Schema.optionalKey(Schema.Int),
 })
-export type GraphOntologyBinding = typeof GraphOntologyBinding.Type
+export type GraphSchemaBinding = typeof GraphSchemaBinding.Type
+
+export const GraphOntologyBinding = GraphSchemaBinding
+export type GraphOntologyBinding = GraphSchemaBinding
 
 export const UpdateGraphRequest = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
@@ -61,7 +76,8 @@ export type UpdateGraphRequest = typeof UpdateGraphRequest.Type
 
 export const GraphInfo = Schema.Struct({
   name: Schema.String,
-  ontology: GraphOntologyBinding,
+  schema: GraphSchemaBinding,
+  ontology: GraphSchemaBinding,
   is_default: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
   revision: Schema.optionalKey(Schema.Int),
 })
@@ -81,7 +97,8 @@ export type GraphDeleted = typeof GraphDeleted.Type
 export const GraphStats = Schema.Struct({
   graph: Schema.String,
   revision: nonNegative,
-  ontology: GraphOntologyBinding,
+  schema: GraphSchemaBinding,
+  ontology: GraphSchemaBinding,
   nodes: nonNegative,
   edges: nonNegative,
   untyped_nodes: nonNegative,
@@ -218,7 +235,7 @@ export const NodeQueryRequest = Schema.Struct({
 })
 export type NodeQueryRequest = typeof NodeQueryRequest.Type
 
-export const OntologyDocument = Schema.Struct({
+export const SchemaDocument = Schema.Struct({
   name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   node_types: Schema.Array(jsonObject),
   edge_types: Schema.Array(jsonObject),
@@ -227,15 +244,21 @@ export const OntologyDocument = Schema.Struct({
   lifecycle_rules: Schema.optionalKey(Schema.Array(jsonObject)),
   signals: Schema.optionalKey(Schema.Array(jsonObject)),
 })
-export type OntologyDocument = typeof OntologyDocument.Type
+export type SchemaDocument = typeof SchemaDocument.Type
 
-export const OntologyImportOutcome = Schema.Struct({
+export const OntologyDocument = SchemaDocument
+export type OntologyDocument = SchemaDocument
+
+export const SchemaImportOutcome = Schema.Struct({
   graph: Schema.String,
   revision: Schema.Int,
   node_types: Schema.Int,
   edge_types: Schema.Int,
 })
-export type OntologyImportOutcome = typeof OntologyImportOutcome.Type
+export type SchemaImportOutcome = typeof SchemaImportOutcome.Type
+
+export const OntologyImportOutcome = SchemaImportOutcome
+export type OntologyImportOutcome = SchemaImportOutcome
 
 export const GraphEventRecord = Schema.Struct({
   id: positive,

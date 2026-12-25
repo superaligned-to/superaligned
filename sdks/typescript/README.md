@@ -98,12 +98,12 @@ An error's message never contains the bearer token, a request body, or a prompt.
 
 All elemental verbs live directly on the client (matching Superaligned's CLI and MCP tools) and target the client's default graph (`'default'`, configurable via `{ graph: 'work' }` or `client.graph('work')`):
 
-| Surface                  | Methods                                                                                                                                                 |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Memories & retrieval     | `remember`, `recall`, `search`, `get`, `getEdge`, `list`, `listEdges`, `update`, `correct`, `retract`, `forget`                                         |
-| Graph & entities         | `link`, `neighbors`, `createEntity`, `closeEntity`, `batch`, `graph(name)`                                                                              |
-| Graph admin & ontologies | `graphs.list`, `create`, `get`, `delete`, `stats`, `gc`, `ontology.{export,bind,import}`, low-level `nodes`/`edges`/`apply`/`query`/`traverse`/`recall` |
-| Health                   | `health()`                                                                                                                                              |
+| Surface               | Methods                                                                                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Memories & retrieval  | `remember`, `recall`, `search`, `get`, `getEdge`, `list`, `listEdges`, `update`, `correct`, `retract`, `forget`                                       |
+| Graph & entities      | `link`, `neighbors`, `createEntity`, `closeEntity`, `batch`, `graph(name)`                                                                            |
+| Graph admin & schemas | `graphs.list`, `create`, `get`, `delete`, `stats`, `gc`, `schema.{export,bind,import}`, low-level `nodes`/`edges`/`apply`/`query`/`traverse`/`recall` |
+| Health                | `health()`                                                                                                                                            |
 
 Every call accepts `{ timeoutMs, signal, onBehalfOf }` (`Superaligned-On-Behalf-Of` delegation is also configurable at client creation). Interrupting an Effect fiber aborts the underlying request. The client makes one request per call, with no retries, polling, or logging.
 

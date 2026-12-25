@@ -383,6 +383,11 @@
                 "example": {
                   "graph": "default",
                   "revision": 42,
+                  "schema": {
+                    "mode": "pinned",
+                    "graph": "ontology_default",
+                    "revision": 3
+                  },
                   "ontology": {
                     "mode": "pinned",
                     "graph": "ontology_default",
@@ -1041,13 +1046,13 @@
         "x-coverage": "full"
       }
     },
-    "/v1/graphs/{graph}/ontology": {
+    "/v1/graphs/{graph}/schema": {
       "get": {
-        "operationId": "graphs.ontology.export",
+        "operationId": "graphs.schema.export",
         "tags": [
           "graphs"
         ],
-        "summary": "Export a graph's ontology as JSON",
+        "summary": "Export a graph's schema of node and edge types as JSON",
         "parameters": [
           {
             "name": "graph",
@@ -1071,7 +1076,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OntologyDocument"
+                  "$ref": "#/components/schemas/SchemaDocument"
                 }
               }
             }
@@ -1092,12 +1097,12 @@
         "x-coverage": "full"
       },
       "put": {
-        "operationId": "graphs.ontology.bind",
+        "operationId": "graphs.schema.bind",
         "tags": [
           "graphs"
         ],
-        "summary": "Bind or rebind a graph to an ontology profile or schemaless mode",
-        "description": "Validates live nodes and edges against the target ontology before updating the graph's ontology binding.",
+        "summary": "Bind or rebind a graph to a schema profile or schemaless mode",
+        "description": "Validates live nodes and edges against the target schema before updating the graph's schema binding.",
         "parameters": [
           {
             "name": "graph",
@@ -1113,10 +1118,10 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BindGraphOntologyRequest"
+                "$ref": "#/components/schemas/BindGraphSchemaRequest"
               },
               "example": {
-                "ontology": {
+                "schema": {
                   "graph": "onto_team",
                   "revision": 2
                 }
@@ -1151,13 +1156,13 @@
         "x-coverage": "full"
       }
     },
-    "/v1/graphs/{graph}/ontology/import": {
+    "/v1/graphs/{graph}/schema/import": {
       "post": {
-        "operationId": "graphs.ontology.import",
+        "operationId": "graphs.schema.import",
         "tags": [
           "graphs"
         ],
-        "summary": "Import a JSON ontology document into an ontology graph",
+        "summary": "Import a schema document into a schema graph",
         "parameters": [
           {
             "name": "graph",
@@ -1173,7 +1178,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OntologyImportRequest"
+                "$ref": "#/components/schemas/SchemaImportRequest"
               }
             }
           }
@@ -1184,7 +1189,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OntologyImportOutcome"
+                  "$ref": "#/components/schemas/SchemaImportOutcome"
                 }
               }
             }
@@ -1420,8 +1425,8 @@
         "tags": [
           "graphs"
         ],
-        "summary": "Append a durable graph event and atomically fold matching ontology signals",
-        "description": "Appends an immutable event row to the graph event log and applies any matching declarative ontology signals onto the target nodes in the same transaction.",
+        "summary": "Append a durable graph event and atomically fold matching schema signals",
+        "description": "Appends an immutable event row to the graph event log and applies any matching declarative schema signals onto the target nodes in the same transaction.",
         "parameters": [
           {
             "name": "graph",
@@ -1866,7 +1871,7 @@
           },
           "includePlaybooks": {
             "type": "boolean",
-            "description": "Include matched structured playbooks in recall context (defaults to true when defined by the graph ontology)."
+            "description": "Include matched structured playbooks in recall context (defaults to true when defined by the graph schema)."
           },
           "withMemories": {
             "type": "boolean",
@@ -1893,14 +1898,14 @@
             "items": {
               "type": "string"
             },
-            "description": "Optional list of declared ontology channel names to evaluate during recall."
+            "description": "Optional list of declared schema channel names to evaluate during recall."
           },
           "contextTags": {
             "type": "object",
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Optional key-value context tags (for example {\"surface\": \"ui\"}) matched against pinned ontology channels."
+            "description": "Optional key-value context tags (for example {\"surface\": \"ui\"}) matched against pinned schema channels."
           },
           "taskContext": {
             "type": "string",
@@ -2229,7 +2234,7 @@
         },
         "additionalProperties": true
       },
-      "GraphOntologyBinding": {
+      "GraphSchemaBinding": {
         "type": "object",
         "required": [
           "mode"
@@ -2257,6 +2262,7 @@
         "type": "object",
         "required": [
           "name",
+          "schema",
           "ontology",
           "is_default"
         ],
@@ -2264,8 +2270,13 @@
           "name": {
             "type": "string"
           },
+          "schema": {
+            "$ref": "#/components/schemas/GraphSchemaBinding"
+          },
           "ontology": {
-            "$ref": "#/components/schemas/GraphOntologyBinding"
+            "$ref": "#/components/schemas/GraphSchemaBinding",
+            "deprecated": true,
+            "description": "Use schema. Always the same value."
           },
           "is_default": {
             "type": "boolean"
@@ -2312,7 +2323,7 @@
           "name": {
             "type": "string"
           },
-          "ontology": {
+          "schema": {
             "oneOf": [
               {
                 "type": "string",
@@ -2337,13 +2348,13 @@
           }
         }
       },
-      "BindGraphOntologyRequest": {
+      "BindGraphSchemaRequest": {
         "type": "object",
         "required": [
-          "ontology"
+          "schema"
         ],
         "properties": {
-          "ontology": {
+          "schema": {
             "oneOf": [
               {
                 "type": "string",
@@ -2390,6 +2401,7 @@
         "required": [
           "graph",
           "revision",
+          "schema",
           "ontology",
           "nodes",
           "edges",
@@ -2405,8 +2417,13 @@
             "type": "integer",
             "minimum": 0
           },
+          "schema": {
+            "$ref": "#/components/schemas/GraphSchemaBinding"
+          },
           "ontology": {
-            "$ref": "#/components/schemas/GraphOntologyBinding"
+            "$ref": "#/components/schemas/GraphSchemaBinding",
+            "deprecated": true,
+            "description": "Use schema. Always the same value."
           },
           "nodes": {
             "type": "integer",
@@ -2872,7 +2889,7 @@
           }
         }
       },
-      "OntologyDocument": {
+      "SchemaDocument": {
         "type": "object",
         "required": [
           "node_types",
@@ -2930,11 +2947,11 @@
         },
         "additionalProperties": true
       },
-      "OntologyImportRequest": {
+      "SchemaImportRequest": {
         "type": "object",
         "additionalProperties": true
       },
-      "OntologyImportOutcome": {
+      "SchemaImportOutcome": {
         "type": "object",
         "required": [
           "graph",

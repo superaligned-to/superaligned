@@ -12,7 +12,7 @@ struct PinnedRef<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
-pub enum GraphOntologyInit {
+pub enum GraphSchemaInit {
     #[default]
     Default,
     None,
@@ -24,7 +24,7 @@ pub enum GraphOntologyInit {
     },
 }
 
-impl Serialize for GraphOntologyInit {
+impl Serialize for GraphSchemaInit {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Default => serializer.serialize_str("default"),
@@ -42,7 +42,7 @@ impl Serialize for GraphOntologyInit {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
-pub enum GraphOntologyTarget {
+pub enum GraphSchemaTarget {
     #[default]
     Default,
     None,
@@ -53,7 +53,7 @@ pub enum GraphOntologyTarget {
     },
 }
 
-impl Serialize for GraphOntologyTarget {
+impl Serialize for GraphSchemaTarget {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Default => serializer.serialize_str("default"),
@@ -69,29 +69,34 @@ impl Serialize for GraphOntologyTarget {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BindGraphOntology {
-    ontology: GraphOntologyTarget,
+pub struct BindGraphSchema {
+    schema: GraphSchemaTarget,
 }
 
-impl BindGraphOntology {
-    pub fn new(ontology: GraphOntologyTarget) -> Self {
-        Self { ontology }
+impl BindGraphSchema {
+    pub fn new(schema: GraphSchemaTarget) -> Self {
+        Self { schema }
     }
 
+    pub fn default_schema() -> Self {
+        Self::new(GraphSchemaTarget::Default)
+    }
+
+    #[deprecated(note = "use default_schema")]
     pub fn default_ontology() -> Self {
-        Self::new(GraphOntologyTarget::Default)
+        Self::default_schema()
     }
 
     pub fn none() -> Self {
-        Self::new(GraphOntologyTarget::None)
+        Self::new(GraphSchemaTarget::None)
     }
 
     pub fn profile(spec: impl Into<String>) -> Self {
-        Self::new(GraphOntologyTarget::Profile(spec.into()))
+        Self::new(GraphSchemaTarget::Profile(spec.into()))
     }
 
     pub fn pinned(graph: impl Into<String>, revision: Option<u64>) -> Self {
-        Self::new(GraphOntologyTarget::Pinned {
+        Self::new(GraphSchemaTarget::Pinned {
             graph: graph.into(),
             revision,
         })
@@ -102,27 +107,33 @@ impl BindGraphOntology {
 pub struct CreateGraph {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    ontology: Option<GraphOntologyInit>,
+    schema: Option<GraphSchemaInit>,
 }
 
 impl CreateGraph {
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
-            ontology: None,
+            schema: None,
         }
     }
 
     #[must_use]
-    pub fn ontology(mut self, ontology: GraphOntologyInit) -> Self {
-        self.ontology = Some(ontology);
+    pub fn schema(mut self, schema: GraphSchemaInit) -> Self {
+        self.schema = Some(schema);
         self
+    }
+
+    #[deprecated(note = "use schema")]
+    #[must_use]
+    pub fn ontology(self, schema: GraphSchemaInit) -> Self {
+        self.schema(schema)
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
-pub struct GraphOntologyBinding {
+pub struct GraphSchemaBinding {
     pub mode: String,
     #[serde(default)]
     pub graph: Option<String>,
@@ -160,7 +171,9 @@ impl UpdateGraph {
 #[non_exhaustive]
 pub struct GraphInfo {
     pub name: String,
-    pub ontology: GraphOntologyBinding,
+    pub schema: GraphSchemaBinding,
+    #[deprecated(note = "use schema")]
+    pub ontology: GraphSchemaBinding,
     #[serde(default)]
     pub is_default: bool,
     #[serde(default)]
@@ -185,7 +198,9 @@ pub struct GraphDeleted {
 pub struct GraphStats {
     pub graph: String,
     pub revision: i64,
-    pub ontology: GraphOntologyBinding,
+    pub schema: GraphSchemaBinding,
+    #[deprecated(note = "use schema")]
+    pub ontology: GraphSchemaBinding,
     pub nodes: u64,
     pub edges: u64,
     pub untyped_nodes: u64,
@@ -666,7 +681,7 @@ impl NodeQuery {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct OntologyDocument {
+pub struct SchemaDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default)]
@@ -679,7 +694,7 @@ pub struct OntologyDocument {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[non_exhaustive]
-pub struct OntologyImportOutcome {
+pub struct SchemaImportOutcome {
     pub graph: String,
     pub revision: i64,
     pub node_types: u64,
@@ -854,3 +869,21 @@ pub struct ListEventsResponse {
     pub events: Vec<GraphEventRecord>,
     pub next_cursor: i64,
 }
+
+#[deprecated(note = "use GraphSchemaInit")]
+pub type GraphOntologyInit = GraphSchemaInit;
+
+#[deprecated(note = "use GraphSchemaTarget")]
+pub type GraphOntologyTarget = GraphSchemaTarget;
+
+#[deprecated(note = "use GraphSchemaBinding")]
+pub type GraphOntologyBinding = GraphSchemaBinding;
+
+#[deprecated(note = "use BindGraphSchema")]
+pub type BindGraphOntology = BindGraphSchema;
+
+#[deprecated(note = "use SchemaDocument")]
+pub type OntologyDocument = SchemaDocument;
+
+#[deprecated(note = "use SchemaImportOutcome")]
+pub type OntologyImportOutcome = SchemaImportOutcome;

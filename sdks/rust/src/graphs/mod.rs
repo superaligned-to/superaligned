@@ -12,13 +12,18 @@ pub use apply::{
     BatchRetract, BatchSetEdge, BatchSetNode, BatchWrite, BatchWriteCondition, SupersessionCause,
 };
 pub use links::{Link, LinkKind, Source};
+#[expect(deprecated, reason = "the old names stay available")]
 pub use types::{
-    BindGraphOntology, CreateGraph, EdgeList, EdgeListQuery, EmitEvent, EmitEventResponse,
+    BindGraphOntology, GraphOntologyBinding, GraphOntologyInit, GraphOntologyTarget,
+    OntologyDocument, OntologyImportOutcome,
+};
+pub use types::{
+    BindGraphSchema, CreateGraph, EdgeList, EdgeListQuery, EmitEvent, EmitEventResponse,
     GraphDeleted, GraphEdgeRecord, GraphEventRecord, GraphGc, GraphGcResponse, GraphInfo,
-    GraphList, GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit, GraphOntologyTarget,
+    GraphList, GraphNodeRecord, GraphSchemaBinding, GraphSchemaInit, GraphSchemaTarget,
     GraphSearchHit, GraphSearchResponse, GraphStats, GraphView, LexicalSearch, ListEventsQuery,
-    ListEventsResponse, NodeErased, NodeList, NodeListQuery, NodeQuery, OntologyDocument,
-    OntologyImportOutcome, QueryOrder, UpdateGraph,
+    ListEventsResponse, NodeErased, NodeList, NodeListQuery, NodeQuery, QueryOrder, SchemaDocument,
+    SchemaImportOutcome, UpdateGraph,
 };
 
 use crate::client::Client;
@@ -204,50 +209,73 @@ impl Graphs<'_> {
             .await
     }
 
-    pub async fn export_ontology(
+    pub async fn export_schema(
         &self,
         graph: &str,
         revision: Option<u64>,
-    ) -> Result<OntologyDocument, Error> {
+    ) -> Result<SchemaDocument, Error> {
         let query: Vec<(&str, String)> = revision
             .map(|rev| ("revision", rev.to_string()))
             .into_iter()
             .collect();
         self.client
             .send(
-                Call::new(ops::GRAPHS_ONTOLOGY_EXPORT)
+                Call::new(ops::GRAPHS_SCHEMA_EXPORT)
                     .param(graph)
                     .query(query),
             )
             .await
     }
 
-    pub async fn bind_ontology(
+    pub async fn bind_schema(
         &self,
         graph: &str,
-        req: &BindGraphOntology,
+        req: &BindGraphSchema,
     ) -> Result<GraphInfo, Error> {
         self.client
-            .send(
-                Call::new(ops::GRAPHS_ONTOLOGY_BIND)
-                    .param(graph)
-                    .json(req)?,
-            )
+            .send(Call::new(ops::GRAPHS_SCHEMA_BIND).param(graph).json(req)?)
             .await
     }
 
-    pub async fn import_ontology(
+    pub async fn import_schema(
         &self,
         graph: &str,
-        doc: &OntologyDocument,
-    ) -> Result<OntologyImportOutcome, Error> {
+        doc: &SchemaDocument,
+    ) -> Result<SchemaImportOutcome, Error> {
         self.client
             .send(
-                Call::new(ops::GRAPHS_ONTOLOGY_IMPORT)
+                Call::new(ops::GRAPHS_SCHEMA_IMPORT)
                     .param(graph)
                     .json(doc)?,
             )
             .await
+    }
+
+    #[deprecated(note = "use export_schema")]
+    pub async fn export_ontology(
+        &self,
+        graph: &str,
+        revision: Option<u64>,
+    ) -> Result<SchemaDocument, Error> {
+        self.export_schema(graph, revision).await
+    }
+
+    #[deprecated(note = "use bind_schema")]
+    pub async fn bind_ontology(
+        &self,
+        graph: &str,
+        req: &BindGraphSchema,
+    ) -> Result<GraphInfo, Error> {
+        self.bind_schema(graph, req).await
+    }
+
+    #[deprecated(note = "use import_schema")]
+    pub async fn import_ontology(
+        &self,
+        graph: &str,
+        doc: &SchemaDocument,
+    ) -> Result<SchemaImportOutcome, Error> {
+        self.import_schema(graph, doc).await
     }
 
     pub async fn traverse(

@@ -13,7 +13,7 @@ import {
   type GraphNodeListOptions,
   type GraphViewOptions,
   graphs,
-  type OntologyExportOptions,
+  type SchemaExportOptions,
 } from './groups/graphs.ts'
 import { health } from './groups/health.ts'
 import {
@@ -39,6 +39,7 @@ import type {
   ApplyBatchRequest,
   ApplyBatchResponse,
   BindGraphOntologyRequest,
+  BindGraphSchemaRequest,
   CreateGraphRequest,
   EdgeList,
   EmitEventRequest,
@@ -60,10 +61,10 @@ import type {
   NodeErased,
   NodeList,
   NodeQueryRequest,
-  OntologyDocument,
-  OntologyImportOutcome,
   RecallRequest,
   RecallResult,
+  SchemaDocument,
+  SchemaImportOutcome,
   UpdateGraphRequest,
 } from './schemas/index.ts'
 
@@ -123,14 +124,23 @@ export interface SuperalignedPromiseGraphs {
       opts?: RequestOptions,
     ): Promise<GraphSearchResponse>
   }
+  readonly schema: {
+    export(graph: string, opts?: SchemaExportOptions): Promise<SchemaDocument>
+    bind(graph: string, input: BindGraphSchemaRequest, opts?: RequestOptions): Promise<GraphInfo>
+    import(
+      graph: string,
+      input: SchemaDocument,
+      opts?: RequestOptions,
+    ): Promise<SchemaImportOutcome>
+  }
   readonly ontology: {
-    export(graph: string, opts?: OntologyExportOptions): Promise<OntologyDocument>
+    export(graph: string, opts?: SchemaExportOptions): Promise<SchemaDocument>
     bind(graph: string, input: BindGraphOntologyRequest, opts?: RequestOptions): Promise<GraphInfo>
     import(
       graph: string,
-      input: OntologyDocument,
+      input: SchemaDocument,
       opts?: RequestOptions,
-    ): Promise<OntologyImportOutcome>
+    ): Promise<SchemaImportOutcome>
   }
   readonly events: {
     emit(graph: string, input: EmitEventRequest, opts?: RequestOptions): Promise<EmitEventResponse>
@@ -211,6 +221,11 @@ const wrapPromiseClient = (client: SuperalignedClient): SuperalignedPromiseClien
     },
     search: {
       lexical: (graph, input, opts) => run(client.graphs.search.lexical(graph, input, opts), opts),
+    },
+    schema: {
+      export: (graph, opts) => run(client.graphs.schema.export(graph, opts), opts),
+      bind: (graph, input, opts) => run(client.graphs.schema.bind(graph, input, opts), opts),
+      import: (graph, input, opts) => run(client.graphs.schema.import(graph, input, opts), opts),
     },
     ontology: {
       export: (graph, opts) => run(client.graphs.ontology.export(graph, opts), opts),

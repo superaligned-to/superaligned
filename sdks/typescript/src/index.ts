@@ -14,6 +14,8 @@ export type {
   GraphViewOptions,
   OntologyExportOptions,
   OntologyGroup,
+  SchemaExportOptions,
+  SchemaGroup,
 } from './groups/graphs.ts'
 export type {
   BatchInput,

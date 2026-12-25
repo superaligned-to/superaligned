@@ -69,7 +69,7 @@ Every core verb lives directly on `Client` (matching Superaligned's CLI and MCP 
 | `client.neighbors(req)` | Traverse a bounded k-hop neighborhood (`GraphTraverse` or seed `&str`) |
 | `client.create_entity(kind, name)` / `close_entity(id)` | Create or close canonical entity nodes |
 | `client.batch(&batch)` | Apply an atomic multi-operation batch |
-| `client.graphs()` | Manage named graphs (`list`, `create`, `get`, `delete`, `stats`, `gc`, ontologies) |
+| `client.graphs()` | Manage named graphs (`list`, `create`, `get`, `delete`, `stats`, `gc`, schemas) |
 
 Correcting an outdated memory atomically writes the replacement, links it with a `corrects` edge, and retracts the prior record:
 

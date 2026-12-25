@@ -17,15 +17,20 @@ pub use client::{Client, ClientBuilder, TokenFuture, TokenSource};
 pub use error::{Error, ErrorKind};
 pub use graphs::{
     ApplyBatch, ApplyBatchResponse, BatchAddEdge, BatchAddNode, BatchOp, BatchOpResult,
-    BatchRetract, BatchSetEdge, BatchSetNode, BatchWrite, BatchWriteCondition, BindGraphOntology,
+    BatchRetract, BatchSetEdge, BatchSetNode, BatchWrite, BatchWriteCondition, BindGraphSchema,
     CreateGraph, EdgeList, EdgeListQuery, EmitEvent, EmitEventResponse, GraphDeleted,
     GraphDirection, GraphEdgeRecord, GraphEventRecord, GraphGc, GraphGcResponse, GraphInfo,
-    GraphList, GraphNodeRecord, GraphOntologyBinding, GraphOntologyInit, GraphOntologyTarget,
+    GraphList, GraphNodeRecord, GraphSchemaBinding, GraphSchemaInit, GraphSchemaTarget,
     GraphSearchHit, GraphSearchResponse, GraphSeed, GraphStats, GraphTraversalHit,
     GraphTraversalTelemetry, GraphTraverse, GraphTraverseResponse, GraphView, Graphs,
     LexicalSearch, Link, LinkKind, ListEventsQuery, ListEventsResponse, NodeErased, NodeList,
-    NodeListQuery, NodeQuery, OntologyDocument, OntologyImportOutcome, QueryOrder, Source,
+    NodeListQuery, NodeQuery, QueryOrder, SchemaDocument, SchemaImportOutcome, Source,
     SupersessionCause, UpdateGraph,
+};
+#[expect(deprecated, reason = "the old names stay available")]
+pub use graphs::{
+    BindGraphOntology, GraphOntologyBinding, GraphOntologyInit, GraphOntologyTarget,
+    OntologyDocument, OntologyImportOutcome,
 };
 pub use health::Health;
 pub use recalls::{

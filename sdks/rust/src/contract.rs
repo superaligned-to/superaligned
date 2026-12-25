@@ -121,10 +121,10 @@ fn request_examples_are_what_the_builders_produce() {
         Some(request_example("graphs.recall"))
     );
 
-    let bind = crate::BindGraphOntology::pinned("onto_team", Some(2));
+    let bind = crate::BindGraphSchema::pinned("onto_team", Some(2));
     assert_eq!(
         serde_json::to_value(bind).ok(),
-        Some(request_example("graphs.ontology.bind"))
+        Some(request_example("graphs.schema.bind"))
     );
 
     let update = crate::UpdateGraph::new().name("work").is_default(true);
