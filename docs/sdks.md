@@ -5,7 +5,7 @@
 | Rust       | `superaligned`      | `cargo add superaligned`     | [sdks/rust](../sdks/rust/README.md)             |
 | TypeScript | `@superaligned/sdk` | `pnpm add @superaligned/sdk` | [sdks/typescript](../sdks/typescript/README.md) |
 
-Both SDKs expose the same elemental memory and graph verbs as the Superaligned CLI and MCP server (`remember`, `recall`, `search`, `get`, `list`, `update`, `correct`, `retract`, `forget`, `link`, `neighbors`, `create_entity`/`createEntity`, `close_entity`/`closeEntity`, `batch`), plus `graphs.*` for graph catalog and ontology management. For the complete HTTP surface, see [api.md](api.md) and [openapi.json](openapi.json).
+Both SDKs expose the same elemental memory and graph verbs as the Superaligned CLI and MCP server (`remember`, `recall`, `search`, `get`, `list`, `update`, `correct`, `retract`, `forget`, `link`, `neighbors`, `create_entity`/`createEntity`, `close_entity`/`closeEntity`, `batch`), plus `graphs.*` for graph catalog and schema management. For the complete HTTP surface, see [api.md](api.md) and [openapi.json](openapi.json).
 
 For Rust applications that want to embed the graph engine in-process without running an HTTP server, depend on the workspace crate `superaligned-engine` directly.
 
@@ -13,7 +13,7 @@ For Rust applications that want to embed the graph engine in-process without run
 
 - **Elemental memory verbs**: `remember`, `recall`, `search`, `get` / `get_edge`, `list` / `list_edges`, `update`, `correct`, `retract`, `forget`, `link`, `neighbors`, `create_entity` / `close_entity`, `batch`, and `health`.
 - **Graph scoping**: configure a default graph on the client (defaults to `"default"`), scope a lightweight handle via `with_graph("work")` / `client.graph("work")`, or override `graph` per call.
-- **Graph catalog & ontologies**: `graphs.list`, `create`, `get`, `delete`, `stats`, `gc`, and ontology `export` / `bind` / `import`.
+- **Graph catalog & schemas**: `graphs.list`, `create`, `get`, `delete`, `stats`, `gc`, and schema `export` / `bind` / `import`.
 - **ACLP integration**: optional [ACLP](https://github.com/superaligned-to/aclp) lifecycle helpers (`superaligned::aclp`, `@superaligned/sdk/aclp`, `superaligned.aclp`) to pair with [aclp-sdk](https://github.com/superaligned-to/aclp-sdk).
 
 ## TypeScript
@@ -28,7 +28,7 @@ const client = createClient({
   bearer: process.env.SUPERALIGNED_TOKEN,
 });
 
-await client.graphs.create({ name: "backend", ontology: "default" });
+await client.graphs.create({ name: "backend", schema: "default" });
 const scoped = client.graph("backend");
 
 const committed = await scoped.remember({

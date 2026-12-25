@@ -25,7 +25,7 @@ superaligned doctor
 - `superaligned embeddings status`: check optional semantic embeddings coverage.
 - `superaligned consolidate`: run an idempotent memory consolidation and dormancy pass.
 - `superaligned playbooks [list|show|verify|stale|remove|duplicates|merge|reuse|export-skills]`: inspect, verify, stale, remove, find and merge likely duplicates, measure cross-harness reuse for, and export structured playbooks.
-- `superaligned events [emit|list]`: emit durable graph events that fold ontology signals, or stream the resumable event log.
+- `superaligned events [emit|list]`: emit durable graph events that fold schema signals, or stream the resumable event log.
 - `superaligned serve`: run the local server.
 - `superaligned doctor`: check the local setup.
 
@@ -40,11 +40,11 @@ The CLI also stores the selected active graph name in `~/.superaligned/graph` (s
 
 `superaligned doctor` checks `config.toml`, registered MCP harnesses (`superaligned`, `superaligned-local`, `memory`, or an entry left by an earlier release), installed ACLP lifecycle hooks, the ACLP server registry (`~/.config/aclp/servers.json`) and credentials, and the `aclp-hook` binary version. It also verifies PostgreSQL binaries, cluster version, and database connectivity and storage schema version (read-only), background service status (`launchd` on macOS and `systemd` user units on Linux), and `superaligned-worker` health (`/healthz`), failed spool turns (`failed.jsonl`), routed graph status, and worker logs. Pass `--fix` to install missing local PostgreSQL 18 binaries and create or migrate the storage schema. Any failure exits 1.
 
-## Ontologies
+## Schemas
 
-Each named graph in Superaligned has its own isolated PostgreSQL schema and its own versioned ontology. When a graph is created via `POST /v1/graphs`, you bind its ontology to `"default"`, `"none"` (schema-free), `"metamodel"`, or another graph (`{"graph": "<name>", "revision": <n>}`). After creation, inspect or replace any graph's ontology via `superaligned graph ontology get|import` (YAML) or `GET /v1/graphs/{graph}/ontology` and `POST /v1/graphs/{graph}/ontology/import` (HTTP JSON); see [ontologies/README.md](ontologies/README.md) and [api.md](api.md#ontologies).
+Each named graph in Superaligned is isolated in its own PostgreSQL schema and has its own versioned schema of node and edge types. When a graph is created via `POST /v1/graphs`, you bind its schema to `"default"`, `"none"` (schema-free), `"metamodel"`, or another graph (`{"graph": "<name>", "revision": <n>}`). After creation, inspect or replace any graph's schema via `superaligned graph schema get|import` (YAML) or `GET /v1/graphs/{graph}/schema` and `POST /v1/graphs/{graph}/schema/import` (HTTP JSON); see [schemas/README.md](schemas/README.md) and [api.md](api.md#schemas).
 
-At startup Superaligned imports the bundled `default` ontology into the `ontology_default` graph, if it is absent, and binds the `default` graph to it. It defines:
+At startup Superaligned imports the bundled `default` schema into a graph stored as `ontology_default`, if it is absent, and binds the `default` graph to it. It defines:
 
 - **10 categories:** `fact`, `decision`, `preference`, `commitment`, `relationship`, `principle`, `moment`, `skill`, `procedure`, `correction`.
 - **7 entity prefixes:** `person`, `project`, `company`, `agent`, `tool`, `topic`, `resource`.
@@ -52,7 +52,7 @@ At startup Superaligned imports the bundled `default` ontology into the `ontolog
 - **2 auxiliary node types:** `turn`, `alias`.
 - **14 edge types:** `about`, `co_occurs`, `supports`, `contradicts`, `elaborates`, `corrects`, `relation`, `source`, `part_of`, `depends_on` (`role: dependency`), `starts_at` (`role: entry`), `next` (`role: sequence`), `on_failure` (`role: recovery`), and `guarded_by` (`role: guard`). The engine manages `supersedes` internally to track replacements.
 
-No built-in type is locked: import a replacement or extension into `ontology_default` or any other ontology graph at runtime. In addition to node and edge types, an ontology document can declare programmable kernel mechanisms:
+No built-in type is locked: import a replacement or extension into `ontology_default` or any other schema graph at runtime. In addition to node and edge types, a schema document can declare programmable kernel mechanisms:
 
 - **`channels`:** recall channels in `subgraph_chain`, `subgraph_bag`, `pinned`, or `alerts` mode (selectable at recall time via `channels` and matched via `contextTags` against declared `context_fields`, and inspectable via `GET /v1/internal/graphs/{graph}/structures`).
 - **`rules`:** transitive reactive propagation rules firing on `node_closed`, `node_retracted`, `node_superseded`, and `edge_added`.
@@ -60,7 +60,7 @@ No built-in type is locked: import a replacement or extension into `ontology_def
 - **`signals`:** atomic event-folding handlers (`inc`, `set`, `clear`, `ewma`, `attach_edge`, `patch_item`) triggered by `POST /v1/graphs/{graph}/events`, MCP `emit_event`, or `superaligned events emit`. `patch_item` replaces the item property by default and accepts optional `append: true` to append distinct non-empty string values joined with `" | "` (trimmed, deduplicated case-insensitively, keeping the newest 5 entries) without writing when unchanged.
 - **Extraction metadata:** per-type `extract_guidance` and `upsert_by` keys on `node_types` steer workers and agents during extraction and deduplication; the engine enforces `upsert_by` on composite roots, so re-extracting a playbook with the same name and workspace patches it instead of adding a duplicate.
 
-The composite shorthand (`role: composite`, `role: composite_item`, and composite edge roles) remains fully backward-compatible: whenever an ontology omits explicit `channels`, `rules`, `lifecycle_rules`, or `signals`, the engine synthesizes the default playbook channel, staleness rule, dormancy rule, and `playbook.*` signals automatically. The synthesized `playbook.failed` and `playbook.recovered` signals use `patch_item` with `append: true` on `on_failure`, so reported recoveries add to a step's `on_failure` guidance (deduplicated, newest 5 entries) instead of overwriting it. Set `extract: false` on all `role: composite` root types to disable worker auto-extraction while keeping manual storage/recall, or omit `role: composite` and `channels` (or use `ontology: "none"`) to disable structured channels on that graph. Individual recall requests and the worker can also opt out via `includePlaybooks: false` / `include_playbooks = false`.
+The composite shorthand (`role: composite`, `role: composite_item`, and composite edge roles) remains fully backward-compatible: whenever a schema omits explicit `channels`, `rules`, `lifecycle_rules`, or `signals`, the engine synthesizes the default playbook channel, staleness rule, dormancy rule, and `playbook.*` signals automatically. The synthesized `playbook.failed` and `playbook.recovered` signals use `patch_item` with `append: true` on `on_failure`, so reported recoveries add to a step's `on_failure` guidance (deduplicated, newest 5 entries) instead of overwriting it. Set `extract: false` on all `role: composite` root types to disable worker auto-extraction while keeping manual storage/recall, or omit `role: composite` and `channels` (or use `schema: "none"`) to disable structured channels on that graph. Individual recall requests and the worker can also opt out via `includePlaybooks: false` / `include_playbooks = false`.
 
 ## Agent nudges
 
@@ -211,7 +211,7 @@ Worker telemetry uses `[telemetry]` in `worker.toml` (`metrics_address`, `otlp_e
 Tokens carry:
 
 - `catalog`: optional list of catalog-wide scopes (`"admin"`, `"graph-create"`).
-- `grants`: per-graph scope map (`"*"` for all graphs, or specific graph names) with scopes from `["read", "write", "lifecycle", "ontology-admin", "erase"]`.
+- `grants`: per-graph scope map (`"*"` for all graphs, or specific graph names) with scopes from `["read", "write", "lifecycle", "schema-admin", "erase"]`.
 - `delegate`: optional boolean (`true` allows service tokens to pass `Superaligned-On-Behalf-Of`).
 
 ```toml
@@ -229,7 +229,7 @@ id = "ada-laptop"
 user = "ada"
 hash = "<64 hex characters>"
 catalog = ["admin", "graph-create"]
-grants = { "*" = ["read", "write", "lifecycle", "ontology-admin", "erase"] }
+grants = { "*" = ["read", "write", "lifecycle", "schema-admin", "erase"] }
 revoked = false
 
 [[users]]

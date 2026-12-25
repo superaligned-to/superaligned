@@ -49,7 +49,7 @@ auth_mode = "tokens"
 Create one graph per NanoClaw group (or a shared `nanoclaw` graph) so group conversations stay isolated:
 
 ```bash
-superaligned graph create nanoclaw --ontology default
+superaligned graph create nanoclaw --schema default
 ```
 
 ## Step 2: Configure Host URL Forwarding into Containers
@@ -105,7 +105,7 @@ Allow the Superaligned MCP tools in the container runner's tool allowlist:
 - `mcp__superaligned__entity_create`
 - `mcp__superaligned__entity_close`
 - `mcp__superaligned__batch`
-- `mcp__superaligned__ontology_get`
+- `mcp__superaligned__schema_get`
 
 Keep destructive/admin tools (`graph_delete`, `forget`, `graph_gc`) excluded from untrusted group containers unless explicitly required.
 

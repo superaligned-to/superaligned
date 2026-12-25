@@ -19,7 +19,7 @@
   <a href="docs/quickstart.md">Quickstart</a> |
   <a href="docs/cheatsheet.md">Cheatsheet</a> |
   <a href="docs/agents.md">Agents</a> |
-  <a href="docs/ontologies/README.md">Ontologies</a> |
+  <a href="docs/schemas/README.md">Schemas</a> |
   <a href="docs/api.md">API</a> |
   <a href="docs/sdks.md">SDKs</a> |
   <a href="https://github.com/superaligned-to/aclp">ACLP Protocol</a> |
@@ -101,7 +101,7 @@ Paste this into any agent with a shell (Claude Code, Codex, OpenClaw, Cursor, He
 Install and set up Superaligned as my local persistent memory graph:
 
 1. Run `curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh` and make sure `~/.local/bin` is on `PATH`.
-2. Use `superaligned --help` (and subcommand `--help`) to initialize local storage, start the background service, configure background LLM extraction (`superaligned worker setup`; optional, ask me before picking a paid API key), connect my installed agent harnesses (`superaligned connect --all`), and offer to backfill existing memories (such as `superaligned import openclaw`) or bind a YAML ontology preset if relevant.
+2. Use `superaligned --help` (and subcommand `--help`) to initialize local storage, start the background service, configure background LLM extraction (`superaligned worker setup`; optional, ask me before picking a paid API key), connect my installed agent harnesses (`superaligned connect --all`), and offer to backfill existing memories (such as `superaligned import openclaw`) or bind a YAML schema preset if relevant.
 3. Verify with `superaligned doctor`, `superaligned worker status`, and `superaligned graph stats`, then report what was configured and whether any harness needs a restart.
 ```
 
@@ -121,7 +121,7 @@ No. Superaligned is an agent memory product by Superaligned S.r.l. The name is a
 
 ## Features
 
-- **Named graphs & YAML ontologies:** Isolated PostgreSQL schemas per graph with versioned [YAML ontology profiles](docs/ontologies/README.md) (`default`, `none`, or custom schemas).
+- **Named graphs & YAML schemas:** Each graph is isolated in its own PostgreSQL schema and bound to a versioned [YAML schema profile](docs/schemas/README.md) (`default`, `none`, or your own).
 - **Bitemporal graph engine:** Atomic apply batches, conditional writes, hard erasure, and time-travel reads by `revision` and `as_of` with no LLM calls on the serving path.
 - **Deterministic retrieval:** BM25 lexical search, structured property queries, graph traversal, and token-budgeted recall with strict workspace scoping, minimum relevance threshold (`minRelevance`), and archive filtering over HTTP (`/v1/*`) and Streamable HTTP MCP (`/mcp`).
 - **Automatic capture & injection via [ACLP](https://github.com/superaligned-to/aclp):** [ACLP (Agent Context Lifecycle Protocol)](https://github.com/superaligned-to/aclp) is the open lifecycle hook protocol Superaligned uses to inject relevant context before prompts and tool calls, observe session turns, and trigger memory extraction on compaction or session end without per-harness glue code. [`superaligned-worker`](docs/worker.md) serves `/aclp` and `/aclp/hooks/*`, deduplicates injected memories per session, runs an optional async context curator (`tool.requested` / `PreToolUse`), and extracts memories with your configured LLM (`superaligned worker setup`, `superaligned config`). Build custom lifecycle integrations with [aclp-sdk](https://github.com/superaligned-to/aclp-sdk).

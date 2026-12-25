@@ -38,7 +38,7 @@ For authenticated servers (`auth_mode = "tokens"`), export `SUPERALIGNED_TOKEN` 
 
 ## Streamable HTTP MCP Configuration
 
-Superaligned exposes 23 elemental memory, entity, graph, and ontology tools over Streamable HTTP MCP at `http://127.0.0.1:8787/mcp`.
+Superaligned exposes 23 elemental memory, entity, graph, and schema tools over Streamable HTTP MCP at `http://127.0.0.1:8787/mcp`.
 
 Generic JSON MCP client configuration:
 
@@ -160,7 +160,7 @@ Worker retrieval, injection, and async curator settings live in `~/.superaligned
 
 ## Multi-Graph Workflow
 
-Isolate projects, teams, or environments in separate named graphs. Each graph has its own PostgreSQL schema, revision counter, ontology, and token scopes.
+Isolate projects, teams, or environments in separate named graphs. Each graph has its own schema of node and edge types, revision counter, and token scopes, stored in its own PostgreSQL schema.
 
 Graph selection precedence:
 
@@ -179,20 +179,20 @@ superaligned graph current
 superaligned graph stats
 ```
 
-## Ontology Profiles
+## Schema Profiles
 
-When creating a graph (`graph_create` or `superaligned graph create`), select an ontology profile:
+When creating a graph (`graph_create` or `superaligned graph create`), select a schema profile:
 
-- `default`: bundled ontology with 10 memory categories (`fact`, `decision`, `preference`, `commitment`, `relationship`, `principle`, `moment`, `skill`, `procedure`, `correction`), 7 entity prefixes (`person`, `project`, `company`, `agent`, `tool`, `topic`, `resource`), 2 auxiliary node types (`turn`, `alias`), and 10 edge types (`about`, `co_occurs`, `supports`, `contradicts`, `elaborates`, `corrects`, `relation`, `source`, `part_of`, `depends_on`).
+- `default`: bundled schema with 10 memory categories (`fact`, `decision`, `preference`, `commitment`, `relationship`, `principle`, `moment`, `skill`, `procedure`, `correction`), 7 entity prefixes (`person`, `project`, `company`, `agent`, `tool`, `topic`, `resource`), 2 auxiliary node types (`turn`, `alias`), and 10 edge types (`about`, `co_occurs`, `supports`, `contradicts`, `elaborates`, `corrects`, `relation`, `source`, `part_of`, `depends_on`).
 - `none`: schema-free graph accepting arbitrary node and edge types.
-- `metamodel`: ontology-authoring graph used to define and version custom schemas.
-- Pinned ontology (`{"graph": "<name>", "revision": <n>}`): binds a graph to a specific revision of another ontology graph.
+- `metamodel`: schema-authoring graph used to define and version custom schemas.
+- Pinned schema (`{"graph": "<name>", "revision": <n>}`): binds a graph to a specific revision of another schema graph.
 
-Inspect, bind, or update a graph's ontology at runtime:
+Inspect, bind, or update a graph's schema at runtime:
 
-- `ontology_get` / `superaligned graph ontology get`
-- `ontology_bind` / `superaligned graph ontology bind`
-- `ontology_import` / `superaligned graph ontology import`
+- `schema_get` / `superaligned graph schema get`
+- `schema_bind` / `superaligned graph schema bind`
+- `schema_import` / `superaligned graph schema import`
 
 ## Concrete Recall and Write Rules
 

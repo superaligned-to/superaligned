@@ -46,7 +46,7 @@ curl -fsS -X POST http://127.0.0.1:8787/v1/recalls \
   -d '{"prompt": "How do we deploy services?"}' | jq -r .context
 ```
 
-See [api.md](api.md) for creating named graphs, importing ontologies, and querying with `revision` / `as_of`.
+See [api.md](api.md) for creating named graphs, importing schemas, and querying with `revision` / `as_of`.
 
 Stop the stack with `docker compose down`; add `-v` to delete the database and worker spool volumes.
 
@@ -161,7 +161,7 @@ For `superaligned-worker`, set `SUPERALIGNED_WORKER_TOKEN` to require `Authoriza
 | `OTEL_TRACES_SAMPLER_ARG`            | `1.0`                 | Parent-based root trace sampling ratio in `0.0..=1.0` when an OTLP endpoint is configured                                  |
 | `OTEL_SDK_DISABLED`                  | `false`               | Set to `true` to disable OTLP span export without unsetting other `OTEL_*` variables                                       |
 
-To change the startup ontology, import a YAML or JSON ontology via `superaligned graph ontology import` or `POST /v1/graphs/{graph}/ontology/import`; see [Ontologies](ontologies/README.md).
+To change the startup schema, import a YAML or JSON schema via `superaligned graph schema import` or `POST /v1/graphs/{graph}/schema/import`; see [Schemas](schemas/README.md).
 
 ### Worker (`superaligned-worker`)
 
@@ -301,8 +301,8 @@ Two `superaligned-server` replicas can serve the same database at once. Every pr
 | ------------------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Projection (per graph and namespace) | Safe            | Every load reads `memory_revision`, the alias table and the principal from Postgres. It patches from the local change log only when that log holds every revision in the range, and rebuilds fully otherwise. Entity erases and gc changes also move `memory_revision`. |
 | Node BM25 index                      | Safe            | Keyed by the graph revision, which is read from Postgres on every query.                                                                                                                                                                                                |
-| Graph handles                        | Safe            | Each `get` reads the graph row, the graph schema identity, and any pinned ontology back from Postgres. A rebind, a recreated schema, or an erase in the pinned ontology reopens the handle, and a dropped graph returns not found.                                      |
-| Ontology cache                       | Safe            | An entry is used only while the ontology graph identity and its current revision match Postgres.                                                                                                                                                                        |
+| Graph handles                        | Safe            | Each `get` reads the graph row, the identity of the graph's PostgreSQL schema, and any pinned schema back from Postgres. A rebind, a recreated PostgreSQL schema, or an erase in the pinned schema reopens the handle, and a dropped graph returns not found.           |
+| Schema cache                         | Safe            | An entry is used only while the schema graph identity and its current revision match Postgres.                                                                                                                                                                          |
 | Embeddings                           | Safe            | There is no query vector cache. Vectors live in Postgres.                                                                                                                                                                                                               |
 
 Both replicas run the embedding backfill. During an overlap they can embed the same pending rows, which costs duplicate provider calls. The stored result is the same because writes are upserts.
