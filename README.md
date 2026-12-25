@@ -47,7 +47,7 @@ $ superaligned recall "when do we ship?"
 You don't have to type these commands. Once connected, your tools save and look up memories on their own. If something changes, correct it with `superaligned memory correct <id> "new text"`: the new version is used from then on, and the old one stays in the history.
 
 - **Yours.** Runs locally, no account and no API key needed.
-- **Fast and repeatable.** Looking something up never calls a model.
+- **Fast.** Looking something up never calls an LLM.
 - **Honest about change.** You can see what was true before, and when it changed.
 
 If this is useful to you, a star helps other people find it.
@@ -111,7 +111,7 @@ Install and set up Superaligned as my local persistent memory graph:
 An open-source memory layer for AI agents. It stores facts, decisions, and preferences in one place on your machine, so Claude Code, Cursor, Codex, and any other MCP client share one long-term memory instead of starting from zero every session.
 
 **How is it different from Mem0, Zep, Letta, or Supermemory?**
-Recall runs BM25 search and graph traversal directly on Postgres, with no LLM call on the read path, so the same query returns the same context. Every fact keeps its revision history and can be read as of any point in time. One local binary serves every agent harness at once. See [superaligned.to/compare](https://superaligned.to/compare) for side-by-side comparisons.
+Recall runs BM25 search and graph traversal on your machine, with no LLM call on the read path. When you correct a fact the old version is kept, and you can read what was true at any point in time. One local binary serves every agent harness at once. See [superaligned.to/compare](https://superaligned.to/compare) for side-by-side comparisons.
 
 **Do I need a cloud account or an API key?**
 No. Self-hosting is free and runs on a local PostgreSQL. An LLM key is only used for optional background extraction (`superaligned worker setup`). [Personal Cloud](https://superaligned.to/pricing) adds sync across devices.
@@ -122,8 +122,8 @@ No. Superaligned is an agent memory product by Superaligned S.r.l. The name is a
 ## Features
 
 - **Named graphs & YAML ontologies:** Isolated PostgreSQL schemas per graph with versioned [YAML ontology profiles](docs/ontologies/README.md) (`default`, `none`, or custom schemas).
-- **Bitemporal graph engine:** Atomic apply batches, conditional writes, hard erasure, and time-travel reads by `revision` and `as_of` with zero model calls on the serving path.
-- **Deterministic retrieval:** BM25 lexical search, structured property queries, best-first traversal, and token-budgeted recall with strict workspace scoping, minimum relevance threshold (`minRelevance`), and archive filtering over HTTP (`/v1/*`) and Streamable HTTP MCP (`/mcp`).
+- **Bitemporal graph engine:** Atomic apply batches, conditional writes, hard erasure, and time-travel reads by `revision` and `as_of` with no LLM calls on the serving path.
+- **Deterministic retrieval:** BM25 lexical search, structured property queries, graph traversal, and token-budgeted recall with strict workspace scoping, minimum relevance threshold (`minRelevance`), and archive filtering over HTTP (`/v1/*`) and Streamable HTTP MCP (`/mcp`).
 - **Automatic capture & injection via [ACLP](https://github.com/superaligned-to/aclp):** [ACLP (Agent Context Lifecycle Protocol)](https://github.com/superaligned-to/aclp) is the open lifecycle hook protocol Superaligned uses to inject relevant context before prompts and tool calls, observe session turns, and trigger memory extraction on compaction or session end without per-harness glue code. [`superaligned-worker`](docs/worker.md) serves `/aclp` and `/aclp/hooks/*`, deduplicates injected memories per session, runs an optional async context curator (`tool.requested` / `PreToolUse`), and extracts memories with your configured LLM (`superaligned worker setup`, `superaligned config`). Build custom lifecycle integrations with [aclp-sdk](https://github.com/superaligned-to/aclp-sdk).
 - **Harnesses, MCP clients & native plugins:** Zero-Node [ACLP](https://github.com/superaligned-to/aclp) hooks, Streamable HTTP MCP clients (`superaligned connect --all`), native [OpenClaw](plugins/openclaw/README.md) (`@superaligned/openclaw`) and [Hermes](plugins/hermes/README.md) plugins, OpenClaw backfill (`superaligned import openclaw`), and portable skills in [skills/superaligned/SKILL.md](skills/superaligned/SKILL.md).
 - **Official SDKs:** Idiomatic [TypeScript](sdks/typescript/README.md) (`@superaligned/sdk`) and [Rust](sdks/rust/README.md) (`superaligned`) clients for custom and production agents.
