@@ -70,16 +70,43 @@ pub(crate) fn old_backup_path(dst: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+fn free_backup_path(dst: &Path) -> PathBuf {
+    let old = old_backup_path(dst);
+    let _ = fs::remove_file(&old);
+    if !old.exists() {
+        return old;
+    }
+    let mut name = old.into_os_string();
+    name.push(format!(".{}", std::process::id()));
+    PathBuf::from(name)
+}
+
 pub fn cleanup_stale_backups(dir: &Path, exe_suffix: &str) {
-    for bin in [
+    let backups = [
         "superaligned",
         "superaligned-worker",
         "bfm",
         "bfm-worker",
         "aclp-hook",
-    ] {
-        let _ = fs::remove_file(old_backup_path(&dir.join(format!("{bin}{exe_suffix}"))));
+    ]
+    .map(|bin| format!("{bin}{exe_suffix}.old"));
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let is_backup = name.to_str().is_some_and(|n| {
+            backups.iter().any(|b| {
+                n.strip_prefix(b.as_str())
+                    .is_some_and(|rest| rest.is_empty() || is_pid_suffix(rest))
+            })
+        });
+        if is_backup {
+            let _ = fs::remove_file(entry.path());
+        }
     }
+}
+
+fn is_pid_suffix(s: &str) -> bool {
+    s.strip_prefix('.')
+        .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()))
 }
 
 pub fn swap_binary(src: &Path, dst: &Path, windows_rename_dance: bool) -> Result<(), String> {
@@ -87,8 +114,7 @@ pub fn swap_binary(src: &Path, dst: &Path, windows_rename_dance: bool) -> Result
     if !windows_rename_dance {
         return fs::rename(src, dst).map_err(|e| format!("replace {}: {e}", dst.display()));
     }
-    let old = old_backup_path(dst);
-    let _ = fs::remove_file(&old);
+    let old = free_backup_path(dst);
     let moved_old = if dst.exists() {
         fs::rename(dst, &old).map_err(|e| format!("move {}: {e}", dst.display()))?;
         true

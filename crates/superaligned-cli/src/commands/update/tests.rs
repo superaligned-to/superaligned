@@ -446,6 +446,31 @@ fn windows_swap_moves_existing_to_old_and_cleans_up_stale_backups() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn a_swap_passes_a_backup_that_cannot_be_removed() {
+    let dir = temp_dir("locked-old");
+    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let dst = dir.join("superaligned.exe");
+    let src = dir.join(".superaligned.exe.new");
+    let locked = old_backup_path(&dst);
+    let spare = dir.join(format!("superaligned.exe.old.{}", std::process::id()));
+    let unrelated = dir.join("superaligned.exe.old.keep");
+    fs::write(&dst, b"v2").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&src, b"v3").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&unrelated, b"mine").unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir(&locked).unwrap_or_else(|e| panic!("{e}"));
+
+    swap_binary(&src, &dst, true).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(fs::read(&dst).unwrap_or_default(), b"v3");
+    assert_eq!(fs::read(&spare).unwrap_or_default(), b"v2");
+
+    cleanup_stale_backups(&dir, ".exe");
+    assert!(!spare.exists());
+    assert!(locked.exists());
+    assert!(unrelated.exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn end_to_end_check_checksum_refusal_desktop_guard_and_atomic_update() {
