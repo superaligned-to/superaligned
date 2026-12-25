@@ -1,7 +1,7 @@
 use crate::Worker;
 use crate::agent::{CHECK, called, extract_harness_output_hint, redact_secrets};
 use crate::config::{InferenceProvider, WorkerConfig};
-use crate::mcp::REQUIRED_TOOLS;
+use crate::mcp::{REQUIRED_TOOLS, SCHEMA_TOOLS};
 
 #[must_use]
 pub fn describe(provider: &InferenceProvider) -> String {
@@ -46,7 +46,11 @@ async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
     let listed = w.agent.mcp.tools_for(graph).await?;
     let n = REQUIRED_TOOLS
         .iter()
-        .filter(|req| listed.iter().any(|t| t["name"].as_str() == Some(**req)))
+        .filter(|names| {
+            listed
+                .iter()
+                .any(|t| t["name"].as_str().is_some_and(|n| names.contains(&n)))
+        })
         .count();
     if n < REQUIRED_TOOLS.len() {
         return Err(format!(
@@ -62,21 +66,21 @@ async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
         .agent
         .run(graph, "This is a connectivity check.", CHECK)
         .await?;
-    if !called(&w.agent.provider, &out, "ontology_get") {
+    let Some(tool) = SCHEMA_TOOLS
+        .iter()
+        .find(|name| called(&w.agent.provider, &out, name))
+    else {
         if matches!(w.agent.provider, InferenceProvider::Harness { .. })
             && let Some(detail) =
                 extract_harness_output_hint(&out, w.agent.mcp.token.stored().as_deref())
         {
             return Err(format!(
-                "the agent finished without calling ontology_get: {detail}"
+                "the agent finished without calling schema_get: {detail}"
             ));
         }
-        return Err("the agent finished without calling ontology_get".to_owned());
-    }
-    Ok(format!(
-        "the agent called ontology_get at {}",
-        w.agent.mcp.url
-    ))
+        return Err("the agent finished without calling schema_get".to_owned());
+    };
+    Ok(format!("the agent called {tool} at {}", w.agent.mcp.url))
 }
 
 #[cfg(all(test, unix))]
@@ -215,7 +219,7 @@ mod tests {
             .err()
             .unwrap_or_else(|| panic!("expected plain probe error"));
         assert!(
-            err_plain.contains("without calling ontology_get: provider authentication required"),
+            err_plain.contains("without calling schema_get: provider authentication required"),
             "{err_plain}"
         );
         assert!(!err_plain.contains("cfg-secret-4242"), "{err_plain}");

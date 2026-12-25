@@ -418,24 +418,66 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
 }
 
 #[tokio::test]
-async fn check_verifies_an_agent_that_reads_the_ontology() {
+async fn check_verifies_an_agent_that_reads_the_schema() {
     let m = Mock::default();
     let url = spawn(
         &m,
         vec![(
             StatusCode::OK,
-            use_tool("c1", "ontology_get", &json!({"graph": "default"})),
+            use_tool("c1", "schema_get", &json!({"graph": "default"})),
         )],
     )
     .await;
     let res = probe(&cfg(&url, openai(&url), tmp())).await;
     assert!(res.is_ok(), "{res:?}");
-    assert_eq!(lock(&m.calls)[0].0, "ontology_get");
+    assert_eq!(lock(&m.calls)[0].0, "schema_get");
     assert_eq!(
         lock(&m.list_params),
         vec![json!({"graph": "default"}), json!({"graph": "default"})]
     );
     assert!(lock(&m.applies).is_empty());
+}
+
+fn listing(tools: &[&'static str]) -> Mock {
+    Mock {
+        tools: Arc::new(Mutex::new(tools.to_vec())),
+        ..Mock::default()
+    }
+}
+
+#[tokio::test]
+async fn check_accepts_the_schema_tool_under_either_name() {
+    for name in ["schema_get", "ontology_get"] {
+        let tools = [name, "search", "list", "get", "neighbors", "batch"];
+        let m = listing(&tools);
+        let url = spawn(
+            &m,
+            vec![(
+                StatusCode::OK,
+                use_tool("c1", name, &json!({"graph": "default"})),
+            )],
+        )
+        .await;
+        let res = probe(&cfg(&url, openai(&url), tmp())).await;
+        assert_eq!(res, Ok(format!("the agent called {name} at {url}/mcp")));
+        assert_eq!(lock(&m.calls)[0].0, name);
+        let chats = lock(&m.chats);
+        let offered: Vec<&str> = chats[0]["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["function"]["name"].as_str())
+            .collect();
+        assert_eq!(offered, tools);
+    }
+
+    let m = listing(&["search", "list", "get", "neighbors", "batch"]);
+    let url = spawn(&m, Vec::new()).await;
+    let err = probe(&cfg(&url, openai(&url), tmp()))
+        .await
+        .err()
+        .unwrap_or_default();
+    assert!(err.contains("lists 5 of the 6 graph tools"), "{err}");
 }
 
 #[tokio::test]
@@ -467,7 +509,7 @@ async fn check_fails_an_agent_that_never_calls_a_tool() {
         .await
         .err()
         .unwrap_or_default();
-    assert!(e.contains("without calling ontology_get"), "{e}");
+    assert!(e.contains("without calling schema_get"), "{e}");
 }
 
 #[tokio::test]
@@ -909,7 +951,7 @@ async fn extraction_preserves_spool_on_max_rounds_and_fatal_mcp_and_handles_arg_
             (
                 StatusCode::OK,
                 json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
-                    {"id": "c1", "type": "function", "function": {"name": "ontology_get", "arguments": "{"}}
+                    {"id": "c1", "type": "function", "function": {"name": "schema_get", "arguments": "{"}}
                 ]}}]}),
             ),
             (StatusCode::OK, say("done")),
@@ -919,9 +961,9 @@ async fn extraction_preserves_spool_on_max_rounds_and_fatal_mcp_and_handles_arg_
     let probe_err = probe(&cfg(&bad_probe_url, openai(&bad_probe_url), tmp()))
         .await
         .err()
-        .unwrap_or_else(|| panic!("expected invalid ontology_get probe failure"));
+        .unwrap_or_else(|| panic!("expected invalid schema_get probe failure"));
     assert!(
-        probe_err.contains("without calling ontology_get"),
+        probe_err.contains("without calling schema_get"),
         "{probe_err}"
     );
     assert!(lock(&bad_probe_mock.calls).is_empty());
@@ -937,8 +979,8 @@ async fn extraction_preserves_spool_on_max_rounds_and_fatal_mcp_and_handles_arg_
             (
                 StatusCode::OK,
                 json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [
-                    {"id": "c1", "type": "function", "function": {"name": "ontology_get", "arguments": ""}},
-                    {"id": "c2", "type": "function", "function": {"name": "ontology_get"}},
+                    {"id": "c1", "type": "function", "function": {"name": "schema_get", "arguments": ""}},
+                    {"id": "c2", "type": "function", "function": {"name": "schema_get"}},
                     {"id": "c3", "type": "function", "function": {"name": "search", "arguments": {"graph": "default", "query": "ok"}}},
                     {"id": "c4", "type": "function", "function": {"name": "get", "arguments": "not-json"}}
                 ]}}]}),
@@ -962,13 +1004,13 @@ async fn extraction_preserves_spool_on_max_rounds_and_fatal_mcp_and_handles_arg_
     )
     .await
     .unwrap_or_else(|e| panic!("expected retry + object/empty args success: {e}"));
-    assert_eq!(log, "ontology_get\nontology_get\nsearch\n");
+    assert_eq!(log, "schema_get\nschema_get\nsearch\n");
     assert!(!log.lines().any(|line| line == "get"), "{log}");
     assert_eq!(
         lock(&arg_mock.calls),
         vec![
-            ("ontology_get".to_owned(), json!({})),
-            ("ontology_get".to_owned(), json!({})),
+            ("schema_get".to_owned(), json!({})),
+            ("schema_get".to_owned(), json!({})),
             (
                 "search".to_owned(),
                 json!({"graph": "default", "query": "ok"})
@@ -1303,7 +1345,7 @@ async fn anthropic_multi_round_tool_loop_headers_probe_and_healthz() {
                     "role": "assistant",
                     "stop_reason": "tool_use",
                     "content": [
-                        {"type": "tool_use", "id": "tu_chk", "name": "ontology_get", "input": {"graph": "default"}}
+                        {"type": "tool_use", "id": "tu_chk", "name": "schema_get", "input": {"graph": "default"}}
                     ]
                 }),
             ),
@@ -1380,7 +1422,7 @@ async fn anthropic_multi_round_tool_loop_headers_probe_and_healthz() {
     assert!(msgs2[4]["content"][1].get("is_error").is_none());
 
     let checked = probe(&wcfg).await.unwrap_or_else(|e| panic!("{e}"));
-    assert!(checked.contains("ontology_get"), "{checked}");
+    assert!(checked.contains("schema_get"), "{checked}");
 
     let listener = TcpListener::bind("127.0.0.1:0")
         .await

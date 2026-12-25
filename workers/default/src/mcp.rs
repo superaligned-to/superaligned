@@ -5,16 +5,19 @@ use serde_json::{Value, json};
 
 pub const SERVER: &str = "superaligned";
 
-pub const REQUIRED_TOOLS: [&str; 6] = [
-    "ontology_get",
-    "search",
-    "list",
-    "get",
-    "neighbors",
-    "batch",
+pub const SCHEMA_TOOLS: [&str; 2] = ["schema_get", "ontology_get"];
+
+pub const REQUIRED_TOOLS: [&[&str]; 6] = [
+    &SCHEMA_TOOLS,
+    &["search"],
+    &["list"],
+    &["get"],
+    &["neighbors"],
+    &["batch"],
 ];
 
-pub const TOOLS: [&str; 8] = [
+pub const TOOLS: [&str; 9] = [
+    "schema_get",
     "ontology_get",
     "search",
     "list",
@@ -177,15 +180,15 @@ impl Mcp {
         let token = self.token.stored();
         let res = sent.map_err(|e| {
             let safe = crate::agent::redact_secrets(&e, token.as_deref());
-            format!("fetch ontology {graph}: {safe}")
+            format!("fetch schema {graph}: {safe}")
         })?;
         let status = res.status();
         if !status.is_success() {
-            return Err(format!("fetch ontology {graph}: HTTP {status}"));
+            return Err(format!("fetch schema {graph}: HTTP {status}"));
         }
         res.json::<Value>().await.map_err(|e| {
             let safe = crate::agent::redact_secrets(&e.to_string(), token.as_deref());
-            format!("decode ontology {graph}: {safe}")
+            format!("decode schema {graph}: {safe}")
         })
     }
 }
@@ -280,7 +283,7 @@ mod tests {
         let mcp = Mcp::new(&url, Bearer::Key(secret.to_owned())).unwrap_or_else(|e| panic!("{e}"));
 
         let err_401 = mcp
-            .call("ontology_get", json!({"graph": "default"}))
+            .call("schema_get", json!({"graph": "default"}))
             .await
             .err()
             .unwrap_or_else(|| panic!("expected 401 Err"));

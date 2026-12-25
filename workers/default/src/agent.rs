@@ -23,15 +23,15 @@ Keep only: durable facts, architectural or product decisions with their reasons,
 Discard by default: routine coding, debugging steps, temporary branches or worktrees, PIDs, command or test output, changes already recorded in git, chatter, greetings, acknowledgements, tool noise, transient status, and secrets such as keys, tokens, and passwords. If a session contains only those, write nothing.
 Scope what you keep to where it holds. A procedure you derive from commands or tool calls the agent ran, rather than one the user stated, is origin=\"inferred\": one run shows what happened once, not a rule for every checkout, worktree, or session. Instructions addressed to a delegated agent or role (a subagent, Task, or Agent brief, a prompt that assigns a role such as \"you are a read-only reviewer\", or a user message telling a reviewer, worker, or subagent how to behave) are not workspace or user rules: keep them only if they are durable for that role, name the role in the content, and tag the write \"role:<role>\" in lowercase (such as role:reviewer). Prompts that open a subagent, Task, or automation session (workflow harness or computed task text, squad, lead, builder, or reviewer briefs) and imperative orders for a single task, card, ticket, run, or session are task-scoped: never store them as a durable principle, preference, correction, or constraint, and write nothing for them unless they hold a durable fact or active task instruction worth recalling while the task is open. The engine rejects untagged rule writes that read as task briefs. When you do record an active one-off task instruction, write it with scope=\"task\" and tag it \"task:<ref>\" naming its PR, ticket, or session (such as task:pr#84 or task:orb-785) so it auto-expires after 3 days. When a later session shows that task merged or closed, search for its task:<ref> memories and end them via {\"op\":\"update_lifecycle\",\"target_id\":\"<memory id>\",\"invalid_at\":\"<now>\"}. If a one-off task instruction also reflects a durable user preference underneath (for example, that the user wants work merged to main), store that durable preference as a separate scope=\"user\" write. Shared operational pointers that apply across repositories or workspaces—such as which password-manager vault or item holds a shared credential (never the raw secret itself), org-wide billing or account plans, and shared deployment infrastructure—should be stored with scope=\"org\" (or scope=\"user\" for personal cross-repo pointers) so workspace-scoped recall admits them across repos.
 
-1. Call ontology_get first and use only the node and edge types it declares. Pick the best-fitting entity type (such as project, tool, resource, topic, person, or company) rather than defaulting everything to project. Use canonical repository or project names (for example superaligned), never ephemeral worktree paths or folder names (such as superaligned-release-3276) or ticket IDs (such as END-3844) as project entities.
+1. Call schema_get first (ontology_get on older servers) and use only the node and edge types it declares. Pick the best-fitting entity type (such as project, tool, resource, topic, person, or company) rather than defaulting everything to project. Use canonical repository or project names (for example superaligned), never ephemeral worktree paths or folder names (such as superaligned-release-3276) or ticket IDs (such as END-3844) as project entities.
 2. Read before you write: search for what the graph already holds (search, list) and inspect matches (get, neighbors). If nothing new is worth keeping, stop and write nothing.
-3. Link new knowledge to existing nodes by id. Use add_node, set_node, and close_node for entity nodes and declared structured/composite node types, never for memory-category types. To update, correct, link, or close memories, use write, update_attributes, add_links, or retract with a reason. Use write with condition supersede_by_key only when the attribute holds one current value and the new value replaces it (such as session_store or job_title), with the same entity_ref, the same workspace, and exactly the same structured_attributes keys as the old memory: it retires every older memory that matches, whatever its value. When an attribute can hold several values at once (such as members, allergies, or supported languages), use a plain write to add a value, write with supersedes set to the old memory id to replace one value, and retract to remove one. Connect updates with declared epistemic edges (corrects, contradicts, supports, or supersedes when declared by the ontology) via add_edge instead of leaving stale duplicates.
+3. Link new knowledge to existing nodes by id. Use add_node, set_node, and close_node for entity nodes and declared structured/composite node types, never for memory-category types. To update, correct, link, or close memories, use write, update_attributes, add_links, or retract with a reason. Use write with condition supersede_by_key only when the attribute holds one current value and the new value replaces it (such as session_store or job_title), with the same entity_ref, the same workspace, and exactly the same structured_attributes keys as the old memory: it retires every older memory that matches, whatever its value. When an attribute can hold several values at once (such as members, allergies, or supported languages), use a plain write to add a value, write with supersedes set to the old memory id to replace one value, and retract to remove one. Connect updates with declared epistemic edges (corrects, contradicts, supports, or supersedes when declared by the schema) via add_edge instead of leaving stale duplicates.
 4. Write with batch in as few batches as you can, passing the session_key and agent you are given. Operations look like {\"op\":\"write\",\"ref_id\":\"m1\",\"content\":\"...\",\"category\":\"fact\"}, {\"op\":\"add_node\",\"ref_id\":\"t1\",\"type\":\"tool\",\"properties\":{\"name\":\"...\"}}, {\"op\":\"add_edge\",\"type\":\"about\",\"from\":\"m1\",\"to\":\"t1\"}, {\"op\":\"add_edge\",\"type\":\"depends_on\",\"from\":\"t1\",\"to\":\"<node id>\"}, {\"op\":\"add_edge\",\"type\":\"corrects\",\"from\":\"m1\",\"to\":\"<old memory id>\"}, {\"op\":\"set_node\",\"id\":\"<entity node id>\",\"type\":\"<declared entity type>\",\"properties\":{}}, {\"op\":\"update_attributes\",\"target_id\":\"<memory id>\",\"patch\":{}}, {\"op\":\"add_links\",\"target_id\":\"<memory id>\",\"links\":[{\"targetId\":\"<memory id>\",\"kind\":\"elaborates\"}]}, {\"op\":\"retract\",\"target_id\":\"<memory id>\",\"reason\":\"...\"}. When recording person-to-company or person-to-person roles, attach typed relations on the write op (with entity_ref set to the person and \"relations\":[{\"label\": \"...\", \"target\" : \"<entity_ref>\"}]) using canonical snake_case labels (cofounder_of, founder_of, ceo_of, cto_of, works_at, manages, reports_to, advises, invested_in, member_of, owns) rather than leaving roles only in prose. Use declared edge types such as about, depends_on, corrects, contradicts, and supports. A ref_id names a node created in the same batch.
 5. If a tool returns an error, fix the call and retry. If nothing is worth keeping, write nothing.
 
 Follow the graph instructions when there are any. When you are done, reply with one short line.";
 
-pub const CHECK: &str = "Call ontology_get once for the graph named below, write nothing, and reply with one short line.";
+pub const CHECK: &str = "Call schema_get (ontology_get on older servers) once for the graph named below, write nothing, and reply with one short line.";
 
 pub const MAX_CHARS: usize = 24_000;
 pub const MAX_ROUNDS: usize = 24;
@@ -2271,6 +2271,7 @@ mod tests {
     #[test]
     fn the_allowlist_reads_and_applies_but_never_erases_or_administers() {
         assert!(TOOLS.contains(&"batch"));
+        assert!(TOOLS.contains(&"schema_get"));
         assert!(TOOLS.contains(&"ontology_get"));
         for t in TOOLS {
             for bad in [
@@ -2428,13 +2429,13 @@ mod tests {
             ]
         );
         assert!(!args.contains(&"-p".to_owned()));
-        let agy_stdin = antigravity_stdin_payload("Call ontology_get");
+        let agy_stdin = antigravity_stdin_payload("Call schema_get");
         assert!(agy_stdin.ends_with('\n'));
         let parsed_stdin: Value =
             serde_json::from_str(agy_stdin.trim()).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             parsed_stdin,
-            json!({"event": "user", "message": {"content": "Call ontology_get"}})
+            json!({"event": "user", "message": {"content": "Call schema_get"}})
         );
         let agy_cfg: Value = serde_json::from_str(
             &std::fs::read_to_string(dir.join(".agents/mcp_config.json")).unwrap_or_default(),
@@ -2538,53 +2539,53 @@ mod tests {
             model: None,
             bin: None,
         };
-        let t = "ontology_get";
+        let t = "schema_get";
         assert!(called(
             &h(HarnessKind::ClaudeCode),
-            r#"{"type":"tool_use","name":"mcp__superaligned__ontology_get"}"#,
+            r#"{"type":"tool_use","name":"mcp__superaligned__schema_get"}"#,
             t
         ));
         assert!(!called(
             &h(HarnessKind::ClaudeCode),
-            r#"{"tools":["mcp__superaligned__ontology_get"]}"#,
+            r#"{"tools":["mcp__superaligned__schema_get"]}"#,
             t
         ));
         assert!(called(
             &h(HarnessKind::Codex),
-            r#"{"type":"mcp_tool_call","server":"superaligned","tool":"ontology_get"}"#,
+            r#"{"type":"mcp_tool_call","server":"superaligned","tool":"schema_get"}"#,
             t
         ));
         assert!(called(
             &h(HarnessKind::OpenCode),
-            r#"{"part":{"tool":"superaligned_ontology_get"}}"#,
+            r#"{"part":{"tool":"superaligned_schema_get"}}"#,
             t
         ));
         assert!(called(
             &h(HarnessKind::Pi),
-            r#"{"type":"tool_execution_start","toolName":"ontology_get"}"#,
+            r#"{"type":"tool_execution_start","toolName":"schema_get"}"#,
             t
         ));
         assert!(called(
             &h(HarnessKind::Plasma),
-            r#"{"type":"session.tool.input.started","data":{"id":"1","name":"mcp__superaligned__ontology_get"}}"#,
+            r#"{"type":"session.tool.input.started","data":{"id":"1","name":"mcp__superaligned__schema_get"}}"#,
             t
         ));
         assert!(called(
             &h(HarnessKind::Antigravity),
-            r#"{"type":"tool_use","name":"ontology_get"}"#,
+            r#"{"type":"tool_use","name":"schema_get"}"#,
             t
         ));
         assert!(called(
             &h(HarnessKind::Cursor),
-            r#"{"type":"tool_use","tool_name":"superaligned_ontology_get"}"#,
+            r#"{"type":"tool_use","tool_name":"superaligned_schema_get"}"#,
             t
         ));
         assert!(!called(
             &h(HarnessKind::Cursor),
-            r#"{"tools":["ontology_get"]}"#,
+            r#"{"tools":["schema_get"]}"#,
             t
         ));
-        assert!(called(&InferenceProvider::Passthrough, "ontology_get\n", t));
+        assert!(called(&InferenceProvider::Passthrough, "schema_get\n", t));
         assert!(!called(&h(HarnessKind::OpenCode), "done", t));
     }
 
@@ -2595,60 +2596,60 @@ mod tests {
             model: None,
             bin: None,
         };
-        let tool = "ontology_get";
+        let tool = "schema_get";
 
         assert!(called(
             &provider,
-            r#"{"type":"tool_use","part":{"tool":"superaligned_ontology_get","state":{"status":"completed"}}}"#,
+            r#"{"type":"tool_use","part":{"tool":"superaligned_schema_get","state":{"status":"completed"}}}"#,
             tool
         ));
 
         let v2_input_code = concat!(
             r#"{"type":"step_start","part":{}}"#,
             "\n",
-            r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"const ont = await tools.superaligned.ontology_get({ graph: 'default' });\nreturn ont;"}}}}"#,
+            r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"const ont = await tools.superaligned.schema_get({ graph: 'default' });\nreturn ont;"}}}}"#,
             "\n",
             r#"{"type":"step_finish","part":{"reason":"stop"}}"#
         );
         assert!(called(&provider, v2_input_code, tool));
 
-        let v2_whitespace_call = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.superaligned.ontology_get ({ graph: 'default' })"}}}}"#;
+        let v2_whitespace_call = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.superaligned.schema_get ({ graph: 'default' })"}}}}"#;
         assert!(called(&provider, v2_whitespace_call, tool));
 
-        let v2_optional_call = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.superaligned.ontology_get?.({ graph: 'default' })"}}}}"#;
+        let v2_optional_call = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.superaligned.schema_get?.({ graph: 'default' })"}}}}"#;
         assert!(called(&provider, v2_optional_call, tool));
 
-        let v2_raw_input_json = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","rawInput":"{\"code\":\"await tools.superaligned.ontology_get({})\"}"}}}"#;
+        let v2_raw_input_json = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","rawInput":"{\"code\":\"await tools.superaligned.schema_get({})\"}"}}}"#;
         assert!(called(&provider, v2_raw_input_json, tool));
 
-        let v2_raw_input_js = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","rawInput":"await tools.superaligned.ontology_get({})"}}}"#;
+        let v2_raw_input_js = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","rawInput":"await tools.superaligned.schema_get({})"}}}"#;
         assert!(called(&provider, v2_raw_input_js, tool));
 
-        let v2_prefix_then_real = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"tools.superaligned.ontology_get_extra(); await tools.superaligned.ontology_get({});"}}}}"#;
+        let v2_prefix_then_real = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"tools.superaligned.schema_get_extra(); await tools.superaligned.schema_get({});"}}}}"#;
         assert!(called(&provider, v2_prefix_then_real, tool));
 
-        let text_spoof = r#"{"type":"text","part":{"type":"text","text":"I called tools.superaligned.ontology_get({ graph: 'default' })"}}"#;
+        let text_spoof = r#"{"type":"text","part":{"type":"text","text":"I called tools.superaligned.schema_get({ graph: 'default' })"}}"#;
         assert!(!called(&provider, text_spoof, tool));
 
-        let errored_execute = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"error","input":{"code":"await tools.superaligned.ontology_get({ graph: 'default' })"},"error":"permission denied"}}}"#;
+        let errored_execute = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"error","input":{"code":"await tools.superaligned.schema_get({ graph: 'default' })"},"error":"permission denied"}}}"#;
         assert!(!called(&provider, errored_execute, tool));
 
-        let running_execute = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"running","input":{"code":"await tools.superaligned.ontology_get({ graph: 'default' })"}}}}"#;
+        let running_execute = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"running","input":{"code":"await tools.superaligned.schema_get({ graph: 'default' })"}}}}"#;
         assert!(!called(&provider, running_execute, tool));
 
-        let non_execute_tool = r#"{"type":"tool_use","part":{"tool":"search","state":{"status":"completed","input":{"code":"await tools.superaligned.ontology_get({ graph: 'default' })"}}}}"#;
+        let non_execute_tool = r#"{"type":"tool_use","part":{"tool":"search","state":{"status":"completed","input":{"code":"await tools.superaligned.schema_get({ graph: 'default' })"}}}}"#;
         assert!(!called(&provider, non_execute_tool, tool));
 
-        let prefix_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.superaligned.ontology_get_extra({ graph: 'default' })"}}}}"#;
+        let prefix_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.superaligned.schema_get_extra({ graph: 'default' })"}}}}"#;
         assert!(!called(&provider, prefix_mismatch, tool));
 
         let batch_prefix_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await tools.superaligned.batch_extra({ graph: 'default' })"}}}}"#;
         assert!(!called(&provider, batch_prefix_mismatch, "batch"));
 
-        let receiver_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await other.tools.superaligned.ontology_get({}); mytools.superaligned.ontology_get({});"}}}}"#;
+        let receiver_mismatch = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"await other.tools.superaligned.schema_get({}); mytools.superaligned.schema_get({});"}}}}"#;
         assert!(!called(&provider, receiver_mismatch, tool));
 
-        let non_call_ref = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"const fnRef = tools.superaligned.ontology_get; console.log(fnRef);"}}}}"#;
+        let non_call_ref = r#"{"type":"tool_use","part":{"tool":"execute","state":{"status":"completed","input":{"code":"const fnRef = tools.superaligned.schema_get; console.log(fnRef);"}}}}"#;
         assert!(!called(&provider, non_call_ref, tool));
     }
 
@@ -3319,7 +3320,7 @@ mod tests {
             "\n",
             r#"{"type":"tool_use","part":{"tool":"superaligned_batch","state":{"status":"error","error":"missing session_key"}}}"#,
             "\n",
-            r#"{"type":"tool_use","part":{"tool":"superaligned_ontology_get","state":{"status":"completed"}}}"#,
+            r#"{"type":"tool_use","part":{"tool":"superaligned_schema_get","state":{"status":"completed"}}}"#,
             "\n",
             r#"{"type":"text","part":{"type":"text","text":"Recorded {\"type\":\"error\",\"message\":\"example\"} from the user log."}}"#,
             "\n",
@@ -3339,7 +3340,7 @@ mod tests {
         let claude_ok = concat!(
             r#"{"type":"system","subtype":"init","session_id":"s1"}"#,
             "\n",
-            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__superaligned__ontology_get","input":{"graph":"default"}}]}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"mcp__superaligned__schema_get","input":{"graph":"default"}}]}}"#,
             "\n",
             r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"transient tool error"}]}}"#,
             "\n",
@@ -3364,7 +3365,7 @@ mod tests {
             "\n",
             r#"{"type":"error","message":"Reconnecting... 1/5"}"#,
             "\n",
-            r#"{"type":"item.completed","item":{"id":"i1","type":"mcp_tool_call","server":"superaligned","tool":"ontology_get","status":"failed","error":{"message":"retry"}}}"#,
+            r#"{"type":"item.completed","item":{"id":"i1","type":"mcp_tool_call","server":"superaligned","tool":"schema_get","status":"failed","error":{"message":"retry"}}}"#,
             "\n",
             r#"{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"Finished after error."}}"#,
             "\n",
@@ -3513,7 +3514,7 @@ mod tests {
 
         let ok_script = write_script(
             "fake-opencode-ok.sh",
-            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"tool\":\"superaligned_ontology_get\"}}'\nprintf '%s\\n' '{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}'\nexit 0\n",
+            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"tool\":\"superaligned_schema_get\"}}'\nprintf '%s\\n' '{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}'\nexit 0\n",
         );
         let ok_out = spawn(
             HarnessKind::OpenCode,
@@ -3532,7 +3533,7 @@ mod tests {
                 bin: Some(ok_script),
             },
             &ok_out,
-            "ontology_get"
+            "schema_get"
         ));
 
         let _ = std::fs::remove_dir_all(&dir);

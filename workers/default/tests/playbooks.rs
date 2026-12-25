@@ -467,7 +467,7 @@ async fn worker_session_fetches_graph_ontology_caches_and_passes_delivered_playb
     assert_eq!(
         hits.iter().filter(|g| g.as_str() == "ops").count(),
         1,
-        "expected ops ontology to be cached: {hits:?}"
+        "expected ops schema to be cached: {hits:?}"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -1427,12 +1427,12 @@ fn mcp_tools_add_emit_event_while_keeping_six_required_tools() {
     assert_eq!(
         REQUIRED_TOOLS,
         [
-            "ontology_get",
-            "search",
-            "list",
-            "get",
-            "neighbors",
-            "batch"
+            &["schema_get", "ontology_get"][..],
+            &["search"],
+            &["list"],
+            &["get"],
+            &["neighbors"],
+            &["batch"]
         ]
     );
 }
@@ -2230,7 +2230,7 @@ async fn antigravity_probe_uses_stream_json_stdin_without_bare_p_flag_and_surfac
         "  *'\"event\":\"user\"'*'\"content\"'*) ;;\n",
         "  *) echo \"bad stdin: $line\" >&2; exit 2 ;;\n",
         "esac\n",
-        "printf '%s\\n' '{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"tool\",\"state\":\"DONE\",\"tool_name\":\"ontology_get\"}}'\n",
+        "printf '%s\\n' '{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"tool\",\"state\":\"DONE\",\"tool_name\":\"schema_get\"}}'\n",
         "printf '%s\\n' '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n"
     );
     std::fs::write(&ok_bin, ok_script).unwrap_or_else(|e| panic!("write script: {e}"));
@@ -2278,7 +2278,7 @@ async fn antigravity_probe_uses_stream_json_stdin_without_bare_p_flag_and_surfac
     let ok_msg = superaligned_worker::check::probe(&cfg_ok)
         .await
         .unwrap_or_else(|e| panic!("expected agy probe success: {e}"));
-    assert!(ok_msg.contains("ontology_get"), "{ok_msg}");
+    assert!(ok_msg.contains("schema_get"), "{ok_msg}");
 
     let err_bin = dir.join("mock-agy-err.sh");
     let err_script = concat!(

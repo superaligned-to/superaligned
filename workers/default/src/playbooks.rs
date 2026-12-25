@@ -610,12 +610,12 @@ pub fn render_composite_prompt_section(spec: &CompositeOntology) -> String {
     let mut lines = Vec::new();
     let heading = if spec.has_composite_role {
         format!(
-            "Structured multi-step workflows (ontology composite types: {}):",
+            "Structured multi-step workflows (schema composite types: {}):",
             root_names.join(", ")
         )
     } else {
         format!(
-            "Structured ontology channels (root types: {}):",
+            "Structured schema channels (root types: {}):",
             root_names.join(", ")
         )
     };
@@ -699,7 +699,7 @@ pub fn render_composite_prompt_section(spec: &CompositeOntology) -> String {
         ));
     } else {
         lines.push(format!(
-            "- Populate declared channel structures when durable evidence matches the ontology's root/item schema and guidance. {wire_hint}{aux_suffix}."
+            "- Populate declared channel structures when durable evidence matches the schema's root/item definitions and guidance. {wire_hint}{aux_suffix}."
         ));
     }
 
@@ -720,7 +720,7 @@ pub fn render_composite_prompt_section(spec: &CompositeOntology) -> String {
     if !spec.signals.is_empty() {
         let sig_list: Vec<String> = spec.signals.iter().map(format_signal_summary).collect();
         lines.push(format!(
-            "- Ontology event signals (emit via emit_event): {}. Call emit_event(graph, kind, targets, item_id?, agent, session_key, workspace, payload?) when observed outcomes match a declared signal so the engine folds state atomically onto target nodes.",
+            "- Schema event signals (emit via emit_event): {}. Call emit_event(graph, kind, targets, item_id?, agent, session_key, workspace, payload?) when observed outcomes match a declared signal so the engine folds state atomically onto target nodes.",
             sig_list.join(" | ")
         ));
     } else if !spec.has_composite_role {
