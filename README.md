@@ -17,6 +17,8 @@
   <a href="https://glama.ai/mcp/servers/superaligned-to/superaligned"><img alt="Superaligned on Glama" src="https://glama.ai/mcp/servers/superaligned-to/superaligned/badges/score.svg"></a>
 </p>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-superaligned-to-superaligned-fb89936d/badge.svg)](https://www.tensorblock.co/mcp/servers/github-superaligned-to-superaligned-fb89936d)
+
 <p align="center">
   <a href="docs/quickstart.md">Quickstart</a> |
   <a href="docs/cheatsheet.md">Cheatsheet</a> |
