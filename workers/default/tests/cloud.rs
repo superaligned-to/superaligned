@@ -547,6 +547,119 @@ mod learning {
     }
 
     #[tokio::test]
+    async fn a_retry_sends_the_same_parts_when_the_session_grew() {
+        let s = Setup::new().await;
+        s.push("s1", "t1", &"Copper pipes are used here. ".repeat(900));
+        s.learn.answer(202, "");
+        s.learn.answer(503, "");
+        s.flush().await;
+        let first = s.learn.seen();
+        assert_eq!(first.len(), 2);
+        s.push("s1", "t2", "Dropped while it waits.");
+        assert_eq!(s.buf.drop_oldest(0), Ok(1));
+        s.push("s1", "t3", "Said after the lost answer.");
+
+        let buf = open(&s.cfg);
+        flush(&s.worker, &buf, Duration::ZERO).await;
+        assert_eq!(s.learn.seen(), first);
+        assert_eq!(buf.pending(), 1);
+        flush(&s.worker, &buf, Duration::ZERO).await;
+        let later = s.learn.seen();
+        assert_eq!((later.len(), buf.pending()), (1, 0));
+        let text = later[0].1["text"].as_str().unwrap_or_default();
+        assert!(text.contains("lost answer") && !text.contains("Copper"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_session_that_is_sent_again_keeps_its_parts() {
+        let s = Setup::new().await;
+        s.push("s1", "t1", &"Copper pipes are used here. ".repeat(900));
+        for _ in 0..MAX_TRIES {
+            s.learn.answer(202, "");
+            s.learn.answer(400, "");
+            s.flush().await;
+        }
+        let first = s.learn.seen()[..2].to_vec();
+        assert_eq!(s.buf.pending(), 0);
+        s.push("s1", "t2", "Said after the refusal.");
+        assert_eq!(s.buf.requeue_failed().map(|r| r.turns), Ok(1));
+        s.flush().await;
+        assert_eq!(s.learn.seen(), first);
+        s.flush().await;
+        assert_eq!((s.learn.seen().len(), s.buf.pending()), (1, 0));
+    }
+
+    #[tokio::test]
+    async fn an_import_says_what_was_sent_and_what_failed() {
+        let s = Setup::new().await;
+        let doc = s.home.join("notes.md");
+        std::fs::write(&doc, "Copper pipes are used here. ".repeat(900))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let paths = [doc.to_string_lossy().into_owned()];
+        s.learn.answer(202, "");
+        s.learn.answer(429, "learning_backlog");
+        let stopped = superaligned_worker::import(&s.cfg, "default", &paths).await;
+        assert!(stopped.is_err_and(|e| e.contains("1 of 2 part(s) sent")));
+
+        let failed = json!({"id": "x", "status": "failed"});
+        s.learn
+            .answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back((200, failed));
+        let failed = superaligned_worker::import(&s.cfg, "default", &paths).await;
+        let settings = format!("{}/settings/inference", s.cfg.server_url);
+        assert!(
+            failed.is_err_and(|e| e.contains("1 of 2 part(s) failed") && e.contains(&settings))
+        );
+        let done = superaligned_worker::import(&s.cfg, "default", &paths).await;
+        assert!(done.is_ok_and(|l| l[0].contains("2 part(s) sent to be learned")));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_stored_problem_names_the_provider_and_holds_no_agent_output() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        use superaligned_worker::config::HarnessKind;
+
+        for (script, exit) in [
+            ("cat >&2; exit 3", Some("exit status: 3")),
+            (
+                r#"cat >/dev/null; echo '{"type":"result","subtype":"error","is_error":true,"result":"PRIVATETEXT"}'"#,
+                None,
+            ),
+        ] {
+            let mut s = Setup::new().await;
+            let bin = s.home.join("claude");
+            std::fs::write(&bin, format!("#!/bin/sh\n{script}\n"))
+                .unwrap_or_else(|e| panic!("{e}"));
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+                .unwrap_or_else(|e| panic!("{e}"));
+            let mut cfg = s.cfg.clone();
+            cfg.token = Bearer::None;
+            cfg.provider = InferenceProvider::Harness {
+                kind: HarnessKind::ClaudeCode,
+                model: None,
+                bin: Some(bin.to_string_lossy().into_owned()),
+            };
+            s.worker = Worker::new(&cfg).unwrap_or_else(|e| panic!("{e}"));
+            s.buf = open(&cfg);
+            s.push("s1", "t1", "PRIVATETEXT");
+            s.flush().await;
+            let problem = s.progress().last_problem;
+            let problem = problem.unwrap_or_else(|| panic!("no problem stored"));
+            assert_eq!(problem.provider, "claude-code");
+            assert!(
+                !problem.message.contains("PRIVATETEXT"),
+                "{}",
+                problem.message
+            );
+            assert!(exit.is_none_or(|e| problem.message.contains(e)));
+        }
+    }
+
+    #[tokio::test]
     async fn what_the_cloud_cannot_take_now_waits_without_using_up_tries() {
         let s = Setup::new().await;
         s.push("s1", "t1", "Deploys run on Fridays.");
@@ -717,10 +830,7 @@ mod learning {
         }
         buf.record_playbooks_with_summaries("s2", &["p1".to_owned()], &["Cloud steps".to_owned()])
             .unwrap_or_else(|e| panic!("{e}"));
-        s.learn.answer(503, "");
-        flush(&s.worker, &buf, Duration::ZERO).await;
-        assert_eq!(s.learn.seen().len(), 1);
-        assert!(buf.drop_oldest(0).is_ok_and(|n| n == 2));
+        assert_eq!(buf.drop_oldest(0), Ok(2));
         assert_eq!(s.read(SPOOL), before);
 
         for (session, id) in [("s1", "t5"), ("s3", "t6")] {

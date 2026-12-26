@@ -207,6 +207,7 @@ fn turn(id: &str, role: &str, content: &str) -> Turn {
         delivered_playbook_ids: Vec::new(),
         delivered_playbook_summaries: Vec::new(),
         cloud: false,
+        batch: None,
     }
 }
 
@@ -389,6 +390,7 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
             delivered_playbook_ids: Vec::new(),
             delivered_playbook_summaries: Vec::new(),
             cloud: false,
+            batch: None,
         },
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -407,6 +409,7 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
             delivered_playbook_ids: Vec::new(),
             delivered_playbook_summaries: Vec::new(),
             cloud: false,
+            batch: None,
         },
     )
     .unwrap_or_else(|e| panic!("{e}"));

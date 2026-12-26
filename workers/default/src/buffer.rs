@@ -41,6 +41,8 @@ pub struct Turn {
     pub delivered_playbook_summaries: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cloud: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,6 +63,8 @@ pub struct Requeued {
 pub struct Problem {
     pub at: String,
     pub message: String,
+    #[serde(default)]
+    pub provider: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,7 +134,7 @@ fn replay(path: &Path) -> Result<BTreeMap<String, Pending>, String> {
         return Ok(out);
     };
     let now = Instant::now();
-    for raw in BufReader::new(f).lines() {
+    for raw in lines(f) {
         let raw = raw.map_err(|e| format!("read spool {}: {e}", path.display()))?;
         let Ok(mut line) = serde_json::from_str::<Line>(&raw) else {
             continue;
@@ -153,10 +157,21 @@ fn replay(path: &Path) -> Result<BTreeMap<String, Pending>, String> {
     Ok(out)
 }
 
-fn take(turns: &mut Vec<Turn>, mut n: usize, cloud_only: bool) -> Vec<Turn> {
+fn lines(f: File) -> impl Iterator<Item = std::io::Result<String>> {
+    BufReader::new(f)
+        .split(b'\n')
+        .map(|raw| raw.map(|b| String::from_utf8_lossy(&b).into_owned()))
+}
+
+fn next_batch(turns: &[Turn], cloud: bool) -> impl Fn(&Turn) -> bool + use<> {
+    let batch = turns.iter().find_map(|t| t.batch.clone());
+    move |t| !cloud || (t.cloud && t.batch == batch)
+}
+
+fn take(turns: &mut Vec<Turn>, mut n: usize, pick: impl Fn(&Turn) -> bool) -> Vec<Turn> {
     turns
         .extract_if(.., |t| {
-            let hit = n > 0 && (t.cloud || !cloud_only);
+            let hit = n > 0 && pick(t);
             n -= usize::from(hit);
             hit
         })
@@ -167,32 +182,32 @@ fn scrub_failed_file(path: &Path) -> Result<(), String> {
     let Ok(f) = File::open(path) else {
         return Ok(());
     };
-    let mut lines = Vec::new();
+    let mut kept = Vec::new();
     let mut changed = false;
-    for raw in BufReader::new(f).lines() {
+    for raw in lines(f) {
         let raw = raw.map_err(|e| format!("read {}: {e}", path.display()))?;
         if let Ok(mut line) = serde_json::from_str::<Line>(&raw) {
             let scrubbed = crate::scrub::scrub_text(&line.turn.content);
             if scrubbed != line.turn.content {
                 line.turn.content = scrubbed;
-                lines.push(encode(&line.session, &line.turn)?);
+                kept.push(encode(&line.session, &line.turn)?);
                 changed = true;
             } else {
-                lines.push(raw);
+                kept.push(raw);
             }
         } else {
             let scrubbed = crate::scrub::scrub_text(&raw);
             if scrubbed != raw {
                 changed = true;
             }
-            lines.push(scrubbed);
+            kept.push(scrubbed);
         }
     }
     if !changed {
         return Ok(());
     }
     let tmp = path.with_extension("jsonl.tmp");
-    let mut body = lines.join("\n");
+    let mut body = kept.join("\n");
     if !body.is_empty() {
         body.push('\n');
     }
@@ -391,18 +406,38 @@ impl Buffer {
             .filter(|(_, p)| p.ended || p.flush || p.seen.elapsed() >= idle)
             .map(|(s, p)| {
                 let mut turns = p.turns.clone();
-                turns.retain(|t| t.cloud || self.cloud.is_none());
+                turns.retain(next_batch(&p.turns, self.cloud.is_some()));
                 (s.clone(), turns)
             })
             .filter(|(_, turns)| !turns.is_empty())
             .collect()
     }
 
+    pub fn sending(&self, session: &str, turns: &[Turn]) -> Result<(), String> {
+        let Some(first) = turns.first().filter(|t| t.batch.is_none()) else {
+            return Ok(());
+        };
+        let mut st = self.lock();
+        let Some(p) = st
+            .sessions
+            .get_mut(session)
+            .filter(|_| self.cloud.is_some())
+        else {
+            return Ok(());
+        };
+        let fresh = p.turns.iter_mut().filter(|t| t.cloud && t.batch.is_none());
+        for t in fresh.take(turns.len()) {
+            t.batch = Some(first.id.clone());
+        }
+        self.rewrite(&mut st)
+    }
+
     pub fn done(&self, session: &str, n: usize) -> Result<(), String> {
         let mut st = self.lock();
         let empty = match st.sessions.get_mut(session) {
             Some(p) => {
-                take(&mut p.turns, n, self.cloud.is_some());
+                let pick = next_batch(&p.turns, self.cloud.is_some());
+                take(&mut p.turns, n, pick);
                 p.flush = false;
                 p.fails = 0;
                 p.turns.is_empty()
@@ -428,7 +463,8 @@ impl Buffer {
             return Ok(false);
         }
         p.fails = 0;
-        let dead = take(&mut p.turns, n, self.cloud.is_some());
+        let pick = next_batch(&p.turns, self.cloud.is_some());
+        let dead = take(&mut p.turns, n, pick);
         if p.turns.is_empty() {
             st.sessions.remove(session);
         }
@@ -458,7 +494,7 @@ impl Buffer {
         let mut out = Requeued::default();
         let mut sessions = BTreeSet::new();
         let now = Instant::now();
-        for raw in BufReader::new(f).lines() {
+        for raw in lines(f) {
             let raw = raw.map_err(|e| format!("read {}: {e}", path.display()))?;
             let Ok(line) = serde_json::from_str::<Line>(&raw) else {
                 continue;
@@ -504,11 +540,12 @@ impl Buffer {
         Ok(resumed)
     }
 
-    pub fn problem(&self, message: &str) -> Result<(), String> {
+    pub fn problem(&self, provider: &str, message: &str) -> Result<(), String> {
         let mut st = self.lock();
         st.progress.last_problem = Some(Problem {
             at: now(),
             message: message.to_owned(),
+            provider: provider.to_owned(),
         });
         self.save_progress(&st)
     }
@@ -532,6 +569,7 @@ impl Buffer {
             st.progress.last_problem = Some(Problem {
                 at: now(),
                 message: hold.message.clone(),
+                provider: "cloud".to_owned(),
             });
             self.save_progress(&st)?;
         }
@@ -559,7 +597,7 @@ impl Buffer {
             .flat_map(|(s, p)| {
                 p.turns
                     .iter()
-                    .filter(|t| t.cloud)
+                    .filter(|t| t.cloud && t.batch.is_none())
                     .map(|t| (t.at.as_str(), s.as_str(), t.content.len()))
             })
             .collect();
@@ -580,7 +618,7 @@ impl Buffer {
         }
         for (session, n) in counts {
             if let Some(p) = st.sessions.get_mut(&session) {
-                take(&mut p.turns, n, true);
+                take(&mut p.turns, n, |t| t.cloud && t.batch.is_none());
             }
         }
         st.sessions.retain(|_, p| !p.turns.is_empty());
@@ -604,8 +642,7 @@ impl Buffer {
         };
         let failed_path = self.path.with_file_name(FAILED);
         let failed_turns = File::open(&failed_path).map_or(0, |f| {
-            BufReader::new(f)
-                .lines()
+            lines(f)
                 .map_while(Result::ok)
                 .filter(|line| !line.trim().is_empty())
                 .count()
@@ -643,6 +680,7 @@ mod tests {
             delivered_playbook_ids: Vec::new(),
             delivered_playbook_summaries: Vec::new(),
             cloud: false,
+            batch: None,
         }
     }
 
@@ -727,12 +765,14 @@ mod tests {
         assert_eq!(b.due(Duration::ZERO)[0].1, [turn("2")]);
         drop(b);
 
-        let mut f = append(&d.join(SPOOL)).unwrap_or_else(|e| panic!("{e}"));
-        f.write_all(b"{\"session\":\"s\",\"id\":")
-            .unwrap_or_else(|e| panic!("{e}"));
-        drop(f);
+        for name in [SPOOL, FAILED] {
+            let mut f = append(&d.join(name)).unwrap_or_else(|e| panic!("{e}"));
+            f.write_all(b"{\"session\":\"s\",\"id\":\"3\",\"content\":\"caf\xc3")
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
         let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(b.pending(), 1);
+        assert_eq!(b.requeue_failed(), Ok(Requeued::default()));
         let _ = std::fs::remove_dir_all(&d);
     }
 

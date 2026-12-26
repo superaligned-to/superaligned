@@ -3092,6 +3092,7 @@ impl Hooks {
             delivered_playbook_ids: self.sessions.delivered_playbook_ids(session),
             delivered_playbook_summaries: self.sessions.delivered_playbook_summaries(session),
             cloud: false,
+            batch: None,
         };
         if let Err(e) = self.buf.push(session, turn) {
             eprintln!("superaligned-worker: aclp: {e}");

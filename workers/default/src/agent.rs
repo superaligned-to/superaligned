@@ -2405,6 +2405,7 @@ mod tests {
             delivered_playbook_ids: Vec::new(),
             delivered_playbook_summaries: Vec::new(),
             cloud: false,
+            batch: None,
         };
         let turns = [
             t("a", "x".repeat(60)),
@@ -2801,6 +2802,7 @@ mod tests {
                 delivered_playbook_ids: Vec::new(),
                 delivered_playbook_summaries: Vec::new(),
                 cloud: false,
+                batch: None,
             },
             Turn {
                 id: "t2".to_owned(),
@@ -2815,6 +2817,7 @@ mod tests {
                 delivered_playbook_ids: Vec::new(),
                 delivered_playbook_summaries: Vec::new(),
                 cloud: false,
+                batch: None,
             },
         ];
         let parts = transcript(&turns, MAX_CHARS);

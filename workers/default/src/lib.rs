@@ -138,10 +138,10 @@ impl Worker {
         self.cloud.as_ref().is_some_and(Cloud::is_off)
     }
 
-    async fn learn(&self, graph: &str, part: Part<'_>) -> Result<(), SessionError> {
+    async fn learn(&self, graph: &str, part: Part<'_>) -> Result<bool, SessionError> {
         let Some(cloud) = &self.cloud else {
             self.agent.run(graph, part.source, part.text).await?;
-            return Ok(());
+            return Ok(true);
         };
         let instructions = self.agent.instructions.get(graph).map(String::as_str);
         cloud
@@ -328,25 +328,42 @@ impl Worker {
             let quoted_ws = quote_prompt_value(w);
             format!(" Pass workspace {quoted_ws} on every write operation in batch.")
         });
+        let mut failed = 0;
         for (i, c) in chunks.iter().enumerate() {
             let src = format!(
                 "Document {display_name}, part {} of {n}. Pass session_key {quoted_key} and agent {quoted_agent} to batch.{ws_hint}",
                 i + 1
             );
-            self.learn(
-                graph,
-                Part {
-                    idx: i,
-                    session: &key,
-                    agent: Some(doc_agent),
-                    workspace: ws,
-                    source: &src,
-                    instructions: None,
-                    text: c,
-                },
-            )
-            .await
-            .map_err(|e| e.to_string())?;
+            let res = self
+                .learn(
+                    graph,
+                    Part {
+                        idx: i,
+                        session: &key,
+                        agent: Some(doc_agent),
+                        workspace: ws,
+                        source: &src,
+                        instructions: None,
+                        text: c,
+                    },
+                )
+                .await;
+            match res {
+                Ok(learned) => failed += usize::from(!learned),
+                Err(SessionError::Held(hold)) => {
+                    return Err(format!(
+                        "{i} of {n} part(s) sent to be learned, then it stopped: {}. Run the import again later to send the rest",
+                        hold.message
+                    ));
+                }
+                Err(SessionError::Failed(e)) => return Err(e),
+            }
+        }
+        if let Some(cloud) = self.cloud.as_ref().filter(|_| failed > 0) {
+            return Err(format!(
+                "{failed} of {n} part(s) failed in Superaligned Cloud; send them again under Settings > AI: {}",
+                cloud.settings_url()
+            ));
         }
         Ok(n)
     }
@@ -590,8 +607,24 @@ fn format_session_error(session: &str, err: &str) -> String {
     }
 }
 
+fn problem_text(provider: &str, err: &str) -> String {
+    let raw = err.strip_prefix(provider).unwrap_or_default();
+    if let Some(rest) = raw.strip_prefix(" exited with ") {
+        let status: Vec<&str> = rest.splitn(3, ": ").take(2).collect();
+        return format!(
+            "{provider} exited with {}; the worker log says more",
+            status.join(": ")
+        );
+    }
+    if raw.starts_with(" failed: ") {
+        return format!("{provider} failed; the worker log says more");
+    }
+    safe_detail(err, None)
+}
+
 fn finish_flushed_session(
     buf: &Buffer,
+    provider: &str,
     session: &str,
     turn_count: usize,
     res: Result<(), SessionError>,
@@ -623,11 +656,17 @@ fn finish_flushed_session(
             buffer::FAILED
         );
     }
-    buf.problem(&safe_detail(&e, None))
+    buf.problem(provider, &problem_text(provider, &e))
 }
 
-fn settle(buf: &Buffer, session: &str, turn_count: usize, res: Result<(), SessionError>) {
-    if let Err(e) = finish_flushed_session(buf, session, turn_count, res) {
+fn settle(
+    buf: &Buffer,
+    provider: &str,
+    session: &str,
+    turn_count: usize,
+    res: Result<(), SessionError>,
+) {
+    if let Err(e) = finish_flushed_session(buf, provider, session, turn_count, res) {
         eprintln!("{}", format_session_error(session, &e));
     }
 }
@@ -659,8 +698,12 @@ pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
         for (s, turns) in due {
             let (agent_id, ws_path, ws_name) = session_scope(&turns);
             let graph = w.routes.graph_for_scoped(agent_id, ws_path, ws_name);
+            if let Err(e) = buf.sending(&s, &turns) {
+                eprintln!("{}", format_session_error(&s, &e));
+                continue;
+            }
             let res = w.session(graph, &s, &turns).await;
-            settle(buf, &s, turns.len(), res);
+            settle(buf, w.provider_label(), &s, turns.len(), res);
             if buf.on_hold() {
                 return;
             }
@@ -678,6 +721,10 @@ pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
             let Some((s, turns)) = pending.pop_front() else {
                 break;
             };
+            if let Err(e) = buf.sending(&s, &turns) {
+                eprintln!("{}", format_session_error(&s, &e));
+                continue;
+            }
             let worker = Arc::clone(&shared);
             let (agent_id, ws_path, ws_name) = session_scope(&turns);
             let graph = worker
@@ -699,7 +746,7 @@ pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
                     Ok(()) => adaptive.on_success(),
                     Err(err) => adaptive.on_error(&err.to_string()),
                 }
-                settle(buf, &s, turn_count, res);
+                settle(buf, w.provider_label(), &s, turn_count, res);
                 if buf.on_hold() {
                     pending.clear();
                 }
@@ -1096,6 +1143,9 @@ async fn run_import_item(
         .document_with(graph, &name, &text, session_key, workspace)
         .await
     {
+        Ok(n) if w.cloud.is_some() => {
+            ImportOutcome::Ok(format!("{name}: {n} part(s) sent to be learned in {graph}"))
+        }
         Ok(n) => ImportOutcome::Ok(format!("{name}: {n} chunk(s) written to {graph}")),
         Err(raw) => ImportOutcome::WriteErr {
             formatted: format!("{name}: {raw}"),
@@ -1275,6 +1325,7 @@ mod workspace_hint_tests {
             delivered_playbook_ids: Vec::new(),
             delivered_playbook_summaries: Vec::new(),
             cloud: false,
+            batch: None,
         }
     }
 

@@ -117,7 +117,12 @@ impl Cloud {
         !is_cloud_target(self.home.as_deref(), &self.server_url, &self.token)
     }
 
-    pub async fn learn(&self, graph: &str, part: &Part<'_>) -> Result<(), SessionError> {
+    #[must_use]
+    pub fn settings_url(&self) -> String {
+        learning_settings_url(&self.server_url)
+    }
+
+    pub async fn learn(&self, graph: &str, part: &Part<'_>) -> Result<bool, SessionError> {
         let text = crate::scrub::scrub_text(part.text);
         let body = LearnBody {
             id: part_id(graph, part.session, part.idx, &text),
@@ -143,7 +148,9 @@ impl Cloud {
             .ok_or_else(|| SessionError::Held(self.signed_out()))?;
         let status = res.status();
         if matches!(status, StatusCode::OK | StatusCode::ACCEPTED) {
-            return Ok(());
+            let raw = crate::read_bounded_error_body(res).await;
+            let doc = serde_json::from_str::<Value>(&raw).unwrap_or_default();
+            return Ok(doc["status"] != "failed");
         }
         let retry_after = res
             .headers()
@@ -184,7 +191,7 @@ impl Cloud {
         raw: &str,
     ) -> SessionError {
         let doc = serde_json::from_str::<Value>(raw).unwrap_or_default();
-        let settings = learning_settings_url(&self.server_url);
+        let settings = self.settings_url();
         let detail = || crate::safe_detail(raw, self.token.stored().as_deref());
         let (code, message) = match (status.as_u16(), doc["code"].as_str().unwrap_or_default()) {
             (401, _) => return SessionError::Held(self.signed_out()),
@@ -207,7 +214,7 @@ impl Cloud {
             (_, "learning_problem") => ("learning_problem", detail()),
             (429, _) => (
                 "backlog",
-                "Superaligned Cloud has many sessions waiting; the rest is sent later".to_owned(),
+                "Superaligned Cloud has many sessions waiting".to_owned(),
             ),
             (404, _) => (
                 "unsupported",
