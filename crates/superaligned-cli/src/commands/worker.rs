@@ -28,6 +28,7 @@ use crate::commands::init_wizard::{
     CLOUD_LEARNING, choose_worker_provider, is_interactive, signed_out_hint,
 };
 use crate::commands::service::find_worker_binary;
+use crate::commands::update::SemVer;
 use crate::commands::use_mode::set_worker_server_url;
 use crate::daemon::worker_log_path;
 use crate::harness::aclp::{DEFAULT_ACLP_PORT, aclp_endpoint};
@@ -46,6 +47,7 @@ const DEFAULT_IDLE_FLUSH_MS: u64 = 30_000;
 const DEFAULT_LOG_LINES: usize = 50;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
+const CLOUD_SINCE: &str = "0.6.32";
 
 mod diagnostics;
 mod learning;
@@ -53,7 +55,7 @@ pub use diagnostics::{
     RoutedGraphState, RoutedGraphStatus, WorkerLogSummary, inspect_routed_graphs,
     inspect_worker_log,
 };
-pub use learning::{LearningReport, LearningState, learning_report};
+pub use learning::{LearningReport, LearningState, cloud_state, learning_report};
 
 pub fn worker_usage() -> Vec<String> {
     crate::help::for_topic("worker")
@@ -439,9 +441,10 @@ pub fn load_worker_config_summary_for(sys: &Sys) -> Result<WorkerConfigSummary, 
 }
 
 fn read_turns(path: &Path, pick: fn(&Value) -> bool) -> (BTreeSet<String>, usize) {
-    let Ok(raw) = std::fs::read_to_string(path) else {
+    let Ok(raw) = std::fs::read(path) else {
         return (BTreeSet::new(), 0);
     };
+    let raw = String::from_utf8_lossy(&raw);
     let mut sessions = BTreeSet::new();
     let mut turns = 0usize;
     for line in raw.lines() {
@@ -572,6 +575,29 @@ async fn probe_server_healthz(server_url: &str, token: &Bearer) -> Result<(), St
     Err(last_err)
 }
 
+const fn start_hint() -> &'static str {
+    if cfg!(unix) {
+        "start the worker with `superaligned service install` or `superaligned-worker`"
+    } else {
+        "start the worker with `superaligned-worker`"
+    }
+}
+
+pub(crate) async fn check_worker_learns_in_cloud(sys: &Sys) -> Result<(), String> {
+    let cfg = load_worker_config_summary_for(sys)?;
+    let Ok(health) = probe_worker_healthz(&cfg.aclp_endpoint(), cfg.aclp_token.as_deref()).await
+    else {
+        return Ok(());
+    };
+    let version = health.version.unwrap_or_else(|| "unknown".to_owned());
+    if SemVer::parse(&version).is_ok_and(|v| SemVer::parse(CLOUD_SINCE).is_ok_and(|min| v >= min)) {
+        return Ok(());
+    }
+    Err(format!(
+        "the running worker (version {version}) cannot learn through Superaligned Cloud, which needs version {CLOUD_SINCE} or later. Update the Superaligned desktop app, or run `superaligned update` if the worker runs as a service, then try again"
+    ))
+}
+
 pub async fn doctor_report(home: &str) -> Vec<String> {
     doctor_report_in(home, &Env::new()).await
 }
@@ -589,8 +615,11 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
     }
     let mut out = Vec::new();
     let endpoint = cfg.aclp_endpoint();
-    match probe_worker_healthz(&endpoint, cfg.aclp_token.as_deref()).await {
-        Ok(health) => {
+    let health = probe_worker_healthz(&endpoint, cfg.aclp_token.as_deref())
+        .await
+        .ok();
+    match &health {
+        Some(health) => {
             let ver = health
                 .version
                 .as_deref()
@@ -607,27 +636,24 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
                 ));
             }
         }
-        Err(_) => {
-            let start_hint = if cfg!(unix) {
-                "start with `superaligned service install` or `superaligned-worker`"
-            } else {
-                "start with `superaligned-worker`"
-            };
+        None => {
             out.push(format!(
-                "worker: not reachable at {endpoint}/healthz (provider: {}; {start_hint})",
-                cfg.provider_display()
+                "worker: not reachable at {endpoint}/healthz (provider: {}; {})",
+                cfg.provider_display(),
+                start_hint()
             ));
         }
-    }
-    if cfg.is_passthrough() {
-        out.push(format!("worker: {PASSTHROUGH_WARNING}"));
     }
     let sys = Sys {
         home: home.to_owned(),
         cwd: home.to_owned(),
         env: env.clone(),
     };
-    out.extend(learning_report(&cfg, &sys).await.lines());
+    let report = learning_report(&cfg, health.as_ref(), &sys).await;
+    if report.provider == "passthrough" {
+        out.push(format!("worker: {PASSTHROUGH_WARNING}"));
+    }
+    out.extend(report.lines());
     if let Some(statuses) =
         inspect_routed_graphs(&cfg.server_url, &cfg.token, &cfg.routed_graphs).await
     {
@@ -1144,6 +1170,11 @@ async fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) ->
     if provider_choice == Some(WorkerProviderChoice::Cloud) && cloud.is_none() {
         return CommandResult::fail(vec![LEARNING_NEEDS_CLOUD.to_owned()]);
     }
+    if cloud.is_some()
+        && let Err(e) = check_worker_learns_in_cloud(sys).await
+    {
+        return CommandResult::fail(vec![e]);
+    }
     let port = resolved_listen_port(explicit_config, sys);
     let feature_opts = WorkerFeatureOptions {
         inject_max_items: args.inject_max_items,
@@ -1277,19 +1308,13 @@ async fn check_provider_directly(
         "passthrough" => {
             out.push(PASSTHROUGH_WARNING.to_owned());
         }
-        "cloud" => {
-            let report = learning_report(cfg, sys).await;
-            match report.problem {
-                None => out.push(format!(
-                    "provider: cloud learning is on at {}",
-                    cfg.server_url
-                )),
-                Some(problem) => {
-                    let fix = report.fix.map(|f| format!("; {f}")).unwrap_or_default();
-                    err.push(format!("provider: {problem}{fix}"));
-                }
-            }
-        }
+        "cloud" => match cloud_state(cfg, sys).await.1 {
+            None => out.push(format!(
+                "provider: cloud learning is on at {}",
+                cfg.server_url
+            )),
+            Some((problem, fix)) => err.push(format!("provider: {problem}; {fix}")),
+        },
         "openai" => {
             let Some(ref base) = cfg.llm_base_url else {
                 err.push("provider: openai requires llm_base_url in worker.toml".to_owned());

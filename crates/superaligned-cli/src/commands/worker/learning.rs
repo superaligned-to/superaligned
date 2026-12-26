@@ -6,7 +6,10 @@ use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{SpoolStats, WorkerConfigSummary, inspect_spool, read_turns, spool_stats};
+use super::{
+    SpoolStats, WorkerConfigSummary, WorkerHealth, inspect_spool, read_turns, spool_stats,
+    start_hint,
+};
 use crate::cloud::{
     LEARNING_OFF, LEARNING_OFF_FIX, is_cloud_target, learning, learning_settings_url,
 };
@@ -20,6 +23,8 @@ const CHECK: &str = "run `superaligned worker check` to test the provider";
 struct Problem {
     at: String,
     message: String,
+    #[serde(default)]
+    provider: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -35,6 +40,7 @@ pub enum LearningState {
     Ok,
     Off,
     Problem,
+    Stopped,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -81,12 +87,17 @@ fn local_fix(provider: &str, sys: &Sys) -> Option<String> {
     }
 }
 
-fn cloud_problem(
-    server_url: &str,
-    answer: Result<Option<Learning>, String>,
+pub async fn cloud_state(
+    cfg: &WorkerConfigSummary,
+    sys: &Sys,
 ) -> (Option<Learning>, Option<(String, String)>) {
+    let server_url = &cfg.server_url;
+    if !is_cloud_target(Some(Path::new(&sys.home)), server_url, &cfg.token) {
+        let off = (LEARNING_OFF.to_owned(), LEARNING_OFF_FIX.to_owned());
+        return (None, Some(off));
+    }
     let settings = learning_settings_url(server_url);
-    match answer {
+    match learning(server_url, &cfg.token).await {
         Err(e) => {
             let fix = "check the connection, or run `superaligned login`".to_owned();
             (None, Some((e, fix)))
@@ -107,8 +118,15 @@ fn cloud_problem(
     }
 }
 
-pub async fn learning_report(cfg: &WorkerConfigSummary, sys: &Sys) -> LearningReport {
-    let is_cloud = cfg.provider == "cloud";
+pub async fn learning_report(
+    cfg: &WorkerConfigSummary,
+    health: Option<&WorkerHealth>,
+    sys: &Sys,
+) -> LearningReport {
+    let provider = health
+        .and_then(|h| h.provider.as_deref())
+        .unwrap_or(&cfg.provider);
+    let is_cloud = provider == "cloud";
     let (spool, kept_sessions) = if is_cloud {
         (
             spool_stats(&cfg.state_dir, is_for_cloud),
@@ -122,13 +140,12 @@ pub async fn learning_report(cfg: &WorkerConfigSummary, sys: &Sys) -> LearningRe
     let mut cloud = None;
     let mut found = progress
         .last_problem
-        .filter(|p| Some(&p.at) > last_learned_at.as_ref())
-        .map(|p| (p.message, local_fix(&cfg.provider, sys)));
+        .filter(|p| p.provider == provider && Some(&p.at) > last_learned_at.as_ref())
+        .map(|p| (p.message, local_fix(provider, sys)));
     let is_off =
         is_cloud && !is_cloud_target(Some(Path::new(&sys.home)), &cfg.server_url, &cfg.token);
     if is_cloud && !is_off {
-        let answer = learning(&cfg.server_url, &cfg.token).await;
-        let (state, problem) = cloud_problem(&cfg.server_url, answer);
+        let (state, problem) = cloud_state(cfg, sys).await;
         let refused = found.filter(|_| spool.failed_sessions > 0);
         found = problem.map(|(msg, fix)| (msg, Some(fix))).or(refused);
         if let Some(c) = &state {
@@ -137,23 +154,33 @@ pub async fn learning_report(cfg: &WorkerConfigSummary, sys: &Sys) -> LearningRe
         cloud = state;
     }
     let (state, problem, fix) = match found {
-        _ if cfg.is_passthrough() => {
-            let fix = "run `superaligned worker setup` to choose a provider";
-            (LearningState::Off, None, Some(fix.to_owned()))
-        }
         _ if is_off => (
             LearningState::Off,
             Some(LEARNING_OFF.to_owned()),
             Some(LEARNING_OFF_FIX.to_owned()),
         ),
+        _ if health.is_none() => (
+            LearningState::Stopped,
+            Some("the worker is not running".to_owned()),
+            Some(start_hint().to_owned()),
+        ),
+        _ if provider == "passthrough" => {
+            let fix = "run `superaligned worker setup` to choose a provider";
+            (LearningState::Off, None, Some(fix.to_owned()))
+        }
         Some((msg, fix)) => (LearningState::Problem, Some(msg), fix),
         None => (LearningState::Ok, None, None),
     };
     let retry = (spool.failed_sessions > 0).then(|| RETRY.to_owned());
-    let fixes: Vec<String> = fix.into_iter().chain(retry).collect();
+    let settings = learning_settings_url(&cfg.server_url);
+    let cloud_retry = cloud
+        .as_ref()
+        .filter(|c| c.failed > 0)
+        .map(|_| format!("open {settings} to send the sessions that failed in the cloud again"));
+    let fixes: Vec<String> = fix.into_iter().chain(retry).chain(cloud_retry).collect();
     LearningReport {
         state,
-        provider: cfg.provider.clone(),
+        provider: provider.to_owned(),
         last_learned_at,
         problem,
         fix: (!fixes.is_empty()).then(|| fixes.join(", then ")),
@@ -186,6 +213,9 @@ impl LearningReport {
                     .unwrap_or("sessions are stored as written")
             ),
             LearningState::Problem => format!("learning: not working, {last}"),
+            LearningState::Stopped => {
+                format!("learning: stopped, the worker is not running; {last}")
+            }
         }];
         let cloud = |n: fn(&Learning) -> u64| self.cloud.as_ref().map_or(0, n);
         let counts = [
@@ -210,7 +240,7 @@ impl LearningReport {
                 self.kept_sessions
             ));
         }
-        if self.state != LearningState::Off
+        if self.state == LearningState::Problem
             && let Some(problem) = &self.problem
         {
             out.push(format!("  problem: {problem}"));

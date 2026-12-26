@@ -983,7 +983,7 @@ pub async fn run_status(
         .filter(|p| cloud::same_origin(&p.url, &base_url))
         .and_then(|p| p.user_email.clone());
     let learning = match worker_cfg.as_ref().filter(|c| c.exists) {
-        Some(cfg) => Some(learning_report(cfg, sys).await),
+        Some(cfg) => Some(learning_report(cfg, worker_health.as_ref(), sys).await),
         None => None,
     };
 
@@ -1582,24 +1582,28 @@ mod tests {
             if req.starts_with("GET /v1/learning ") && req.contains("earer down") {
                 return (503, "{}".to_owned());
             }
+            if req.starts_with("GET /healthz ") && req.contains("earer flagged") {
+                return (200, json!({"ok": true, "provider": "openai"}).to_string());
+            }
             if req.starts_with("GET /v1/learning ") {
                 let paused = req.contains("Bearer paused") || req.contains("bearer paused");
                 let doc = json!({
                     "state": if paused { "paused" } else { "ready" },
                     "provider": "anthropic", "model": "claude-haiku-4-5",
                     "message": if paused { json!("Learning is paused.") } else { Value::Null },
-                    "waiting": 4, "failed": 0, "last_learned_at": "2026-12-26T09:30:00.000Z",
+                    "waiting": 4, "failed": if req.contains("earer lost") { 2 } else { 0 }, "last_learned_at": "2026-12-26T09:30:00.000Z",
                 });
                 return (200, doc.to_string());
             }
             (200, json!({"ok": true}).to_string())
         })
         .await;
-        let status = async |provider: &str| {
+        let port = Url::parse(&stub.url).ok().and_then(|u| u.port());
+        let status_at = async |provider: &str, port: u16, token: &str| {
             write(
                 "../worker.toml",
                 &format!(
-                    "server_url = \"{}\"\naclp_port = 1\nprovider = \"{provider}\"\n",
+                    "server_url = \"{}\"\naclp_port = {port}\naclp_token = \"{token}\"\nprovider = \"{provider}\"\n",
                     stub.url
                 ),
             );
@@ -1611,15 +1615,29 @@ mod tests {
             )
         };
 
+        let status =
+            async |provider: &str| status_at(provider, port.unwrap_or_default(), "local").await;
+
         let (doc, _) = status("anthropic").await;
         assert_eq!(doc["state"], "ok");
         assert_eq!(doc["last_learned_at"], Value::Null);
+        for provider in ["anthropic", "passthrough"] {
+            let (doc, text) = status_at(provider, 1, "local").await;
+            assert_eq!(doc["state"], "stopped");
+            assert!(!text.contains("learning: on") && !text.contains("stored as written"));
+        }
+        let (doc, text) = status_at("passthrough", port.unwrap_or_default(), "flagged").await;
+        assert_eq!(
+            (&doc["state"], &doc["provider"]),
+            (&json!("ok"), &json!("openai"))
+        );
+        assert!(!text.contains("stored as written"), "{text}");
 
         write("spool.jsonl", &turn("s1"));
         write("failed.jsonl", &format!("{}\n{}\n", turn("s2"), turn("s3")));
         write(
             "learning.json",
-            r#"{"last_learned_at":"2026-12-25T08:00:00.000Z","last_problem":{"at":"2026-12-26T08:00:00.000Z","message":"anthropic returned HTTP 401"}}"#,
+            r#"{"last_learned_at":"2026-12-25T08:00:00.000Z","last_problem":{"at":"2026-12-26T08:00:00.000Z","message":"anthropic returned HTTP 401","provider":"anthropic"}}"#,
         );
         let (doc, text) = status("anthropic").await;
         assert_eq!(doc["state"], "problem");
@@ -1628,10 +1646,15 @@ mod tests {
         assert_eq!(doc["spool"]["spool_sessions"], 1);
         assert_eq!(doc["spool"]["failed_sessions"], 2);
         assert!(text.contains("superaligned worker retry"), "{text}");
+        let (doc, _) = status("openai").await;
+        assert_eq!(
+            (&doc["state"], &doc["problem"]),
+            (&json!("ok"), &Value::Null)
+        );
 
         write(
             "learning.json",
-            r#"{"last_learned_at":"2026-12-26T08:30:00.000Z","last_problem":{"at":"2026-12-26T08:00:00.000Z","message":"anthropic returned HTTP 401"}}"#,
+            r#"{"last_learned_at":"2026-12-26T08:30:00.000Z","last_problem":{"at":"2026-12-26T08:00:00.000Z","message":"anthropic returned HTTP 401","provider":"anthropic"}}"#,
         );
         let (doc, _) = status("anthropic").await;
         assert_eq!(
@@ -1641,13 +1664,14 @@ mod tests {
 
         write(
             "learning.json",
-            r#"{"last_learned_at":"2026-12-26T08:30:00.000Z","last_problem":{"at":"2026-12-26T08:45:00.000Z","message":"claude exited with 1"}}"#,
+            r#"{"last_learned_at":"2026-12-26T08:30:00.000Z","last_problem":{"at":"2026-12-26T08:45:00.000Z","message":"refused","provider":"cloud"}}"#,
         );
         let mut marked: Value = serde_json::from_str(&turn("s1")).unwrap_or_default();
         marked["cloud"] = json!(true);
         write("spool.jsonl", &format!("{}\n{marked}\n", turn("s1")));
         for (token, state, problem) in [
             ("ready", "ok", Value::Null),
+            ("lost", "ok", Value::Null),
             ("paused", "problem", json!("Learning is paused.")),
         ] {
             let profile = CloudProfile {
@@ -1668,7 +1692,7 @@ mod tests {
             assert!(!text.contains("worker retry"), "{text}");
             assert_eq!(doc["last_learned_at"], "2026-12-26T09:30:00.000Z");
             let settings = format!("{}/settings/inference", stub.url);
-            assert_eq!(text.contains(&settings), token == "paused", "{text}");
+            assert_eq!(text.contains(&settings), token != "ready", "{text}");
         }
 
         let profile = CloudProfile {

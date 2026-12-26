@@ -21,7 +21,7 @@ use crate::commands::init_wizard::{choose_worker_provider, signed_out_hint};
 use crate::commands::install::run_install;
 use crate::commands::service::{restart_worker_or_migrate, worker_service_installed_in};
 use crate::commands::tool::DEFAULT_URL;
-use crate::commands::worker::load_worker_config_summary_in;
+use crate::commands::worker::{check_worker_learns_in_cloud, load_worker_config_summary_in};
 use crate::harness::aclp::{is_hook_installed, worker_config_path};
 use crate::harness::instructions;
 use crate::install_paths::{default_url, normalize_server_url};
@@ -353,14 +353,26 @@ pub(crate) async fn switch_to_cloud(
         Err(e) => return Err(CommandResult::fail(vec![e])),
     };
 
+    let was_active = existing.is_some_and(|p| p.active);
+    let undo = |mut res: CommandResult| {
+        if let Err(e) = cloud::set_active(&sys.home, was_active) {
+            res.err.push(e);
+        }
+        res
+    };
     let worker_path = worker_config_path(&sys.home);
     let worker_exists = worker_path.exists();
     if !worker_exists || opts.force_worker_config || opts.provider_choice.is_some() {
         let choice = match &opts.provider_choice {
             Some(choice) => choice.clone(),
-            None if opts.choose_provider => choose_worker_provider(sys).await?,
+            None if opts.choose_provider => choose_worker_provider(sys).await.map_err(undo)?,
             None => default_cloud_provider_for(sys),
         };
+        if choice == WorkerProviderChoice::Cloud
+            && let Err(e) = check_worker_learns_in_cloud(sys).await
+        {
+            return Err(undo(CommandResult::fail(vec![e])));
+        }
         if let Err(e) = write_worker_config_preserving(
             &sys.home,
             DEFAULT_LISTEN_PORT,
@@ -369,7 +381,7 @@ pub(crate) async fn switch_to_cloud(
             None,
             None,
         ) {
-            return Err(CommandResult::fail(vec![e]));
+            return Err(undo(CommandResult::fail(vec![e])));
         }
         out.push(format!(
             "{} {}",
@@ -383,7 +395,7 @@ pub(crate) async fn switch_to_cloud(
         }
     }
     if let Err(e) = set_worker_server_url(&sys.home, &profile.url) {
-        return Err(CommandResult::fail(vec![e]));
+        return Err(undo(CommandResult::fail(vec![e])));
     }
 
     let mut reconnected = Vec::new();

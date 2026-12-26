@@ -11,7 +11,7 @@ use crate::args::{has, last_of, parse_long};
 use crate::commands::init_wizard::{
     CLOUD_LEARNING, detect_worker_cli_harnesses_in, is_interactive, signed_out_hint,
 };
-use crate::commands::worker::{learning_report, load_worker_config_summary_for};
+use crate::commands::worker::{cloud_state, load_worker_config_summary_for};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -1155,7 +1155,10 @@ async fn run_cloud_init(
         if !interactive {
             out.push(CLOUD_LEARNING.to_owned());
         }
-        out.extend(learning_report(&cfg, sys).await.lines());
+        if let Some((problem, fix)) = cloud_state(&cfg, sys).await.1 {
+            out.push(format!("learning: not ready, {problem}"));
+            out.push(format!("  fix: {fix}"));
+        }
     }
 
     let mut mcp_only_connect = false;
@@ -1847,6 +1850,8 @@ mod tests {
 
     #[tokio::test]
     async fn cloud_learning_needs_cloud_mode_and_the_choice_outlives_it() {
+        use std::sync::{Arc, Mutex, PoisonError};
+
         use crate::commands::auth::{run_logout, run_status};
         use crate::commands::use_mode::run_use;
         use crate::commands::worker::{load_worker_config_summary_for, run_worker};
@@ -1864,7 +1869,14 @@ mod tests {
             home: h,
             env: superaligned_engine::core::compat::Env::new(),
         };
-        let stub = crate::commands::test_http::serve(|req| {
+        let version = Arc::new(Mutex::new("0.6.31"));
+        let running = Arc::clone(&version);
+        let set_version = |v| *version.lock().unwrap_or_else(PoisonError::into_inner) = v;
+        let stub = crate::commands::test_http::serve(move |req| {
+            if req.starts_with("GET /healthz ") {
+                let v = *running.lock().unwrap_or_else(PoisonError::into_inner);
+                return (200, format!(r#"{{"ok":true,"version":"{v}"}}"#));
+            }
             if req.starts_with("GET /api/cloud/v1/me ") {
                 return (200, r#"{"user":{"id":"u1"}}"#.to_owned());
             }
@@ -1887,7 +1899,14 @@ mod tests {
         let refused = run_worker(&setup, None, &sys).await;
         assert_eq!(refused.exit_code, 1);
         assert!(refused.err[0].contains("superaligned login"));
-        assert!(!crate::harness::aclp::worker_config_path(&sys.home).exists());
+        let toml = crate::harness::aclp::worker_config_path(&sys.home);
+        assert!(!toml.exists());
+        let port = url::Url::parse(&stub.url).ok().and_then(|u| u.port());
+        let before = format!(
+            "aclp_port = {}\nprovider = \"codex\"\n",
+            port.unwrap_or_default()
+        );
+        std::fs::write(&toml, &before).unwrap_or_else(|e| panic!("{e}"));
 
         let args = [
             "--cloud",
@@ -1900,6 +1919,13 @@ mod tests {
             "--no-service",
             "--no-connect",
         ];
+        let old = run_init(&strs(&args), None, &sys).await;
+        assert_eq!(old.exit_code, 1);
+        assert!(old.err[0].contains("0.6.31"), "{:?}", old.err);
+        assert!(crate::cloud::load(&sys.home).is_some_and(|p| !p.active));
+        assert_eq!(std::fs::read_to_string(&toml).ok(), Some(before));
+
+        set_version("0.6.32");
         let res = run_init(&strs(&args), None, &sys).await;
         assert_eq!(res.exit_code, 0, "{:?}", res.err);
         let shown = res.out.join("\n");
@@ -1908,6 +1934,12 @@ mod tests {
         let cfg = || load_worker_config_summary_for(&sys).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg().provider, "cloud");
         assert_eq!(cfg().server_url, stub.url);
+        let accepted = run_worker(&setup, None, &sys).await;
+        assert_eq!(accepted.exit_code, 0, "{:?}", accepted.err);
+        set_version("0.6.31");
+        let old = run_worker(&setup, None, &sys).await;
+        assert_eq!(old.exit_code, 1);
+        assert!(old.err[0].contains("0.6.31"), "{:?}", old.err);
 
         let to_local = run_use(&strs(&["local"]), None, &sys).await;
         assert_eq!(to_local.exit_code, 0, "{:?}", to_local.err);
