@@ -157,6 +157,7 @@ pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
             mmr_lambda: opt_finite_num(obj, "mmrLambda")?,
             min_relevance,
             trace: opt_bool_field(obj, "trace")?.unwrap_or(false),
+            full_trace: opt_bool_field(obj, "fullTrace")?.unwrap_or(false),
             include_derived: opt_bool_field(obj, "includeDerived")?.unwrap_or(false),
             include_archived: opt_bool_field(obj, "includeArchived")?.unwrap_or(false),
             include_candidates: opt_bool_field(obj, "includeCandidates")?.unwrap_or(false),

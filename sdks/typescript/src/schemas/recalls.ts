@@ -21,6 +21,7 @@ export const RecallRequest = Schema.Struct({
   mmrLambda: Schema.optionalKey(Schema.Number),
   minRelevance: Schema.optionalKey(unitInterval),
   trace: Schema.optionalKey(Schema.Boolean),
+  fullTrace: Schema.optionalKey(Schema.Boolean),
   includeDerived: Schema.optionalKey(Schema.Boolean),
   includeArchived: Schema.optionalKey(Schema.Boolean),
   includeCandidates: Schema.optionalKey(Schema.Boolean),
