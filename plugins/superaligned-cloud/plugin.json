@@ -56,10 +56,10 @@
               "expected_behavior": "Finds the memory about the newsletter and replaces it. Asking again gives Friday."
             },
             {
-              "description": "List the graphs",
-              "prompt": "Which memory graphs do I have in Superaligned?",
-              "tools_triggered": "graph_list",
-              "expected_behavior": "Lists the graphs of the test account by name."
+              "description": "Show recent memories",
+              "prompt": "What have I saved in Superaligned lately?",
+              "tools_triggered": "list",
+              "expected_behavior": "Lists the newest memories of the test account, such as the web app deploy day and the newsletter day."
             },
             {
               "description": "Erase a memory",
