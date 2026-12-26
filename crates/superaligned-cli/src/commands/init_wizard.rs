@@ -507,23 +507,26 @@ fn login_command(cli: &str) -> Option<&'static str> {
     }
 }
 
-fn login_hint(cli: &str, auth: CliAuthState) -> Option<String> {
-    let cmd = login_command(cli).filter(|_| auth == CliAuthState::LoginRequired)?;
-    Some(format!(
-        "{cli} is signed out, so it cannot learn yet; run `{cmd}`"
-    ))
+fn signed_out_text(cli: &str, cmd: &str) -> String {
+    format!("{cli} is signed out, so it cannot learn yet; run `{cmd}`")
+}
+
+#[must_use]
+pub fn login_needed(cli: &str, sys: &Sys) -> Option<&'static str> {
+    let (id, name) = init::parse_worker_harness_provider(cli)?;
+    let cmd = login_command(id)?;
+    let bin = platform::find_bin(name, &platform::cli_search_path(&sys.home, &sys.env))?;
+    let auth = if id == "codex" {
+        probe_codex_auth(&bin, &sys.home, &sys.env)
+    } else {
+        probe_claude_auth(&bin, &sys.home, &sys.env)
+    };
+    (auth == CliAuthState::LoginRequired).then_some(cmd)
 }
 
 #[must_use]
 pub fn signed_out_hint(cli: &str, sys: &Sys) -> Option<String> {
-    let (id, name) = init::parse_worker_harness_provider(cli)?;
-    let bin = platform::find_bin(name, &platform::cli_search_path(&sys.home, &sys.env))?;
-    let auth = match id {
-        "codex" => probe_codex_auth(&bin, &sys.home, &sys.env),
-        "claude-code" => probe_claude_auth(&bin, &sys.home, &sys.env),
-        _ => CliAuthState::Unknown,
-    };
-    login_hint(id, auth)
+    login_needed(cli, sys).map(|cmd| signed_out_text(cli, cmd))
 }
 
 fn cli_entries_for(probes: &ProviderProbes) -> Vec<CliHarnessProbe> {
@@ -686,12 +689,12 @@ pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
                 sub = sub.option(OptionItem::new(c.id, c.id).hint(hint));
             }
             let picked = sub.interact_with(io)?;
-            if let Some(hint) = entries
+            if let Some(cmd) = entries
                 .iter()
-                .find(|c| c.id == picked)
-                .and_then(|c| login_hint(c.id, c.auth))
+                .find(|c| c.id == picked && c.auth == CliAuthState::LoginRequired)
+                .and_then(|c| login_command(c.id))
             {
-                log::warn_to(io, hint, &LogOptions::new())?;
+                log::warn_to(io, signed_out_text(picked, cmd), &LogOptions::new())?;
             }
             Ok(WorkerProviderChoice::Harness(picked.to_owned()))
         }

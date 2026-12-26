@@ -18,7 +18,9 @@ use uuid::Uuid;
 use crate::args::{has, last_of, parse_long};
 use crate::cloud::{self, CloudProfile, DEFAULT_CLOUD_URL};
 use crate::commands::tool::{base_of, token_of};
-use crate::commands::worker::{load_worker_config_summary_for, probe_worker_healthz_timeout};
+use crate::commands::worker::{
+    learning_report, load_worker_config_summary_for, probe_worker_healthz_timeout,
+};
 use crate::daemon::{server_log_path, worker_log_path};
 use crate::graph_state::{active_graph, write_saved_graph};
 use crate::harness::aclp::{
@@ -980,6 +982,10 @@ pub async fn run_status(
         .as_ref()
         .filter(|p| cloud::same_origin(&p.url, &base_url))
         .and_then(|p| p.user_email.clone());
+    let learning = match worker_cfg.as_ref().filter(|c| c.exists) {
+        Some(cfg) => Some(learning_report(cfg, sys).await),
+        None => None,
+    };
 
     if as_json {
         let payload = json!({
@@ -1003,6 +1009,7 @@ pub async fn run_status(
                 "provider": effective_provider,
                 "model": effective_model,
             },
+            "learning": learning,
             "local_config": has_local_config,
         });
         let text = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
@@ -1073,6 +1080,9 @@ pub async fn run_status(
         format!("provider: {provider_display}"),
         format!("agents: {agents_display}"),
     ];
+    if let Some(report) = &learning {
+        out.extend(report.lines());
+    }
     if let Some(src) = override_source {
         out.push(format!("override: {src}"));
     }
@@ -1553,6 +1563,112 @@ mod tests {
         assert_eq!(field(&sent, "token_type_hint"), "refresh_token");
         assert_eq!(field(&sent, "client_id"), "superaligned-cli");
 
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn status_says_whether_learning_works_and_how_to_fix_it() {
+        let sys = temp_sys("status-learning");
+        let state = std::path::Path::new(&sys.home).join(".superaligned/worker");
+        std::fs::create_dir_all(&state).unwrap_or_else(|e| panic!("{e}"));
+        let write = |name: &str, body: &str| {
+            std::fs::write(state.join(name), body).unwrap_or_else(|e| panic!("{e}"));
+        };
+        let turn = |session: &str| {
+            json!({"session": session, "id": "t1", "role": "user", "content": "x", "at": "z"})
+                .to_string()
+        };
+        let stub = serve(|req| {
+            if req.starts_with("GET /v1/learning ") && req.contains("earer down") {
+                return (503, "{}".to_owned());
+            }
+            if req.starts_with("GET /v1/learning ") {
+                let paused = req.contains("Bearer paused") || req.contains("bearer paused");
+                let doc = json!({
+                    "state": if paused { "paused" } else { "ready" },
+                    "provider": "anthropic", "model": "claude-haiku-4-5",
+                    "message": if paused { json!("Learning is paused.") } else { Value::Null },
+                    "waiting": 4, "failed": 0, "last_learned_at": "2026-12-26T09:30:00.000Z",
+                });
+                return (200, doc.to_string());
+            }
+            (200, json!({"ok": true}).to_string())
+        })
+        .await;
+        let status = async |provider: &str| {
+            write(
+                "../worker.toml",
+                &format!(
+                    "server_url = \"{}\"\naclp_port = 1\nprovider = \"{provider}\"\n",
+                    stub.url
+                ),
+            );
+            let res = run_status(&strs(&["--json"]), None, &sys).await;
+            let doc: Value = serde_json::from_str(&res.out.join("\n")).unwrap_or_default();
+            (
+                doc["learning"].clone(),
+                run_status(&[], None, &sys).await.out.join("\n"),
+            )
+        };
+
+        let (doc, _) = status("anthropic").await;
+        assert_eq!(doc["state"], "ok");
+        assert_eq!(doc["last_learned_at"], Value::Null);
+
+        write("spool.jsonl", &turn("s1"));
+        write("failed.jsonl", &format!("{}\n{}\n", turn("s2"), turn("s3")));
+        write(
+            "learning.json",
+            r#"{"last_learned_at":"2026-12-25T08:00:00.000Z","last_problem":{"at":"2026-12-26T08:00:00.000Z","message":"anthropic returned HTTP 401"}}"#,
+        );
+        let (doc, text) = status("anthropic").await;
+        assert_eq!(doc["state"], "problem");
+        assert_eq!(doc["last_learned_at"], "2026-12-25T08:00:00.000Z");
+        assert_eq!(doc["problem"], "anthropic returned HTTP 401");
+        assert_eq!(doc["spool"]["spool_sessions"], 1);
+        assert_eq!(doc["spool"]["failed_sessions"], 2);
+        assert!(text.contains("superaligned worker retry"), "{text}");
+
+        write(
+            "learning.json",
+            r#"{"last_learned_at":"2026-12-26T08:30:00.000Z","last_problem":{"at":"2026-12-26T08:00:00.000Z","message":"anthropic returned HTTP 401"}}"#,
+        );
+        let (doc, _) = status("anthropic").await;
+        assert_eq!(
+            (&doc["state"], &doc["problem"]),
+            (&json!("ok"), &Value::Null)
+        );
+
+        for (token, state, problem) in [
+            ("ready", "ok", Value::Null),
+            ("paused", "problem", json!("Learning is paused.")),
+        ] {
+            let profile = CloudProfile {
+                url: stub.url.clone(),
+                token: token.to_owned(),
+                active: true,
+                ..CloudProfile::default()
+            };
+            cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
+            let (doc, text) = status("cloud").await;
+            assert_eq!(doc["state"], state);
+            assert_eq!(doc["problem"], problem);
+            assert_eq!(doc["cloud"]["waiting"], 4);
+            assert_eq!(doc["last_learned_at"], "2026-12-26T09:30:00.000Z");
+            let settings = format!("{}/settings/inference", stub.url);
+            assert_eq!(text.contains(&settings), token == "paused", "{text}");
+        }
+
+        let profile = CloudProfile {
+            url: stub.url.clone(),
+            token: "down".to_owned(),
+            active: true,
+            ..CloudProfile::default()
+        };
+        cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
+        let (doc, _) = status("cloud").await;
+        assert_eq!(doc["state"], "problem");
+        assert_eq!(doc["last_learned_at"], "2026-12-26T08:30:00.000Z");
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 

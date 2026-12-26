@@ -49,10 +49,12 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
 mod diagnostics;
+mod learning;
 pub use diagnostics::{
     RoutedGraphState, RoutedGraphStatus, WorkerLogSummary, inspect_routed_graphs,
     inspect_worker_log,
 };
+pub use learning::{LearningReport, LearningState, learning_report};
 
 pub fn worker_usage() -> Vec<String> {
     crate::help::for_topic("worker")
@@ -614,14 +616,12 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
     if cfg.is_passthrough() {
         out.push(format!("worker: {PASSTHROUGH_WARNING}"));
     }
-    let spool = inspect_spool(&cfg.state_dir);
-    if spool.failed_turns > 0 {
-        out.push(format!(
-            "worker: warning: {} failed turn(s) in {}; run `superaligned worker retry`",
-            spool.failed_turns,
-            cfg.state_dir.join("failed.jsonl").display()
-        ));
-    }
+    let sys = Sys {
+        home: home.to_owned(),
+        cwd: home.to_owned(),
+        env: env.clone(),
+    };
+    out.extend(learning_report(&cfg, &sys).await.lines());
     if let Some(statuses) =
         inspect_routed_graphs(&cfg.server_url, &cfg.token, &cfg.routed_graphs).await
     {

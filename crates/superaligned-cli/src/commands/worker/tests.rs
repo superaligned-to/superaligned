@@ -450,7 +450,7 @@ async fn doctor_report_surfaces_health_passthrough_and_failed_spool_warnings() {
         "{joined}"
     );
     assert!(joined.contains("superaligned worker setup"), "{joined}");
-    assert!(joined.contains("1 failed turn(s)"), "{joined}");
+    assert!(joined.contains("failed: 1 session(s)"), "{joined}");
     assert!(joined.contains("superaligned worker retry"), "{joined}");
 
     let _ = std::fs::remove_dir_all(&sys.home);
