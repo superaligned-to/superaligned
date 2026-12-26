@@ -1931,7 +1931,9 @@ pub async fn anthropic_with_prompt(
         .filter(|t| t.get("name") == Some(&json!("batch")))
         .cloned()
         .collect();
-    let mut msgs = vec![json!({"role": "user", "content": task})];
+    let cached = json!({"type": "ephemeral"});
+    let system = json!([{"type": "text", "text": system_prompt, "cache_control": cached}]);
+    let mut msgs = vec![json!({"role": "user", "content": [{"type": "text", "text": task}]})];
     let mut log = String::new();
     for i in 0..MAX_ROUNDS {
         if i == MAX_ROUNDS - 2 {
@@ -1942,6 +1944,14 @@ pub async fn anthropic_with_prompt(
         } else {
             &tools
         };
+        let mut sent = msgs.clone();
+        if let Some(block) = sent
+            .last_mut()
+            .and_then(|m| m["content"].as_array_mut())
+            .and_then(|blocks| blocks.last_mut())
+        {
+            block["cache_control"] = cached.clone();
+        }
         let mut errs = 0u32;
         let mut limited = 0u32;
         let res = loop {
@@ -1953,8 +1963,8 @@ pub async fn anthropic_with_prompt(
                 .json(&json!({
                     "model": model,
                     "max_tokens": ANTHROPIC_MAX_TOKENS,
-                    "system": system_prompt,
-                    "messages": msgs,
+                    "system": system,
+                    "messages": sent,
                     "tools": offer,
                 }));
             if let Some(k) = api_key {

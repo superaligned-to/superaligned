@@ -1395,7 +1395,28 @@ async fn anthropic_multi_round_tool_loop_headers_probe_and_healthz() {
     assert!(hdrs0.contains(&("anthropic-version".to_owned(), "2023-06-01".to_owned())));
     assert_eq!(body0["model"], "claude-haiku-4-5");
     assert_eq!(body0["max_tokens"], 4096);
-    assert!(body0["system"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(
+        body0["system"][0]["text"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+    for (_, body) in &reqs {
+        let cached = json!({"type": "ephemeral"});
+        assert_eq!(body["system"], body0["system"]);
+        assert_eq!(body["tools"], body0["tools"]);
+        assert_eq!(body["system"][0]["cache_control"], cached);
+        let blocks: Vec<&Value> = body["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["content"].as_array())
+            .flatten()
+            .collect();
+        let marked: Vec<usize> = (0..blocks.len())
+            .filter(|i| blocks[*i]["cache_control"] == cached)
+            .collect();
+        assert_eq!(marked, [blocks.len() - 1]);
+    }
     let offered: Vec<&str> = body0["tools"]
         .as_array()
         .into_iter()
