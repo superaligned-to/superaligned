@@ -36,7 +36,23 @@ struct MockEmbedder {
     mode: Arc<AtomicUsize>,
     fail_remaining: Arc<AtomicUsize>,
     calls: Arc<AtomicUsize>,
+    open: Arc<AtomicUsize>,
     task: tokio::task::JoinHandle<()>,
+}
+
+struct OpenCall(Arc<AtomicUsize>);
+
+impl OpenCall {
+    fn new(open: &Arc<AtomicUsize>) -> Self {
+        open.fetch_add(1, Ordering::Relaxed);
+        Self(Arc::clone(open))
+    }
+}
+
+impl Drop for OpenCall {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl MockEmbedder {
@@ -53,19 +69,24 @@ impl MockEmbedder {
         let mode_bg = Arc::clone(&mode);
         let fail_bg = Arc::clone(&fail_remaining);
         let calls_bg = Arc::clone(&calls);
+        let open = Arc::new(AtomicUsize::new(0));
+        let open_bg = Arc::clone(&open);
 
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let mode = Arc::clone(&mode_bg);
                 let fail_remaining = Arc::clone(&fail_bg);
                 let calls = Arc::clone(&calls_bg);
+                let open = Arc::clone(&open_bg);
                 tokio::spawn(async move {
                     let io = TokioIo::new(stream);
                     let svc = service_fn(move |req: Request<Incoming>| {
                         let mode = Arc::clone(&mode);
                         let fail_remaining = Arc::clone(&fail_remaining);
                         let calls = Arc::clone(&calls);
+                        let open = OpenCall::new(&open);
                         async move {
+                            let _open = open;
                             calls.fetch_add(1, Ordering::Relaxed);
                             let rem = fail_remaining.load(Ordering::Relaxed);
                             if rem > 0
@@ -108,6 +129,9 @@ impl MockEmbedder {
                                 .await
                                 .map(|b| b.to_bytes())
                                 .unwrap_or_default();
+                            if current == 4 {
+                                std::future::pending::<()>().await;
+                            }
                             let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
                             let inputs: Vec<String> = body
                                 .get("input")
@@ -149,6 +173,7 @@ impl MockEmbedder {
             mode,
             fail_remaining,
             calls,
+            open,
             task,
         }
     }
@@ -173,12 +198,31 @@ impl MockEmbedder {
         self.mode.store(3, Ordering::Relaxed);
     }
 
+    fn set_silent(&self) {
+        self.mode.store(4, Ordering::Relaxed);
+    }
+
     fn set_transient_failures(&self, count: usize) {
         self.fail_remaining.store(count, Ordering::Relaxed);
     }
 
     fn calls(&self) -> usize {
         self.calls.load(Ordering::Relaxed)
+    }
+
+    async fn until_open(&self, calls: usize) {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while self.open.load(Ordering::Relaxed) != calls {
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "{} provider calls are open, not {calls}",
+                self.open.load(Ordering::Relaxed)
+            )
+        });
     }
 }
 
@@ -1253,7 +1297,7 @@ fn query_config(embedder: &MockEmbedder, database_url: &str, model: &str) -> Con
                 "mode": "openai",
                 "base_url": embedder.base_url(),
                 "model": model,
-                "timeout_ms": 1000,
+                "timeout_ms": 20000,
                 "min_cosine": 0.45
             }
         }),
@@ -1350,6 +1394,34 @@ async fn a_cancelled_first_caller_does_not_fail_the_others() {
 }
 
 #[tokio::test]
+async fn a_provider_call_ends_when_its_last_waiter_gives_up() {
+    let embedder = MockEmbedder::start().await;
+    let runtime = query_runtime(&embedder, "mock-embed-v1");
+    let queries = Arc::new(QueryVectors::default());
+    embedder.set_silent();
+    let ask = |text: String| {
+        let (queries, runtime) = (Arc::clone(&queries), Arc::clone(&runtime));
+        tokio::spawn(async move { queries.embed(&runtime, &text).await })
+    };
+    let alone: Vec<_> = (0..60).map(|i| ask(format!("query {i}"))).collect();
+    let shared = ask("shared".to_owned());
+    let last = ask("shared".to_owned());
+    embedder.until_open(61).await;
+    for waiter in alone.iter().chain([&shared]) {
+        waiter.abort();
+    }
+    embedder.until_open(1).await;
+    last.abort();
+    assert!(last.await.is_err_and(|e| e.is_cancelled()));
+
+    embedder.set_ok();
+    let again = queries.embed(&runtime, "shared").await;
+    assert!(again.is_ok(), "{again:?}");
+    embedder.until_open(0).await;
+    assert_eq!(embedder.calls(), 62);
+}
+
+#[tokio::test]
 async fn the_least_recently_used_query_vector_is_dropped_first() {
     let embedder = MockEmbedder::start().await;
     let runtime = query_runtime(&embedder, "mock-embed-v1");
@@ -1392,6 +1464,10 @@ async fn write_fly<S: StorageLike + 'static>(svc: &MemoryService<S>) {
 }
 
 async fn ask_hosting<S: StorageLike + 'static>(svc: &MemoryService<S>) -> RecallResult {
+    ask(svc, "Which hosting platform do we ship production to?").await
+}
+
+async fn ask<S: StorageLike + 'static>(svc: &MemoryService<S>, prompt: &str) -> RecallResult {
     let access = Access::full("local");
     recall(
         svc,
@@ -1399,9 +1475,7 @@ async fn ask_hosting<S: StorageLike + 'static>(svc: &MemoryService<S>) -> Recall
             .permit::<Read>(&GraphName::default())
             .unwrap_or_else(|e| panic!("{e}")),
         &RecallIn {
-            prompt: Some(Value::String(
-                "Which hosting platform do we ship production to?".to_owned(),
-            )),
+            prompt: Some(Value::String(prompt.to_owned())),
             workspace: Some("superaligned".to_owned()),
             with_memories: true,
             overrides: RecallOverrides::default(),
@@ -1453,6 +1527,35 @@ async fn recall_asks_the_provider_once_per_text_and_never_for_a_graph_without_ve
     assert_eq!(embedder.calls(), 3);
     assert!(ask_hosting(&svc).await.telemetry.vector_used);
     assert_eq!(embedder.calls(), 4);
+}
+
+#[tokio::test]
+async fn recalls_given_up_leave_no_provider_call_open() {
+    let dir = temp_dir("memory-query-given-up-");
+    let embedder = MockEmbedder::start().await;
+    let cfg = query_config(&embedder, &dir.database_url(), "mock-embed-v1");
+    let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::new(dir.storage())))
+        .unwrap_or_else(|e| panic!("{e}"));
+    write_fly(&svc).await;
+    svc.embeddings()
+        .backfill_once("default", svc.storage(), DEFAULT_BACKFILL_BATCH_SIZE)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    embedder.set_silent();
+    let svc = Arc::new(svc);
+    let recalls: Vec<_> = (0..40)
+        .map(|i| {
+            let svc = Arc::clone(&svc);
+            tokio::spawn(async move { ask(&svc, &format!("Which hosting platform {i}?")).await })
+        })
+        .collect();
+    embedder.until_open(40).await;
+    for recall in &recalls {
+        recall.abort();
+    }
+    embedder.until_open(0).await;
+    assert_eq!(embedder.calls(), 41);
 }
 
 #[tokio::test]

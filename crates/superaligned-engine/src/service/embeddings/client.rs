@@ -24,7 +24,7 @@ fn format_query_input(model: &str, text: &str) -> String {
     }
 }
 
-fn truncate_embed_input(text: &str) -> String {
+pub(super) fn truncate_embed_input(text: &str) -> String {
     if text.len() <= MAX_EMBED_INPUT_CHARS {
         return text.to_owned();
     }
