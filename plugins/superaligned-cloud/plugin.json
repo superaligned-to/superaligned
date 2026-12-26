@@ -86,6 +86,7 @@
         "commerce": false
       },
       "publication": {
+        "countries": [],
         "release_notes": "First version."
       }
     }
