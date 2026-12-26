@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::error::MigrateError;
-use crate::hash::sha256_hex;
+use crate::hash::{operations_hash, sha256_hex};
 use crate::http::{EndpointConfig, MigrateHttpClient, RetryPolicy};
 use crate::ops::{
     MAX_BATCH_BYTES, SnapshotFilter, build_add_edge_op, build_add_node_op,
@@ -464,18 +464,20 @@ impl PackTarget<'_> {
     ) -> Result<Sent, MigrateError> {
         let mut sent = Sent::default();
         let mut cursor = 0usize;
-        let mut batch_idx = 0usize;
         while cursor < ops.len() {
             let end =
                 next_byte_bounded_batch_end(ops, cursor, PACK_APPLY_CHUNK_SIZE, MAX_BATCH_BYTES);
-            let key = format!("{}{phase}{batch_idx}", self.key);
-            self.apply(&key, &ops[cursor..end], &mut sent, report)
-                .await?;
+            let chunk = &ops[cursor..end];
+            let key = format!(
+                "{}{phase}{cursor}_{end}:{}",
+                self.key,
+                operations_hash(chunk)
+            );
+            self.apply(&key, chunk, &mut sent, report).await?;
             if report.refused >= PACK_APPLY_CHUNK_SIZE && report.accepted() + sent.accepted() == 0 {
                 return Err(report.nothing_imported());
             }
             cursor = end;
-            batch_idx += 1;
         }
         Ok(sent)
     }
@@ -505,6 +507,7 @@ impl PackTarget<'_> {
                 Err(err)
                     if slice.len() > 1
                         && (err.is_refusal()
+                            || err.is_too_slow()
                             || matches!(err, MigrateError::PayloadTooLarge { .. })) =>
                 {
                     let mid = lo + slice.len() / 2;
@@ -715,7 +718,171 @@ pub fn render_jsonl(nodes: &[ExportNode]) -> Result<String, MigrateError> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::{TcpListener, TcpStream};
+
     use super::*;
+
+    type Seen = Arc<Mutex<Vec<(String, usize)>>>;
+
+    async fn read_body(sock: &mut TcpStream) -> Value {
+        let mut raw = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let text = String::from_utf8_lossy(&raw).into_owned();
+            if let Some((_, body)) = text.split_once("\r\n\r\n")
+                && let Ok(val) = serde_json::from_str(body)
+            {
+                return val;
+            }
+            match sock.read(&mut buf).await {
+                Ok(n) if n > 0 => raw.extend_from_slice(&buf[..n]),
+                _ => return Value::Null,
+            }
+        }
+    }
+
+    async fn engine_that_fails_above(most: usize, failure: Option<u16>) -> (String, Seen) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        let seen = Seen::default();
+        let log = Arc::clone(&seen);
+        tokio::spawn(async move {
+            let mut silent = Vec::new();
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let body = read_body(&mut sock).await;
+                let ops = body["operations"].as_array().cloned().unwrap_or_default();
+                let key = body["idempotency_key"].as_str().unwrap_or_default();
+                log.lock()
+                    .unwrap_or_else(|e| panic!("{e}"))
+                    .push((key.to_owned(), ops.len()));
+                let (status, res) = if ops.len() <= most {
+                    let results: Vec<Value> = ops
+                        .iter()
+                        .map(|op| json!({ "kind": "written", "id": op["content"] }))
+                        .collect();
+                    (200, json!({ "revision": 1, "results": results }))
+                } else if let Some(status) = failure {
+                    (status, json!({ "error": "the proxy gave up" }))
+                } else {
+                    silent.push(sock);
+                    continue;
+                };
+                let res = res.to_string();
+                let _ = sock
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{res}",
+                            res.len()
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
+            }
+        });
+        (format!("http://{addr}"), seen)
+    }
+
+    fn pack_of(count: usize) -> ContextPack {
+        let nodes: Vec<ExportNode> = (0..count)
+            .map(|i| ExportNode {
+                id: format!("m{i}"),
+                category: "fact".to_owned(),
+                content: format!("Fact number {i}"),
+                status: "active".to_owned(),
+                origin: None,
+                workspace: None,
+                entity_ref: None,
+                created_at: None,
+                valid_at: None,
+                invalid_at: None,
+                provenance: Map::new(),
+                properties: Map::new(),
+            })
+            .collect();
+        ContextPack {
+            version: PACK_VERSION,
+            name: "facts".to_owned(),
+            graph: "default".to_owned(),
+            exported_at: "2026-01-01T00:00:00Z".to_owned(),
+            sha256: compute_pack_checksum_v2(&nodes, &[], &[], None)
+                .unwrap_or_else(|e| panic!("{e}")),
+            nodes,
+            entities: Vec::new(),
+            edges: Vec::new(),
+            ontology: None,
+        }
+    }
+
+    const QUICK: RetryPolicy = RetryPolicy {
+        max_retries: 6,
+        base_backoff_ms: 1,
+        max_backoff_ms: 1,
+        timeout_secs: 1,
+    };
+
+    #[tokio::test]
+    async fn a_batch_that_takes_too_long_is_sent_once_more_and_then_split() {
+        for failure in [Some(502), Some(504), None] {
+            let (url, seen) = engine_that_fails_above(2, failure).await;
+            let ep = EndpointConfig::new(url, None);
+            let report = import_pack(&ep, "default", &pack_of(4), false, QUICK)
+                .await
+                .unwrap_or_else(|e| panic!("{failure:?}: {e}"));
+            assert_eq!(report.memories_imported, 4, "{failure:?}");
+
+            let seen = seen.lock().unwrap_or_else(|e| panic!("{e}")).clone();
+            let sizes: Vec<usize> = seen.iter().map(|(_, len)| *len).collect();
+            assert_eq!(sizes, [4, 4, 2, 2], "{failure:?}");
+            assert_eq!(seen[0].0, seen[1].0, "{failure:?}");
+            let keys: HashSet<&String> = seen.iter().map(|(key, _)| key).collect();
+            assert_eq!(keys.len(), 3, "{failure:?}: {seen:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn one_operation_that_takes_too_long_uses_every_retry_and_then_fails() {
+        let (url, seen) = engine_that_fails_above(0, Some(504)).await;
+        let ep = EndpointConfig::new(url, None);
+        let err = import_pack(&ep, "default", &pack_of(1), false, QUICK)
+            .await
+            .err();
+        assert!(err.is_some_and(|e| e.is_too_slow()));
+        assert_eq!(seen.lock().unwrap_or_else(|e| panic!("{e}")).len(), 7);
+    }
+
+    #[tokio::test]
+    async fn the_key_of_a_batch_names_its_range_and_its_operations() {
+        let (url, seen) = engine_that_fails_above(2, None).await;
+        let ep = EndpointConfig::new(url, None);
+        let target = PackTarget {
+            client: MigrateHttpClient::new(QUICK).unwrap_or_else(|e| panic!("{e}")),
+            ep: &ep,
+            graph: "default",
+            key: "pack:default:sha:".to_owned(),
+            scrub_pii: false,
+        };
+        for contents in [vec!["a"], vec!["a", "b"], vec!["b"], vec!["a"]] {
+            let ops: Vec<Value> = contents
+                .iter()
+                .map(|text| json!({ "op": "write", "content": text }))
+                .collect();
+            target
+                .send("", &ops, &mut PackImportReport::default())
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let seen = seen.lock().unwrap_or_else(|e| panic!("{e}")).clone();
+        let keys: Vec<&str> = seen.iter().map(|(key, _)| key.as_str()).collect();
+        assert!(keys[0].starts_with("pack:default:sha:0_1:"), "{keys:?}");
+        assert!(keys[1].starts_with("pack:default:sha:0_2:"), "{keys:?}");
+        assert_ne!(keys[0], keys[2]);
+        assert_eq!(keys[0], keys[3]);
+    }
 
     #[tokio::test]
     async fn tampered_v1_pack_with_entities_or_ontology_and_entity_content_smuggling_fail() {

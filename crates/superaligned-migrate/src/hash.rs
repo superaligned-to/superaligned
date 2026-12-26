@@ -28,6 +28,13 @@ pub fn sha256_hex(text: &str) -> String {
     hex
 }
 
+#[must_use]
+pub fn operations_hash(ops: &[Value]) -> String {
+    let mut hash = sha256_hex(&serde_json::to_string(ops).unwrap_or_default());
+    hash.truncate(16);
+    hash
+}
+
 fn collapse_newline_runs(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut run = 0;

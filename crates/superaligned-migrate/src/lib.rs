@@ -26,7 +26,7 @@ pub use engine::{
 };
 pub use error::MigrateError;
 pub use events::{GraphExecutionStats, GraphPlanSummary, MigrateEvent, MigratePhase};
-pub use hash::{compute_content_hash, normalize_content, sha256_hex};
+pub use hash::{compute_content_hash, normalize_content, operations_hash, sha256_hex};
 pub use http::{
     EndpointConfig, MigrateHttpClient, RetryPolicy, SCRUB_PII_HEADER, encode_segment,
     validate_endpoint_url,

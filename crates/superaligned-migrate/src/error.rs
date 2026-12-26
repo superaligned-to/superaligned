@@ -51,6 +51,9 @@ pub enum MigrateError {
         status: Option<u16>,
         message: String,
     },
+    TimedOut {
+        message: String,
+    },
     Io {
         message: String,
     },
@@ -75,7 +78,7 @@ impl MigrateError {
             Self::GraphNotFound { .. } => "graph_not_found",
             Self::InvalidArgument { .. } => "invalid_argument",
             Self::ChecksumMismatch { .. } => "checksum_mismatch",
-            Self::Http { .. } => "http_error",
+            Self::Http { .. } | Self::TimedOut { .. } => "http_error",
             Self::Io { .. } => "io_error",
             Self::Json { .. } => "json_error",
         }
@@ -93,6 +96,18 @@ impl MigrateError {
     }
 
     #[must_use]
+    pub const fn is_too_slow(&self) -> bool {
+        matches!(
+            self,
+            Self::TimedOut { .. }
+                | Self::Http {
+                    status: Some(502 | 504),
+                    ..
+                }
+        )
+    }
+
+    #[must_use]
     pub const fn is_resumable(&self) -> bool {
         matches!(
             self,
@@ -101,6 +116,7 @@ impl MigrateError {
                 | Self::SubscriptionRequired { .. }
                 | Self::PayloadTooLarge { .. }
                 | Self::Http { .. }
+                | Self::TimedOut { .. }
         )
     }
 }
@@ -180,8 +196,9 @@ impl fmt::Display for MigrateError {
                 Some(code) => write!(f, "HTTP {code}: {message}"),
                 None => write!(f, "{message}"),
             },
-            Self::Io { message } => write!(f, "{message}"),
-            Self::Json { message } => write!(f, "{message}"),
+            Self::TimedOut { message } | Self::Io { message } | Self::Json { message } => {
+                write!(f, "{message}")
+            }
         }
     }
 }

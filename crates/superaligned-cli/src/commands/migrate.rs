@@ -1051,7 +1051,10 @@ mod tests {
             .map(|r| {
                 let body = r.split_once("\r\n\r\n").map_or("", |(_, b)| b);
                 let doc: Value = serde_json::from_str(body).unwrap_or_default();
-                (bearer(r), doc["idempotency_key"].clone())
+                let ops = doc["operations"].as_array().cloned().unwrap_or_default();
+                let suffix = format!(":{}", superaligned_migrate::operations_hash(&ops));
+                let key = doc["idempotency_key"].as_str().unwrap_or_default();
+                (bearer(r), json!(key.strip_suffix(&suffix)))
             })
             .collect();
         let key = |range: &str| json!(format!("migrate:{run_id}:default:memories:{range}"));
