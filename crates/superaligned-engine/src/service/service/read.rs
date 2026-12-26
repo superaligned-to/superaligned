@@ -2,7 +2,7 @@ use crate::core::access::{Permit, Read};
 use crate::core::graph::types::Node;
 use crate::core::json::num;
 use crate::core::search::nodes::{
-    Condition, is_visible, matches as node_matches, order as node_order,
+    Condition, is_replaced, is_visible, matches as node_matches, order as node_order,
 };
 use serde_json::Value;
 
@@ -23,6 +23,7 @@ pub struct NodeQuery {
     pub kind: Option<String>,
     pub conditions: Vec<Condition>,
     pub order_by: Option<(String, bool)>,
+    pub replaced: bool,
     pub limit: usize,
 }
 
@@ -70,6 +71,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             return Ok(Vec::new());
         }
         let at = view.as_of_ms.unwrap_or_else(|| (self.clock.wall_ms)());
+        let is_wanted = if query.replaced {
+            is_replaced
+        } else {
+            is_visible
+        };
         let ask = Candidates {
             revision: view.revision,
             kind: query.kind.as_deref(),
@@ -90,7 +96,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 }
                 if query.kind.as_deref().is_none_or(|k| node.kind == k)
                     && node_matches(&node.properties, &query.conditions)
-                    && is_visible(&node, at)
+                    && is_wanted(&node, at)
                 {
                     matched.push(node);
                 }

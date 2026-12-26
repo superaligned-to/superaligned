@@ -7,7 +7,7 @@ use super::read::{NodeQuery, NodeView};
 use crate::core::access::{Access, GraphName, Permit, Read};
 use crate::core::compat::Env;
 use crate::core::graph::types::Node;
-use crate::core::search::nodes::{matches, order, parse_where};
+use crate::core::search::nodes::{is_replaced, is_visible, matches, order, parse_where};
 use crate::service::config::parse_config;
 use crate::service::service::{Clock, ServiceDeps};
 use crate::store::port::{Candidates, StorageLike};
@@ -69,6 +69,7 @@ fn random_node(rng: &mut Rng) -> Node {
     }
     if rng.below(100) < 40 {
         properties.insert("status".to_owned(), json!("superseded"));
+        properties.insert("supersededBy".to_owned(), json!("mem-next"));
     }
     Node {
         kind: ["person", "project"][rng.below(2) as usize].to_owned(),
@@ -138,13 +139,21 @@ async fn a_query_returns_what_a_full_read_returns() {
             kind: (rng.below(2) == 0).then(|| "person".to_owned()),
             conditions,
             order_by,
+            replaced: rng.below(3) == 0,
             limit: [1, 7, 150, 5_000][rng.below(4) as usize],
         };
-        let mut want: Vec<Node> = svc
-            .visible_nodes(view, None)
-            .await
+        let at = view.as_of_ms.unwrap_or(1_780_272_000_000.0);
+        let nodes = svc.storage.nodes_at(view.revision).await;
+        let mut want: Vec<Node> = nodes
             .unwrap_or_else(|e| panic!("{e}"))
             .into_iter()
+            .filter(|n| {
+                if query.replaced {
+                    is_replaced(n, at)
+                } else {
+                    is_visible(n, at)
+                }
+            })
             .filter(|n| query.kind.as_ref().is_none_or(|k| n.kind == *k))
             .filter(|n| matches(&n.properties, &query.conditions))
             .collect();

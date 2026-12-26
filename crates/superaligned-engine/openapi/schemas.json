@@ -1038,6 +1038,10 @@
         "type": "string",
         "enum": ["asc", "desc"]
       },
+      "replaced": {
+        "type": "boolean",
+        "description": "Return the memories that were replaced instead of the current ones."
+      },
       "as_of": {
         "type": "string"
       },

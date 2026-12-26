@@ -3,12 +3,13 @@ use std::io::Read as _;
 use serde_json::{Map, Value, json};
 use superaligned_engine::core::brief::is_task_brief;
 use superaligned_engine::core::entity_alias::normalize_entity;
+use superaligned_engine::core::temporal::iso_instant;
 
 use crate::args::{has, last_of, parse_mixed};
 use crate::cloud::Bearer;
 use crate::graph_state::{active_graph, parse_graph_name};
 use crate::result::CommandResult;
-use crate::sys::Sys;
+use crate::sys::{Sys, now_ms};
 
 use super::tool::{
     ALL_FLAG, ALL_PAGE_SIZE, HELP, JSON_OUT, base_of, call_mcp_raw, pagination_hint,
@@ -18,6 +19,8 @@ use super::tool::{
 const DEFAULT_LIST_LIMIT: u64 = 20;
 const DEFAULT_SEARCH_LIMIT: u64 = 10;
 const SNIPPET_LIMIT: usize = 140;
+const DEFAULT_REPLACED_DAYS: u32 = 7;
+const DAY_MS: f64 = 86_400_000.0;
 const DEFAULT_CORRECTION_REASON: &str = "corrected by newer memory";
 const BRIEF_KINDS: [&str; 4] = ["principle", "preference", "correction", "constraint"];
 
@@ -993,6 +996,231 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
     }
 }
 
+fn node_text<'a>(node: &'a Value, path: &str) -> Option<&'a str> {
+    node.pointer(path)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn replaced_by(node: &Value) -> Option<&str> {
+    node_text(node, "/properties/supersededBy")
+}
+
+fn format_replaced(old: &Value, new: Option<&Value>) -> Vec<String> {
+    let id_of = |node| node_text(node, "/id").unwrap_or("unknown").to_owned();
+    let body_of = |node| {
+        truncate_snippet(
+            node_text(node, "/content").unwrap_or_default(),
+            SNIPPET_LIMIT,
+        )
+    };
+    let who = new.and_then(|n| {
+        node_text(n, "/properties/agent")
+            .or_else(|| node_text(n, "/provenance/source").filter(|v| *v != "write"))
+            .or_else(|| node_text(n, "/provenance/actor/principal"))
+    });
+    let mut head = vec![
+        node_text(old, "/properties/supersededAt")
+            .unwrap_or("unknown time")
+            .to_owned(),
+    ];
+    head.extend(who.map(|w| format!("by {w}")));
+    head.extend(
+        new.and_then(|n| node_text(n, "/properties/origin"))
+            .map(str::to_owned),
+    );
+    head.extend(
+        node_text(old, "/properties/retractionReason")
+            .or_else(|| node_text(old, "/properties/supersessionCause"))
+            .map(str::to_owned),
+    );
+    vec![
+        head.join(" | "),
+        format!("  old [{}] {}", id_of(old), body_of(old)),
+        match new {
+            Some(n) => format!("  new [{}] {}", id_of(n), body_of(n)),
+            None => format!(
+                "  new [{}] no longer stored",
+                replaced_by(old).unwrap_or("unknown")
+            ),
+        },
+    ]
+}
+
+async fn fetch_node(base: &str, token: &Bearer, graph: &str, id: &str) -> Result<Value, String> {
+    let mut args = Map::new();
+    args.insert("graph".to_owned(), json!(graph));
+    args.insert("id".to_owned(), json!(id));
+    let body = call_mcp_raw(base, token, "get", args)
+        .await
+        .map_err(|e| e.into_message())?;
+    serde_json::from_str(&body).map_err(|e| format!("the server sent no valid JSON: {e}"))
+}
+
+async fn run_replaced(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let hint = || "see superaligned memory replaced --help".to_owned();
+    let valued = ["--days", "--graph", "--limit", "--offset", "--url"];
+    let (pos, flags) = match parse_mixed(rest, &valued, &[ALL_FLAG, JSON_OUT, HELP]) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(crate::help::for_topic("memory replaced"));
+    }
+    if !pos.is_empty() {
+        return CommandResult::fail(vec![
+            "superaligned memory replaced takes no positional arguments".to_owned(),
+            hint(),
+        ]);
+    }
+    let days = match last_of(&flags, "--days").map(str::parse::<u32>) {
+        None => DEFAULT_REPLACED_DAYS,
+        Some(Ok(n)) if n > 0 => n,
+        Some(_) => {
+            return CommandResult::fail(vec![
+                "--days must be a whole number above 0".to_owned(),
+                hint(),
+            ]);
+        }
+    };
+    let Some(since) = iso_instant(now_ms() - f64::from(days) * DAY_MS) else {
+        return CommandResult::fail(vec!["--days is too large".to_owned(), hint()]);
+    };
+    let graph = match resolve_graph(&flags, sys) {
+        Ok(g) => g,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = token_of(&base, sys);
+
+    let mut args = Map::new();
+    args.insert("graph".to_owned(), json!(graph));
+    args.insert("replaced".to_owned(), Value::Bool(true));
+    args.insert(
+        "where".to_owned(),
+        json!({ "supersededAt": { "$gte": since } }),
+    );
+    args.insert("order_by".to_owned(), json!("supersededAt"));
+    args.insert("order".to_owned(), json!("desc"));
+    let (doc, err) = match fetch_paginated_nodes(
+        &base,
+        &token,
+        "list",
+        args,
+        &flags,
+        DEFAULT_LIST_LIMIT,
+        "replaced memories",
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    if flags.iter().any(|(k, _)| k == JSON_OUT) {
+        return CommandResult {
+            exit_code: 0,
+            out: vec![pretty_body(&doc.to_string())],
+            err,
+        };
+    }
+    let olds = doc
+        .get("nodes")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    if olds.is_empty() {
+        return CommandResult::ok(vec![format!(
+            "No memories were replaced in the last {days} days."
+        )]);
+    }
+    let mut out = Vec::new();
+    for old in olds {
+        let new = match replaced_by(old) {
+            Some(id) => fetch_node(&base, &token, &graph, id).await.ok(),
+            None => None,
+        };
+        out.extend(format_replaced(old, new.as_ref()));
+    }
+    out.push("Undo one with: superaligned memory restore <old_id>".to_owned());
+    CommandResult {
+        exit_code: 0,
+        out,
+        err,
+    }
+}
+
+async fn run_restore(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let hint = || "see superaligned memory restore --help".to_owned();
+    let (pos, flags) = match parse_mixed(rest, &["--graph", "--url"], &[JSON_OUT, HELP]) {
+        Ok(v) => v,
+        Err(e) => return CommandResult::fail(vec![e, hint()]),
+    };
+    if flags.iter().any(|(k, _)| k == HELP) {
+        return CommandResult::ok(crate::help::for_topic("memory restore"));
+    }
+    let [id] = pos.as_slice() else {
+        return CommandResult::fail(vec![
+            "superaligned memory restore requires <old_id>".to_owned(),
+            hint(),
+        ]);
+    };
+    let graph = match resolve_graph(&flags, sys) {
+        Ok(g) => g,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let token = token_of(&base, sys);
+    let old = match fetch_node(&base, &token, &graph, id).await {
+        Ok(n) => n,
+        Err(e) => return CommandResult::fail(vec![e]),
+    };
+    let (Some(new_id), Some(content)) = (replaced_by(&old), node_text(&old, "/content")) else {
+        return CommandResult::fail(vec![format!("memory {id} was not replaced")]);
+    };
+
+    let mut args = Map::new();
+    args.insert("graph".to_owned(), json!(graph));
+    args.insert("id".to_owned(), json!(new_id));
+    args.insert("content".to_owned(), json!(content));
+    args.insert("reason".to_owned(), json!(format!("restored {id}")));
+    for (arg, path) in [
+        ("type", "/type"),
+        ("about", "/properties/entityRef"),
+        ("workspace", "/properties/workspace"),
+    ] {
+        if let Some(v) = node_text(&old, path) {
+            args.insert(arg.to_owned(), json!(v));
+        }
+    }
+    for (arg, path) in [
+        ("tags", "/properties/tags"),
+        ("attrs", "/properties/structuredAttributes"),
+    ] {
+        if let Some(v) = old.pointer(path) {
+            args.insert(arg.to_owned(), v.clone());
+        }
+    }
+    let body = match call_mcp_raw(&base, &token, "correct", args).await {
+        Ok(b) => b,
+        Err(e) => return CommandResult::fail(vec![e.into_message()]),
+    };
+    if flags.iter().any(|(k, _)| k == JSON_OUT) {
+        return CommandResult::ok(vec![pretty_body(&body)]);
+    }
+    if let Some(reason) = rejected_reason(&body) {
+        return CommandResult::fail(vec![format!("not restored (rejected: {reason})")]);
+    }
+    let doc = serde_json::from_str::<Value>(&body).unwrap_or(Value::Null);
+    let restored = node_text(&doc, "/results/0/id").unwrap_or("unknown");
+    CommandResult::ok(vec![format!("restored {id} as {restored}")])
+}
+
 fn format_search_hits(doc: &Value) -> Vec<String> {
     let hits = doc
         .get("hits")
@@ -1801,6 +2029,8 @@ pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
         "add" => run_remember_with_topic(tail, explicit_config, sys, "memory add").await,
         "get" => run_get(tail, explicit_config, sys).await,
         "list" => run_list(tail, explicit_config, sys).await,
+        "replaced" => run_replaced(tail, explicit_config, sys).await,
+        "restore" => run_restore(tail, explicit_config, sys).await,
         "search" => run_search(tail, explicit_config, sys).await,
         "update" => run_update(tail, explicit_config, sys).await,
         "correct" => run_correct(tail, explicit_config, sys).await,
@@ -2193,6 +2423,85 @@ mod tests {
         assert_eq!(calls[2].1["graph"], "eng");
 
         let _ = std::fs::remove_dir_all(&s.home);
+    }
+
+    #[tokio::test]
+    async fn replaced_shows_old_and_new_and_restore_brings_the_old_text_back() {
+        let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_srv = Arc::clone(&seen);
+        let stub = super::super::test_http::serve(move |req| {
+            let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+            let rpc: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+            let name = rpc["params"]["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            let args = rpc["params"]["arguments"].clone();
+            if let Ok(mut g) = seen_srv.lock() {
+                g.push((name.clone(), args.clone()));
+            }
+            let old = json!({
+                "id": "mem-old",
+                "type": "decision",
+                "content": "Invoices go out on Monday",
+                "properties": {
+                    "entityRef": "project:orbit",
+                    "tags": ["billing"],
+                    "supersededBy": "mem-new",
+                    "supersededAt": "2026-12-20T08:00:00.000Z",
+                    "retractionReason": "the user said so"
+                }
+            });
+            match (name.as_str(), args["id"].as_str()) {
+                ("list", _) => ok_rpc(json!({"nodes": [old], "has_more": false})),
+                ("get", Some("mem-old")) => ok_rpc(old),
+                ("get", _) => ok_rpc(json!({
+                    "id": "mem-new",
+                    "type": "decision",
+                    "content": "Invoices go out on Friday",
+                    "properties": {"agent": "codex", "origin": "explicit"}
+                })),
+                _ => ok_rpc(json!({"results": [{"kind": "written", "id": "mem-back"}]})),
+            }
+        })
+        .await;
+        let s = temp_sys("replaced");
+        let out = run(&strs(&["replaced", "--url", &stub.url]), None, &s).await;
+        assert_eq!(out.exit_code, 0, "{:?}", out.err);
+        assert_eq!(
+            out.out[..3],
+            [
+                "2026-12-20T08:00:00.000Z | by codex | explicit | the user said so",
+                "  old [mem-old] Invoices go out on Monday",
+                "  new [mem-new] Invoices go out on Friday",
+            ]
+        );
+        let out = run(&strs(&["restore", "mem-old", "--url", &stub.url]), None, &s).await;
+        assert_eq!(out.out, ["restored mem-old as mem-back"]);
+        let out = run(&strs(&["restore", "mem-new", "--url", &stub.url]), None, &s).await;
+        assert_eq!(out.exit_code, 1);
+
+        let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
+        let sent = |tool: &str| {
+            calls
+                .iter()
+                .filter(|(name, _)| name == tool)
+                .map(|(_, args)| args.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sent("list")[0]["replaced"], true);
+        assert_eq!(
+            sent("correct"),
+            [json!({
+                "graph": "default",
+                "id": "mem-new",
+                "content": "Invoices go out on Monday",
+                "type": "decision",
+                "about": "project:orbit",
+                "tags": ["billing"],
+                "reason": "restored mem-old"
+            })]
+        );
     }
 
     #[tokio::test]

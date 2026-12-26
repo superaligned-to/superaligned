@@ -294,7 +294,7 @@ pub(super) fn opt_str(obj: &Map<String, Value>, field: &str) -> Result<Option<St
     }
 }
 
-fn opt_bool(obj: &Map<String, Value>, field: &str) -> Result<Option<bool>, Fail> {
+pub(super) fn opt_bool(obj: &Map<String, Value>, field: &str) -> Result<Option<bool>, Fail> {
     match obj.get(field) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Bool(flag)) => Ok(Some(*flag)),

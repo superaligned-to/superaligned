@@ -5,7 +5,8 @@ use serde_json::{Map, Value};
 
 use crate::core::graph::types::Node;
 use crate::core::temporal::{
-    effective_invalid_at, effective_valid_at, is_current, is_indexable, parse_instant,
+    LifecycleKind, effective_invalid_at, effective_valid_at, is_current, is_indexable,
+    lifecycle_of, parse_instant,
 };
 use crate::core::types::MemoryFrontmatter;
 
@@ -36,6 +37,13 @@ fn frontmatter_of(node: &Node) -> MemoryFrontmatter {
 #[must_use]
 pub fn is_visible(node: &Node, as_of_ms: f64) -> bool {
     is_current(&frontmatter_of(node), as_of_ms)
+}
+
+#[must_use]
+pub fn is_replaced(node: &Node, as_of_ms: f64) -> bool {
+    let fm = frontmatter_of(node);
+    !is_current(&fm, as_of_ms)
+        && lifecycle_of(&fm).is_some_and(|e| e.kind == LifecycleKind::Superseded)
 }
 
 #[must_use]
