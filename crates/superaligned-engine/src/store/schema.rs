@@ -89,6 +89,10 @@ pub const CATALOG_STATEMENTS: [&str; 9] = [
 
 pub const ADVISORY_XACT_LOCK: &str = "select pg_advisory_xact_lock(hashtextextended($1, 0))";
 
+const TRY_ADVISORY_LOCK: &str = "select pg_try_advisory_lock(hashtextextended($1, 0))";
+
+const ADVISORY_UNLOCK: &str = "select pg_advisory_unlock(hashtextextended($1, 0))";
+
 pub const MEMORY_EMBEDDINGS_STATEMENTS: [&str; 2] = [
     "create table if not exists memory_embeddings (node_id text primary key references node_ids(id) on delete cascade, content_hash text not null, model_id text not null, dims integer not null, vec bytea not null, updated_at timestamptz not null default now())",
     "create index if not exists memory_embeddings_model on memory_embeddings(model_id)",
@@ -112,7 +116,15 @@ pub const RECALL_TELEMETRY_STATEMENT: &str =
 
 pub const NODE_USAGE_COUNTERS_STATEMENT: &str = "alter table node_counters add column if not exists delivered_count bigint, add column if not exists judged_count bigint, add column if not exists used_count bigint, add column if not exists misleading_count bigint";
 
-pub const BASELINE_STATEMENTS: [&str; 39] = [
+const ENTITY_INDEX: &str = "create index nodes_entity_key on nodes(lower(btrim(properties->>'entityRef'))) where content is not null and revision_to is null";
+
+const ENTITY_INDEX_CONCURRENTLY: &str = "create index concurrently nodes_entity_key on nodes(lower(btrim(properties->>'entityRef'))) where content is not null and revision_to is null";
+
+const DROP_ENTITY_INDEX: &str = "drop index concurrently if exists nodes_entity_key";
+
+const ENTITY_INDEX_IS_VALID: &str = "select coalesce((select indisvalid from pg_index where indexrelid = to_regclass('nodes_entity_key')), false)";
+
+pub const BASELINE_STATEMENTS: [&str; 40] = [
     IDEMPOTENCY,
     "create table node_ids (id text primary key)",
     "create table node_tombstones (id text primary key, erased_at_revision bigint not null)",
@@ -152,6 +164,7 @@ pub const BASELINE_STATEMENTS: [&str; 39] = [
     RECALL_EVENTS_STATEMENTS[9],
     RECALL_TELEMETRY_STATEMENT,
     NODE_USAGE_COUNTERS_STATEMENT,
+    ENTITY_INDEX,
 ];
 
 const IDEMPOTENCY: &str = "create table idempotency (key text primary key, body text not null, created_at timestamptz not null default now())";
@@ -222,6 +235,35 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, Store
         .await
         .map_err(store_error)?;
     Ok(identity)
+}
+
+pub async fn has_entity_index(client: &Client) -> Result<bool, StoreError> {
+    Ok(client
+        .query_one(ENTITY_INDEX_IS_VALID, &[])
+        .await
+        .map_err(store_error)?
+        .get(0))
+}
+
+pub async fn build_entity_index(client: &Client, schema: &str) -> Result<(), StoreError> {
+    let key = format!("memory:entity-index:{schema}");
+    let locked: bool = client
+        .query_one(TRY_ADVISORY_LOCK, &[&key])
+        .await
+        .map_err(store_error)?
+        .get(0);
+    if !locked {
+        return Ok(());
+    }
+    if !has_entity_index(client).await? {
+        run(client, DROP_ENTITY_INDEX).await?;
+        run(client, ENTITY_INDEX_CONCURRENTLY).await?;
+    }
+    client
+        .execute(ADVISORY_UNLOCK, &[&key])
+        .await
+        .map_err(store_error)?;
+    Ok(())
 }
 
 const SELECT_VECTOR_SCHEMA: &str = "select n.nspname::text from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname = 'vector'";

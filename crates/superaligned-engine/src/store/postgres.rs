@@ -317,6 +317,7 @@ struct Pool {
     closed: AtomicBool,
     vectors: std::sync::OnceLock<vectors::VectorBackend>,
     held: held::HeldVectors,
+    index_turn: tokio::sync::Mutex<()>,
 }
 
 impl Pool {
@@ -325,6 +326,7 @@ impl Pool {
             url,
             vectors: std::sync::OnceLock::new(),
             held: held::HeldVectors::default(),
+            index_turn: tokio::sync::Mutex::new(()),
             idle: std::sync::Mutex::new(Vec::new()),
             tasks: std::sync::Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(max)),

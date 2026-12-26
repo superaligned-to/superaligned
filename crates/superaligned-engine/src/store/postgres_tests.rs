@@ -669,3 +669,64 @@ async fn schema_v16_migrates_to_v17_with_usage_counters() {
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
     crate::store::tests_support::drop_schema(&url, &schema).await;
 }
+
+#[tokio::test]
+async fn a_graph_without_a_valid_entity_index_gets_one_after_it_opens() {
+    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
+        eprintln!("entity index test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let schema = format!("test_entity_idx_{}", uuid::Uuid::new_v4().simple());
+    let (client, driver) = crate::store::tests_support::connect(&url).await;
+    let set_path = format!("set search_path to \"{schema}\"");
+    let store = pg_test_store(&url, &schema).await;
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    client
+        .batch_execute(&set_path)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(schema::has_entity_index(&client).await.ok(), Some(true));
+
+    for damage in [
+        "drop index nodes_entity_key",
+        "update pg_index set indisvalid = false where indexrelid = to_regclass('nodes_entity_key')",
+    ] {
+        client
+            .batch_execute(damage)
+            .await
+            .unwrap_or_else(|e| panic!("{damage}: {e}"));
+        assert_eq!(schema::has_entity_index(&client).await.ok(), Some(false));
+        let store = pg_test_store(&url, &schema).await;
+        let mut built = false;
+        for _ in 0..100 {
+            built = schema::has_entity_index(&client).await.ok() == Some(true);
+            if built {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(built, "{damage}");
+        store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    client
+        .batch_execute("set enable_seqscan = off")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let steps = client
+        .query(
+            "explain select id from nodes where content is not null and revision_to is null \
+             and lower(btrim(properties->>'entityRef')) = lower(btrim('service:api'))",
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        steps
+            .iter()
+            .any(|row| row.get::<_, String>(0).contains("nodes_entity_key"))
+    );
+    drop(client);
+    let _ = driver.await;
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+}
