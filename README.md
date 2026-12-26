@@ -1,5 +1,5 @@
 <p align="center">
-  <img alt="Superaligned connects Claude Code, Codex, Cursor and other AI tools to one memory." src="assets/banner.png" width="100%">
+  <img alt="Superaligned connects Claude Code, Codex, Cursor and other AI tools to one memory." src="assets/banner.webp" width="100%">
 </p>
 
 <p align="center">
@@ -38,11 +38,11 @@
 The demo is a real recording, with the waiting cut out. You can do the same from the command line:
 
 ```console
-$ superaligned remember "We ship on Tuesdays, never on Fridays." --type decision
-remembered mem-bb079e57700f1d96b81ecc56 [decision] (rev 1)
+$ superaligned remember "We use pnpm here, not npm." --type preference
+remembered mem-fc3fd35341181768c5dfff69 [preference] (rev 1)
 
-$ superaligned recall "when do we ship?"
-- [decision | id:mem-bb079e57700f1d96b81ecc56] We ship on Tuesdays, never on Fridays.
+$ superaligned recall "should I use npm or pnpm?"
+- [preference | id:mem-fc3fd35341181768c5dfff69] We use pnpm here, not npm.
 ```
 
 You don't have to type these commands. Once connected, your tools save and look up memories on their own. If something changes, correct it with `superaligned memory correct <id> "new text"`: the new version is used from then on, and the old one stays in the history.
@@ -147,13 +147,13 @@ const client = createClient({
 });
 
 await client.remember({
-  content: "We ship on Tuesdays, never on Fridays.",
-  type: "decision",
+  content: "We use pnpm here, not npm.",
+  type: "preference",
   workspace: "backend",
 });
 
 const result = await client.recall({
-  prompt: "When do we ship?",
+  prompt: "Should I use npm or pnpm?",
   workspace: "backend",
   withMemories: true,
 });
@@ -171,14 +171,14 @@ async fn main() -> Result<(), superaligned::Error> {
 
     client
         .remember(
-            Remember::new("We ship on Tuesdays, never on Fridays.")
-                .kind("decision")
+            Remember::new("We use pnpm here, not npm.")
+                .kind("preference")
                 .workspace("backend"),
         )
         .await?;
 
     let result = client
-        .recall(Recall::new("When do we ship?").workspace("backend").with_memories(true))
+        .recall(Recall::new("Should I use npm or pnpm?").workspace("backend").with_memories(true))
         .await?;
     println!("{}", result.context);
     Ok(())
