@@ -24,13 +24,13 @@ struct Waiter {
 struct Query {
     answer: watch::Receiver<Option<Answer>>,
     call: Weak<Call>,
-    asked: Instant,
+    expires: Instant,
     used: Instant,
 }
 
 impl Query {
     fn join(&self, now: Instant) -> Option<Waiter> {
-        if now.saturating_duration_since(self.asked) >= MAX_AGE {
+        if now >= self.expires {
             return None;
         }
         let call = self.call.upgrade();
@@ -80,11 +80,19 @@ impl QueryVectors {
             .clear();
     }
 
+    pub(super) fn forget_old(&self) {
+        let now = Instant::now();
+        self.queries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, query| query.join(now).is_some());
+    }
+
     fn waiter(&self, runtime: &Arc<EmbeddingRuntime>, text: &str) -> Waiter {
+        self.forget_old();
         let key = key(runtime, text);
         let now = Instant::now();
         let mut queries = self.queries.lock().unwrap_or_else(PoisonError::into_inner);
-        queries.retain(|_, query| query.join(now).is_some());
         if let Some(query) = queries.get_mut(&key)
             && let Some(waiter) = query.join(now)
         {
@@ -111,7 +119,7 @@ impl QueryVectors {
             Query {
                 answer: answer.clone(),
                 call: Arc::downgrade(&call),
-                asked: now,
+                expires: now + MAX_AGE,
                 used: now,
             },
         );
@@ -124,7 +132,14 @@ impl QueryVectors {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+    use crate::core::compat::Env;
+    use crate::service::config::parse_config;
+    use crate::service::service::{GraphServices, ServiceDeps};
+    use crate::store::postgres::Graphs;
+    use crate::store::testing::temp_dir;
 
     #[test]
     fn only_a_recent_vector_or_a_call_still_in_flight_is_reused() {
@@ -134,7 +149,7 @@ mod tests {
         let query = Query {
             answer,
             call: Arc::downgrade(&call),
-            asked,
+            expires: asked + MAX_AGE,
             used: asked,
         };
         assert!(query.join(asked).is_some());
@@ -145,5 +160,69 @@ mod tests {
         assert!(query.join(asked + MAX_AGE).is_none());
         tx.send_replace(Some(Err("provider down".to_owned())));
         assert!(query.join(asked).is_none());
+    }
+
+    #[tokio::test]
+    async fn old_vectors_leave_memory_on_a_graph_that_gets_no_more_queries() {
+        let dir = temp_dir("memory-query-age-");
+        let cfg = parse_config(
+            &json!({
+                "database_url": dir.database_url(),
+                "embeddings": {
+                    "enabled": true,
+                    "mode": "openai",
+                    "base_url": "http://127.0.0.1:9/v1",
+                    "model": "mock-embed-v1"
+                }
+            }),
+            &Env::new(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let graphs = Arc::new(GraphServices::new(
+            Arc::new(Graphs::new(dir.store().clone())),
+            ServiceDeps::new(cfg, Arc::new(dir.storage())),
+        ));
+        let svc = graphs
+            .get("default")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let now = Instant::now();
+        let (_tx, answer) = watch::channel(Some(Ok(Arc::from([1.0]))));
+        for (id, expires) in [(1, now), (2, now + MAX_AGE)] {
+            svc.queries
+                .queries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(
+                    [id; 32],
+                    Query {
+                        answer: answer.clone(),
+                        call: Weak::new(),
+                        expires,
+                        used: now,
+                    },
+                );
+        }
+
+        let (stop, stopped) = watch::channel(false);
+        let background =
+            Arc::clone(graphs.embeddings()).spawn_background_loop(Arc::clone(&graphs), stopped);
+        let kept = || -> Vec<Key> {
+            let queries = svc
+                .queries
+                .queries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            queries.keys().copied().collect()
+        };
+        for _ in 0..500 {
+            if kept().len() < 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(kept(), [[2; 32]]);
+        stop.send_replace(true);
+        background.await.unwrap_or_else(|e| panic!("{e}"));
     }
 }

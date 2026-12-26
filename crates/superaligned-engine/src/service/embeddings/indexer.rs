@@ -272,6 +272,9 @@ impl EmbeddingRuntime {
                     break;
                 }
                 graphs.evict().await;
+                for (_, svc) in graphs.held_services() {
+                    svc.queries.forget_old();
+                }
                 let mut did_work = false;
                 if let Ok(list) = graphs.graphs().list().await {
                     let held = graphs.held_services();
