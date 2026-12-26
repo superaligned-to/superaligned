@@ -1125,9 +1125,10 @@ pub trait StorageLike: Send + Sync {
     fn list_pending_embeddings(
         &self,
         model_id: &str,
+        changed_after: Option<i64>,
         limit: usize,
     ) -> impl Future<Output = Result<Vec<PendingEmbeddingRow>, StoreError>> + Send {
-        let _ = (model_id, limit);
+        let _ = (model_id, changed_after, limit);
         std::future::ready(Ok(Vec::new()))
     }
 

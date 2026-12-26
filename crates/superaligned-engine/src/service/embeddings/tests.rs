@@ -15,7 +15,7 @@ use crate::core::access::{Access, Erase, GraphName, Lifecycle, Read, Write};
 use crate::core::compat::Env;
 use crate::core::ontology::CreateGraphOntology;
 use crate::core::search::vector::encode_f16_le;
-use crate::core::types::{MemoryStatus, SupersessionCause};
+use crate::core::types::{MemoryFrontmatter, MemoryStatus, MemoryWrite, SupersessionCause};
 use crate::memory::recall::RecallResult;
 use crate::memory::service::{RecallIn, RecallOverrides, recall};
 use crate::service::config::{Config, parse_config};
@@ -27,7 +27,7 @@ use crate::service::service::{
     GraphServices, MemoryService, ServiceDeps, WriteCondition,
 };
 use crate::store::port::{MemoryEmbeddingRow, StorageLike};
-use crate::store::postgres::{Graphs, PostgresOptions, open_postgres_storage};
+use crate::store::postgres::{Graphs, PostgresOptions, PostgresStorage, open_postgres_storage};
 use crate::store::schema::{BASELINE_STATEMENTS, CREATE_SCHEMA_VERSION_TABLE, CURRENT_VERSION};
 use crate::store::testing::temp_dir;
 
@@ -350,7 +350,7 @@ async fn schema_migrates_v13_to_v14_and_cascades_embeddings_on_erase() {
     };
 
     let pending = storage
-        .list_pending_embeddings("embeddinggemma", 16)
+        .list_pending_embeddings("embeddinggemma", None, 16)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(pending.len(), 1);
@@ -1619,4 +1619,209 @@ async fn recalls_at_once_check_their_memories_on_no_more_threads_than_cores() {
     assert_eq!(answers.len(), cores * 3);
     let most = most.load(Ordering::SeqCst);
     assert!((1..=cores).contains(&most), "{most} of {cores}");
+}
+
+fn embedding_cfg(url: String, embedder: &MockEmbedder) -> Config {
+    parse_config(
+        &json!({
+            "database_url": url,
+            "embeddings": {
+                "enabled": true,
+                "mode": "openai",
+                "base_url": embedder.base_url(),
+                "model": "mock-embed-v1",
+                "timeout_ms": 200
+            }
+        }),
+        &Env::new(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+async fn save(storage: &PostgresStorage, graph: &str, id: &str) {
+    let at = "2026-03-01T00:00:00.000Z";
+    storage
+        .write_memory(MemoryWrite {
+            frontmatter: MemoryFrontmatter::new(id, "fact", at, at, "test", graph),
+            content: format!("Note {id}"),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+}
+
+async fn embed_all(runtime: &EmbeddingRuntime, storage: &PostgresStorage, batch: usize) -> usize {
+    let mut done = 0;
+    loop {
+        match runtime.backfill_once("default", storage, batch).await {
+            Ok(0) => return done,
+            Ok(n) => done += n,
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
+async fn waiting(runtime: &EmbeddingRuntime, storage: &PostgresStorage) -> u64 {
+    runtime.status_for(storage).await.pending
+}
+
+#[tokio::test]
+async fn after_a_save_only_later_changes_are_searched_until_the_next_full_scan() {
+    let dir = temp_dir("memory-embeddings-recent-");
+    let embedder = MockEmbedder::start().await;
+    let runtime = EmbeddingRuntime::new(embedding_cfg(dir.database_url(), &embedder).embeddings);
+    let storage = dir.storage();
+    for id in ["mem-1", "mem-2"] {
+        save(&storage, "default", id).await;
+    }
+    assert_eq!(embed_all(&runtime, &storage, 32).await, 2);
+    let scanned = std::time::Instant::now();
+
+    let (other, driver) =
+        crate::store::tests_support::connect(&crate::store::testing::database_url()).await;
+    let schema = dir.schema();
+    for sql in [
+        format!(
+            "insert into {schema}.node_ids(id) values ('mem-overlooked'); \
+             insert into {schema}.nodes(id, revision_from, type, content) \
+             values ('mem-overlooked', 1, 'fact', 'Behind the mark')"
+        ),
+        format!("begin; lock table {schema}.memory_embeddings in access exclusive mode"),
+    ] {
+        other
+            .batch_execute(&sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+    let idle = runtime.backfill_once("default", &storage, 32);
+    let idle = tokio::time::timeout(std::time::Duration::from_secs(4), idle)
+        .await
+        .unwrap_or_else(|_| panic!("an unchanged graph was scanned"));
+    assert_eq!(idle, Ok(0));
+    other
+        .batch_execute("rollback")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    drop(other);
+    let _ = driver.await;
+
+    save(&storage, "default", "mem-3").await;
+    assert_eq!(embed_all(&runtime, &storage, 32).await, 1);
+    if scanned.elapsed() < std::time::Duration::from_secs(5) {
+        assert_eq!(waiting(&runtime, &storage).await, 1);
+    }
+
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    assert_eq!(embed_all(&runtime, &storage, 32).await, 1);
+    assert_eq!(waiting(&runtime, &storage).await, 0);
+}
+
+#[tokio::test]
+async fn no_memory_stays_without_a_vector_when_indexing_stops_or_another_engine_writes() {
+    let dir = temp_dir("memory-embeddings-halfway-");
+    let embedder = MockEmbedder::start().await;
+    let cfg = embedding_cfg(dir.database_url(), &embedder).embeddings;
+    let (first, second) = (
+        EmbeddingRuntime::new(cfg.clone()),
+        EmbeddingRuntime::new(cfg.clone()),
+    );
+    let storage = dir.storage();
+    let mut saved = 0;
+    for round in 0..3 {
+        for _ in 0..5 {
+            saved += 1;
+            save(&storage, "default", &format!("mem-{saved}")).await;
+        }
+        assert_eq!(first.backfill_once("default", &storage, 2).await, Ok(2));
+        embedder.set_error();
+        assert!(first.backfill_once("default", &storage, 2).await.is_err());
+        saved += 1;
+        save(&storage, "default", &format!("mem-{saved}")).await;
+        embedder.set_ok();
+        assert_eq!(embed_all(&first, &storage, 2).await, 4, "round {round}");
+        assert_eq!(waiting(&first, &storage).await, 0);
+    }
+
+    saved += 1;
+    save(&storage, "default", &format!("mem-{saved}")).await;
+    assert_eq!(embed_all(&second, &storage, 32).await, 1);
+    assert_eq!(embed_all(&first, &storage, 32).await, 0);
+    second
+        .clear_graph("default", &storage)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(embed_all(&first, &storage, 32).await, saved);
+
+    let mut other_model = cfg;
+    other_model.model = "mock-embed-v2".to_owned();
+    let deployed = EmbeddingRuntime::new(other_model);
+    assert_eq!(embed_all(&deployed, &storage, 32).await, saved);
+    assert_eq!(embed_all(&first, &storage, 32).await, saved);
+    assert_eq!(embed_all(&deployed, &storage, 32).await, saved);
+    assert_eq!(waiting(&deployed, &storage).await, 0);
+}
+
+#[tokio::test]
+async fn a_save_wakes_the_indexer_for_its_own_graph_only() {
+    let dir = temp_dir("memory-embeddings-wake-");
+    let embedder = MockEmbedder::start().await;
+    let cfg = embedding_cfg(dir.database_url(), &embedder);
+    let graphs = Arc::new(Graphs::new(dir.store().clone()));
+    let services = Arc::new(GraphServices::new(
+        Arc::clone(&graphs),
+        ServiceDeps::new(cfg, Arc::new(dir.storage())),
+    ));
+    let mut open = Vec::new();
+    for name in ["busy", "saved"] {
+        services
+            .create_graph(name, CreateGraphOntology::None)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let svc = services.get(name).await.unwrap_or_else(|e| panic!("{e}"));
+        save(svc.storage(), name, "mem-1").await;
+        open.push(svc);
+    }
+    let runtime = Arc::clone(services.embeddings());
+    let embedded = async |svc: &MemoryService<PostgresStorage>, want: u64| {
+        for _ in 0..200 {
+            if runtime.status_for(svc.storage()).await.embedded == want {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        false
+    };
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let task = Arc::clone(&runtime).spawn_background_loop(Arc::clone(&services), stopped);
+    for svc in &open {
+        assert!(embedded(svc, 1).await);
+    }
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+    let (other, driver) =
+        crate::store::tests_support::connect(&crate::store::testing::database_url()).await;
+    let busy = open[0].storage();
+    save(busy, "busy", "mem-2").await;
+    other
+        .batch_execute(&format!(
+            "begin; lock table {0}_g_busy.memory_embeddings, {0}_g_busy.embedding_revision in access exclusive mode",
+            dir.schema()
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    save(open[1].storage(), "saved", "mem-2").await;
+    open[1].reindex("saved");
+    assert!(
+        embedded(&open[1], 2).await,
+        "a save waited for the indexing of another graph"
+    );
+    drop(other);
+    let _ = driver.await;
+    open[0].reindex("busy");
+    assert!(embedded(&open[0], 2).await);
+    let _ = stop.send(true);
+    let _ = task.await;
+    drop(open);
+    for name in ["busy", "saved"] {
+        assert_eq!(services.drop_graph(name).await.ok(), Some(true));
+    }
 }

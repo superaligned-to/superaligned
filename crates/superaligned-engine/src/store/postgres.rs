@@ -1621,9 +1621,11 @@ impl StorageLike for PostgresStorage {
     async fn list_pending_embeddings(
         &self,
         model_id: &str,
+        changed_after: Option<i64>,
         limit: usize,
     ) -> Result<Vec<crate::store::port::PendingEmbeddingRow>, StoreError> {
-        self.list_pending_embeddings(model_id, limit).await
+        self.list_pending_embeddings(model_id, changed_after, limit)
+            .await
     }
 
     async fn embedding_stats(

@@ -848,7 +848,7 @@ async fn consolidation_in_a_fresh_service_finds_vector_duplicates_from_postgres(
     let unit = crate::core::search::vector::encode_f16_le(&[0.6, 0.8, 0.0, 0.0])
         .unwrap_or_else(|| panic!("encode"));
     let rows: Vec<MemoryEmbeddingRow> = storage
-        .list_pending_embeddings(&model, 10)
+        .list_pending_embeddings(&model, None, 10)
         .await
         .unwrap_or_else(|e| panic!("{e}"))
         .into_iter()

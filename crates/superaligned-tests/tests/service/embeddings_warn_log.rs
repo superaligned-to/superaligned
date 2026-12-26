@@ -99,7 +99,7 @@ async fn query_embedding_timeout_fail_open_logs_warn_with_elapsed_ms() {
         panic!("expected written result");
     };
     let pending = storage
-        .list_pending_embeddings("mock-embed-v1", 8)
+        .list_pending_embeddings("mock-embed-v1", None, 8)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let bytes = encode_f16_le(&[1.0, 0.0, 0.0, 0.0]).unwrap_or_default();

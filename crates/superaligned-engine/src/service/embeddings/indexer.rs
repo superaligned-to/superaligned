@@ -1,6 +1,6 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -10,13 +10,14 @@ use tokio::task::JoinHandle;
 use crate::core::search::vector::encode_f16_le;
 use crate::service::config::EmbeddingsConfig;
 use crate::service::service::GraphServices;
-use crate::store::port::{MemoryEmbeddingRow, StorageLike, StoreError};
+use crate::store::port::{EmbeddingStamp, MemoryEmbeddingRow, StorageLike, StoreError};
 
 use super::client::EmbeddingClient;
 
 pub const DEFAULT_BACKFILL_BATCH_SIZE: usize = 32;
 const ACTIVE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(30);
+const FULL_SCAN_INTERVAL: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 600 });
 const LATENCY_WINDOW: usize = 128;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -38,10 +39,18 @@ pub struct EmbeddingsStatus {
     pub query_p50_ms: Option<f64>,
 }
 
+#[derive(Clone)]
+struct Indexed {
+    upto: EmbeddingStamp,
+    full_at: Instant,
+}
+
 pub struct EmbeddingRuntime {
     cfg: EmbeddingsConfig,
     client: Option<Arc<EmbeddingClient>>,
     notify: Arc<Notify>,
+    woken: Mutex<HashSet<String>>,
+    indexed: Mutex<HashMap<String, Indexed>>,
     errors: AtomicU64,
     last_error: Mutex<Option<String>>,
     latencies_ms: Mutex<VecDeque<f64>>,
@@ -73,6 +82,8 @@ impl EmbeddingRuntime {
             cfg,
             client,
             notify: Arc::new(Notify::new()),
+            woken: Mutex::new(HashSet::new()),
+            indexed: Mutex::new(HashMap::new()),
             errors: AtomicU64::new(errors),
             last_error: Mutex::new(init_err),
             latencies_ms: Mutex::new(VecDeque::with_capacity(LATENCY_WINDOW)),
@@ -112,10 +123,37 @@ impl EmbeddingRuntime {
         self.cfg.model_identity()
     }
 
-    pub fn notify_work(&self) {
+    pub fn notify_work(&self, graph: &str) {
         if self.is_enabled() {
+            self.woken().insert(graph.to_owned());
             self.notify.notify_one();
         }
+    }
+
+    fn woken(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.woken.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn indexed(&self) -> MutexGuard<'_, HashMap<String, Indexed>> {
+        self.indexed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn known(&self, graph: &str, stamp: Option<&EmbeddingStamp>) -> Option<Indexed> {
+        let stamp = stamp?;
+        self.indexed()
+            .get(graph)
+            .filter(|i| {
+                i.full_at.elapsed() < FULL_SCAN_INTERVAL
+                    && i.upto.identity == stamp.identity
+                    && i.upto.revision <= stamp.revision
+                    && i.upto.vectors == stamp.vectors
+            })
+            .cloned()
+    }
+
+    fn mark_indexed(&self, graph: &str, upto: EmbeddingStamp, full_at: Instant) {
+        self.indexed()
+            .insert(graph.to_owned(), Indexed { upto, full_at });
     }
 
     pub fn record_error(&self, err: impl Into<String>) {
@@ -178,16 +216,30 @@ impl EmbeddingRuntime {
         let Some(client) = &self.client else {
             return Ok(0);
         };
+        let started = Instant::now();
+        let stamp = storage.embedding_stamp().await.map_err(|e| e.to_string())?;
+        let known = self.known(graph, stamp.as_ref());
+        if let Some(i) = &known
+            && Some(&i.upto) == stamp.as_ref()
+        {
+            return Ok(0);
+        }
         let synced = storage
             .sync_vector_column(batch_size)
             .await
             .map_err(|e| e.to_string())?;
         let model_id = self.model_identity();
+        let changed_after = known.as_ref().map(|i| i.upto.revision);
         let pending = storage
-            .list_pending_embeddings(&model_id, batch_size)
+            .list_pending_embeddings(&model_id, changed_after, batch_size)
             .await
             .map_err(|e| e.to_string())?;
+        let listed_all = synced == 0 && pending.len() < batch_size;
+        let full_at = known.as_ref().map_or(started, |i| i.full_at);
         if pending.is_empty() {
+            if let Some(upto) = stamp.filter(|_| listed_all) {
+                self.mark_indexed(graph, upto, full_at);
+            }
             return Ok(synced);
         }
         let texts: Vec<String> = pending.iter().map(|row| row.content.clone()).collect();
@@ -220,6 +272,19 @@ impl EmbeddingRuntime {
             .upsert_memory_embeddings(&rows)
             .await
             .map_err(|e| e.to_string())?;
+        let revision = if listed_all && rows.len() == texts.len() {
+            stamp.as_ref().map(|s| s.revision)
+        } else {
+            changed_after
+        };
+        if let Some((stamp, revision)) = stamp.zip(revision) {
+            let upto = EmbeddingStamp {
+                revision,
+                vectors: stamp.vectors + 1,
+                ..stamp
+            };
+            self.mark_indexed(graph, upto, full_at);
+        }
         Ok(written + synced)
     }
 
@@ -267,6 +332,8 @@ impl EmbeddingRuntime {
         mut stop: watch::Receiver<bool>,
     ) -> JoinHandle<()> {
         tokio::spawn(async move {
+            let mut sweep_at = Instant::now();
+            let mut unfinished: HashSet<String> = HashSet::new();
             loop {
                 if *stop.borrow() {
                     break;
@@ -275,14 +342,19 @@ impl EmbeddingRuntime {
                 for (_, svc) in graphs.held_services() {
                     svc.queries.forget_old();
                 }
-                let mut did_work = false;
+                let sweep = Instant::now() >= sweep_at;
+                if sweep {
+                    sweep_at = Instant::now() + IDLE_POLL_INTERVAL;
+                }
+                let mut due = std::mem::take(&mut *self.woken());
+                due.extend(unfinished.drain());
                 if let Ok(list) = graphs.graphs().list().await {
                     let held = graphs.held_services();
                     for g in list {
                         if *stop.borrow() {
                             return;
                         }
-                        if g.ontology_ref.is_metamodel() {
+                        if g.ontology_ref.is_metamodel() || !(sweep || due.contains(&g.name)) {
                             continue;
                         }
                         let Some((_, svc)) = held.iter().find(|(name, _)| *name == g.name) else {
@@ -293,14 +365,14 @@ impl EmbeddingRuntime {
                             .await
                             && n > 0
                         {
-                            did_work = true;
+                            unfinished.insert(g.name);
                         }
                     }
                 }
-                let wait = if did_work {
-                    ACTIVE_POLL_INTERVAL
+                let wait = if unfinished.is_empty() {
+                    sweep_at.saturating_duration_since(Instant::now())
                 } else {
-                    IDLE_POLL_INTERVAL
+                    ACTIVE_POLL_INTERVAL
                 };
                 tokio::select! {
                     _ = stop.changed() => {

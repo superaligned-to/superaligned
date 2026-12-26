@@ -202,7 +202,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     pub fn reindex(&self, namespace: &str) {
         self.projections
             .spawn_refresh(self.storage.clone(), namespace.to_owned());
-        self.embeddings.notify_work();
+        self.embeddings.notify_work(namespace);
     }
 }
 

@@ -32,7 +32,7 @@ async fn has_pgvector(store: &PostgresStore) -> bool {
 }
 
 async fn embed_pending(storage: &PostgresStorage, vecs: &[(&str, [f32; 4])]) -> Vec<String> {
-    let pending = ok(storage.list_pending_embeddings(MODEL, 100).await);
+    let pending = ok(storage.list_pending_embeddings(MODEL, None, 100).await);
     let rows: Vec<MemoryEmbeddingRow> = pending
         .iter()
         .map(|p| {
