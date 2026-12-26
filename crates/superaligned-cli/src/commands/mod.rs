@@ -1,4 +1,5 @@
 pub mod auth;
+mod auth_page;
 pub mod config;
 pub mod consolidate;
 pub mod doctor;

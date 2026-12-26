@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::args::{has, last_of, parse_long};
 use crate::cloud::{self, CloudProfile, DEFAULT_CLOUD_URL};
+use crate::commands::auth_page::{Outcome, response};
 use crate::commands::tool::{base_of, token_of};
 use crate::commands::worker::{
     learning_report, load_worker_config_summary_for, probe_worker_healthz_timeout,
@@ -133,30 +134,11 @@ fn open_browser(url: &str) -> bool {
         .is_ok()
 }
 
-fn callback_html(title: &str, body: &str) -> String {
-    let doc = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title></head><body style=\"font-family:system-ui,sans-serif;max-width:460px;margin:64px auto;padding:0 16px\"><h1>{title}</h1><p>{body}</p></body></html>"
-    );
-    format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncache-control: no-store\r\nreferrer-policy: no-referrer\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{doc}",
-        doc.len()
-    )
-}
-
-fn bad_request_html(msg: &str) -> String {
-    let doc = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Sign-in failed</title></head><body style=\"font-family:system-ui,sans-serif;max-width:460px;margin:64px auto;padding:0 16px\"><h1>Sign-in failed</h1><p>{msg}</p></body></html>"
-    );
-    format!(
-        "HTTP/1.1 400 Bad Request\r\ncontent-type: text/html; charset=utf-8\r\ncache-control: no-store\r\nreferrer-policy: no-referrer\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{doc}",
-        doc.len()
-    )
-}
-
 async fn await_loopback_code(
     listener: TcpListener,
     expected_state: &str,
     issuer: Option<&str>,
+    base_url: &str,
     timeout: Duration,
 ) -> Result<String, OauthError> {
     tokio::time::timeout(timeout, async {
@@ -209,7 +191,7 @@ async fn await_loopback_code(
             if !ct_eq(state.as_deref().unwrap_or(""), expected_state) {
                 let _ = stream
                     .write_all(
-                        bad_request_html("State mismatch. Return to the browser tab started by Superaligned.")
+                        response(Outcome::Failed("This answer belongs to another sign-in. Return to the tab that Superaligned opened."), base_url)
                             .as_bytes(),
                     )
                     .await;
@@ -219,7 +201,7 @@ async fn await_loopback_code(
             if issuer.is_some() && iss.as_deref() != issuer {
                 let _ = stream
                     .write_all(
-                        bad_request_html("The answer came from another sign-in service.").as_bytes(),
+                        response(Outcome::Failed("The answer came from another sign-in service."), base_url).as_bytes(),
                     )
                     .await;
                 let _ = stream.shutdown().await;
@@ -230,10 +212,7 @@ async fn await_loopback_code(
             if let Some(err_val) = err_param {
                 let _ = stream
                     .write_all(
-                        callback_html(
-                            "Sign-in cancelled",
-                            "You denied CLI access. You can close this tab.",
-                        )
+                        response(Outcome::Cancelled, base_url)
                         .as_bytes(),
                     )
                     .await;
@@ -246,10 +225,7 @@ async fn await_loopback_code(
             if let Some(c) = code.filter(|s| !s.is_empty()) {
                 let _ = stream
                     .write_all(
-                        callback_html(
-                            "Signed in to Superaligned",
-                            "CLI authentication succeeded. You can close this tab and return to your terminal.",
-                        )
+                        response(Outcome::SignedIn, base_url)
                         .as_bytes(),
                     )
                     .await;
@@ -257,7 +233,7 @@ async fn await_loopback_code(
                 return Ok(c);
             }
             let _ = stream
-                .write_all(bad_request_html("Missing authorization code.").as_bytes())
+                .write_all(response(Outcome::Failed("The answer has no sign-in code. Run superaligned login again."), base_url).as_bytes())
                 .await;
             let _ = stream.shutdown().await;
             return Err(OauthError::Failed(
@@ -611,7 +587,14 @@ async fn oauth_browser_login(
         .append_pair("code_challenge_method", "S256")
         .append_pair("device_name", label);
     show_browser(authorize.as_str(), launch_browser);
-    let code = await_loopback_code(listener, &state, Some(&server.issuer), timeout).await?;
+    let code = await_loopback_code(
+        listener,
+        &state,
+        Some(&server.issuer),
+        &server.issuer,
+        timeout,
+    )
+    .await?;
     request_tokens(
         server,
         CLIENT_ID,
@@ -705,7 +688,7 @@ async fn browser_pkce_login(
         .append_pair("challenge", &challenge)
         .append_pair("name", label);
     show_browser(authorize.as_str(), launch_browser);
-    let code = await_loopback_code(listener, &state, None, timeout)
+    let code = await_loopback_code(listener, &state, None, base_url, timeout)
         .await
         .map_err(login_failure)?;
     exchange_code(base_url, &code, &verifier).await
@@ -1421,7 +1404,7 @@ mod tests {
                 .await;
         });
 
-        let code = await_loopback_code(listener, state, None, Duration::from_secs(5))
+        let code = await_loopback_code(listener, state, None, &stub.url, Duration::from_secs(5))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(code, "code_abc");
