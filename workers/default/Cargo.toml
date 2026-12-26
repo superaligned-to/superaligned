@@ -27,6 +27,7 @@ rustls = { version = "0.23", default-features = false, features = ["std", "tls12
 rustls-native-certs = "0.8"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+sha2 = "0.11"
 tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync", "process", "io-util"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
 url = "2"
@@ -38,6 +39,7 @@ winresource = { version = "0.1.34", default-features = false }
 
 [dev-dependencies]
 axum = "0.8"
+tokio = { version = "1.53", features = ["test-util"] }
 
 [lints.rust]
 unsafe_code = "forbid"

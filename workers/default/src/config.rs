@@ -110,6 +110,7 @@ pub enum InferenceProvider {
         model: Option<String>,
         bin: Option<String>,
     },
+    Cloud,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -283,6 +284,7 @@ impl WorkerConfig {
             }
             InferenceProvider::OpenAi { .. }
             | InferenceProvider::Anthropic { .. }
+            | InferenceProvider::Cloud
             | InferenceProvider::Passthrough => crate::concurrency::DEFAULT_API_MAX_CONCURRENCY,
         }
     }
@@ -1270,6 +1272,9 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         harness_bin,
         env,
     )?;
+    if provider == InferenceProvider::Cloud && !cloud::can_learn_at(home.as_deref(), &server_url) {
+        return Err(cloud::LEARNING_NEEDS_CLOUD.to_owned());
+    }
 
     let (fallback_base, fallback_model, fallback_key) = match &provider {
         InferenceProvider::OpenAi {
@@ -1278,6 +1283,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
             api_key,
         } => (Some(base_url.clone()), Some(model.clone()), api_key.clone()),
         InferenceProvider::Passthrough
+        | InferenceProvider::Cloud
         | InferenceProvider::Anthropic { .. }
         | InferenceProvider::Harness { .. } => (None, None, None),
     };
@@ -1477,6 +1483,7 @@ fn resolve_provider(
             _ => Ok(InferenceProvider::Passthrough),
         },
         Some(ref p) if p == "passthrough" => Ok(InferenceProvider::Passthrough),
+        Some(ref p) if p == "cloud" => Ok(InferenceProvider::Cloud),
         Some(ref p) if p == "anthropic" || p == "claude-api" => {
             let base_url = llm_base_url.unwrap_or_else(|| DEFAULT_ANTHROPIC_BASE_URL.to_owned());
             let model = llm_model.unwrap_or_else(|| DEFAULT_ANTHROPIC_MODEL.to_owned());
@@ -1503,7 +1510,7 @@ fn resolve_provider(
         Some(ref p) => {
             let kind = HarnessKind::parse(p).ok_or_else(|| {
                 format!(
-                    "unknown --provider {p:?}: expected passthrough, anthropic, openai, claude-code, codex, opencode, antigravity, pi, plasma, cursor, amp, goose, or copilot"
+                    "unknown --provider {p:?}: expected passthrough, cloud, anthropic, openai, claude-code, codex, opencode, antigravity, pi, plasma, cursor, amp, goose, or copilot"
                 )
             })?;
             Ok(InferenceProvider::Harness {
@@ -1537,7 +1544,7 @@ pub fn usage() -> &'static str {
        --state-dir <DIR>                Session spool directory (default: ~/.superaligned/worker)\n  \
        --idle-flush-ms <MS>             Extract a session after this much quiet (default: 30000)\n  \
        --concurrency <N>                Maximum concurrent extraction jobs (env: SUPERALIGNED_WORKER_MAX_CONCURRENCY, default: 4 harness, 8 api)\n  \
-       --provider <NAME>                passthrough|anthropic|openai|claude-code|codex|opencode|antigravity|pi|plasma|cursor|amp|goose|copilot (env: SUPERALIGNED_PROVIDER)\n  \
+       --provider <NAME>                passthrough|cloud|anthropic|openai|claude-code|codex|opencode|antigravity|pi|plasma|cursor|amp|goose|copilot (env: SUPERALIGNED_PROVIDER)\n  \
        --harness-bin <PATH>             Override path for the harness CLI binary\n  \
        --llm-base-url <URL>             Anthropic or OpenAI-compatible API base URL (env: SUPERALIGNED_LLM_BASE_URL)\n  \
        --llm-model <MODEL>              Model name for the anthropic, openai, or harness provider (env: SUPERALIGNED_LLM_MODEL)\n  \

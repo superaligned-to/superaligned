@@ -1661,7 +1661,7 @@ fn redact_tokens(text: &str, first: Option<&str>, second: Option<&str>) -> Strin
     redact_secrets(&redact_secrets(text, first), second)
 }
 
-fn parse_secs(raw: &str) -> Option<Duration> {
+pub(crate) fn parse_secs(raw: &str) -> Option<Duration> {
     raw.trim()
         .parse::<f64>()
         .ok()
@@ -2140,7 +2140,7 @@ impl Agent {
         let composite = self.composite_for_graph(graph).await;
         let sys_prompt = prompt_for_extraction(&self.learning, composite.as_ref());
         match &self.provider {
-            InferenceProvider::Passthrough => Ok(String::new()),
+            InferenceProvider::Passthrough | InferenceProvider::Cloud => Ok(String::new()),
             InferenceProvider::OpenAi {
                 base_url,
                 model,

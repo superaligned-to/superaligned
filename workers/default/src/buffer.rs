@@ -5,11 +5,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
+
+use crate::cloud::Hold;
 
 pub const SPOOL: &str = "spool.jsonl";
 pub const FAILED: &str = "failed.jsonl";
+pub const PROGRESS: &str = "learning.json";
 pub const MAX_TRIES: u32 = 3;
+pub const MAX_HELD_BYTES: usize = 32 * 1024 * 1024;
+const MIN_HOLD: Duration = Duration::from_secs(5);
+const MAX_HOLD: Duration = Duration::from_secs(300);
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Turn {
@@ -47,6 +55,19 @@ pub struct Requeued {
     pub duplicates: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Problem {
+    pub at: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Progress {
+    pub last_learned_at: Option<String>,
+    pub last_problem: Option<Problem>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Line {
     session: String,
@@ -62,14 +83,26 @@ struct Pending {
     fails: u32,
 }
 
+struct Held {
+    code: &'static str,
+    wait: Duration,
+    until: tokio::time::Instant,
+}
+
 struct State {
     file: Option<File>,
     sessions: BTreeMap<String, Pending>,
+    held: Option<Held>,
+    progress: Progress,
 }
 
 pub struct Buffer {
     path: PathBuf,
     state: Mutex<State>,
+}
+
+fn now() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 fn append(path: &Path) -> Result<File, String> {
@@ -170,10 +203,16 @@ impl Buffer {
         let path = dir.join(SPOOL);
         let sessions = replay(&path)?;
         scrub_failed_file(&dir.join(FAILED))?;
+        let progress = std::fs::read_to_string(dir.join(PROGRESS))
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
         let buf = Self {
             state: Mutex::new(State {
                 file: None,
                 sessions,
+                held: None,
+                progress,
             }),
             path,
         };
@@ -368,6 +407,7 @@ impl Buffer {
     pub fn requeue_failed(&self) -> Result<Requeued, String> {
         let path = self.path.with_file_name(FAILED);
         let mut st = self.lock();
+        st.held = None;
         let Ok(f) = File::open(&path) else {
             return Ok(Requeued::default());
         };
@@ -407,6 +447,105 @@ impl Buffer {
         }
         File::create(&path).map_err(|e| format!("clear {}: {e}", path.display()))?;
         Ok(out)
+    }
+
+    fn save_progress(&self, st: &State) -> Result<(), String> {
+        let path = self.path.with_file_name(PROGRESS);
+        let body = serde_json::to_string(&st.progress)
+            .map_err(|e| format!("encode {}: {e}", path.display()))?;
+        aclp_hooks::files::write_atomic(&path, &body, 0o600)
+            .map_err(|e| format!("write {}: {e}", path.display()))
+    }
+
+    pub fn learned(&self) -> Result<bool, String> {
+        let mut st = self.lock();
+        let resumed = st.held.take().is_some();
+        st.progress.last_learned_at = Some(now());
+        self.save_progress(&st)?;
+        Ok(resumed)
+    }
+
+    pub fn problem(&self, message: &str) -> Result<(), String> {
+        let mut st = self.lock();
+        st.progress.last_problem = Some(Problem {
+            at: now(),
+            message: message.to_owned(),
+        });
+        self.save_progress(&st)
+    }
+
+    pub fn hold(&self, hold: &Hold) -> Result<bool, String> {
+        let mut st = self.lock();
+        let prev = st.held.as_ref().filter(|h| h.code == hold.code);
+        let changed = prev.is_none();
+        let wait = match (prev, hold.retry_after) {
+            (_, Some(after)) => after.clamp(MIN_HOLD, MAX_RETRY_AFTER),
+            (Some(h), None) if h.until > tokio::time::Instant::now() => return Ok(false),
+            (Some(h), None) => (h.wait * 2).min(MAX_HOLD),
+            (None, None) => MIN_HOLD,
+        };
+        st.held = Some(Held {
+            code: hold.code,
+            wait,
+            until: tokio::time::Instant::now() + wait,
+        });
+        if changed {
+            st.progress.last_problem = Some(Problem {
+                at: now(),
+                message: hold.message.clone(),
+            });
+            self.save_progress(&st)?;
+        }
+        Ok(changed)
+    }
+
+    #[must_use]
+    pub fn held(&self) -> bool {
+        self.lock().held.is_some()
+    }
+
+    #[must_use]
+    pub fn on_hold(&self) -> bool {
+        self.lock()
+            .held
+            .as_ref()
+            .is_some_and(|h| h.until > tokio::time::Instant::now())
+    }
+
+    pub fn drop_oldest(&self, max: usize) -> Result<usize, String> {
+        let mut st = self.lock();
+        let mut turns: Vec<(&str, &str, usize)> = st
+            .sessions
+            .iter()
+            .flat_map(|(s, p)| {
+                p.turns
+                    .iter()
+                    .map(|t| (t.at.as_str(), s.as_str(), t.content.len()))
+            })
+            .collect();
+        let mut size: usize = turns.iter().map(|(_, _, len)| len).sum();
+        if size <= max {
+            return Ok(0);
+        }
+        turns.sort_by_key(|(at, _, _)| *at);
+        let mut dropped = 0;
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for (_, session, len) in turns {
+            if size <= max / 10 * 9 {
+                break;
+            }
+            size -= len;
+            dropped += 1;
+            *counts.entry(session.to_owned()).or_default() += 1;
+        }
+        for (session, n) in counts {
+            if let Some(p) = st.sessions.get_mut(&session) {
+                p.turns.drain(..n);
+            }
+        }
+        st.sessions.retain(|_, p| !p.turns.is_empty());
+        self.rewrite(&mut st)?;
+        Ok(dropped)
     }
 
     #[must_use]

@@ -1,3 +1,5 @@
+use aclp_hooks::cloud::{learning, learning_settings_url};
+
 use crate::Worker;
 use crate::agent::{CHECK, called, extract_harness_output_hint, redact_secrets};
 use crate::config::{InferenceProvider, WorkerConfig};
@@ -19,7 +21,31 @@ pub fn describe(provider: &InferenceProvider) -> String {
             Some(m) => format!("{} CLI, model {m}", kind.as_str()),
             None => format!("{} CLI", kind.as_str()),
         },
+        InferenceProvider::Cloud => {
+            "cloud (Superaligned Cloud runs the model with the AI provider of your account)"
+                .to_owned()
+        }
     }
+}
+
+async fn verify_cloud(cfg: &WorkerConfig) -> Result<String, String> {
+    let settings = learning_settings_url(&cfg.server_url);
+    let Some(state) = learning(&cfg.server_url, &cfg.token).await? else {
+        return Err(format!("{} does not offer cloud learning", cfg.server_url));
+    };
+    if state.state != "ready" {
+        return Err(state.message.unwrap_or_else(|| {
+            format!("learning in the cloud is {}; see {settings}", state.state)
+        }));
+    }
+    Ok(format!(
+        "{} learns with {}",
+        cfg.server_url,
+        state
+            .provider
+            .as_deref()
+            .unwrap_or("the connected AI provider")
+    ))
 }
 
 pub async fn probe(cfg: &WorkerConfig) -> Result<String, String> {
@@ -41,6 +67,9 @@ pub async fn probe(cfg: &WorkerConfig) -> Result<String, String> {
 }
 
 async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
+    if cfg.provider == InferenceProvider::Cloud {
+        return verify_cloud(cfg).await;
+    }
     let w = Worker::new(cfg)?;
     let graph = cfg.default_graph.as_str();
     let listed = w.agent.mcp.tools_for(graph).await?;

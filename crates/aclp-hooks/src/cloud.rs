@@ -19,8 +19,10 @@ pub const CLIENT_ID: &str = "superaligned-cli";
 pub const SESSION_ENDED: &str =
     "your Superaligned Cloud session ended; run `superaligned login` again";
 pub const REFRESH_SESSION: &str = "refresh-session";
+pub const LEARNING_NEEDS_CLOUD: &str = "provider cloud works only with Superaligned Cloud; run `superaligned login` and `superaligned use cloud`, or choose another provider with `superaligned worker setup`";
 const REFRESH_LEEWAY_SECS: u64 = 300;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
+const LEARNING_TIMEOUT: Duration = Duration::from_secs(5);
 const LOCK_TIMEOUT: Duration = Duration::from_secs(50);
 const LOCK_POLL: Duration = Duration::from_millis(25);
 
@@ -258,6 +260,51 @@ pub fn remove(home: impl AsRef<Path>) -> Result<bool, String> {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!("remove {}: {e}", path.display())),
+    }
+}
+
+#[must_use]
+pub fn can_learn_at(home: Option<&Path>, url: &str) -> bool {
+    let local = Url::parse(url).map_or(true, |u| u.host_str().is_none_or(is_loopback_host));
+    !local
+        || home
+            .and_then(load)
+            .is_some_and(|p| same_origin(&p.url, url))
+}
+
+#[must_use]
+pub fn learning_settings_url(server_url: &str) -> String {
+    format!("{}/settings/inference", server_url.trim_end_matches('/'))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Learning {
+    pub state: String,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub message: Option<String>,
+    pub waiting: u64,
+    pub failed: u64,
+    pub last_learned_at: Option<String>,
+}
+
+pub async fn learning(server_url: &str, token: &Bearer) -> Result<Option<Learning>, String> {
+    let url = format!("{}/v1/learning", server_url.trim_end_matches('/'));
+    let req = client_without_redirects()?
+        .get(&url)
+        .timeout(LEARNING_TIMEOUT);
+    let res = token.send(req).await?;
+    match res.status() {
+        StatusCode::NOT_FOUND => Ok(None),
+        StatusCode::UNAUTHORIZED => Err(SESSION_ENDED.to_owned()),
+        status if status.is_success() => res.json().await.map(Some).map_err(|e| {
+            format!(
+                "{url} sent an answer that is not valid: {}",
+                failure_text(&e)
+            )
+        }),
+        status => Err(format!("{url} returned HTTP {}", status.as_u16())),
     }
 }
 

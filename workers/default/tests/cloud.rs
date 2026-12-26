@@ -351,3 +351,310 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     assert_eq!(given, ["refreshed-1", "refreshed-2"]);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+mod learning {
+    use std::collections::VecDeque;
+
+    use superaligned_worker::buffer::{Buffer, FAILED, MAX_TRIES, PROGRESS, Progress, SPOOL, Turn};
+    use superaligned_worker::config::InferenceProvider;
+    use superaligned_worker::{Worker, flush};
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Learn {
+        answers: Mutex<VecDeque<(u16, Value)>>,
+        seen: Mutex<Vec<(String, Value)>>,
+    }
+
+    impl Learn {
+        fn answer(&self, status: u16, code: &str) {
+            let doc = json!({"error": "not now", "code": code});
+            self.answers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push_back((status, doc));
+        }
+
+        fn seen(&self) -> Vec<(String, Value)> {
+            std::mem::take(&mut self.seen.lock().unwrap_or_else(PoisonError::into_inner))
+        }
+    }
+
+    async fn take(State(state): State<Arc<Learn>>, req: Request) -> (StatusCode, Json<Value>) {
+        let path = req.uri().path().to_owned();
+        let raw = axum::body::to_bytes(req.into_body(), usize::MAX)
+            .await
+            .unwrap_or_default();
+        let body: Value = serde_json::from_slice(&raw).unwrap_or_default();
+        let mut seen = state.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = seen.iter().any(|(_, b)| b["id"] == body["id"]);
+        let next = state
+            .answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front();
+        let (status, doc) = next.unwrap_or_else(|| {
+            let status = if known { 200 } else { 202 };
+            (status, json!({"id": body["id"], "status": "queued"}))
+        });
+        seen.push((path, body));
+        (StatusCode::from_u16(status).unwrap_or_default(), Json(doc))
+    }
+
+    struct Setup {
+        cfg: WorkerConfig,
+        worker: Worker,
+        buf: Buffer,
+        learn: Arc<Learn>,
+        home: PathBuf,
+    }
+
+    impl Setup {
+        async fn new() -> Self {
+            let learn = Arc::new(Learn::default());
+            let app = Router::new().fallback(take).with_state(Arc::clone(&learn));
+            let l = TcpListener::bind("127.0.0.1:0")
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            let url = l
+                .local_addr()
+                .map(|a| format!("http://{a}"))
+                .unwrap_or_else(|e| panic!("{e}"));
+            tokio::spawn(async move {
+                let _ = axum::serve(l, app).await;
+            });
+            let home = home();
+            sign_in(&home, &url, "access", now_secs() + 3600);
+            let path = home.join(".superaligned/worker.toml");
+            std::fs::write(path, "provider = \"cloud\"\n").unwrap_or_else(|e| panic!("{e}"));
+            let cfg = config(&home);
+            assert_eq!(cfg.provider, InferenceProvider::Cloud);
+            Self {
+                worker: Worker::new(&cfg).unwrap_or_else(|e| panic!("{e}")),
+                buf: open(&cfg),
+                cfg,
+                learn,
+                home,
+            }
+        }
+
+        fn push(&self, session: &str, id: &str, content: &str) {
+            let turn = json!({
+                "id": id, "role": "user", "content": content, "at": "2026-12-26T10:00:00Z",
+                "harness": "codex", "workspace": "billing",
+            });
+            let turn: Turn = serde_json::from_value(turn).unwrap_or_else(|e| panic!("{e}"));
+            self.buf
+                .push(session, turn)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+
+        async fn flush(&self) {
+            flush(&self.worker, &self.buf, Duration::ZERO).await;
+        }
+
+        async fn after(&self, secs: u64) {
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(secs)).await;
+            tokio::time::resume();
+            self.flush().await;
+        }
+
+        fn read(&self, name: &str) -> String {
+            std::fs::read_to_string(self.cfg.state_dir.join(name)).unwrap_or_default()
+        }
+
+        fn progress(&self) -> Progress {
+            serde_json::from_str(&self.read(PROGRESS)).unwrap_or_else(|e| panic!("{e}"))
+        }
+    }
+
+    impl Drop for Setup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.home);
+        }
+    }
+
+    fn open(cfg: &WorkerConfig) -> Buffer {
+        Buffer::open(&cfg.state_dir).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[tokio::test]
+    async fn an_accepted_session_leaves_the_computer_without_its_secrets() {
+        let s = Setup::new().await;
+        let secret = format!("ghp_{}", "a1B2".repeat(9));
+        s.push(
+            "s1",
+            "t1",
+            &format!("Deploys run on Fridays with {secret}."),
+        );
+        s.flush().await;
+
+        let seen = s.learn.seen();
+        assert_eq!(seen.len(), 1);
+        let (path, body) = &seen[0];
+        assert_eq!(path, "/v1/graphs/default/learn");
+        assert_eq!(body["session"], "s1");
+        assert_eq!(body["agent"], "codex");
+        assert_eq!(body["workspace"], "billing");
+        assert!(body["source"].as_str().is_some_and(|v| v.contains("s1")));
+        let text = body["text"].as_str().unwrap_or_default();
+        assert!(text.contains("Deploys run on Fridays"), "{text}");
+        assert!(!body.to_string().contains(&secret));
+        assert_eq!(s.buf.pending(), 0);
+        assert!(s.progress().last_learned_at.is_some());
+        assert_eq!(s.progress().last_problem, None);
+    }
+
+    #[tokio::test]
+    async fn a_restart_sends_the_same_ids_and_a_known_id_is_done() {
+        let s = Setup::new().await;
+        let long = "Copper pipes are used in building nine. ".repeat(900);
+        s.push("s1", "t1", &long);
+        s.learn.answer(202, "");
+        s.learn.answer(503, "");
+        s.flush().await;
+        let first = s.learn.seen();
+        assert_eq!(first.len(), 2);
+        assert_ne!(first[0].1["id"], first[1].1["id"]);
+        assert_eq!(s.buf.pending(), 1);
+
+        let buf = open(&s.cfg);
+        s.learn.answer(200, "");
+        flush(&s.worker, &buf, Duration::ZERO).await;
+        assert_eq!(s.learn.seen(), first);
+        assert_eq!(buf.pending(), 0);
+    }
+
+    #[tokio::test]
+    async fn what_the_cloud_cannot_take_now_waits_without_using_up_tries() {
+        let s = Setup::new().await;
+        s.push("s1", "t1", "Deploys run on Fridays.");
+        let refusals = [
+            (409, "no_ai_provider"),
+            (409, "no_ai_provider"),
+            (409, "learning_paused"),
+            (409, "learning_limit"),
+            (409, "learning_problem"),
+            (429, "learning_backlog"),
+            (500, ""),
+            (503, ""),
+            (404, ""),
+        ];
+        for (status, code) in refusals {
+            s.learn.answer(status, code);
+            s.after(301).await;
+            assert_eq!(s.learn.seen().len(), 1, "{status} {code}");
+            s.flush().await;
+            assert!(s.learn.seen().is_empty(), "{status} {code}");
+            assert!(s.read(SPOOL).contains("Fridays"), "{status} {code}");
+            let problem = s.progress().last_problem.map(|p| p.message);
+            let own = matches!(code, "learning_limit" | "learning_problem");
+            assert_eq!(problem.as_deref() == Some("not now"), own, "{code}");
+        }
+        assert_eq!(s.read(FAILED), "");
+        assert_eq!(s.progress().last_learned_at, None);
+
+        s.after(301).await;
+        assert_eq!(s.learn.seen().len(), 1);
+        assert_eq!(s.buf.pending(), 0);
+        let progress = s.progress();
+        assert!(progress.last_learned_at > progress.last_problem.map(|p| p.at));
+    }
+
+    #[tokio::test]
+    async fn a_signed_out_or_unreachable_cloud_keeps_the_turns_and_a_retry_ends_the_wait() {
+        let mut s = Setup::new().await;
+        s.push("s1", "t1", "Deploys run on Fridays.");
+        remove(&s.home).unwrap_or_else(|e| panic!("{e}"));
+        s.learn.answer(401, "");
+        s.flush().await;
+        let problem = s.progress().last_problem.map(|p| p.message);
+        assert!(problem.is_some_and(|m| m.contains("superaligned login")));
+
+        let live = s.worker.clone();
+        let mut down = s.cfg.clone();
+        down.server_url = "http://127.0.0.1:1".to_owned();
+        s.worker = Worker::new(&down).unwrap_or_else(|e| panic!("{e}"));
+        s.after(6).await;
+        let problem = s.progress().last_problem.map(|p| p.message);
+        assert!(problem.is_some_and(|m| m.contains("could not be reached")));
+        assert_eq!((s.buf.pending(), s.read(FAILED).as_str()), (1, ""));
+
+        s.worker = live;
+        s.buf.requeue_failed().unwrap_or_else(|e| panic!("{e}"));
+        s.flush().await;
+        assert_eq!(s.buf.pending(), 0);
+    }
+
+    #[tokio::test]
+    async fn no_provider_names_the_settings_page_and_the_wait_grows() {
+        let s = Setup::new().await;
+        s.push("s1", "t1", "Deploys run on Fridays.");
+        for (wait, sent) in [(0, 1), (3, 0), (3, 1), (8, 0), (3, 1), (18, 0), (3, 1)] {
+            s.learn.answer(409, "no_ai_provider");
+            s.after(wait).await;
+            assert_eq!(s.learn.seen().len(), sent, "{wait}");
+        }
+        let problem = s.progress().last_problem.map(|p| p.message);
+        assert!(problem.is_some_and(|m| m.contains("/settings/inference")));
+    }
+
+    #[tokio::test]
+    async fn a_refused_text_goes_to_the_failed_file_after_three_tries() {
+        for (status, code) in [
+            (400, ""),
+            (413, ""),
+            (402, "graph_read_only"),
+            (404, "graph_not_found"),
+        ] {
+            let s = Setup::new().await;
+            s.push("s1", "t1", "Deploys run on Fridays.");
+            for _ in 0..MAX_TRIES {
+                assert_eq!(s.read(FAILED), "");
+                s.learn.answer(status, code);
+                s.flush().await;
+            }
+            assert_eq!(s.learn.seen().len(), 3, "{status}");
+            assert!(s.read(FAILED).contains("Fridays"), "{status}");
+            assert_eq!(s.buf.pending(), 0);
+            let problem = s.progress().last_problem.map(|p| p.message);
+            assert!(problem.is_some_and(|m| m.contains(&status.to_string())));
+
+            s.buf.requeue_failed().unwrap_or_else(|e| panic!("{e}"));
+            s.flush().await;
+            assert_eq!(s.buf.pending(), 0);
+            assert_eq!(s.read(FAILED), "");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_oldest_turns_go_first_when_too_much_waits() {
+        let s = Setup::new().await;
+        for n in 0..20 {
+            s.push(
+                &format!("s{n:02}"),
+                "t1",
+                &format!("fact {n:02} {}", "x".repeat(92)),
+            );
+        }
+        assert_eq!(s.buf.drop_oldest(2_000), Ok(0));
+        assert_eq!(s.buf.drop_oldest(1_000), Ok(11));
+        assert_eq!(s.buf.pending(), 9);
+        let spool = s.read(SPOOL);
+        assert!(!spool.contains("fact 10") && spool.contains("fact 11"));
+        assert_eq!(open(&s.cfg).pending(), 9);
+    }
+
+    #[test]
+    fn a_local_engine_cannot_learn_through_the_cloud() {
+        let home = home();
+        std::fs::create_dir_all(home.join(".superaligned")).unwrap_or_else(|e| panic!("{e}"));
+        let env = [("HOME".to_owned(), home.to_string_lossy().into_owned())].into();
+        let args = ["--provider".to_owned(), "cloud".to_owned()];
+        let err = parse_args(&args, &env).err().unwrap_or_default();
+        assert!(err.contains("superaligned login"), "{err}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}

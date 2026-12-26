@@ -4,6 +4,7 @@ pub mod agent;
 pub mod anchors;
 pub mod buffer;
 pub mod check;
+pub mod cloud;
 pub mod concurrency;
 pub mod config;
 pub mod curator;
@@ -33,6 +34,7 @@ use tokio::task::JoinSet;
 
 use crate::agent::{Agent, MAX_CHARS, transcript};
 use crate::buffer::{Buffer, Turn};
+use crate::cloud::{Cloud, Part, SessionError};
 use crate::concurrency::{AdaptiveConcurrency, effective_concurrency};
 use crate::config::{GraphRouter, InferenceProvider, WorkerConfig};
 use crate::mcp::Mcp;
@@ -83,6 +85,7 @@ pub struct Worker {
     pub agent: Agent,
     pub routes: GraphRouter,
     pub telemetry: Arc<telemetry::WorkerTelemetry>,
+    cloud: Option<Cloud>,
     max_concurrency: usize,
 }
 
@@ -97,7 +100,11 @@ impl Worker {
         telemetry: Arc<telemetry::WorkerTelemetry>,
     ) -> Result<Self, String> {
         let mcp = Mcp::new(&cfg.server_url, cfg.token.clone())?;
+        let cloud = (cfg.provider == InferenceProvider::Cloud)
+            .then(|| Cloud::new(&cfg.server_url, cfg.token.clone()))
+            .transpose()?;
         Ok(Self {
+            cloud,
             client: client(cfg)?,
             agent: Agent::new_with_learning(
                 cfg.provider.clone(),
@@ -126,10 +133,33 @@ impl Worker {
             InferenceProvider::OpenAi { .. } => "openai",
             InferenceProvider::Anthropic { .. } => "anthropic",
             InferenceProvider::Harness { kind, .. } => kind.as_str(),
+            InferenceProvider::Cloud => "cloud",
         }
     }
 
-    pub async fn session(&self, graph: &str, key: &str, turns: &[Turn]) -> Result<(), String> {
+    async fn learn(&self, graph: &str, part: Part<'_>) -> Result<(), SessionError> {
+        let Some(cloud) = &self.cloud else {
+            self.agent.run(graph, part.source, part.text).await?;
+            return Ok(());
+        };
+        let instructions = self.agent.instructions.get(graph).map(String::as_str);
+        cloud
+            .learn(
+                graph,
+                &Part {
+                    instructions,
+                    ..part
+                },
+            )
+            .await
+    }
+
+    pub async fn session(
+        &self,
+        graph: &str,
+        key: &str,
+        turns: &[Turn],
+    ) -> Result<(), SessionError> {
         let provider_label = self.provider_label();
         let started = std::time::Instant::now();
         let trace = self.telemetry.start_root_trace();
@@ -157,9 +187,9 @@ impl Worker {
                     .first()
                     .zip(turns.last())
                     .map(|(a, b)| format!("{}:{}", a.id, b.id));
-                return self
-                    .store(graph, key, harness, ops.collect(), &ids.unwrap_or_default())
-                    .await;
+                self.store(graph, key, harness, ops.collect(), &ids.unwrap_or_default())
+                    .await?;
+                return Ok(());
             }
             let parts = transcript(turns, MAX_CHARS);
             let delivered_playbooks = session_delivered_playbooks(turns);
@@ -188,11 +218,22 @@ impl Worker {
                             telemetry::AttrValue::Int((i + 1) as i64),
                         ),
                     ],
-                    self.agent.run(graph, &src, part),
+                    self.learn(
+                        graph,
+                        Part {
+                            idx: i,
+                            session: key,
+                            agent: harness,
+                            workspace: resolved_ws,
+                            source: &src,
+                            instructions: None,
+                            text: part,
+                        },
+                    ),
                 )
                 .await?;
             }
-            Ok(())
+            Ok::<(), SessionError>(())
         })
         .await;
         let outcome = if res.is_ok() { "ok" } else { "error" };
@@ -205,7 +246,7 @@ impl Worker {
             let end_ns = telemetry::now_unix_nanos();
             let (status, status_message) = match &res {
                 Ok(()) => (telemetry::SpanStatus::Ok, None),
-                Err(e) => (telemetry::SpanStatus::Error, Some(e.clone())),
+                Err(e) => (telemetry::SpanStatus::Error, Some(e.to_string())),
             };
             self.telemetry.emit_span(telemetry::SpanRecord {
                 trace_id: trace.trace_id,
@@ -244,7 +285,11 @@ impl Worker {
         session_key: Option<&str>,
         workspace: Option<&str>,
     ) -> Result<usize, String> {
-        let chunks = document::chunk_text(text, document::MAX_CHUNK_CHARS);
+        let chunks = if self.cloud.is_some() {
+            document::chunk_text(&scrub::scrub_text(text), document::MAX_CHUNK_CHARS)
+        } else {
+            document::chunk_text(text, document::MAX_CHUNK_CHARS)
+        };
         let n = chunks.len();
         let key = session_key
             .map(str::trim)
@@ -252,7 +297,7 @@ impl Worker {
             .map_or_else(|| format!("doc:{name}"), str::to_owned);
         let ws = workspace.map(str::trim).filter(|s| !s.is_empty());
         let doc_agent = match &self.agent.provider {
-            InferenceProvider::Passthrough => "superaligned-worker",
+            InferenceProvider::Passthrough | InferenceProvider::Cloud => "superaligned-worker",
             _ => self.provider_label(),
         };
         if self.passthrough() {
@@ -282,7 +327,20 @@ impl Worker {
                 "Document {display_name}, part {} of {n}. Pass session_key {quoted_key} and agent {quoted_agent} to batch.{ws_hint}",
                 i + 1
             );
-            self.agent.run(graph, &src, c).await?;
+            self.learn(
+                graph,
+                Part {
+                    idx: i,
+                    session: &key,
+                    agent: Some(doc_agent),
+                    workspace: ws,
+                    source: &src,
+                    instructions: None,
+                    text: c,
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())?;
         }
         Ok(n)
     }
@@ -526,35 +584,77 @@ fn format_session_error(session: &str, err: &str) -> String {
     }
 }
 
-fn finish_flushed_session(buf: &Buffer, session: &str, turn_count: usize, res: Result<(), String>) {
-    let Err(e) = res.and_then(|()| buf.done(session, turn_count)) else {
-        return;
+fn finish_flushed_session(
+    buf: &Buffer,
+    session: &str,
+    turn_count: usize,
+    res: Result<(), SessionError>,
+) -> Result<(), String> {
+    let e = match res {
+        Ok(()) => match buf.done(session, turn_count) {
+            Ok(()) => {
+                if buf.learned()? {
+                    eprintln!("superaligned-worker: learning continues");
+                }
+                return Ok(());
+            }
+            Err(e) => e,
+        },
+        Err(SessionError::Held(hold)) => {
+            if buf.hold(&hold)? {
+                eprintln!("superaligned-worker: learning waits: {}", hold.message);
+            }
+            return Ok(());
+        }
+        Err(SessionError::Failed(e)) => e,
     };
     eprintln!("{}", format_session_error(session, &e));
-    match buf.failed(session, turn_count) {
-        Ok(true) => eprintln!(
+    if buf.failed(session, turn_count)? {
+        eprintln!(
             "superaligned-worker: session {}: gave up after {} attempts; turns kept in {}",
             normalize_log_field(session),
             buffer::MAX_TRIES,
             buffer::FAILED
-        ),
-        Ok(false) => {}
-        Err(e) => eprintln!("{}", format_session_error(session, &e)),
+        );
+    }
+    buf.problem(&safe_detail(&e, None))
+}
+
+fn settle(buf: &Buffer, session: &str, turn_count: usize, res: Result<(), SessionError>) {
+    if let Err(e) = finish_flushed_session(buf, session, turn_count, res) {
+        eprintln!("{}", format_session_error(session, &e));
     }
 }
 
 pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
+    if buf.on_hold() {
+        match buf.drop_oldest(buffer::MAX_HELD_BYTES) {
+            Ok(0) => {}
+            Ok(n) => eprintln!(
+                "superaligned-worker: too much text is waiting; dropped the {n} oldest turns"
+            ),
+            Err(e) => eprintln!("superaligned-worker: {e}"),
+        }
+        return;
+    }
     let due = buf.due(idle);
     if due.is_empty() {
         return;
     }
-    let initial = effective_concurrency(due.len(), w.max_concurrency());
+    let initial = if buf.held() {
+        1
+    } else {
+        effective_concurrency(due.len(), w.max_concurrency())
+    };
     if initial <= 1 {
         for (s, turns) in due {
             let (agent_id, ws_path, ws_name) = session_scope(&turns);
             let graph = w.routes.graph_for_scoped(agent_id, ws_path, ws_name);
             let res = w.session(graph, &s, &turns).await;
-            finish_flushed_session(buf, &s, turns.len(), res);
+            settle(buf, &s, turns.len(), res);
+            if buf.on_hold() {
+                return;
+            }
         }
         return;
     }
@@ -562,7 +662,7 @@ pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
     let shared = Arc::new(w.clone());
     let mut pending: VecDeque<(String, Vec<Turn>)> = due.into();
     let mut adaptive = AdaptiveConcurrency::new(initial);
-    let mut tasks: JoinSet<(String, usize, Result<(), String>)> = JoinSet::new();
+    let mut tasks: JoinSet<(String, usize, Result<(), SessionError>)> = JoinSet::new();
 
     while !pending.is_empty() || !tasks.is_empty() {
         while tasks.len() < adaptive.current_limit() {
@@ -588,9 +688,12 @@ pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
             Ok((s, turn_count, res)) => {
                 match &res {
                     Ok(()) => adaptive.on_success(),
-                    Err(err) => adaptive.on_error(err),
+                    Err(err) => adaptive.on_error(&err.to_string()),
                 }
-                finish_flushed_session(buf, &s, turn_count, res);
+                settle(buf, &s, turn_count, res);
+                if buf.on_hold() {
+                    pending.clear();
+                }
             }
             Err(err) => {
                 eprintln!("superaligned-worker: session task join error: {err}");
@@ -624,6 +727,7 @@ fn serve_meta(cfg: &WorkerConfig, telemetry: Arc<telemetry::WorkerTelemetry>) ->
         InferenceProvider::OpenAi { model, .. } => ("openai".to_owned(), Some(model.clone())),
         InferenceProvider::Anthropic { model, .. } => ("anthropic".to_owned(), Some(model.clone())),
         InferenceProvider::Harness { kind, model, .. } => (kind.as_str().to_owned(), model.clone()),
+        InferenceProvider::Cloud => ("cloud".to_owned(), None),
     };
     hook::ServeMeta {
         provider,
@@ -673,8 +777,8 @@ pub async fn run(cfg: WorkerConfig, shutdown: impl Future<Output = ()>) -> Resul
     serve(cfg, listener, shutdown).await
 }
 
-const MAX_CONSOLIDATION_ERROR_BYTES: usize = 8 * 1024;
-const MAX_CONSOLIDATION_ERROR_CHARS: usize = 240;
+const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
+const MAX_ERROR_DETAIL_CHARS: usize = 240;
 
 fn initial_consolidation_graphs(cfg: &WorkerConfig) -> Vec<String> {
     let mut graphs: Vec<String> = vec![cfg.default_graph.clone()];
@@ -701,8 +805,8 @@ fn is_cloud_server_url(server_url: &str) -> bool {
 async fn read_bounded_error_body(mut resp: reqwest::Response) -> String {
     let mut buf = Vec::new();
     while let Ok(Some(chunk)) = resp.chunk().await {
-        if buf.len().saturating_add(chunk.len()) > MAX_CONSOLIDATION_ERROR_BYTES {
-            let take = MAX_CONSOLIDATION_ERROR_BYTES.saturating_sub(buf.len());
+        if buf.len().saturating_add(chunk.len()) > MAX_ERROR_BODY_BYTES {
+            let take = MAX_ERROR_BODY_BYTES.saturating_sub(buf.len());
             buf.extend_from_slice(&chunk[..take]);
             break;
         }
@@ -711,12 +815,13 @@ async fn read_bounded_error_body(mut resp: reqwest::Response) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
-fn format_consolidation_detail(raw: &str, token: Option<&str>) -> String {
+fn safe_detail(raw: &str, token: Option<&str>) -> String {
     let parsed = serde_json::from_str::<serde_json::Value>(raw).ok();
     let extracted = parsed
         .as_ref()
         .and_then(|doc| {
             doc.pointer("/error/message")
+                .or_else(|| doc.get("error"))
                 .and_then(serde_json::Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
@@ -730,7 +835,7 @@ fn format_consolidation_detail(raw: &str, token: Option<&str>) -> String {
         .map_or_else(|| raw.trim().to_owned(), str::to_owned);
     let redacted = crate::agent::redact_secrets(&crate::scrub::scrub_text(&extracted), token);
     let collapsed = normalize_log_field(&redacted);
-    crate::hook::truncate_chars(&collapsed, MAX_CONSOLIDATION_ERROR_CHARS)
+    crate::hook::truncate_chars(&collapsed, MAX_ERROR_DETAIL_CHARS)
 }
 
 fn is_delegated_refusal(raw: &str) -> bool {
@@ -828,7 +933,7 @@ async fn consolidate_once(
                 if is_delegated_refusal(&raw) {
                     return warnings;
                 }
-                let detail = format_consolidation_detail(&raw, token.stored().as_deref());
+                let detail = safe_detail(&raw, token.stored().as_deref());
                 warnings.push(format_consolidation_failure(g, server_url, status, &detail));
             }
             Err(err) => {
