@@ -1291,3 +1291,64 @@ async fn batch_413_bisects_and_succeeds_and_use_cloud_migrate_failure_preserves_
         "failed use cloud --migrate must not leave cloud.json active=true"
     );
 }
+
+#[tokio::test]
+async fn a_refused_edge_is_skipped_and_the_other_edges_still_arrive() {
+    let (local, _local_dir) = start_engine("mig-edge-src-").await;
+    let (cloud, _cloud_dir) = start_engine("mig-edge-dst-").await;
+    let (lp, cp) = (local.port(), cloud.port());
+    let (st, body) = http_req(
+        lp,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({
+            "operations": [
+                { "op": "add_node", "ref_id": "pb", "type": "playbook", "properties": { "name": "Deploy", "workspace": "core" } },
+                { "op": "add_node", "ref_id": "s1", "type": "step", "properties": { "title": "Build", "action": "make", "order": 1 } },
+                { "op": "add_node", "ref_id": "s2", "type": "step", "properties": { "title": "Ship", "action": "make ship", "order": 2 } },
+                { "op": "add_node", "ref_id": "t", "type": "topic", "properties": { "name": "releases" } },
+                { "op": "add_edge", "type": "starts_at", "from": "pb", "to": "s1" },
+                { "op": "add_edge", "type": "next", "from": "s1", "to": "s2" },
+                { "op": "add_edge", "type": "relation", "from": "pb", "to": "t" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(st, 200, "{body}");
+
+    let proxy = spawn_proxy(cp, |req| {
+        (req.starts_with("POST /v1/graphs/default/apply ") && req.contains("\"relation\"")).then(
+            || {
+                (
+                    400,
+                    Vec::new(),
+                    json!({ "error": "relation is not allowed here" }).to_string(),
+                )
+            },
+        )
+    })
+    .await;
+    let opts = MigrateOptions::new(
+        EndpointConfig::new(format!("http://127.0.0.1:{lp}"), None),
+        EndpointConfig::new(&proxy.url, None),
+    );
+    let p = plan(&opts, |_| {}).await.unwrap_or_else(|e| panic!("{e}"));
+    let rep = execute(&p, None, |_| {})
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(rep.edges_created, 2);
+    let default = rep
+        .graphs
+        .iter()
+        .find(|g| g.local_graph == "default")
+        .unwrap_or_else(|| panic!("no default graph in the report"));
+    assert_eq!(default.stats.edges_skipped, 1);
+
+    let (st, listed) = http_req(cp, "GET", "/v1/internal/graphs/default/playbooks", None).await;
+    assert_eq!(st, 200, "{listed}");
+    assert_eq!(
+        listed["playbooks"][0]["steps"].as_array().map(Vec::len),
+        Some(2),
+        "{listed}"
+    );
+}

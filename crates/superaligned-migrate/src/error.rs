@@ -82,6 +82,17 @@ impl MigrateError {
     }
 
     #[must_use]
+    pub const fn is_refusal(&self) -> bool {
+        matches!(
+            self,
+            Self::Http {
+                status: Some(400 | 422),
+                ..
+            }
+        )
+    }
+
+    #[must_use]
     pub const fn is_resumable(&self) -> bool {
         matches!(
             self,

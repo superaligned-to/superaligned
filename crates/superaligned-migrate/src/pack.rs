@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,28 @@ pub struct PackImportReport {
     pub edges_imported: usize,
     pub edges_deduplicated: usize,
     pub edges_skipped: usize,
+    pub refused: usize,
+    pub first_refusal: Option<String>,
+}
+
+impl PackImportReport {
+    const fn accepted(&self) -> usize {
+        self.entities_imported
+            + self.entities_deduplicated
+            + self.memories_imported
+            + self.memories_deduplicated
+            + self.edges_imported
+            + self.edges_deduplicated
+    }
+
+    fn nothing_imported(&self) -> MigrateError {
+        MigrateError::InvalidArgument {
+            message: format!(
+                "nothing was imported: {}",
+                self.first_refusal.as_deref().unwrap_or_default()
+            ),
+        }
+    }
 }
 
 fn str_field(obj: &Map<String, Value>, keys: &[&str]) -> Option<String> {
@@ -395,41 +417,158 @@ fn export_node_to_raw_value(node: &ExportNode) -> Value {
     Value::Object(obj)
 }
 
-async fn apply_pack_ops_with_bisect(
-    client: &MigrateHttpClient,
-    ep: &EndpointConfig,
-    graph: &str,
-    idem_prefix: &str,
-    ops: &[Value],
+struct PackTarget<'a> {
+    client: MigrateHttpClient,
+    ep: &'a EndpointConfig,
+    graph: &'a str,
+    key: String,
     scrub_pii: bool,
-) -> Result<Option<Vec<Value>>, MigrateError> {
-    let mut stack: Vec<(usize, usize, String)> = vec![(0, ops.len(), idem_prefix.to_owned())];
-    let mut collected: Vec<Value> = Vec::new();
-    let mut saw_results = false;
+}
 
-    while let Some((lo, hi, key)) = stack.pop() {
-        let slice = &ops[lo..hi];
-        let body = json!({
-            "idempotency_key": key,
-            "operations": slice,
-        });
-        match client.apply_batch(ep, graph, &body, scrub_pii).await {
-            Ok(resp) => {
-                if let Some(results) = resp.get("results").and_then(Value::as_array) {
-                    saw_results = true;
-                    collected.extend(results.iter().cloned());
-                }
-            }
-            Err(MigrateError::PayloadTooLarge { .. }) if slice.len() > 1 => {
-                let mid = lo + slice.len() / 2;
-                stack.push((mid, hi, format!("{idem_prefix}:r{mid}_{hi}")));
-                stack.push((lo, mid, format!("{idem_prefix}:l{lo}_{mid}")));
-            }
-            Err(err) => return Err(err),
-        }
+#[derive(Default)]
+struct Sent {
+    ids: Vec<Option<String>>,
+    created: usize,
+    kept: usize,
+}
+
+impl Sent {
+    const fn accepted(&self) -> usize {
+        self.created + self.kept
     }
 
-    Ok(saw_results.then_some(collected))
+    fn accept(&mut self, len: usize, results: Option<&Vec<Value>>) {
+        let Some(results) = results else {
+            self.created += len;
+            self.ids.extend(std::iter::repeat_n(None, len));
+            return;
+        };
+        for idx in 0..len {
+            let got = results.get(idx).and_then(extract_result_id);
+            match &got {
+                Some((_, true)) => self.kept += 1,
+                Some((_, false)) => self.created += 1,
+                None => {}
+            }
+            self.ids.push(got.map(|(id, _)| id));
+        }
+    }
+}
+
+impl PackTarget<'_> {
+    async fn send(
+        &self,
+        phase: &str,
+        ops: &[Value],
+        report: &mut PackImportReport,
+    ) -> Result<Sent, MigrateError> {
+        let mut sent = Sent::default();
+        let mut cursor = 0usize;
+        let mut batch_idx = 0usize;
+        while cursor < ops.len() {
+            let end =
+                next_byte_bounded_batch_end(ops, cursor, PACK_APPLY_CHUNK_SIZE, MAX_BATCH_BYTES);
+            let key = format!("{}{phase}{batch_idx}", self.key);
+            self.apply(&key, &ops[cursor..end], &mut sent, report)
+                .await?;
+            if report.refused >= PACK_APPLY_CHUNK_SIZE && report.accepted() + sent.accepted() == 0 {
+                return Err(report.nothing_imported());
+            }
+            cursor = end;
+            batch_idx += 1;
+        }
+        Ok(sent)
+    }
+
+    async fn apply(
+        &self,
+        idem_prefix: &str,
+        ops: &[Value],
+        sent: &mut Sent,
+        report: &mut PackImportReport,
+    ) -> Result<(), MigrateError> {
+        let mut stack: Vec<(usize, usize, String)> = vec![(0, ops.len(), idem_prefix.to_owned())];
+        while let Some((lo, hi, key)) = stack.pop() {
+            let slice = &ops[lo..hi];
+            let body = json!({
+                "idempotency_key": key,
+                "operations": slice,
+            });
+            match self
+                .client
+                .apply_batch(self.ep, self.graph, &body, self.scrub_pii)
+                .await
+            {
+                Ok(resp) => {
+                    sent.accept(slice.len(), resp.get("results").and_then(Value::as_array));
+                }
+                Err(err)
+                    if slice.len() > 1
+                        && (err.is_refusal()
+                            || matches!(err, MigrateError::PayloadTooLarge { .. })) =>
+                {
+                    let mid = lo + slice.len() / 2;
+                    stack.push((mid, hi, format!("{idem_prefix}:r{mid}_{hi}")));
+                    stack.push((lo, mid, format!("{idem_prefix}:l{lo}_{mid}")));
+                }
+                Err(err) if err.is_refusal() => {
+                    report.refused += 1;
+                    report.first_refusal.get_or_insert_with(|| err.to_string());
+                    sent.ids.push(None);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(())
+    }
+
+    async fn send_edges(
+        &self,
+        phase: &str,
+        edges: &[&Value],
+        id_map: &BTreeMap<String, String>,
+        report: &mut PackImportReport,
+    ) -> Result<(), MigrateError> {
+        let ops: Vec<Value> = edges
+            .iter()
+            .filter_map(|raw| pack_edge_op(raw, id_map))
+            .collect();
+        report.edges_skipped += edges.len() - ops.len();
+        let sent = self.send(phase, &ops, report).await?;
+        report.edges_imported += sent.created;
+        report.edges_deduplicated += sent.kept;
+        Ok(())
+    }
+}
+
+fn pack_edge_op(raw: &Value, id_map: &BTreeMap<String, String>) -> Option<Value> {
+    if crate::ops::is_derived_record(raw)
+        || crate::ops::is_co_occurs_edge(raw)
+        || crate::ops::is_links_mirror_edge(raw)
+    {
+        return None;
+    }
+    let text = |key: &str| raw.get(key).and_then(Value::as_str);
+    let object = |key: &str| {
+        raw.get(key)
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let kind = text("type").map(str::trim).filter(|s| !s.is_empty())?;
+    build_add_edge_op(
+        &crate::ops::PreparedEdge {
+            local_id: String::new(),
+            kind: kind.to_owned(),
+            from: text("from")?.to_owned(),
+            to: text("to")?.to_owned(),
+            properties: object("properties"),
+            valid_at: text("valid_at").map(str::to_owned),
+            invalid_at: text("invalid_at").map(str::to_owned),
+            provenance: object("provenance"),
+        },
+        id_map,
+    )
 }
 
 pub async fn import_pack(
@@ -441,7 +580,6 @@ pub async fn import_pack(
 ) -> Result<PackImportReport, MigrateError> {
     ep.validate()?;
     verify_pack(pack)?;
-    let client = MigrateHttpClient::new(retry)?;
 
     let mut raw_nodes: Vec<Value> = Vec::new();
     if pack.version != PACK_VERSION_V1 {
@@ -460,47 +598,42 @@ pub async fn import_pack(
     );
 
     let sha16 = &pack.sha256[..16.min(pack.sha256.len())];
+    let target = PackTarget {
+        client: MigrateHttpClient::new(retry)?,
+        ep,
+        graph,
+        key: format!("pack:{graph}:{sha16}:"),
+        scrub_pii,
+    };
     let mut id_map: BTreeMap<String, String> = BTreeMap::new();
     let mut report = PackImportReport::default();
 
     let entity_ops: Vec<Value> = prepared.entities.iter().map(build_add_node_op).collect();
-    let mut ent_cursor = 0usize;
-    let mut ent_batch_idx = 0usize;
-    while ent_cursor < entity_ops.len() {
-        let end = next_byte_bounded_batch_end(
-            &entity_ops,
-            ent_cursor,
-            PACK_APPLY_CHUNK_SIZE,
-            MAX_BATCH_BYTES,
-        );
-        let key = format!("pack:{graph}:{sha16}:entities:{ent_batch_idx}");
-        let maybe_results = apply_pack_ops_with_bisect(
-            &client,
-            ep,
-            graph,
-            &key,
-            &entity_ops[ent_cursor..end],
-            scrub_pii,
-        )
-        .await?;
-        let chunk = &prepared.entities[ent_cursor..end];
-        if let Some(results) = maybe_results {
-            for (ent, res) in chunk.iter().zip(results.iter()) {
-                if let Some((target_id, dedup)) = extract_result_id(res) {
-                    id_map.insert(ent.local_id.clone(), target_id);
-                    if dedup {
-                        report.entities_deduplicated += 1;
-                    } else {
-                        report.entities_imported += 1;
-                    }
-                }
-            }
-        } else {
-            report.entities_imported += chunk.len();
+    let sent = target.send("entities:", &entity_ops, &mut report).await?;
+    report.entities_imported = sent.created;
+    report.entities_deduplicated = sent.kept;
+    for (ent, id) in prepared.entities.iter().zip(sent.ids) {
+        if let Some(id) = id {
+            id_map.insert(ent.local_id.clone(), id);
         }
-        ent_cursor = end;
-        ent_batch_idx += 1;
     }
+
+    let entity_ids: HashSet<&str> = prepared
+        .entities
+        .iter()
+        .map(|e| e.local_id.as_str())
+        .collect();
+    let (entity_edges, memory_edges): (Vec<&Value>, Vec<&Value>) =
+        pack.edges.iter().partition(|edge| {
+            ["from", "to"].iter().all(|end| {
+                edge.get(end)
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| entity_ids.contains(id))
+            })
+        });
+    target
+        .send_edges("entity:edges:", &entity_edges, &id_map, &mut report)
+        .await?;
 
     let mut pack_meta = Map::new();
     pack_meta.insert("pack_name".to_owned(), json!(pack.name));
@@ -511,160 +644,24 @@ pub async fn import_pack(
         .iter()
         .map(|mem| build_write_memory_op(mem, &id_map, Some(&pack_meta)))
         .collect();
-    let mut mem_cursor = 0usize;
-    let mut mem_batch_idx = 0usize;
-    while mem_cursor < mem_ops.len() {
-        let end = next_byte_bounded_batch_end(
-            &mem_ops,
-            mem_cursor,
-            PACK_APPLY_CHUNK_SIZE,
-            MAX_BATCH_BYTES,
-        );
-        let key = format!("pack:{graph}:{sha16}:{mem_batch_idx}");
-        let maybe_results = apply_pack_ops_with_bisect(
-            &client,
-            ep,
-            graph,
-            &key,
-            &mem_ops[mem_cursor..end],
-            scrub_pii,
-        )
-        .await?;
-        let chunk = &prepared.memories[mem_cursor..end];
-        if let Some(results) = maybe_results {
-            for (mem, res) in chunk.iter().zip(results.iter()) {
-                if let Some((target_id, dedup)) = extract_result_id(res) {
-                    id_map.insert(mem.local_id.clone(), target_id);
-                    if dedup {
-                        report.memories_deduplicated += 1;
-                    } else {
-                        report.memories_imported += 1;
-                    }
-                }
-            }
-        } else {
-            report.memories_imported += chunk.len();
+    let sent = target.send("", &mem_ops, &mut report).await?;
+    report.memories_imported = sent.created;
+    report.memories_deduplicated = sent.kept;
+    for (mem, id) in prepared.memories.iter().zip(sent.ids) {
+        if let Some(id) = id {
+            id_map.insert(mem.local_id.clone(), id);
         }
-        mem_cursor = end;
-        mem_batch_idx += 1;
     }
 
     let link_ops = build_all_memory_link_ops(&prepared.memories, &id_map);
-    let mut link_cursor = 0usize;
-    let mut link_batch_idx = 0usize;
-    while link_cursor < link_ops.len() {
-        let end = next_byte_bounded_batch_end(
-            &link_ops,
-            link_cursor,
-            PACK_APPLY_CHUNK_SIZE,
-            MAX_BATCH_BYTES,
-        );
-        let key = format!("pack:{graph}:{sha16}:links:{link_batch_idx}");
-        let _ = apply_pack_ops_with_bisect(
-            &client,
-            ep,
-            graph,
-            &key,
-            &link_ops[link_cursor..end],
-            scrub_pii,
-        )
+    target.send("links:", &link_ops, &mut report).await?;
+    target
+        .send_edges("memory:edges:", &memory_edges, &id_map, &mut report)
         .await?;
-        link_cursor = end;
-        link_batch_idx += 1;
-    }
 
-    let mut edge_ops: Vec<Value> = Vec::new();
-    for raw_edge in &pack.edges {
-        if crate::ops::is_derived_record(raw_edge)
-            || crate::ops::is_co_occurs_edge(raw_edge)
-            || crate::ops::is_links_mirror_edge(raw_edge)
-        {
-            report.edges_skipped += 1;
-            continue;
-        }
-        let Some(kind) = raw_edge
-            .get("type")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            report.edges_skipped += 1;
-            continue;
-        };
-        let (Some(from_raw), Some(to_raw)) = (
-            raw_edge.get("from").and_then(Value::as_str),
-            raw_edge.get("to").and_then(Value::as_str),
-        ) else {
-            report.edges_skipped += 1;
-            continue;
-        };
-        let prepared_edge = crate::ops::PreparedEdge {
-            local_id: String::new(),
-            kind: kind.to_owned(),
-            from: from_raw.to_owned(),
-            to: to_raw.to_owned(),
-            properties: raw_edge
-                .get("properties")
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default(),
-            valid_at: raw_edge
-                .get("valid_at")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            invalid_at: raw_edge
-                .get("invalid_at")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            provenance: raw_edge
-                .get("provenance")
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default(),
-        };
-        match build_add_edge_op(&prepared_edge, &id_map) {
-            Some(op) => edge_ops.push(op),
-            None => report.edges_skipped += 1,
-        }
+    if report.refused > 0 && report.accepted() == 0 {
+        return Err(report.nothing_imported());
     }
-
-    let mut edge_cursor = 0usize;
-    let mut edge_batch_idx = 0usize;
-    while edge_cursor < edge_ops.len() {
-        let end = next_byte_bounded_batch_end(
-            &edge_ops,
-            edge_cursor,
-            PACK_APPLY_CHUNK_SIZE,
-            MAX_BATCH_BYTES,
-        );
-        let key = format!("pack:{graph}:{sha16}:edges:{edge_batch_idx}");
-        let maybe_results = apply_pack_ops_with_bisect(
-            &client,
-            ep,
-            graph,
-            &key,
-            &edge_ops[edge_cursor..end],
-            scrub_pii,
-        )
-        .await?;
-        let chunk_len = end - edge_cursor;
-        if let Some(results) = maybe_results {
-            for res in results {
-                if let Some((_, dedup)) = extract_result_id(&res) {
-                    if dedup {
-                        report.edges_deduplicated += 1;
-                    } else {
-                        report.edges_imported += 1;
-                    }
-                }
-            }
-        } else {
-            report.edges_imported += chunk_len;
-        }
-        edge_cursor = end;
-        edge_batch_idx += 1;
-    }
-
     Ok(report)
 }
 

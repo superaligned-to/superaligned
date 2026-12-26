@@ -422,14 +422,22 @@ async fn run_pack_import(
             report.edges_skipped, pack.name
         )
     };
-    CommandResult::ok(vec![msg])
+    let mut lines = vec![msg];
+    if let Some(reason) = &report.first_refusal {
+        let noun = if report.refused == 1 { "item" } else { "items" };
+        lines.push(format!(
+            "the server refused {} {noun}, the rest was imported; first reason: {reason}",
+            report.refused
+        ));
+    }
+    CommandResult::ok(lines)
 }
 
 #[cfg(test)]
 mod tests {
     use aclp_hooks::cloud::{SESSION_ENDED, now_secs};
     use serde_json::{Map, Value, json};
-    use superaligned_migrate::PACK_VERSION_V1;
+    use superaligned_migrate::{PACK_VERSION, PACK_VERSION_V1};
 
     use super::*;
     use crate::args::strs;
@@ -841,6 +849,170 @@ mod tests {
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 
+    fn mixed_pack(sys: &Sys) -> String {
+        let nodes: Vec<ExportNode> = (0..4)
+            .map(|i| ExportNode {
+                id: format!("mem-{i}"),
+                category: "fact".to_owned(),
+                content: format!("Fact number {i}"),
+                status: "active".to_owned(),
+                origin: None,
+                workspace: None,
+                entity_ref: None,
+                created_at: None,
+                valid_at: None,
+                invalid_at: None,
+                provenance: Map::new(),
+                properties: Map::new(),
+            })
+            .collect();
+        let entities = vec![
+            json!({ "id": "pb-1", "type": "playbook", "properties": { "name": "Deploy API", "workspace": "core" } }),
+            json!({ "id": "step-1", "type": "step", "properties": { "title": "Build", "action": "cargo build", "order": 1 } }),
+            json!({ "id": "svc-1", "type": "service", "properties": { "name": "api" } }),
+        ];
+        let edges = vec![
+            json!({ "id": "e1", "type": "supports", "from": "mem-0", "to": "mem-1" }),
+            json!({ "id": "e2", "type": "starts_at", "from": "pb-1", "to": "step-1" }),
+            json!({ "id": "e3", "type": "depends_on", "from": "pb-1", "to": "svc-1" }),
+        ];
+        let sha256 =
+            superaligned_migrate::compute_pack_checksum_v2(&nodes, &entities, &edges, None)
+                .unwrap_or_else(|e| panic!("{e}"));
+        let pack = ContextPack {
+            version: PACK_VERSION,
+            name: "mixed".to_owned(),
+            graph: "default".to_owned(),
+            exported_at: "2026-01-01T00:00:00Z".to_owned(),
+            sha256,
+            nodes,
+            entities,
+            edges,
+            ontology: None,
+        };
+        let file = format!("{}/mixed.sapack.json", sys.cwd);
+        std::fs::write(&file, serde_json::to_string(&pack).unwrap_or_default())
+            .unwrap_or_else(|e| panic!("{e}"));
+        file
+    }
+
+    async fn refusing_stub(refuse: &'static str, status: u16) -> crate::commands::test_http::Stub {
+        crate::commands::test_http::serve(move |req| {
+            let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+            let ops = serde_json::from_str::<Value>(body)
+                .ok()
+                .and_then(|v| v["operations"].as_array().cloned())
+                .unwrap_or_default();
+            if ops.iter().any(|op| op.to_string().contains(refuse)) {
+                return (
+                    status,
+                    json!({ "error": format!("refused {refuse}") }).to_string(),
+                );
+            }
+            let results: Vec<Value> = ops
+                .iter()
+                .map(|op| {
+                    let kind = match op["op"].as_str() {
+                        Some("write") => "written",
+                        Some("add_edge") => "edge_added",
+                        _ => "node_added",
+                    };
+                    let name = op["properties"]["name"]
+                        .as_str()
+                        .or_else(|| op["properties"]["title"].as_str())
+                        .or_else(|| op["content"].as_str())
+                        .unwrap_or("edge");
+                    json!({ "kind": kind, "id": format!("cloud {name}") })
+                })
+                .collect();
+            (
+                200,
+                json!({ "revision": 1, "results": results }).to_string(),
+            )
+        })
+        .await
+    }
+
+    fn sent_ops(stub: &crate::commands::test_http::Stub) -> Vec<Value> {
+        let reqs = stub.reqs.lock().unwrap_or_else(|e| panic!("{e}"));
+        reqs.iter()
+            .filter_map(|r| serde_json::from_str::<Value>(r.split("\r\n\r\n").nth(1)?).ok())
+            .flat_map(|v| v["operations"].as_array().cloned().unwrap_or_default())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn pack_import_links_playbooks_to_their_steps_before_it_sends_memories() {
+        let stub = refusing_stub("nothing here is refused", 400).await;
+        let sys = temp_sys("pack-order");
+        let file = mixed_pack(&sys);
+        let imp = run_pack(&strs(&["import", &file, "--url", &stub.url]), None, &sys).await;
+        assert_eq!(imp.exit_code, 0, "{:?}", imp.err);
+        assert_eq!(imp.out.len(), 1, "{:?}", imp.out);
+
+        let ops = sent_ops(&stub);
+        let at = |want: &str| {
+            ops.iter()
+                .position(|op| op.to_string().contains(want))
+                .unwrap_or_else(|| panic!("{want} was not sent: {ops:?}"))
+        };
+        assert!(at("starts_at") < at("Fact number 0"), "{ops:?}");
+        assert!(at("Fact number 3") < at("supports"), "{ops:?}");
+        assert_eq!(ops[at("starts_at")]["from"], json!("cloud Deploy API"));
+        assert_eq!(ops[at("starts_at")]["to"], json!("cloud Build"));
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn pack_import_skips_only_what_the_server_refuses() {
+        for (refuse, imported, skipped) in [
+            (
+                "\"service\"",
+                "imported 2 entities, 4 memories, and 2 edges",
+                "(1 skipped)",
+            ),
+            (
+                "Fact number 2",
+                "imported 3 entities, 3 memories, and 3 edges",
+                "(0 skipped)",
+            ),
+            (
+                "starts_at",
+                "imported 3 entities, 4 memories, and 2 edges",
+                "(0 skipped)",
+            ),
+        ] {
+            let stub = refusing_stub(refuse, 400).await;
+            let sys = temp_sys("pack-refused");
+            let file = mixed_pack(&sys);
+            let imp = run_pack(&strs(&["import", &file, "--url", &stub.url]), None, &sys).await;
+            assert_eq!(imp.exit_code, 0, "{refuse}: {:?}", imp.err);
+            let out = imp.out.join("\n");
+            assert!(out.contains(imported), "{refuse}: {out}");
+            assert!(out.contains(skipped), "{refuse}: {out}");
+            assert!(out.contains("refused 1 item,"), "{refuse}: {out}");
+            assert!(out.contains(&format!("refused {refuse}")), "{out}");
+            let _ = std::fs::remove_dir_all(&sys.home);
+        }
+    }
+
+    #[tokio::test]
+    async fn pack_import_stops_on_other_errors_and_when_everything_is_refused() {
+        for (refuse, status, reason) in [
+            ("Fact number 2", 401, "HTTP 401"),
+            ("Fact number 2", 500, "HTTP 500"),
+            ("op", 400, "nothing was imported"),
+        ] {
+            let stub = refusing_stub(refuse, status).await;
+            let sys = temp_sys("pack-stop");
+            let file = mixed_pack(&sys);
+            let imp = run_pack(&strs(&["import", &file, "--url", &stub.url]), None, &sys).await;
+            assert_eq!(imp.exit_code, 1, "{status}: {:?}", imp.out);
+            assert!(imp.err.join("\n").contains(reason), "{:?}", imp.err);
+            let _ = std::fs::remove_dir_all(&sys.home);
+        }
+    }
+
     #[tokio::test]
     async fn pack_preserves_entities_playbooks_timestamps_and_custom_properties() {
         let batches: std::sync::Arc<std::sync::Mutex<Vec<Value>>> =
@@ -995,13 +1167,13 @@ mod tests {
             sent[0]["operations"][0]["condition"],
             json!("if_absent_by_name")
         );
-        assert_eq!(sent[1]["operations"][0]["op"], json!("write"));
+        assert_eq!(sent[1]["operations"][0]["op"], json!("add_edge"));
+        assert_eq!(sent[1]["operations"][0]["condition"], json!("if_absent"));
+        assert_eq!(sent[2]["operations"][0]["op"], json!("write"));
         assert_eq!(
-            sent[1]["operations"][0]["valid_at"],
+            sent[2]["operations"][0]["valid_at"],
             json!("2026-01-01T00:00:00Z")
         );
-        assert_eq!(sent[2]["operations"][0]["op"], json!("add_edge"));
-        assert_eq!(sent[2]["operations"][0]["condition"], json!("if_absent"));
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

@@ -515,13 +515,19 @@ fn persist_cp(
     }
 }
 
+#[derive(Clone, Copy)]
+struct SendOptions {
+    scrub_pii: bool,
+    skip_refused: bool,
+}
+
 async fn apply_ops_with_bisect(
     client: &MigrateHttpClient,
     target: &EndpointConfig,
     cloud_name: &str,
     idem_prefix: &str,
     ops: &[Value],
-    scrub_pii: bool,
+    options: SendOptions,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Value>, MigrateError> {
     let mut stack: Vec<(usize, usize, String)> = vec![(0, ops.len(), idem_prefix.to_owned())];
@@ -534,7 +540,7 @@ async fn apply_ops_with_bisect(
             "operations": slice,
         });
         match client
-            .apply_batch_with_cancel(target, cloud_name, &body, scrub_pii, cancel)
+            .apply_batch_with_cancel(target, cloud_name, &body, options.scrub_pii, cancel)
             .await
         {
             Ok(resp) => {
@@ -542,11 +548,16 @@ async fn apply_ops_with_bisect(
                     collected.extend(results.iter().cloned());
                 }
             }
-            Err(MigrateError::PayloadTooLarge { .. }) if slice.len() > 1 => {
+            Err(err)
+                if slice.len() > 1
+                    && (matches!(err, MigrateError::PayloadTooLarge { .. })
+                        || options.skip_refused && err.is_refusal()) =>
+            {
                 let mid = lo + slice.len() / 2;
                 stack.push((mid, hi, format!("{idem_prefix}:r{mid}_{hi}")));
                 stack.push((lo, mid, format!("{idem_prefix}:l{lo}_{mid}")));
             }
+            Err(err) if options.skip_refused && err.is_refusal() => collected.push(Value::Null),
             Err(err) => return Err(err),
         }
     }
@@ -782,7 +793,10 @@ where
                         &cloud_name,
                         &idem_key,
                         &entity_ops[cursor..end],
-                        scrub_pii,
+                        SendOptions {
+                            scrub_pii,
+                            skip_refused: false,
+                        },
                         cancel,
                     )
                     .await
@@ -856,7 +870,10 @@ where
                         &cloud_name,
                         &idem_key,
                         &candidate_ops[..rel_end],
-                        scrub_pii,
+                        SendOptions {
+                            scrub_pii,
+                            skip_refused: false,
+                        },
                         cancel,
                     )
                     .await
@@ -925,7 +942,10 @@ where
                         &cloud_name,
                         &idem_key,
                         &link_ops[cursor..end],
-                        scrub_pii,
+                        SendOptions {
+                            scrub_pii,
+                            skip_refused: false,
+                        },
                         cancel,
                     )
                     .await
@@ -963,9 +983,11 @@ where
                         None => skipped_edges += 1,
                     }
                 }
-                checkpoint.graphs[idx].stats.edges_skipped = skipped_edges;
                 let total_edges = edge_ops.len();
                 let mut cursor = checkpoint.graphs[idx].edges_cursor;
+                if cursor == 0 {
+                    checkpoint.graphs[idx].stats.edges_skipped = skipped_edges;
+                }
                 while cursor < total_edges {
                     check_cancelled(cancel, &checkpoint.run_id, cp_path.as_deref())?;
                     let end = next_byte_bounded_batch_end(
@@ -984,7 +1006,10 @@ where
                         &cloud_name,
                         &idem_key,
                         &edge_ops[cursor..end],
-                        scrub_pii,
+                        SendOptions {
+                            scrub_pii,
+                            skip_refused: true,
+                        },
                         cancel,
                     )
                     .await
@@ -1001,6 +1026,8 @@ where
                             return Err(err);
                         }
                     };
+                    checkpoint.graphs[idx].stats.edges_skipped +=
+                        results.iter().filter(|r| r.is_null()).count();
                     for res in &results {
                         if let Some((_, dedup)) = extract_result_id(res) {
                             if dedup {

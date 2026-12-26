@@ -7,6 +7,8 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 ### Fixes
 
 - **playbooks:** A playbook without steps no longer appears in lists, recalls, duplicates or reuse, and agents can no longer save one
+- **pack:** An import links playbooks to their steps before it sends memories, so an import that stops early no longer leaves playbooks without steps
+- **pack:** An import skips only the items that the server refuses and reports them, instead of stopping at the first one; `migrate cloud` does the same for edges
 
 ## [0.6.30] - 2026-12-26
 
