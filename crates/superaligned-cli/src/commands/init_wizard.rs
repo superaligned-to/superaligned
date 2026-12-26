@@ -696,20 +696,56 @@ fn prompt_optional_api_key<IO: TerminalIo + ?Sized>(
     Ok(non_empty_owned(&entered).or_else(|| detected.map(str::to_owned)))
 }
 
+fn default_worker_provider_choice(probes: &ProviderProbes, any_cli_found: bool) -> u8 {
+    if any_cli_found {
+        0
+    } else if probes.ollama_running || probes.lm_studio_running {
+        5
+    } else if probes.anthropic_api_key.is_some() {
+        2
+    } else if probes.openai_api_key.is_some() {
+        3
+    } else if probes.gemini_api_key.is_some() {
+        4
+    } else if probes.openrouter_api_key.is_some() {
+        6
+    } else {
+        8
+    }
+}
+
+fn is_headless_for_browser_login_on(os: &str, env: &Env) -> bool {
+    if env_key(env, "SSH_CONNECTION").is_some() || env_key(env, "SSH_TTY").is_some() {
+        return true;
+    }
+    if os == "linux" {
+        return env_key(env, "DISPLAY").is_none() && env_key(env, "WAYLAND_DISPLAY").is_none();
+    }
+    false
+}
+
+fn is_headless_for_browser_login(env: &Env) -> bool {
+    is_headless_for_browser_login_on(std::env::consts::OS, env)
+}
+
 pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
     io: &mut IO,
     probes: &ProviderProbes,
 ) -> Result<WorkerProviderChoice, PromptError> {
     let mut noop = |_io: &mut IO, _cli: &str| Ok(false);
-    prompt_worker_provider_with_login(io, probes, &mut noop)
+    prompt_worker_provider_with_login(io, &Env::new(), probes, &mut noop)
 }
 
 pub fn prompt_worker_provider_with_login<IO: TerminalIo + ?Sized>(
     io: &mut IO,
+    env: &Env,
     probes: &ProviderProbes,
     run_login: &mut dyn FnMut(&mut IO, &str) -> Result<bool, PromptError>,
 ) -> Result<WorkerProviderChoice, PromptError> {
     let entries = cli_entries_for(probes);
+    let any_cli_found = entries.iter().any(|c| c.found);
+    let default_choice = default_worker_provider_choice(probes, any_cli_found);
+    let default_login = !is_headless_for_browser_login(env);
     let codex_signed_in = entries
         .iter()
         .any(|c| c.id == "codex" && c.found && c.auth == CliAuthState::SignedIn);
@@ -721,6 +757,11 @@ pub fn prompt_worker_provider_with_login<IO: TerminalIo + ?Sized>(
     loop {
         let color = io.color();
         let detected_names: Vec<&str> = entries.iter().filter(|c| c.found).map(|c| c.id).collect();
+        let cli_label = if any_cli_found {
+            "Local agent CLI (recommended)"
+        } else {
+            "Local agent CLI"
+        };
         let cli_hint = if detected_names.is_empty() {
             paint_red("none installed", color)
         } else {
@@ -735,7 +776,8 @@ pub fn prompt_worker_provider_with_login<IO: TerminalIo + ?Sized>(
         };
 
         let choice = select("Memory extraction")
-            .option(OptionItem::new(0u8, "Local agent CLI (recommended)").hint(cli_hint))
+            .initial_value(default_choice)
+            .option(OptionItem::new(0u8, cli_label).hint(cli_hint))
             .option(OptionItem::new(1u8, "ChatGPT (sign in)").hint(chatgpt_hint))
             .option(
                 OptionItem::new(2u8, "Claude (Anthropic API)")
@@ -790,7 +832,7 @@ pub fn prompt_worker_provider_with_login<IO: TerminalIo + ?Sized>(
                         && c.auth == CliAuthState::LoginRequired
                     {
                         let do_login = confirm("Sign in with ChatGPT now? (codex login)")
-                            .initial_value(true)
+                            .initial_value(default_login)
                             .interact_with(io)?;
                         if do_login && !run_login(io, "codex")? {
                             log::warn_to(
@@ -804,7 +846,7 @@ pub fn prompt_worker_provider_with_login<IO: TerminalIo + ?Sized>(
                         && c.auth == CliAuthState::LoginRequired
                     {
                         let do_login = confirm("Sign in to Claude Code now? (claude auth login)")
-                            .initial_value(true)
+                            .initial_value(default_login)
                             .interact_with(io)?;
                         if do_login && !run_login(io, "claude-code")? {
                             log::warn_to(
@@ -1101,7 +1143,7 @@ pub fn prompt_plan_with_login<IO: TerminalIo + ?Sized>(
 
     let install_service = prompt_install_service_for(io, std::env::consts::OS, env)?;
 
-    let worker_provider = prompt_worker_provider_with_login(io, probes, run_login)?;
+    let worker_provider = prompt_worker_provider_with_login(io, env, probes, run_login)?;
 
     let mut initial_harnesses = Vec::new();
     let mut agent_options = Vec::with_capacity(harnesses.len());
@@ -1869,12 +1911,14 @@ mod tests {
             logged_in.push(cli.to_owned());
             Ok(true)
         };
+        let mut desktop_env = Env::new();
+        desktop_env.insert("DISPLAY".to_owned(), ":0".to_owned());
         let plan = prompt_plan_with_login(
             &mut io,
             "/h/.superaligned/config.toml",
             false,
             &sample_harnesses(),
-            &Env::new(),
+            &desktop_env,
             &sample_probes(),
             &mut login_cb,
         )
@@ -1928,8 +1972,9 @@ mod tests {
             cgpt_logins.push(cli.to_owned());
             Ok(true)
         };
-        let cgpt = prompt_worker_provider_with_login(&mut io_cgpt, &probes, &mut login_ok)
-            .unwrap_or_else(|e| panic!("{e}"));
+        let cgpt =
+            prompt_worker_provider_with_login(&mut io_cgpt, &Env::new(), &probes, &mut login_ok)
+                .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cgpt, WorkerProviderChoice::Harness("codex".to_owned()));
         assert_eq!(cgpt_logins, vec!["codex"]);
 
@@ -1941,16 +1986,18 @@ mod tests {
             login_calls += 1;
             Ok(true)
         };
-        let cgpt2 =
-            prompt_worker_provider_with_login(&mut io_cgpt_ready, &signed_in_probes, &mut no_call)
-                .unwrap_or_else(|e| panic!("{e}"));
+        let cgpt2 = prompt_worker_provider_with_login(
+            &mut io_cgpt_ready,
+            &Env::new(),
+            &signed_in_probes,
+            &mut no_call,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cgpt2, WorkerProviderChoice::Harness("codex".to_owned()));
         assert_eq!(login_calls, 0);
 
         let mut missing_codex = ProviderProbes::default();
-        let mut io_cgpt_missing =
-            TestIo::new(b"\x1b[B\r\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r".to_vec())
-                .with_color(true);
+        let mut io_cgpt_missing = TestIo::new(b"\x1b[B\x1b[B\r\r".to_vec()).with_color(true);
         let fallback = prompt_worker_provider(&mut io_cgpt_missing, &missing_codex)
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(fallback, WorkerProviderChoice::Passthrough);
@@ -1968,6 +2015,11 @@ mod tests {
             io_cgpt_missing
                 .output()
                 .contains("\x1b[31mnone installed\x1b[0m")
+        );
+        assert!(
+            !io_cgpt_missing
+                .plain_output()
+                .contains("Local agent CLI (recommended)")
         );
 
         let mut io_anth = TestIo::new(b"\x1b[B\x1b[B\r\r\r".to_vec());
@@ -2005,7 +2057,7 @@ mod tests {
 
         missing_codex.lm_studio_running = true;
         missing_codex.lm_studio_models = vec!["qwen2.5-coder".to_owned()];
-        let mut io_lms = TestIo::new(b"\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r\r".to_vec());
+        let mut io_lms = TestIo::new(b"\r\r".to_vec());
         let lms =
             prompt_worker_provider(&mut io_lms, &missing_codex).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
@@ -2021,7 +2073,7 @@ mod tests {
             ollama_running: true,
             ..ProviderProbes::default()
         };
-        let mut io_empty_local = TestIo::new(b"\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r\r\r".to_vec());
+        let mut io_empty_local = TestIo::new(b"\r\r\r".to_vec());
         let fallback_ollama = prompt_worker_provider(&mut io_empty_local, &empty_local)
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
@@ -2063,6 +2115,155 @@ mod tests {
         let off = prompt_worker_provider(&mut io_off, &probes).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(off, WorkerProviderChoice::Passthrough);
         assert!(io_off.plain_output().contains("raw capture only"));
+    }
+
+    #[test]
+    fn no_local_cli_defaults_to_local_model_api_key_or_off_instead_of_missing_claude() {
+        let none = ProviderProbes::default();
+        let mut io_none = TestIo::new(b"\r".to_vec());
+        let picked_none =
+            prompt_worker_provider(&mut io_none, &none).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(picked_none, WorkerProviderChoice::Passthrough);
+        let rendered_none = io_none.plain_output();
+        assert!(!rendered_none.contains("Local agent CLI (recommended)"));
+        assert!(rendered_none.contains("Local agent CLI"));
+
+        let with_anth = ProviderProbes {
+            anthropic_api_key: Some("sk-ant-test".to_owned()),
+            ..ProviderProbes::default()
+        };
+        let mut io_anth = TestIo::new(b"\r\r\r".to_vec());
+        let picked_anth =
+            prompt_worker_provider(&mut io_anth, &with_anth).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            picked_anth,
+            WorkerProviderChoice::Anthropic {
+                base_url: ANTHROPIC_BASE_URL.to_owned(),
+                model: "claude-haiku-4-5".to_owned(),
+                api_key: Some("sk-ant-test".to_owned()),
+            }
+        );
+
+        let with_oai = ProviderProbes {
+            openai_api_key: Some("sk-oai-test".to_owned()),
+            ..ProviderProbes::default()
+        };
+        let mut io_oai = TestIo::new(b"\r\r\r".to_vec());
+        let picked_oai =
+            prompt_worker_provider(&mut io_oai, &with_oai).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            picked_oai,
+            WorkerProviderChoice::OpenAi {
+                base_url: OPENAI_BASE_URL.to_owned(),
+                model: "gpt-5.4-mini".to_owned(),
+                api_key: Some("sk-oai-test".to_owned()),
+            }
+        );
+
+        let with_gem = ProviderProbes {
+            gemini_api_key: Some("gem-test".to_owned()),
+            ..ProviderProbes::default()
+        };
+        let mut io_gem = TestIo::new(b"\r\r\r".to_vec());
+        let picked_gem =
+            prompt_worker_provider(&mut io_gem, &with_gem).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            picked_gem,
+            WorkerProviderChoice::OpenAi {
+                base_url: GEMINI_API_BASE_URL.to_owned(),
+                model: "gemini-2.5-flash".to_owned(),
+                api_key: Some("gem-test".to_owned()),
+            }
+        );
+
+        let with_or = ProviderProbes {
+            openrouter_api_key: Some("sk-or-test".to_owned()),
+            ..ProviderProbes::default()
+        };
+        let mut io_or = TestIo::new(b"\r\r\r".to_vec());
+        let picked_or =
+            prompt_worker_provider(&mut io_or, &with_or).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            picked_or,
+            WorkerProviderChoice::OpenAi {
+                base_url: OPENROUTER_BASE_URL.to_owned(),
+                model: OPENROUTER_DEFAULT_MODEL.to_owned(),
+                api_key: Some("sk-or-test".to_owned()),
+            }
+        );
+    }
+
+    #[test]
+    fn headless_browser_login_detection_and_default_no_on_login_required() {
+        let empty = Env::new();
+        assert!(is_headless_for_browser_login_on("linux", &empty));
+        assert!(!is_headless_for_browser_login_on("macos", &empty));
+
+        let mut with_display = Env::new();
+        with_display.insert("DISPLAY".to_owned(), ":0".to_owned());
+        assert!(!is_headless_for_browser_login_on("linux", &with_display));
+
+        let mut with_wayland = Env::new();
+        with_wayland.insert("WAYLAND_DISPLAY".to_owned(), "wayland-0".to_owned());
+        assert!(!is_headless_for_browser_login_on("linux", &with_wayland));
+
+        let mut ssh_conn = with_display.clone();
+        ssh_conn.insert("SSH_CONNECTION".to_owned(), "1.2.3.4 5 6 22".to_owned());
+        assert!(is_headless_for_browser_login_on("linux", &ssh_conn));
+        assert!(is_headless_for_browser_login_on("macos", &ssh_conn));
+
+        let mut ssh_tty = Env::new();
+        ssh_tty.insert("SSH_TTY".to_owned(), "/dev/pts/0".to_owned());
+        assert!(is_headless_for_browser_login_on("linux", &ssh_tty));
+        assert!(is_headless_for_browser_login_on("macos", &ssh_tty));
+
+        let logged_out_probes = ProviderProbes {
+            cli_harnesses: vec![
+                CliHarnessProbe {
+                    id: "claude-code",
+                    found: true,
+                    auth: CliAuthState::LoginRequired,
+                },
+                CliHarnessProbe {
+                    id: "codex",
+                    found: true,
+                    auth: CliAuthState::LoginRequired,
+                },
+            ],
+            ..ProviderProbes::default()
+        };
+
+        let mut io_claude = TestIo::new(b"\r\r\r".to_vec());
+        let mut login_calls = Vec::new();
+        let mut record_login = |_io: &mut TestIo, cli: &str| {
+            login_calls.push(cli.to_owned());
+            Ok(true)
+        };
+        let picked_claude = prompt_worker_provider_with_login(
+            &mut io_claude,
+            &ssh_tty,
+            &logged_out_probes,
+            &mut record_login,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            picked_claude,
+            WorkerProviderChoice::Harness("claude-code".to_owned())
+        );
+
+        let mut io_codex = TestIo::new(b"\r\x1b[B\r\r".to_vec());
+        let picked_codex = prompt_worker_provider_with_login(
+            &mut io_codex,
+            &ssh_tty,
+            &logged_out_probes,
+            &mut record_login,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            picked_codex,
+            WorkerProviderChoice::Harness("codex".to_owned())
+        );
+        assert!(login_calls.is_empty(), "{login_calls:?}");
     }
 
     #[test]

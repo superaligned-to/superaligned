@@ -92,7 +92,7 @@ superaligned service install
 superaligned connect --all
 ```
 
-No systemd, for example in a container or on some WSL setups? Keep `superaligned serve` and `superaligned-worker` running instead of `superaligned service install`. Without the worker, your tools don't save or look up memories on their own.
+No systemd, for example in a container or on some WSL setups? Keep `superaligned serve` and `superaligned-worker` running instead of `superaligned service install`. Without the worker, your tools don't save or look up memories on their own. Run as a non-root user for local storage, or pass `--docker` or `--database-url <url>` to `superaligned init`.
 
 ## Agent setup prompt
 
@@ -115,20 +115,20 @@ An open-source memory layer for AI agents. It stores facts, decisions, and prefe
 Recall runs BM25 search and graph traversal on your machine, with no LLM call on the read path. When you correct a fact the old version is kept, and you can read what was true at any point in time. One local binary serves every agent harness at once. See [superaligned.to/compare](https://superaligned.to/compare) for side-by-side comparisons.
 
 **Do I need a cloud account or an API key?**
-No. Self-hosting is free and runs on a local PostgreSQL. An LLM key is only used for optional background extraction (`superaligned worker setup`). [Personal Cloud](https://superaligned.to/pricing) adds sync across devices.
+No. Self-hosting is free and runs locally on your machine. An LLM key is only used for optional background extraction (`superaligned worker setup`). [Personal Cloud](https://superaligned.to/pricing) adds sync across devices.
 
 **Is this related to superalignment research?**
 No. Superaligned is an agent memory product by Superaligned S.r.l. The name is about keeping people and agents aligned on one shared memory.
 
 ## Features
 
-- **Named graphs & YAML schemas:** Each graph is isolated in its own PostgreSQL schema and bound to a versioned [YAML schema profile](docs/schemas/README.md) (`default`, `none`, or your own).
+- **Named graphs & YAML schemas:** Each graph is stored in its own isolated namespace and bound to a versioned [YAML schema profile](docs/schemas/README.md) (`default`, `none`, or your own).
 - **Bitemporal graph engine:** Atomic apply batches, conditional writes, hard erasure, and time-travel reads by `revision` and `as_of` with no LLM calls on the serving path.
 - **Deterministic retrieval:** BM25 lexical search, structured property queries, graph traversal, and token-budgeted recall with strict workspace scoping, minimum relevance threshold (`minRelevance`), and archive filtering over HTTP (`/v1/*`) and Streamable HTTP MCP (`/mcp`).
 - **Automatic capture & injection via [ACLP](https://github.com/superaligned-to/aclp):** [ACLP (Agent Context Lifecycle Protocol)](https://github.com/superaligned-to/aclp) is the open lifecycle hook protocol Superaligned uses to inject relevant context before prompts and tool calls, observe session turns, and trigger memory extraction on compaction or session end without per-harness glue code. [`superaligned-worker`](docs/worker.md) serves `/aclp` and `/aclp/hooks/*`, deduplicates injected memories per session, runs an optional async context curator (`tool.requested` / `PreToolUse`), and extracts memories with your configured LLM (`superaligned worker setup`, `superaligned config`). Build custom lifecycle integrations with [aclp-sdk](https://github.com/superaligned-to/aclp-sdk).
 - **Harnesses, MCP clients & native plugins:** Zero-Node [ACLP](https://github.com/superaligned-to/aclp) hooks, Streamable HTTP MCP clients (`superaligned connect --all`), native [OpenClaw](plugins/openclaw/README.md) (`@superaligned/openclaw`) and [Hermes](plugins/hermes/README.md) plugins, OpenClaw backfill (`superaligned import openclaw`), and portable skills in [skills/superaligned/SKILL.md](skills/superaligned/SKILL.md).
 - **Official SDKs:** Idiomatic [TypeScript](sdks/typescript/README.md) (`@superaligned/sdk`) and [Rust](sdks/rust/README.md) (`superaligned`) clients for custom and production agents.
-- **Local, Personal Cloud, or self-hosted:** Runs locally on PostgreSQL 18 without Docker (`superaligned init`), connects to Personal Cloud (`superaligned login`), or runs in Docker Compose (`db` + `server` + `worker`) for VPS deployments. See [docs/self-hosting.md](docs/self-hosting.md).
+- **Local, Personal Cloud, or self-hosted:** Runs locally without Docker (`superaligned init`), connects to Personal Cloud (`superaligned login`), or runs in Docker Compose (`db` + `server` + `worker`) for VPS deployments. See [docs/self-hosting.md](docs/self-hosting.md).
 
 ## SDKs
 
@@ -145,13 +145,13 @@ const client = createClient({
 });
 
 await client.remember({
-  content: "Use PostgreSQL as our primary database.",
+  content: "We ship on Tuesdays, never on Fridays.",
   type: "decision",
   workspace: "backend",
 });
 
 const result = await client.recall({
-  prompt: "Which database do we use?",
+  prompt: "When do we ship?",
   workspace: "backend",
   withMemories: true,
 });
@@ -169,14 +169,14 @@ async fn main() -> Result<(), superaligned::Error> {
 
     client
         .remember(
-            Remember::new("Use PostgreSQL as our primary database.")
+            Remember::new("We ship on Tuesdays, never on Fridays.")
                 .kind("decision")
                 .workspace("backend"),
         )
         .await?;
 
     let result = client
-        .recall(Recall::new("Which database do we use?").workspace("backend").with_memories(true))
+        .recall(Recall::new("When do we ship?").workspace("backend").with_memories(true))
         .await?;
     println!("{}", result.context);
     Ok(())

@@ -233,7 +233,7 @@ fn active_graph_is_injected_for_recall_and_graph_commands_and_overridden_by_flag
 #[test]
 fn bad_input_is_refused_before_any_request() {
     let err = |r: Result<Value, String>| r.err().unwrap_or_default();
-    assert!(err(build("recall", &[], &[])).contains("needs --prompt"));
+    assert!(err(build("recall", &[], &[])).contains("needs a prompt"));
     assert!(
         err(build("recall", &["p"], &[("--limit", "many")])).contains("--limit takes an integer")
     );

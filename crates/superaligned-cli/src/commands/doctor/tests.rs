@@ -504,3 +504,31 @@ async fn storage_probe_reports_a_missing_schema_without_creating_it() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(ver, None);
 }
+
+#[tokio::test]
+async fn server_report_checks_local_health_endpoint() {
+    let ok_srv = crate::commands::test_http::serve(|req| {
+        if req.starts_with("GET /v1/health ") {
+            (200, r#"{"ok":true}"#.to_owned())
+        } else {
+            (404, "{}".to_owned())
+        }
+    })
+    .await;
+    let healthy = server_report_at(&ok_srv.url).await;
+    assert_eq!(healthy, format!("server: healthy at {}", ok_srv.url));
+
+    let err_srv = crate::commands::test_http::serve(|_| (503, "{}".to_owned())).await;
+    let unhealthy = server_report_at(&err_srv.url).await;
+    assert!(
+        unhealthy.contains("server: HTTP 503") && unhealthy.contains("/v1/health"),
+        "{unhealthy}"
+    );
+
+    let down = server_report_at("http://127.0.0.1:1").await;
+    assert!(
+        down.contains("server: not reachable at http://127.0.0.1:1/v1/health")
+            && down.contains("superaligned serve"),
+        "{down}"
+    );
+}
