@@ -766,6 +766,7 @@ async fn run_list<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>)
                 "where",
                 "order_by",
                 "order",
+                "replaced",
                 "timeout_ms",
             ] {
                 if a.raw(disallowed).is_some_and(|v| !v.is_null()) {
@@ -854,6 +855,7 @@ async fn run_list<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>)
                     "type",
                     "order_by",
                     "order",
+                    "replaced",
                     "limit",
                     "offset",
                     "revision",

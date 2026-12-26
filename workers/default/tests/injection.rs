@@ -2248,3 +2248,509 @@ async fn full_and_compact_recall_answers_inject_and_drop_the_same_memories() {
         })
     );
 }
+
+async fn prompt_context(
+    http: &reqwest::Client,
+    aclp_addr: std::net::SocketAddr,
+    session: &str,
+    prompt: &str,
+) -> String {
+    let resp = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit"
+        ))
+        .json(&json!({"session_id": session, "prompt": prompt, "cwd": "/work/amber"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("hook: {e}"));
+    assert!(resp.status().is_success());
+    let body: Value = resp.json().await.unwrap_or_else(|e| panic!("{e}"));
+    body["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn amber_recall(prompt: &str) -> (f64, &'static str) {
+    if prompt.contains("updated") {
+        (
+            1.60,
+            "Amber TLS certificates rotate from the bastion host weekly.",
+        )
+    } else if prompt.contains("tls") || prompt.contains("certificate") {
+        (1.60, "Amber TLS certificates rotate from the bastion host.")
+    } else if prompt.contains("rotate") {
+        (1.00, "Amber TLS certificates rotate from the bastion host.")
+    } else {
+        (0.92, "Amber TLS certificates rotate from the bastion host.")
+    }
+}
+
+#[tokio::test]
+async fn a_weak_early_match_is_reshown_when_a_later_prompt_scores_clearly_higher() {
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(body): Json<Value>| async move {
+                let prompt = body["prompt"].as_str().unwrap_or_default().to_lowercase();
+                let (score, content) = amber_recall(&prompt);
+                Json(json!({
+                    "context": "",
+                    "truncated": false,
+                    "includedMemories": [],
+                    "omitted": [],
+                    "settings": {},
+                    "memories": [{
+                        "id": "mem-amber",
+                        "content": content,
+                        "category": "principle"
+                    }],
+                    "trace": {
+                        "dropped": [],
+                        "selected": [{"id": "mem-amber", "score": score}]
+                    }
+                }))
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| async move {
+                Json(json!({
+                    "event": {
+                        "id": 1,
+                        "at": "2026-12-20T00:00:00.000Z",
+                        "kind": body["kind"],
+                        "actor": "worker",
+                        "targets": [],
+                        "payload": {}
+                    },
+                    "updatedNodes": []
+                }))
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("score-reshow");
+    let mut cfg = worker_cfg(eng_addr, &dir);
+    cfg.session_dedup = true;
+    cfg.session_dedup_turns = 0;
+    cfg.inject_max_items = 3;
+    cfg.inject_max_tokens = 300;
+
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+        let _ = stop_rx.await;
+    }));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let first = prompt_context(
+        &http,
+        aclp_addr,
+        "s-score",
+        "Where does the amber service deploy?",
+    )
+    .await;
+    assert!(
+        first.contains("Amber TLS certificates rotate"),
+        "weak early match should still clear the inject bar:\n{first}"
+    );
+
+    for i in 0..8 {
+        let filler = prompt_context(
+            &http,
+            aclp_addr,
+            "s-score",
+            &format!("Keep checking amber deploy status {i}."),
+        )
+        .await;
+        assert!(
+            !filler.contains("Amber TLS certificates rotate"),
+            "same weak score must stay hidden:\n{filler}"
+        );
+    }
+
+    let modest = prompt_context(
+        &http,
+        aclp_addr,
+        "s-score",
+        "Please rotate the amber deploy notes.",
+    )
+    .await;
+    assert!(
+        !modest.contains("Amber TLS certificates rotate"),
+        "a modest score lift must stay deduplicated:\n{modest}"
+    );
+
+    let strong = prompt_context(
+        &http,
+        aclp_addr,
+        "s-score",
+        "Rotate the amber TLS certificates now.",
+    )
+    .await;
+    assert!(
+        strong.contains("Amber TLS certificates rotate"),
+        "a clearly higher later score must reshown the memory:\n{strong}"
+    );
+
+    let again = prompt_context(
+        &http,
+        aclp_addr,
+        "s-score",
+        "Rotate the amber TLS certificates once more.",
+    )
+    .await;
+    assert!(
+        !again.contains("Amber TLS certificates rotate"),
+        "the same strong score must not spam:\n{again}"
+    );
+
+    let updated = prompt_context(
+        &http,
+        aclp_addr,
+        "s-score",
+        "Rotate the updated amber TLS certificates.",
+    )
+    .await;
+    assert!(
+        updated.contains("weekly"),
+        "changed memory content must still be shown again:\n{updated}"
+    );
+
+    let compact = http
+        .post(format!("http://{aclp_addr}/aclp/hooks/claude-code"))
+        .json(&json!({
+            "hook_event_name": "PreCompact",
+            "session_id": "s-score",
+            "trigger": "auto"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("compact: {e}"));
+    assert!(compact.status().is_success());
+
+    let after_compact = prompt_context(
+        &http,
+        aclp_addr,
+        "s-score",
+        "Rotate the updated amber TLS certificates.",
+    )
+    .await;
+    assert!(
+        after_compact.contains("weekly"),
+        "compaction must clear shown marks:\n{after_compact}"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn session_dedup_turns_still_expires_marks_and_budget_cuts_are_not_marked() {
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(move |Json(body): Json<Value>| async move {
+                let prompt = body["prompt"].as_str().unwrap_or_default().to_lowercase();
+                if prompt.contains("budget") {
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [],
+                        "omitted": [],
+                        "settings": {},
+                        "memories": [
+                            {"id": "mem-keep", "content": "Keep this amber packing rule in view.", "category": "principle"},
+                            {"id": "mem-amber", "content": "Amber TLS certificates rotate from the bastion host.", "category": "principle"}
+                        ],
+                        "trace": {
+                            "dropped": [],
+                            "selected": [
+                                {"id": "mem-keep", "score": 1.40},
+                                {"id": "mem-amber", "score": 0.92}
+                            ]
+                        }
+                    }))
+                } else {
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [],
+                        "omitted": [],
+                        "settings": {},
+                        "memories": [{
+                            "id": "mem-amber",
+                            "content": "Amber TLS certificates rotate from the bastion host.",
+                            "category": "principle"
+                        }],
+                        "trace": {
+                            "dropped": [],
+                            "selected": [{"id": "mem-amber", "score": 0.92}]
+                        }
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| async move {
+                Json(json!({
+                    "event": {
+                        "id": 1,
+                        "at": "2026-12-20T00:00:00.000Z",
+                        "kind": body["kind"],
+                        "actor": "worker",
+                        "targets": [],
+                        "payload": {}
+                    },
+                    "updatedNodes": []
+                }))
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("dedup-window");
+    let mut cfg = worker_cfg(eng_addr, &dir);
+    cfg.session_dedup = true;
+    cfg.session_dedup_turns = 12;
+    cfg.inject_max_items = 1;
+    cfg.inject_max_tokens = 300;
+
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+        let _ = stop_rx.await;
+    }));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let packed = prompt_context(
+        &http,
+        aclp_addr,
+        "s-budget",
+        "Check the amber budget packing.",
+    )
+    .await;
+    assert!(packed.contains("Keep this amber packing rule"), "{packed}");
+    assert!(
+        !packed.contains("Amber TLS certificates rotate"),
+        "memory cut for space must not be treated as shown:\n{packed}"
+    );
+
+    let later_same = prompt_context(
+        &http,
+        aclp_addr,
+        "s-budget",
+        "Where does the amber service deploy?",
+    )
+    .await;
+    assert!(
+        later_same.contains("Amber TLS certificates rotate"),
+        "an unmarked budget cut must still be injectable later:\n{later_same}"
+    );
+
+    let hidden = prompt_context(
+        &http,
+        aclp_addr,
+        "s-window",
+        "Where does the amber service deploy?",
+    )
+    .await;
+    assert!(hidden.contains("Amber TLS certificates rotate"), "{hidden}");
+
+    for i in 0..11 {
+        let again = prompt_context(
+            &http,
+            aclp_addr,
+            "s-window",
+            &format!("Keep checking amber deploy status {i}."),
+        )
+        .await;
+        assert!(
+            !again.contains("Amber TLS certificates rotate"),
+            "window of 12 must hide the same score:\n{again}"
+        );
+    }
+
+    let expired = prompt_context(
+        &http,
+        aclp_addr,
+        "s-window",
+        "Where does the amber service deploy after the window?",
+    )
+    .await;
+    assert!(
+        expired.contains("Amber TLS certificates rotate"),
+        "session_dedup_turns must still expire the mark:\n{expired}"
+    );
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn pre_tool_use_keeps_only_selected_user_level_memories_from_the_default_graph() {
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(
+                move |axum::extract::Path(graph): axum::extract::Path<String>,
+                      Json(_body): Json<Value>| async move {
+                    let (memories, selected) = if graph == "acme" {
+                        (
+                            json!([{
+                                "id": "mem-routed",
+                                "content": "Acme edits stay inside the workspace.",
+                                "category": "principle"
+                            }]),
+                            json!([{"id": "mem-routed", "score": 1.30}]),
+                        )
+                    } else {
+                        (
+                            json!([
+                                {
+                                    "id": "mem-selected",
+                                    "content": "User prefers short commit messages.",
+                                    "category": "preference"
+                                },
+                                {
+                                    "id": "mem-unselected",
+                                    "content": "Never push straight to main.",
+                                    "category": "principle"
+                                },
+                                {
+                                    "id": "mem-fact",
+                                    "content": "Some default fact.",
+                                    "category": "fact"
+                                }
+                            ]),
+                            json!([{"id": "mem-selected", "score": 1.10}]),
+                        )
+                    };
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [],
+                        "omitted": [],
+                        "settings": {},
+                        "memories": memories,
+                        "trace": {
+                            "dropped": [],
+                            "selected": selected
+                        }
+                    }))
+                },
+            ),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| async move {
+                Json(json!({
+                    "event": {
+                        "id": 1,
+                        "at": "2026-12-20T00:00:00.000Z",
+                        "kind": body["kind"],
+                        "actor": "worker",
+                        "targets": [],
+                        "payload": {}
+                    },
+                    "updatedNodes": []
+                }))
+            }),
+        );
+
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("pretool-user-level");
+    let mut cfg = worker_cfg(eng_addr, &dir);
+    cfg.default_graph = DEFAULT_GRAPH.to_owned();
+    cfg.workspace_graphs = BTreeMap::from([("/work/acme".to_owned(), "acme".to_owned())]);
+    cfg.inject_max_items = 8;
+    cfg.inject_max_tokens = 600;
+    cfg.session_dedup = true;
+
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+        let _ = stop_rx.await;
+    }));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let resp = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=PreToolUse"
+        ))
+        .json(&json!({
+            "session_id": "s-pretool-user",
+            "tool_name": "Edit",
+            "tool_input": {"file_path": "/work/acme/src/lib.rs"},
+            "cwd": "/work/acme"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("pre-tool hook: {e}"));
+    assert!(resp.status().is_success());
+    let body: Value = resp.json().await.unwrap_or_else(|e| panic!("{e}"));
+    let ctx = body["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        ctx.contains("Acme edits stay inside the workspace."),
+        "{ctx}"
+    );
+    assert!(ctx.contains("User prefers short commit messages."), "{ctx}");
+    assert!(
+        !ctx.contains("Never push straight to main."),
+        "unselected default-graph user-level memory must stay out of PreToolUse:\n{ctx}"
+    );
+    assert!(!ctx.contains("Some default fact."), "{ctx}");
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

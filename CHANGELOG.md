@@ -2,6 +2,24 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.37] - 2026-12-26
+
+### Features
+
+- **cli:** `superaligned memory replaced` shows the memories that a newer one replaced in the last days: old text, new text, when, who and why
+- **cli:** `superaligned memory restore` brings a replaced memory back
+- **engine:** `list` and the query API take `replaced: true`
+
+### Fixes
+
+- **engine:** Correcting a memory that was already replaced now replaces its newest version. Before, two active memories stayed that contradicted each other
+- **engine:** `retract` with the id of a replaced memory names the current one
+- **worker:** A memory that was shown early in a session for a weak match is shown again when a later prompt fits it clearly better (thanks to @trixxlab)
+
+### Performance
+
+- **engine:** `list` on large graphs is much faster: about 20 ms instead of 620 ms of server time with 40,000 memories
+
 ## [0.6.36] - 2026-12-26
 
 ### Performance

@@ -7,7 +7,7 @@ use crate::core::access::{
 };
 use crate::core::compat::Env;
 use crate::core::temporal::{LifecycleKind, lifecycle_of};
-use crate::core::types::{MemoryWrite, SupersessionCause};
+use crate::core::types::{MemoryOrigin, MemoryWrite, SupersessionCause};
 use crate::store::postgres::PostgresStorage;
 use crate::store::testing::{TempDir, temp_dir};
 
@@ -2104,4 +2104,114 @@ async fn an_explicit_write_that_starts_later_keeps_the_old_fact_visible_until_th
             .collect();
         assert_eq!(visible, std::slice::from_ref(expected), "{at}");
     }
+}
+
+fn correction(content: &str, old: &str, origin: MemoryOrigin) -> BatchWriteOp {
+    let mut op = BatchWriteOp::new(content, "correction");
+    op.origin = Some(origin);
+    op.supersedes = vec![old.to_owned()];
+    op.supersession_cause = Some(SupersessionCause::Correction);
+    op
+}
+
+async fn retract(
+    svc: &MemoryService<PostgresStorage>,
+    id: &str,
+) -> Result<Vec<BatchOpResult>, Fault> {
+    let access = Access::full("tester");
+    let graph = GraphName::default();
+    svc.apply_batch(
+        Some(write_permit(&access, &graph)),
+        Some(lifecycle_permit(&access, &graph)),
+        &ApplyRequest {
+            idempotency_key: None,
+            session_key: None,
+            agent: None,
+            operations: vec![BatchOp::Retract(BatchRetractOp::new(
+                id,
+                SupersessionCause::Correction,
+            ))],
+        },
+    )
+    .await
+    .map(|out| out.results)
+}
+
+#[tokio::test]
+async fn correcting_a_replaced_memory_replaces_its_newest_version() {
+    let dir = temp_dir("superaligned-correct-replaced-");
+    let svc = open_service(&dir);
+    let first = BatchWriteOp::new("Invoices go out on the first Monday", "fact");
+    let a = write_ids(&svc, vec![first]).await.remove(0).0;
+    let explicit = MemoryOrigin::Explicit;
+    let b = correction("Invoices go out on the last Friday", &a, explicit);
+    let (b, replaced) = write_ids(&svc, vec![b]).await.remove(0);
+    assert_eq!(replaced, std::slice::from_ref(&a));
+    let c = correction("Invoices go out every day", &a, explicit);
+    let (c, replaced) = write_ids(&svc, vec![c]).await.remove(0);
+    assert_eq!(replaced, std::slice::from_ref(&b));
+
+    assert_eq!(
+        stored(&svc, &a).await.frontmatter.superseded_by(),
+        Some(b.as_str())
+    );
+    assert_eq!(
+        stored(&svc, &b).await.frontmatter.superseded_by(),
+        Some(c.as_str())
+    );
+    assert_open(&svc, &c).await;
+
+    let err = retract(&svc, &a).await.unwrap_err();
+    assert_eq!(fault_code(&err), Some(ServiceCode::Conflict));
+    assert!(err.to_string().contains(&c), "{err}");
+}
+
+#[tokio::test]
+async fn naming_every_version_replaces_the_newest_one_once() {
+    let dir = temp_dir("superaligned-correct-chain-");
+    let svc = open_service(&dir);
+    let explicit = MemoryOrigin::Explicit;
+    let first = BatchWriteOp::new("Invoices go out on the first Monday", "fact");
+    let a = write_ids(&svc, vec![first]).await.remove(0).0;
+    let b = correction("Invoices go out on the last Friday", &a, explicit);
+    let b = write_ids(&svc, vec![b]).await.remove(0).0;
+    let mut c = correction("Invoices go out every day", &a, explicit);
+    c.supersedes.push(b.clone());
+    let (_, replaced) = write_ids(&svc, vec![c]).await.remove(0);
+    assert_eq!(replaced, [b]);
+}
+
+#[tokio::test]
+async fn an_inferred_memory_with_an_old_id_leaves_what_the_user_said() {
+    let dir = temp_dir("superaligned-correct-inferred-");
+    let svc = open_service(&dir);
+    let first = BatchWriteOp::new("Invoices go out on the first Monday", "fact");
+    let a = write_ids(&svc, vec![first]).await.remove(0).0;
+    let b = correction(
+        "Invoices go out on the last Friday",
+        &a,
+        MemoryOrigin::Explicit,
+    );
+    let b = write_ids(&svc, vec![b]).await.remove(0).0;
+    let c = correction("Invoices go out every day", &a, MemoryOrigin::Inferred);
+    let (_, replaced) = write_ids(&svc, vec![c]).await.remove(0);
+    assert_eq!(replaced, Vec::<String>::new());
+    assert_open(&svc, &b).await;
+}
+
+#[tokio::test]
+async fn correcting_an_old_memory_leaves_a_withdrawn_version_as_it_was() {
+    let dir = temp_dir("superaligned-correct-withdrawn-");
+    let svc = open_service(&dir);
+    let explicit = MemoryOrigin::Explicit;
+    let first = BatchWriteOp::new("Invoices go out on the first Monday", "fact");
+    let a = write_ids(&svc, vec![first]).await.remove(0).0;
+    let b = correction("Invoices go out on the last Friday", &a, explicit);
+    let b = write_ids(&svc, vec![b]).await.remove(0).0;
+    retract(&svc, &b).await.unwrap_or_else(|e| panic!("{e}"));
+    let c = correction("Invoices go out every day", &a, explicit);
+    let (c, replaced) = write_ids(&svc, vec![c]).await.remove(0);
+    assert_eq!(replaced, Vec::<String>::new());
+    assert_eq!(stored(&svc, &b).await.frontmatter.superseded_by(), None);
+    assert_open(&svc, &c).await;
 }

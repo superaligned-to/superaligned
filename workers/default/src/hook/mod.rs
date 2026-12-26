@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::future::Future;
 use std::sync::Arc;
@@ -2735,10 +2735,27 @@ fn content_fingerprint(text: &str) -> u64 {
     h.finish().max(1)
 }
 
-fn delivered_fps(items: &[ContextItem], fp: fn(&str) -> u64) -> Vec<(String, u64)> {
+fn merge_selected_scores(into: &mut HashMap<String, f64>, selected: &[superaligned::ScoredId]) {
+    for scored in selected {
+        into.entry(scored.id.clone())
+            .and_modify(|prev| *prev = prev.max(scored.score))
+            .or_insert(scored.score);
+    }
+}
+
+fn delivered_marks(
+    items: &[ContextItem],
+    fp: fn(&str) -> u64,
+    scores: &HashMap<String, f64>,
+) -> Vec<(String, u64, Option<f64>)> {
     items
         .iter()
-        .filter_map(|c| c.id.clone().map(|id| (id, fp(&c.content))))
+        .filter_map(|item| {
+            item.id.clone().map(|id| {
+                let score = scores.get(id.trim()).copied();
+                (id, fp(&item.content), score)
+            })
+        })
         .collect()
 }
 
@@ -2755,14 +2772,11 @@ pub fn pack_context_items(
 fn user_level_memories(
     res: superaligned::RecallResult,
     min_score: Option<f64>,
+    apply_selected_filter: bool,
 ) -> (Vec<superaligned::RecalledMemory>, Vec<String>) {
-    let scores: Option<std::collections::HashMap<String, f64>> = res.trace.map(|t| {
-        let mut map = std::collections::HashMap::with_capacity(t.selected.len());
-        for s in t.selected {
-            map.entry(s.id)
-                .and_modify(|prev: &mut f64| *prev = prev.max(s.score))
-                .or_insert(s.score);
-        }
+    let scores: Option<HashMap<String, f64>> = res.trace.map(|t| {
+        let mut map = HashMap::with_capacity(t.selected.len());
+        merge_selected_scores(&mut map, &t.selected);
         map
     });
     let mut kept = Vec::new();
@@ -2775,10 +2789,11 @@ fn user_level_memories(
         {
             continue;
         }
-        let ok = scores.as_ref().is_none_or(|map| {
-            map.get(&m.id)
-                .is_some_and(|&score| min_score.is_none_or(|bar| score >= bar))
-        });
+        let ok = !apply_selected_filter
+            || scores.as_ref().is_none_or(|map| {
+                map.get(&m.id)
+                    .is_some_and(|&score| min_score.is_none_or(|bar| score >= bar))
+            });
         if ok {
             kept.push(m);
         } else {
@@ -3109,17 +3124,33 @@ impl Hooks {
     }
 
     fn mark_delivered_ids(&self, session: &str, ids: impl IntoIterator<Item = String>) {
-        self.mark_delivered(session, ids.into_iter().map(|id| (id, 0)));
+        self.mark_delivered(session, ids.into_iter().map(|id| (id, 0, None)));
     }
 
-    fn mark_delivered(&self, session: &str, ids: impl IntoIterator<Item = (String, u64)>) {
+    fn mark_delivered(
+        &self,
+        session: &str,
+        ids: impl IntoIterator<Item = (String, u64, Option<f64>)>,
+    ) {
         if self.meta.session_dedup {
             self.sessions.mark_injected(session, ids);
         }
     }
 
-    fn is_fresh(&self, session: &str, already: &HashSet<String>, id: &str, fp: u64) -> bool {
-        !id.is_empty() && (!already.contains(id) || self.sessions.injected_changed(session, id, fp))
+    fn is_fresh(
+        &self,
+        session: &str,
+        already: &HashSet<String>,
+        id: &str,
+        fp: u64,
+        score: Option<f64>,
+    ) -> bool {
+        !id.is_empty()
+            && (!already.contains(id)
+                || self.sessions.injected_changed(session, id, fp)
+                || self
+                    .sessions
+                    .injected_score_allows_reshow(session, id, score))
     }
 
     pub(super) fn holdout(&self, session: &str) -> Option<bool> {
@@ -3366,9 +3397,16 @@ impl Hooks {
         already_injected: &HashSet<String>,
         inj: &mut Injection,
         constraints_only: bool,
-    ) -> Result<(Vec<(ContextItem, String)>, Vec<ContextItem>), String> {
+    ) -> Result<
+        (
+            Vec<(ContextItem, String)>,
+            Vec<ContextItem>,
+            HashMap<String, f64>,
+        ),
+        String,
+    > {
         if max_tokens == 0 || query.trim().is_empty() {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((Vec::new(), Vec::new(), HashMap::new()));
         }
         let scope = self.resolve_recall_scope(session);
         let allow_group_dm = scope.is_group && self.meta.allow_dm_in_groups;
@@ -3393,7 +3431,7 @@ impl Hooks {
             req = req.max_hops(0).trace(true);
         } else {
             req = req.task_context("record");
-            if self.meta.inject_min_score > 0.0 {
+            if self.meta.inject_min_score > 0.0 || self.meta.session_dedup {
                 req = req.trace(true);
             }
         }
@@ -3441,6 +3479,7 @@ impl Hooks {
                                 already_injected,
                                 pb.id.trim(),
                                 crate::playbooks::playbook_fingerprint(&pb.context),
+                                None,
                             )
                     })
                     .map(|pb| {
@@ -3488,35 +3527,36 @@ impl Hooks {
         let mut memories = res.memories.unwrap_or_default();
         let min_score = (!constraints_only && self.meta.inject_min_score > 0.0)
             .then_some(self.meta.inject_min_score);
+        let apply_selected_filter = constraints_only || min_score.is_some();
+        let mut scores: HashMap<String, f64> = HashMap::new();
         if let Some(trace) = &res.trace {
-            let mut scores: std::collections::HashMap<&str, f64> =
-                std::collections::HashMap::with_capacity(trace.selected.len());
-            for s in &trace.selected {
-                scores
-                    .entry(s.id.as_str())
-                    .and_modify(|prev| *prev = prev.max(s.score))
-                    .or_insert(s.score);
+            merge_selected_scores(&mut scores, &trace.selected);
+            if apply_selected_filter {
+                let (kept, dropped_rel): (Vec<_>, Vec<_>) = memories.into_iter().partition(|m| {
+                    scores
+                        .get(m.id.as_str())
+                        .is_some_and(|&score| min_score.is_none_or(|bar| score >= bar))
+                });
+                memories = kept;
+                inj.drop_ids(
+                    ItemKind::Memory,
+                    DropReason::Relevance,
+                    trace
+                        .dropped
+                        .iter()
+                        .filter(|d| d["reason"] == BELOW_RELEVANCE)
+                        .filter_map(|d| d["id"].as_str().map(str::to_owned))
+                        .chain(dropped_rel.into_iter().map(|m| m.id)),
+                );
             }
-            let (kept, dropped_rel): (Vec<_>, Vec<_>) = memories.into_iter().partition(|m| {
-                scores
-                    .get(m.id.as_str())
-                    .is_some_and(|&score| min_score.is_none_or(|bar| score >= bar))
-            });
-            memories = kept;
-            inj.drop_ids(
-                ItemKind::Memory,
-                DropReason::Relevance,
-                trace
-                    .dropped
-                    .iter()
-                    .filter(|d| d["reason"] == BELOW_RELEVANCE)
-                    .filter_map(|d| d["id"].as_str().map(str::to_owned))
-                    .chain(dropped_rel.into_iter().map(|m| m.id)),
-            );
         }
         if let Some(user_res) = user_res {
+            if let Some(trace) = &user_res.trace {
+                merge_selected_scores(&mut scores, &trace.selected);
+            }
             let seen: HashSet<String> = memories.iter().map(|m| m.id.clone()).collect();
-            let (extra, dropped_rel) = user_level_memories(user_res, min_score);
+            let (extra, dropped_rel) =
+                user_level_memories(user_res, min_score, apply_selected_filter);
             inj.drop_ids(
                 ItemKind::Memory,
                 DropReason::Relevance,
@@ -3642,6 +3682,7 @@ impl Hooks {
                         already_injected,
                         id.trim(),
                         content_fingerprint(&item.content),
+                        scores.get(id.trim()).copied(),
                     )
                 })
             })
@@ -3654,7 +3695,7 @@ impl Hooks {
                     && !memory_items.iter().any(|c| c.id.as_deref() == Some(mid))
             }),
         );
-        Ok((playbook_items, memory_items))
+        Ok((playbook_items, memory_items, scores))
     }
 
     fn record_session_metadata(
@@ -4038,7 +4079,7 @@ impl Hooks {
         if self.meta.include_playbooks {
             if self.meta.inject_max_items > 0 && self.meta.inject_max_tokens > 0 && MAX_BYTES >= 2 {
                 let already = self.effective_injected_ids(id);
-                let (playbook_entries, memory_items) = self
+                let (playbook_entries, memory_items, scores) = self
                     .recall_candidates(
                         id,
                         &scrubbed_prompt,
@@ -4093,7 +4134,11 @@ impl Hooks {
                 }
                 self.mark_delivered(
                     id,
-                    delivered_fps(&packed_pbs, crate::playbooks::playbook_fingerprint),
+                    delivered_marks(
+                        &packed_pbs,
+                        crate::playbooks::playbook_fingerprint,
+                        &HashMap::new(),
+                    ),
                 );
                 let mem_max_bytes = if packed_pbs.is_empty() {
                     MAX_BYTES
@@ -4138,7 +4183,10 @@ impl Hooks {
                         pack_tracked(filtered_mems, rem_items, rem_tokens, rem_bytes);
                     record_drops(inj, ItemKind::Memory, mem_drops);
                     inj.add(ItemKind::Memory, &packed_mems);
-                    self.mark_delivered(id, delivered_fps(&packed_mems, content_fingerprint));
+                    self.mark_delivered(
+                        id,
+                        delivered_marks(&packed_mems, content_fingerprint, &scores),
+                    );
                     mem_context.extend(packed_mems);
                 } else {
                     inj.drop_ids(
@@ -4167,14 +4215,17 @@ impl Hooks {
             );
             if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
                 let already = self.effective_injected_ids(id);
-                let (_, memory_items) = self
+                let (_, memory_items, scores) = self
                     .recall_candidates(id, &scrubbed_prompt, rem_tokens, &already, inj, false)
                     .await?;
                 let (packed_mems, mem_drops) =
                     pack_tracked(memory_items, rem_items, rem_tokens, rem_bytes);
                 record_drops(inj, ItemKind::Memory, mem_drops);
                 inj.add(ItemKind::Memory, &packed_mems);
-                self.mark_delivered(id, delivered_fps(&packed_mems, content_fingerprint));
+                self.mark_delivered(
+                    id,
+                    delivered_marks(&packed_mems, content_fingerprint, &scores),
+                );
                 context.extend(packed_mems);
             }
         }
@@ -4250,18 +4301,20 @@ impl Hooks {
                 .recall_candidates(id, &query, rem_tokens, &already, &mut inj, true)
                 .await
             {
-                Ok((_, mems)) => {
+                Ok((_, mems, scores)) => {
                     let (packed, drops) = pack_tracked(mems, rem_items, rem_tokens, rem_bytes);
                     record_drops(&mut inj, ItemKind::Memory, drops);
                     inj.add(ItemKind::Memory, &packed);
-                    let fps = delivered_fps(&packed, content_fingerprint);
+                    let marks = delivered_marks(&packed, content_fingerprint, &scores);
                     if let Some((a, _)) = &action {
                         self.mark_delivered(
                             id,
-                            fps.iter().map(|(mid, fp)| (format!("{a}:{mid}"), *fp)),
+                            marks
+                                .iter()
+                                .map(|(mid, fp, score)| (format!("{a}:{mid}"), *fp, *score)),
                         );
                     }
-                    self.mark_delivered(id, fps);
+                    self.mark_delivered(id, marks);
                     context.extend(packed);
                 }
                 Err(e) => eprintln!("superaligned-worker: aclp: {e}"),
@@ -6106,5 +6159,49 @@ mod tests {
                 "{non_tool} must not drain on tool events"
             );
         }
+    }
+
+    fn user_level_recall() -> superaligned::RecallResult {
+        serde_json::from_value(json!({
+            "context": "",
+            "truncated": false,
+            "includedMemories": [],
+            "omitted": [],
+            "settings": {},
+            "memories": [
+                {"id": "mem-selected", "content": "Selected principle.", "category": "principle"},
+                {"id": "mem-unselected", "content": "Unselected principle.", "category": "principle"},
+                {"id": "mem-weak", "content": "Weak selected preference.", "category": "preference"},
+                {"id": "mem-fact", "content": "Default fact.", "category": "fact"}
+            ],
+            "trace": {
+                "selected": [
+                    {"id": "mem-selected", "score": 1.20},
+                    {"id": "mem-weak", "score": 0.40}
+                ]
+            }
+        }))
+        .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn user_level_memories_require_trace_selected_when_the_selected_filter_applies() {
+        let (kept, dropped) = user_level_memories(user_level_recall(), None, true);
+        let kept_ids: Vec<&str> = kept.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(kept_ids, vec!["mem-selected", "mem-weak"]);
+        assert_eq!(dropped, vec!["mem-unselected".to_owned()]);
+
+        let (kept, dropped) = user_level_memories(user_level_recall(), Some(0.85), true);
+        let kept_ids: Vec<&str> = kept.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(kept_ids, vec!["mem-selected"]);
+        assert_eq!(
+            dropped,
+            vec!["mem-unselected".to_owned(), "mem-weak".to_owned()]
+        );
+
+        let (kept, dropped) = user_level_memories(user_level_recall(), None, false);
+        let kept_ids: Vec<&str> = kept.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(kept_ids, vec!["mem-selected", "mem-unselected", "mem-weak"]);
+        assert!(dropped.is_empty());
     }
 }

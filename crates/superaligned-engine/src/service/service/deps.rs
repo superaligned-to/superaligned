@@ -259,6 +259,7 @@ mod tests {
                     kind: None,
                     conditions: vec![],
                     order_by: None,
+                    replaced: false,
                     limit: 5,
                 },
                 None,

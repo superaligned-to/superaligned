@@ -10,7 +10,7 @@ use crate::service::service::{NodeQuery, NodeView, Ranked, SearchTaskContext};
 use crate::store::port::StorageLike;
 use serde_json::{Map, Value, json};
 
-use super::graphs::{node_json, opt_str, parse_as_of_param, req_str};
+use super::graphs::{node_json, opt_bool, opt_str, parse_as_of_param, req_str};
 use super::{ServiceBackend, fail_of};
 use crate::server::seam::{Call, Fail, Out};
 
@@ -142,6 +142,7 @@ fn parse_query(obj: &Map<String, Value>, limit: usize) -> Result<NodeQuery, Fail
         kind,
         conditions,
         order_by,
+        replaced: opt_bool(obj, "replaced")?.unwrap_or(false),
         limit,
     })
 }

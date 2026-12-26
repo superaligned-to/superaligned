@@ -14,8 +14,8 @@ use crate::core::ontology::{
 };
 use crate::core::rank::canonical_workspace;
 use crate::core::supersession::{
-    SINGLE_VALUE, plan_contradictions, plan_explicit_replacement, plan_supersession,
-    retraction_patch, supersession_key, supersession_patch,
+    SINGLE_VALUE, has_standing_to_replace, plan_contradictions, plan_explicit_replacement,
+    plan_supersession, retraction_patch, supersession_key, supersession_patch,
 };
 use crate::core::telemetry;
 use crate::core::telemetry::otlp::{AttrValue, SpanKind};
@@ -1663,17 +1663,29 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             {
                 continue;
             }
-            let Some(target) = self
+            let Some(named) = self
                 .storage
                 .get_memory_for_update(target_id, Some(namespace))
                 .await?
             else {
                 return Err(Fault::not_found(format!("no such memory: {target_id}")));
             };
-            if target.frontmatter.get("namespace").and_then(Value::as_str) != Some(namespace) {
+            if named.frontmatter.get("namespace").and_then(Value::as_str) != Some(namespace) {
                 return Err(Fault::not_found(format!("no such memory: {target_id}")));
             }
-            if !is_indexable(&target.frontmatter) {
+            let target = if merges_duplicates {
+                named
+            } else {
+                self.newest_replacement(named, namespace, now_ms).await?
+            };
+            let target_id = target.frontmatter.id().unwrap_or(target_id).to_owned();
+            if !is_indexable(&target.frontmatter)
+                || target_id == new_id
+                || (target_id != resolved_target
+                    && (!is_current(&target.frontmatter, now_ms)
+                        || !has_standing_to_replace(&envelope.frontmatter, &target.frontmatter)
+                        || !already_superseded.insert(target_id.clone())))
+            {
                 continue;
             }
             let sp = supersession_patch(&new_id, &explicit_invalid_at, sup_cause);
@@ -1685,9 +1697,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 patch.set("retractionReason", reason.to_owned());
             }
             patch.set("updated", at.clone());
-            self.storage.update_memory(target_id, &patch, &[]).await?;
+            self.storage.update_memory(&target_id, &patch, &[]).await?;
             corpus.supersede(&*self.storage, &target).await?;
-            superseded_ids.push(target_id.to_owned());
+            superseded_ids.push(target_id);
         }
 
         corpus.wrote(hash, file);
@@ -1696,6 +1708,33 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             id: new_id,
             superseded_ids,
         })
+    }
+
+    async fn newest_replacement(
+        &self,
+        named: MemoryFile,
+        namespace: &str,
+        now_ms: f64,
+    ) -> Result<MemoryFile, Fault> {
+        let mut newest = named;
+        let mut seen = HashSet::new();
+        while !is_current(&newest.frontmatter, now_ms) {
+            let Some(next) = lifecycle_of(&newest.frontmatter).and_then(|e| e.successor_id) else {
+                break;
+            };
+            if !seen.insert(next.clone()) {
+                break;
+            }
+            let Some(file) = self
+                .storage
+                .get_memory_for_update(&next, Some(namespace))
+                .await?
+            else {
+                break;
+            };
+            newest = file;
+        }
+        Ok(newest)
     }
 
     async fn exec_batch_update_lifecycle(
@@ -1874,10 +1913,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     replay: true,
                 });
             }
-            return Err(Fault::service(
-                ServiceCode::Conflict,
-                format!("memory {target_id} is not current"),
-            ));
+            let newest = self.newest_replacement(target, namespace, now_ms).await?;
+            let msg = match newest.frontmatter.id() {
+                Some(id) if id != target_id => {
+                    format!("memory {target_id} was already replaced by {id}")
+                }
+                _ => format!("memory {target_id} is not current"),
+            };
+            return Err(Fault::service(ServiceCode::Conflict, msg));
         }
 
         let rp = retraction_patch(at.clone(), op.cause, op.reason.clone());

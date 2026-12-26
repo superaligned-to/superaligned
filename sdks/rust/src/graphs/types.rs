@@ -591,6 +591,8 @@ pub struct NodeQuery {
     #[serde(skip_serializing_if = "Option::is_none")]
     order: Option<QueryOrder>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    replaced: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     as_of: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     revision: Option<u64>,
@@ -646,6 +648,12 @@ impl NodeQuery {
     #[must_use]
     pub fn order(mut self, order: QueryOrder) -> Self {
         self.order = Some(order);
+        self
+    }
+
+    #[must_use]
+    pub fn replaced(mut self, replaced: bool) -> Self {
+        self.replaced = Some(replaced);
         self
     }
 

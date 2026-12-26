@@ -553,6 +553,10 @@
           "enum": ["asc", "desc"],
           "description": "sort direction when order_by is set (nodes only)"
         },
+        "replaced": {
+          "type": "boolean",
+          "description": "return the memories that were replaced instead of the current ones (nodes only); order_by supersededAt shows the latest first with order desc"
+        },
         "limit": {
           "type": "integer",
           "minimum": 1,

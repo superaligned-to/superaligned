@@ -227,6 +227,7 @@ export const NodeQueryRequest = Schema.Struct({
   where: Schema.optionalKey(jsonObject),
   order_by: Schema.optionalKey(Schema.String),
   order: Schema.optionalKey(Schema.Literals(['asc', 'desc'])),
+  replaced: Schema.optionalKey(Schema.Boolean),
   as_of: Schema.optionalKey(Schema.String),
   revision: Schema.optionalKey(nonNegative),
   limit: Schema.optionalKey(limitBounded),

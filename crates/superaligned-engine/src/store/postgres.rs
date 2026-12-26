@@ -56,7 +56,7 @@ use serde_json::Value;
 
 use crate::core::entity_alias::AliasEntry;
 use crate::core::telemetry;
-use crate::store::port::{LockedWork, MemoryPatch, StorageLike, StoreError};
+use crate::store::port::{Candidates, LockedWork, MemoryPatch, StorageLike, StoreError};
 use crate::store::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA};
 
 const EPOCH_ISO: &str = "1970-01-01T00:00:00.000Z";
@@ -1189,6 +1189,14 @@ impl StorageLike for PostgresStorage {
         rev: Option<i64>,
     ) -> Result<Vec<crate::core::graph::types::Node>, StoreError> {
         self.nodes_at(rev).await
+    }
+
+    async fn candidate_nodes(
+        &self,
+        ask: Candidates<'_>,
+        cap: usize,
+    ) -> Result<(Vec<crate::core::graph::types::Node>, bool), StoreError> {
+        self.candidate_nodes(ask, cap).await
     }
 
     async fn node_changes(
