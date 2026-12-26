@@ -690,12 +690,19 @@ pub fn render_composite_prompt_section(spec: &CompositeOntology) -> String {
         format!("; {}", aux_hint_parts.join(", "))
     };
 
+    let steps_rule = match (primary_item, spec.entry_edges.first()) {
+        (Some(item), Some(entry)) => format!(
+            " Send a new {primary_root}, its {item} nodes and its {entry} edge in one batch: a {primary_root} without a {item} is refused."
+        ),
+        _ => String::new(),
+    };
+
     if spec.has_composite_role {
         lines.push(format!(
             "- Keep 1-liners flat: never decompose a trivial single-line command or note into a {primary_root} subgraph; store single-line instructions as regular flat procedure memories."
         ));
         lines.push(format!(
-            "- Capture real multi-step operational workflows (2+ ordered items with verification checks, dependencies, or failure-to-recovery paths, especially when a tool call failed with status: failure and later succeeded after a workaround). {wire_hint}{aux_suffix}."
+            "- Capture real multi-step operational workflows (2+ ordered items with verification checks, dependencies, or failure-to-recovery paths, especially when a tool call failed with status: failure and later succeeded after a workaround). {wire_hint}{aux_suffix}.{steps_rule}"
         ));
     } else {
         lines.push(format!(

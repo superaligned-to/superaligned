@@ -1,8 +1,8 @@
 use crate::core::access::GraphName;
 use serde_json::Value;
 
-use super::ServiceBackend;
 use super::agent_conv::form_escape;
+use super::{ServiceBackend, graphs};
 use crate::server::mcp::{
     Ctx, ErrKind, McpBackend, McpError, McpResult, RouteCall, ServiceCode,
     dispatch_mcp_with_read_only, is_memory_read_only_env,
@@ -118,6 +118,11 @@ impl<P: Send + Sync + 'static> Adapter<'_, P> {
             body: &rc.body,
             url: &url,
         };
+        if route.key == "POST /v1/graphs/{graph}/apply" {
+            graphs::require_playbook_steps(self.b, &call)
+                .await
+                .map_err(fail_err)?;
+        }
         match <ServiceBackend as Backend<P>>::call(self.b, &call)
             .await
             .map_err(fail_err)?

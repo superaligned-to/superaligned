@@ -4,6 +4,10 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+### Fixes
+
+- **playbooks:** A playbook without steps no longer appears in lists, recalls, duplicates or reuse, and agents can no longer save one
+
 ## [0.6.30] - 2026-12-26
 
 ### Performance

@@ -768,9 +768,8 @@ fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
     }
 }
 
-fn parse_apply_request(c: &Call<'_>) -> Result<ApplyRequest, Fail> {
-    let body = c
-        .body
+fn parse_apply_request(body: &Value) -> Result<ApplyRequest, Fail> {
+    let body = body
         .as_object()
         .ok_or_else(|| Fail::range("request body must be a JSON object"))?;
     let raw_ops = body
@@ -792,6 +791,19 @@ fn parse_apply_request(c: &Call<'_>) -> Result<ApplyRequest, Fail> {
         agent: opt_str(body, "agent")?,
         operations,
     })
+}
+
+pub(super) async fn require_playbook_steps<P>(
+    b: &ServiceBackend,
+    c: &Call<'_, P>,
+) -> Result<(), Fail> {
+    let write = c.permit::<Write>()?;
+    let req = parse_apply_request(c.body)?;
+    b.graph_service(c.graph.as_str())
+        .await?
+        .require_playbook_steps(write, &req)
+        .await
+        .map_err(|f| fail_of(&f))
 }
 
 fn parse_ontology_import(c: &Call<'_>) -> Result<OntologyDocument, Fail> {
@@ -1212,7 +1224,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
             async {
                 let write = c.permit::<Write>()?;
                 let lifecycle = c.permit::<Lifecycle>().ok();
-                let req = parse_apply_request(c)?;
+                let req = parse_apply_request(c.body)?;
                 let svc = b.graph_service(graph_name).await?;
                 let outcome = svc
                     .apply_batch(Some(write), lifecycle, &req)

@@ -191,6 +191,10 @@ fn custom_ontology_dynamically_substitutes_types_edges_and_custom_properties() {
             "missing custom token {expected:?} in:\n{section}"
         );
     }
+    assert!(
+        section.contains("a runbook without a stage is refused"),
+        "{section}"
+    );
     for default_only in ["starts_at", "guarded_by", "depends_on", "on_failure"] {
         assert!(
             !section.contains(default_only),

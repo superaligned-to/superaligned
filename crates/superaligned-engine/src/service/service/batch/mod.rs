@@ -1897,6 +1897,67 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         })
     }
 
+    pub async fn require_playbook_steps(
+        &self,
+        permit: Permit<'_, Write>,
+        req: &ApplyRequest,
+    ) -> Result<(), Fault> {
+        self.check_graph(permit)?;
+        let Some(spec) = self.ontology.schema.composite_spec() else {
+            return Ok(());
+        };
+        let Some(entry) = spec.entry_edges.first() else {
+            return Ok(());
+        };
+        let mut cache = BatchLookupCache::default();
+        for op in &req.operations {
+            let BatchOp::AddNode(node) = op else {
+                continue;
+            };
+            if !spec.is_root_type(&node.kind) || attaches_entry(req, &spec, node.ref_id.as_deref())
+            {
+                continue;
+            }
+            let props =
+                normalize_entity_properties(&self.ontology.vocab, &node.kind, &node.properties);
+            let matched = match &node.condition {
+                NodeCondition::Always => None,
+                NodeCondition::IfAbsentByName => {
+                    self.find_existing_node_by_name(
+                        &mut cache,
+                        &node.kind,
+                        &props,
+                        node.valid_at.as_deref(),
+                        node.invalid_at.as_deref(),
+                    )
+                    .await?
+                }
+                NodeCondition::IfAbsentByFields { fields } => {
+                    self.find_existing_node_by_fields(&mut cache, &node.kind, &props, fields)
+                        .await?
+                }
+            };
+            let held = match matched {
+                Some(held) => Some(held),
+                None => {
+                    self.find_cached_upsert_target(&mut cache, &node.kind, &props)
+                        .await?
+                }
+            };
+            if let Some(held) = held
+                && self.is_playbook(&held.id).await?
+            {
+                continue;
+            }
+            let item = spec.item_types.first().map_or("step", String::as_str);
+            return Err(Fault::bad_request(format!(
+                "a new {} needs its steps: in this batch, give it a ref_id, add its {item} nodes, and add a {entry} edge from it to the first {item}",
+                node.kind
+            )));
+        }
+        Ok(())
+    }
+
     async fn find_cached_upsert_target(
         &self,
         cache: &mut BatchLookupCache,

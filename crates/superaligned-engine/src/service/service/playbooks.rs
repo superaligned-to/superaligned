@@ -797,6 +797,9 @@ impl CompositeIndex {
                     cur = candidates[0].to.clone();
                 }
             }
+            if chain.is_empty() && !spec.entry_edges.is_empty() {
+                continue;
+            }
 
             let root_edges = edges_by_src.get(&root.id);
             let mut root_guards = Vec::new();
@@ -1301,6 +1304,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         self.projections.composite(&*self.storage).await
     }
 
+    pub(crate) async fn is_playbook(&self, id: &str) -> Result<bool, Fault> {
+        Ok(self
+            .composite_index()
+            .await?
+            .is_some_and(|index| index.by_id.contains_key(id)))
+    }
+
     pub async fn list_playbooks(
         &self,
         permit: Permit<'_, Read>,
@@ -1453,6 +1463,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 "outcome must be one of succeeded, failed, recovered, stale, dormant; got {:?}",
                 req.outcome
             )));
+        }
+        if !self.is_playbook(id).await? {
+            return Err(Fault::not_found(format!("playbook {id} not found")));
         }
 
         let agent = req
@@ -1852,6 +1865,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let Some(spec) = self.ontology.schema.composite_spec() else {
             return Err(Fault::not_found(format!("playbook {keep_id} not found")));
         };
+        if !self.is_playbook(keep_id).await? {
+            return Err(Fault::not_found(format!("playbook {keep_id} not found")));
+        }
         let namespace = self.graph().as_str().to_owned();
         let lock = format!("write:{}", sha256_hex(&namespace));
         let held_fault: Mutex<Option<Fault>> = Mutex::new(None);

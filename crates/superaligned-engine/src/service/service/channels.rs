@@ -795,6 +795,9 @@ async fn build_generic_channel<S: StorageLike>(
                     cur = candidates[0].to.clone();
                 }
             }
+            if is_composite_channel && chain.is_empty() && !spec.entry_edges.is_empty() {
+                continue;
+            }
         }
 
         let root_edges = edges_by_src.get(&root.id).map(Vec::as_slice).unwrap_or(&[]);

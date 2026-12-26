@@ -680,9 +680,17 @@ async fn internal_playbook_and_reuse_routes_enforce_graph_scopes() {
             "operations": [
                 {
                     "op": "add_node",
+                    "ref_id": "alpha",
                     "type": "playbook",
                     "properties": { "name": "Alpha Runbook" }
-                }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "alpha_step",
+                    "type": "step",
+                    "properties": { "title": "Check", "action": "make check", "order": 1 }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "alpha", "to": "alpha_step" }
             ]
         })),
     )
@@ -1749,6 +1757,18 @@ async fn guard_dedup_deep_chain_delete_and_batch_staleness() {
             "from": format!("pb_s{i}"),
             "to": "shared_dep"
         }));
+        batch_stale_ops.push(json!({
+            "op": "add_node",
+            "ref_id": format!("pb_s{i}_step"),
+            "type": "step",
+            "properties": { "title": "Call auth", "action": format!("curl auth/{i}"), "order": 1 }
+        }));
+        batch_stale_ops.push(json!({
+            "op": "add_edge",
+            "type": "starts_at",
+            "from": format!("pb_s{i}"),
+            "to": format!("pb_s{i}_step")
+        }));
     }
     let batch_res = json_ok(
         port,
@@ -2607,9 +2627,17 @@ async fn reextracted_playbook_upserts_by_name_and_workspace_and_replaces_steps()
                 },
                 {
                     "op": "add_node",
+                    "ref_id": "platform",
                     "type": "playbook",
                     "properties": {"name": "Desktop release", "workspace": "superaligned-platform"}
-                }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "platform_step",
+                    "type": "step",
+                    "properties": {"title": "Tag", "action": "git tag v1", "order": 1}
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "platform", "to": "platform_step" }
             ]
         })),
     )
@@ -2633,6 +2661,278 @@ async fn reextracted_playbook_upserts_by_name_and_workspace_and_replaces_steps()
         .find(|p| p["id"] == json!(pb_id))
         .unwrap_or_else(|| panic!("kept playbook"));
     assert_eq!(kept["steps"].as_array().map(Vec::len), Some(1));
+
+    live.stop().await;
+}
+
+async fn playbook_ids(port: u16, graph: &str) -> Vec<String> {
+    let listed = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/internal/graphs/{graph}/playbooks?lifecycle=all"),
+        None,
+    )
+    .await;
+    let ids: Vec<String> = listed["playbooks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p["id"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(listed["summary"]["total"], json!(ids.len()), "{listed}");
+    ids
+}
+
+#[tokio::test]
+async fn a_playbook_without_steps_stays_hidden_until_its_steps_arrive() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let props = json!({
+        "name": "Restore Billing Backup",
+        "intent": "Restore the billing database from the nightly backup",
+        "workspace": "billing"
+    });
+    let created = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "operations": [
+                { "op": "add_node", "type": "playbook", "properties": props },
+                {
+                    "op": "add_node",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Restore the Billing Backup",
+                        "intent": "Restore the billing database from the nightly backup",
+                        "workspace": "ops"
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "type": "step",
+                    "properties": { "title": "Fetch", "action": "aws s3 cp latest.dump .", "order": 1 }
+                }
+            ]
+        })),
+    )
+    .await;
+    let id = |i: usize| {
+        created["results"][i]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{created}"))
+            .to_owned()
+    };
+    let (pb, bare, step) = (id(0), id(1), id(2));
+    let recall = json!({
+        "prompt": "how do I restore the billing database from the nightly backup",
+        "workspace": "billing"
+    });
+
+    assert_eq!(playbook_ids(port, "default").await, Vec::<String>::new());
+    let dups = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks/duplicates",
+        None,
+    )
+    .await;
+    assert_eq!(dups["groups"], json!([]));
+    let hidden = json_ok(port, None, "POST", "/v1/recalls", Some(recall.clone())).await;
+    assert!(hidden.get("playbookIds").is_none(), "{hidden}");
+    for (action, body) in [
+        ("report", json!({ "outcome": "succeeded" })),
+        ("merge", json!({ "duplicateId": bare })),
+    ] {
+        let res = req(
+            port,
+            None,
+            "POST",
+            &format!("/v1/internal/graphs/default/playbooks/{pb}/{action}"),
+            Some(body),
+        )
+        .await;
+        assert_eq!(res.status, 404, "{action}: {}", res.body);
+        assert!(res.body.contains(&pb), "{action}: {}", res.body);
+    }
+    let node = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{pb}"),
+        None,
+    )
+    .await;
+    assert!(
+        !node.to_string().contains("\"success_count\":1"),
+        "a refused report changed the node: {node}"
+    );
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "operations": [{ "op": "add_edge", "type": "starts_at", "from": pb, "to": step }]
+        })),
+    )
+    .await;
+    assert_eq!(playbook_ids(port, "default").await, vec![pb.clone()]);
+    let shown = json_ok(port, None, "POST", "/v1/recalls", Some(recall)).await;
+    assert_eq!(shown["playbookIds"], json!([pb]), "{shown}");
+
+    let del = json_ok(
+        port,
+        None,
+        "DELETE",
+        &format!("/v1/internal/graphs/default/playbooks/{bare}"),
+        None,
+    )
+    .await;
+    assert_eq!(del["ok"], json!(true));
+    let gone = req(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/default/nodes/{bare}"),
+        None,
+    )
+    .await;
+    assert_eq!(gone.status, 404);
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn a_schema_without_entry_edges_keeps_its_composites() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    for (path, body) in [
+        (
+            "/v1/graphs",
+            json!({ "name": "onto_notes", "schema": "metamodel" }),
+        ),
+        (
+            "/v1/graphs/onto_notes/schema/import",
+            json!({
+                "name": "notes",
+                "node_types": [
+                    { "name": "fact", "kind": "category", "fallback": true },
+                    {
+                        "name": "checklist",
+                        "role": "composite",
+                        "properties": [{ "name": "name", "value_type": "string", "required": true }]
+                    }
+                ],
+                "edge_types": [{ "name": "needs", "role": "dependency" }]
+            }),
+        ),
+        (
+            "/v1/graphs",
+            json!({ "name": "notes", "schema": "onto_notes" }),
+        ),
+    ] {
+        let _ = json_ok(port, None, "POST", path, Some(body)).await;
+    }
+
+    let made = mcp_call(
+        port,
+        None,
+        "batch",
+        json!({
+            "graph": "notes",
+            "operations": [
+                { "op": "add_node", "type": "checklist", "properties": { "name": "Travel" } }
+            ]
+        }),
+    )
+    .await;
+    let id = made["results"][0]["id"].as_str().unwrap_or_default();
+    assert_eq!(playbook_ids(port, "notes").await, vec![id.to_owned()]);
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_cannot_save_a_playbook_without_steps() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let batch = |ops: Value| {
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "batch", "arguments": { "operations": ops, "agent": "codex" } }
+        })
+    };
+    let playbook = |intent: &str| {
+        json!({
+            "op": "add_node",
+            "ref_id": "pb",
+            "type": "playbook",
+            "properties": { "name": "Ship Docs", "workspace": "docs", "intent": intent }
+        })
+    };
+    let step = json!({
+        "op": "add_node",
+        "ref_id": "s1",
+        "type": "step",
+        "properties": { "title": "Build", "action": "pnpm build", "order": 1 }
+    });
+    let entry = json!({ "op": "add_edge", "type": "starts_at", "from": "$pb", "to": "$s1" });
+
+    for ops in [
+        json!([playbook("Publish the docs")]),
+        json!([playbook("Publish the docs"), step]),
+    ] {
+        let refused = json_ok(port, None, "POST", "/mcp", Some(batch(ops))).await;
+        let text = refused.to_string();
+        assert!(text.contains("a new playbook needs its steps"), "{text}");
+        assert!(text.contains("starts_at"), "{text}");
+    }
+    let nodes = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/graphs/default/nodes?type=playbook",
+        None,
+    )
+    .await;
+    assert_eq!(nodes["nodes"], json!([]), "a refused batch left a node");
+
+    let made = mcp_call(
+        port,
+        None,
+        "batch",
+        json!({ "operations": [playbook("Publish the docs"), step, entry] }),
+    )
+    .await;
+    let id = made["results"][0]["id"].as_str().unwrap_or_default();
+    assert_eq!(playbook_ids(port, "default").await, vec![id.to_owned()]);
+
+    let updated = mcp_call(
+        port,
+        None,
+        "batch",
+        json!({ "operations": [playbook("Publish the docs to production")] }),
+    )
+    .await;
+    assert_eq!(updated["results"][0]["id"], json!(id));
+    let view = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks",
+        None,
+    )
+    .await;
+    let text = view.to_string();
+    assert!(text.contains("Publish the docs to production"), "{text}");
+    assert!(text.contains("pnpm build"), "{text}");
 
     live.stop().await;
 }
@@ -2707,7 +3007,14 @@ async fn duplicates_report_groups_near_duplicates_and_merge_folds_them() {
                         "intent": "Rotate Postgres passwords in vault",
                         "workspace": "rhighs"
                     }
-                }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "oa",
+                    "type": "step",
+                    "properties": {"title": "Rotate", "action": "vault write database/rotate-root", "order": 1}
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "other", "to": "oa" }
             ]
         })),
     )
