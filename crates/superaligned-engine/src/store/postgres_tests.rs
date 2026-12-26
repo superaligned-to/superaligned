@@ -742,6 +742,51 @@ async fn a_graph_without_a_valid_index_gets_it_after_it_opens() {
 }
 
 #[tokio::test]
+async fn a_missing_index_is_built_once_another_session_lets_go_of_the_lock() {
+    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
+        eprintln!("index lock test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let schema = format!("test_idx_lock_{}", uuid::Uuid::new_v4().simple());
+    let (client, driver) = crate::store::tests_support::connect(&url).await;
+    let client = super::client::Client::new(client);
+    let store = pg_test_store(&url, &schema).await;
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    client
+        .batch_execute(&format!(
+            "set search_path to {schema}; drop index nodes_revision_from; \
+             select pg_advisory_lock(hashtextextended('memory:indexes:{schema}', 0))"
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let store = pg_test_store(&url, &schema).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(
+        schema::missing_indexes(&client).await.ok(),
+        Some(vec!["nodes_revision_from".to_owned()])
+    );
+    client
+        .batch_execute("select pg_advisory_unlock_all()")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut built = false;
+    for _ in 0..100 {
+        built = schema::missing_indexes(&client).await.ok() == Some(vec![]);
+        if built {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(built);
+
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    drop(client);
+    let _ = driver.await;
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+}
+
+#[tokio::test]
 async fn a_graph_of_an_earlier_release_gets_the_embedding_revision_when_it_opens() {
     let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
         eprintln!("embedding revision test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
