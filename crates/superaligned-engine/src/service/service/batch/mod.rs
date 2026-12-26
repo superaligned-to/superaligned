@@ -365,12 +365,45 @@ pub struct ApplyOutcome {
     pub results: Vec<BatchOpResult>,
 }
 
+#[derive(Serialize, Deserialize)]
+struct StoredOutcome {
+    #[serde(flatten)]
+    outcome: ApplyOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    request_hash: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+struct ReplayKey<'a> {
+    fingerprint: &'a str,
+    request_hash: Option<&'a str>,
+}
+
+impl ReplayKey<'_> {
+    fn payload(&self, outcome: &ApplyOutcome) -> Result<String, serde_json::Error> {
+        serde_json::to_string(&StoredOutcome {
+            outcome: outcome.clone(),
+            request_hash: self.request_hash.map(str::to_owned),
+        })
+    }
+}
+
 impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn apply_batch(
         &self,
         write: Option<Permit<'_, Write>>,
         lifecycle: Option<Permit<'_, Lifecycle>>,
         req: &ApplyRequest,
+    ) -> Result<ApplyOutcome, Fault> {
+        self.apply_request(write, lifecycle, req, None).await
+    }
+
+    pub async fn apply_request(
+        &self,
+        write: Option<Permit<'_, Write>>,
+        lifecycle: Option<Permit<'_, Lifecycle>>,
+        req: &ApplyRequest,
+        request_hash: Option<&str>,
     ) -> Result<ApplyOutcome, Fault> {
         if let Some(w) = write {
             self.check_graph(w)?;
@@ -392,6 +425,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .map(str::trim)
             .filter(|k| !k.is_empty())
             .map(|k| format!("{namespace}\u{0}batch\u{0}{k}"));
+        let replay_key = fingerprint.as_deref().map(|fingerprint| ReplayKey {
+            fingerprint,
+            request_hash,
+        });
 
         let lock = format!("write:{}", sha256_hex(&namespace));
         let held_fault: Mutex<Option<Fault>> = Mutex::new(None);
@@ -426,7 +463,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 &lock,
                 Box::pin(async {
                     match self
-                        .execute_batch_tx(req, &namespace, &actor, &policy, fingerprint.as_deref())
+                        .execute_batch_tx(req, &namespace, &actor, &policy, replay_key)
                         .await
                     {
                         Ok(outcome) => Ok(outcome),
@@ -470,10 +507,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let revision = self.storage.memory_revision().await?;
         outcome.revision = revision;
 
-        if let Some(fp) = &fingerprint
-            && let Ok(payload) = serde_json::to_string(&outcome)
+        if let Some(key) = &replay_key
+            && let Ok(payload) = key.payload(&outcome)
         {
-            let _ = self.storage.idem_put(fp, &payload).await;
+            let _ = self.storage.idem_put(key.fingerprint, &payload).await;
         }
 
         if changed {
@@ -489,12 +526,21 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         namespace: &str,
         actor: &Actor,
         policy: &WritePolicy,
-        fingerprint: Option<&str>,
+        replay_key: Option<ReplayKey<'_>>,
     ) -> Result<(ApplyOutcome, bool), Fault> {
-        if let Some(fp) = fingerprint
-            && let Some(raw) = self.storage.idem_get(fp).await?
+        if let Some(key) = replay_key
+            && let Some(raw) = self.storage.idem_get(key.fingerprint).await?
         {
-            if let Ok(mut cached) = serde_json::from_str::<ApplyOutcome>(&raw) {
+            if let Ok(stored) = serde_json::from_str::<StoredOutcome>(&raw) {
+                if let (Some(held), Some(sent)) = (stored.request_hash.as_deref(), key.request_hash)
+                    && held != sent
+                {
+                    return Err(Fault::service(
+                        ServiceCode::Conflict,
+                        "idempotency_key was already used with a different request body",
+                    ));
+                }
+                let mut cached = stored.outcome;
                 cached.idempotent_replay = true;
                 return Ok((cached, false));
             }
@@ -1234,10 +1280,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             idempotent_replay: false,
             results,
         };
-        if let Some(fp) = fingerprint {
-            let payload =
-                serde_json::to_string(&outcome).map_err(|e| Fault::internal(e.to_string()))?;
-            self.storage.idem_put(fp, &payload).await?;
+        if let Some(key) = replay_key {
+            let payload = key
+                .payload(&outcome)
+                .map_err(|e| Fault::internal(e.to_string()))?;
+            self.storage.idem_put(key.fingerprint, &payload).await?;
         }
 
         Ok((outcome, any_changed))

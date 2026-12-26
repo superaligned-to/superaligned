@@ -1,4 +1,5 @@
 use crate::core::access::{CatalogScope, Erase, GraphName, Lifecycle, OntologyAdmin, Read, Write};
+use crate::core::content_hash::sha256_hex;
 use crate::core::graph::types::{Edge, Node};
 use crate::core::ontology::{CreateGraphOntology, GraphOntology, OntologyDocument};
 use crate::core::search::nodes::is_visible;
@@ -793,6 +794,15 @@ fn parse_apply_request(body: &Value) -> Result<ApplyRequest, Fail> {
     })
 }
 
+fn request_hash(body: &Value) -> Option<String> {
+    body.get("idempotency_key").filter(|key| !key.is_null())?;
+    let mut fields = body.as_object()?.clone();
+    fields.shift_remove("idempotency_key");
+    let mut canonical = Value::Object(fields);
+    canonical.sort_all_objects();
+    Some(sha256_hex(&canonical.to_string()))
+}
+
 pub(super) async fn require_playbook_steps<P>(
     b: &ServiceBackend,
     c: &Call<'_, P>,
@@ -1227,7 +1237,12 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                 let req = parse_apply_request(c.body)?;
                 let svc = b.graph_service(graph_name).await?;
                 let outcome = svc
-                    .apply_batch(Some(write), lifecycle, &req)
+                    .apply_request(
+                        Some(write),
+                        lifecycle,
+                        &req,
+                        request_hash(c.body).as_deref(),
+                    )
                     .await
                     .map_err(fault)?;
                 let rev = svc
