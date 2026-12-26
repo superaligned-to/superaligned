@@ -3,10 +3,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Instant;
 
-use tokio_postgres::{Client, Row};
+use tokio_postgres::Row;
 
 use crate::core::search::vector::VectorHit;
 use crate::store::port::{EntityVectorHit, StoreError};
+use crate::store::postgres::client::Client;
 use crate::store::postgres::embeddings::{CHECKED, LABEL};
 use crate::store::postgres::vectors::{Packed, Scan, row_packed, top, top_entities};
 use crate::store::postgres::{Backend, store_error};
@@ -176,7 +177,7 @@ impl Set {
 
     async fn all(client: &Client, model_id: &str, prev: &Self) -> Result<Self, StoreError> {
         let rows = client
-            .query(&*ALL, &[&model_id])
+            .query(&ALL, &[&model_id])
             .await
             .map_err(store_error)?;
         let known = rows
@@ -191,7 +192,7 @@ impl Set {
         let last = prev.set.0.values().map(|u| u.at).max().unwrap_or(0);
         let from = last.saturating_sub(OVERLAP_US);
         let rows = client
-            .query(&*CHANGED, &[&model_id, &prev.stamp.rev, &from])
+            .query(&CHANGED, &[&model_id, &prev.stamp.rev, &from])
             .await
             .map_err(store_error)?;
         Self::clone(&prev.set).read(client, model_id, &rows).await

@@ -153,7 +153,7 @@ impl Backend {
         let work = self.work_client().await?;
         let row = work
             .client()
-            .query_one(&*HAS_CURRENT, &[&model_id])
+            .query_one(&HAS_CURRENT, &[&model_id])
             .await
             .map_err(store_error)?;
         Ok(row.get(0))
@@ -241,7 +241,7 @@ impl Backend {
         let work = self.work_client().await?;
         let rows = work
             .client()
-            .query(&*LIST_PENDING, &[&model_id, &lim])
+            .query(&LIST_PENDING, &[&model_id, &lim])
             .await
             .map_err(store_error)?;
         Ok(rows
@@ -261,7 +261,7 @@ impl Backend {
         let work = self.work_client().await?;
         let row = work
             .client()
-            .query_one(&*EMBEDDING_STATS, &[&model_id])
+            .query_one(&EMBEDDING_STATS, &[&model_id])
             .await
             .map_err(store_error)?;
         let total_live = u64::try_from(row.get::<_, i64>(0)).unwrap_or(0);

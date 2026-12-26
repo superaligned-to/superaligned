@@ -4,9 +4,9 @@ use crate::core::graph::types::{GraphStats, Node};
 use crate::core::search::nodes::Cmp;
 use crate::core::types::SourceNode;
 use serde_json::Value;
-use tokio_postgres::types::ToSql;
 
 use super::aliases::ALIAS;
+use super::client::Param;
 use super::derive::Scope;
 use super::record::{Counters, NODE_COLUMNS, file_of, json, node_of, object};
 use super::{Backend, PostgresStorage, fresh_id, store_error};
@@ -195,7 +195,7 @@ impl<'a> NodeColumns<'a> {
         })
     }
 
-    fn params(&self) -> [&(dyn ToSql + Sync); 7] {
+    fn params(&self) -> [&dyn Param; 7] {
         [
             &self.ids,
             &self.kinds,
@@ -355,7 +355,7 @@ impl PostgresStorage {
             return Ok((self.nodes_at(ask.revision).await?, true));
         }
         let limit = i64::try_from(cap).unwrap_or(i64::MAX);
-        let mut params: Vec<&(dyn ToSql + Sync)> = Vec::new();
+        let mut params: Vec<&dyn Param> = Vec::new();
         let at = match &ask.revision {
             Some(rev) => {
                 params.push(rev);
@@ -461,7 +461,7 @@ select id, revision_from from nodes where {} order by {order}id collate \"C\" li
         let limit_i64 = limit.map(|cap| i64::try_from(cap).unwrap_or(i64::MAX));
         let offset_i64 = offset.map(|skip| i64::try_from(skip).unwrap_or(i64::MAX));
         let mut conds: Vec<String> = Vec::new();
-        let mut params: Vec<&(dyn ToSql + Sync)> = Vec::new();
+        let mut params: Vec<&dyn Param> = Vec::new();
         if let Some(ref r) = rev {
             params.push(r);
             let p = params.len();

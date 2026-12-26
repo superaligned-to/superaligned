@@ -8,8 +8,8 @@ use crate::core::json::num;
 use crate::core::types::ImportanceScore;
 use crate::core::vocab::{EdgeRole, Vocabulary};
 use serde_json::Value;
-use tokio_postgres::Client;
 
+use super::client::Client;
 use super::derive::{DERIVED, Scope};
 use super::edges::{EDGE_COLUMNS, edge_of};
 use super::record::{Counters, NODE_COLUMNS, file_of, node_of};

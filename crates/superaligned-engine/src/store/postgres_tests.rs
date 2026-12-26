@@ -678,6 +678,7 @@ async fn a_graph_without_a_valid_entity_index_gets_one_after_it_opens() {
     };
     let schema = format!("test_entity_idx_{}", uuid::Uuid::new_v4().simple());
     let (client, driver) = crate::store::tests_support::connect(&url).await;
+    let client = super::client::Client::new(client);
     let set_path = format!("set search_path to \"{schema}\"");
     let store = pg_test_store(&url, &schema).await;
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
