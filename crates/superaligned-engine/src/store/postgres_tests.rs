@@ -671,9 +671,9 @@ async fn schema_v16_migrates_to_v17_with_usage_counters() {
 }
 
 #[tokio::test]
-async fn a_graph_without_a_valid_entity_index_gets_one_after_it_opens() {
+async fn a_graph_without_a_valid_index_gets_it_after_it_opens() {
     let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
-        eprintln!("entity index test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
+        eprintln!("index test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
         return;
     };
     let schema = format!("test_entity_idx_{}", uuid::Uuid::new_v4().simple());
@@ -686,21 +686,30 @@ async fn a_graph_without_a_valid_entity_index_gets_one_after_it_opens() {
         .batch_execute(&set_path)
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(schema::has_entity_index(&client).await.ok(), Some(true));
+    assert_eq!(schema::missing_indexes(&client).await.ok(), Some(vec![]));
 
-    for damage in [
-        "drop index nodes_entity_key",
-        "update pg_index set indisvalid = false where indexrelid = to_regclass('nodes_entity_key')",
+    for (damage, missing) in [
+        ("drop index nodes_entity_key", vec!["nodes_entity_key"]),
+        (
+            "update pg_index set indisvalid = false where indexrelid = to_regclass('nodes_entity_key')",
+            vec!["nodes_entity_key"],
+        ),
+        (
+            "drop index nodes_revision_from, nodes_revision_to",
+            vec!["nodes_revision_from", "nodes_revision_to"],
+        ),
     ] {
         client
             .batch_execute(damage)
             .await
             .unwrap_or_else(|e| panic!("{damage}: {e}"));
-        assert_eq!(schema::has_entity_index(&client).await.ok(), Some(false));
+        let mut found = schema::missing_indexes(&client).await.unwrap_or_default();
+        found.sort();
+        assert_eq!(found, missing);
         let store = pg_test_store(&url, &schema).await;
         let mut built = false;
         for _ in 0..100 {
-            built = schema::has_entity_index(&client).await.ok() == Some(true);
+            built = schema::missing_indexes(&client).await.ok() == Some(vec![]);
             if built {
                 break;
             }

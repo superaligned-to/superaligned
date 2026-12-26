@@ -77,11 +77,11 @@ pub(super) async fn open_store(
     open_with_pool(pool, true, schema, graph).await
 }
 
-async fn build_entity_index(pool: Arc<Pool>, schema: String) {
+async fn build_missing_indexes(pool: Arc<Pool>, schema: String) {
     let _turn = pool.index_turn.lock().await;
     let built = async {
         let mut conn = pool.acquire(&schema).await?;
-        schema::build_entity_index(conn.client(), &schema).await?;
+        schema::build_missing_indexes(conn.client(), &schema).await?;
         conn.keep();
         Ok::<(), StoreError>(())
     }
@@ -91,7 +91,7 @@ async fn build_entity_index(pool: Arc<Pool>, schema: String) {
     {
         crate::core::log::warn(
             "store",
-            "the index on entity names could not be built; saves about an entity stay slower",
+            "an index could not be built; saves and recalls stay slower",
             &[
                 ("schema", serde_json::Value::String(schema)),
                 ("error", serde_json::Value::String(err.to_string())),
@@ -118,7 +118,9 @@ async fn open_with_pool(
             schema::rename_legacy(migration.client()).await?;
         }
         let identity = schema::migrate(&migration.client_arc(), &schema).await?;
-        let indexed = schema::has_entity_index(migration.client()).await?;
+        let indexed = schema::missing_indexes(migration.client())
+            .await?
+            .is_empty();
         if let Some(vs) = schema::detect_pgvector(migration.client()).await? {
             schema::add_vector_column(migration.client(), &vs).await?;
             let _ = pool
@@ -146,7 +148,7 @@ async fn open_with_pool(
     migration.keep();
     drop(migration);
     if !indexed {
-        tokio::spawn(build_entity_index(Arc::clone(&pool), schema.clone()));
+        tokio::spawn(build_missing_indexes(Arc::clone(&pool), schema.clone()));
     }
     let locked = Arc::clone(&pool.locked);
     let backend = Arc::new(Backend {
