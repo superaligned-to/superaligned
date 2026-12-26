@@ -340,8 +340,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                 let sync = bflag(body, "sync");
                 let g = b.graph_service(&target_name).await?;
                 if rebuild {
-                    g.embeddings()
-                        .clear_graph(&target_name, g.storage())
+                    g.clear_embeddings()
                         .await
                         .map_err(|e| Fail::other(e.to_string()))?;
                 }
@@ -373,8 +372,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     .require(crate::core::access::Scope::Erase, &graph_name)?;
                 let g = b.graph_service(&target_name).await?;
                 let removed = g
-                    .embeddings()
-                    .clear_graph(&target_name, g.storage())
+                    .clear_embeddings()
                     .await
                     .map_err(|e| Fail::other(e.to_string()))?;
                 Ok(Out::Json(serde_json::json!({
