@@ -6,7 +6,7 @@ use std::time::Instant;
 use tokio_postgres::Row;
 
 use crate::core::search::vector::VectorHit;
-use crate::store::port::{EntityVectorHit, StoreError};
+use crate::store::port::{EmbeddingStamp, EntityVectorHit, StoreError};
 use crate::store::postgres::client::Client;
 use crate::store::postgres::embeddings::{CHECKED, LABEL};
 use crate::store::postgres::vectors::{Packed, Scan, row_packed, top, top_entities};
@@ -16,9 +16,10 @@ const MAX_BYTES: u64 = 192 * 1024 * 1024;
 const ROW_BYTES: usize = 160;
 const OVERLAP_US: i64 = 60_000_000;
 
-const STAMP: &str = "select s.revision, e.n, e.at, e.bytes from schema_version s, \
-(select count(*) as n, coalesce(sum((extract(epoch from updated_at) * 1000000)::bigint), 0)::text as at, \
-coalesce(sum(dims), 0)::bigint * 2 as bytes from memory_embeddings where model_id = $1) e where s.singleton";
+const STAMP: &str = "select s.identity::text, s.revision, e.revision from schema_version s, embedding_revision e where s.singleton and e.singleton";
+
+const TALLY: &str = "select count(*), coalesce(sum((extract(epoch from updated_at) * 1000000)::bigint), 0)::text, \
+coalesce(sum(dims), 0)::bigint * 2 from memory_embeddings where model_id = $1";
 
 static ROWS: LazyLock<String> = LazyLock::new(|| {
     format!(
@@ -42,11 +43,33 @@ union select node_id from memory_embeddings where model_id = $1 and updated_at >
 const UNITS: &str =
     "select node_id, dims, vec from memory_embeddings where model_id = $1 and node_id = any($2)";
 
-#[derive(PartialEq)]
-struct Stamp {
-    rev: i64,
+struct Tally {
     count: i64,
     at: String,
+    bytes: u64,
+}
+
+impl Tally {
+    async fn read(client: &Client, model_id: &str) -> Result<Self, StoreError> {
+        let row = client
+            .query_one(TALLY, &[&model_id])
+            .await
+            .map_err(store_error)?;
+        Ok(Self {
+            count: row.get(0),
+            at: row.get(1),
+            bytes: u64::try_from(row.get::<_, i64>(2)).unwrap_or(0),
+        })
+    }
+}
+
+async fn read_stamp(client: &Client) -> Result<EmbeddingStamp, StoreError> {
+    let row = client.query_one(STAMP, &[]).await.map_err(store_error)?;
+    Ok(EmbeddingStamp {
+        identity: row.get(0),
+        revision: row.get(1),
+        vectors: row.get(2),
+    })
 }
 
 #[derive(Clone)]
@@ -61,8 +84,8 @@ pub(super) struct Set(HashMap<String, Unit>);
 
 struct Checked {
     at: Instant,
-    stamp: Stamp,
-    set: Arc<Set>,
+    stamp: EmbeddingStamp,
+    set: Option<Arc<Set>>,
 }
 
 #[derive(Default)]
@@ -131,9 +154,13 @@ impl Set {
             .sum()
     }
 
-    fn agrees(&self, stamp: &Stamp) -> bool {
+    fn agrees(&self, tally: &Tally) -> bool {
         let at: i128 = self.0.values().map(|u| i128::from(u.at)).sum();
-        i64::try_from(self.0.len()) == Ok(stamp.count) && at.to_string() == stamp.at
+        i64::try_from(self.0.len()) == Ok(tally.count) && at.to_string() == tally.at
+    }
+
+    pub(super) fn has_vectors(&self) -> bool {
+        self.0.values().any(|u| u.vec.is_some())
     }
 
     async fn read(
@@ -188,14 +215,53 @@ impl Set {
         Self(known).read(client, model_id, &rows).await
     }
 
-    async fn changed(client: &Client, model_id: &str, prev: &Checked) -> Result<Self, StoreError> {
-        let last = prev.set.0.values().map(|u| u.at).max().unwrap_or(0);
-        let from = last.saturating_sub(OVERLAP_US);
+    async fn changed(
+        client: &Client,
+        model_id: &str,
+        prev: &Self,
+        revision: i64,
+        vectors_too: bool,
+    ) -> Result<Self, StoreError> {
+        let from = vectors_too.then(|| {
+            let last = prev.0.values().map(|u| u.at).max().unwrap_or(0);
+            last.saturating_sub(OVERLAP_US)
+        });
         let rows = client
-            .query(&CHANGED, &[&model_id, &prev.stamp.rev, &from])
+            .query(&CHANGED, &[&model_id, &revision, &from])
             .await
             .map_err(store_error)?;
-        Self::clone(&prev.set).read(client, model_id, &rows).await
+        prev.clone().read(client, model_id, &rows).await
+    }
+
+    async fn after(
+        client: &Client,
+        model_id: &str,
+        stamp: &EmbeddingStamp,
+        prev: Option<&Checked>,
+        max: u64,
+    ) -> Result<Option<Self>, StoreError> {
+        let same = prev
+            .filter(|c| c.stamp.identity == stamp.identity && c.stamp.revision <= stamp.revision);
+        if let Some(c) = same.filter(|c| c.stamp.vectors == stamp.vectors) {
+            return match &c.set {
+                Some(set) => Self::changed(client, model_id, set, c.stamp.revision, false)
+                    .await
+                    .map(Some),
+                None => Ok(None),
+            };
+        }
+        let tally = Tally::read(client, model_id).await?;
+        if tally.bytes > max {
+            return Ok(None);
+        }
+        if let Some((set, c)) = same.and_then(|c| Some((c.set.as_ref()?, c))) {
+            let patched = Self::changed(client, model_id, set, c.stamp.revision, true).await?;
+            if patched.agrees(&tally) {
+                return Ok(Some(patched));
+            }
+        }
+        let known = prev.and_then(|c| c.set.clone()).unwrap_or_default();
+        Self::all(client, model_id, &known).await.map(Some)
     }
 
     pub(super) fn cosines(&self, query: &[f32], ids: &[String]) -> Vec<VectorHit> {
@@ -246,49 +312,32 @@ impl Backend {
         let slot = held.slot(&self.schema, model_id);
         let mut cur = slot.cur.lock().await;
         if let Some(c) = cur.as_ref().filter(|c| c.at > asked) {
-            return Ok(Some(Arc::clone(&c.set)));
+            return Ok(c.set.clone());
         }
         let work = self.work_client().await?;
         let client = work.client();
         let at = Instant::now();
-        let row = client
-            .query_one(STAMP, &[&model_id])
-            .await
-            .map_err(store_error)?;
-        let stamp = Stamp {
-            rev: row.get(0),
-            count: row.get(1),
-            at: row.get(2),
-        };
-        if u64::try_from(row.get::<_, i64>(3)).unwrap_or(0) > held.max {
-            *cur = None;
-            slot.bytes.store(0, Ordering::Relaxed);
-            return Ok(None);
-        }
+        let stamp = read_stamp(client).await?;
         if let Some(c) = cur.as_mut().filter(|c| c.stamp == stamp) {
             c.at = at;
-            return Ok(Some(Arc::clone(&c.set)));
+            return Ok(c.set.clone());
         }
-        let patched = match cur.as_ref().filter(|c| c.stamp.rev <= stamp.rev) {
-            Some(prev) => Some(Set::changed(client, model_id, prev).await?),
-            None => None,
-        };
-        let set = match patched.filter(|s| s.agrees(&stamp)) {
-            Some(set) => set,
-            None => {
-                let prev = cur.as_ref().map(|c| Arc::clone(&c.set)).unwrap_or_default();
-                Set::all(client, model_id, &prev).await?
-            }
-        };
-        let set = Arc::new(set);
-        slot.bytes.store(set.bytes(), Ordering::Relaxed);
+        let set = Set::after(client, model_id, &stamp, cur.as_ref(), held.max)
+            .await?
+            .map(Arc::new);
+        slot.bytes
+            .store(set.as_ref().map_or(0, |s| s.bytes()), Ordering::Relaxed);
         *cur = Some(Checked {
             at,
             stamp,
-            set: Arc::clone(&set),
+            set: set.clone(),
         });
         held.trim(&slot);
-        Ok(Some(set))
+        Ok(set)
+    }
+
+    pub(super) async fn embedding_stamp(&self) -> Result<EmbeddingStamp, StoreError> {
+        read_stamp(self.work_client().await?.client()).await
     }
 }
 

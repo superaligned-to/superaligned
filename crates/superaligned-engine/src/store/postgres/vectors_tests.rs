@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::held::Set;
 use super::memory_tests::{count, fields, finish, memory, ok, open, target};
-use super::vectors::{Scan, VectorSearch};
+use super::vectors::{Scan, VectorBackend, VectorSearch};
 use super::{PostgresStorage, PostgresStore};
 use crate::store::port::{MemoryEmbeddingRow, MemoryPatch, StorageLike, StoreError};
 
@@ -166,15 +166,17 @@ async fn same_as_a_scan(store: &PostgresStore, ids: &[String]) -> Arc<Set> {
 }
 
 #[tokio::test]
-async fn held_vectors_follow_every_change_and_match_a_scan() {
+async fn held_vectors_follow_every_change_of_any_engine_and_match_a_scan() {
     let Some((url, schema)) = target() else {
         return;
     };
+    let writer = open(&url, &schema).await;
+    let storage = writer.storage();
     let store = open(&url, &schema).await;
-    let storage = store.storage();
     let mut ids = seed(&storage).await;
     let first = same_as_a_scan(&store, &ids).await;
     assert!(Arc::ptr_eq(&first, &held(&store).await));
+    same_as_a_scan(&writer, &ids).await;
 
     ok(storage
         .write_memory(memory("mem-new", json!({}), "Backups run at night"))
@@ -219,8 +221,139 @@ async fn held_vectors_follow_every_change_and_match_a_scan() {
     assert_eq!(left[0].label, "superaligned");
 
     ok(storage.clear_memory_embeddings().await);
-    assert!(held(&store).await.nearest(&q, &ids, 10).is_empty());
+    for store in [&store, &writer] {
+        assert!(held(store).await.nearest(&q, &ids, 10).is_empty());
+        assert!(!ok(store.storage().has_embeddings(MODEL).await));
+    }
+    ok(writer.close().await);
     finish(&url, &schema, store).await;
+}
+
+async fn vectors_revision(store: &PostgresStore) -> i64 {
+    ok(store.backend().embedding_stamp().await).vectors
+}
+
+#[tokio::test]
+async fn every_committed_change_of_a_vector_raises_the_revision_once() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let storage = store.storage();
+    let mut last = vectors_revision(&store).await;
+    let ids = seed(&storage).await;
+    last += 1;
+    assert_eq!(vectors_revision(&store).await, last);
+    ok(storage
+        .write_memory(memory("mem-plain", json!({}), "Not embedded"))
+        .await);
+    assert_eq!(vectors_revision(&store).await, last);
+
+    let (old_engine, driver) = crate::store::tests_support::connect(&url).await;
+    let table = format!("{schema}.memory_embeddings");
+    let write = format!(
+        "insert into {table} (node_id, content_hash, model_id, dims, vec) \
+         select id, 'h', '{MODEL}', 4, '\\x0000000000000000' from {schema}.node_ids where id = 'mem-plain' \
+         on conflict (node_id) do update set content_hash = excluded.content_hash"
+    );
+    for (sql, raised) in [
+        (write.clone(), 1),
+        (write.clone(), 1),
+        (
+            format!(
+                "begin; {write}; {write}; delete from {table} where node_id = 'mem-plain'; commit"
+            ),
+            1,
+        ),
+        (format!("begin; {write}; rollback"), 0),
+        (format!("delete from {table} where node_id = 'nobody'"), 0),
+        (
+            format!("delete from {schema}.node_ids where id = 'mem-plain'"),
+            0,
+        ),
+        (
+            format!("delete from {schema}.node_ids where id = 'mem-tar'"),
+            1,
+        ),
+        (
+            format!("update {table} set vec = vec where node_id = 'mem-fly'"),
+            1,
+        ),
+    ] {
+        old_engine
+            .batch_execute(&sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        last += raised;
+        assert_eq!(vectors_revision(&store).await, last, "{sql}");
+    }
+
+    assert!(ok(storage.erase_node(&ids[0]).await));
+    assert_eq!(vectors_revision(&store).await, last + 1);
+    ok(storage.clear_memory_embeddings().await);
+    assert_eq!(vectors_revision(&store).await, last + 2);
+    ok(storage.clear_memory_embeddings().await);
+    assert_eq!(vectors_revision(&store).await, last + 2);
+    old_engine
+        .batch_execute(&format!("truncate table {schema}.node_ids cascade"))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(vectors_revision(&store).await, last + 3);
+    drop(old_engine);
+    let _ = driver.await;
+    finish(&url, &schema, store).await;
+}
+
+#[tokio::test]
+async fn an_unchanged_graph_is_searched_without_reading_its_vectors_again() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let scanning = open(&url, &schema).await;
+    let ids = seed(&scanning.storage()).await;
+    let indexing = open(&url, &schema).await;
+    let _ = indexing
+        .backend()
+        .pool
+        .vectors
+        .set(VectorBackend::pgvector("public".to_owned()));
+    let q = unit(&[1.0, 0.0, 0.2, 0.0]);
+    let near = ok(scanning
+        .storage()
+        .nearest_embeddings(MODEL, &q, &ids, 2)
+        .await);
+    for store in [&scanning, &indexing] {
+        assert!(ok(store.storage().has_embeddings(MODEL).await));
+    }
+
+    let (other, driver) = crate::store::tests_support::connect(&url).await;
+    other
+        .batch_execute(&format!(
+            "begin; lock table {schema}.memory_embeddings in access exclusive mode"
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let again = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        for store in [&scanning, &indexing] {
+            assert!(ok(store.storage().has_embeddings(MODEL).await));
+        }
+        ok(scanning
+            .storage()
+            .nearest_embeddings(MODEL, &q, &ids, 2)
+            .await)
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the vectors were read again"));
+    assert_eq!(again, near);
+    drop(other);
+    let _ = driver.await;
+
+    ok(scanning.storage().clear_memory_embeddings().await);
+    for store in [&scanning, &indexing] {
+        assert!(!ok(store.storage().has_embeddings(MODEL).await));
+    }
+    ok(indexing.close().await);
+    finish(&url, &schema, scanning).await;
 }
 
 #[tokio::test]
