@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::core::temporal::{is_indexable, parse_instant};
 use crate::core::types::MemoryFile;
 
@@ -72,8 +74,13 @@ pub trait MemorySource {
 
     fn read_all_memories(&self, namespace: &str) -> Vec<MemoryFile>;
 
-    fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [MemoryFile]> {
-        std::borrow::Cow::Owned(self.read_all_memories(namespace))
+    fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [Arc<MemoryFile>]> {
+        std::borrow::Cow::Owned(
+            self.read_all_memories(namespace)
+                .into_iter()
+                .map(Arc::new)
+                .collect(),
+        )
     }
 
     fn adjacent_thread_memories(&self, file: &MemoryFile) -> Vec<MemoryFile> {
@@ -83,6 +90,7 @@ pub trait MemorySource {
         let all = self.memories(namespace);
         let mut siblings: Vec<&MemoryFile> = all
             .iter()
+            .map(Arc::as_ref)
             .filter(|m| {
                 thread_key_of(m) == Some(thread)
                     && (is_indexable(&m.frontmatter) || m.frontmatter.id() == Some(id))
@@ -105,7 +113,7 @@ pub trait MemorySource {
 
 #[derive(Clone, Debug, Default)]
 pub struct MapSource {
-    by_namespace: std::collections::BTreeMap<String, Vec<MemoryFile>>,
+    by_namespace: std::collections::BTreeMap<String, Vec<Arc<MemoryFile>>>,
     ids: std::collections::HashMap<String, (String, usize)>,
     threads: std::sync::OnceLock<Threads>,
 }
@@ -137,7 +145,8 @@ impl MapSource {
         })
     }
 
-    pub fn push(&mut self, file: MemoryFile) {
+    pub fn push(&mut self, file: impl Into<Arc<MemoryFile>>) {
+        let file = file.into();
         self.threads = std::sync::OnceLock::new();
         let namespace = file
             .frontmatter
@@ -164,61 +173,160 @@ impl MapSource {
             .and_then(|id| self.ids.get(id))
             .and_then(|(ns, idx)| self.by_namespace.get_mut(ns)?.get_mut(*idx));
         if let Some(slot) = slot {
-            *slot = file;
+            *slot = Arc::new(file);
         }
     }
 
     #[must_use]
-    pub fn into_files(self) -> Vec<MemoryFile> {
+    pub fn into_files(self) -> Vec<Arc<MemoryFile>> {
         self.by_namespace.into_values().flatten().collect()
     }
 
-    pub fn patch(&mut self, ids: &std::collections::HashSet<String>, fresh: Vec<MemoryFile>) {
-        self.threads = std::sync::OnceLock::new();
-        for bucket in self.by_namespace.values_mut() {
-            bucket.retain(|f| f.frontmatter.id().is_none_or(|id| !ids.contains(id)));
+    #[must_use]
+    pub fn get(&self, id: &str) -> Option<&MemoryFile> {
+        let (ns, idx) = self.ids.get(id)?;
+        self.by_namespace.get(ns)?.get(*idx).map(Arc::as_ref)
+    }
+
+    pub fn patch(
+        &mut self,
+        ids: &std::collections::HashSet<String>,
+        fresh: Vec<MemoryFile>,
+    ) -> Vec<Arc<MemoryFile>> {
+        let mut shifts: std::collections::BTreeMap<String, Shift> =
+            std::collections::BTreeMap::new();
+        for id in ids {
+            if let Some((namespace, idx)) = self.ids.remove(id) {
+                shifts.entry(namespace).or_default().removed.push(idx);
+            }
         }
+        let mut gone = Vec::new();
+        for (namespace, shift) in &mut shifts {
+            shift.removed.sort_unstable();
+            if let Some(bucket) = self.by_namespace.get_mut(namespace) {
+                let mut places = 0..;
+                gone.extend(bucket.extract_if(.., |_| {
+                    places
+                        .next()
+                        .is_some_and(|idx| shift.removed.binary_search(&idx).is_ok())
+                }));
+            }
+        }
+        let mut placed: std::collections::BTreeMap<String, Vec<(usize, MemoryFile)>> =
+            std::collections::BTreeMap::new();
         for file in fresh {
             let namespace = file
                 .frontmatter
                 .get("namespace")
                 .and_then(serde_json::Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            let bucket = self.by_namespace.entry(namespace).or_default();
-            let id = file.frontmatter.id().unwrap_or_default().to_owned();
-            let at =
-                bucket.partition_point(|f| f.frontmatter.id().unwrap_or_default() < id.as_str());
-            bucket.insert(at, file);
+                .unwrap_or_default();
+            let at = self.by_namespace.get(namespace).map_or(0, |bucket| {
+                bucket.partition_point(|f| f.frontmatter.id() < file.frontmatter.id())
+            });
+            placed
+                .entry(namespace.to_owned())
+                .or_default()
+                .push((at, file));
+        }
+        for (namespace, mut files) in placed {
+            files.sort_by(|(a, x), (b, y)| {
+                a.cmp(b)
+                    .then_with(|| x.frontmatter.id().cmp(&y.frontmatter.id()))
+            });
+            let bucket = self.by_namespace.entry(namespace.clone()).or_default();
+            let shift = shifts.entry(namespace).or_default();
+            for (before, (at, file)) in files.into_iter().enumerate() {
+                bucket.insert(at + before, Arc::new(file));
+                shift.added.push(at);
+            }
         }
         self.by_namespace.retain(|_, bucket| !bucket.is_empty());
-        self.ids.clear();
-        for (namespace, bucket) in &self.by_namespace {
-            for (idx, file) in bucket.iter().enumerate() {
+        self.renumber(&shifts);
+        gone
+    }
+
+    fn renumber(&mut self, shifts: &std::collections::BTreeMap<String, Shift>) {
+        for (namespace, idx) in self.ids.values_mut() {
+            if let Some(to) = shifts.get(namespace).and_then(|shift| shift.moved(*idx)) {
+                *idx = to;
+            }
+        }
+        let mut threads = self.threads.get_mut();
+        if let Some(threads) = &mut threads {
+            threads.retain(|(namespace, _), members| {
+                if let Some(shift) = shifts.get(namespace) {
+                    members.retain_mut(|(idx, _)| match shift.moved(*idx) {
+                        Some(to) => {
+                            *idx = to;
+                            true
+                        }
+                        None => false,
+                    });
+                }
+                !members.is_empty()
+            });
+        }
+        for (namespace, shift) in shifts {
+            for (before, at) in shift.added.iter().enumerate() {
+                let bucket = &self.by_namespace[namespace];
+                let idx = at + before;
+                let file = &bucket[idx];
                 if let Some(id) = file.frontmatter.id() {
-                    self.ids
-                        .entry(id.to_owned())
-                        .or_insert_with(|| (namespace.clone(), idx));
+                    self.ids.insert(id.to_owned(), (namespace.clone(), idx));
+                }
+                if let Some(threads) = &mut threads
+                    && let Some(thread) = thread_key_of(file)
+                {
+                    let members = threads
+                        .entry((namespace.clone(), thread.to_owned()))
+                        .or_default();
+                    let order = thread_order(file);
+                    let place = members.partition_point(|(i, _)| thread_order(&bucket[*i]) < order);
+                    members.insert(place, (idx, is_indexable(&file.frontmatter)));
                 }
             }
         }
     }
 }
 
+#[cfg(test)]
+impl PartialEq for MapSource {
+    fn eq(&self, other: &Self) -> bool {
+        self.by_namespace == other.by_namespace
+            && self.ids == other.ids
+            && self.threads() == other.threads()
+    }
+}
+
+#[derive(Default)]
+struct Shift {
+    removed: Vec<usize>,
+    added: Vec<usize>,
+}
+
+impl Shift {
+    fn moved(&self, idx: usize) -> Option<usize> {
+        let removed_before = self.removed.binary_search(&idx).err()?;
+        let kept = idx - removed_before;
+        Some(kept + self.added.partition_point(|at| *at <= kept))
+    }
+}
+
 impl MemorySource for MapSource {
     fn get_memory_by_id(&self, id: &str) -> Option<MemoryFile> {
-        let (ns, idx) = self.ids.get(id)?;
-        self.by_namespace.get(ns)?.get(*idx).cloned()
+        self.get(id).cloned()
     }
 
     fn read_all_memories(&self, namespace: &str) -> Vec<MemoryFile> {
         self.by_namespace
             .get(namespace)
-            .cloned()
-            .unwrap_or_default()
+            .into_iter()
+            .flatten()
+            .map(|file| MemoryFile::clone(file))
+            .collect()
     }
 
-    fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [MemoryFile]> {
+    fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [Arc<MemoryFile>]> {
         std::borrow::Cow::Borrowed(self.by_namespace.get(namespace).map_or(&[], Vec::as_slice))
     }
 
@@ -245,7 +353,7 @@ impl MemorySource for MapSource {
             .find(|(idx, ok)| *ok || bucket[*idx].frontmatter.id() == Some(id));
         prev.into_iter()
             .chain(next)
-            .map(|(idx, _)| bucket[*idx].clone())
+            .map(|(idx, _)| MemoryFile::clone(&bucket[*idx]))
             .collect()
     }
 }
@@ -349,7 +457,7 @@ mod tests {
             self.0.read_all_memories(namespace)
         }
 
-        fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [MemoryFile]> {
+        fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [Arc<MemoryFile>]> {
             self.0.memories(namespace)
         }
     }

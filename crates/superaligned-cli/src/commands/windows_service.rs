@@ -6,7 +6,8 @@ use superaligned_engine::service::config::Config;
 
 use super::init;
 use super::service::{
-    Exec, absolute, find_worker_binary, is_legacy_binary_path, res, unit_uses_legacy_home_config,
+    Exec, absolute, find_worker_binary, is_legacy_binary_path, port_conflict, res,
+    unit_uses_legacy_home_config,
 };
 use super::systemd::exec;
 use crate::daemon::{
@@ -1198,6 +1199,9 @@ async fn install_cloud_worker<O: Ops>(server_url: &str, c: &WinCtx<'_, O>) -> Co
             vec!["could not find superaligned-worker binary on PATH".to_owned()],
         );
     };
+    if let Some(conflict) = port_conflict(&c.home, detect_loaded(c).1, c.ops).await {
+        return conflict;
+    }
     if let Err(e) = init::ensure_cloud_worker_config_with(
         &c.home,
         server_url,
@@ -1275,7 +1279,7 @@ async fn install_cloud_worker<O: Ops>(server_url: &str, c: &WinCtx<'_, O>) -> Co
     res(
         0,
         vec![
-            format!("installed {WORKER_NAME} (cloud mode -> {server_url})"),
+            format!("installed {WORKER_NAME}"),
             format!("worker manifest: {}", manifest_path.display()),
             format!("autostart: {}", autostart_label(autostart, WORKER_TASK)),
             format!("worker config: {worker_cfg}"),
@@ -1365,7 +1369,7 @@ pub async fn run_cloud_worker<O: Ops>(
         }
         Some("restart") => start_or_restart_cloud_worker(server_url, c, true).await,
         Some("status") => {
-            let mut out = vec![format!("mode: cloud ({server_url})")];
+            let mut out = Vec::new();
             let worker_ok = append_worker_status(c, &mut out).await.unwrap_or_else(|| {
                 out.push(format!(
                     "worker: {WORKER_NAME} is not installed (run `superaligned service install`)"
@@ -2173,8 +2177,20 @@ mod tests {
             ops: &ops,
         };
 
+        let refused = run_cloud_worker(Some("install"), "https://app.superaligned.to", &c).await;
+        assert_eq!(refused.exit_code, 1);
+        assert!(refused.err[0].contains("127.0.0.1:8788"), "{refused:?}");
+        assert!(refused.err[1].contains("desktop app"), "{refused:?}");
+        assert!(!worker_manifest_path(&home).exists());
+        assert!(!fake.has_task(WORKER_TASK));
+
+        ops.set_up(false);
+        let missing = run_cloud_worker(Some("status"), "https://app.superaligned.to", &c).await;
+        assert_eq!(missing.exit_code, 1);
+        assert!(missing.out[0].contains("superaligned service install"));
         let inst = run_cloud_worker(Some("install"), "https://app.superaligned.to", &c).await;
         assert_eq!(inst.exit_code, 0, "{:?}", inst.err);
+        ops.set_up(true);
         assert!(!server_manifest_path(&home).exists());
         assert!(worker_manifest_path(&home).exists());
         assert!(fake.has_task(WORKER_TASK));
@@ -2183,11 +2199,6 @@ mod tests {
 
         let st = run_cloud_worker(Some("status"), "https://app.superaligned.to", &c).await;
         assert_eq!(st.exit_code, 0, "{:?}", st.out);
-        assert!(
-            st.out
-                .join("\n")
-                .contains("mode: cloud (https://app.superaligned.to)")
-        );
 
         let stop_res = run_cloud_worker(Some("stop"), "https://app.superaligned.to", &c).await;
         assert_eq!(stop_res.exit_code, 0, "{:?}", stop_res.err);
@@ -2413,8 +2424,22 @@ mod tests {
         assert_eq!(wk_manifest.autostart, None);
         assert_eq!(wk_manifest.task_name, None);
 
+        let srv_pid = read_pid(&server_pid_path(&home));
+        for sub in ["install", "restart", "stop", "start"] {
+            let done = run_cloud_worker(Some(sub), "https://app.superaligned.to", &c).await;
+            assert_eq!(done.exit_code, 0, "{sub}: {:?}", done.err);
+        }
+        assert_eq!(read_pid(&server_pid_path(&home)), srv_pid);
+        assert_eq!(
+            read_manifest(&server_manifest_path(&home)),
+            Some(srv_manifest)
+        );
+        assert_eq!(detect_loaded(&c), (true, true, false));
+        assert!(fake.has_task(WORKER_TASK));
+
         let cloud_un = run_cloud_worker(Some("uninstall"), "https://app.superaligned.to", &c).await;
         assert_eq!(cloud_un.exit_code, 0, "{:?}", cloud_un.err);
+        assert!(!fake.has_task(WORKER_TASK));
         assert!(fake.has_task(SERVER_TASK));
         assert!(server_task_xml_path(&home).exists());
         assert!(!worker_manifest_path(&home).exists());

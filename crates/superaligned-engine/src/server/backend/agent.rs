@@ -157,6 +157,7 @@ pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
             mmr_lambda: opt_finite_num(obj, "mmrLambda")?,
             min_relevance,
             trace: opt_bool_field(obj, "trace")?.unwrap_or(false),
+            full_trace: opt_bool_field(obj, "fullTrace")?.unwrap_or(false),
             include_derived: opt_bool_field(obj, "includeDerived")?.unwrap_or(false),
             include_archived: opt_bool_field(obj, "includeArchived")?.unwrap_or(false),
             include_candidates: opt_bool_field(obj, "includeCandidates")?.unwrap_or(false),
@@ -340,8 +341,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                 let sync = bflag(body, "sync");
                 let g = b.graph_service(&target_name).await?;
                 if rebuild {
-                    g.embeddings()
-                        .clear_graph(&target_name, g.storage())
+                    g.clear_embeddings()
                         .await
                         .map_err(|e| Fail::other(e.to_string()))?;
                 }
@@ -373,8 +373,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     .require(crate::core::access::Scope::Erase, &graph_name)?;
                 let g = b.graph_service(&target_name).await?;
                 let removed = g
-                    .embeddings()
-                    .clear_graph(&target_name, g.storage())
+                    .clear_embeddings()
                     .await
                     .map_err(|e| Fail::other(e.to_string()))?;
                 Ok(Out::Json(serde_json::json!({

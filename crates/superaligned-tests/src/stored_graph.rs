@@ -181,10 +181,9 @@ async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, step:
             got.unwrap_or_else(|e| panic!("{step}: {e}")),
             want.unwrap_or_else(|e| panic!("{step}: {e}")),
         );
-        let unused = |files: &[superaligned_engine::core::types::MemoryFile]| -> Vec<superaligned_engine::core::types::MemoryFile> {
+        let unused = |files: Vec<superaligned_engine::core::types::MemoryFile>| -> Vec<superaligned_engine::core::types::MemoryFile> {
             files
-                .iter()
-                .cloned()
+                .into_iter()
                 .map(|mut f| {
                     f.frontmatter.remove("accessCount");
                     f.frontmatter.remove("lastAccessed");
@@ -193,14 +192,13 @@ async fn check_projection<S: StorageLike>(storage: &S, held: &Projections, step:
                 .collect()
         };
         assert_eq!(
-            unused(&got.snap.memories(ns)),
-            unused(&want.snap.memories(ns)),
+            unused(got.snap.read_all_memories(ns)),
+            unused(want.snap.read_all_memories(ns)),
             "{step}: records in {ns}"
         );
         let docs: Vec<(String, String)> = want
             .snap
-            .memories(ns)
-            .into_owned()
+            .read_all_memories(ns)
             .into_iter()
             .filter(|m| is_indexable(&m.frontmatter))
             .map(|m| (m.frontmatter.id().unwrap_or_default().to_owned(), m.content))

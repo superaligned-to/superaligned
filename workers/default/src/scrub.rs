@@ -100,6 +100,10 @@ const STANDARD_PREFIXES: &[(&str, usize)] = &[
     ("AIza", 16),
     ("glpat-", 12),
     ("pypi-", 16),
+    ("sa_pat_", 20),
+    ("sa_rt_", 20),
+    ("sa_admin_", 20),
+    ("sa_desktop_", 20),
 ];
 
 const ALNUM_ONLY_PREFIXES: &[(&str, usize)] = &[
@@ -993,6 +997,9 @@ mod tests {
         let google_key = format!("{}{}", "AIza", "Sy0123456789abcdef0123456789abcdef0");
         let aws_key = format!("{}{}", "AKIA", "0123456789ABCDEF");
         let gitlab_pat = format!("{}{}", "glpat-", "1234567890abcdef1234");
+        let own = ["pat", "rt", "admin", "desktop"]
+            .map(|kind| format!("sa_{kind}_{}", "aB3_-".repeat(6)))
+            .join(" ");
         let op_tok = format!("{}{}", "op_", "1234567890abcdef");
         let ops_tok = format!(
             "{}{}.{}.{}",
@@ -1043,6 +1050,10 @@ mod tests {
             (
                 format!("{google_key} {aws_key} {gitlab_pat}"),
                 "[REDACTED] [REDACTED] [REDACTED]",
+            ),
+            (
+                format!("use {own}, or sa_pat_ as a prefix"),
+                "use [REDACTED] [REDACTED] [REDACTED] [REDACTED], or sa_pat_ as a prefix",
             ),
             (
                 format!("{op_tok} and {ops_tok}"),

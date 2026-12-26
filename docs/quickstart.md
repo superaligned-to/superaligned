@@ -91,7 +91,7 @@ To target one harness specifically, run `superaligned connect <harness>` (for ex
 
 ## Run in the background
 
-`superaligned service install` keeps Superaligned running in the background: it starts at login using a launchd agent on macOS, a systemd user unit on Linux, or a per-user Task Scheduler logon task (with an `HKCU\...\Run` fallback when Task Scheduler access is restricted) on Windows. Manage it with `superaligned service <install|uninstall|start|stop|restart|status>`. A login-time service does not start after a reboot until someone logs in; on Linux, `loginctl enable-linger` starts it at boot.
+`superaligned service install` keeps Superaligned running in the background: it starts at login using a launchd agent on macOS, a systemd user unit on Linux, or a per-user Task Scheduler logon task (with an `HKCU\...\Run` fallback when Task Scheduler access is restricted) on Windows. Manage it with `superaligned service <install|uninstall|start|stop|restart|status>`. A login-time service does not start after a reboot until someone logs in; on Linux, `loginctl enable-linger` starts it at boot. With Personal Cloud, only the worker runs in the background, without a local server.
 
 Use `superaligned service status` and `superaligned doctor` to check where the server runs, whether PostgreSQL is ready, and which agents are connected.
 
@@ -109,7 +109,9 @@ superaligned init --cloud
 
 This opens the browser to sign in. Over SSH, or with `--no-browser`, it shows a page and a short code that you approve on any device. The session is kept in `~/.superaligned/cloud.json` and refreshes itself; if it ends, run `superaligned login` again. In CI, pass a personal API token with `--token-stdin`.
 
-In a terminal, `superaligned init --cloud` also asks which AI provider learns from your sessions. "Superaligned Cloud" uses the provider connected in your account: session text is sent to Superaligned. Secrets that Superaligned recognizes are removed on this computer first. An installed agent CLI keeps using its own login. With `--yes` or `--provider <name>` nothing is asked; see [worker.md](worker.md) for the providers.
+In a terminal, `superaligned init --cloud` also asks which AI provider learns from your sessions. "Superaligned Cloud" uses the provider connected in your account: session text is sent to Superaligned. Secrets that Superaligned recognizes are removed on this computer first. An installed agent CLI keeps using its own login. With `--provider <name>` this is not asked; see [worker.md](worker.md) for the providers.
+
+It also offers to keep the worker running in the background. Without the worker, no session is saved. With `--yes`, and on Windows, it is installed without asking. `--no-service` leaves it out: run `superaligned service install` later to start it.
 
 Switch between Personal Cloud and your local server at any time without signing in again, and check the active mode and health:
 
@@ -118,3 +120,5 @@ superaligned use local
 superaligned use cloud
 superaligned status
 ```
+
+If only the worker is installed, `superaligned use local` tells you how to set up and start the local server.

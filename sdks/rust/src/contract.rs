@@ -235,6 +235,7 @@ fn recall_request_covers_all_openapi_properties() {
         .mmr_lambda(0.6)
         .min_relevance(0.4)
         .trace(true)
+        .full_trace(true)
         .include_derived(true)
         .include_archived(true)
         .include_candidates(true)

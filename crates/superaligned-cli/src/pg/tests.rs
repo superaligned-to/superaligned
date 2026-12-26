@@ -423,6 +423,28 @@ async fn install_with_progress_downloads_verifies_sha256_and_cleans_up_failures(
 
 #[cfg(unix)]
 #[tokio::test]
+async fn start_returns_while_the_server_still_holds_the_output_of_pg_ctl() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let h = home();
+    let bin = h.join("bin");
+    std::fs::create_dir_all(&bin).unwrap_or_else(|e| panic!("{e}"));
+    let ctl = bin.join("pg_ctl");
+    std::fs::write(&ctl, "#!/bin/sh\nsleep 20 &\nexit 0\n").unwrap_or_else(|e| panic!("{e}"));
+    std::fs::set_permissions(&ctl, std::fs::Permissions::from_mode(0o700))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let addr = cluster::Addr::Socket(h.clone());
+    let got = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        cluster::start(&h, &h, &h.join("log"), &addr),
+    )
+    .await;
+    assert_eq!(got, Ok(Ok(())));
+    let _ = std::fs::remove_dir_all(&h);
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn local_pg18_cluster_starts_serves_attached_dsn_and_stops_cleanly() {
     let prefix = std::env::var_os("SUPERALIGNED_TEST_PG_PREFIX").map_or_else(
         || PathBuf::from("/opt/homebrew/opt/postgresql@18"),

@@ -286,7 +286,7 @@ pub fn page(topic: &str) -> Option<Page> {
     Some(match topic {
         "init" => Page {
             usage: &["init [options]", "init --cloud [options]"],
-            about: "Set up local PostgreSQL storage, write config.toml, and configure the memory extraction worker. Pass --cloud to configure Personal Cloud with the background worker instead of local PostgreSQL.",
+            about: "Set up local PostgreSQL storage, write config.toml, and configure the memory extraction worker. Pass --cloud to configure Personal Cloud and its worker instead of local PostgreSQL.",
             sections: &[(
                 "Options",
                 &[
@@ -940,7 +940,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "service" => Page {
             usage: &["service <install|uninstall|start|stop|restart|status> [options]"],
-            about: "Install, start, stop, restart, inspect, or remove the background server and worker services (launchd on macOS, systemd on Linux, Task Scheduler on Windows).",
+            about: "Install, start, stop, restart, inspect, or remove the background server and worker services (launchd on macOS, systemd on Linux, Task Scheduler on Windows). In cloud mode this manages only the worker.",
             sections: &[
                 (
                     "Commands",

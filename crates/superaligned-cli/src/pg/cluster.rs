@@ -227,17 +227,25 @@ pub fn free_port() -> Result<u16, String> {
 
 pub async fn start(dist: &Path, data: &Path, log: &Path, addr: &Addr) -> Result<(), String> {
     write_conf(data, addr)?;
-    exec(
-        tool(dist, "pg_ctl")
-            .arg("-D")
-            .arg(data)
-            .arg("-l")
-            .arg(log)
-            .args(["-w", "-t", "60", "start"]),
-    )
-    .await
-    .map(|_| ())
-    .map_err(|e| format!("{e} (see {})", log.display()))
+    let st = tool(dist, "pg_ctl")
+        .arg("-D")
+        .arg(data)
+        .arg("-l")
+        .arg(log)
+        .args(["-w", "-t", "60", "start"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await
+        .map_err(|e| format!("the local database did not start: {e}"))?;
+    if st.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "the local database did not start ({st}) (see {})",
+        log.display()
+    ))
 }
 
 pub async fn stop(dist: &Path, data: &Path) -> Result<(), String> {

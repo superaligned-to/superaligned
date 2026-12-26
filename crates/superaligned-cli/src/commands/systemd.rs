@@ -4,7 +4,7 @@ use superaligned_engine::core::compat::{Env, env_value};
 use superaligned_engine::service::config::Config;
 
 use super::init;
-use super::service::{Exec, absolute, find_worker_binary, res};
+use super::service::{Exec, absolute, find_worker_binary, port_conflict, res};
 use crate::daemon::{
     Health, Ops, RealOps, await_answer, format_startup_lines, server_log_path, worker_log_path,
 };
@@ -207,6 +207,15 @@ fn systemd_user_dir(home: &str, xdg_config_home: Option<&str>) -> PathBuf {
     }
 }
 
+pub(crate) fn installed(home: &str, env: &Env) -> (bool, bool) {
+    let dir = systemd_user_dir(home, env_value(env, "XDG_CONFIG_HOME").as_deref());
+    let has = |unit: &str| dir.join(unit).exists();
+    (
+        has(UNIT) || has(LEGACY_UNIT),
+        has(WORKER_UNIT) || has(LEGACY_WORKER_UNIT),
+    )
+}
+
 pub fn unit_path_in(home: &str, env: &Env) -> String {
     let xdg = env_value(env, "XDG_CONFIG_HOME");
     systemd_user_dir(home, xdg.as_deref())
@@ -225,13 +234,6 @@ pub fn unit_path(home: &str) -> String {
 pub fn worker_unit_path(home: &str) -> String {
     systemd_user_dir(home, None)
         .join(WORKER_UNIT)
-        .to_string_lossy()
-        .into_owned()
-}
-
-pub fn legacy_worker_unit_path(home: &str) -> String {
-    systemd_user_dir(home, None)
-        .join(LEGACY_WORKER_UNIT)
         .to_string_lossy()
         .into_owned()
 }
@@ -849,7 +851,7 @@ pub fn real_ctx_for(sys: &Sys, exe: String) -> Linux<'static, RealOps> {
     }
 }
 
-fn install_cloud_worker<O: Ops>(server_url: &str, c: &Linux<'_, O>) -> CommandResult {
+async fn install_cloud_worker<O: Ops>(server_url: &str, c: &Linux<'_, O>) -> CommandResult {
     let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path) else {
         return res(
             1,
@@ -857,6 +859,21 @@ fn install_cloud_worker<O: Ops>(server_url: &str, c: &Linux<'_, O>) -> CommandRe
             vec!["could not find superaligned-worker binary on PATH".to_owned()],
         );
     };
+    let probe = systemctl(c, &["show-environment"]);
+    if probe.status != Some(0) {
+        return res(
+            1,
+            Vec::new(),
+            vec![
+                failed("show-environment", &probe),
+                "no systemd user session here; keep `superaligned-worker` running instead"
+                    .to_owned(),
+            ],
+        );
+    }
+    if let Some(conflict) = port_conflict(&c.home, detect_loaded(c).1, c.ops).await {
+        return conflict;
+    }
     if let Err(e) = init::ensure_cloud_worker_config_with(
         &c.home,
         server_url,
@@ -897,27 +914,25 @@ fn install_cloud_worker<O: Ops>(server_url: &str, c: &Linux<'_, O>) -> CommandRe
         }
     }
     let aclp_port = read_worker_aclp_port(&c.home);
-    res(
-        0,
-        vec![
-            format!("installed {WORKER_UNIT} (cloud mode -> {server_url})"),
-            format!("worker unit: {worker_unit}"),
-            format!("worker config: {worker_cfg}"),
-            format!("worker log: {worker_log}"),
-            format!("worker port: {aclp_port}"),
-        ],
-        Vec::new(),
-    )
+    let mut out = vec![
+        format!("installed {WORKER_UNIT}"),
+        format!("worker unit: {worker_unit}"),
+        format!("worker config: {worker_cfg}"),
+        format!("worker log: {worker_log}"),
+        format!("worker port: {aclp_port}"),
+    ];
+    out.extend(linger_note(c));
+    res(0, out, Vec::new())
 }
 
-fn start_or_restart_cloud_worker<O: Ops>(
+async fn start_or_restart_cloud_worker<O: Ops>(
     server_url: &str,
     c: &Linux<'_, O>,
     action: &str,
     past: &str,
 ) -> CommandResult {
     if needs_worker_migration(c) {
-        return install_cloud_worker(server_url, c);
+        return install_cloud_worker(server_url, c).await;
     }
     let Some((w_unit, _)) = c.active_worker_unit() else {
         return res(
@@ -939,13 +954,13 @@ fn start_or_restart_cloud_worker<O: Ops>(
     res(0, vec![format!("{past} {w_unit}")], Vec::new())
 }
 
-pub fn run_cloud_worker<O: Ops>(
+pub async fn run_cloud_worker<O: Ops>(
     sub: Option<&str>,
     server_url: &str,
     c: &Linux<'_, O>,
 ) -> CommandResult {
     match sub {
-        Some("install") => install_cloud_worker(server_url, c),
+        Some("install") => install_cloud_worker(server_url, c).await,
         Some("uninstall") => {
             let legacy_worker = c.legacy_worker_unit_path();
             let had_legacy_worker = Path::new(&legacy_worker).exists();
@@ -983,7 +998,7 @@ pub fn run_cloud_worker<O: Ops>(
             }
             res(u32::from(!err.is_empty()), out, err)
         }
-        Some("start") => start_or_restart_cloud_worker(server_url, c, "start", "started"),
+        Some("start") => start_or_restart_cloud_worker(server_url, c, "start", "started").await,
         Some("stop") => {
             let Some((w_unit, _)) = c.active_worker_unit() else {
                 return res(
@@ -1004,21 +1019,18 @@ pub fn run_cloud_worker<O: Ops>(
             }
             res(0, vec![format!("stopped {w_unit}")], Vec::new())
         }
-        Some("restart") => start_or_restart_cloud_worker(server_url, c, "restart", "restarted"),
+        Some("restart") => {
+            start_or_restart_cloud_worker(server_url, c, "restart", "restarted").await
+        }
         Some("status") => {
-            let active = systemctl(c, &["is-active", WORKER_UNIT]);
-            let running = active.status == Some(0);
-            let port = read_worker_aclp_port(&c.home);
-            let out = vec![
-                format!("mode: cloud ({server_url})"),
-                if running {
-                    format!("worker: {WORKER_UNIT} is running (port {port})")
-                } else {
-                    format!("worker: {WORKER_UNIT} is not running (port {port})")
-                },
-                format!("worker log: {}", worker_log_path(&c.home)),
-            ];
-            res(u32::from(!running), out, Vec::new())
+            let mut out = Vec::new();
+            let worker_ok = append_worker_status(c, &mut out).await.unwrap_or_else(|| {
+                out.push(format!(
+                    "worker: {WORKER_UNIT} is not installed (run `superaligned service install`)"
+                ));
+                false
+            });
+            res(u32::from(!worker_ok), out, Vec::new())
         }
         _ => res(
             1,
@@ -1702,7 +1714,7 @@ mod tests {
         assert_eq!(unloaded.exit_code, 0, "{:?}", unloaded.err);
         assert!(!Path::new(&missing_unit).exists());
 
-        let cloud_missing = run_cloud_worker(Some("uninstall"), "https://app.example", &c);
+        let cloud_missing = run_cloud_worker(Some("uninstall"), "https://app.example", &c).await;
         assert_eq!(cloud_missing.exit_code, 0, "{:?}", cloud_missing.err);
 
         let _ = std::fs::remove_dir_all(&root);
@@ -1884,7 +1896,7 @@ mod tests {
 
         assert_eq!(detect_loaded(&c), (false, true, true));
 
-        let rst = run_cloud_worker(Some("restart"), "https://app.example", &c);
+        let rst = run_cloud_worker(Some("restart"), "https://app.example", &c).await;
         assert_eq!(rst.exit_code, 0, "{:?}", rst.err);
         assert!(!legacy_worker.exists());
         assert!(Path::new(&worker_unit_path(&home)).exists());
@@ -1896,7 +1908,7 @@ mod tests {
             "[Unit]\n[Service]\nExecStart=/old/bin/bfm-worker\n",
         )
         .unwrap_or_else(|e| panic!("{e}"));
-        let inst = run_cloud_worker(Some("install"), "https://app.example", &c);
+        let inst = run_cloud_worker(Some("install"), "https://app.example", &c).await;
         assert_eq!(inst.exit_code, 0, "{:?}", inst.err);
         assert!(!legacy_worker.exists());
         let calls = seen.lock().map(|s| s.clone()).unwrap_or_default();
@@ -1912,6 +1924,91 @@ mod tests {
                 .any(|l| l == "systemctl --user restart bfm-worker.service"),
             "{calls:?}"
         );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cloud_worker_leaves_the_local_server_alone_and_never_fights_for_the_port() {
+        const URL: &str = "https://app.example";
+        let root =
+            std::env::temp_dir().join(format!("superaligned-unit-cp-{}", uuid::Uuid::new_v4()));
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap_or_else(|e| panic!("{e}"));
+        let worker_exe = bin.join("superaligned-worker");
+        std::fs::write(&worker_exe, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        crate::platform::set_mode(&worker_exe, 0o755).unwrap_or_else(|e| panic!("{e}"));
+        let home = root.to_string_lossy().into_owned();
+        let server_unit = systemd_user_dir(&home, None).join(UNIT);
+        let worker_unit = systemd_user_dir(&home, None).join(WORKER_UNIT);
+        std::fs::create_dir_all(systemd_user_dir(&home, None)).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            &server_unit,
+            "[Service]\nExecStart=/opt/superaligned serve\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let seen = std::sync::Mutex::new(Vec::<String>::new());
+        let fake = |p: &str, a: &[&str]| {
+            seen.lock()
+                .unwrap_or_else(|e| panic!("{e}"))
+                .push(format!("{p} {}", a.join(" ")));
+            let is_down = a.get(1) == Some(&"is-active")
+                && (a.get(2) != Some(&WORKER_UNIT) || !worker_unit.exists());
+            Exec {
+                status: Some(if is_down { 3 } else { 0 }),
+                stdout: if is_down { "inactive\n" } else { "active\n" }.to_owned(),
+                stderr: String::new(),
+            }
+        };
+        let busy = PortOps { listening: true };
+        let quiet = PortOps { listening: false };
+        let ctx = |ops| Linux {
+            home: home.clone(),
+            xdg_config_home: None,
+            user: "rob".to_owned(),
+            exe: bin.join("superaligned").to_string_lossy().into_owned(),
+            env_path: "/usr/bin".to_owned(),
+            run: &fake,
+            ops,
+        };
+
+        let refused = run_cloud_worker(Some("install"), URL, &ctx(&busy)).await;
+        assert_eq!(refused.exit_code, 1);
+        assert!(refused.err[0].contains("127.0.0.1:8788"), "{refused:?}");
+        assert!(refused.err[1].contains("desktop app"), "{refused:?}");
+        assert!(!worker_unit.exists());
+        let missing = run_cloud_worker(Some("status"), URL, &ctx(&quiet)).await;
+        assert_eq!(missing.exit_code, 1);
+        assert!(missing.out[0].contains("superaligned service install"));
+
+        for (sub, ops) in [
+            ("install", &quiet),
+            ("install", &busy),
+            ("status", &busy),
+            ("restart", &busy),
+            ("stop", &busy),
+            ("start", &quiet),
+        ] {
+            let done = run_cloud_worker(Some(sub), URL, &ctx(ops)).await;
+            assert_eq!(done.exit_code, 0, "{sub}: {done:?}");
+            let unit = std::fs::read_to_string(&worker_unit).unwrap_or_default();
+            assert!(!unit.contains(UNIT), "{unit}");
+        }
+        let cfg = std::fs::read_to_string(worker_config_path(&home)).unwrap_or_default();
+        assert!(cfg.contains(URL), "{cfg}");
+        let removed = run_cloud_worker(Some("uninstall"), URL, &ctx(&quiet)).await;
+        assert_eq!(removed.exit_code, 0, "{removed:?}");
+        assert!(!worker_unit.exists());
+
+        assert_eq!(
+            std::fs::read_to_string(&server_unit).ok().as_deref(),
+            Some("[Service]\nExecStart=/opt/superaligned serve\n")
+        );
+        let calls = seen.lock().map(|s| s.clone()).unwrap_or_default();
+        let touched = |l: &&String| l.ends_with(&format!(" {UNIT}")) && !l.contains("is-active");
+        assert_eq!(calls.iter().find(touched), None);
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2152,15 +2249,15 @@ mod tests {
             .unwrap_or_else(|| panic!("start"));
         assert_eq!(started.exit_code, 0, "{:?}", started.err);
 
-        let cw_stop = run_cloud_worker(Some("stop"), "https://app.example", &c);
+        let cw_stop = run_cloud_worker(Some("stop"), "https://app.example", &c).await;
         assert_eq!(cw_stop.exit_code, 0, "{:?}", cw_stop.err);
-        let cw_start = run_cloud_worker(Some("start"), "https://app.example", &c);
+        let cw_start = run_cloud_worker(Some("start"), "https://app.example", &c).await;
         assert_eq!(cw_start.exit_code, 0, "{:?}", cw_start.err);
-        let cw_restart = run_cloud_worker(Some("restart"), "https://app.example", &c);
+        let cw_restart = run_cloud_worker(Some("restart"), "https://app.example", &c).await;
         assert_eq!(cw_restart.exit_code, 0, "{:?}", cw_restart.err);
-        let cw_uninst = run_cloud_worker(Some("uninstall"), "https://app.example", &c);
+        let cw_uninst = run_cloud_worker(Some("uninstall"), "https://app.example", &c).await;
         assert_eq!(cw_uninst.exit_code, 0, "{:?}", cw_uninst.err);
-        let cw_restart_missing = run_cloud_worker(Some("restart"), "https://app.example", &c);
+        let cw_restart_missing = run_cloud_worker(Some("restart"), "https://app.example", &c).await;
         assert_eq!(cw_restart_missing.exit_code, 1);
         assert!(
             cw_restart_missing

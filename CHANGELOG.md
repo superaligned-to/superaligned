@@ -2,6 +2,40 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.36] - 2026-12-26
+
+### Performance
+
+- **engine:** Recall on large graphs is much faster: about 50 ms instead of 190 ms of server time with 30,000 memories, without the time to embed the question
+- **engine:** The first recall after a save no longer rebuilds every index of the graph
+- **engine:** A question asked again within an hour needs no new embedding call
+- **engine:** Hooks get about 10 KB per recall instead of more than 1 MB with 30,000 memories. A recall with `trace` and `withMemories` and without context now returns a short trace; `fullTrace: true` returns the whole trace
+
+## [0.6.35] - 2026-12-26
+
+### Fixes
+
+- **cli:** On Windows, `superaligned init` and `superaligned serve` no longer wait forever after they start the local database, and `init` leaves no database running behind it
+
+## [0.6.34] - 2026-12-26
+
+### Features
+
+- **cli:** With Superaligned Cloud, `superaligned service` runs only the worker in the background, on macOS, Linux and Windows. No local server is started, and one that is already installed stays as it is
+- **cli:** `superaligned init --cloud` asks in a terminal whether to keep the worker running in the background
+- **cli:** `superaligned service install` says so when another worker, such as the one of the desktop app, already runs, and installs no second one
+
+### Fixes
+
+- **worker:** Superaligned access tokens are removed from session text, like other keys and passwords
+- **cli:** `superaligned use local` tells you how to start the local server when only the worker is installed
+
+## [0.6.33] - 2026-12-26
+
+### Features
+
+- **cli:** After `superaligned login`, the browser shows the result in the same look and font as Superaligned Cloud, in light and dark
+
 ## [0.6.32] - 2026-12-26
 
 ### Features

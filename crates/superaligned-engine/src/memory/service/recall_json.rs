@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::memory::recall::{RecallResult, RecallTelemetry, RecallTrace, Scored};
 
-use super::settings::ResolvedSettings;
+use super::settings::{ResolvedSettings, TraceDetail};
 
 fn n(val: f64) -> Value {
     num(val)
@@ -49,9 +49,9 @@ fn walk(list: &[TraversalHit]) -> Value {
     )
 }
 
-fn dropped(list: &[DroppedCandidate]) -> Value {
+fn dropped<'a>(list: impl IntoIterator<Item = &'a DroppedCandidate>) -> Value {
     Value::Array(
-        list.iter()
+        list.into_iter()
             .map(|d| obj(vec![("id", s(&d.id)), ("reason", s(&d.reason))]))
             .collect(),
     )
@@ -64,6 +64,17 @@ fn trace(t: &RecallTrace) -> Value {
         ("walk", walk(&t.walk)),
         ("dropped", dropped(&t.dropped)),
         ("ranked", scored(&t.ranked)),
+        ("selected", scored(&t.selected)),
+    ])
+}
+
+fn compact_trace(t: &RecallTrace) -> Value {
+    let below = t
+        .dropped
+        .iter()
+        .filter(|d| d.reason == "below_relevance_threshold");
+    obj(vec![
+        ("dropped", dropped(below)),
         ("selected", scored(&t.selected)),
     ])
 }
@@ -84,7 +95,7 @@ fn telemetry(t: &RecallTelemetry) -> Value {
 pub(super) fn recall_json(
     result: &RecallResult,
     settings: &ResolvedSettings,
-    with_trace: bool,
+    detail: TraceDetail,
 ) -> Value {
     let mut out: Vec<(&str, Value)> = vec![
         ("context", s(&result.context)),
@@ -113,8 +124,10 @@ pub(super) fn recall_json(
     out.push(("seedCount", n(result.seed_count as f64)));
     out.push(("expandedCount", n(result.expanded_count as f64)));
     out.push(("telemetry", telemetry(&result.telemetry)));
-    if with_trace && let Some(t) = &result.trace {
-        out.push(("trace", trace(t)));
+    match (detail, &result.trace) {
+        (TraceDetail::Compact, Some(t)) => out.push(("trace", compact_trace(t))),
+        (TraceDetail::Full, Some(t)) => out.push(("trace", trace(t))),
+        _ => {}
     }
     out.push(("settings", settings.to_json()));
     obj(out)

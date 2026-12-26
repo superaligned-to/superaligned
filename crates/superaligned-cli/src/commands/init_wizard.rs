@@ -639,16 +639,35 @@ pub(crate) async fn choose_worker_provider(
 ) -> Result<WorkerProviderChoice, CommandResult> {
     let offer = cloud_offer(sys).await;
     let probes = probe_providers_live(&sys.home, &sys.env).await;
-    let picked = LiveTerminal::enter()
-        .and_then(|mut io| prompt_worker_provider(&mut io, &probes, offer.as_ref()));
-    picked.map_err(|e| match e {
+    LiveTerminal::enter()
+        .and_then(|mut io| prompt_worker_provider(&mut io, &probes, offer.as_ref()))
+        .map_err(prompt_failure)
+}
+
+#[cfg(unix)]
+fn prompt_failure(err: PromptError) -> CommandResult {
+    match err {
         PromptError::Cancelled => CommandResult {
             exit_code: 130,
             out: Vec::new(),
             err: vec!["worker setup cancelled".to_owned()],
         },
         PromptError::Io(e) => CommandResult::fail(vec![e.to_string()]),
-    })
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn choose_worker_service(sys: &Sys) -> Result<bool, CommandResult> {
+    LiveTerminal::enter()
+        .and_then(|mut io| {
+            prompt_install_service_for(
+                &mut io,
+                "Keep the worker running in the background",
+                std::env::consts::OS,
+                &sys.env,
+            )
+        })
+        .map_err(prompt_failure)
 }
 
 #[cfg(not(unix))]
@@ -658,6 +677,11 @@ pub(crate) async fn choose_worker_provider(
     Err(CommandResult::fail(vec![
         "interactive worker setup requires a Unix TTY; pass --provider".to_owned(),
     ]))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn choose_worker_service(_sys: &Sys) -> Result<bool, CommandResult> {
+    Ok(true)
 }
 
 fn default_worker_provider_choice(probes: &ProviderProbes, any_cli_found: bool) -> u8 {
@@ -916,15 +940,16 @@ pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
 
 fn prompt_install_service_for<IO: TerminalIo + ?Sized>(
     io: &mut IO,
+    what: &str,
     os: &str,
     env: &Env,
 ) -> Result<bool, PromptError> {
     if os == "windows" {
-        confirm("Background service (Task Scheduler)")
+        confirm(format!("{what} (Task Scheduler)"))
             .initial_value(true)
             .interact_with(io)
     } else if os == "macos" {
-        confirm("Background service (launchd)")
+        confirm(format!("{what} (launchd)"))
             .initial_value(true)
             .interact_with(io)
     } else {
@@ -935,7 +960,7 @@ fn prompt_install_service_for<IO: TerminalIo + ?Sized>(
             let _ = env;
             false
         };
-        confirm("Background service (systemd)")
+        confirm(format!("{what} (systemd)"))
             .initial_value(default_yes)
             .interact_with(io)
     }
@@ -1014,7 +1039,8 @@ pub fn prompt_plan<IO: TerminalIo + ?Sized>(
         }
     };
 
-    let install_service = prompt_install_service_for(io, std::env::consts::OS, env)?;
+    let install_service =
+        prompt_install_service_for(io, "Background service", std::env::consts::OS, env)?;
 
     let worker_provider = prompt_worker_provider(io, probes, None)?;
 
@@ -1478,6 +1504,10 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
     )
     .await;
 
+    if cloud::active(&sys.home).is_some() {
+        let _ = log::warn(init::STILL_CLOUD);
+    }
+
     let color = rprompts::use_color();
     for line in format_verification_summary(
         &base_url,
@@ -1805,20 +1835,26 @@ mod tests {
     #[test]
     fn windows_wizard_prompts_for_task_scheduler_with_default_true() {
         let mut io_yes = TestIo::new(b"\r".to_vec());
-        let picked_yes = prompt_install_service_for(&mut io_yes, "windows", &Env::new())
-            .unwrap_or_else(|e| panic!("{e}"));
+        let picked_yes = prompt_install_service_for(
+            &mut io_yes,
+            "Keep the worker running in the background",
+            "windows",
+            &Env::new(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
         assert!(picked_yes);
         assert!(
             io_yes
                 .plain_output()
-                .contains("Background service (Task Scheduler)"),
+                .contains("Keep the worker running in the background (Task Scheduler)"),
             "{}",
             io_yes.plain_output()
         );
 
         let mut io_no = TestIo::new(b"n\r".to_vec());
-        let picked_no = prompt_install_service_for(&mut io_no, "windows", &Env::new())
-            .unwrap_or_else(|e| panic!("{e}"));
+        let picked_no =
+            prompt_install_service_for(&mut io_no, "Background service", "windows", &Env::new())
+                .unwrap_or_else(|e| panic!("{e}"));
         assert!(!picked_no);
     }
 

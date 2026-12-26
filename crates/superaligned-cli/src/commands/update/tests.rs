@@ -1046,6 +1046,16 @@ async fn update_migrates_cloud_worker_only_host_without_local_server_config() {
     assert_eq!(restarted, ServiceRestart::Restarted);
     assert_eq!(cloud_normal_ops.calls(), vec!["install_cloud_worker"]);
 
+    crate::private_file::write_private(
+        &home.join(".superaligned/config.toml").to_string_lossy(),
+        "database_url = \"postgres://u@127.0.0.1:1/x\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let stopped_server_ops = FakeRestartOps::new((false, true, false));
+    let restarted = restart_service_with(None, &sys, &stopped_server_ops).await;
+    assert_eq!(restarted, ServiceRestart::Restarted);
+    assert_eq!(stopped_server_ops.calls(), vec!["install_cloud_worker"]);
+
     let local_root = temp_dir("local-mig");
     let local_home = local_root.join("home");
     let sa_dir = local_home.join(".superaligned");

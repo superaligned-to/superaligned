@@ -88,6 +88,7 @@ async fn every_option_reaches_the_wire_in_camel_case() {
                 .mmr_lambda(0.6)
                 .min_relevance(0.35)
                 .trace(false)
+                .full_trace(true)
                 .include_derived(true)
                 .include_archived(true)
                 .include_candidates(true)
@@ -108,6 +109,7 @@ async fn every_option_reaches_the_wire_in_camel_case() {
             "prompt": "p", "sessionKey": "s1", "asOf": "2026-11-01T00:00:00.000Z", "limit": 5,
             "budgetTokens": 2000, "maxHops": 2, "beamWidth": 8, "maxNodes": 100, "minScore": 0.1,
             "hopDecay": 0.5, "mmrLambda": 0.6, "minRelevance": 0.35, "trace": false,
+            "fullTrace": true,
             "includeDerived": true, "includeArchived": true, "includeCandidates": true,
             "excludeSameSession": true,
             "includeSource": true, "includeContext": false, "includePlaybooks": false,
@@ -172,6 +174,14 @@ async fn a_trace_decodes_every_stage() {
     assert_eq!(trace.walk[0].hops, Some(1));
     assert_eq!(trace.selected[0].id, "mem-1");
     assert_eq!(trace.dropped.len(), 1);
+}
+
+#[tokio::test]
+async fn a_compressed_recall_is_asked_for_and_decoded() {
+    let mock = Mock::start(vec![Reply::json(200, &result_body()).gzip()]).await;
+    let res = client(&mock).recall("p").await.unwrap();
+    assert_eq!(res.included_memories[0].id, "mem-c54d");
+    assert_eq!(mock.only().header("accept-encoding"), Some("gzip"));
 }
 
 #[tokio::test]

@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::core::entity_alias::AliasTable;
 use crate::core::entity_index::EntityIndex;
@@ -942,7 +943,7 @@ pub fn pack(
         )
     } else {
         let part = deps.source.memories(&request.namespace);
-        let corpus: Vec<&MemoryFile> = part.iter().collect();
+        let corpus: Vec<&MemoryFile> = part.iter().map(Arc::as_ref).collect();
         build_entity_section_where(
             deps.vocab,
             &corpus,
@@ -1424,7 +1425,7 @@ fn pack_without_context_skips_entity_scan_and_preserves_memories_relations_and_b
             self.inner.read_all_memories(namespace)
         }
 
-        fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [MemoryFile]> {
+        fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [Arc<MemoryFile>]> {
             self.inner.memories(namespace)
         }
     }

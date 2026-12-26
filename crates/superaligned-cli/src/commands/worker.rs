@@ -577,7 +577,7 @@ async fn probe_server_healthz(server_url: &str, token: &Bearer) -> Result<(), St
 
 fn start_hint(cfg: &WorkerConfigSummary, home: &str) -> &'static str {
     if is_cloud_target(Some(Path::new(home)), &cfg.server_url, &cfg.token) {
-        "open the Superaligned desktop app or start the worker with `superaligned-worker`"
+        "start the worker with `superaligned service install`, or open the Superaligned desktop app"
     } else if cfg!(unix) {
         "start the worker with `superaligned service install` or `superaligned-worker`"
     } else {

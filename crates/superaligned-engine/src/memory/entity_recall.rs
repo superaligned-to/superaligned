@@ -864,7 +864,10 @@ mod tests {
                 self.inner.read_all_memories(namespace)
             }
 
-            fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [MemoryFile]> {
+            fn memories(
+                &self,
+                namespace: &str,
+            ) -> std::borrow::Cow<'_, [std::sync::Arc<MemoryFile>]> {
                 self.inner.memories(namespace)
             }
         }

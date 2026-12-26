@@ -19,7 +19,7 @@ use crate::commands::init::{
 };
 use crate::commands::init_wizard::{choose_worker_provider, signed_out_hint};
 use crate::commands::install::run_install;
-use crate::commands::service::{restart_worker_or_migrate, worker_service_installed_in};
+use crate::commands::service::{restart_worker_or_migrate, services_installed};
 use crate::commands::tool::DEFAULT_URL;
 use crate::commands::worker::{check_worker_learns_in_cloud, load_worker_config_summary_in};
 use crate::harness::aclp::{is_hook_installed, worker_config_path};
@@ -298,7 +298,7 @@ fn reconnect_harnesses(
 }
 
 async fn restart_worker_line(mode: &str, explicit_config: Option<&str>, sys: &Sys) -> String {
-    if !worker_service_installed_in(&sys.home) {
+    if !services_installed(sys).1 {
         return format!("worker: -> {mode}");
     }
     match restart_worker_or_migrate(explicit_config, sys).await {
@@ -430,7 +430,7 @@ pub(crate) async fn switch_to_local(
 ) -> Result<LocalSwitchOutcome, CommandResult> {
     let Some((local_url, cfg)) = local_target_for(explicit_config, sys) else {
         return Err(CommandResult::fail(vec![
-            "run superaligned init first".to_owned(),
+            "there is no local server yet; run `superaligned init`, then `superaligned use local` and `superaligned service install`".to_owned(),
         ]));
     };
 
@@ -456,6 +456,16 @@ pub(crate) async fn switch_to_local(
     out.extend(warnings);
     if worker_updated {
         out.push(restart_worker_line("local", explicit_config, sys).await);
+    }
+    if !is_loopback_url_reachable(&local_url) {
+        let fix = if cfg.is_some() {
+            "run `superaligned service install`"
+        } else {
+            "open the Superaligned desktop app"
+        };
+        out.push(format!(
+            "server: not running at {local_url}; to start it, {fix}"
+        ));
     }
 
     Ok(LocalSwitchOutcome {
@@ -933,6 +943,49 @@ mod tests {
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn switching_restarts_a_worker_service_and_says_how_to_start_the_local_server() {
+        let mut sys = temp_sys("worker-only");
+        let xdg = Path::new(&sys.home).join("xdg");
+        sys.env.insert(
+            "XDG_CONFIG_HOME".to_owned(),
+            xdg.to_string_lossy().into_owned(),
+        );
+        write_local_config(&sys.home, 1);
+        cloud::save(
+            &sys.home,
+            &CloudProfile {
+                url: "http://127.0.0.1:9".to_owned(),
+                token: "sa_pat_worker".to_owned(),
+                active: true,
+                ..CloudProfile::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(worker_config_path(&sys.home), "aclp_port = 1\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        for has_worker in [false, true] {
+            if has_worker {
+                let units = xdg.join("systemd/user");
+                std::fs::create_dir_all(&units).unwrap_or_else(|e| panic!("{e}"));
+                std::fs::write(units.join("superaligned-worker.service"), "")
+                    .unwrap_or_else(|e| panic!("{e}"));
+            }
+            for mode in ["cloud", "local"] {
+                let res = run_use(&strs(&[mode]), None, &sys).await;
+                assert_eq!(res.exit_code, 0, "{:?}", res.err);
+                let shown = res.out.join("\n");
+                assert_eq!(shown.contains("restart skipped"), has_worker, "{shown}");
+                let start = "to start it, run `superaligned service install`";
+                assert_eq!(shown.contains(start), mode == "local", "{shown}");
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
     #[tokio::test]
     async fn use_local_fails_without_config_toml() {
         let sys = temp_sys("no-config");
@@ -941,7 +994,7 @@ mod tests {
         assert!(
             res.err
                 .iter()
-                .any(|l| l.contains("run superaligned init first")),
+                .any(|l| l.contains("run `superaligned init`") && l.contains("service install")),
             "{:?}",
             res.err
         );

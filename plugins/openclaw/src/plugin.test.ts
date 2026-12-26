@@ -840,6 +840,7 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
         asOf: "2026-11-01T00:00:00Z",
         includeCandidates: true,
         includeContext: false,
+        trace: true,
       });
       const recallDetails = assertAgentToolResult(recallEnvelope) as { memories: unknown[] };
       assert.equal(recallDetails.memories.length, 2);
@@ -854,6 +855,8 @@ describe("@superaligned/openclaw dual modes, hooks, and tools", () => {
       assert.equal(recallReqBody.asOf, "2026-11-01T00:00:00Z");
       assert.equal(recallReqBody.includeCandidates, true);
       assert.equal(recallReqBody.includeContext, false);
+      assert.equal(recallReqBody.trace, true);
+      assert.equal(recallReqBody.fullTrace, true);
 
       const searchEnvelope = await searchTool.execute("call-2", { text: "Coolify", limit: 5 });
       const searchDetails = assertAgentToolResult(searchEnvelope) as { hits: unknown[] };

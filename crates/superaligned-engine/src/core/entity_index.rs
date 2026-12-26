@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use crate::core::entity_alias::normalize_entity;
@@ -8,14 +9,39 @@ use crate::core::temporal::{
 use crate::core::types::{MemoryFile, MemoryFrontmatter};
 use crate::core::vocab::DEFAULT_BASE_IMPORTANCE;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct SupportingEntry {
     member_idx: usize,
+    importance: f64,
+    time_ms: f64,
     start_ms: f64,
     end_ms: f64,
 }
 
 impl SupportingEntry {
+    fn of(file: &MemoryFile, member_idx: usize) -> Option<Self> {
+        if !is_indexable(&file.frontmatter) || is_derived(&file.frontmatter) {
+            return None;
+        }
+        let (importance, time_ms) = supporting_sort_key(file);
+        let (start_ms, end_ms) = validity_bounds(&file.frontmatter);
+        Some(Self {
+            member_idx,
+            importance,
+            time_ms,
+            start_ms,
+            end_ms,
+        })
+    }
+
+    fn order(&self, other: &Self) -> Ordering {
+        other
+            .importance
+            .total_cmp(&self.importance)
+            .then_with(|| other.time_ms.total_cmp(&self.time_ms))
+            .then_with(|| self.member_idx.cmp(&other.member_idx))
+    }
+
     fn is_valid_as_of(self, as_of_ms: f64) -> bool {
         !as_of_ms.is_finite() || (self.start_ms <= as_of_ms && self.end_ms > as_of_ms)
     }
@@ -43,7 +69,7 @@ pub fn supporting_sort_key(file: &MemoryFile) -> (f64, f64) {
 
 fn validity_bounds(frontmatter: &MemoryFrontmatter) -> (f64, f64) {
     let start_ms = match effective_valid_at(frontmatter) {
-        Some(raw) => parse_instant(raw).unwrap_or(f64::NAN),
+        Some(raw) => parse_instant(raw).unwrap_or(f64::INFINITY),
         None => f64::NEG_INFINITY,
     };
     let end_ms = effective_invalid_at(frontmatter)
@@ -56,10 +82,19 @@ fn validity_bounds(frontmatter: &MemoryFrontmatter) -> (f64, f64) {
 struct EntityBucket {
     ids: Vec<String>,
     seen: HashSet<String>,
-    candidates: Vec<(f64, f64, String, f64, f64)>,
+    candidates: Vec<(String, SupportingEntry)>,
 }
 
-#[derive(Clone, Debug, Default)]
+fn membership<'a>(
+    file: &'a MemoryFile,
+    resolve: &dyn Fn(&str) -> String,
+) -> Option<(String, &'a str)> {
+    let reference = file.frontmatter.get("entityRef")?.as_str()?.trim();
+    let id = file.frontmatter.id()?;
+    Some((normalize_entity(&resolve(reference)), id))
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct EntityIndex {
     members: HashMap<String, Vec<String>>,
     supporting: HashMap<String, Vec<SupportingEntry>>,
@@ -73,30 +108,16 @@ impl EntityIndex {
     ) -> Self {
         let mut buckets: HashMap<String, EntityBucket> = HashMap::new();
         for file in files {
-            let Some(reference) = file
-                .frontmatter
-                .get("entityRef")
-                .and_then(serde_json::Value::as_str)
-                .map(str::trim)
-            else {
+            let Some((identity, id)) = membership(file, resolve) else {
                 continue;
             };
-            let Some(id) = file.frontmatter.id() else {
-                continue;
-            };
-            let bucket = buckets
-                .entry(normalize_entity(&resolve(reference)))
-                .or_default();
+            let bucket = buckets.entry(identity).or_default();
             if !bucket.seen.insert(id.to_owned()) {
                 continue;
             }
             bucket.ids.push(id.to_owned());
-            if is_indexable(&file.frontmatter) && !is_derived(&file.frontmatter) {
-                let (importance, time_ms) = supporting_sort_key(file);
-                let (start_ms, end_ms) = validity_bounds(&file.frontmatter);
-                bucket
-                    .candidates
-                    .push((importance, time_ms, id.to_owned(), start_ms, end_ms));
+            if let Some(entry) = SupportingEntry::of(file, 0) {
+                bucket.candidates.push((id.to_owned(), entry));
             }
         }
         let mut members: HashMap<String, Vec<String>> = HashMap::with_capacity(buckets.len());
@@ -104,23 +125,18 @@ impl EntityIndex {
             HashMap::with_capacity(buckets.len());
         for (identity, mut bucket) in buckets {
             bucket.ids.sort_unstable();
-            bucket.candidates.sort_by(|a, b| {
-                b.0.total_cmp(&a.0)
-                    .then_with(|| b.1.total_cmp(&a.1))
-                    .then_with(|| a.2.cmp(&b.2))
-            });
-            let entries: Vec<SupportingEntry> = bucket
+            let mut entries: Vec<SupportingEntry> = bucket
                 .candidates
                 .into_iter()
-                .filter_map(|(_, _, id, start_ms, end_ms)| {
+                .filter_map(|(id, entry)| {
                     let member_idx = bucket.ids.binary_search(&id).ok()?;
                     Some(SupportingEntry {
                         member_idx,
-                        start_ms,
-                        end_ms,
+                        ..entry
                     })
                 })
                 .collect();
+            entries.sort_by(SupportingEntry::order);
             members.insert(identity.clone(), bucket.ids);
             if !entries.is_empty() {
                 supporting.insert(identity, entries);
@@ -129,6 +145,53 @@ impl EntityIndex {
         Self {
             members,
             supporting,
+        }
+    }
+
+    pub fn add(&mut self, file: &MemoryFile, resolve: &dyn Fn(&str) -> String) {
+        let Some((identity, id)) = membership(file, resolve) else {
+            return;
+        };
+        let ids = self.members.entry(identity.clone()).or_default();
+        let Err(at) = ids.binary_search_by(|held| held.as_str().cmp(id)) else {
+            return;
+        };
+        ids.insert(at, id.to_owned());
+        if let Some(entries) = self.supporting.get_mut(&identity) {
+            for entry in entries.iter_mut().filter(|entry| entry.member_idx >= at) {
+                entry.member_idx += 1;
+            }
+        }
+        if let Some(entry) = SupportingEntry::of(file, at) {
+            let entries = self.supporting.entry(identity).or_default();
+            let place = entries.partition_point(|held| held.order(&entry).is_lt());
+            entries.insert(place, entry);
+        }
+    }
+
+    pub fn remove(&mut self, file: &MemoryFile, resolve: &dyn Fn(&str) -> String) {
+        let Some((identity, id)) = membership(file, resolve) else {
+            return;
+        };
+        let Some(ids) = self.members.get_mut(&identity) else {
+            return;
+        };
+        let Ok(at) = ids.binary_search_by(|held| held.as_str().cmp(id)) else {
+            return;
+        };
+        ids.remove(at);
+        if ids.is_empty() {
+            self.members.remove(&identity);
+        }
+        if let Some(entries) = self.supporting.get_mut(&identity) {
+            entries.retain_mut(|entry| {
+                let kept = entry.member_idx != at;
+                entry.member_idx -= usize::from(entry.member_idx > at);
+                kept
+            });
+            if entries.is_empty() {
+                self.supporting.remove(&identity);
+            }
         }
     }
 
