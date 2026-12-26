@@ -1792,3 +1792,22 @@ async fn dry_run_json_counts_by_workspace_and_live_json_streams_monotonic_ndjson
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[test]
+fn a_cloud_choice_without_the_worker_binary_never_stores_files_as_written() {
+    let sys = temp_sys("cloud-no-worker");
+    let toml = Path::new(&sys.home).join(".superaligned/worker.toml");
+    std::fs::create_dir_all(toml.parent().unwrap_or(Path::new(&sys.home)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mode = |provider: &str| {
+        std::fs::write(&toml, format!("provider = \"{provider}\"\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = crate::commands::worker::load_worker_config_summary_for(&sys)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let args = parse_import_args(&strs(&["openclaw"])).unwrap_or_else(|e| panic!("{e}"));
+        select_execution_mode(&args, None, Some(&cfg), &sys).map(|m| m.label())
+    };
+    assert!(mode("cloud").is_err_and(|e| e.contains("superaligned-worker")));
+    assert!(mode("passthrough").is_ok_and(|label| label.contains("passthrough")));
+    let _ = std::fs::remove_dir_all(&sys.home);
+}

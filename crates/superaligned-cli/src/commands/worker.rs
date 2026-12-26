@@ -11,7 +11,7 @@ use superaligned_engine::core::compat::{Env, state_dir};
 use superaligned_engine::service::config::read_config_path;
 
 use crate::args::{has, last_of, parse_long};
-use crate::cloud::{Bearer, LEARNING_NEEDS_CLOUD, can_learn_at};
+use crate::cloud::{Bearer, LEARNING_NEEDS_CLOUD};
 use crate::commands::config::{
     format_min_relevance, load_effective_worker_config, on_off, parse_bool_value,
     parse_curator_mode, parse_min_relevance, parse_positive_u64, parse_positive_usize,
@@ -1488,11 +1488,7 @@ fn format_worker_check_failure(
     format!("superaligned-worker check failed: exited with {status}")
 }
 
-fn validate_worker_summary_config(
-    cfg: &WorkerConfigSummary,
-    home: &str,
-    err: &mut Vec<String>,
-) -> bool {
+fn validate_worker_summary_config(cfg: &WorkerConfigSummary, err: &mut Vec<String>) -> bool {
     let mut cfg_ok = true;
     if url::Url::parse(&cfg.server_url).is_err() {
         err.push(format!("config: invalid server_url {:?}", cfg.server_url));
@@ -1529,12 +1525,7 @@ fn validate_worker_summary_config(
             err.push(format!("config: {e}"));
             cfg_ok = false;
         }
-    } else if cfg.provider == "cloud" {
-        if !can_learn_at(Some(Path::new(home)), &cfg.server_url) {
-            err.push(format!("config: {LEARNING_NEEDS_CLOUD}"));
-            cfg_ok = false;
-        }
-    } else if cfg.provider != "passthrough"
+    } else if !matches!(cfg.provider.as_str(), "passthrough" | "cloud")
         && parse_worker_harness_provider(&cfg.provider).is_none()
     {
         err.push(format!("config: unknown provider {:?}", cfg.provider));
@@ -1568,7 +1559,7 @@ async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
             "config: missing {}; run `superaligned worker setup`",
             cfg.path.display()
         ));
-    } else if validate_worker_summary_config(&cfg, &sys.home, &mut err) {
+    } else if validate_worker_summary_config(&cfg, &mut err) {
         if cfg.exists {
             out.push(format!(
                 "config: valid ({}, provider: {})",

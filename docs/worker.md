@@ -113,7 +113,7 @@ superaligned-worker import --graph ops runbooks/payments.md notes.md
 cat notes.md | superaligned-worker import -
 ```
 
-Each file is split on paragraphs into chunks of up to 16,000 characters. The agent gets one run per chunk; `cloud` sends each chunk to Superaligned Cloud without its secrets; `passthrough` writes each chunk as a memory with its path as `document_ref`.
+Each file is split on paragraphs into chunks of up to 16,000 characters. The agent gets one run per chunk; `cloud` sends each chunk to Superaligned Cloud, and secrets that Superaligned recognizes are removed on this computer first; `passthrough` writes each chunk as a memory with its path as `document_ref`.
 
 ## Configuration
 
@@ -317,9 +317,10 @@ A harness CLI runs headless, one process per run, in an empty temporary director
 
 ## Learning through Superaligned Cloud
 
-With `provider = "cloud"` the worker still handles the hooks, the capture, and the removal of secrets on this computer. It then sends the text of a finished session to Superaligned Cloud, which learns from it with the AI provider connected at `<server_url>/settings/inference`. No agent CLI sign-in and no API key is needed on this computer.
+With `provider = "cloud"` the worker still handles the hooks and the capture on this computer. It sends the text of a finished session to Superaligned Cloud. Secrets that Superaligned recognizes are removed on this computer first. Superaligned Cloud learns from it with the AI provider connected at `<server_url>/settings/inference`. No agent CLI sign-in and no API key is needed on this computer.
 
-- Choose it with `superaligned init --cloud --provider cloud`, or with `superaligned worker setup` while Personal Cloud is active. It works only in cloud mode. `superaligned use local` changes it to an installed agent CLI, or to `passthrough` when there is none, and says so.
+- Choose it with `superaligned init --cloud --provider cloud`, or with `superaligned worker setup` while Personal Cloud is active. It learns only in cloud mode. `superaligned use local`, `superaligned use cloud`, and `superaligned logout` never change the choice.
+- In local memory the worker runs but does not learn: it takes the hook calls and stores no new turns, so text from local memory never goes to the cloud later. Turns that already wait stay in the spool and are sent after `superaligned use cloud`. Documents are refused. `superaligned use local`, `superaligned status`, `superaligned doctor`, and `learning.off_reason` in `/healthz` say so. To learn in local memory, choose a model on this computer with `superaligned worker setup`.
 - Each part has a stable id, so a restart never makes the cloud learn the same part twice.
 - When the cloud cannot take a session now (no connection, no AI provider, learning paused, the monthly limit reached, a problem at the AI provider, too many sessions waiting, or an ended sign-in), the session stays in the spool without using up its three tries. The worker waits 5 seconds and then longer, up to 5 minutes, or as long as the server asks.
 - While sessions wait, the spool keeps at most 32 MiB of text and drops the oldest turns first.

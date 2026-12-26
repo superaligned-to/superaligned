@@ -924,6 +924,7 @@ fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
             },
             "learning": {
                 "enabled": hooks.meta.learning.enabled,
+                "off_reason": hooks.buf.is_off().then(aclp_hooks::cloud::learning_off),
                 "correction_detection": hooks.meta.learning.correction_detection,
                 "inferred_corroboration": hooks.meta.learning.inferred_corroboration,
                 "consolidation": hooks.meta.learning.consolidation,

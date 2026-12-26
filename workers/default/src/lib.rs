@@ -25,7 +25,7 @@ use std::io::Read as _;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use aclp_hooks::cloud::Bearer;
+use aclp_hooks::cloud::{Bearer, learning_off};
 use superaligned::graphs::{ApplyBatch, BatchOp, BatchWrite, BatchWriteCondition};
 use superaligned::{Client, TokenFuture, TokenSource};
 use tokio::net::TcpListener;
@@ -100,11 +100,8 @@ impl Worker {
         telemetry: Arc<telemetry::WorkerTelemetry>,
     ) -> Result<Self, String> {
         let mcp = Mcp::new(&cfg.server_url, cfg.token.clone())?;
-        let cloud = (cfg.provider == InferenceProvider::Cloud)
-            .then(|| Cloud::new(&cfg.server_url, cfg.token.clone()))
-            .transpose()?;
         Ok(Self {
-            cloud,
+            cloud: Cloud::from_config(cfg)?,
             client: client(cfg)?,
             agent: Agent::new_with_learning(
                 cfg.provider.clone(),
@@ -133,8 +130,12 @@ impl Worker {
             InferenceProvider::OpenAi { .. } => "openai",
             InferenceProvider::Anthropic { .. } => "anthropic",
             InferenceProvider::Harness { kind, .. } => kind.as_str(),
-            InferenceProvider::Cloud => "cloud",
+            InferenceProvider::Cloud { .. } => "cloud",
         }
+    }
+
+    fn is_off(&self) -> bool {
+        self.cloud.as_ref().is_some_and(Cloud::is_off)
     }
 
     async fn learn(&self, graph: &str, part: Part<'_>) -> Result<(), SessionError> {
@@ -285,6 +286,9 @@ impl Worker {
         session_key: Option<&str>,
         workspace: Option<&str>,
     ) -> Result<usize, String> {
+        if self.is_off() {
+            return Err(learning_off());
+        }
         let chunks = if self.cloud.is_some() {
             document::chunk_text(&scrub::scrub_text(text), document::MAX_CHUNK_CHARS)
         } else {
@@ -297,7 +301,9 @@ impl Worker {
             .map_or_else(|| format!("doc:{name}"), str::to_owned);
         let ws = workspace.map(str::trim).filter(|s| !s.is_empty());
         let doc_agent = match &self.agent.provider {
-            InferenceProvider::Passthrough | InferenceProvider::Cloud => "superaligned-worker",
+            InferenceProvider::Passthrough | InferenceProvider::Cloud { .. } => {
+                "superaligned-worker"
+            }
             _ => self.provider_label(),
         };
         if self.passthrough() {
@@ -627,6 +633,9 @@ fn settle(buf: &Buffer, session: &str, turn_count: usize, res: Result<(), Sessio
 }
 
 pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
+    if w.is_off() {
+        return;
+    }
     if buf.on_hold() {
         match buf.drop_oldest(buffer::MAX_HELD_BYTES) {
             Ok(0) => {}
@@ -727,7 +736,7 @@ fn serve_meta(cfg: &WorkerConfig, telemetry: Arc<telemetry::WorkerTelemetry>) ->
         InferenceProvider::OpenAi { model, .. } => ("openai".to_owned(), Some(model.clone())),
         InferenceProvider::Anthropic { model, .. } => ("anthropic".to_owned(), Some(model.clone())),
         InferenceProvider::Harness { kind, model, .. } => (kind.as_str().to_owned(), model.clone()),
-        InferenceProvider::Cloud => ("cloud".to_owned(), None),
+        InferenceProvider::Cloud { .. } => ("cloud".to_owned(), None),
     };
     hook::ServeMeta {
         provider,
@@ -952,7 +961,7 @@ pub async fn serve(
     listener: TcpListener,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
-    let buf = Arc::new(Buffer::open(&cfg.state_dir)?);
+    let buf = Arc::new(Buffer::open(&cfg.state_dir)?.for_cloud(Cloud::from_config(&cfg)?));
     let telemetry = telemetry::WorkerTelemetry::start(&cfg.telemetry)?;
     let metrics_listener = match cfg.telemetry.metrics_address.as_deref() {
         Some(raw) => {
@@ -974,7 +983,17 @@ pub async fn serve(
     let flusher = {
         let (buf, wake, idle) = (Arc::clone(&buf), Arc::clone(&wake), cfg.idle_flush);
         tokio::spawn(async move {
+            let mut off = false;
             loop {
+                if w.is_off() != off {
+                    off = !off;
+                    let state = if off {
+                        format!("off: {}", learning_off())
+                    } else {
+                        "on".to_owned()
+                    };
+                    eprintln!("superaligned-worker: learning is {state}");
+                }
                 flush(&w, &buf, idle).await;
                 tokio::select! {
                     () = wake.notified() => {}

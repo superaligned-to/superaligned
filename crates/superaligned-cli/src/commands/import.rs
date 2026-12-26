@@ -1159,6 +1159,12 @@ fn select_execution_mode(
                 server_override: args.url.clone(),
             });
         }
+        if cfg.provider == "cloud" {
+            return Err(
+                "could not find superaligned-worker on PATH, and Superaligned Cloud needs it to learn from these files; pass --passthrough to store them as written"
+                    .to_owned(),
+            );
+        }
     }
     let server_url = base_of(explicit_config, args.url.as_deref(), sys)?;
     let token = match token_of(&server_url, sys) {

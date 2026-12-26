@@ -109,7 +109,7 @@ superaligned init --cloud
 
 This opens the browser to sign in. Over SSH, or with `--no-browser`, it shows a page and a short code that you approve on any device. The session is kept in `~/.superaligned/cloud.json` and refreshes itself; if it ends, run `superaligned login` again. In CI, pass a personal API token with `--token-stdin`.
 
-In a terminal, `superaligned init --cloud` also asks which AI provider learns from your sessions. "Superaligned Cloud" uses the provider connected in your account: session text is sent to Superaligned after secrets are removed on this computer. An installed agent CLI keeps using its own login. With `--yes` or `--provider <name>` nothing is asked; see [worker.md](worker.md) for the providers.
+In a terminal, `superaligned init --cloud` also asks which AI provider learns from your sessions. "Superaligned Cloud" uses the provider connected in your account: session text is sent to Superaligned. Secrets that Superaligned recognizes are removed on this computer first. An installed agent CLI keeps using its own login. With `--yes` or `--provider <name>` nothing is asked; see [worker.md](worker.md) for the providers.
 
 Switch between Personal Cloud and your local server at any time without signing in again, and check the active mode and health:
 

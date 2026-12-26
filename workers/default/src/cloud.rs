@@ -1,11 +1,14 @@
 use std::fmt;
+use std::path::PathBuf;
 use std::time::Duration;
 
-use aclp_hooks::cloud::{Bearer, SESSION_ENDED, learning_settings_url};
+use aclp_hooks::cloud::{Bearer, SESSION_ENDED, is_cloud_target, learning_settings_url};
 use reqwest::StatusCode;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
+
+use crate::config::{InferenceProvider, WorkerConfig};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_KEY_LEN: usize = 200;
@@ -89,15 +92,29 @@ pub struct Cloud {
     http: reqwest::Client,
     server_url: String,
     token: Bearer,
+    home: Option<PathBuf>,
 }
 
 impl Cloud {
-    pub fn new(server_url: &str, token: Bearer) -> Result<Self, String> {
+    pub fn from_config(cfg: &WorkerConfig) -> Result<Option<Self>, String> {
+        let InferenceProvider::Cloud { home } = &cfg.provider else {
+            return Ok(None);
+        };
+        Self::new(&cfg.server_url, cfg.token.clone(), home.clone()).map(Some)
+    }
+
+    pub fn new(server_url: &str, token: Bearer, home: Option<PathBuf>) -> Result<Self, String> {
         Ok(Self {
             http: aclp_hooks::http::client_without_redirects()?,
             server_url: server_url.trim_end_matches('/').to_owned(),
             token,
+            home,
         })
+    }
+
+    #[must_use]
+    pub fn is_off(&self) -> bool {
+        !is_cloud_target(self.home.as_deref(), &self.server_url, &self.token)
     }
 
     pub async fn learn(&self, graph: &str, part: &Part<'_>) -> Result<(), SessionError> {
@@ -120,9 +137,10 @@ impl Cloud {
             .json(&body);
         let res = self
             .token
-            .send(req)
+            .send_signed_in(req)
             .await
-            .map_err(|e| SessionError::Held(self.unsent(&e)))?;
+            .map_err(|e| SessionError::Held(self.unsent(&e)))?
+            .ok_or_else(|| SessionError::Held(self.signed_out()))?;
         let status = res.status();
         if matches!(status, StatusCode::OK | StatusCode::ACCEPTED) {
             return Ok(());

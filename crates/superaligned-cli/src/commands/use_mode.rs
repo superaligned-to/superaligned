@@ -14,7 +14,7 @@ use crate::cloud::{self, CloudProfile, is_loopback_host};
 use crate::commands::auth::run_login;
 use crate::commands::doctor::harness::{installed, installed_aclp};
 use crate::commands::init::{
-    DEFAULT_LISTEN_PORT, WorkerProviderChoice, default_cloud_provider_for, provider_note,
+    DEFAULT_LISTEN_PORT, WorkerProviderChoice, default_cloud_provider_for,
     write_worker_config_preserving,
 };
 use crate::commands::init_wizard::{choose_worker_provider, signed_out_hint};
@@ -58,6 +58,7 @@ pub(crate) struct CloudSwitchOutcome {
 
 pub(crate) struct LocalSwitchOutcome {
     pub url: String,
+    pub learning_off: Option<String>,
     pub out: Vec<String>,
     pub reconnected: Vec<String>,
 }
@@ -425,25 +426,13 @@ pub(crate) async fn switch_to_local(
         return Err(CommandResult::fail(vec![e]));
     }
 
-    let mut out = Vec::new();
-    if load_worker_config_summary_in(&sys.home, &Env::new()).is_ok_and(|w| w.provider == "cloud") {
-        let choice = default_cloud_provider_for(sys);
-        if let Err(e) = write_worker_config_preserving(
-            &sys.home,
-            DEFAULT_LISTEN_PORT,
-            Some(&choice),
-            None,
-            None,
-            None,
-        ) {
-            return Err(CommandResult::fail(vec![e]));
-        }
-        out.push(format!(
-            "worker provider: cloud -> {}, because Superaligned Cloud learns only in cloud mode",
-            choice.provider_name()
-        ));
-        out.extend(provider_note(&choice, sys));
-    }
+    let learning_off = load_worker_config_summary_in(&sys.home, &Env::new())
+        .is_ok_and(|w| w.provider == "cloud")
+        .then(cloud::learning_off);
+    let mut out: Vec<String> = learning_off
+        .iter()
+        .map(|msg| format!("learning: off, {msg}"))
+        .collect();
 
     let worker_updated = match set_worker_server_url(&sys.home, &local_url) {
         Ok(updated) => updated,
@@ -459,6 +448,7 @@ pub(crate) async fn switch_to_local(
 
     Ok(LocalSwitchOutcome {
         url: local_url,
+        learning_off,
         out,
         reconnected,
     })
@@ -700,6 +690,7 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                     "url": outcome.url,
                     "cloud_signed_in": cloud::load(&sys.home).is_some(),
                     "reconnected": outcome.reconnected,
+                    "learning_off": outcome.learning_off,
                 });
                 let text =
                     serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());

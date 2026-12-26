@@ -110,7 +110,9 @@ pub enum InferenceProvider {
         model: Option<String>,
         bin: Option<String>,
     },
-    Cloud,
+    Cloud {
+        home: Option<PathBuf>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -284,7 +286,7 @@ impl WorkerConfig {
             }
             InferenceProvider::OpenAi { .. }
             | InferenceProvider::Anthropic { .. }
-            | InferenceProvider::Cloud
+            | InferenceProvider::Cloud { .. }
             | InferenceProvider::Passthrough => crate::concurrency::DEFAULT_API_MAX_CONCURRENCY,
         }
     }
@@ -1272,9 +1274,6 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         harness_bin,
         env,
     )?;
-    if provider == InferenceProvider::Cloud && !cloud::can_learn_at(home.as_deref(), &server_url) {
-        return Err(cloud::LEARNING_NEEDS_CLOUD.to_owned());
-    }
 
     let (fallback_base, fallback_model, fallback_key) = match &provider {
         InferenceProvider::OpenAi {
@@ -1283,7 +1282,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
             api_key,
         } => (Some(base_url.clone()), Some(model.clone()), api_key.clone()),
         InferenceProvider::Passthrough
-        | InferenceProvider::Cloud
+        | InferenceProvider::Cloud { .. }
         | InferenceProvider::Anthropic { .. }
         | InferenceProvider::Harness { .. } => (None, None, None),
     };
@@ -1483,7 +1482,9 @@ fn resolve_provider(
             _ => Ok(InferenceProvider::Passthrough),
         },
         Some(ref p) if p == "passthrough" => Ok(InferenceProvider::Passthrough),
-        Some(ref p) if p == "cloud" => Ok(InferenceProvider::Cloud),
+        Some(ref p) if p == "cloud" => Ok(InferenceProvider::Cloud {
+            home: aclp_hooks::paths::home_dir_from_vars(env, aclp_hooks::Platform::current()),
+        }),
         Some(ref p) if p == "anthropic" || p == "claude-api" => {
             let base_url = llm_base_url.unwrap_or_else(|| DEFAULT_ANTHROPIC_BASE_URL.to_owned());
             let model = llm_model.unwrap_or_else(|| DEFAULT_ANTHROPIC_MODEL.to_owned());

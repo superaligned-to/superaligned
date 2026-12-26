@@ -620,7 +620,7 @@ pub struct CloudOffer {
     pub provider: Option<String>,
 }
 
-pub(crate) const CLOUD_LEARNING: &str = "Superaligned Cloud: session text is sent to Superaligned to learn from it. Secrets are removed on this computer first. The AI provider connected in your account is used.";
+pub(crate) const CLOUD_LEARNING: &str = "Superaligned Cloud: session text is sent to Superaligned to learn from it. Secrets that Superaligned recognizes are removed on this computer first. The AI provider connected in your account is used.";
 
 #[cfg(unix)]
 async fn cloud_offer(sys: &Sys) -> Option<CloudOffer> {

@@ -1,10 +1,13 @@
 use std::path::Path;
 
-use aclp_hooks::cloud::{Learning, learning, learning_settings_url};
+use aclp_hooks::cloud::Learning;
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 
 use super::{SpoolStats, WorkerConfigSummary, inspect_spool};
+use crate::cloud::{
+    LEARNING_OFF, LEARNING_OFF_FIX, is_cloud_target, learning, learning_settings_url,
+};
 use crate::commands::init_wizard::login_needed;
 use crate::sys::Sys;
 
@@ -98,7 +101,10 @@ pub async fn learning_report(cfg: &WorkerConfigSummary, sys: &Sys) -> LearningRe
         .last_problem
         .filter(|p| Some(&p.at) > last_learned_at.as_ref())
         .map(|p| (p.message, local_fix(&cfg.provider, sys)));
-    if cfg.provider == "cloud" {
+    let is_cloud = cfg.provider == "cloud";
+    let is_off =
+        is_cloud && !is_cloud_target(Some(Path::new(&sys.home)), &cfg.server_url, &cfg.token);
+    if is_cloud && !is_off {
         let answer = learning(&cfg.server_url, &cfg.token).await;
         let (state, problem) = cloud_problem(&cfg.server_url, answer);
         let refused = found.filter(|_| spool.failed_sessions > 0);
@@ -113,6 +119,11 @@ pub async fn learning_report(cfg: &WorkerConfigSummary, sys: &Sys) -> LearningRe
             let fix = "run `superaligned worker setup` to choose a provider";
             (LearningState::Off, None, Some(fix.to_owned()))
         }
+        _ if is_off => (
+            LearningState::Off,
+            Some(LEARNING_OFF.to_owned()),
+            Some(LEARNING_OFF_FIX.to_owned()),
+        ),
         Some((msg, fix)) => (LearningState::Problem, Some(msg), fix),
         None => (LearningState::Ok, None, None),
     };
@@ -145,7 +156,12 @@ impl LearningReport {
         );
         let mut out = vec![match self.state {
             LearningState::Ok => format!("learning: on, {last}"),
-            LearningState::Off => "learning: off, sessions are stored as written".to_owned(),
+            LearningState::Off => format!(
+                "learning: off, {}",
+                self.problem
+                    .as_deref()
+                    .unwrap_or("sessions are stored as written")
+            ),
             LearningState::Problem => format!("learning: not working, {last}"),
         }];
         let cloud = |n: fn(&Learning) -> u64| self.cloud.as_ref().map_or(0, n);
@@ -165,7 +181,9 @@ impl LearningReport {
                 out.push(format!("  {name}: {}", parts.join(", ")));
             }
         }
-        if let Some(problem) = &self.problem {
+        if self.state != LearningState::Off
+            && let Some(problem) = &self.problem
+        {
             out.push(format!("  problem: {problem}"));
         }
         if let Some(fix) = &self.fix {

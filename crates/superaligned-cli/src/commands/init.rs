@@ -1098,7 +1098,7 @@ fn default_cloud_provider(detected: &[(&'static str, bool)]) -> WorkerProviderCh
         })
 }
 
-pub(crate) fn provider_note(choice: &WorkerProviderChoice, sys: &Sys) -> Option<String> {
+fn provider_note(choice: &WorkerProviderChoice, sys: &Sys) -> Option<String> {
     match choice {
         WorkerProviderChoice::Passthrough => Some(PASSTHROUGH_WARNING.to_owned()),
         WorkerProviderChoice::Harness(name) => signed_out_hint(name, sys),
@@ -1846,7 +1846,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cloud_learning_needs_cloud_mode_and_ends_with_it() {
+    async fn cloud_learning_needs_cloud_mode_and_the_choice_outlives_it() {
+        use crate::commands::auth::{run_logout, run_status};
         use crate::commands::use_mode::run_use;
         use crate::commands::worker::{load_worker_config_summary_for, run_worker};
 
@@ -1908,11 +1909,34 @@ mod tests {
         assert_eq!(cfg().provider, "cloud");
         assert_eq!(cfg().server_url, stub.url);
 
-        let back = run_use(&strs(&["local"]), None, &sys).await;
-        assert_eq!(back.exit_code, 0, "{:?}", back.err);
-        assert_ne!(cfg().provider, "cloud");
+        let to_local = run_use(&strs(&["local"]), None, &sys).await;
+        assert_eq!(to_local.exit_code, 0, "{:?}", to_local.err);
+        let about = |l: &&String| l.contains("superaligned worker setup");
+        assert_eq!(to_local.out.iter().filter(about).count(), 1);
+        assert_eq!(cfg().provider, "cloud");
         assert_eq!(cfg().server_url, "http://127.0.0.1:18790");
-        assert!(back.out.iter().any(|l| l.contains("cloud -> ")));
+        let json_of = |res: &CommandResult| {
+            serde_json::from_str::<serde_json::Value>(&res.out.join("\n")).unwrap_or_default()
+        };
+        let again = json_of(&run_use(&strs(&["local", "--json"]), None, &sys).await);
+        let off = again["learning_off"].as_str().unwrap_or_default();
+        assert!(off.contains("superaligned worker setup"), "{again}");
+        let status = json_of(&run_status(&strs(&["--json"]), None, &sys).await);
+        assert_eq!(status["learning"]["state"], "off");
+        assert!(off.contains(status["learning"]["problem"].as_str().unwrap_or("none")));
+        assert!(off.contains(status["learning"]["fix"].as_str().unwrap_or("none")));
+        let refused = run_worker(&setup, None, &sys).await;
+        assert_eq!(refused.exit_code, 1);
+
+        let to_cloud = run_use(&strs(&["cloud"]), None, &sys).await;
+        assert_eq!(to_cloud.exit_code, 0, "{:?}", to_cloud.err);
+        assert_eq!(cfg().provider, "cloud");
+        assert_eq!(cfg().server_url, stub.url);
+
+        run_logout(&[], &sys).await;
+        assert!(crate::cloud::load(&sys.home).is_none());
+        assert_eq!(cfg().provider, "cloud");
+        assert_eq!(cfg().server_url, "http://127.0.0.1:18790");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

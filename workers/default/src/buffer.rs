@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::cloud::Hold;
+use crate::cloud::{Cloud, Hold};
 
 pub const SPOOL: &str = "spool.jsonl";
 pub const FAILED: &str = "failed.jsonl";
@@ -98,6 +98,7 @@ struct State {
 
 pub struct Buffer {
     path: PathBuf,
+    cloud: Option<Cloud>,
     state: Mutex<State>,
 }
 
@@ -215,9 +216,20 @@ impl Buffer {
                 progress,
             }),
             path,
+            cloud: None,
         };
         buf.rewrite(&mut buf.lock())?;
         Ok(buf)
+    }
+
+    #[must_use]
+    pub fn for_cloud(self, cloud: Option<Cloud>) -> Self {
+        Self { cloud, ..self }
+    }
+
+    #[must_use]
+    pub fn is_off(&self) -> bool {
+        self.cloud.as_ref().is_some_and(Cloud::is_off)
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -261,6 +273,9 @@ impl Buffer {
     }
 
     pub fn push(&self, session: &str, mut turn: Turn) -> Result<(), String> {
+        if self.is_off() {
+            return Ok(());
+        }
         turn.content = crate::scrub::scrub_text(&turn.content);
         for summary in &mut turn.delivered_playbook_summaries {
             *summary = crate::scrub::scrub_text(summary);
@@ -293,6 +308,9 @@ impl Buffer {
         ids: &[String],
         summaries: &[String],
     ) -> Result<(), String> {
+        if self.is_off() {
+            return Ok(());
+        }
         let mut clean_ids = Vec::new();
         for raw in ids {
             let trimmed = raw.trim();

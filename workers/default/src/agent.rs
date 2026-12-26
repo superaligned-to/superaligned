@@ -2140,7 +2140,7 @@ impl Agent {
         let composite = self.composite_for_graph(graph).await;
         let sys_prompt = prompt_for_extraction(&self.learning, composite.as_ref());
         match &self.provider {
-            InferenceProvider::Passthrough | InferenceProvider::Cloud => Ok(String::new()),
+            InferenceProvider::Passthrough | InferenceProvider::Cloud { .. } => Ok(String::new()),
             InferenceProvider::OpenAi {
                 base_url,
                 model,

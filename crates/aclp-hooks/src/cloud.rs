@@ -20,6 +20,8 @@ pub const SESSION_ENDED: &str =
     "your Superaligned Cloud session ended; run `superaligned login` again";
 pub const REFRESH_SESSION: &str = "refresh-session";
 pub const LEARNING_NEEDS_CLOUD: &str = "provider cloud works only with Superaligned Cloud; run `superaligned login` and `superaligned use cloud`, or choose another provider with `superaligned worker setup`";
+pub const LEARNING_OFF: &str = "Superaligned Cloud does not learn from sessions in local memory";
+pub const LEARNING_OFF_FIX: &str = "choose a model on this computer with `superaligned worker setup`, or run `superaligned use cloud`";
 const REFRESH_LEEWAY_SECS: u64 = 300;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 const LEARNING_TIMEOUT: Duration = Duration::from_secs(5);
@@ -264,12 +266,18 @@ pub fn remove(home: impl AsRef<Path>) -> Result<bool, String> {
 }
 
 #[must_use]
-pub fn can_learn_at(home: Option<&Path>, url: &str) -> bool {
-    let local = Url::parse(url).map_or(true, |u| u.host_str().is_none_or(is_loopback_host));
-    !local
-        || home
-            .and_then(load)
-            .is_some_and(|p| same_origin(&p.url, url))
+pub fn is_cloud_target(home: Option<&Path>, url: &str, token: &Bearer) -> bool {
+    match home.and_then(load) {
+        Some(p) => p.active && same_origin(&p.url, url),
+        None => {
+            matches!(token, Bearer::Key(_)) && Url::parse(url).is_ok_and(|u| u.scheme() == "https")
+        }
+    }
+}
+
+#[must_use]
+pub fn learning_off() -> String {
+    format!("{LEARNING_OFF}; {LEARNING_OFF_FIX}")
 }
 
 #[must_use]
@@ -715,14 +723,34 @@ impl Bearer {
     pub async fn send(&self, req: RequestBuilder) -> Result<Response, String> {
         let (http, req) = req.build_split();
         let req = req.map_err(|e| failure_text(&e))?;
-        if let Self::Cloud { url, .. } = self
-            && !same_origin(url, req.url().as_str())
-        {
-            return execute(&http, req, None).await;
+        let token = self.token_at(req.url()).await?;
+        self.send_as(&http, req, token).await
+    }
+
+    pub async fn send_signed_in(&self, req: RequestBuilder) -> Result<Option<Response>, String> {
+        let (http, req) = req.build_split();
+        let req = req.map_err(|e| failure_text(&e))?;
+        let Some(token) = self.token_at(req.url()).await? else {
+            return Ok(None);
+        };
+        self.send_as(&http, req, Some(token)).await.map(Some)
+    }
+
+    async fn token_at(&self, at: &Url) -> Result<Option<String>, String> {
+        match self {
+            Self::Cloud { url, .. } if !same_origin(url, at.as_str()) => Ok(None),
+            _ => self.token(None).await,
         }
+    }
+
+    async fn send_as(
+        &self,
+        http: &Client,
+        req: Request,
+        token: Option<String>,
+    ) -> Result<Response, String> {
         let again = req.try_clone();
-        let token = self.token(None).await?;
-        let res = execute(&http, req, token.as_deref()).await?;
+        let res = execute(http, req, token.as_deref()).await?;
         if res.status() != StatusCode::UNAUTHORIZED {
             return Ok(res);
         }
@@ -730,7 +758,7 @@ impl Bearer {
             return Ok(res);
         };
         match self.token(Some(&token)).await? {
-            Some(next) if next != token => execute(&http, again, Some(&next)).await,
+            Some(next) if next != token => execute(http, again, Some(&next)).await,
             _ => Ok(res),
         }
     }

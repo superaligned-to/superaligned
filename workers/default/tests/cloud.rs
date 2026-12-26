@@ -169,6 +169,16 @@ impl Running {
         assert!(res.is_ok_and(|r| r.status().is_success()));
     }
 
+    async fn health(&self) -> Value {
+        let http = aclp_hooks::http::client().unwrap_or_else(|e| panic!("{e}"));
+        let url = self.hook.split("/aclp/").next().unwrap_or_default();
+        let res = http.get(format!("{url}/healthz")).send().await;
+        res.unwrap_or_else(|e| panic!("{e}"))
+            .json()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
     async fn stop(self) {
         let _ = self.stop.send(());
         let _ = tokio::time::timeout(Duration::from_secs(10), self.worker).await;
@@ -356,6 +366,7 @@ mod learning {
     use std::collections::VecDeque;
 
     use superaligned_worker::buffer::{Buffer, FAILED, MAX_TRIES, PROGRESS, Progress, SPOOL, Turn};
+    use superaligned_worker::cloud::SessionError;
     use superaligned_worker::config::InferenceProvider;
     use superaligned_worker::{Worker, flush};
 
@@ -402,6 +413,22 @@ mod learning {
         (StatusCode::from_u16(status).unwrap_or_default(), Json(doc))
     }
 
+    async fn serve_learn() -> (String, Arc<Learn>) {
+        let learn = Arc::new(Learn::default());
+        let app = Router::new().fallback(take).with_state(Arc::clone(&learn));
+        let l = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let url = l
+            .local_addr()
+            .map(|a| format!("http://{a}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(l, app).await;
+        });
+        (url, learn)
+    }
+
     struct Setup {
         cfg: WorkerConfig,
         worker: Worker,
@@ -412,24 +439,13 @@ mod learning {
 
     impl Setup {
         async fn new() -> Self {
-            let learn = Arc::new(Learn::default());
-            let app = Router::new().fallback(take).with_state(Arc::clone(&learn));
-            let l = TcpListener::bind("127.0.0.1:0")
-                .await
-                .unwrap_or_else(|e| panic!("{e}"));
-            let url = l
-                .local_addr()
-                .map(|a| format!("http://{a}"))
-                .unwrap_or_else(|e| panic!("{e}"));
-            tokio::spawn(async move {
-                let _ = axum::serve(l, app).await;
-            });
+            let (url, learn) = serve_learn().await;
             let home = home();
             sign_in(&home, &url, "access", now_secs() + 3600);
             let path = home.join(".superaligned/worker.toml");
             std::fs::write(path, "provider = \"cloud\"\n").unwrap_or_else(|e| panic!("{e}"));
             let cfg = config(&home);
-            assert_eq!(cfg.provider, InferenceProvider::Cloud);
+            assert!(matches!(cfg.provider, InferenceProvider::Cloud { .. }));
             Self {
                 worker: Worker::new(&cfg).unwrap_or_else(|e| panic!("{e}")),
                 buf: open(&cfg),
@@ -477,7 +493,10 @@ mod learning {
     }
 
     fn open(cfg: &WorkerConfig) -> Buffer {
-        Buffer::open(&cfg.state_dir).unwrap_or_else(|e| panic!("{e}"))
+        let cloud = superaligned_worker::cloud::Cloud::from_config(cfg);
+        Buffer::open(&cfg.state_dir)
+            .and_then(|buf| cloud.map(|c| buf.for_cloud(c)))
+            .unwrap_or_else(|e| panic!("{e}"))
     }
 
     #[tokio::test]
@@ -564,28 +583,149 @@ mod learning {
     }
 
     #[tokio::test]
-    async fn a_signed_out_or_unreachable_cloud_keeps_the_turns_and_a_retry_ends_the_wait() {
+    async fn no_text_leaves_the_computer_without_a_sign_in() {
+        let s = Setup::new().await;
+        s.push("s1", "t1", "Deploys run on Fridays.");
+        let queued = s.read(SPOOL);
+        remove(&s.home).unwrap_or_else(|e| panic!("{e}"));
+
+        let turns = s.buf.due(Duration::ZERO);
+        let res = s.worker.session("default", "s1", &turns[0].1).await;
+        let Err(SessionError::Held(hold)) = res else {
+            panic!("expected a hold, got {res:?}");
+        };
+        assert_eq!(hold.code, "signed_out");
+        assert!(hold.message.contains("superaligned login"));
+        s.flush().await;
+        assert!(s.learn.seen().is_empty());
+        assert_eq!((s.read(SPOOL), s.read(FAILED)), (queued, String::new()));
+
+        sign_in(&s.home, &s.cfg.server_url, "again", now_secs() + 3600);
+        s.flush().await;
+        assert_eq!((s.learn.seen().len(), s.buf.pending()), (1, 0));
+    }
+
+    #[tokio::test]
+    async fn an_ended_session_or_an_unreachable_cloud_keeps_the_turns_and_a_retry_ends_the_wait() {
         let mut s = Setup::new().await;
         s.push("s1", "t1", "Deploys run on Fridays.");
-        remove(&s.home).unwrap_or_else(|e| panic!("{e}"));
+        let profile = |url: &str| CloudProfile {
+            url: url.to_owned(),
+            token: "refused".to_owned(),
+            client_id: Some("superaligned-cli".to_owned()),
+            active: true,
+            ..CloudProfile::default()
+        };
+        save(&s.home, &profile(&s.cfg.server_url)).unwrap_or_else(|e| panic!("{e}"));
         s.learn.answer(401, "");
         s.flush().await;
+        assert_eq!(s.learn.seen().len(), 1);
         let problem = s.progress().last_problem.map(|p| p.message);
         assert!(problem.is_some_and(|m| m.contains("superaligned login")));
 
         let live = s.worker.clone();
-        let mut down = s.cfg.clone();
-        down.server_url = "http://127.0.0.1:1".to_owned();
-        s.worker = Worker::new(&down).unwrap_or_else(|e| panic!("{e}"));
+        save(&s.home, &profile("http://127.0.0.1:1")).unwrap_or_else(|e| panic!("{e}"));
+        s.worker = Worker::new(&config(&s.home)).unwrap_or_else(|e| panic!("{e}"));
         s.after(6).await;
         let problem = s.progress().last_problem.map(|p| p.message);
         assert!(problem.is_some_and(|m| m.contains("could not be reached")));
         assert_eq!((s.buf.pending(), s.read(FAILED).as_str()), (1, ""));
 
         s.worker = live;
+        sign_in(&s.home, &s.cfg.server_url, "again", now_secs() + 3600);
         s.buf.requeue_failed().unwrap_or_else(|e| panic!("{e}"));
         s.flush().await;
         assert_eq!(s.buf.pending(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_still_runs_after_use_local_stores_and_sends_nothing() {
+        let s = Setup::new().await;
+        s.push("s1", "t1", "Deploys run on Fridays.");
+        let queued = s.read(SPOOL);
+        set_active(&s.home, false).unwrap_or_else(|e| panic!("{e}"));
+
+        s.push("s1", "t2", "A private local note.");
+        s.push("s2", "t3", "Another private local note.");
+        s.buf
+            .record_playbooks_with_summaries("s1", &["p1".to_owned()], &["Local steps".to_owned()])
+            .unwrap_or_else(|e| panic!("{e}"));
+        s.flush().await;
+        assert_eq!(s.read(SPOOL), queued);
+        assert!(s.learn.seen().is_empty());
+
+        set_active(&s.home, true).unwrap_or_else(|e| panic!("{e}"));
+        s.flush().await;
+        let sent = s.learn.seen();
+        assert_eq!((sent.len(), s.buf.pending()), (1, 0));
+        let body = sent[0].1.to_string();
+        assert!(body.contains("Fridays"), "{body}");
+        assert!(
+            !body.contains("rivate") && !body.contains("Local steps"),
+            "{body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_queue_from_the_cloud_survives_a_run_in_local_memory() {
+        let s = Setup::new().await;
+        s.push("s1", "t1", "Deploys run on Fridays.");
+        s.push("s2", "t2", "Billing runs on Mondays.");
+        let queued = s.read(SPOOL);
+        let (local_url, local) = serve_learn().await;
+        let toml = |url: &str| {
+            let body =
+                format!("provider = \"cloud\"\nserver_url = \"{url}\"\nidle_flush_ms = 50\n");
+            std::fs::write(s.home.join(".superaligned/worker.toml"), body)
+                .unwrap_or_else(|e| panic!("{e}"));
+            config(&s.home)
+        };
+
+        set_active(&s.home, false).unwrap_or_else(|e| panic!("{e}"));
+        let cfg = toml(&local_url);
+        assert!(matches!(cfg.provider, InferenceProvider::Cloud { .. }));
+        let worker = Running::start(cfg.clone()).await;
+        worker.prompt("s1").await;
+        worker.prompt("s3").await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let health = worker.health().await;
+        assert_eq!(
+            (&health["ok"], &health["provider"]),
+            (&json!(true), &json!("cloud"))
+        );
+        assert_eq!(health["spool_turns"], 2);
+        let reason = health["learning"]["off_reason"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(reason.contains("superaligned worker setup"), "{health}");
+        worker.stop().await;
+
+        assert_eq!(s.read(SPOOL), queued);
+        assert_eq!(s.read(FAILED), "");
+        assert!(s.learn.seen().is_empty());
+        let wrote = |path: &str| path.ends_with("/learn") || path.ends_with("/apply");
+        assert!(!local.seen().iter().any(|(path, _)| wrote(path)));
+
+        set_active(&s.home, true).unwrap_or_else(|e| panic!("{e}"));
+        let worker = Running::start(toml(&s.cfg.server_url)).await;
+        for _ in 0..100 {
+            if s.read(SPOOL).is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(worker.health().await["learning"]["off_reason"], Value::Null);
+        worker.stop().await;
+        let sent: Vec<Value> = s
+            .learn
+            .seen()
+            .into_iter()
+            .filter(|(path, _)| path.ends_with("/learn"))
+            .map(|(_, body)| body["text"].clone())
+            .collect();
+        assert_eq!(sent.len(), 2, "{sent:?}");
+        assert!(sent[0].to_string().contains("Fridays"));
+        assert!(sent[1].to_string().contains("Mondays"));
     }
 
     #[tokio::test]
@@ -647,14 +787,26 @@ mod learning {
         assert_eq!(open(&s.cfg).pending(), 9);
     }
 
-    #[test]
-    fn a_local_engine_cannot_learn_through_the_cloud() {
+    #[tokio::test]
+    async fn a_cloud_choice_in_local_memory_starts_and_refuses_documents() {
         let home = home();
         std::fs::create_dir_all(home.join(".superaligned")).unwrap_or_else(|e| panic!("{e}"));
+        let doc = home.join("notes.md");
+        std::fs::write(&doc, "Deploys run on Fridays.").unwrap_or_else(|e| panic!("{e}"));
+        let (url, local) = serve_learn().await;
         let env = [("HOME".to_owned(), home.to_string_lossy().into_owned())].into();
-        let args = ["--provider".to_owned(), "cloud".to_owned()];
-        let err = parse_args(&args, &env).err().unwrap_or_default();
-        assert!(err.contains("superaligned login"), "{err}");
+        let args = ["--provider", "cloud", "--server-url", &url].map(str::to_owned);
+        let Ok(ParseOutcome::Run(cfg)) = parse_args(&args, &env) else {
+            panic!("expected the worker to start");
+        };
+        assert!(matches!(cfg.provider, InferenceProvider::Cloud { .. }));
+
+        let paths = [doc.to_string_lossy().into_owned()];
+        let refused = superaligned_worker::import(&cfg, "default", &paths).await;
+        assert!(refused.is_err_and(|e| e.contains("superaligned worker setup")));
+        let checked = superaligned_worker::check::probe(&cfg).await;
+        assert!(checked.is_err_and(|e| e.contains("superaligned worker setup")));
+        assert!(local.seen().is_empty());
         let _ = std::fs::remove_dir_all(&home);
     }
 }

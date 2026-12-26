@@ -1,7 +1,8 @@
-use aclp_hooks::cloud::{learning, learning_settings_url};
+use aclp_hooks::cloud::{learning, learning_off, learning_settings_url};
 
 use crate::Worker;
 use crate::agent::{CHECK, called, extract_harness_output_hint, redact_secrets};
+use crate::cloud::Cloud;
 use crate::config::{InferenceProvider, WorkerConfig};
 use crate::mcp::{REQUIRED_TOOLS, SCHEMA_TOOLS};
 
@@ -21,7 +22,7 @@ pub fn describe(provider: &InferenceProvider) -> String {
             Some(m) => format!("{} CLI, model {m}", kind.as_str()),
             None => format!("{} CLI", kind.as_str()),
         },
-        InferenceProvider::Cloud => {
+        InferenceProvider::Cloud { .. } => {
             "cloud (Superaligned Cloud runs the model with the AI provider of your account)"
                 .to_owned()
         }
@@ -67,7 +68,10 @@ pub async fn probe(cfg: &WorkerConfig) -> Result<String, String> {
 }
 
 async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
-    if cfg.provider == InferenceProvider::Cloud {
+    if let Some(cloud) = Cloud::from_config(cfg)? {
+        if cloud.is_off() {
+            return Err(learning_off());
+        }
         return verify_cloud(cfg).await;
     }
     let w = Worker::new(cfg)?;
