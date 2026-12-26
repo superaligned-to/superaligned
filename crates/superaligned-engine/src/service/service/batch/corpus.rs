@@ -5,13 +5,14 @@ use serde_json::Value;
 use crate::core::content_hash::compute_hash;
 use crate::core::entity_alias::normalize_entity;
 use crate::core::supersession::claim_key;
-use crate::core::temporal::{is_current, is_indexable, parse_instant};
+use crate::core::temporal::{is_current, is_indexable, iso_instant, parse_instant};
 use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryStatus};
 use crate::store::port::{StorageLike, StoreError};
 
 pub(super) struct Corpus<'a> {
     namespace: &'a str,
     now_ms: f64,
+    last_ms: f64,
     pub(super) files: Vec<MemoryFile>,
     by_hash: BTreeMap<String, String>,
     by_hash_all: BTreeMap<String, Vec<MemoryFile>>,
@@ -57,6 +58,7 @@ impl<'a> Corpus<'a> {
         Self {
             namespace,
             now_ms,
+            last_ms: f64::NEG_INFINITY,
             files: Vec::new(),
             by_hash: BTreeMap::new(),
             by_hash_all: BTreeMap::new(),
@@ -66,6 +68,22 @@ impl<'a> Corpus<'a> {
             seen: BTreeSet::new(),
             written: BTreeSet::new(),
         }
+    }
+
+    pub(super) fn last_ms(&self) -> f64 {
+        self.last_ms
+    }
+
+    pub(super) fn stamp(&mut self, now: String, gap_ms: f64) -> (String, f64) {
+        let now_ms = parse_instant(&now).unwrap_or(f64::NAN);
+        let first_ms = self.last_ms + gap_ms;
+        let (at, at_ms) = match iso_instant(first_ms) {
+            Some(first) if now_ms < first_ms => (first, first_ms),
+            _ => (now, now_ms),
+        };
+        self.now_ms = at_ms;
+        self.last_ms = at_ms;
+        (at, at_ms)
     }
 
     async fn fetch<S: StorageLike>(

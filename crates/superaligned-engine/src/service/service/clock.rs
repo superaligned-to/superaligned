@@ -1,4 +1,6 @@
 use std::sync::Arc;
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::core::temporal::iso_instant;
@@ -36,6 +38,20 @@ impl Clock {
         Self {
             now: Arc::new(move || iso.clone()),
             wall_ms: Arc::new(move || ms),
+            mono_ms: Arc::new(|| 0.0),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn moving(start_ms: f64, step_ms: u64) -> Self {
+        let reads = Arc::new(AtomicU64::new(0));
+        let read = Arc::clone(&reads);
+        let at = move |n: u64| start_ms + (n * step_ms) as f64;
+        Self {
+            now: Arc::new(move || {
+                iso_instant(at(reads.fetch_add(1, Ordering::SeqCst))).unwrap_or_default()
+            }),
+            wall_ms: Arc::new(move || at(read.load(Ordering::SeqCst))),
             mono_ms: Arc::new(|| 0.0),
         }
     }

@@ -392,6 +392,10 @@ pub trait StorageLike: Send + Sync {
         std::future::ready(Ok(()))
     }
 
+    fn flush_batch(&self) -> impl Future<Output = Result<(), StoreError>> + Send {
+        std::future::ready(Ok(()))
+    }
+
     fn id_is_free(&self, id: &str) -> impl Future<Output = Result<bool, StoreError>> + Send {
         async move { Ok(self.latest_nodes_by_ids(&[id.to_owned()]).await?.is_empty()) }
     }
