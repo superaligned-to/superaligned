@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.superaligned-to/superaligned",
   "title": "Superaligned",
-  "description": "Open-source memory layer for AI agents: shared, persistent knowledge-graph memory on PostgreSQL.",
+  "description": "One local memory for Claude Code, Codex, Cursor, and other AI agents. Fast recall, full history.",
   "websiteUrl": "https://superaligned.to",
   "repository": {
     "url": "https://github.com/superaligned-to/superaligned",

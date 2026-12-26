@@ -1,10 +1,15 @@
+use std::time::Duration;
+
 use superaligned_engine::core::compat::Env;
 use superaligned_engine::service::config::Config;
 
 use crate::args::{has, parse_long};
 use crate::cloud::Bearer;
+use crate::install_paths::default_url;
 use crate::result::CommandResult;
 use crate::sys::Sys;
+
+const SERVER_HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub mod harness;
 pub mod storage;
@@ -127,6 +132,25 @@ pub async fn run_cloud_doctor(sys: &Sys) -> CommandResult {
     res
 }
 
+pub(crate) async fn server_report_at(base_url: &str) -> String {
+    let base = base_url.trim_end_matches('/');
+    let health_url = format!("{base}/v1/health");
+    let start_hint = "start with `superaligned service install` or `superaligned serve`";
+    match crate::http::client() {
+        Ok(http) => match http
+            .get(&health_url)
+            .timeout(SERVER_HEALTH_TIMEOUT)
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => format!("server: healthy at {base}"),
+            Ok(resp) => format!("server: HTTP {} at {health_url}", resp.status()),
+            Err(_) => format!("server: not reachable at {health_url} ({start_hint})"),
+        },
+        Err(e) => format!("server: health check failed ({e})"),
+    }
+}
+
 pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> CommandResult {
     if let Some(early) = check_args(argv) {
         return early;
@@ -139,6 +163,7 @@ pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> Command
         res.err.extend(r.err);
         res.exit_code = 1;
     }
+    res.out.push(server_report_at(&default_url(cfg)).await);
     if cfg!(target_os = "macos") {
         let (out, err) = super::service::doctor_report(cfg, &super::service::real_ctx(sys)).await;
         res.out.extend(out);

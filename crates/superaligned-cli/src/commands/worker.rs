@@ -1110,7 +1110,7 @@ async fn run_setup_interactive(explicit_config: Option<&str>, sys: &Sys) -> Comm
         let env = sys.env.clone();
         let mut run_login =
             |io: &mut LiveTermSession, cli: &str| run_live_cli_login(io, cli, &home, &env);
-        match prompt_worker_provider_with_login(&mut session, &probes, &mut run_login) {
+        match prompt_worker_provider_with_login(&mut session, &sys.env, &probes, &mut run_login) {
             Ok(c) => c,
             Err(rprompts::PromptError::Cancelled) => {
                 return CommandResult {

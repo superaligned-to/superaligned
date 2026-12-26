@@ -2,6 +2,18 @@
   "name": "@superaligned/openclaw",
   "version": "0.3.5",
   "description": "Native OpenClaw memory plugin backed by Superaligned knowledge graph and ACLP.",
+  "keywords": [
+    "openclaw",
+    "ai-memory",
+    "agent-memory",
+    "mcp",
+    "claude-code",
+    "codex",
+    "cursor",
+    "local-first",
+    "persistent-memory",
+    "superaligned"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",

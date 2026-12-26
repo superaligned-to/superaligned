@@ -487,6 +487,12 @@ fn args_of(
         .map(flag)
         .collect();
     if !missing.is_empty() {
+        if spec.tool == "recall" && missing.len() == 1 && missing[0] == "--prompt" {
+            return Err(
+                "superaligned recall needs a prompt, e.g. superaligned recall \"when do we ship?\"; see superaligned recall --help"
+                    .to_owned(),
+            );
+        }
         return Err(format!(
             "superaligned {} needs {}; see superaligned {} --help",
             spec.cmd,

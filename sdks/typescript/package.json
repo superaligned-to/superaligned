@@ -1,7 +1,7 @@
 {
   "name": "@superaligned/sdk",
   "version": "0.5.1",
-  "description": "TypeScript SDK for Superaligned, the open-source memory layer for AI agents: persistent, shared knowledge-graph memory on PostgreSQL.",
+  "description": "TypeScript SDK for Superaligned, the open-source local-first memory layer for AI agents with persistent, versioned knowledge-graph recall.",
   "license": "MIT",
   "repository": {
     "type": "git",
