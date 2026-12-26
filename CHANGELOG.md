@@ -4,6 +4,12 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.28] - 2026-12-26
+
+### Performance
+
+- **engine:** Saving a memory no longer reads every other memory of the same session, so saves stay fast in large graphs
+
 ## [0.6.27] - 2026-12-26
 
 ### Fixes
