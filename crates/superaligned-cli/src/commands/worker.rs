@@ -11,7 +11,7 @@ use superaligned_engine::core::compat::{Env, state_dir};
 use superaligned_engine::service::config::read_config_path;
 
 use crate::args::{has, last_of, parse_long};
-use crate::cloud::{Bearer, LEARNING_NEEDS_CLOUD};
+use crate::cloud::{Bearer, LEARNING_NEEDS_CLOUD, is_cloud_target};
 use crate::commands::config::{
     format_min_relevance, load_effective_worker_config, on_off, parse_bool_value,
     parse_curator_mode, parse_min_relevance, parse_positive_u64, parse_positive_usize,
@@ -575,8 +575,10 @@ async fn probe_server_healthz(server_url: &str, token: &Bearer) -> Result<(), St
     Err(last_err)
 }
 
-const fn start_hint() -> &'static str {
-    if cfg!(unix) {
+fn start_hint(cfg: &WorkerConfigSummary, home: &str) -> &'static str {
+    if is_cloud_target(Some(Path::new(home)), &cfg.server_url, &cfg.token) {
+        "open the Superaligned desktop app or start the worker with `superaligned-worker`"
+    } else if cfg!(unix) {
         "start the worker with `superaligned service install` or `superaligned-worker`"
     } else {
         "start the worker with `superaligned-worker`"
@@ -640,7 +642,7 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
             out.push(format!(
                 "worker: not reachable at {endpoint}/healthz (provider: {}; {})",
                 cfg.provider_display(),
-                start_hint()
+                start_hint(&cfg, home)
             ));
         }
     }

@@ -1093,7 +1093,14 @@ pub async fn run_status(
         );
     }
     if healthy && !worker_healthy {
-        out.push("Start: superaligned service install  (or: superaligned-worker)".to_owned());
+        out.push(
+            if mode == "cloud" {
+                "Start: open the Superaligned desktop app  (or: superaligned-worker)"
+            } else {
+                "Start: superaligned service install  (or: superaligned-worker)"
+            }
+            .to_owned(),
+        );
         out.push(format!("Logs:  {}", worker_log_path(&sys.home)));
     } else if !healthy && mode == "local" && has_local_config {
         out.push("Start: superaligned service install  (or: superaligned serve)".to_owned());
@@ -1625,6 +1632,7 @@ mod tests {
             let (doc, text) = status_at(provider, 1, "local").await;
             assert_eq!(doc["state"], "stopped");
             assert!(!text.contains("learning: on") && !text.contains("stored as written"));
+            assert_eq!(text.contains("service install"), cfg!(unix), "{text}");
         }
         let (doc, text) = status_at("passthrough", port.unwrap_or_default(), "flagged").await;
         assert_eq!(
@@ -1705,6 +1713,9 @@ mod tests {
         let (doc, _) = status("cloud").await;
         assert_eq!(doc["state"], "problem");
         assert_eq!(doc["last_learned_at"], "2026-12-26T08:30:00.000Z");
+        let (doc, text) = status_at("cloud", 1, "local").await;
+        assert_eq!(doc["state"], "stopped");
+        assert!(!text.contains("service install"), "{text}");
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 
@@ -1874,7 +1885,7 @@ mod tests {
         assert_eq!(cloud_wk_down.exit_code, 0);
         let text5 = cloud_wk_down.out.join("\n");
         assert!(
-            text5.contains("Start: superaligned service install  (or: superaligned-worker)"),
+            text5.contains("Start: open the Superaligned desktop app  (or: superaligned-worker)"),
             "{text5}"
         );
         assert!(text5.contains(&worker_log_path(&sys.home)), "{text5}");

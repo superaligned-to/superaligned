@@ -162,7 +162,7 @@ pub async fn learning_report(
         _ if health.is_none() => (
             LearningState::Stopped,
             Some("the worker is not running".to_owned()),
-            Some(start_hint().to_owned()),
+            Some(start_hint(cfg, &sys.home).to_owned()),
         ),
         _ if provider == "passthrough" => {
             let fix = "run `superaligned worker setup` to choose a provider";
