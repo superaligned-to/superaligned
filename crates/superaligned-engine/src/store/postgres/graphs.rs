@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use tokio_postgres::error::SqlState;
 
@@ -13,6 +14,8 @@ use crate::store::schema::{
     self, ADVISORY_XACT_LOCK, DEFAULT_GRAPH, DEFAULT_SCHEMA, catalog_lock_key, graph_schema,
     quote_schema,
 };
+
+const INDEX_RETRY: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 
 const SELECT_GRAPHS: &str = "select name, ontology_graph, ontology_revision, schemaless, is_default from graphs order by name collate \"C\"";
 const SELECT_GRAPH_ROW: &str = "select name, ontology_graph, ontology_revision, schemaless, is_default, schema_name from graphs where name = $1";
@@ -77,15 +80,21 @@ pub(super) async fn open_store(
     open_with_pool(pool, true, schema, graph).await
 }
 
-async fn build_missing_indexes(pool: Arc<Pool>, schema: String) {
+async fn try_missing_indexes(pool: &Arc<Pool>, schema: &str) -> Result<bool, StoreError> {
     let _turn = pool.index_turn.lock().await;
-    let built = async {
-        let mut conn = pool.acquire(&schema).await?;
-        schema::build_missing_indexes(conn.client(), &schema).await?;
-        conn.keep();
-        Ok::<(), StoreError>(())
-    }
-    .await;
+    let mut conn = pool.acquire(schema).await?;
+    let built = schema::build_missing_indexes(conn.client(), schema).await?;
+    conn.keep();
+    Ok(built)
+}
+
+async fn build_missing_indexes(pool: Arc<Pool>, schema: String) {
+    let built = loop {
+        match try_missing_indexes(&pool, &schema).await {
+            Ok(false) => tokio::time::sleep(INDEX_RETRY).await,
+            built => break built,
+        }
+    };
     if let Err(err) = built
         && !pool.is_closed()
     {

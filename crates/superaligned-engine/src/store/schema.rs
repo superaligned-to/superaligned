@@ -284,7 +284,13 @@ pub(crate) async fn missing_indexes(client: &Client) -> Result<Vec<String>, Stor
         .collect())
 }
 
-pub(crate) async fn build_missing_indexes(client: &Client, schema: &str) -> Result<(), StoreError> {
+pub(crate) async fn build_missing_indexes(
+    client: &Client,
+    schema: &str,
+) -> Result<bool, StoreError> {
+    if missing_indexes(client).await?.is_empty() {
+        return Ok(true);
+    }
     let key = format!("memory:indexes:{schema}");
     let locked: bool = client
         .query_one(TRY_ADVISORY_LOCK, &[&key])
@@ -292,7 +298,7 @@ pub(crate) async fn build_missing_indexes(client: &Client, schema: &str) -> Resu
         .map_err(store_error)?
         .get(0);
     if !locked {
-        return Ok(());
+        return Ok(false);
     }
     let missing = missing_indexes(client).await?;
     for (name, create) in LATER_INDEXES {
@@ -309,7 +315,7 @@ pub(crate) async fn build_missing_indexes(client: &Client, schema: &str) -> Resu
         .execute(ADVISORY_UNLOCK, &[&key])
         .await
         .map_err(store_error)?;
-    Ok(())
+    Ok(true)
 }
 
 const SELECT_VECTOR_SCHEMA: &str = "select n.nspname::text from pg_extension e join pg_namespace n on n.oid = e.extnamespace where e.extname = 'vector'";
