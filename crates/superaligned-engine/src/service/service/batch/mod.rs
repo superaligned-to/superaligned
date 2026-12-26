@@ -546,7 +546,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 {
                     return Err(Fault::service(
                         ServiceCode::Conflict,
-                        "idempotency_key was already used with a different request body",
+                        "idempotency_key was already used with a different request body; use a new idempotency_key, or update the superaligned CLI if it chose the key",
                     ));
                 }
                 let mut cached = stored.outcome;
