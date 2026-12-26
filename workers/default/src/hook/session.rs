@@ -739,7 +739,11 @@ impl Sessions {
                     score: stored_score(score),
                 };
                 if let Some(entry) = s.injected.get_mut(id) {
-                    *entry = mark;
+                    let shown = entry.score.filter(|_| entry.fingerprint == fp);
+                    *entry = Injected {
+                        score: shown.into_iter().chain(mark.score).reduce(f64::max),
+                        ..mark
+                    };
                     continue;
                 }
                 while s.injected_order.len() >= MAX_INJECTED_IDS {
