@@ -880,6 +880,7 @@ pub(crate) struct OrderedIds {
     pub(crate) next: std::cell::Cell<u64>,
     pub(crate) derived: std::cell::Cell<u64>,
     pub(crate) reruns: std::cell::Cell<usize>,
+    pub(crate) ticks: std::cell::Cell<u64>,
 }
 
 #[cfg(test)]
@@ -1071,6 +1072,7 @@ impl StorageLike for PostgresStorage {
                     #[cfg(test)]
                     let _ = ORDERED_IDS.try_with(|ids| {
                         ids.next.set(ids.first);
+                        ids.ticks.set(0);
                         ids.reruns.set(ids.reruns.get() + 1);
                     });
                     Ok(None)
