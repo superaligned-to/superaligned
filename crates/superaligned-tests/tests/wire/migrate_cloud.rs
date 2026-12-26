@@ -1,8 +1,8 @@
 #![recursion_limit = "256"]
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use superaligned_cli::dispatch::main_fn;
@@ -1290,6 +1290,61 @@ async fn batch_413_bisects_and_succeeds_and_use_cloud_migrate_failure_preserves_
         superaligned_cli::cloud::active(&sys.home).is_none(),
         "failed use cloud --migrate must not leave cloud.json active=true"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_that_the_proxy_gives_up_on_is_sent_once_more_and_then_split() {
+    let (local, _local_dir) = start_engine("mig-slow-src-").await;
+    let (cloud, _cloud_dir) = start_engine("mig-slow-dst-").await;
+    let (lp, cp) = (local.port(), cloud.port());
+    let ops: Vec<Value> = (0..4)
+        .map(|i| json!({ "op": "write", "content": format!("Slow memory {i}."), "category": "fact" }))
+        .collect();
+    let (st, body) = http_req(
+        lp,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(&json!({ "operations": ops })),
+    )
+    .await;
+    assert_eq!(st, 200, "{body}");
+
+    let given_up = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&given_up);
+    let proxy = spawn_proxy(cp, move |req| {
+        if !req.starts_with("POST /v1/graphs/default/apply ") {
+            return None;
+        }
+        let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let parsed: Value = serde_json::from_str(body).ok()?;
+        if parsed["operations"].as_array()?.len() <= 2 {
+            return None;
+        }
+        log.lock()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .push(parsed["idempotency_key"].clone());
+        Some((504, Vec::new(), "gateway timeout".to_owned()))
+    })
+    .await;
+
+    let mut opts = MigrateOptions::new(
+        EndpointConfig::new(format!("http://127.0.0.1:{lp}"), None),
+        EndpointConfig::new(&proxy.url, None),
+    );
+    opts.retry_policy = RetryPolicy {
+        max_retries: 6,
+        base_backoff_ms: 1,
+        max_backoff_ms: 1,
+        timeout_secs: 30,
+    };
+    let planned = plan(&opts, |_| {}).await.unwrap_or_else(|e| panic!("{e}"));
+    let report = execute(&planned, None, |_| {})
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.memories_created, 4);
+    let keys = given_up.lock().unwrap_or_else(|e| panic!("{e}")).clone();
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    assert_eq!(keys[0], keys[1]);
 }
 
 #[tokio::test]

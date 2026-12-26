@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use superaligned_engine::core::compat::{env_value, state_dir};
+use superaligned_migrate::operations_hash;
 
 use crate::args::has;
 use crate::cloud::{Bearer, same_origin, send_failure};
@@ -1226,8 +1227,9 @@ async fn apply_passthrough(
             }
             ops.push(Value::Object(op));
         }
+        let ops_hash = operations_hash(&ops);
         let body = json!({
-            "idempotency_key": format!("import:{graph}:{src_prefix}:{hash_prefix}:{batch_idx}"),
+            "idempotency_key": format!("import:{graph}:{src_prefix}:{hash_prefix}:{batch_idx}:{ops_hash}"),
             "session_key": item.session_key,
             "operations": ops,
         });

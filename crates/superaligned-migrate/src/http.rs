@@ -14,6 +14,7 @@ pub const DEFAULT_TIMEOUT_SECS: u64 = 60;
 pub const SCRUB_PII_HEADER: &str = "x-superaligned-scrub-pii";
 const MAX_ERROR_EXCERPT_CHARS: usize = 1024;
 const CANCEL_POLL_SLICE_MS: u64 = 50;
+const RETRIES_BEFORE_SPLIT: usize = 1;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EndpointConfig {
@@ -278,7 +279,8 @@ impl MigrateHttpClient {
         let base = ep.validate()?;
         let seg = encode_segment(graph)?;
         let url = format!("{base}/v1/graphs/{seg}/ontology/import");
-        self.post_json(ep, &url, doc, false, cancel).await
+        self.post_json(ep, &url, doc, self.retry.max_retries, false, cancel)
+            .await
     }
 
     pub async fn graph_stats(
@@ -339,7 +341,17 @@ impl MigrateHttpClient {
         let base = ep.validate()?;
         let seg = encode_segment(graph)?;
         let url = format!("{base}/v1/graphs/{seg}/apply");
-        self.post_json(ep, &url, body, scrub_pii, cancel).await
+        let can_split = body
+            .get("operations")
+            .and_then(Value::as_array)
+            .is_some_and(|ops| ops.len() > 1);
+        let slow_retries = if can_split {
+            RETRIES_BEFORE_SPLIT.min(self.retry.max_retries)
+        } else {
+            self.retry.max_retries
+        };
+        self.post_json(ep, &url, body, slow_retries, scrub_pii, cancel)
+            .await
     }
 
     async fn fetch_paged_collection(
@@ -454,11 +466,13 @@ impl MigrateHttpClient {
         ep: &EndpointConfig,
         url: &str,
         body: &Value,
+        slow_retries: usize,
         scrub_pii: bool,
         cancel: Option<&AtomicBool>,
     ) -> Result<Value, MigrateError> {
         let serialized = body.to_string();
         let mut attempt = 0usize;
+        let mut slow = 0usize;
         loop {
             if is_cancelled(cancel) {
                 return Err(MigrateError::Cancelled {
@@ -487,6 +501,12 @@ impl MigrateHttpClient {
                             message: format!("invalid JSON from {url}: {e}"),
                         });
                     }
+                    if matches!(status, 502 | 504) {
+                        if slow >= slow_retries {
+                            return Err(map_http_error(status, &text, retry_after));
+                        }
+                        slow += 1;
+                    }
                     if let Some(wait) = self.retry_delay(status, retry_after, attempt, &text)? {
                         attempt += 1;
                         if sleep_with_cancel(wait, cancel).await {
@@ -500,7 +520,10 @@ impl MigrateHttpClient {
                     return Err(map_http_error(status, &text, retry_after));
                 }
                 Err(err) => {
-                    if attempt < self.retry.max_retries {
+                    let timed_out = err.is_timeout() && !err.is_connect();
+                    let may_retry = !timed_out || slow < slow_retries;
+                    slow += usize::from(timed_out);
+                    if may_retry && attempt < self.retry.max_retries {
                         let wait = self.exponential_backoff(attempt);
                         attempt += 1;
                         if sleep_with_cancel(wait, cancel).await {
@@ -511,9 +534,14 @@ impl MigrateHttpClient {
                         }
                         continue;
                     }
-                    return Err(MigrateError::Http {
-                        status: None,
-                        message: format!("{}: {}", ep.url, failure_text(&err)),
+                    let message = format!("{}: {}", ep.url, failure_text(&err));
+                    return Err(if timed_out {
+                        MigrateError::TimedOut { message }
+                    } else {
+                        MigrateError::Http {
+                            status: None,
+                            message,
+                        }
                     });
                 }
             }

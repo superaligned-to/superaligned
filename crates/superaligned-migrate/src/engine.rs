@@ -16,6 +16,7 @@ use crate::checkpoint::{
 };
 use crate::error::MigrateError;
 use crate::events::{GraphExecutionStats, GraphPlanSummary, MigrateEvent, MigratePhase};
+use crate::hash::operations_hash;
 use crate::http::{EndpointConfig, MigrateHttpClient, RetryPolicy, validate_endpoint_url};
 use crate::ops::{
     MAX_BATCH_BYTES, PreparedGraphData, SnapshotFilter, build_add_edge_op, build_add_node_op,
@@ -530,7 +531,8 @@ async fn apply_ops_with_bisect(
     options: SendOptions,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<Value>, MigrateError> {
-    let mut stack: Vec<(usize, usize, String)> = vec![(0, ops.len(), idem_prefix.to_owned())];
+    let idem_prefix = format!("{idem_prefix}:{}", operations_hash(ops));
+    let mut stack: Vec<(usize, usize, String)> = vec![(0, ops.len(), idem_prefix.clone())];
     let mut collected: Vec<Value> = Vec::with_capacity(ops.len());
 
     while let Some((lo, hi, key)) = stack.pop() {
@@ -551,6 +553,7 @@ async fn apply_ops_with_bisect(
             Err(err)
                 if slice.len() > 1
                     && (matches!(err, MigrateError::PayloadTooLarge { .. })
+                        || err.is_too_slow()
                         || options.skip_refused && err.is_refusal()) =>
             {
                 let mid = lo + slice.len() / 2;
