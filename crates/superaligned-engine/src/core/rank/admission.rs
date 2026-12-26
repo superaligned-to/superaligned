@@ -71,10 +71,10 @@ pub(super) fn name<'a>(fm: &'a MemoryFrontmatter, key: &str) -> Option<&'a str> 
 
 impl AdmissionTable {
     #[must_use]
-    pub fn build(files: &[MemoryFile]) -> Self {
+    pub fn build<M: Borrow<MemoryFile>>(files: &[M]) -> Self {
         let mut table = Self::default();
         table.rows.reserve(files.len());
-        for file in files {
+        for file in files.iter().map(Borrow::borrow) {
             if file
                 .frontmatter
                 .id()

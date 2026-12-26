@@ -1,5 +1,6 @@
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use crate::core::entity_alias::AliasTable;
 use crate::core::graph::build::{GraphFacts, assemble, graph_facts};
@@ -68,11 +69,15 @@ pub fn facts_view<F: Borrow<GraphFacts>>(
 
 #[must_use]
 pub fn source_facts(source: &dyn MemorySource, ns: &str) -> Vec<GraphFacts> {
-    source.memories(ns).iter().filter_map(graph_facts).collect()
+    source
+        .memories(ns)
+        .iter()
+        .filter_map(|memory| graph_facts(memory))
+        .collect()
 }
 
 #[must_use]
-pub fn live_facts<'a>(facts: &'a [GraphFacts], ns: &str) -> Vec<&'a GraphFacts> {
+pub fn live_facts<'a, F: Borrow<GraphFacts>>(facts: &'a [F], ns: &str) -> Vec<&'a F> {
     select(facts, ns, |f| f.indexable)
 }
 
@@ -87,14 +92,17 @@ pub fn facts_as_of<'a>(
     })
 }
 
-fn select<'a>(
-    facts: &'a [GraphFacts],
+fn select<'a, F: Borrow<GraphFacts>>(
+    facts: &'a [F],
     ns: &str,
     keep: impl Fn(&GraphFacts) -> bool,
-) -> Vec<&'a GraphFacts> {
+) -> Vec<&'a F> {
     facts
         .iter()
-        .filter(|f| f.namespace == ns && keep(f))
+        .filter(|f| {
+            let f: &GraphFacts = (*f).borrow();
+            f.namespace == ns && keep(f)
+        })
         .collect()
 }
 
@@ -128,6 +136,7 @@ impl<'a> GraphStore<'a> {
         let part = self.source.memories(ns);
         let corpus: Vec<&MemoryFile> = part
             .iter()
+            .map(Arc::as_ref)
             .filter(|memory| is_indexable(&memory.frontmatter))
             .collect();
         let view = build_view(&corpus, self.aliases.as_ref(), self.vocab);

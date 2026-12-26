@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::core::temporal::{is_indexable, parse_instant};
 use crate::core::types::MemoryFile;
 
@@ -72,8 +74,13 @@ pub trait MemorySource {
 
     fn read_all_memories(&self, namespace: &str) -> Vec<MemoryFile>;
 
-    fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [MemoryFile]> {
-        std::borrow::Cow::Owned(self.read_all_memories(namespace))
+    fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [Arc<MemoryFile>]> {
+        std::borrow::Cow::Owned(
+            self.read_all_memories(namespace)
+                .into_iter()
+                .map(Arc::new)
+                .collect(),
+        )
     }
 
     fn adjacent_thread_memories(&self, file: &MemoryFile) -> Vec<MemoryFile> {
@@ -83,6 +90,7 @@ pub trait MemorySource {
         let all = self.memories(namespace);
         let mut siblings: Vec<&MemoryFile> = all
             .iter()
+            .map(Arc::as_ref)
             .filter(|m| {
                 thread_key_of(m) == Some(thread)
                     && (is_indexable(&m.frontmatter) || m.frontmatter.id() == Some(id))
@@ -105,7 +113,7 @@ pub trait MemorySource {
 
 #[derive(Clone, Debug, Default)]
 pub struct MapSource {
-    by_namespace: std::collections::BTreeMap<String, Vec<MemoryFile>>,
+    by_namespace: std::collections::BTreeMap<String, Vec<Arc<MemoryFile>>>,
     ids: std::collections::HashMap<String, (String, usize)>,
     threads: std::sync::OnceLock<Threads>,
 }
@@ -137,7 +145,8 @@ impl MapSource {
         })
     }
 
-    pub fn push(&mut self, file: MemoryFile) {
+    pub fn push(&mut self, file: impl Into<Arc<MemoryFile>>) {
+        let file = file.into();
         self.threads = std::sync::OnceLock::new();
         let namespace = file
             .frontmatter
@@ -164,26 +173,26 @@ impl MapSource {
             .and_then(|id| self.ids.get(id))
             .and_then(|(ns, idx)| self.by_namespace.get_mut(ns)?.get_mut(*idx));
         if let Some(slot) = slot {
-            *slot = file;
+            *slot = Arc::new(file);
         }
     }
 
     #[must_use]
-    pub fn into_files(self) -> Vec<MemoryFile> {
+    pub fn into_files(self) -> Vec<Arc<MemoryFile>> {
         self.by_namespace.into_values().flatten().collect()
     }
 
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&MemoryFile> {
         let (ns, idx) = self.ids.get(id)?;
-        self.by_namespace.get(ns)?.get(*idx)
+        self.by_namespace.get(ns)?.get(*idx).map(Arc::as_ref)
     }
 
     pub fn patch(
         &mut self,
         ids: &std::collections::HashSet<String>,
         fresh: Vec<MemoryFile>,
-    ) -> Vec<MemoryFile> {
+    ) -> Vec<Arc<MemoryFile>> {
         let mut shifts: std::collections::BTreeMap<String, Shift> =
             std::collections::BTreeMap::new();
         for id in ids {
@@ -227,7 +236,7 @@ impl MapSource {
             let bucket = self.by_namespace.entry(namespace.clone()).or_default();
             let shift = shifts.entry(namespace).or_default();
             for (before, (at, file)) in files.into_iter().enumerate() {
-                bucket.insert(at + before, file);
+                bucket.insert(at + before, Arc::new(file));
                 shift.added.push(at);
             }
         }
@@ -311,11 +320,13 @@ impl MemorySource for MapSource {
     fn read_all_memories(&self, namespace: &str) -> Vec<MemoryFile> {
         self.by_namespace
             .get(namespace)
-            .cloned()
-            .unwrap_or_default()
+            .into_iter()
+            .flatten()
+            .map(|file| MemoryFile::clone(file))
+            .collect()
     }
 
-    fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [MemoryFile]> {
+    fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [Arc<MemoryFile>]> {
         std::borrow::Cow::Borrowed(self.by_namespace.get(namespace).map_or(&[], Vec::as_slice))
     }
 
@@ -342,7 +353,7 @@ impl MemorySource for MapSource {
             .find(|(idx, ok)| *ok || bucket[*idx].frontmatter.id() == Some(id));
         prev.into_iter()
             .chain(next)
-            .map(|(idx, _)| bucket[*idx].clone())
+            .map(|(idx, _)| MemoryFile::clone(&bucket[*idx]))
             .collect()
     }
 }
@@ -446,7 +457,7 @@ mod tests {
             self.0.read_all_memories(namespace)
         }
 
-        fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [MemoryFile]> {
+        fn memories(&self, namespace: &str) -> std::borrow::Cow<'_, [Arc<MemoryFile>]> {
             self.0.memories(namespace)
         }
     }

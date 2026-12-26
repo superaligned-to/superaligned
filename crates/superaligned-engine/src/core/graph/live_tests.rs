@@ -52,7 +52,7 @@ fn configured_roles_and_open_links_match_a_full_rebuild() {
         let vocab = vocab(roles);
         let mut live = LiveGraph::build(all.iter().take(2), None, &vocab);
         assert!(
-            live.patch(&["c".to_owned()], vec![all[2].clone()])
+            live.patch(&["c".to_owned()], vec![all[2].clone().into()])
                 .is_some()
         );
         let facts = live_facts(all, "team");
@@ -199,10 +199,11 @@ fn check(rel: bool, defs: &Vocabulary) {
             changed.sort();
             changed.dedup();
             let lives = live(&all, key);
-            let fresh: Vec<GraphFacts> = lives
+            let fresh: Vec<Arc<GraphFacts>> = lives
                 .iter()
                 .filter(|f| changed.contains(&f.id))
                 .cloned()
+                .map(Arc::new)
                 .collect();
             if g.patch(&changed, fresh).is_none() {
                 g = LiveGraph::build(lives.iter(), None, defs);
