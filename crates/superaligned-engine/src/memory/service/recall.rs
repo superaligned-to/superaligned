@@ -23,7 +23,8 @@ use crate::memory::recall::{
 
 use super::recall_json::recall_json;
 use super::settings::{
-    RecallOverrides, ResolvedSettings, TaskContextMode, graph_options_of, recall_settings,
+    RecallOverrides, ResolvedSettings, TaskContextMode, TraceDetail, graph_options_of,
+    recall_settings,
 };
 
 #[derive(Clone, Debug)]
@@ -160,7 +161,7 @@ fn recalled_playbook_json(pb: &RecalledPlaybook) -> Value {
 pub struct RecallOut {
     pub result: RecallResult,
     pub settings: ResolvedSettings,
-    pub trace: bool,
+    pub trace: TraceDetail,
     pub stages: Stages,
     pub memories: Option<Vec<RecalledMemory>>,
     pub playbooks: Option<Vec<RecalledPlaybook>>,
@@ -190,7 +191,9 @@ impl RecallOut {
                 .collect();
             fields.insert("sameSessionIds".to_owned(), Value::Array(ids));
         }
-        if let (true, Value::Object(fields)) = (self.trace, &mut out) {
+        if self.trace != TraceDetail::Off
+            && let Value::Object(fields) = &mut out
+        {
             let stages = self
                 .stages
                 .iter()
@@ -532,7 +535,13 @@ pub async fn recall<S: StorageLike + 'static>(
     Ok(RecallOut {
         result,
         settings,
-        trace: req.overrides.trace,
+        trace: if !req.overrides.trace {
+            TraceDetail::Off
+        } else if req.with_memories && !include_context && !req.overrides.full_trace {
+            TraceDetail::Compact
+        } else {
+            TraceDetail::Full
+        },
         stages: laps.stages,
         memories,
         playbooks,
@@ -904,6 +913,86 @@ mod tests {
             "limit: 0 must be unlimited, got {:?}",
             all.result.included_memories
         );
+    }
+
+    #[tokio::test]
+    async fn structured_recall_trace_keeps_only_scores_and_low_relevance_drops() {
+        type Edit = fn(&mut RecallIn);
+        let ws = |name: &str| ("workspace", Value::String(name.to_owned()));
+        let storage = Arc::new(MockRecallStorage::new(vec![
+            make_mem(
+                "near",
+                "postgres connection pool runs on port 5432",
+                &[ws("superaligned")],
+            ),
+            make_mem(
+                "weak",
+                "the postgres mascot is a blue elephant drawn for the annual community conference",
+                &[ws("superaligned")],
+            ),
+            make_mem(
+                "elsewhere",
+                "postgres connection pool runs on port 5433",
+                &[ws("orbit")],
+            ),
+        ]));
+        let cfg =
+            parse_config(&Value::Object(Map::new()), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::clone(&storage)))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let access = Access::full("test");
+        let graph = GraphName::default();
+        let ask = async |edit: Edit| {
+            let mut req = RecallIn::new("postgres connection pool port");
+            req.workspace = Some("superaligned".to_owned());
+            req.with_memories = true;
+            req.overrides.include_context = Some(false);
+            req.overrides.trace = true;
+            edit(&mut req);
+            let permit = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
+            recall(&svc, permit, &req)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+        };
+
+        let mut out = ask(|_| {}).await;
+        assert_eq!(out.trace, TraceDetail::Compact);
+        let compact = out.to_json();
+        out.trace = TraceDetail::Full;
+        let full = out.to_json();
+        let weak = serde_json::json!({"id": "weak", "reason": "below_relevance_threshold"});
+        let elsewhere = serde_json::json!({"id": "elsewhere", "reason": "workspace_scope"});
+        assert_eq!(
+            full["trace"]["dropped"],
+            Value::Array(vec![elsewhere, weak.clone()])
+        );
+        assert_eq!(full["trace"]["selected"][0]["id"], "near");
+        assert_eq!(
+            compact["trace"],
+            serde_json::json!({"dropped": [weak], "selected": full["trace"]["selected"]})
+        );
+        assert_eq!(compact["memories"], full["memories"]);
+        assert_eq!(compact["telemetry"], full["telemetry"]);
+        assert_eq!(compact["telemetry"]["filteredByWorkspace"], num(1.0));
+
+        let edits: [(Edit, TraceDetail); 4] = [
+            (|req| req.overrides.full_trace = true, TraceDetail::Full),
+            (
+                |req| req.overrides.include_context = None,
+                TraceDetail::Full,
+            ),
+            (|req| req.with_memories = false, TraceDetail::Full),
+            (
+                |req| {
+                    req.overrides.trace = false;
+                    req.overrides.full_trace = true;
+                },
+                TraceDetail::Off,
+            ),
+        ];
+        for (edit, detail) in edits {
+            assert_eq!(ask(edit).await.trace, detail);
+        }
     }
 
     #[tokio::test]

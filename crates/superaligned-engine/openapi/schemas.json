@@ -111,7 +111,11 @@
       },
       "trace": {
         "type": "boolean",
-        "description": "Also return the candidate trace."
+        "description": "Also return the candidate trace. With withMemories true and includeContext false it holds only selected and the dropped entries whose reason is below_relevance_threshold; set fullTrace for the whole trace."
+      },
+      "fullTrace": {
+        "type": "boolean",
+        "description": "With trace, always return the whole candidate trace (defaults to false)."
       },
       "includeDerived": {
         "type": "boolean"
@@ -126,7 +130,7 @@
       },
       "excludeSameSession": {
         "type": "boolean",
-        "description": "Drop memories written in the session named by sessionKey: those whose threadId or any sources[].sessionKey equals it (defaults to false). Dropped ids appear in trace.dropped with reason same_session."
+        "description": "Drop memories written in the session named by sessionKey: those whose threadId or any sources[].sessionKey equals it (defaults to false). Dropped ids appear in sameSessionIds, and in a whole trace.dropped with reason same_session."
       },
       "includeSource": {
         "type": "boolean",

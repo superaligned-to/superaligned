@@ -32,6 +32,8 @@ pub struct Recall {
     #[serde(skip_serializing_if = "Option::is_none")]
     trace: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    full_trace: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     include_derived: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     include_archived: Option<bool>,
@@ -79,6 +81,7 @@ impl Recall {
             mmr_lambda: None,
             min_relevance: None,
             trace: None,
+            full_trace: None,
             include_derived: None,
             include_archived: None,
             include_candidates: None,
@@ -166,6 +169,12 @@ impl Recall {
     #[must_use]
     pub fn trace(mut self, on: bool) -> Self {
         self.trace = Some(on);
+        self
+    }
+
+    #[must_use]
+    pub fn full_trace(mut self, on: bool) -> Self {
+        self.full_trace = Some(on);
         self
     }
 

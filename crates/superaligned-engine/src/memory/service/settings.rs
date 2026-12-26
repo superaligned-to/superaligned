@@ -63,6 +63,13 @@ pub enum TaskContextMode {
     Use,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TraceDetail {
+    Off,
+    Compact,
+    Full,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RecallOverrides {
     pub limit: Option<f64>,
@@ -75,6 +82,7 @@ pub struct RecallOverrides {
     pub mmr_lambda: Option<f64>,
     pub min_relevance: Option<f64>,
     pub trace: bool,
+    pub full_trace: bool,
     pub include_derived: bool,
     pub include_archived: bool,
     pub include_candidates: bool,

@@ -532,6 +532,9 @@ async fn run_route<B: McpBackend>(
     if tool.name == "recall" && !body.get("taskContext").is_some_and(|v| !v.is_null()) {
         body.insert("taskContext".to_owned(), text("use"));
     }
+    if tool.name == "recall" && body.get("trace") == Some(&Value::Bool(true)) {
+        body.insert("fullTrace".to_owned(), Value::Bool(true));
+    }
     let body = Value::Object(body);
     backend
         .route(

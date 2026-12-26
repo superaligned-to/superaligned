@@ -1,0 +1,499 @@
+{
+  "seed": [
+    {
+      "op": "write",
+      "ref_id": "reviewers",
+      "content": "Deploy the billing ledger service to production only after two reviewers approve.",
+      "category": "principle",
+      "origin": "explicit",
+      "status": "active",
+      "workspace": "billing"
+    },
+    {
+      "op": "write",
+      "ref_id": "invoices",
+      "content": "The billing ledger service keeps one row per invoice line and closes each month.",
+      "category": "decision",
+      "origin": "explicit",
+      "status": "active",
+      "workspace": "billing"
+    },
+    {
+      "op": "write",
+      "ref_id": "window",
+      "content": "Production changes wait for the Tuesday window.",
+      "category": "decision",
+      "origin": "explicit",
+      "status": "active",
+      "workspace": "billing"
+    },
+    {
+      "op": "write",
+      "ref_id": "mascot",
+      "content": "The billing team mascot is a blue heron printed on conference shirts and mugs.",
+      "category": "fact",
+      "origin": "explicit",
+      "status": "active",
+      "workspace": "billing"
+    },
+    {
+      "op": "write",
+      "ref_id": "orbit",
+      "content": "Deploy the orbit ledger service to production from the release branch.",
+      "category": "fact",
+      "origin": "explicit",
+      "status": "active",
+      "workspace": "orbit"
+    },
+    {
+      "op": "write",
+      "ref_id": "force",
+      "content": "Never force push to the main branch of any repository.",
+      "category": "principle",
+      "origin": "explicit",
+      "status": "active"
+    },
+    {
+      "op": "write",
+      "ref_id": "changelog",
+      "content": "Every main release adds one line to the changelog before the push.",
+      "category": "preference",
+      "origin": "explicit",
+      "status": "active"
+    },
+    {
+      "op": "write",
+      "ref_id": "atlas",
+      "content": "Force push to main is allowed in the atlas sandbox.",
+      "category": "fact",
+      "origin": "explicit",
+      "status": "active",
+      "workspace": "atlas"
+    }
+  ],
+  "prompt": {
+    "hook": {
+      "hook_event_name": "UserPromptSubmit",
+      "session_id": "s-mixed",
+      "cwd": "/work/billing",
+      "prompt": "How do we deploy the billing ledger service to production?"
+    },
+    "request": {
+      "prompt": "How do we deploy the billing ledger service to production?\nbilling",
+      "sessionKey": "s-mixed",
+      "limit": 8,
+      "budgetTokens": 900,
+      "trace": true,
+      "excludeSameSession": true,
+      "includeSource": false,
+      "includeContext": false,
+      "withMemories": true,
+      "workspace": "billing",
+      "strictWorkspace": true,
+      "agent": "claude-code",
+      "taskContext": "record"
+    },
+    "full": {
+      "context": "",
+      "truncated": false,
+      "includedMemories": [
+        {
+          "id": "reviewers",
+          "locator": "postgres:3614f8b3-2865-4983-bbfa-67f455acb432:reviewers"
+        },
+        {
+          "id": "invoices",
+          "locator": "postgres:3614f8b3-2865-4983-bbfa-67f455acb432:invoices"
+        }
+      ],
+      "omitted": [],
+      "seedCount": 2,
+      "expandedCount": 0,
+      "telemetry": {
+        "tokensInjected": 41,
+        "filteredByThreshold": 2,
+        "filteredByWorkspace": 1,
+        "filteredByArchived": 0,
+        "filteredByBudget": 0,
+        "filteredBySimilarity": 0,
+        "vectorUsed": false,
+        "vectorDegraded": false
+      },
+      "trace": {
+        "lexical": [
+          {
+            "id": "reviewers",
+            "score": 5.803379693234584
+          },
+          {
+            "id": "invoices",
+            "score": 2.17622754999678
+          },
+          {
+            "id": "window",
+            "score": 0.818687914026269
+          },
+          {
+            "id": "mascot",
+            "score": 0.4400430780510924
+          }
+        ],
+        "merged": [
+          {
+            "id": "reviewers",
+            "score": 1
+          },
+          {
+            "id": "invoices",
+            "score": 0.37499313590213035
+          }
+        ],
+        "walk": [
+          {
+            "id": "reviewers",
+            "score": 1,
+            "hops": 0
+          },
+          {
+            "id": "invoices",
+            "score": 0.37499313590213035,
+            "hops": 0
+          }
+        ],
+        "dropped": [
+          {
+            "id": "orbit",
+            "reason": "workspace_scope"
+          },
+          {
+            "id": "window",
+            "reason": "below_relevance_threshold"
+          },
+          {
+            "id": "mascot",
+            "reason": "below_relevance_threshold"
+          }
+        ],
+        "ranked": [
+          {
+            "id": "reviewers",
+            "score": 2.1515
+          },
+          {
+            "id": "invoices",
+            "score": 0.7677984457596119
+          }
+        ],
+        "selected": [
+          {
+            "id": "reviewers",
+            "score": 2.1515
+          },
+          {
+            "id": "invoices",
+            "score": 0.7677984457596119
+          }
+        ]
+      },
+      "settings": {
+        "budgetTokens": 900,
+        "limit": 8,
+        "maxHops": 3,
+        "beamWidth": 16,
+        "minScore": 0.08,
+        "hopDecay": 0.75,
+        "mmrLambda": 0.7,
+        "minRelevance": 0.42,
+        "strictWorkspace": true
+      },
+      "memories": [
+        {
+          "id": "reviewers",
+          "content": "Deploy the billing ledger service to production only after two reviewers approve.",
+          "category": "principle",
+          "workspace": "billing"
+        },
+        {
+          "id": "invoices",
+          "content": "The billing ledger service keeps one row per invoice line and closes each month.",
+          "category": "decision",
+          "workspace": "billing"
+        }
+      ],
+      "stagesMs": {
+        "context": 0.00016600000026301132,
+        "projection": 0.5874590000003082,
+        "seed": 0.04637499999989814,
+        "rank": 0.07108300000027157,
+        "sources": 0.0015419999995174294,
+        "assembly": 0.046041000000059285,
+        "queue": 0.004708999999820662
+      }
+    },
+    "compact": {
+      "context": "",
+      "truncated": false,
+      "includedMemories": [
+        {
+          "id": "reviewers",
+          "locator": "postgres:e31cae09-629f-4b09-87cc-263dfff3200f:reviewers"
+        },
+        {
+          "id": "invoices",
+          "locator": "postgres:e31cae09-629f-4b09-87cc-263dfff3200f:invoices"
+        }
+      ],
+      "omitted": [],
+      "seedCount": 2,
+      "expandedCount": 0,
+      "telemetry": {
+        "tokensInjected": 41,
+        "filteredByThreshold": 2,
+        "filteredByWorkspace": 1,
+        "filteredByArchived": 0,
+        "filteredByBudget": 0,
+        "filteredBySimilarity": 0,
+        "vectorUsed": false,
+        "vectorDegraded": false
+      },
+      "trace": {
+        "dropped": [
+          {
+            "id": "window",
+            "reason": "below_relevance_threshold"
+          },
+          {
+            "id": "mascot",
+            "reason": "below_relevance_threshold"
+          }
+        ],
+        "selected": [
+          {
+            "id": "reviewers",
+            "score": 2.1515
+          },
+          {
+            "id": "invoices",
+            "score": 0.7677984457596119
+          }
+        ]
+      },
+      "settings": {
+        "budgetTokens": 900,
+        "limit": 8,
+        "maxHops": 3,
+        "beamWidth": 16,
+        "minScore": 0.08,
+        "hopDecay": 0.75,
+        "mmrLambda": 0.7,
+        "minRelevance": 0.42,
+        "strictWorkspace": true
+      },
+      "memories": [
+        {
+          "id": "reviewers",
+          "content": "Deploy the billing ledger service to production only after two reviewers approve.",
+          "category": "principle",
+          "workspace": "billing"
+        },
+        {
+          "id": "invoices",
+          "content": "The billing ledger service keeps one row per invoice line and closes each month.",
+          "category": "decision",
+          "workspace": "billing"
+        }
+      ],
+      "stagesMs": {
+        "context": 0.00020800000038434519,
+        "projection": 0.7304999999996653,
+        "seed": 0.03333299999985684,
+        "rank": 0.058541999999761174,
+        "sources": 0.001457999999729509,
+        "assembly": 0.20595900000080292,
+        "queue": 0.006291000000146596
+      }
+    }
+  },
+  "tool": {
+    "hook": {
+      "hook_event_name": "PreToolUse",
+      "session_id": "s-mixed",
+      "cwd": "/work/billing",
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "git push --force origin main"
+      }
+    },
+    "request": {
+      "prompt": "git push --force origin main",
+      "sessionKey": "s-mixed",
+      "limit": 8,
+      "budgetTokens": 300,
+      "maxHops": 0,
+      "trace": true,
+      "excludeSameSession": true,
+      "includeSource": false,
+      "includeContext": false,
+      "includePlaybooks": false,
+      "withMemories": true,
+      "workspace": "billing",
+      "strictWorkspace": true,
+      "agent": "claude-code"
+    },
+    "full": {
+      "context": "",
+      "truncated": false,
+      "includedMemories": [
+        {
+          "id": "force",
+          "locator": "postgres:3614f8b3-2865-4983-bbfa-67f455acb432:force"
+        }
+      ],
+      "omitted": [],
+      "seedCount": 1,
+      "expandedCount": 0,
+      "telemetry": {
+        "tokensInjected": 14,
+        "filteredByThreshold": 1,
+        "filteredByWorkspace": 1,
+        "filteredByArchived": 0,
+        "filteredByBudget": 0,
+        "filteredBySimilarity": 0,
+        "vectorUsed": false,
+        "vectorDegraded": false
+      },
+      "trace": {
+        "lexical": [
+          {
+            "id": "force",
+            "score": 3.222289887913074
+          },
+          {
+            "id": "changelog",
+            "score": 1.4836436267838096
+          }
+        ],
+        "merged": [
+          {
+            "id": "force",
+            "score": 1
+          }
+        ],
+        "walk": [],
+        "dropped": [
+          {
+            "id": "atlas",
+            "reason": "workspace_scope"
+          },
+          {
+            "id": "changelog",
+            "reason": "below_relevance_threshold"
+          }
+        ],
+        "ranked": [
+          {
+            "id": "force",
+            "score": 1.665
+          }
+        ],
+        "selected": [
+          {
+            "id": "force",
+            "score": 1.665
+          }
+        ]
+      },
+      "settings": {
+        "budgetTokens": 300,
+        "limit": 8,
+        "maxHops": 0,
+        "beamWidth": 16,
+        "minScore": 0.08,
+        "hopDecay": 0.75,
+        "mmrLambda": 0.7,
+        "minRelevance": 0.42,
+        "strictWorkspace": true
+      },
+      "memories": [
+        {
+          "id": "force",
+          "content": "Never force push to the main branch of any repository.",
+          "category": "principle"
+        }
+      ],
+      "stagesMs": {
+        "context": 0.000582999999551248,
+        "projection": 1.1934170000004087,
+        "seed": 0.06658299999980954,
+        "rank": 0.025500000000192813,
+        "sources": 0.0014590000000680448,
+        "assembly": 0.022290999999768246,
+        "queue": 0.0037919999999758147
+      }
+    },
+    "compact": {
+      "context": "",
+      "truncated": false,
+      "includedMemories": [
+        {
+          "id": "force",
+          "locator": "postgres:e31cae09-629f-4b09-87cc-263dfff3200f:force"
+        }
+      ],
+      "omitted": [],
+      "seedCount": 1,
+      "expandedCount": 0,
+      "telemetry": {
+        "tokensInjected": 14,
+        "filteredByThreshold": 1,
+        "filteredByWorkspace": 1,
+        "filteredByArchived": 0,
+        "filteredByBudget": 0,
+        "filteredBySimilarity": 0,
+        "vectorUsed": false,
+        "vectorDegraded": false
+      },
+      "trace": {
+        "dropped": [
+          {
+            "id": "changelog",
+            "reason": "below_relevance_threshold"
+          }
+        ],
+        "selected": [
+          {
+            "id": "force",
+            "score": 1.665
+          }
+        ]
+      },
+      "settings": {
+        "budgetTokens": 300,
+        "limit": 8,
+        "maxHops": 0,
+        "beamWidth": 16,
+        "minScore": 0.08,
+        "hopDecay": 0.75,
+        "mmrLambda": 0.7,
+        "minRelevance": 0.42,
+        "strictWorkspace": true
+      },
+      "memories": [
+        {
+          "id": "force",
+          "content": "Never force push to the main branch of any repository.",
+          "category": "principle"
+        }
+      ],
+      "stagesMs": {
+        "context": 0.000249999999141437,
+        "projection": 0.7702500000004875,
+        "seed": 0.036207999999987805,
+        "rank": 0.024542000000565167,
+        "sources": 0.0016669999990881479,
+        "assembly": 0.021833000000242464,
+        "queue": 0.002917000000252301
+      }
+    }
+  }
+}
