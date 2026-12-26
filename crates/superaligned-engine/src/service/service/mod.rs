@@ -19,6 +19,8 @@ pub(crate) mod playbooks;
 pub mod projection;
 mod rank;
 mod read;
+#[cfg(test)]
+mod read_tests;
 mod recorder;
 mod rules;
 mod search;

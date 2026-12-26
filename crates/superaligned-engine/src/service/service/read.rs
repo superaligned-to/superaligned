@@ -6,7 +6,7 @@ use crate::core::search::nodes::{
 };
 use serde_json::Value;
 
-use crate::store::port::StorageLike;
+use crate::store::port::{Candidates, StorageLike};
 
 use crate::service::fault::Fault;
 
@@ -26,6 +26,8 @@ pub struct NodeQuery {
     pub limit: usize,
 }
 
+const FIRST_CANDIDATES: usize = 256;
+const CANDIDATE_GROWTH: usize = 8;
 const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub(crate) fn check_deadline(deadline: Option<tokio::time::Instant>) -> Result<(), Fault> {
@@ -67,18 +69,37 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         if query.limit == 0 {
             return Ok(Vec::new());
         }
-        let nodes = self.visible_nodes(view, deadline).await?;
-        let mut matched = Vec::new();
-        for (idx, node) in nodes.into_iter().enumerate() {
-            if idx & 255 == 0 {
-                check_deadline(deadline)?;
+        let at = view.as_of_ms.unwrap_or_else(|| (self.clock.wall_ms)());
+        let ask = Candidates {
+            revision: view.revision,
+            kind: query.kind.as_deref(),
+            conditions: &query.conditions,
+            order_by: query
+                .order_by
+                .as_ref()
+                .map(|(by, down)| (by.as_str(), *down)),
+        };
+        let mut cap = query.limit.saturating_mul(2).max(FIRST_CANDIDATES);
+        let mut matched = loop {
+            check_deadline(deadline)?;
+            let (nodes, all) = self.storage.candidate_nodes(ask, cap).await?;
+            let mut matched = Vec::new();
+            for (idx, node) in nodes.into_iter().enumerate() {
+                if idx & 255 == 0 {
+                    check_deadline(deadline)?;
+                }
+                if query.kind.as_deref().is_none_or(|k| node.kind == k)
+                    && node_matches(&node.properties, &query.conditions)
+                    && is_visible(&node, at)
+                {
+                    matched.push(node);
+                }
             }
-            if query.kind.as_deref().is_none_or(|k| node.kind == k)
-                && node_matches(&node.properties, &query.conditions)
-            {
-                matched.push(node);
+            if all || matched.len() >= query.limit {
+                break matched;
             }
-        }
+            cap = cap.saturating_mul(CANDIDATE_GROWTH);
+        };
         if let Some((by, descending)) = &query.order_by {
             matched.sort_by(|a, b| node_order(a, b, by, *descending));
         }
