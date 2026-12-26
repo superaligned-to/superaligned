@@ -8,6 +8,13 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 - **cli:** On Windows, `superaligned init` and `superaligned serve` no longer wait forever after they start the local database, and `init` leaves no database running behind it
 
+### Performance
+
+- **engine:** Recall on large graphs is much faster: about 50 ms instead of 190 ms of server time with 30,000 memories, without the time to embed the question
+- **engine:** The first recall after a save no longer rebuilds every index of the graph
+- **engine:** A question asked again within an hour needs no new embedding call
+- **engine:** Hooks get about 10 KB per recall instead of more than 1 MB with 30,000 memories. A recall with `trace` and `withMemories` and without context now returns a short trace; `fullTrace: true` returns the whole trace
+
 ## [0.6.34] - 2026-12-26
 
 ### Features
