@@ -91,7 +91,11 @@ impl LiveGraph {
         &self.view
     }
 
-    pub fn patch(&mut self, changed: &[String], fresh: Vec<GraphFacts>) -> bool {
+    pub fn patch(
+        &mut self,
+        changed: &[String],
+        fresh: Vec<GraphFacts>,
+    ) -> Option<Vec<(String, Option<GraphNode>)>> {
         let mut owners: HashSet<String> = HashSet::new();
         let mut entities: HashSet<String> = HashSet::new();
         for id in changed {
@@ -126,15 +130,19 @@ impl LiveGraph {
             }
             let fresh = self.owner_edges(&owner);
             if fresh.iter().any(|e| self.edges.contains_key(&edge_id(e))) {
-                return false;
+                return None;
             }
             self.place(owner, fresh, &mut touched);
         }
-        for e in entities {
-            self.set_entity(&e);
-        }
+        let before = entities
+            .into_iter()
+            .map(|e| {
+                let node = self.set_entity(&e);
+                (e, node)
+            })
+            .collect();
         self.relink(touched);
-        true
+        Some(before)
     }
 
     fn index(&mut self, f: GraphFacts) {
@@ -272,7 +280,7 @@ impl LiveGraph {
         }
     }
 
-    fn set_entity(&mut self, e: &str) {
+    fn set_entity(&mut self, e: &str) -> Option<GraphNode> {
         let named: Vec<&GraphFacts> = self
             .by_entity
             .get(e)
@@ -288,8 +296,7 @@ impl LiveGraph {
             .filter_map(|id| self.facts.get(id))
             .collect();
         if named.is_empty() && pointed.is_empty() {
-            self.view.nodes.remove(e);
-            return;
+            return self.view.nodes.remove(e);
         }
         let namespace: Option<&str> = named
             .iter()
@@ -324,7 +331,7 @@ impl LiveGraph {
             .map_or(0, |_| named.len());
         node.importance = (base + MENTION_STEP * mentions.saturating_sub(1) as f64).min(1.0);
         node.subtype = subtype;
-        self.view.nodes.insert(e.to_owned(), node);
+        self.view.nodes.insert(e.to_owned(), node)
     }
 
     fn relink(&mut self, touched: HashSet<String>) {

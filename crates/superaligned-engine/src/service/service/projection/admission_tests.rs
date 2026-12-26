@@ -10,7 +10,7 @@ use crate::core::types::MemoryFrontmatter;
 
 use super::*;
 
-const NS: &str = "team";
+pub(super) const NS: &str = "team";
 const DAYS: [&str; 8] = [
     "2026-03-01T00:00:00.000Z",
     "2026-03-05",
@@ -61,7 +61,7 @@ const PLACES: [&str; 18] = [
     "project:",
     "   ",
 ];
-const ENTITIES: [&str; 20] = [
+pub(super) const ENTITIES: [&str; 20] = [
     "user",
     "User",
     "me",
@@ -84,10 +84,10 @@ const ENTITIES: [&str; 20] = [
     "  ",
 ];
 
-struct Dice(u64);
+pub(super) struct Dice(pub(super) u64);
 
 impl Dice {
-    fn below(&mut self, n: usize) -> usize {
+    pub(super) fn below(&mut self, n: usize) -> usize {
         self.0 = self
             .0
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -95,16 +95,16 @@ impl Dice {
         usize::try_from(self.0 >> 33).unwrap_or(0) % n
     }
 
-    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+    pub(super) fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
         items[self.below(items.len())]
     }
 
-    fn one_in(&mut self, n: usize) -> bool {
+    pub(super) fn one_in(&mut self, n: usize) -> bool {
         self.below(n) == 0
     }
 }
 
-fn random_file(dice: &mut Dice, id: &str) -> MemoryFile {
+pub(super) fn random_file(dice: &mut Dice, id: &str) -> MemoryFile {
     let created = if dice.one_in(8) {
         dice.pick(&DAYS)
     } else {
@@ -149,7 +149,7 @@ fn random_file(dice: &mut Dice, id: &str) -> MemoryFile {
     }
 }
 
-fn aliases(pairs: &[(&str, &str)]) -> AliasTable {
+pub(super) fn aliases(pairs: &[(&str, &str)]) -> AliasTable {
     let entries: Vec<AliasEntry> = pairs
         .iter()
         .map(|(from, to)| AliasEntry {
@@ -163,11 +163,11 @@ fn aliases(pairs: &[(&str, &str)]) -> AliasTable {
     build_alias_table(&entries)
 }
 
-fn vocab() -> Vocabulary {
+pub(super) fn vocab() -> Vocabulary {
     crate::service::ontology::default_ontology().vocab.clone()
 }
 
-fn projection(snap: MapSource, aliases: AliasTable) -> Projection {
+pub(super) fn projection(snap: MapSource, aliases: AliasTable) -> Projection {
     let facts = source_facts(&snap, NS);
     let (snap, aliases, bm25, admission, facts, live) = build(snap, aliases, facts, NS, &vocab());
     Projection {
