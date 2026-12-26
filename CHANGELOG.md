@@ -2,6 +2,25 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.32] - 2026-12-26
+
+### Features
+
+- **worker:** The worker can learn through Superaligned Cloud with the AI provider connected in your account: `superaligned worker setup --provider cloud`. Session text is sent to Superaligned; secrets that Superaligned recognizes are removed on your computer first, and only text collected while this choice is active is sent
+- **cli:** `status` and `doctor` say whether learning works, what waits, what failed and how to fix it
+- **cli:** ChatGPT sign-in is no longer part of the local setup and `--provider chatgpt` is gone. `--provider codex` learns with your own Codex login, and accounts connected in Superaligned Cloud work through `--provider cloud`
+
+### Performance
+
+- **worker:** With an Anthropic key, the prompt and the conversation are cached between steps, which lowers the cost of learning
+
+### Fixes
+
+- **worker:** A session that is sent again after a lost connection is sent in the same parts, so it is not learned twice
+- **worker:** The output of a failed agent CLI no longer appears in `status`
+- **worker:** A spool line that was cut in the middle of a character no longer stops the worker from starting
+- **cli:** In cloud mode, `status` no longer suggests `superaligned service install`, which also starts a local server
+
 ## [0.6.31] - 2026-12-26
 
 ### Fixes
