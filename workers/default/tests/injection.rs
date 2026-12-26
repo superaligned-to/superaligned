@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::extract::Path;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
@@ -2006,4 +2007,160 @@ async fn vector_degraded_recall_emits_bm25_warning_on_prompt_and_session_start()
     let _ = stop_tx.send(());
     let _ = serve_task.await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+const HOOK_RECALL: &str = include_str!("../../../fixtures/hook-recall/cases.json");
+
+#[derive(Debug, PartialEq)]
+struct HookRun {
+    requests: Vec<Value>,
+    replies: Vec<Value>,
+    prompt: Value,
+    tool: Value,
+}
+
+async fn run_hooks(answer: &'static str, routed: bool) -> HookRun {
+    let cases: Value = serde_json::from_str(HOOK_RECALL).unwrap_or_else(|e| panic!("{e}"));
+    let requests: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let (requests_sink, events_sink) = (Arc::clone(&requests), Arc::clone(&events));
+    let answers = cases.clone();
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(
+                move |Path(graph): Path<String>, Json(body): Json<Value>| async move {
+                    let kind = if body["maxHops"] == 0 {
+                        "tool"
+                    } else {
+                        "prompt"
+                    };
+                    let mut reply = answers[kind][answer].clone();
+                    if graph != DEFAULT_GRAPH {
+                        reply["memories"] = json!([]);
+                        reply["trace"]["selected"] = json!([]);
+                        reply["trace"]["dropped"] = json!([]);
+                    }
+                    if let Ok(mut g) = requests_sink.lock() {
+                        g.push(body);
+                    }
+                    Json(reply)
+                },
+            ),
+        )
+        .route(
+            "/v1/graphs/{graph}/events",
+            post(move |Json(body): Json<Value>| async move {
+                let event = json!({
+                    "id": 1,
+                    "at": "2026-12-20T00:00:00.000Z",
+                    "kind": body["kind"],
+                    "actor": "worker",
+                    "targets": [],
+                    "payload": {}
+                });
+                if let Ok(mut g) = events_sink.lock() {
+                    g.push(body);
+                }
+                Json(json!({"event": event, "updatedNodes": []}))
+            }),
+        );
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("answer-shapes");
+    let mut cfg = worker_cfg(eng_addr, &dir);
+    if routed {
+        cfg.workspace_graphs = BTreeMap::from([("billing".to_owned(), "team".to_owned())]);
+    }
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+        let _ = stop_rx.await;
+    }));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut replies = Vec::new();
+    for kind in ["prompt", "tool"] {
+        let resp = http
+            .post(format!("http://{aclp_addr}/aclp/hooks/claude-code"))
+            .json(&cases[kind]["hook"])
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("hook: {e}"));
+        assert!(resp.status().is_success());
+        replies.push(resp.json().await.unwrap_or_else(|e| panic!("{e}")));
+    }
+    let mut waited = 0;
+    while events.lock().map_or(0, |g| g.len()) < 2 && waited < 100 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        waited += 1;
+    }
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let events = events.lock().map(|g| g.clone()).unwrap_or_default();
+    let payload = |hook: &str| {
+        let ev = events
+            .iter()
+            .find(|ev| ev["payload"]["hookEvent"] == hook)
+            .unwrap_or_else(|| panic!("{hook}: {events:?}"));
+        json!({"targets": ev["targets"], "dropped": ev["payload"]["dropped"]})
+    };
+    HookRun {
+        requests: requests.lock().map(|g| g.clone()).unwrap_or_default(),
+        replies,
+        prompt: payload("UserPromptSubmit"),
+        tool: payload("PreToolUse"),
+    }
+}
+
+#[tokio::test]
+async fn full_and_compact_recall_answers_inject_and_drop_the_same_memories() {
+    let cases: Value = serde_json::from_str(HOOK_RECALL).unwrap_or_else(|e| panic!("{e}"));
+    let old = run_hooks("full", false).await;
+    let new = run_hooks("compact", false).await;
+    assert_eq!(old, new);
+    assert_eq!(
+        json!(new.requests),
+        json!([cases["prompt"]["request"], cases["tool"]["request"]])
+    );
+    assert_eq!(
+        new.prompt,
+        json!({
+            "targets": ["reviewers"],
+            "dropped": [{"kind": "memory", "reason": "relevance", "count": 3, "ids": ["window", "mascot", "invoices"]}]
+        })
+    );
+    assert_eq!(
+        new.tool,
+        json!({
+            "targets": ["force"],
+            "dropped": [{"kind": "memory", "reason": "relevance", "count": 1, "ids": ["changelog"]}]
+        })
+    );
+
+    let old = run_hooks("full", true).await;
+    let new = run_hooks("compact", true).await;
+    assert_eq!(old, new);
+    assert_eq!(
+        new.prompt,
+        json!({
+            "targets": ["reviewers"],
+            "dropped": [{"kind": "memory", "reason": "relevance", "count": 1, "ids": ["invoices"]}]
+        })
+    );
 }
