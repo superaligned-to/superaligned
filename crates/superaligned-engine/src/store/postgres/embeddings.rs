@@ -55,8 +55,9 @@ pub(super) static CHECKED: LazyLock<String> =
 static LIST_PENDING: LazyLock<String> = LazyLock::new(|| {
     format!(
         "select n.id, {hash}, {text} from nodes n left join memory_embeddings e on e.node_id = n.id \
-where {LIVE} and {emb} and (e.node_id is null or e.model_id <> $1 or e.content_hash <> {hash}) \
-order by n.revision_from desc, n.id asc limit $2",
+where {LIVE} and {emb} and ($2::bigint is null or n.revision_from > $2) \
+and (e.node_id is null or e.model_id <> $1 or e.content_hash <> {hash}) \
+order by n.revision_from desc, n.id asc limit $3",
         hash = *HASH,
         text = *TEXT,
         emb = *EMBEDDABLE
@@ -254,6 +255,7 @@ impl Backend {
     pub(super) async fn list_pending_embeddings(
         &self,
         model_id: &str,
+        changed_after: Option<i64>,
         limit: usize,
     ) -> Result<Vec<PendingEmbeddingRow>, StoreError> {
         if limit == 0 {
@@ -263,7 +265,7 @@ impl Backend {
         let work = self.work_client().await?;
         let rows = work
             .client()
-            .query(&LIST_PENDING, &[&model_id, &lim])
+            .query(&LIST_PENDING, &[&model_id, &changed_after, &lim])
             .await
             .map_err(store_error)?;
         Ok(rows
@@ -319,9 +321,12 @@ impl PostgresStorage {
     pub async fn list_pending_embeddings(
         &self,
         model_id: &str,
+        changed_after: Option<i64>,
         limit: usize,
     ) -> Result<Vec<PendingEmbeddingRow>, StoreError> {
-        self.backend.list_pending_embeddings(model_id, limit).await
+        self.backend
+            .list_pending_embeddings(model_id, changed_after, limit)
+            .await
     }
 
     pub async fn embedding_stats(&self, model_id: &str) -> Result<EmbeddingStoreStats, StoreError> {

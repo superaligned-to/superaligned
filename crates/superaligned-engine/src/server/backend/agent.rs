@@ -355,7 +355,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                         )
                         .await;
                 }
-                g.embeddings().notify_work();
+                g.embeddings().notify_work(&target_name);
                 let status = g.embeddings().status_for(g.storage()).await;
                 let json = serde_json::to_value(&status)
                     .map_err(|e| Fail::other(format!("serialize embeddings status: {e}")))?;
