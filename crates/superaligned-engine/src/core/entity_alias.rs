@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use serde::{Deserialize, Serialize};
 
@@ -66,15 +67,18 @@ impl AliasTable {
 
 #[must_use]
 pub fn build_alias_table(entries: &[AliasEntry]) -> AliasTable {
-    let mut decisions: Vec<(String, AliasEntry)> = Vec::new();
+    let mut places: HashMap<String, usize> = HashMap::new();
+    let mut decisions: Vec<AliasEntry> = Vec::new();
     for entry in entries {
-        let key = pair_key(&entry.from, &entry.to);
-        match decisions.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, held)) => *held = entry.clone(),
-            None => decisions.push((key, entry.clone())),
+        match places.entry(pair_key(&entry.from, &entry.to)) {
+            Entry::Occupied(at) => decisions[*at.get()] = entry.clone(),
+            Entry::Vacant(at) => {
+                at.insert(decisions.len());
+                decisions.push(entry.clone());
+            }
         }
     }
-    let entries: Vec<AliasEntry> = decisions.into_iter().map(|(_, entry)| entry).collect();
+    let entries = decisions;
     let canon = entries
         .iter()
         .filter(|entry| entry.verdict == Verdict::Same)
