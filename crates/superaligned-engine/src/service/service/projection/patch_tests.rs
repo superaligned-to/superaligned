@@ -154,7 +154,7 @@ impl World {
             .iter()
             .filter_map(|id| self.files.get(id).cloned())
             .collect();
-        let facts = fresh.iter().filter_map(graph_facts).collect();
+        let facts = fresh.iter().filter_map(graph_facts).map(Arc::new).collect();
         patch(p, ids, fresh, facts, &vocab());
     }
 }
@@ -252,4 +252,17 @@ fn a_project_known_only_by_the_name_of_its_entity_keeps_its_rules_to_itself_afte
         world.apply(&mut p, &["mem-rule".to_owned()]);
         same_indexes(&p, &world.rebuilt(), "after");
     }
+}
+
+#[test]
+fn a_copy_shares_its_records_and_facts() {
+    let mut snap = MapSource::new();
+    snap.push(random_file(&mut Dice(1), "mem-1"));
+    let p = projection(snap, aliases(&[]));
+    let copy = p.copy();
+    let (Some(held), Some(shared)) = (p.snap.get("mem-1"), copy.snap.get("mem-1")) else {
+        panic!("both hold the record");
+    };
+    assert!(std::ptr::eq(held, shared));
+    assert!(Arc::ptr_eq(&p.facts[0], &copy.facts[0]));
 }

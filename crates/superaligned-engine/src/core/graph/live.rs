@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::core::entity_alias::AliasTable;
 use crate::core::entity_type::{classify_entity_subtype_in, majority_subtype};
@@ -15,7 +16,7 @@ use crate::core::vocab::{EdgeRole, Vocabulary};
 pub struct LiveGraph {
     aliases: Option<AliasTable>,
     vocab: Vocabulary,
-    facts: HashMap<String, GraphFacts>,
+    facts: HashMap<String, Arc<GraphFacts>>,
     edges: BTreeMap<String, GraphEdge>,
     owned: HashMap<String, Vec<String>>,
     incident: HashMap<String, BTreeSet<String>>,
@@ -43,8 +44,8 @@ fn memory_node(f: &GraphFacts) -> GraphNode {
 
 impl LiveGraph {
     #[must_use]
-    pub fn build<'a>(
-        facts: impl IntoIterator<Item = &'a GraphFacts>,
+    pub fn build<'a, F: Clone + Into<Arc<GraphFacts>> + 'a>(
+        facts: impl IntoIterator<Item = &'a F>,
         aliases: Option<&AliasTable>,
         vocab: &Vocabulary,
     ) -> Self {
@@ -58,7 +59,7 @@ impl LiveGraph {
             ..Self::default()
         };
         for f in facts {
-            g.index(f.clone());
+            g.index(f.clone().into());
         }
         let owners: Vec<String> = g.facts.keys().cloned().collect();
         let mut touched = HashSet::new();
@@ -94,7 +95,7 @@ impl LiveGraph {
     pub fn patch(
         &mut self,
         changed: &[String],
-        fresh: Vec<GraphFacts>,
+        fresh: Vec<Arc<GraphFacts>>,
     ) -> Option<Vec<(String, Option<GraphNode>)>> {
         let mut owners: HashSet<String> = HashSet::new();
         let mut entities: HashSet<String> = HashSet::new();
@@ -145,7 +146,7 @@ impl LiveGraph {
         Some(before)
     }
 
-    fn index(&mut self, f: GraphFacts) {
+    fn index(&mut self, f: Arc<GraphFacts>) {
         if let Some((e, _)) = self.entity_of(&f) {
             self.by_entity.entry(e).or_default().insert(f.id.clone());
         }
@@ -161,7 +162,7 @@ impl LiveGraph {
         self.facts.insert(f.id.clone(), f);
     }
 
-    fn unindex(&mut self, id: &str) -> Option<GraphFacts> {
+    fn unindex(&mut self, id: &str) -> Option<Arc<GraphFacts>> {
         let f = self.facts.remove(id)?;
         if let Some((e, _)) = self.entity_of(&f) {
             drop_member(&mut self.by_entity, &e, id);
@@ -287,6 +288,7 @@ impl LiveGraph {
             .into_iter()
             .flatten()
             .filter_map(|id| self.facts.get(id))
+            .map(Arc::as_ref)
             .collect();
         let pointed: Vec<&GraphFacts> = self
             .by_relto
@@ -294,6 +296,7 @@ impl LiveGraph {
             .into_iter()
             .flatten()
             .filter_map(|id| self.facts.get(id))
+            .map(Arc::as_ref)
             .collect();
         if named.is_empty() && pointed.is_empty() {
             return self.view.nodes.remove(e);

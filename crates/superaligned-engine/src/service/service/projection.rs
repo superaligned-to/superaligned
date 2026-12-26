@@ -46,12 +46,12 @@ pub struct Projection {
     pub channel_rev: Option<i64>,
     pub ns: String,
     pub snap: MapSource,
-    pub versions: Option<HashMap<String, String>>,
+    pub versions: Option<Arc<HashMap<String, String>>>,
     pub aliases: AliasTable,
     pub principal: Option<String>,
     pub bm25: Arc<Bm25Index>,
     pub admission: Arc<AdmissionTable>,
-    pub facts: Vec<GraphFacts>,
+    pub facts: Vec<Arc<GraphFacts>>,
     pub live: LiveGraph,
     pub channels: Option<Arc<ChannelIndex>>,
     pub bytes: u64,
@@ -101,7 +101,10 @@ impl Projection {
     pub fn entity_index(&self) -> &EntityIndex {
         self.entities.get_or_init(|| {
             let resolve = |reference: &str| self.aliases.resolve(reference);
-            EntityIndex::build(self.snap.memories(&self.ns).iter(), &resolve)
+            EntityIndex::build(
+                self.snap.memories(&self.ns).iter().map(Arc::as_ref),
+                &resolve,
+            )
         })
     }
 
@@ -889,12 +892,13 @@ impl Projections {
             .into_iter()
             .filter(|f| in_read(namespace_of(f)))
             .collect();
-        let fresh_facts: Vec<GraphFacts> = storage
+        let fresh_facts: Vec<Arc<GraphFacts>> = storage
             .graph_facts_by_ids(&ids)
             .await?
             .unwrap_or_else(|| fresh.iter().filter_map(graph_facts).collect())
             .into_iter()
             .filter(|f| in_read(&f.namespace))
+            .map(Arc::new)
             .collect();
         let mut p = self.take(ns, prev);
         let vocab = self.vocab.clone();
@@ -965,16 +969,17 @@ fn namespace_of(file: &MemoryFile) -> &str {
         .unwrap_or_default()
 }
 
-type Refreshed = (MapSource, Option<HashMap<String, String>>, Vec<GraphFacts>);
+type Versions = Arc<HashMap<String, String>>;
+type Refreshed = (MapSource, Option<Versions>, Vec<Arc<GraphFacts>>);
 
 async fn full<S: StorageLike>(
     storage: &S,
     ns: &str,
-    versions: Option<HashMap<String, String>>,
+    versions: Option<Versions>,
 ) -> Result<Refreshed, Fault> {
     let (snap, stored) = tokio::try_join!(snapshot(storage, ns), storage.graph_facts(ns))?;
     let facts = stored.unwrap_or_else(|| source_facts(&snap, ns));
-    Ok((snap, versions, facts))
+    Ok((snap, versions, facts.into_iter().map(Arc::new).collect()))
 }
 
 async fn refreshed<S: StorageLike>(
@@ -985,7 +990,7 @@ async fn refreshed<S: StorageLike>(
     let Some(scan) = storage.memory_versions(ns).await? else {
         return full(storage, ns, None).await;
     };
-    let now: HashMap<String, String> = scan.into_iter().collect();
+    let now: Versions = Arc::new(scan.into_iter().collect());
     let base = prev.map(|p| match Arc::try_unwrap(p) {
         Ok(p) => (p.snap, p.versions, p.facts),
         Err(shared) => (
@@ -1012,12 +1017,17 @@ async fn refreshed<S: StorageLike>(
         .unwrap_or_else(|| fresh.iter().filter_map(graph_facts).collect());
     let kept = |id: &str| now.get(id).is_some_and(|v| seen.get(id) == Some(v));
     let in_read = |n: &str| n == ns;
-    let mut files: Vec<MemoryFile> = old
+    let mut files: Vec<Arc<MemoryFile>> = old
         .into_files()
         .into_iter()
         .filter(|f| f.frontmatter.id().is_some_and(kept))
         .collect();
-    files.extend(fresh.into_iter().filter(|f| in_read(namespace_of(f))));
+    files.extend(
+        fresh
+            .into_iter()
+            .filter(|f| in_read(namespace_of(f)))
+            .map(Arc::new),
+    );
     files.sort_by(|a, b| {
         namespace_of(a)
             .cmp(namespace_of(b))
@@ -1027,8 +1037,13 @@ async fn refreshed<S: StorageLike>(
     for f in files {
         snap.push(f);
     }
-    let mut facts: Vec<GraphFacts> = old_facts.into_iter().filter(|f| kept(&f.id)).collect();
-    facts.extend(fresh_facts.into_iter().filter(|f| in_read(&f.namespace)));
+    let mut facts: Vec<Arc<GraphFacts>> = old_facts.into_iter().filter(|f| kept(&f.id)).collect();
+    facts.extend(
+        fresh_facts
+            .into_iter()
+            .filter(|f| in_read(&f.namespace))
+            .map(Arc::new),
+    );
     Ok((snap, Some(now), facts))
 }
 
@@ -1051,7 +1066,7 @@ fn patch(
     p: &mut Projection,
     ids: &[String],
     fresh: Vec<MemoryFile>,
-    fresh_facts: Vec<GraphFacts>,
+    fresh_facts: Vec<Arc<GraphFacts>>,
     vocab: &Vocabulary,
 ) {
     let counters_only = fresh.len() == ids.len()
@@ -1088,7 +1103,7 @@ fn patch(
     if bm25.dead() > bm25.size() / 4 {
         *bm25 = bm25_of(&p.snap, &p.ns);
     }
-    let now: Vec<GraphFacts> = live_facts(&fresh_facts, &p.ns)
+    let now: Vec<Arc<GraphFacts>> = live_facts(&fresh_facts, &p.ns)
         .into_iter()
         .cloned()
         .collect();
@@ -1099,7 +1114,11 @@ fn patch(
         p.live = LiveGraph::build(live_facts(&p.facts, &p.ns), Some(&p.aliases), vocab);
     }
     let rebuild = is_large(ids.len(), p.snap.memories(&p.ns).len())
-        || old.iter().chain(new.iter().copied()).any(touches_archive);
+        || old
+            .iter()
+            .map(Arc::as_ref)
+            .chain(new.iter().copied())
+            .any(touches_archive);
     let Some(nodes) = nodes.filter(|_| !rebuild) else {
         p.entities = Arc::new(OnceLock::new());
         p.scope = Arc::new(OnceLock::new());
@@ -1138,14 +1157,14 @@ type Built = (
     AliasTable,
     Bm25Index,
     AdmissionTable,
-    Vec<GraphFacts>,
+    Vec<Arc<GraphFacts>>,
     LiveGraph,
 );
 
 fn build(
     snap: MapSource,
     aliases: AliasTable,
-    facts: Vec<GraphFacts>,
+    facts: Vec<Arc<GraphFacts>>,
     ns: &str,
     vocab: &Vocabulary,
 ) -> Built {
@@ -1687,7 +1706,8 @@ mod tests {
             v.sort_by(|a, b| a.id.cmp(&b.id));
             v
         };
-        assert_eq!(by_id(p.facts.clone()), by_id(stored));
+        let held = p.facts.iter().map(|f| GraphFacts::clone(f)).collect();
+        assert_eq!(by_id(held), by_id(stored));
         let want_scope = ScopeIndex::from_corpus(&full, ns, Some(&derived), Some(&aliases));
         let (_, _, bm25, _, _, _) = build(full, aliases, Vec::new(), ns, &vocab());
         assert_eq!(p.bm25.size(), bm25.size());

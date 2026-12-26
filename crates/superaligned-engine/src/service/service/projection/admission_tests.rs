@@ -168,7 +168,7 @@ pub(super) fn vocab() -> Vocabulary {
 }
 
 pub(super) fn projection(snap: MapSource, aliases: AliasTable) -> Projection {
-    let facts = source_facts(&snap, NS);
+    let facts = source_facts(&snap, NS).into_iter().map(Arc::new).collect();
     let (snap, aliases, bm25, admission, facts, live) = build(snap, aliases, facts, NS, &vocab());
     Projection {
         rev: None,
@@ -305,7 +305,7 @@ pub(super) fn agrees_with_the_rules(p: &Projection, seen: &mut Seen) {
 }
 
 fn edit(p: &mut Projection, dice: &mut Dice) {
-    let held: Vec<MemoryFile> = p.snap.memories(NS).to_vec();
+    let held = p.snap.read_all_memories(NS);
     let mut ids: BTreeSet<String> = BTreeSet::new();
     let mut fresh: Vec<MemoryFile> = Vec::new();
     for _ in 0..12 {
@@ -327,7 +327,7 @@ fn edit(p: &mut Projection, dice: &mut Dice) {
         fresh.push(file);
     }
     let ids: Vec<String> = ids.into_iter().collect();
-    let facts = fresh.iter().filter_map(graph_facts).collect();
+    let facts = fresh.iter().filter_map(graph_facts).map(Arc::new).collect();
     patch(p, &ids, fresh, facts, &vocab());
 }
 
