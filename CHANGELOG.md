@@ -2,6 +2,19 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.34] - 2026-12-26
+
+### Features
+
+- **cli:** With Superaligned Cloud, `superaligned service` runs only the worker in the background, on macOS, Linux and Windows. No local server is started, and one that is already installed stays as it is
+- **cli:** `superaligned init --cloud` asks in a terminal whether to keep the worker running in the background
+- **cli:** `superaligned service install` says so when another worker, such as the one of the desktop app, already runs, and installs no second one
+
+### Fixes
+
+- **worker:** Superaligned access tokens are removed from session text, like other keys and passwords
+- **cli:** `superaligned use local` tells you how to start the local server when only the worker is installed
+
 ## [0.6.33] - 2026-12-26
 
 ### Features
