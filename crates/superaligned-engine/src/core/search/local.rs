@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use crate::core::search::bm25::Bm25Index;
-use crate::core::search::port::{SearchBackend, SearchHit, SearchOk, SearchOutcome, SearchQuery};
+use crate::core::search::port::{
+    Credit, SearchBackend, SearchHit, SearchOk, SearchOutcome, SearchQuery,
+};
 use crate::core::source::MemorySource;
 use crate::core::temporal::is_indexable;
 
@@ -44,10 +46,10 @@ impl SearchBackend for LocalSearchBackend<'_> {
         self.search_where(query, None)
     }
 
-    fn search_where(
+    fn search_where<'c>(
         &mut self,
         query: &SearchQuery,
-        allow: Option<&dyn Fn(&str) -> bool>,
+        credit: Option<&dyn Fn(&str) -> Credit<'c>>,
     ) -> SearchOutcome {
         if query.namespace.trim().is_empty() {
             return SearchOutcome::Err {
@@ -69,7 +71,7 @@ impl SearchBackend for LocalSearchBackend<'_> {
             };
         };
         let lexical: Vec<SearchHit> = index
-            .search_scored_with_options(&query.text, query.limit, allow, query.raw_terms)
+            .search_scored_with_options(&query.text, query.limit, credit, query.raw_terms)
             .into_iter()
             .map(|hit| SearchHit::with_relevance(hit.id, hit.score, hit.relevance))
             .collect();

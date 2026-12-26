@@ -2,6 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use rust_stemmers::{Algorithm, Stemmer};
 
+use super::port::Credit;
+
 const K1: f64 = 1.2;
 const B: f64 = 0.75;
 const RARE_ANCHOR_RATIO: f64 = 0.8;
@@ -360,6 +362,24 @@ fn distinct(tokens: &[String]) -> Vec<(String, usize)> {
     counts
 }
 
+fn best_per_id(hits: Vec<ScoredHit>) -> Vec<ScoredHit> {
+    let mut best: HashMap<String, ScoredHit> = HashMap::with_capacity(hits.len());
+    for hit in hits {
+        match best.get_mut(&hit.id) {
+            Some(prior) => {
+                prior.score = prior.score.max(hit.score);
+                prior.bm25 = prior.bm25.max(hit.bm25);
+                prior.coverage = prior.coverage.max(hit.coverage);
+                prior.relevance = prior.relevance.max(hit.relevance);
+            }
+            None => {
+                best.insert(hit.id.clone(), hit);
+            }
+        }
+    }
+    best.into_values().collect()
+}
+
 impl Bm25Index {
     #[must_use]
     pub fn new() -> Self {
@@ -522,15 +542,22 @@ impl Bm25Index {
         limit: i64,
         allow: Option<&dyn Fn(&str) -> bool>,
     ) -> Vec<ScoredHit> {
-        self.search_scored_with_options(text, limit, allow, false)
+        let credit = |id: &str| {
+            if allow.is_none_or(|pred| pred(id)) {
+                Credit::Itself
+            } else {
+                Credit::Nothing
+            }
+        };
+        self.search_scored_with_options(text, limit, Some(&credit), false)
     }
 
     #[must_use]
-    pub fn search_scored_with_options(
+    pub fn search_scored_with_options<'a>(
         &self,
         text: &str,
         limit: i64,
-        allow: Option<&dyn Fn(&str) -> bool>,
+        credit: Option<&dyn Fn(&str) -> Credit<'a>>,
         raw_terms: bool,
     ) -> Vec<ScoredHit> {
         if limit <= 0 || self.alive == 0 {
@@ -557,10 +584,18 @@ impl Bm25Index {
         admitted.sort_unstable();
         admitted.dedup();
         let matching = admitted.len();
-        if let Some(pred) = allow {
-            admitted.retain(|&i| pred(self.docs[i].id.as_str()));
+        let mut replaced: Vec<(usize, &str)> = Vec::new();
+        if let Some(credit) = credit {
+            admitted.retain(|&i| match credit(self.docs[i].id.as_str()) {
+                Credit::Itself => true,
+                Credit::Successor(id) => {
+                    replaced.push((i, id));
+                    false
+                }
+                Credit::Nothing => false,
+            });
         }
-        if admitted.is_empty() {
+        if admitted.is_empty() && replaced.is_empty() {
             return Vec::new();
         }
         let n = (self.alive - (matching - admitted.len())) as f64;
@@ -568,8 +603,13 @@ impl Bm25Index {
         for &i in &admitted {
             is_admitted[i] = true;
         }
+        let mut is_scored = is_admitted.clone();
+        for &(i, _) in &replaced {
+            is_scored[i] = true;
+        }
         let idf_rare = (1.0 + (n - 0.5) / 1.5).ln();
         let mut total_query_idf = 0.0_f64;
+        let mut known_terms = 0;
         let mut bm25: Vec<f64> = vec![0.0; self.docs.len()];
         let mut matched_idf: Vec<f64> = vec![0.0; self.docs.len()];
         let mut matched: Vec<usize> = vec![0; self.docs.len()];
@@ -581,9 +621,11 @@ impl Bm25Index {
                 .into_iter()
                 .flatten()
                 .copied()
-                .filter(|&(i, _)| is_admitted[i])
+                .filter(|&(i, _)| is_scored[i])
                 .collect();
-            let eff_df = (list.len() as f64).max(1.0);
+            let df = list.iter().filter(|&&(i, _)| is_admitted[i]).count();
+            known_terms += usize::from(df > 0);
+            let eff_df = (df as f64).max(1.0);
             let idf = (1.0 + (n - eff_df + 0.5) / (eff_df + 0.5)).ln();
             total_query_idf += idf;
             for (i, tf) in list {
@@ -603,9 +645,12 @@ impl Bm25Index {
         }
         let scale = (idf_rare / 3.0).clamp(0.0, 1.0);
         let anchor_terms = terms.len().div_ceil(2).max(2);
+        let has_replaced = !replaced.is_empty();
         let mut scored: Vec<ScoredHit> = admitted
             .into_iter()
-            .filter_map(|i| {
+            .map(|i| (i, self.docs[i].id.as_str()))
+            .chain(replaced)
+            .filter_map(|(i, id)| {
                 let raw_bm25 = bm25[i];
                 if raw_bm25 <= 0.0 {
                     return None;
@@ -633,7 +678,12 @@ impl Bm25Index {
                     coverage
                 } else {
                     let sat = score_units / (score_units + 1.8);
-                    ((1.0 - scale) * coverage + scale * sat).clamp(0.0, 1.0)
+                    let blended = ((1.0 - scale) * coverage + scale * sat).clamp(0.0, 1.0);
+                    if matched[i] * 2 > terms.len() && matched[i] >= known_terms {
+                        blended.max(coverage)
+                    } else {
+                        blended
+                    }
                 };
                 let anchored = terms.len() == 1
                     || matched[i] >= anchor_terms
@@ -644,7 +694,7 @@ impl Bm25Index {
                     relevance * matched[i] as f64 / terms.len() as f64
                 };
                 Some(ScoredHit {
-                    id: self.docs[i].id.clone(),
+                    id: id.to_owned(),
                     score,
                     bm25: raw_bm25,
                     coverage,
@@ -652,6 +702,9 @@ impl Bm25Index {
                 })
             })
             .collect();
+        if has_replaced {
+            scored = best_per_id(scored);
+        }
         let by_rank = |a: &ScoredHit, b: &ScoredHit| {
             b.score
                 .partial_cmp(&a.score)
@@ -702,6 +755,56 @@ mod tests {
                 .collect::<Vec<_>>(),
         );
         index
+    }
+
+    #[test]
+    fn a_question_with_one_unknown_word_finds_its_memory_as_the_graph_grows() {
+        let mut entries = vec![
+            (
+                "rule".to_owned(),
+                "we never run migrations before 6pm, checkout breaks".to_owned(),
+            ),
+            ("deploy".to_owned(), "we never deploy on Fridays".to_owned()),
+            ("port".to_owned(), "Staging runs on port 4000.".to_owned()),
+            ("pnpm".to_owned(), "We use pnpm here, not npm.".to_owned()),
+            ("go".to_owned(), "The API is written in Go.".to_owned()),
+            (
+                "lint".to_owned(),
+                "Run the linter before each commit.".to_owned(),
+            ),
+        ];
+        for size in [6, 60, 600] {
+            entries.extend((entries.len()..size).map(|i| {
+                (
+                    format!("note-{i}"),
+                    format!("note {i} covers topic{i} for team{}", i % 9),
+                )
+            }));
+            let mut index = Bm25Index::new();
+            index.replace(&entries);
+            let found = |question: &str| -> Vec<String> {
+                index
+                    .search_scored_where(question, 10, None)
+                    .into_iter()
+                    .filter(|hit| hit.relevance >= 0.42)
+                    .map(|hit| hit.id)
+                    .collect()
+            };
+            assert_eq!(
+                found("it's 2pm, can I run the migration now?"),
+                ["rule"],
+                "{size}"
+            );
+            for unrelated in [
+                "it's 2pm, can I take a break now?",
+                "run this python script and show me the output",
+            ] {
+                assert!(found(unrelated).is_empty(), "{size} {unrelated}");
+            }
+            if size > 60 {
+                assert!(found("which note covers topic70 and topic80?").is_empty());
+            }
+        }
     }
 
     #[test]

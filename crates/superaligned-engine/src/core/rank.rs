@@ -11,7 +11,7 @@ use crate::core::graph::traverse::{
 use crate::core::graph::types::{ENTITY_PREFIX, GraphEdge, GraphNode, NodeInterval, NodeKind};
 use crate::core::graph::validity::is_edge_valid_as_of;
 use crate::core::search::bm25::{is_acknowledgement_prompt, query_terms, words};
-use crate::core::search::port::{SearchBackend, SearchHit, SearchOutcome, SearchQuery};
+use crate::core::search::port::{Credit, SearchBackend, SearchHit, SearchOutcome, SearchQuery};
 use crate::core::search::vector::VectorHit;
 use crate::core::source::MemorySource;
 use crate::core::supersession::changes_value_of;
@@ -758,9 +758,9 @@ pub fn seed_admitted(
         limit: request.width,
         raw_terms: request.min_relevance <= 0.0,
     };
-    let allow = |id: &str| -> bool {
+    let credit = |id: &str| {
         let Some(reason) = admission.seed_rejection(id) else {
-            return true;
+            return Credit::Itself;
         };
         if !matches!(reason, "forgotten" | admission::UNKNOWN) {
             dropped.borrow_mut().push(DroppedCandidate {
@@ -768,9 +768,15 @@ pub fn seed_admitted(
                 reason: reason.to_owned(),
             });
         }
-        false
+        if reason == NOT_CURRENT {
+            admission
+                .current_successor(id)
+                .map_or(Credit::Nothing, Credit::Successor)
+        } else {
+            Credit::Nothing
+        }
     };
-    let outcome = search.search_where(&query, Some(&allow));
+    let outcome = search.search_where(&query, Some(&credit));
     match outcome {
         SearchOutcome::Err { error } => Err(RankError::new(error)),
         SearchOutcome::Ok(ok) => Ok(SeedOutcome {
@@ -2487,6 +2493,59 @@ mod tests {
 
     fn hit(id: &str, score: f64) -> SearchHit {
         SearchHit::new(id, score)
+    }
+
+    #[test]
+    fn the_words_of_a_replaced_memory_find_the_version_current_at_that_instant() {
+        const MAY: &str = "2026-05-01T00:00:00.000Z";
+        const JUN: &str = "2026-06-01T00:00:00.000Z";
+        const MAY_MS: f64 = 1_778_803_200_000.0;
+        let replaced = |id: &str, content: &str, from: &str, until: &str, by: &str| {
+            mem(
+                id,
+                content,
+                "team",
+                &[
+                    ("status", "superseded".into()),
+                    ("valid_at", from.into()),
+                    ("invalid_at", until.into()),
+                    ("supersededBy", by.into()),
+                ],
+            )
+        };
+        let first = replaced("first", "We use pnpm here, not npm.", MAR, MAY, "second");
+        let second = replaced("second", "We use bun here now.", MAY, JUN, "third");
+        let third = mem(
+            "third",
+            "Deno handles packages.",
+            "team",
+            &[("valid_at", JUN.into())],
+        );
+        let other = mem("other", "Staging runs on port 4000.", "team", &[]);
+        let found = |files: &[&MemoryFile], as_of_ms: Option<f64>| -> Vec<String> {
+            let files: Vec<MemoryFile> = files.iter().map(|&file| file.clone()).collect();
+            let ask = RankRequest {
+                prompt: "should I use npm or pnpm?".to_owned(),
+                as_of_ms,
+                min_relevance: DEFAULT_MIN_RELEVANCE,
+                ..request(weights())
+            };
+            ids(&ranked(&files, &ask).ranked)
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        };
+
+        let all = [&first, &second, &third, &other];
+        assert_eq!(found(&all, None), ["third"]);
+        assert_eq!(found(&all, Some(MAY_MS)), ["second"]);
+        assert_eq!(found(&all, Some(APR_MS)), ["first"]);
+
+        assert!(found(&[&second, &third, &other], None).is_empty());
+        assert!(found(&[&first, &second, &other], None).is_empty());
+        let mut forgotten = third.clone();
+        forgotten.frontmatter.set("status", "forgotten");
+        assert!(found(&[&first, &second, &forgotten, &other], None).is_empty());
     }
 
     #[test]
