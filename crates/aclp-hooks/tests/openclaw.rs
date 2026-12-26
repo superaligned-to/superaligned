@@ -1305,7 +1305,8 @@ const recallRes = await recallTool.execute("call-1", {
   principal: "person:alice",
   minRelevance: 0.2,
   strictWorkspace: false,
-  includeContext: false
+  includeContext: false,
+  trace: true
 });
 assert.equal(recallRes.content[0].type, "text");
 assert.deepEqual(recallRes.details.memories.map((m) => m.id), ["m-legacy-grp", "m-grp"]);
@@ -1318,6 +1319,8 @@ assert.equal(recallCall.body.strictWorkspace, true);
 assert.equal(recallCall.body.principal, "person:alice");
 assert.equal(recallCall.body.minRelevance, 0.2);
 assert.equal(recallCall.body.includeContext, false);
+assert.equal(recallCall.body.trace, true);
+assert.equal(recallCall.body.fullTrace, true);
 
 const searchTool = groupTools.find((t) => t.name === "superaligned_search");
 const searchRes = await searchTool.execute("call-search", { text: "fact", graph: "secret-graph" });

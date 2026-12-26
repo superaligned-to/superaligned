@@ -1388,7 +1388,7 @@ export const createSuperalignedPlugin = (options?: CreateSuperalignedPluginOptio
               ...(includeCandidates === undefined ? {} : { includeCandidates }),
               ...(includeSource === undefined ? {} : { includeSource }),
               ...(includeContext === undefined ? {} : { includeContext }),
-              ...(trace === undefined ? {} : { trace }),
+              ...(trace === undefined ? {} : { trace, fullTrace: trace }),
             };
 
             const reqOpts = signal === undefined ? undefined : { signal };
