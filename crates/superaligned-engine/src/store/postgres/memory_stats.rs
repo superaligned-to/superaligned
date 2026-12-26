@@ -26,6 +26,13 @@ on conflict (node_id) do update set recurrence_count = coalesce(node_counters.re
 first_seen = coalesce(node_counters.first_seen, excluded.first_seen), \
 last_seen = greatest(coalesce(node_counters.last_seen, ''), excluded.last_seen)";
 
+const BUMP_RECURRENCES: &str = "with bumps as (select * from unnest($1::text[], $2::bigint[], $3::text[], $4::text[]) as b(id, n, first_at, last_at)), \
+held as (select id from nodes where id = any($1) and revision_to is null and content is not null order by id collate \"C\" for update) \
+insert into node_counters(node_id, recurrence_count, first_seen, last_seen) select b.id, b.n, b.first_at, b.last_at from bumps b join held h on h.id = b.id \
+on conflict (node_id) do update set recurrence_count = coalesce(node_counters.recurrence_count, 0) + excluded.recurrence_count, \
+first_seen = coalesce(node_counters.first_seen, excluded.first_seen), \
+last_seen = greatest(coalesce(node_counters.last_seen, ''), excluded.last_seen)";
+
 const BUMP_DELIVERED: &str = "with bumps as (select * from unnest($1::text[], $2::bigint[]) as b(id, n)) \
 insert into node_counters(node_id, delivered_count) select id, n from bumps \
 on conflict (node_id) do update set delivered_count = coalesce(node_counters.delivered_count, 0) + excluded.delivered_count";
@@ -529,7 +536,35 @@ impl Backend {
         .await
     }
 
+    pub(super) async fn bump_recurrences(
+        &self,
+        seen: &[(String, String)],
+    ) -> Result<(), StoreError> {
+        if seen.is_empty() {
+            return Ok(());
+        }
+        let mut bumps: BTreeMap<&str, (i64, &str, &str)> = BTreeMap::new();
+        for (id, at) in seen {
+            let (n, _, last) = bumps.entry(id).or_insert((0, at, at));
+            *n += 1;
+            *last = (*last).max(at);
+        }
+        let ids: Vec<&str> = bumps.keys().copied().collect();
+        let counts: Vec<i64> = bumps.values().map(|(n, _, _)| *n).collect();
+        let first: Vec<&str> = bumps.values().map(|(_, at, _)| *at).collect();
+        let last: Vec<&str> = bumps.values().map(|(_, _, at)| *at).collect();
+        self.active_client()?
+            .execute(BUMP_RECURRENCES, &[&ids, &counts, &first, &last])
+            .await
+            .map_err(store_error)?;
+        Ok(())
+    }
+
     pub(super) async fn record_recurrence(&self, id: &str, at_iso: &str) -> Result<(), StoreError> {
+        if self.staging() {
+            self.stage_recurrence(id, at_iso);
+            return Ok(());
+        }
         self.transaction_result(|| async {
             self.active_client()?
                 .execute(BUMP_RECURRENCE, &[&id, &at_iso])

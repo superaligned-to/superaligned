@@ -29,8 +29,8 @@ use crate::core::write_envelope::{
     EnvelopeContext, MemoryWriteInput, TASK_TTL_MS, compose_memory_envelope_in, has_task_tag,
     sealed_to_memory_write,
 };
-use crate::store::port::{MemoryPatch, StorageLike, StoreError};
-use crate::store::postgres::DERIVED;
+use crate::store::port::{BatchReads, LockedWork, MemoryPatch, StorageLike, StoreError};
+use crate::store::postgres::{DERIVED, fresh_id};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -433,6 +433,26 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let lock = format!("write:{}", sha256_hex(&namespace));
         let held_fault: Mutex<Option<Fault>> = Mutex::new(None);
         let op_names: Vec<&'static str> = req.operations.iter().map(BatchOp::metric_name).collect();
+        let run = || -> LockedWork<'_, (ApplyOutcome, bool)> {
+            Box::pin(async {
+                if let Ok(mut guard) = held_fault.lock() {
+                    *guard = None;
+                }
+                match self
+                    .execute_batch_tx(req, &namespace, &actor, &policy, replay_key)
+                    .await
+                {
+                    Ok(outcome) => Ok(outcome),
+                    Err(fault) => {
+                        let msg = fault.to_string();
+                        if let Ok(mut guard) = held_fault.lock() {
+                            *guard = Some(fault);
+                        }
+                        Err(StoreError::message(msg))
+                    }
+                }
+            })
+        };
 
         let tx_outcome = telemetry::in_span_with_outcome(
             "memory.apply_batch",
@@ -459,24 +479,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     ),
                 ]
             },
-            self.storage.with_lock(
-                &lock,
-                Box::pin(async {
-                    match self
-                        .execute_batch_tx(req, &namespace, &actor, &policy, replay_key)
-                        .await
-                    {
-                        Ok(outcome) => Ok(outcome),
-                        Err(fault) => {
-                            let msg = fault.to_string();
-                            if let Ok(mut guard) = held_fault.lock() {
-                                *guard = Some(fault);
-                            }
-                            Err(StoreError::message(msg))
-                        }
-                    }
-                }),
-            ),
+            async {
+                match self.storage.with_batch(&lock, run()).await? {
+                    Some(pair) => Ok(pair),
+                    None => self.storage.with_lock(&lock, run()).await,
+                }
+            },
         )
         .await;
 
@@ -572,8 +580,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             )
         });
 
+        self.storage
+            .prefetch(&batch_reads(&req.operations, namespace))
+            .await?;
         let mut corpus = Corpus::new(namespace, now_ms);
         let mut cache = BatchLookupCache::default();
+        cache
+            .load_edges(&*self.storage, &absent_edges(&req.operations))
+            .await?;
 
         let mut live_nodes: BTreeMap<String, String> = BTreeMap::new();
         let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -1467,14 +1481,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
         }
         let mut memory_id = format!("mem-{}", &compute_hash(&id_seed)[..24]);
-        if corpus.has_id(&memory_id)
-            || !self
-                .storage
-                .latest_nodes_by_ids(std::slice::from_ref(&memory_id))
-                .await?
-                .is_empty()
-        {
-            memory_id = format!("mem-{}", &uuid::Uuid::new_v4().simple().to_string()[..24]);
+        if corpus.has_id(&memory_id) || !self.storage.id_is_free(&memory_id).await? {
+            memory_id = format!("mem-{}", &fresh_id().replace('-', "")[8..]);
         }
 
         let importance = score_importance_in(
@@ -2261,6 +2269,36 @@ impl BatchLookupCache {
             .unwrap_or(&[]))
     }
 
+    async fn load_edges<S: StorageLike>(
+        &mut self,
+        storage: &S,
+        keys: &BTreeSet<(String, String)>,
+    ) -> Result<(), StoreError> {
+        let srcs: BTreeSet<&String> = keys.iter().map(|(src, _)| src).collect();
+        let kinds: BTreeSet<&String> = keys.iter().map(|(_, kind)| kind).collect();
+        if srcs.is_empty() {
+            return Ok(());
+        }
+        let loaded = storage
+            .edges_from_types(
+                &srcs.into_iter().cloned().collect::<Vec<_>>(),
+                &kinds.into_iter().cloned().collect::<Vec<_>>(),
+            )
+            .await?;
+        for key in keys {
+            self.edges_by_src_kind.insert(key.clone(), Vec::new());
+        }
+        for edge in loaded {
+            if let Some(list) = self
+                .edges_by_src_kind
+                .get_mut(&(edge.from.clone(), edge.kind.clone()))
+            {
+                list.push(edge);
+            }
+        }
+        Ok(())
+    }
+
     fn on_edge_added(&mut self, edge: &Edge) {
         if let Some(list) = self
             .edges_by_src_kind
@@ -2291,6 +2329,86 @@ impl BatchLookupCache {
     fn invalidate_edges_from(&mut self, from: &str) {
         self.edges_by_src_kind.retain(|(src, _), _| src != from);
     }
+}
+
+fn link_targets(links: Option<&Value>) -> impl Iterator<Item = &str> {
+    links
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|link| link.get("targetId")?.as_str())
+}
+
+fn batch_reads(ops: &[BatchOp], namespace: &str) -> BatchReads {
+    let mut hashes: BTreeSet<String> = BTreeSet::new();
+    let mut entities: BTreeSet<String> = BTreeSet::new();
+    let mut read: BTreeSet<&str> = BTreeSet::new();
+    let mut updated: BTreeSet<&str> = BTreeSet::new();
+    let has_memory_ops = ops
+        .iter()
+        .any(|op| matches!(op, BatchOp::Write(_) | BatchOp::Retract(_)));
+    for op in ops {
+        match op {
+            BatchOp::Write(op) if !rejects_task_brief(op) => {
+                hashes.insert(compute_hash(op.content.trim()));
+                if op
+                    .structured_attributes
+                    .as_ref()
+                    .is_some_and(|a| !a.is_empty())
+                    || !op.structured_attribute_bools.is_empty()
+                {
+                    entities.extend(op.entity_ref.as_deref().map(normalize_entity));
+                }
+                read.extend(link_targets(op.links.as_ref()));
+                updated.extend(op.supersedes.iter().map(|id| id.trim()));
+            }
+            BatchOp::Retract(op) => {
+                updated.insert(&op.target_id);
+            }
+            BatchOp::UpdateLifecycle(op) => {
+                updated.insert(&op.target_id);
+            }
+            BatchOp::UpdateAttributes(op) => {
+                updated.insert(&op.target_id);
+            }
+            BatchOp::AddLinks(op) => {
+                updated.insert(&op.target_id);
+                read.extend(link_targets(Some(&op.links)));
+            }
+            BatchOp::SetNode(op) if has_memory_ops => {
+                read.insert(&op.id);
+            }
+            BatchOp::CloseNode(op) if has_memory_ops => {
+                read.insert(&op.id);
+            }
+            _ => {}
+        }
+    }
+    let ids = |set: BTreeSet<&str>| -> Vec<String> {
+        set.into_iter()
+            .filter(|id| memory_id_shape(id))
+            .map(str::to_owned)
+            .collect()
+    };
+    entities.remove("");
+    BatchReads {
+        namespace: namespace.to_owned(),
+        hashes: hashes.into_iter().collect(),
+        entities: entities.into_iter().collect(),
+        read: ids(read),
+        updated: ids(updated),
+    }
+}
+
+fn absent_edges(ops: &[BatchOp]) -> BTreeSet<(String, String)> {
+    ops.iter()
+        .filter_map(|op| match op {
+            BatchOp::AddEdge(op) if op.condition == EdgeCondition::IfAbsent => {
+                Some((op.from.clone(), op.kind.clone()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn resolve_permits(
@@ -2971,5 +3089,7 @@ fn rejects_task_brief(op: &BatchWriteOp) -> bool {
 }
 
 mod corpus;
+#[cfg(test)]
+mod parity_tests;
 #[cfg(test)]
 mod tests;

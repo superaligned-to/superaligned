@@ -26,6 +26,7 @@ mod nodes_tests;
 mod record;
 #[cfg(test)]
 mod rename_tests;
+mod stage;
 mod vectors;
 #[cfg(test)]
 mod vectors_tests;
@@ -56,7 +57,9 @@ use serde_json::Value;
 
 use crate::core::entity_alias::AliasEntry;
 use crate::core::telemetry;
-use crate::store::port::{Candidates, LockedWork, MemoryPatch, StorageLike, StoreError};
+use crate::store::port::{
+    BatchReads, Candidates, LockedWork, MemoryPatch, StorageLike, StoreError,
+};
 use crate::store::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA};
 
 const EPOCH_ISO: &str = "1970-01-01T00:00:00.000Z";
@@ -499,6 +502,7 @@ struct ActiveTx {
     versions: bool,
     rollback: bool,
     changed: Vec<String>,
+    stage: Option<stage::Stage>,
 }
 
 tokio::task_local! {
@@ -706,6 +710,11 @@ impl Backend {
     }
 
     pub(crate) async fn work_client(&self) -> Result<WorkClient, StoreError> {
+        self.settled().await?;
+        self.raw_client().await
+    }
+
+    async fn raw_client(&self) -> Result<WorkClient, StoreError> {
         self.ensure_open()?;
         if let Some(client) = self.active_client_if_any() {
             return Ok(WorkClient::Active(client));
@@ -723,6 +732,7 @@ impl Backend {
     {
         self.ensure_open()?;
         if self.in_transaction() {
+            self.settled().await?;
             return Ok(work().await);
         }
         let mut pooled = self.pool.acquire(&self.schema).await?;
@@ -737,6 +747,7 @@ impl Backend {
             versions: false,
             rollback: false,
             changed: Vec::new(),
+            stage: None,
         }));
         let (value, (dirty, projection, derived, versions, rollback, changed)) = ACTIVE_TX
             .scope(slot, async {
@@ -860,6 +871,36 @@ impl Backend {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct OrderedIds {
+    pub(crate) first: u64,
+    pub(crate) next: std::cell::Cell<u64>,
+    pub(crate) derived: std::cell::Cell<u64>,
+    pub(crate) reruns: std::cell::Cell<usize>,
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static ORDERED_IDS: OrderedIds;
+}
+
+pub(crate) fn fresh_id() -> String {
+    #[cfg(test)]
+    if let Ok(n) = ORDERED_IDS.try_with(|ids| ids.next.replace(ids.next.get() + 1)) {
+        return format!("00000000-0000-4000-8000-{n:012x}");
+    }
+    uuid::Uuid::new_v4().to_string()
+}
+
+fn derived_id() -> String {
+    #[cfg(test)]
+    if let Ok(n) = ORDERED_IDS.try_with(|ids| ids.derived.replace(ids.derived.get() + 1)) {
+        return format!("ffffffff-0000-4000-8000-{n:012x}");
+    }
+    uuid::Uuid::new_v4().to_string()
 }
 
 fn namespace_of(frontmatter: &MemoryFrontmatter) -> &str {
@@ -1009,6 +1050,50 @@ impl StorageLike for PostgresStorage {
         })
     }
 
+    fn with_batch<'a, T: Send + 'a>(
+        &'a self,
+        key: &'a str,
+        work: LockedWork<'a, T>,
+    ) -> LockedWork<'a, Option<T>> {
+        let backend = &self.backend;
+        if backend.in_transaction() {
+            return Box::pin(async move { self.with_lock(key, work).await.map(Some) });
+        }
+        Box::pin(async move {
+            backend
+                .locked_transaction(&format!("lock:{key}"), || async {
+                    backend.begin_stage();
+                    let res = work.await;
+                    if backend.finish_stage(res.is_ok()).await {
+                        return res.map(Some);
+                    }
+                    backend.request_rollback();
+                    #[cfg(test)]
+                    let _ = ORDERED_IDS.try_with(|ids| {
+                        ids.next.set(ids.first);
+                        ids.reruns.set(ids.reruns.get() + 1);
+                    });
+                    Ok(None)
+                })
+                .await
+                .map_err(persistence)
+        })
+    }
+
+    async fn prefetch(&self, reads: &BatchReads) -> Result<(), StoreError> {
+        if self.backend.staging() {
+            return self.backend.prefetch(reads).await;
+        }
+        Ok(())
+    }
+
+    async fn id_is_free(&self, id: &str) -> Result<bool, StoreError> {
+        if self.backend.staging() {
+            return Ok(self.backend.mint(id));
+        }
+        Ok(self.latest_nodes_by_ids(&[id.to_owned()]).await?.is_empty())
+    }
+
     async fn write_memory(&self, write: MemoryWrite) -> Result<PathBuf, StoreError> {
         self.backend.write_memory(&write).await
     }
@@ -1018,7 +1103,11 @@ impl StorageLike for PostgresStorage {
         id: &str,
         namespace: Option<&str>,
     ) -> Result<Option<MemoryFile>, StoreError> {
-        let memory = self.backend.read_id(id).await?;
+        let memory = if self.backend.staging() {
+            self.backend.staged_record(id, false).await?
+        } else {
+            self.backend.read_id(id).await?
+        };
         Ok(memory.filter(|file| {
             namespace.is_none_or(|namespace| namespace_of(&file.frontmatter) == namespace)
         }))
@@ -1029,7 +1118,11 @@ impl StorageLike for PostgresStorage {
         id: &str,
         namespace: Option<&str>,
     ) -> Result<Option<MemoryFile>, StoreError> {
-        let file = self.backend.record_for_update(id).await?;
+        let file = if self.backend.staging() {
+            self.backend.staged_record(id, true).await?
+        } else {
+            self.backend.record_for_update(id).await?
+        };
         Ok(file.filter(|f| namespace.is_none_or(|ns| namespace_of(&f.frontmatter) == ns)))
     }
 
@@ -1060,6 +1153,13 @@ impl StorageLike for PostgresStorage {
         field: &'static str,
         val: &str,
     ) -> Result<Vec<MemoryFile>, StoreError> {
+        if self.backend.staging()
+            && let Some(field) = [stage::HASH, stage::ENTITY]
+                .into_iter()
+                .find(|f| *f == field)
+        {
+            return self.backend.staged_lookup(namespace, field, val).await;
+        }
         let filter = if field == "entityRef" {
             " and properties->>'namespace' = $1 and lower(btrim(properties->>'entityRef')) = lower(btrim($2)) order by id collate \"C\"".to_owned()
         } else {

@@ -20,6 +20,15 @@ first_seen = excluded.first_seen, last_seen = excluded.last_seen, \
 delivered_count = excluded.delivered_count, judged_count = excluded.judged_count, \
 used_count = excluded.used_count, misleading_count = excluded.misleading_count";
 
+fn same_namespace(before: Option<&MemoryFile>, namespace: &str) -> Result<(), StoreError> {
+    if before.is_some_and(|file| namespace_of(&file.frontmatter) != namespace) {
+        return Err(StoreError::message(
+            "Memory id already belongs to another namespace",
+        ));
+    }
+    Ok(())
+}
+
 impl Backend {
     pub(crate) fn file_from_row(&self, row: &Row) -> Result<MemoryFile, StoreError> {
         let node = node_of(row)?;
@@ -32,9 +41,18 @@ impl Backend {
         filter: &str,
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Vec<MemoryFile>, StoreError> {
+        self.settled().await?;
+        self.raw_records(filter, params).await
+    }
+
+    pub(super) async fn raw_records(
+        &self,
+        filter: &str,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Vec<MemoryFile>, StoreError> {
         let sql = format!("select {NODE_COLUMNS}, {COUNTER_COLUMNS} from {RECORDS}{filter}");
         let rows = self
-            .work_client()
+            .raw_client()
             .await?
             .client()
             .query(&sql, params)
@@ -69,52 +87,59 @@ impl Backend {
         Ok(Some(file_of(self.locator_for(id), node, &counters)))
     }
 
+    pub(super) async fn save_counters(
+        &self,
+        before: Option<&MemoryFile>,
+        id: &str,
+        counters: &Counters,
+    ) -> Result<(), StoreError> {
+        let held = before.map_or_else(Counters::default, |file| Counters::read(&file.frontmatter));
+        if held == *counters {
+            return Ok(());
+        }
+        self.active_client()?
+            .execute(
+                SET_COUNTERS,
+                &[
+                    &id,
+                    &counters.access_count,
+                    &counters.last_accessed,
+                    &counters.recurrence_count,
+                    &counters.first_seen,
+                    &counters.last_seen,
+                    &counters.delivered_count,
+                    &counters.judged_count,
+                    &counters.used_count,
+                    &counters.misleading_count,
+                ],
+            )
+            .await
+            .map_err(store_error)?;
+        Ok(())
+    }
+
     async fn put_record(
         &self,
         before: Option<&MemoryFile>,
         after: &MemoryFile,
     ) -> Result<(), StoreError> {
         let (node, counters) = split(&after.frontmatter, &after.content);
-        let held = match before {
-            Some(file) => {
-                self.replace_node(&node).await?;
-                Counters::read(&file.frontmatter)
-            }
-            None => {
-                self.insert_node(&node).await?;
-                Counters::default()
-            }
-        };
-        if held != counters {
-            self.active_client()?
-                .execute(
-                    SET_COUNTERS,
-                    &[
-                        &node.id,
-                        &counters.access_count,
-                        &counters.last_accessed,
-                        &counters.recurrence_count,
-                        &counters.first_seen,
-                        &counters.last_seen,
-                        &counters.delivered_count,
-                        &counters.judged_count,
-                        &counters.used_count,
-                        &counters.misleading_count,
-                    ],
-                )
-                .await
-                .map_err(store_error)?;
+        if before.is_some() {
+            self.replace_node(&node).await?;
+        } else {
+            self.insert_node(&node).await?;
         }
+        self.save_counters(before, &node.id, &counters).await?;
         self.sync_links(before, after).await?;
         self.graph_put(after).await?;
         self.mark_changed(&node.id);
         self.mark_dirty(true);
-        self.derive(Scope::Around(&[Change {
+        let change = Change {
             id: node.id.clone(),
             before: before.and_then(graph_facts),
             after: graph_facts(after),
-        }]))
-        .await?;
+        };
+        self.derive(Scope::Around(&[change])).await?;
         if after.frontmatter.status() == Some(MemoryStatus::Forgotten) {
             self.erase_history(&node.id).await?;
         }
@@ -136,21 +161,62 @@ impl Backend {
             frontmatter: write.frontmatter.clone(),
             content: write.content.trim().to_owned(),
         };
+        if self.stages_new(id) {
+            self.stage_memory(None, &after).await?;
+            return Ok(PathBuf::from(after.locator));
+        }
+        if self.staging() {
+            self.lock(&format!("memory:{id}")).await?;
+            let before = self.staged_record(id, true).await?;
+            same_namespace(before.as_ref(), namespace)?;
+            self.stage_memory(before, &after).await?;
+            return Ok(PathBuf::from(after.locator));
+        }
         self.transaction_result(|| async {
             self.lock(&format!("memory:{id}")).await?;
             let before = self.record_for_update(id).await?;
-            if before
-                .as_ref()
-                .is_some_and(|file| namespace_of(&file.frontmatter) != namespace)
-            {
-                return Err(StoreError::message(
-                    "Memory id already belongs to another namespace",
-                ));
-            }
+            same_namespace(before.as_ref(), namespace)?;
             self.put_record(before.as_ref(), &after).await
         })
         .await?;
         Ok(PathBuf::from(after.locator))
+    }
+
+    pub(super) fn patched(
+        &self,
+        before: &MemoryFile,
+        id: &str,
+        patch: &MemoryPatch,
+        clear: &[&str],
+    ) -> Result<MemoryFile, StoreError> {
+        let namespace = namespace_of(&before.frontmatter).to_owned();
+        if let Some(patched) = patch.get("namespace")
+            && patched.as_str() != Some(namespace.as_str())
+        {
+            return Err(StoreError::message("Cannot change a memory namespace"));
+        }
+        let mut merged = before.frontmatter.clone();
+        for (key, value) in patch.entries() {
+            merged.set(key, value.clone());
+        }
+        merged.set("id", id.to_owned());
+        merged.set("namespace", namespace);
+        let updated = patch
+            .get("updated")
+            .cloned()
+            .unwrap_or_else(|| Value::from(EPOCH_ISO));
+        merged.set("updated", updated);
+        for field in clear {
+            if *field == "id" || *field == "namespace" {
+                return Err(StoreError::message("Cannot clear memory identity"));
+            }
+            merged.remove(field);
+        }
+        Ok(MemoryFile {
+            locator: self.locator_for(id),
+            frontmatter: merged,
+            content: before.content.clone(),
+        })
     }
 
     pub(super) async fn update_memory(
@@ -159,38 +225,14 @@ impl Backend {
         patch: &MemoryPatch,
         clear: &[&str],
     ) -> Result<Option<MemoryFile>, StoreError> {
+        if self.staging() {
+            return self.stage_update(id, patch, clear).await;
+        }
         self.transaction_result(|| async {
             let Some(before) = self.record_for_update(id).await? else {
                 return Ok(None);
             };
-            let namespace = namespace_of(&before.frontmatter).to_owned();
-            if let Some(patched) = patch.get("namespace")
-                && patched.as_str() != Some(namespace.as_str())
-            {
-                return Err(StoreError::message("Cannot change a memory namespace"));
-            }
-            let mut merged = before.frontmatter.clone();
-            for (key, value) in patch.entries() {
-                merged.set(key, value.clone());
-            }
-            merged.set("id", id.to_owned());
-            merged.set("namespace", namespace);
-            let updated = patch
-                .get("updated")
-                .cloned()
-                .unwrap_or_else(|| Value::from(EPOCH_ISO));
-            merged.set("updated", updated);
-            for field in clear {
-                if *field == "id" || *field == "namespace" {
-                    return Err(StoreError::message("Cannot clear memory identity"));
-                }
-                merged.remove(field);
-            }
-            let after = MemoryFile {
-                locator: self.locator_for(id),
-                frontmatter: merged,
-                content: before.content.clone(),
-            };
+            let after = self.patched(&before, id, patch, clear)?;
             self.put_record(Some(&before), &after).await?;
             Ok(Some(after))
         })
@@ -206,12 +248,12 @@ impl Backend {
             self.erase_node(id).await?;
             self.mark_changed(id);
             self.mark_dirty(true);
-            self.derive(Scope::Around(&[Change {
+            let change = Change {
                 id: id.to_owned(),
                 before: graph_facts(&before),
                 after: None,
-            }]))
-            .await
+            };
+            self.derive(Scope::Around(&[change])).await
         })
         .await
     }

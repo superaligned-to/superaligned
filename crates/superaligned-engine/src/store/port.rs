@@ -349,6 +349,15 @@ pub struct SessionInjectionQuality {
     pub recall_ms_samples: Vec<f64>,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct BatchReads {
+    pub namespace: String,
+    pub hashes: Vec<String>,
+    pub entities: Vec<String>,
+    pub read: Vec<String>,
+    pub updated: Vec<String>,
+}
+
 pub trait StorageLike: Send + Sync {
     fn aliases(
         &self,
@@ -370,6 +379,22 @@ pub trait StorageLike: Send + Sync {
         key: &'a str,
         work: LockedWork<'a, T>,
     ) -> LockedWork<'a, T>;
+
+    fn with_batch<'a, T: Send + 'a>(
+        &'a self,
+        key: &'a str,
+        work: LockedWork<'a, T>,
+    ) -> LockedWork<'a, Option<T>> {
+        Box::pin(async move { self.with_lock(key, work).await.map(Some) })
+    }
+
+    fn prefetch(&self, _reads: &BatchReads) -> impl Future<Output = Result<(), StoreError>> + Send {
+        std::future::ready(Ok(()))
+    }
+
+    fn id_is_free(&self, id: &str) -> impl Future<Output = Result<bool, StoreError>> + Send {
+        async move { Ok(self.latest_nodes_by_ids(&[id.to_owned()]).await?.is_empty()) }
+    }
 
     fn write_memory(
         &self,

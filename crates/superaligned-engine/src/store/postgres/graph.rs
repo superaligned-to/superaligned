@@ -4,6 +4,7 @@ use tokio_postgres::Client;
 use tokio_postgres::row::Row;
 use tokio_postgres::types::ToSql;
 
+use super::stage::Staged;
 use super::{Backend, PostgresStorage, store_error};
 use crate::store::port::StoreError;
 
@@ -11,11 +12,17 @@ const SELECT_FACTS: &str = "select n.id, m.properties->>'namespace', n.created_m
 
 const UPSERT_NODE: &str = "insert into graph_nodes(id, created_ms, indexable, valid_at, invalid_at, importance, confidence, entity, thread, superseded_by) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) on conflict (id) do update set created_ms = excluded.created_ms, indexable = excluded.indexable, valid_at = excluded.valid_at, invalid_at = excluded.invalid_at, importance = excluded.importance, confidence = excluded.confidence, entity = excluded.entity, thread = excluded.thread, superseded_by = excluded.superseded_by";
 
+const UPSERT_NODES: &str = "insert into graph_nodes(id, created_ms, indexable, valid_at, invalid_at, importance, confidence, entity, thread, superseded_by) select * from unnest($1::text[], $2::double precision[], $3::boolean[], $4::text[], $5::text[], $6::double precision[], $7::double precision[], $8::text[], $9::text[], $10::text[]) on conflict (id) do update set created_ms = excluded.created_ms, indexable = excluded.indexable, valid_at = excluded.valid_at, invalid_at = excluded.invalid_at, importance = excluded.importance, confidence = excluded.confidence, entity = excluded.entity, thread = excluded.thread, superseded_by = excluded.superseded_by";
+
 const DELETE_EDGES: &str = "delete from graph_edges where memory_id = $1";
+
+const DELETE_EDGES_OF: &str = "delete from graph_edges where memory_id = any($1)";
 
 const INSERT_EDGES: &str = "insert into graph_edges(memory_id, ord, kind, target) select * from unnest($1::text[], $2::integer[], $3::text[], $4::text[]) on conflict do nothing";
 
 const DELETE_RELATIONS: &str = "delete from entity_relations where memory_id = $1";
+
+const DELETE_RELATIONS_OF: &str = "delete from entity_relations where memory_id = any($1)";
 
 const INSERT_RELATIONS: &str = "insert into entity_relations(memory_id, ord, type, target) select * from unnest($1::text[], $2::integer[], $3::text[], $4::text[]) on conflict do nothing";
 
@@ -88,6 +95,41 @@ impl Backend {
         relations.push(&f.id, &f.relations);
         relations.insert(&client, INSERT_RELATIONS).await
     }
+
+    pub(super) async fn graph_put_all(&self, files: &[Staged]) -> Result<(), StoreError> {
+        let facts: Vec<GraphFacts> = files.iter().filter_map(|m| graph_facts(&m.after)).collect();
+        let col = |f: fn(&GraphFacts) -> Option<&str>| facts.iter().map(f).collect::<Vec<_>>();
+        let ids: Vec<&str> = facts.iter().map(|f| f.id.as_str()).collect();
+        let client = self.active_client()?;
+        client
+            .execute(
+                UPSERT_NODES,
+                &[
+                    &ids,
+                    &facts.iter().map(|f| f.created_ms).collect::<Vec<_>>(),
+                    &facts.iter().map(|f| f.indexable).collect::<Vec<_>>(),
+                    &col(|f| f.valid_at.as_deref()),
+                    &col(|f| f.invalid_at.as_deref()),
+                    &facts.iter().map(|f| f.importance).collect::<Vec<_>>(),
+                    &facts.iter().map(|f| f.confidence).collect::<Vec<_>>(),
+                    &col(|f| f.entity.as_deref()),
+                    &col(|f| f.thread.as_deref()),
+                    &col(|f| f.superseded_by.as_deref()),
+                ],
+            )
+            .await
+            .map_err(store_error)?;
+        for sql in [DELETE_EDGES_OF, DELETE_RELATIONS_OF] {
+            client.execute(sql, &[&ids]).await.map_err(store_error)?;
+        }
+        let (mut edges, mut relations) = (LinkBatch::default(), LinkBatch::default());
+        for f in &facts {
+            edges.push(&f.id, &f.links);
+            relations.push(&f.id, &f.relations);
+        }
+        edges.insert(&client, INSERT_EDGES).await?;
+        relations.insert(&client, INSERT_RELATIONS).await
+    }
 }
 
 fn facts_of(row: &Row) -> GraphFacts {
@@ -127,7 +169,7 @@ impl Backend {
         params: &[&(dyn ToSql + Sync)],
     ) -> Result<Vec<GraphFacts>, StoreError> {
         let rows = self
-            .work_client()
+            .raw_client()
             .await?
             .client()
             .query(&format!("{SELECT_FACTS}{filter}"), params)
@@ -146,6 +188,7 @@ impl PostgresStorage {
         if values.is_empty() {
             return Ok(Vec::new());
         }
+        self.backend.settled().await?;
         self.backend
             .facts_where(&format!("{field} = any($1)"), &[&values])
             .await

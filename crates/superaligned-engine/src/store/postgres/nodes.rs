@@ -9,7 +9,7 @@ use tokio_postgres::types::ToSql;
 use super::aliases::ALIAS;
 use super::derive::Scope;
 use super::record::{Counters, NODE_COLUMNS, file_of, json, node_of, object};
-use super::{Backend, PostgresStorage, store_error};
+use super::{Backend, PostgresStorage, fresh_id, store_error};
 use crate::store::port::{Candidates, StoreError};
 use crate::store::schema::METADATA_MISSING;
 
@@ -36,6 +36,36 @@ new as (update nodes set revision_from = -1, type = $2, properties = $3::text::j
 where id = $1 and revision_to is null returning 1) \
 insert into nodes(id, revision_from, revision_to, type, properties, content, valid_at, invalid_at, provenance) \
 select id, revision_from, -1, type, properties, content, valid_at, invalid_at, provenance from old where exists (select 1 from new)";
+
+const INSERT_NODES: &str = "with want as (\
+select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[]) \
+as w(id, kind, props, content, valid_at, invalid_at, provenance)\
+), \
+identity as (insert into node_ids(id) select id from want on conflict do nothing returning id) \
+insert into nodes(id, revision_from, type, properties, content, valid_at, invalid_at, provenance) \
+select id, -1, kind, props::jsonb, content, valid_at, invalid_at, provenance::jsonb \
+from want where id in (select id from identity)";
+
+const REPLACE_RECORDS: &str = "with want as (\
+select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[]) \
+as w(id, kind, props, content, valid_at, invalid_at, provenance)\
+), \
+old as (\
+select n.* from nodes n where n.id = any($1) and n.revision_to is null and n.revision_from >= 0\
+), \
+updated as (\
+update nodes n \
+set revision_from = -1, type = w.kind, properties = w.props::jsonb, content = w.content, \
+valid_at = w.valid_at, invalid_at = w.invalid_at, provenance = w.provenance::jsonb \
+from want w where n.id = w.id and n.revision_to is null \
+returning n.id\
+), \
+archived as (\
+insert into nodes(id, revision_from, revision_to, type, properties, content, valid_at, invalid_at, provenance) \
+select id, revision_from, -1, type, properties, content, valid_at, invalid_at, provenance \
+from old where id in (select id from updated)\
+) \
+select count(*)::bigint from updated";
 
 const REPLACE_NODES_BATCH: &str = "with want as (\
 select * from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[]) \
@@ -136,6 +166,48 @@ case {kind} when 'boolean' then {text}::boolean end{dir}, "
     )
 }
 
+struct NodeColumns<'a> {
+    ids: Vec<&'a str>,
+    kinds: Vec<&'a str>,
+    props: Vec<String>,
+    contents: Vec<Option<&'a str>>,
+    valid_ats: Vec<Option<&'a str>>,
+    invalid_ats: Vec<Option<&'a str>>,
+    provenances: Vec<String>,
+}
+
+impl<'a> NodeColumns<'a> {
+    fn of(nodes: &[&'a Node]) -> Result<Self, StoreError> {
+        Ok(Self {
+            ids: nodes.iter().map(|n| n.id.as_str()).collect(),
+            kinds: nodes.iter().map(|n| n.kind.as_str()).collect(),
+            props: nodes
+                .iter()
+                .map(|n| json(&n.properties))
+                .collect::<Result<_, _>>()?,
+            contents: nodes.iter().map(|n| n.content.as_deref()).collect(),
+            valid_ats: nodes.iter().map(|n| n.valid_at.as_deref()).collect(),
+            invalid_ats: nodes.iter().map(|n| n.invalid_at.as_deref()).collect(),
+            provenances: nodes
+                .iter()
+                .map(|n| json(&n.provenance))
+                .collect::<Result<_, _>>()?,
+        })
+    }
+
+    fn params(&self) -> [&(dyn ToSql + Sync); 7] {
+        [
+            &self.ids,
+            &self.kinds,
+            &self.props,
+            &self.contents,
+            &self.valid_ats,
+            &self.invalid_ats,
+            &self.provenances,
+        ]
+    }
+}
+
 impl Backend {
     pub(super) async fn insert_node(&self, node: &Node) -> Result<(), StoreError> {
         self.write_node(INSERT_NODE, node).await
@@ -143,6 +215,34 @@ impl Backend {
 
     pub(super) async fn replace_node(&self, node: &Node) -> Result<(), StoreError> {
         self.write_node(REPLACE_NODE, node).await
+    }
+
+    pub(super) async fn insert_nodes(&self, nodes: &[&Node]) -> Result<bool, StoreError> {
+        if nodes.is_empty() {
+            return Ok(true);
+        }
+        let cols = NodeColumns::of(nodes)?;
+        let added = self
+            .active_client()?
+            .execute(INSERT_NODES, &cols.params())
+            .await
+            .map_err(store_error)?;
+        self.mark_versions();
+        Ok(usize::try_from(added).is_ok_and(|n| n == nodes.len()))
+    }
+
+    pub(super) async fn replace_records(&self, nodes: &[&Node]) -> Result<bool, StoreError> {
+        if nodes.is_empty() {
+            return Ok(true);
+        }
+        let cols = NodeColumns::of(nodes)?;
+        let row = self
+            .active_client()?
+            .query_one(REPLACE_RECORDS, &cols.params())
+            .await
+            .map_err(store_error)?;
+        self.mark_versions();
+        Ok(usize::try_from(row.get::<_, i64>(0)).is_ok_and(|n| n == nodes.len()))
     }
 
     async fn write_node(&self, statement: &str, node: &Node) -> Result<(), StoreError> {
@@ -451,6 +551,9 @@ select id, revision_from from nodes where {} order by {order}id collate \"C\" li
         if ids.is_empty() {
             return Ok(BTreeMap::new());
         }
+        if self.backend.staging() {
+            return self.backend.stage_kinds(ids).await;
+        }
         let client = self.backend.work_client().await?;
         let rows = client
             .client()
@@ -467,7 +570,8 @@ select id, revision_from from nodes where {} order by {order}id collate \"C\" li
         let sql = format!(
             "select {NODE_COLUMNS} from nodes where revision_to is null and content is null and type = any($1) order by id collate \"C\""
         );
-        let client = self.backend.work_client().await?;
+        self.backend.flush_rows().await?;
+        let client = self.backend.raw_client().await?;
         let rows = client
             .client()
             .query(&sql, &[&kinds])
@@ -550,8 +654,12 @@ select id, revision_from from nodes where {} order by {order}id collate \"C\" li
         if node.content.is_some() {
             return Err(record_refused());
         }
-        node.id = uuid::Uuid::new_v4().to_string();
+        node.id = fresh_id();
         let backend = &self.backend;
+        if backend.staging() {
+            backend.stage_node(&node).await?;
+            return Ok(node);
+        }
         backend
             .transaction_result(|| async {
                 backend.insert_node(&node).await?;
@@ -570,6 +678,9 @@ select id, revision_from from nodes where {} order by {order}id collate \"C\" li
             return Err(record_refused());
         }
         let backend = &self.backend;
+        if backend.staging() {
+            return backend.stage_set_node(node).await;
+        }
         backend
             .transaction_result(|| async {
                 let client = backend.active_client()?;
@@ -609,38 +720,14 @@ select id, revision_from from nodes where {} order by {order}id collate \"C\" li
             }
         }
         deduped.reverse();
-        let ids: Vec<&str> = deduped.iter().map(|n| n.id.as_str()).collect();
-        let kinds: Vec<&str> = deduped.iter().map(|n| n.kind.as_str()).collect();
-        let props: Vec<String> = deduped
-            .iter()
-            .map(|n| json(&n.properties))
-            .collect::<Result<Vec<_>, _>>()?;
-        let contents: Vec<Option<&str>> = deduped.iter().map(|n| n.content.as_deref()).collect();
-        let valid_ats: Vec<Option<&str>> = deduped.iter().map(|n| n.valid_at.as_deref()).collect();
-        let invalid_ats: Vec<Option<&str>> =
-            deduped.iter().map(|n| n.invalid_at.as_deref()).collect();
-        let provs: Vec<String> = deduped
-            .iter()
-            .map(|n| json(&n.provenance))
-            .collect::<Result<Vec<_>, _>>()?;
+        let cols = NodeColumns::of(&deduped)?;
         let has_alias = deduped.iter().any(|n| n.kind == ALIAS);
         let backend = &self.backend;
         backend
             .transaction_result(|| async {
                 let row = backend
                     .active_client()?
-                    .query_one(
-                        REPLACE_NODES_BATCH,
-                        &[
-                            &ids,
-                            &kinds,
-                            &props,
-                            &contents,
-                            &valid_ats,
-                            &invalid_ats,
-                            &provs,
-                        ],
-                    )
+                    .query_one(REPLACE_NODES_BATCH, &cols.params())
                     .await
                     .map_err(store_error)?;
                 let count = usize::try_from(row.get::<_, i64>(0)).unwrap_or(0);
@@ -658,6 +745,9 @@ select id, revision_from from nodes where {} order by {order}id collate \"C\" li
 
     pub async fn close_node(&self, id: &str) -> Result<bool, StoreError> {
         let backend = &self.backend;
+        if backend.staging() {
+            return backend.stage_close_node(id).await;
+        }
         backend
             .transaction_result(|| backend.close_entity(id))
             .await

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::core::graph::types::Edge;
 use crate::core::types::MemoryFile;
@@ -8,7 +8,8 @@ use tokio_postgres::types::ToSql;
 
 use super::nodes::versions_at;
 use super::record::{json, object};
-use super::{Backend, PostgresStorage, store_error};
+use super::stage::Staged;
+use super::{Backend, PostgresStorage, fresh_id, store_error};
 use crate::store::port::StoreError;
 
 pub(super) const EDGE_COLUMNS: &str =
@@ -51,6 +52,22 @@ where i.id = any($3::text[]) for key share of i)";
 const INSERT_LINKS: &str = "insert into edges(id, revision_from, type, src, dst, properties, provenance) \
 select gen_random_uuid()::text, -1, w.kind, $1::text, w.dst, w.props::jsonb, $5::text::jsonb \
 from unnest($2::text[], $3::text[], $4::text[]) as w(kind, dst, props) where w.dst in (select id from live)";
+
+const SYNC_LINKS: &str = "with want as (select * from unnest($1::text[], $2::text[], $3::text[], $4::text[]) as w(src, kind, dst, props)), \
+live as (select i.id from node_ids i join nodes n on n.id = i.id and n.revision_to is null \
+where i.id in (select dst from want) for key share of i), \
+gone as (delete from edges where src = any($5) and provenance = $7::text::jsonb and revision_to is null and revision_from < 0), \
+closed as (update edges set revision_to = -1 where src = any($5) and provenance = $7::text::jsonb and revision_to is null and revision_from >= 0), \
+sources as (select n.id, n.properties from nodes n join node_ids i on i.id = n.id where n.revision_to is null \
+and n.id in (select memory_id from graph_edges where target = any($6) and memory_id <> all($5)) for key share of i), \
+incoming as (insert into edges(id, revision_from, type, src, dst, properties, provenance) \
+select gen_random_uuid()::text, -1, l.kind, l.src, l.dst, l.props, $7::text::jsonb from (\
+select distinct s.id as src, item->>'kind' as kind, item->>'targetId' as dst, item - 'kind' - 'targetId' as props from sources s \
+cross join lateral jsonb_array_elements(case when jsonb_typeof(s.properties->'links') = 'array' then s.properties->'links' else '[]'::jsonb end) item \
+where jsonb_typeof(item->'kind') = 'string' and jsonb_typeof(item->'targetId') = 'string' and item->>'targetId' = any($6)) l) \
+insert into edges(id, revision_from, type, src, dst, properties, provenance) \
+select gen_random_uuid()::text, -1, w.kind, w.src, w.dst, w.props::jsonb, $7::text::jsonb \
+from want w where w.dst in (select id from live)";
 
 const CLOSE_LINKS: &str = "gone as (delete from edges where src = $1 and provenance = $5::text::jsonb and revision_to is null and revision_from < 0), \
 closed as (update edges set revision_to = -1 where src = $1 and provenance = $5::text::jsonb and revision_to is null and revision_from >= 0)";
@@ -125,6 +142,55 @@ impl Backend {
         Ok(())
     }
 
+    pub(super) async fn sync_links_of(&self, files: &[Staged]) -> Result<(), StoreError> {
+        let mut want: Vec<(&str, String, String, String)> = Vec::new();
+        let (mut moved, mut new): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+        for m in files {
+            let id = m.after.frontmatter.id().unwrap_or_default();
+            let held = links(&m.after);
+            match &m.before {
+                Some(before) if links(before) == held => continue,
+                Some(_) => {}
+                None => new.push(id),
+            }
+            moved.push(id);
+            want.extend(
+                held.into_iter()
+                    .map(|(kind, dst, props)| (id, kind, dst, props)),
+            );
+        }
+        if moved.is_empty() {
+            return Ok(());
+        }
+        let srcs: Vec<&str> = want.iter().map(|(src, _, _, _)| *src).collect();
+        let kinds: Vec<&str> = want.iter().map(|(_, kind, _, _)| kind.as_str()).collect();
+        let dsts: Vec<&str> = want.iter().map(|(_, _, dst, _)| dst.as_str()).collect();
+        let props: Vec<&str> = want.iter().map(|(_, _, _, props)| props.as_str()).collect();
+        self.active_client()?
+            .execute(
+                SYNC_LINKS,
+                &[&srcs, &kinds, &dsts, &props, &moved, &new, &LINKS],
+            )
+            .await
+            .map_err(store_error)?;
+        self.mark_versions();
+        Ok(())
+    }
+
+    pub(super) async fn lock_ends(&self, edges: &[Edge]) -> Result<bool, StoreError> {
+        let ends: BTreeSet<&str> = edges
+            .iter()
+            .flat_map(|edge| [edge.from.as_str(), edge.to.as_str()])
+            .collect();
+        let ends: Vec<&str> = ends.into_iter().collect();
+        let live = self
+            .active_client()?
+            .query(LOCK_ENDPOINTS, &[&ends])
+            .await
+            .map_err(store_error)?;
+        Ok(live.len() == ends.len())
+    }
+
     pub(super) async fn add_edges(&self, edges: &[Edge]) -> Result<(), StoreError> {
         if edges.is_empty() {
             return Ok(());
@@ -196,6 +262,43 @@ impl Backend {
             ))),
             None => Ok(()),
         }
+    }
+
+    async fn move_edge(&self, edge: &Edge) -> Result<bool, StoreError> {
+        self.lock_endpoints(edge).await?;
+        let open = self
+            .active_client()?
+            .query_opt(LOCK_EDGE, &[&edge.id])
+            .await
+            .map_err(store_error)?;
+        if open.is_none() {
+            return Ok(false);
+        }
+        self.write_edge(REPLACE_EDGE, edge).await?;
+        Ok(true)
+    }
+
+    async fn end_edge(&self, id: &str) -> Result<bool, StoreError> {
+        let client = self.active_client()?;
+        let Some(open) = client
+            .query_opt(LOCK_EDGE, &[&id])
+            .await
+            .map_err(store_error)?
+        else {
+            return Ok(false);
+        };
+        let statement = if open.get::<_, i64>(0) < 0 {
+            DROP_UNSEEN_EDGE
+        } else {
+            CLOSE_EDGE
+        };
+        client
+            .execute(statement, &[&id])
+            .await
+            .map_err(store_error)?;
+        self.mark_versions();
+        self.mark_dirty(false);
+        Ok(true)
     }
 
     async fn write_edge(&self, statement: &str, edge: &Edge) -> Result<(), StoreError> {
@@ -336,7 +439,10 @@ impl PostgresStorage {
         let sql = format!(
             "select {EDGE_COLUMNS} from edges where src = any($1) and type = any($2) and revision_to is null order by id collate \"C\""
         );
-        let client = self.backend.work_client().await?;
+        if self.backend.staging() && self.backend.has_no_edges_from(srcs).await? {
+            return Ok(Vec::new());
+        }
+        let client = self.backend.raw_client().await?;
         let rows = client
             .client()
             .query(&sql, &[&srcs, &kinds])
@@ -399,8 +505,11 @@ impl PostgresStorage {
     }
 
     pub async fn add_edge(&self, mut edge: Edge) -> Result<Edge, StoreError> {
-        edge.id = uuid::Uuid::new_v4().to_string();
+        edge.id = fresh_id();
         let backend = &self.backend;
+        if backend.staging() && backend.stage_edge(&edge).await? {
+            return Ok(edge);
+        }
         backend
             .transaction_result(|| async {
                 backend.lock_endpoints(&edge).await?;
@@ -412,48 +521,21 @@ impl PostgresStorage {
 
     pub async fn set_edge(&self, edge: &Edge) -> Result<bool, StoreError> {
         let backend = &self.backend;
-        backend
-            .transaction_result(|| async {
-                backend.lock_endpoints(edge).await?;
-                let open = backend
-                    .active_client()?
-                    .query_opt(LOCK_EDGE, &[&edge.id])
-                    .await
-                    .map_err(store_error)?;
-                if open.is_none() {
-                    return Ok(false);
-                }
-                backend.write_edge(REPLACE_EDGE, edge).await?;
-                Ok(true)
-            })
-            .await
+        if backend.staging() {
+            let ends = [edge.from.clone(), edge.to.clone()];
+            backend.settle_edge(&edge.id, &ends).await?;
+            backend.stage_moved_edge(&edge.from);
+            return backend.move_edge(edge).await;
+        }
+        backend.transaction_result(|| backend.move_edge(edge)).await
     }
 
     pub async fn close_edge(&self, id: &str) -> Result<bool, StoreError> {
         let backend = &self.backend;
-        backend
-            .transaction_result(|| async {
-                let client = backend.active_client()?;
-                let Some(open) = client
-                    .query_opt(LOCK_EDGE, &[&id])
-                    .await
-                    .map_err(store_error)?
-                else {
-                    return Ok(false);
-                };
-                let statement = if open.get::<_, i64>(0) < 0 {
-                    DROP_UNSEEN_EDGE
-                } else {
-                    CLOSE_EDGE
-                };
-                client
-                    .execute(statement, &[&id])
-                    .await
-                    .map_err(store_error)?;
-                backend.mark_versions();
-                backend.mark_dirty(false);
-                Ok(true)
-            })
-            .await
+        if backend.staging() {
+            backend.settle_edge(id, &[]).await?;
+            return backend.end_edge(id).await;
+        }
+        backend.transaction_result(|| backend.end_edge(id)).await
     }
 }
