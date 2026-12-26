@@ -4,6 +4,17 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.30] - 2026-12-26
+
+### Performance
+
+- **engine:** A usage report updates only the memories it names, instead of making the next recall load the whole graph again
+- **engine:** A save changes the graph held in memory in place, and vectors in memory take half the space, so twice as many fit
+
+### Fixes
+
+- **cli:** First run and `superaligned doctor` say more clearly what to do next
+
 ## [0.6.29] - 2026-12-26
 
 ### Performance
