@@ -76,7 +76,10 @@ async fn mock_engine(memories: Vec<Value>) -> MockEngine {
                         let selected: Vec<Value> = kept
                             .iter()
                             .filter(|m| m["neighbour"] != true)
-                            .map(|m| json!({"id": m["id"], "score": 1.0}))
+                            .map(|m| {
+                                let weak = m["weak"].as_str().is_some_and(|t| prompt.contains(t));
+                                json!({"id": m["id"], "score": if weak { 0.6 } else { 1.0 }})
+                            })
                             .collect();
                         Json(json!({
                             "context": "",
@@ -2310,7 +2313,7 @@ async fn pre_tool_use_recalls_rules_for_the_action_once_per_action() {
     let attribution = "Never add AI attribution to commits or pull requests.";
     let deploy = "Deploy to production only from the release branch.";
     let engine = mock_engine(vec![
-        json!({"id": "mem-attr", "category": "preference", "content": attribution, "matches": ["attribution"]}),
+        json!({"id": "mem-attr", "category": "preference", "content": attribution, "matches": ["attribution"], "weak": "pull request"}),
         json!({"id": "mem-deploy", "category": "principle", "content": deploy, "matches": ["production"]}),
     ])
     .await;
