@@ -279,6 +279,157 @@ async fn batch_runs_deterministic_dedup_and_supersession_within_one_batch() {
     }
 }
 
+fn owner(project: &str, name: &str) -> BatchWriteOp {
+    let mut op = BatchWriteOp::new(&format!("{name} owns {project}"), "fact");
+    op.entity_ref = Some(format!("project:{project}"));
+    op.structured_attributes = Some(vec![("owner".to_owned(), name.to_owned())]);
+    op.condition = WriteCondition::SupersedeByKey { cause: None };
+    op
+}
+
+#[tokio::test]
+async fn a_batch_without_dates_acts_like_one_write_after_another_at_any_speed() {
+    for step_ms in [0, 7] {
+        let dir = temp_dir("superaligned-batch-undated-");
+        let mut svc = open_service(&dir);
+        svc.clock = Clock::moving(1_780_272_000_000.0, step_ms);
+        let mut absent = BatchWriteOp::new("deploys run on friday", "fact");
+        absent.condition = WriteCondition::IfAbsentByHash;
+        let mut wrong = BatchWriteOp::new("the queue is empty", "fact");
+        wrong.ref_id = Some("wrong".to_owned());
+        let outcome = apply_ops(
+            &svc,
+            vec![
+                BatchOp::Write(owner("atlas", "ana")),
+                BatchOp::Write(owner("atlas", "bo")),
+                BatchOp::Write(BatchWriteOp::new("deploys run on friday", "fact")),
+                BatchOp::Write(BatchWriteOp::new("deploys run on friday", "fact")),
+                BatchOp::Write(absent),
+                BatchOp::Write(owner("comet", "ana")),
+                BatchOp::Write(owner("comet", "bo")),
+                BatchOp::Write(wrong),
+                BatchOp::Retract(BatchRetractOp::new(
+                    "$wrong".to_owned(),
+                    SupersessionCause::Correction,
+                )),
+            ],
+        )
+        .await;
+        let ids: Vec<&str> = outcome
+            .results
+            .iter()
+            .map(|res| match res {
+                BatchOpResult::Written { id, .. }
+                | BatchOpResult::Retracted { id, .. }
+                | BatchOpResult::Deduplicated { kept_id: id } => id.as_str(),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        let written = |i: usize, superseded: &[usize]| BatchOpResult::Written {
+            id: ids[i].to_owned(),
+            superseded_ids: superseded.iter().map(|i| ids[*i].to_owned()).collect(),
+        };
+        let kept = || BatchOpResult::Deduplicated {
+            kept_id: ids[2].to_owned(),
+        };
+        assert_eq!(
+            outcome.results,
+            [
+                written(0, &[]),
+                written(1, &[0]),
+                written(2, &[]),
+                kept(),
+                kept(),
+                written(5, &[]),
+                written(6, &[5]),
+                written(7, &[]),
+                BatchOpResult::Retracted {
+                    id: ids[7].to_owned(),
+                    replay: false,
+                },
+            ],
+            "a clock that moves {step_ms} ms a call"
+        );
+        let mut created = Vec::new();
+        for i in [0, 1, 2, 5, 6, 7] {
+            created.push(
+                stored(&svc, ids[i])
+                    .await
+                    .frontmatter
+                    .created()
+                    .map(str::to_owned),
+            );
+        }
+        assert!(created.is_sorted_by(|a, b| a < b), "{created:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_copy_that_a_batch_closes_again_does_not_hide_the_open_one() {
+    for i in 0..8 {
+        let dir = temp_dir("superaligned-batch-copies-");
+        let mut svc = open_service(&dir);
+        svc.clock = Clock::moving(1_780_272_000_000.0, 7);
+        let text = format!("copy {i}");
+        let mut old = BatchWriteOp::new(&text, "fact");
+        old.invalid_at = Some("2026-05-01T00:00:00.000Z".to_owned());
+        old.valid_at = Some("2026-04-01T00:00:00.000Z".to_owned());
+        let old = write_ids(&svc, vec![old]).await.remove(0).0;
+        let mut next = BatchWriteOp::new("the next one", "fact");
+        next.supersedes = vec![old.clone()];
+        write_ids(&svc, vec![next]).await;
+        let open = write_ids(&svc, vec![BatchWriteOp::new(&text, "fact")])
+            .await
+            .remove(0)
+            .0;
+        let outcome = apply_ops(
+            &svc,
+            vec![
+                BatchOp::Write(BatchWriteOp::new("something else", "fact")),
+                BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
+                    target_id: old,
+                    corroborate_session: Some("s-1".to_owned()),
+                    ..Default::default()
+                }),
+                BatchOp::Write(BatchWriteOp::new(&text, "fact")),
+            ],
+        )
+        .await;
+        assert_eq!(
+            outcome.results[2],
+            BatchOpResult::Deduplicated { kept_id: open },
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_batch_ends_after_the_time_of_its_last_memory() {
+    let dir = temp_dir("superaligned-batch-lead-");
+    let mut svc = open_service(&dir);
+    svc.clock = Clock::system();
+    let ops = (0..300)
+        .map(|i| BatchOp::Write(BatchWriteOp::new(&format!("note {i}"), "fact")))
+        .collect();
+    let outcome = apply_ops(&svc, ops).await;
+    let now = svc.now();
+    let Some(BatchOpResult::Written { id: last, .. }) = outcome.results.last() else {
+        panic!("expected Written, got {:?}", outcome.results.last());
+    };
+    let created = stored(&svc, last).await.frontmatter;
+    assert!(
+        created.created() < Some(now.as_str()),
+        "{created:?} at {now}"
+    );
+    let again = BatchOp::Write(BatchWriteOp::new("note 299", "fact"));
+    assert_eq!(
+        apply_ops(&svc, vec![again]).await.results,
+        [BatchOpResult::Deduplicated {
+            kept_id: last.clone()
+        }]
+    );
+}
+
 #[tokio::test]
 async fn retraction_is_a_primitive_requiring_lifecycle_permit() {
     let dir = temp_dir("superaligned-batch-retract-");
@@ -1611,7 +1762,8 @@ async fn batch_skips_ops_referencing_rejected_task_brief_ref_ids_without_abortin
 #[tokio::test]
 async fn task_scoped_writes_auto_expire_and_can_be_ended_early_via_update_lifecycle() {
     let dir = temp_dir("superaligned-batch-task-ttl-");
-    let svc = open_service(&dir);
+    let mut svc = open_service(&dir);
+    svc.clock = Clock::moving(1_780_272_000_000.0, 1);
     let access = Access::full("tester");
     let graph = GraphName::default();
 
@@ -1773,10 +1925,7 @@ const EXPLICIT: WriteCondition = WriteCondition::SupersedeByKey {
     cause: Some(SupersessionCause::Correction),
 };
 
-async fn write_ids(
-    svc: &MemoryService<PostgresStorage>,
-    ops: Vec<BatchWriteOp>,
-) -> Vec<(String, Vec<String>)> {
+async fn apply_ops(svc: &MemoryService<PostgresStorage>, ops: Vec<BatchOp>) -> ApplyOutcome {
     let access = Access::full("tester");
     let graph = GraphName::default();
     svc.apply_batch(
@@ -1786,18 +1935,26 @@ async fn write_ids(
             idempotency_key: None,
             session_key: None,
             agent: None,
-            operations: ops.into_iter().map(BatchOp::Write).collect(),
+            operations: ops,
         },
     )
     .await
     .unwrap_or_else(|e| panic!("{e}"))
-    .results
-    .into_iter()
-    .map(|result| match result {
-        BatchOpResult::Written { id, superseded_ids } => (id, superseded_ids),
-        other => panic!("expected Written, got {other:?}"),
-    })
-    .collect()
+}
+
+async fn write_ids(
+    svc: &MemoryService<PostgresStorage>,
+    ops: Vec<BatchWriteOp>,
+) -> Vec<(String, Vec<String>)> {
+    apply_ops(svc, ops.into_iter().map(BatchOp::Write).collect())
+        .await
+        .results
+        .into_iter()
+        .map(|result| match result {
+            BatchOpResult::Written { id, superseded_ids } => (id, superseded_ids),
+            other => panic!("expected Written, got {other:?}"),
+        })
+        .collect()
 }
 
 async fn stored(svc: &MemoryService<PostgresStorage>, id: &str) -> MemoryFile {

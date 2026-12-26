@@ -1087,6 +1087,10 @@ impl StorageLike for PostgresStorage {
         Ok(())
     }
 
+    async fn flush_batch(&self) -> Result<(), StoreError> {
+        self.backend.settled().await
+    }
+
     async fn id_is_free(&self, id: &str) -> Result<bool, StoreError> {
         if self.backend.staging() {
             return Ok(self.backend.mint(id));

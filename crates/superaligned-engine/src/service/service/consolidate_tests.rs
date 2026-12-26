@@ -15,14 +15,6 @@ use crate::service::service::{
 use crate::store::port::{MemoryEmbeddingRow, StorageLike};
 use crate::store::testing::temp_dir;
 
-fn fixed_clock(iso: &'static str, ms: f64) -> Clock {
-    Clock {
-        now: Arc::new(move || iso.to_owned()),
-        wall_ms: Arc::new(move || ms),
-        mono_ms: Arc::new(|| 0.0),
-    }
-}
-
 #[test]
 fn type_specific_decay_preserves_enduring_rules_while_fading_ephemeral_moments() {
     let created = "2026-01-01T00:00:00.000Z";
@@ -83,7 +75,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
     let t1 = "2026-06-01T10:00:00.000Z";
     let t1_ms = crate::core::temporal::parse_instant(t1).unwrap_or_else(|| panic!("t1"));
     let mut deps = ServiceDeps::new(cfg, Arc::clone(&storage));
-    deps.clock = fixed_clock(t1, t1_ms);
+    deps.clock = Clock::moving(t1_ms, 1);
     let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
     let access = Access::full("local");
     let graph = GraphName::default();
@@ -387,7 +379,7 @@ async fn consolidation_merges_duplicates_promotes_candidates_links_contradiction
     let now_iso = "2026-06-30T00:00:00.000Z";
     let now_ms = crate::core::temporal::parse_instant(now_iso).unwrap_or_else(|| panic!("now"));
     let mut deps = ServiceDeps::new(cfg, Arc::clone(&storage));
-    deps.clock = fixed_clock(now_iso, now_ms);
+    deps.clock = Clock::moving(now_ms, 1);
     let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
     let access = Access::full("local");
     let graph = GraphName::default();
@@ -611,7 +603,7 @@ async fn graph_stored_principal_anchors_first_person_cofounder_recall_end_to_end
     let t1 = "2026-06-01T10:00:00.000Z";
     let t1_ms = crate::core::temporal::parse_instant(t1).unwrap_or_else(|| panic!("t1"));
     let mut deps = ServiceDeps::new(cfg, Arc::clone(&storage));
-    deps.clock = fixed_clock(t1, t1_ms);
+    deps.clock = Clock::moving(t1_ms, 1);
     let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
     let access = Access::full("local");
     let graph = GraphName::default();
@@ -740,7 +732,7 @@ async fn consolidation_drops_untyped_legacy_entity_ref_under_strict_ontology() {
     let now_ms = crate::core::temporal::parse_instant(now_iso).unwrap_or_else(|| panic!("now"));
 
     let mut legacy_deps = ServiceDeps::new(cfg.clone(), Arc::clone(&storage));
-    legacy_deps.clock = fixed_clock(now_iso, now_ms);
+    legacy_deps.clock = Clock::moving(now_ms, 1);
     let legacy_svc = MemoryService::open(legacy_deps).unwrap_or_else(|e| panic!("{e}"));
     let access = Access::full("local");
     let graph = GraphName::default();
@@ -785,7 +777,7 @@ async fn consolidation_drops_untyped_legacy_entity_ref_under_strict_ontology() {
     assert!(compiled.vocab.fallback_entity().is_none());
 
     let mut strict_deps = ServiceDeps::new(cfg, Arc::clone(&storage));
-    strict_deps.clock = fixed_clock(now_iso, now_ms);
+    strict_deps.clock = Clock::moving(now_ms + 1000.0, 1);
     strict_deps.ontology = Some((compiled, crate::core::ontology::GraphOntology::Unset));
     let strict_svc = MemoryService::open(strict_deps).unwrap_or_else(|e| panic!("{e}"));
 
@@ -905,7 +897,7 @@ async fn procedure_from_one_observed_command_stays_hidden_until_corroborated() {
     let t1 = "2026-12-17T10:00:00.000Z";
     let t1_ms = crate::core::temporal::parse_instant(t1).unwrap_or_else(|| panic!("t1"));
     let mut deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
-    deps.clock = fixed_clock(t1, t1_ms);
+    deps.clock = Clock::moving(t1_ms, 1);
     let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
     let access = Access::full("local");
     let graph = GraphName::default();
@@ -1059,7 +1051,7 @@ async fn consolidate_code_memories(learning: Value) -> Vec<(String, String, Opti
     let now_iso = "2026-06-30T00:00:00.000Z";
     let now_ms = crate::core::temporal::parse_instant(now_iso).unwrap_or_else(|| panic!("now"));
     let mut deps = ServiceDeps::new(cfg, Arc::clone(&storage));
-    deps.clock = fixed_clock(now_iso, now_ms);
+    deps.clock = Clock::moving(now_ms, 1);
     let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
     let access = Access::full("local");
     let graph = GraphName::default();

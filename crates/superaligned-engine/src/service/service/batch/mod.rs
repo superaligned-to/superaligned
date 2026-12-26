@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use crate::core::access::{Actor, Lifecycle, Permit, Write};
 use crate::core::brief::is_task_brief;
@@ -562,8 +563,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ));
         }
 
-        let now_iso = self.now();
-        let now_ms = parse_instant(&now_iso).unwrap_or(f64::NAN);
         let has_memory_ops = req
             .operations
             .iter()
@@ -583,11 +582,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         self.storage
             .prefetch(&batch_reads(&req.operations, namespace))
             .await?;
-        let mut corpus = Corpus::new(namespace, now_ms);
         let mut cache = BatchLookupCache::default();
         cache
             .load_edges(&*self.storage, &absent_edges(&req.operations))
             .await?;
+        let now_iso = self.now();
+        let now_ms = parse_instant(&now_iso).unwrap_or(f64::NAN);
+        let mut corpus = Corpus::new(namespace, now_ms);
 
         let mut live_nodes: BTreeMap<String, String> = BTreeMap::new();
         let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -784,7 +785,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         }
                         self.link_target(i, link, namespace).await?;
                     }
-                    let (_, changed) = self.append_links(&target_id, &parsed).await?;
+                    let (at, _) = corpus.stamp(self.now(), 0.0);
+                    let (_, changed) = self.append_links(&target_id, &parsed, &at).await?;
                     if changed {
                         cache.invalidate_edges_from(&target_id);
                         any_changed = true;
@@ -815,7 +817,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     if let Some(f) = &target {
                         corpus.pin(f);
                     }
-                    let (_, changed) = self.patch_attributes(&target_id, &patch).await?;
+                    let (at, _) = corpus.stamp(self.now(), 0.0);
+                    let (_, changed) = self.patch_attributes(&target_id, &patch, &at).await?;
                     if changed {
                         any_changed = true;
                     }
@@ -1300,8 +1303,22 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 .map_err(|e| Fault::internal(e.to_string()))?;
             self.storage.idem_put(key.fingerprint, &payload).await?;
         }
+        self.wait_past(corpus.last_ms(), req.operations.len())
+            .await?;
 
         Ok((outcome, any_changed))
+    }
+
+    async fn wait_past(&self, last_ms: f64, ops: usize) -> Result<(), Fault> {
+        if last_ms > (self.clock.wall_ms)() {
+            self.storage.flush_batch().await?;
+            let ahead_ms = last_ms + 1.0 - (self.clock.wall_ms)();
+            if ahead_ms > 0.0 {
+                let wait = Duration::from_secs_f64(ahead_ms / 1000.0);
+                tokio::time::sleep(wait.min(Duration::from_millis(ops as u64))).await;
+            }
+        }
+        Ok(())
     }
 
     async fn load_kinds(
@@ -1346,17 +1363,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         let trimmed = op.content.trim();
         let hash = compute_hash(trimmed);
-        let at = self.now();
-        let now_ms = parse_instant(&at).unwrap_or(f64::NAN);
-
-        let effective_created = op
+        let given_created = op
             .created_at
             .as_deref()
             .or_else(|| op.provenance.get("created_at").and_then(Value::as_str))
             .or(op.recorded_at.as_deref())
             .or_else(|| op.provenance.get("recorded_at").and_then(Value::as_str))
-            .and_then(canonical_instant)
-            .unwrap_or_else(|| at.clone());
+            .and_then(canonical_instant);
+        let gap_ms = if given_created.is_some() { 0.0 } else { 1.0 };
+        let (at, now_ms) = corpus.stamp(self.now(), gap_ms);
+        let effective_created = given_created.unwrap_or_else(|| at.clone());
         let effective_updated = op
             .updated_at
             .as_deref()
@@ -1816,7 +1832,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             )));
         }
 
-        let at = self.now();
+        let (at, _) = corpus.stamp(self.now(), 0.0);
         let mut patch = MemoryPatch::new();
         let mut changed = false;
 
@@ -1941,8 +1957,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         corpus: &mut Corpus<'_>,
     ) -> Result<BatchOpResult, Fault> {
         let target_id = resolve_ref(ref_map, &op.target_id);
-        let at = self.now();
-        let now_ms = parse_instant(&at).unwrap_or(f64::NAN);
+        let (at, now_ms) = corpus.stamp(self.now(), 0.0);
 
         let Some(target) = self
             .storage

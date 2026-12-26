@@ -35,6 +35,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         id: &str,
         links: &[MemoryLink],
+        at: &str,
     ) -> Result<(MemoryFile, bool), Fault> {
         let missing = || Fault::not_found(format!("no such memory: {id}"));
         let file = self
@@ -67,7 +68,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
         let mut update = MemoryPatch::new();
         update.set("links", Value::Array(held));
-        update.set("updated", self.now());
+        update.set("updated", at);
         let file = self
             .storage
             .update_memory(id, &update, &[])
@@ -80,6 +81,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         &self,
         id: &str,
         patch: &AttributePatch,
+        at: &str,
     ) -> Result<(MemoryFile, bool), Fault> {
         let missing = || Fault::not_found(format!("no such memory: {id}"));
         let file = self
@@ -119,9 +121,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 "a memory holds at most {ATTRIBUTES_MAX} structuredAttributes"
             )));
         }
-        let now = self.now();
         let mut edit = Map::new();
-        edit.insert("at".to_owned(), Value::String(now.clone()));
+        edit.insert("at".to_owned(), Value::from(at));
         edit.insert("set".to_owned(), Value::Object(set));
         edit.insert("removed".to_owned(), Value::Array(removed));
         edit.insert("previous".to_owned(), Value::Object(previous));
@@ -135,7 +136,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let mut update = MemoryPatch::new();
         update.set("structuredAttributes", Value::Object(attrs));
         update.set("attributeEdits", Value::Array(edits));
-        update.set("updated", now);
+        update.set("updated", at);
         let file = self
             .storage
             .update_memory(id, &update, &[])
