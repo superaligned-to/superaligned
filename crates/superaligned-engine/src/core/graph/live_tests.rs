@@ -51,7 +51,10 @@ fn configured_roles_and_open_links_match_a_full_rebuild() {
     ] {
         let vocab = vocab(roles);
         let mut live = LiveGraph::build(all.iter().take(2), None, &vocab);
-        assert!(live.patch(&["c".to_owned()], vec![all[2].clone()]));
+        assert!(
+            live.patch(&["c".to_owned()], vec![all[2].clone()])
+                .is_some()
+        );
         let facts = live_facts(all, "team");
         assert_eq!(*live.view(), facts_view(&facts, None, &vocab));
 
@@ -201,7 +204,7 @@ fn check(rel: bool, defs: &Vocabulary) {
                 .filter(|f| changed.contains(&f.id))
                 .cloned()
                 .collect();
-            if !g.patch(&changed, fresh) {
+            if g.patch(&changed, fresh).is_none() {
                 g = LiveGraph::build(lives.iter(), None, defs);
             }
             assert_eq!(*g.view(), full(&all, key, defs), "seed {seed} step {step}");

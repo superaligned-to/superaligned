@@ -8,7 +8,7 @@ use crate::core::entity_alias::{AliasTable, normalize_entity};
 use crate::core::graph::traverse::{
     GraphView, TraversalHit, TraversalOptions, TraversalTelemetry, traverse,
 };
-use crate::core::graph::types::{ENTITY_PREFIX, GraphEdge, NodeInterval, NodeKind};
+use crate::core::graph::types::{ENTITY_PREFIX, GraphEdge, GraphNode, NodeInterval, NodeKind};
 use crate::core::graph::validity::is_edge_valid_as_of;
 use crate::core::search::bm25::{is_acknowledgement_prompt, query_terms, words};
 use crate::core::search::port::{SearchBackend, SearchHit, SearchOutcome, SearchQuery};
@@ -25,6 +25,7 @@ use crate::store::port::EntityVectorHit;
 
 mod admission;
 
+use admission::name;
 pub use admission::{Admission, AdmissionTable};
 
 const ARTIFACT_PREFIXES: [&str; 2] = ["artifacts/", "work/"];
@@ -101,6 +102,11 @@ fn attr_flag_is_true(value: Option<&Value>) -> bool {
     }
 }
 
+#[must_use]
+pub fn touches_archive(file: &MemoryFile) -> bool {
+    is_archived_or_retired(&file.frontmatter) || marks_entity_archived(file)
+}
+
 fn marks_entity_archived(file: &MemoryFile) -> bool {
     if !is_indexable(&file.frontmatter) {
         return false;
@@ -148,9 +154,16 @@ impl ArchivalWindow {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct EntityState {
+    total: usize,
+    live: usize,
+    windows: Vec<ArchivalWindow>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ScopeIndex {
-    pub known_projects: HashSet<String>,
-    archived_entity_windows: BTreeMap<String, Vec<ArchivalWindow>>,
+    known_projects: HashMap<String, usize>,
+    entities: HashMap<String, EntityState>,
 }
 
 impl ScopeIndex {
@@ -161,103 +174,82 @@ impl ScopeIndex {
         graph: Option<&GraphView>,
         aliases: Option<&AliasTable>,
     ) -> Self {
-        let mut known_projects: HashSet<String> = HashSet::new();
-        let mut archived_entity_windows: BTreeMap<String, Vec<ArchivalWindow>> = BTreeMap::new();
-
-        if let Some(view) = graph {
-            for node in view.nodes.values() {
-                if node.kind == NodeKind::Entity
-                    && (node.subtype.as_deref() == Some("project")
-                        || node.id.starts_with("entity:project:"))
-                {
-                    let name = node.id.strip_prefix(ENTITY_PREFIX).unwrap_or(&node.id);
-                    let canon = canonical_workspace(name, aliases);
-                    if !canon.is_empty() {
-                        known_projects.insert(canon);
-                    }
-                }
-            }
+        let mut index = Self::default();
+        for node in graph.into_iter().flat_map(|view| view.nodes.values()) {
+            index.shift_node(node, aliases, 1);
         }
-
-        let mut entity_counts: HashMap<String, (usize, usize)> = HashMap::new();
-        let memories = source.memories(namespace);
-        for file in memories.iter() {
-            if is_indexable(&file.frontmatter) {
-                if let Some(ws) = file
-                    .frontmatter
-                    .get("workspace")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    let canon = canonical_workspace(ws, aliases);
-                    if !canon.is_empty() {
-                        known_projects.insert(canon);
-                    }
-                }
-                if let Some(eref) = file
-                    .frontmatter
-                    .get("entityRef")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    let resolved = resolve_entity_ref(eref, aliases);
-                    if eref.to_ascii_lowercase().starts_with("project:")
-                        || resolved.starts_with("project:")
-                    {
-                        let canon = canonical_workspace(&resolved, aliases);
-                        if !canon.is_empty() {
-                            known_projects.insert(canon);
-                        }
-                    }
-                    if !resolved.is_empty() {
-                        if marks_entity_archived(file)
-                            && let Some(window) =
-                                ArchivalWindow::from_frontmatter(&file.frontmatter)
-                        {
-                            archived_entity_windows
-                                .entry(resolved.clone())
-                                .or_default()
-                                .push(window);
-                        }
-                        let entry = entity_counts.entry(resolved).or_insert((0, 0));
-                        entry.0 += 1;
-                        if !is_archived_or_retired(&file.frontmatter) {
-                            entry.1 += 1;
-                        }
-                    }
-                }
-            }
+        for file in source.memories(namespace).iter() {
+            index.shift_memory(file, aliases, 1);
         }
+        index
+    }
 
-        for (canon_entity, (total, live)) in entity_counts {
-            if total > 0 && live == 0 {
-                archived_entity_windows
-                    .entry(canon_entity)
-                    .or_default()
-                    .push(ArchivalWindow {
-                        start_ms: None,
-                        end_ms: None,
-                    });
-            }
-        }
-
-        for windows in archived_entity_windows.values_mut() {
-            windows.sort_unstable();
-            windows.dedup();
-        }
-
-        Self {
-            known_projects,
-            archived_entity_windows,
+    pub fn shift_node(&mut self, node: &GraphNode, aliases: Option<&AliasTable>, by: isize) {
+        if node.kind == NodeKind::Entity
+            && (node.subtype.as_deref() == Some("project")
+                || node.id.starts_with("entity:project:"))
+        {
+            let raw = node.id.strip_prefix(ENTITY_PREFIX).unwrap_or(&node.id);
+            self.shift_project(canonical_workspace(raw, aliases), by);
         }
     }
 
-    fn has_active_window(&self, key: &str, as_of_ms: f64) -> bool {
-        self.archived_entity_windows
-            .get(key)
-            .is_some_and(|windows| windows.iter().any(|w| w.is_active_as_of(as_of_ms)))
+    pub fn shift_memory(&mut self, file: &MemoryFile, aliases: Option<&AliasTable>, by: isize) {
+        if !is_indexable(&file.frontmatter) {
+            return;
+        }
+        if let Some(ws) = name(&file.frontmatter, "workspace") {
+            self.shift_project(canonical_workspace(ws, aliases), by);
+        }
+        let Some(eref) = name(&file.frontmatter, "entityRef") else {
+            return;
+        };
+        let resolved = resolve_entity_ref(eref, aliases);
+        if eref.to_ascii_lowercase().starts_with("project:") || resolved.starts_with("project:") {
+            self.shift_project(canonical_workspace(&resolved, aliases), by);
+        }
+        if resolved.is_empty() {
+            return;
+        }
+        let mut state = self.entities.remove(&resolved).unwrap_or_default();
+        state.total = state.total.saturating_add_signed(by);
+        if !is_archived_or_retired(&file.frontmatter) {
+            state.live = state.live.saturating_add_signed(by);
+        }
+        if marks_entity_archived(file)
+            && let Some(window) = ArchivalWindow::from_frontmatter(&file.frontmatter)
+        {
+            let at = state.windows.partition_point(|held| *held < window);
+            if by > 0 {
+                state.windows.insert(at, window);
+            } else if state.windows.get(at) == Some(&window) {
+                state.windows.remove(at);
+            }
+        }
+        if state.total > 0 {
+            self.entities.insert(resolved, state);
+        }
+    }
+
+    fn shift_project(&mut self, name: String, by: isize) {
+        if name.is_empty() {
+            return;
+        }
+        let held = self.known_projects.get(&name).copied().unwrap_or_default();
+        match held.saturating_add_signed(by) {
+            0 => self.known_projects.remove(&name),
+            left => self.known_projects.insert(name, left),
+        };
+    }
+
+    fn is_known_project(&self, name: &str) -> bool {
+        self.known_projects.contains_key(name)
+    }
+
+    fn is_archived_as_of(&self, key: &str, as_of_ms: f64) -> bool {
+        self.entities.get(key).is_some_and(|state| {
+            state.live == 0 || state.windows.iter().any(|w| w.is_active_as_of(as_of_ms))
+        })
     }
 
     #[must_use]
@@ -267,14 +259,11 @@ impl ScopeIndex {
         aliases: Option<&AliasTable>,
         as_of_ms: f64,
     ) -> bool {
-        if self.archived_entity_windows.is_empty() {
-            return false;
-        }
         let canon = resolve_entity_ref(entity_ref, aliases);
         if canon.is_empty() {
             return false;
         }
-        if self.has_active_window(&canon, as_of_ms) {
+        if self.is_archived_as_of(&canon, as_of_ms) {
             return true;
         }
         if let Some(bare) = canon
@@ -282,13 +271,13 @@ impl ScopeIndex {
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            return self.has_active_window(bare, as_of_ms);
+            return self.is_archived_as_of(bare, as_of_ms);
         }
         if !canon.contains(':') {
             let prefixed = format!("project:{canon}");
             let resolved_prefixed = resolve_entity_ref(&prefixed, aliases);
-            if self.has_active_window(&prefixed, as_of_ms)
-                || self.has_active_window(&resolved_prefixed, as_of_ms)
+            if self.is_archived_as_of(&prefixed, as_of_ms)
+                || self.is_archived_as_of(&resolved_prefixed, as_of_ms)
             {
                 return true;
             }
@@ -375,7 +364,7 @@ fn project_workspace(
     if lowered.starts_with("project:") || resolved.starts_with("project:") {
         return Some(canon);
     }
-    (!resolved.contains(':') && scope_index.known_projects.contains(&canon)).then_some(canon)
+    (!resolved.contains(':') && scope_index.is_known_project(&canon)).then_some(canon)
 }
 
 fn cross_workspace_verdict(
@@ -531,9 +520,7 @@ pub fn entity_admitted_in_scope(
             || canon.starts_with("project:")
             || subtype == Some("project")
             || (!canon.contains(':')
-                && scope_index
-                    .known_projects
-                    .contains(&canonical_workspace(&canon, aliases)));
+                && scope_index.is_known_project(&canonical_workspace(&canon, aliases)));
         if is_project && !workspace_matches(&canonical_workspace(&canon, aliases), &target) {
             return false;
         }
@@ -2942,9 +2929,9 @@ mod tests {
             &crate::core::vocab::FIXTURE,
         );
         let scope = ScopeIndex::from_corpus(&source, "team", Some(&view), Some(&aliases));
-        assert!(scope.known_projects.contains("superaligned"));
-        assert!(scope.known_projects.contains("orbit"));
-        assert!(scope.known_projects.contains("designkit"));
+        assert!(scope.is_known_project("superaligned"));
+        assert!(scope.is_known_project("orbit"));
+        assert!(scope.is_known_project("designkit"));
 
         assert!(workspace_admits(
             &files[0],

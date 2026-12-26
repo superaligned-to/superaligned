@@ -9,7 +9,7 @@ use crate::core::graph::live::LiveGraph;
 use crate::core::graph::store::{live_facts, source_facts};
 use crate::core::graph::traverse::GraphView;
 use crate::core::ontology::{ChannelSpec, CompositeSchema};
-use crate::core::rank::{AdmissionTable, ScopeIndex};
+use crate::core::rank::{AdmissionTable, ScopeIndex, touches_archive};
 use crate::core::search::bm25::Bm25Index;
 use crate::core::source::{MapSource, MemorySource};
 use crate::core::types::MemoryFile;
@@ -29,6 +29,8 @@ use super::search::{bm25_of, snapshot};
 
 #[cfg(test)]
 mod admission_tests;
+#[cfg(test)]
+mod patch_tests;
 
 const HELD_MAX: usize = 8;
 const RECORD_BYTES: usize = 2048;
@@ -1000,7 +1002,7 @@ async fn refreshed<S: StorageLike>(
         .filter(|(id, v)| seen.get(*id) != Some(*v))
         .map(|(id, _)| id.clone())
         .collect();
-    if changed.len() * 4 > now.len() {
+    if is_large(changed.len(), now.len()) {
         return full(storage, ns, Some(now)).await;
     }
     let fresh = storage.memories_by_ids(&changed).await?;
@@ -1030,6 +1032,10 @@ async fn refreshed<S: StorageLike>(
     Ok((snap, Some(now), facts))
 }
 
+fn is_large(changed: usize, held: usize) -> bool {
+    changed * 4 > held
+}
+
 fn only_counters_differ(old: &MemoryFile, fresh: &MemoryFile) -> bool {
     let bare = |f: &MemoryFile| {
         let mut fm = f.frontmatter.clone();
@@ -1052,8 +1058,8 @@ fn patch(
         && fresh.iter().all(|f| {
             f.frontmatter
                 .id()
-                .and_then(|id| p.snap.get_memory_by_id(id))
-                .is_some_and(|old| only_counters_differ(&old, f))
+                .and_then(|id| p.snap.get(id))
+                .is_some_and(|old| only_counters_differ(old, f))
         });
     if counters_only {
         for f in fresh {
@@ -1061,41 +1067,69 @@ fn patch(
         }
         return;
     }
-    p.entities = Arc::new(OnceLock::new());
-    p.scope = Arc::new(OnceLock::new());
     let gone: HashSet<String> = ids.iter().cloned().collect();
+    let old = p.snap.patch(&gone, fresh);
+    let new: Vec<&MemoryFile> = ids.iter().filter_map(|id| p.snap.get(id)).collect();
     let bm25 = Arc::make_mut(&mut p.bm25);
-    for id in ids {
-        if bm25.contains(id)
-            && let Some(old) = p.snap.get_memory_by_id(id)
-        {
-            bm25.remove(id, &old.content);
+    let admission = Arc::make_mut(&mut p.admission);
+    for f in &old {
+        let id = f.frontmatter.id().unwrap_or_default();
+        admission.remove(id);
+        if bm25.contains(id) {
+            bm25.remove(id, &f.content);
         }
     }
-    p.snap.patch(&gone, fresh);
-    let admission = Arc::make_mut(&mut p.admission);
-    for id in ids {
-        admission.remove(id);
-        let Some(f) = p.snap.get_memory_by_id(id) else {
-            continue;
-        };
-        admission.put(&f);
+    for f in &new {
+        admission.put(f);
         if is_indexable(&f.frontmatter) {
-            bm25.add(id, &f.content);
+            bm25.add(f.frontmatter.id().unwrap_or_default(), &f.content);
         }
     }
     if bm25.dead() > bm25.size() / 4 {
         *bm25 = bm25_of(&p.snap, &p.ns);
     }
-    p.facts.retain(|f| !gone.contains(&f.id));
-    p.facts.extend(fresh_facts);
-    let now: Vec<GraphFacts> = live_facts(&p.facts, &p.ns)
+    let now: Vec<GraphFacts> = live_facts(&fresh_facts, &p.ns)
         .into_iter()
-        .filter(|f| gone.contains(&f.id))
         .cloned()
         .collect();
-    if !p.live.patch(ids, now) {
+    p.facts.retain(|f| !gone.contains(&f.id));
+    p.facts.extend(fresh_facts);
+    let nodes = p.live.patch(ids, now);
+    if nodes.is_none() {
         p.live = LiveGraph::build(live_facts(&p.facts, &p.ns), Some(&p.aliases), vocab);
+    }
+    let rebuild = is_large(ids.len(), p.snap.memories(&p.ns).len())
+        || old.iter().chain(new.iter().copied()).any(touches_archive);
+    let Some(nodes) = nodes.filter(|_| !rebuild) else {
+        p.entities = Arc::new(OnceLock::new());
+        p.scope = Arc::new(OnceLock::new());
+        return;
+    };
+    if let Some(entities) = Arc::make_mut(&mut p.entities).get_mut() {
+        let resolve = |reference: &str| p.aliases.resolve(reference);
+        for f in &old {
+            entities.remove(f, &resolve);
+        }
+        for f in &new {
+            entities.add(f, &resolve);
+        }
+    }
+    if let Some(scope) = Arc::make_mut(&mut p.scope).get_mut() {
+        let aliases = Some(&p.aliases);
+        for f in &old {
+            scope.shift_memory(f, aliases, -1);
+        }
+        for f in &new {
+            scope.shift_memory(f, aliases, 1);
+        }
+        for (id, before) in &nodes {
+            if let Some(node) = before {
+                scope.shift_node(node, aliases, -1);
+            }
+            if let Some(node) = p.live.view().nodes.get(id) {
+                scope.shift_node(node, aliases, 1);
+            }
+        }
     }
 }
 
@@ -1139,6 +1173,7 @@ mod tests {
     use crate::store::postgres::PostgresStorage;
     use tokio::sync::{Notify, watch};
 
+    use super::admission_tests::{Dice, ENTITIES, projection, random_file};
     use super::*;
     use crate::store::testing::temp_dir;
 
@@ -1724,6 +1759,78 @@ mod tests {
             .batch_execute(&format!("drop schema {schema} cascade"))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    #[tokio::test]
+    async fn after_every_stored_change_each_index_equals_a_full_read() {
+        let dir = temp_dir("memory-projection-");
+        let st = dir.storage();
+        let p = graph(&roomy());
+        let mut dice = Dice(0x5eed);
+        let mut held: Vec<String> = Vec::new();
+        let mut in_place = 0;
+        for step in 0..200 {
+            let before = kept(&p)
+                .await
+                .first()
+                .map(|p| (Arc::as_ptr(&p.entities), Arc::as_ptr(&p.scope)));
+            let at = dice.below(held.len().max(1));
+            let kind = if held.len() < 20 { 9 } else { dice.below(14) };
+            match kind {
+                0 => {
+                    let merge = AliasEntry {
+                        from: dice.pick(&ENTITIES).to_owned(),
+                        to: dice.pick(&ENTITIES).to_owned(),
+                        verdict: Verdict::Same,
+                        at: AT.to_owned(),
+                        reason: None,
+                    };
+                    ok(st
+                        .add_node(crate::store::testing::alias_node("team", &merge))
+                        .await);
+                }
+                1 => assert!(ok(st.erase_node(&held.swap_remove(at)).await)),
+                2..=5 => {
+                    let (key, val) = [
+                        ("status", "forgotten"),
+                        ("status", "archived"),
+                        ("entityRef", dice.pick(&ENTITIES)),
+                        ("workspace", dice.pick(&["atlas", "orbit", "nebula"])),
+                    ][kind - 2];
+                    let mut patch = MemoryPatch::new();
+                    patch.set(key, val);
+                    ok(st.update_memory(&held[at], &patch, &[]).await);
+                }
+                _ => {
+                    for _ in 0..=dice.below(3) {
+                        let id = format!("mem-{:04x}{:04x}", dice.below(0xffff), held.len());
+                        let file = random_file(&mut dice, &id);
+                        ok(st
+                            .write_memory(MemoryWrite {
+                                frontmatter: file.frontmatter,
+                                content: file.content,
+                            })
+                            .await);
+                        held.push(id);
+                    }
+                }
+            }
+            let got = proj(&p, &st).await;
+            let full = snapshot(&st, "team")
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            let aliases = read_alias_table(&st, "team")
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            patch_tests::same_indexes(
+                &got,
+                &projection(full, aliases),
+                &format!("step {step}, kind {kind}"),
+            );
+            in_place +=
+                usize::from(before == Some((Arc::as_ptr(&got.entities), Arc::as_ptr(&got.scope))));
+        }
+        assert!(in_place > 80, "{in_place} of 200 steps were made in place");
     }
 
     struct SlowRevisions {

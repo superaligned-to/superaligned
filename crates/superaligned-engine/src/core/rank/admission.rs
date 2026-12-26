@@ -62,7 +62,7 @@ pub struct AdmissionTable {
     entities: Interned<String>,
 }
 
-fn name<'a>(fm: &'a MemoryFrontmatter, key: &str) -> Option<&'a str> {
+pub(super) fn name<'a>(fm: &'a MemoryFrontmatter, key: &str) -> Option<&'a str> {
     fm.get(key)
         .and_then(Value::as_str)
         .map(str::trim)
@@ -131,6 +131,22 @@ impl AdmissionTable {
             ),
             content: String::new(),
         }
+    }
+}
+
+#[cfg(test)]
+impl PartialEq for AdmissionTable {
+    fn eq(&self, other: &Self) -> bool {
+        let facts = |table: &Self, id: &str| {
+            let row = table.rows.get(id)?;
+            let sample = table.sample(Some(row.kind), row.place, row.entity);
+            Some((sample, row.from, row.until))
+        };
+        self.rows.len() == other.rows.len()
+            && self
+                .rows
+                .keys()
+                .all(|id| facts(self, id) == facts(other, id))
     }
 }
 
