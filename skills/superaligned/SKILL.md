@@ -4,12 +4,21 @@ name: superaligned
 description: One memory shared by OpenClaw, Claude Code, Codex, Cursor and your other AI tools. Use it to look up past decisions, preferences and how things are done, to save something that will matter later, or to correct what changed. Also covers install and setup.
 license: MIT
 compatibility: Requires a local or remote Superaligned engine (HTTP API on port 8787 and Streamable HTTP MCP at /mcp) or the superaligned CLI. Works with ZeroClaw, PicoClaw, IronClaw, Nanobot, OpenHands, Hermes Agent, OpenClaw, and any Streamable HTTP MCP or shell agent.
-metadata: {"author": "Superaligned", "version": "0.1.0", "homepage": "https://superaligned.to", "repository": "https://github.com/superaligned-to/superaligned"}
+metadata: {"author": "Superaligned", "version": "0.1.1", "homepage": "https://superaligned.to", "repository": "https://github.com/superaligned-to/superaligned"}
 ---
 
 # Superaligned Memory Skill
 
 Superaligned gives you a memory that lasts between sessions and is shared with the user's other AI tools. Look things up before you answer, save what will still matter later, and correct what changed. Old versions stay in the history. It runs on the user's own machine by default.
+
+## Before You Install
+
+Setup downloads a program, starts a background service, and can change the config of the user's other AI tools. Tell the user what will happen and wait for a yes before you run any of it.
+
+- **Tools only:** the agent can look up and save memories when it decides to. Nothing reads the conversation in the background. This is the default choice, use `--mcp-only`.
+- **Tools and hooks:** prompts, replies and tool results also go to the local worker, which saves memories from them, and matching memories are added to prompts. Use it only if the user asks for automatic memory.
+
+Memories are stored on the user's machine unless they choose Personal Cloud. If a model provider is set for the worker, session text is sent to that provider so it can pick out memories. With `passthrough` no model is called. `superaligned worker status` shows which one is set.
 
 ## Quick Install
 
@@ -20,8 +29,10 @@ curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/i
 export PATH="$HOME/.local/bin:$PATH"
 superaligned init --yes
 superaligned service install
-superaligned connect --all
+superaligned connect --all --mcp-only
 ```
+
+Preview the config changes first with `superaligned connect --all --mcp-only --dry-run`. If the user wants automatic memory, run `superaligned connect --all` instead.
 
 Verify the engine, worker, and effective feature toggles (`~/.superaligned/worker.toml`):
 
@@ -59,29 +70,47 @@ When token authentication is enabled, include `"headers": { "Authorization": "Be
 
 ### OpenClaw
 
-Install the native memory plugin (`@superaligned/openclaw`) for exclusive memory slot ownership (`plugins.slots.memory: "superaligned"`) or companion mode alongside `memory-core`:
+Start with the memory tools only. This reads no conversations and changes no prompts:
+
+```bash
+superaligned connect openclaw --mcp-only
+```
+
+For automatic memory, use the native plugin (`@superaligned/openclaw`). It takes the memory slot (`plugins.slots.memory: "superaligned"`):
 
 ```bash
 openclaw plugins install npm:@superaligned/openclaw --pin --force
 openclaw plugins enable superaligned
 openclaw config set plugins.slots.memory superaligned
+```
+
+If the install stops because OpenClaw wants consent, show the user the capabilities it lists. Add `--accept-capabilities` only after they agree.
+
+Once enabled, the plugin sends tool calls and their results to the local worker. Two more permissions decide the rest. Explain them and ask before you change them:
+
+- `allowConversationAccess` is off by default. It lets the plugin read prompts and replies and send them to the local worker, so it can save memories from them. That can include private or sensitive text.
+- `allowPromptModification` is on by default, but does nothing here without conversation access. It lets the plugin add matching memories to the start of a prompt, so a wrong or harmful memory would reach the agent too. To save memories without adding any to prompts, set it to `false`.
+
+If the user agrees to both:
+
+```bash
 openclaw config set plugins.entries.superaligned.hooks.allowConversationAccess true --strict-json
 openclaw config set plugins.entries.superaligned.hooks.allowPromptModification true --strict-json
 ```
 
-If the install stops because OpenClaw wants consent, show the user the capabilities it lists. Add `--accept-capabilities` only after they agree.
+Set either one to `false` to turn it off again. `openclaw plugins disable superaligned` stops the plugin completely.
 
 Use `openclaw config set plugins.entries.superaligned.config.mode companion` to run alongside `MEMORY.md`, or connect with the zero-npm `aclp` extension and Streamable HTTP MCP via `superaligned connect openclaw`. To backfill existing OpenClaw markdown files and sessions into Superaligned, run `superaligned import openclaw`.
 
 ### Hermes Agent
 
-Connect Hermes over Streamable HTTP MCP with ACLP hooks:
+Connect Hermes over Streamable HTTP MCP with ACLP hooks. The hooks send session text to the local worker, so ask the user first:
 
 ```bash
 superaligned connect hermes
 ```
 
-Place this skill in `~/.hermes/skills/superaligned/SKILL.md` so Hermes loads the operational rules alongside built-in `MEMORY.md` and `USER.md`.
+Add `--mcp-only` to connect the tools without the hooks.
 
 ### ZeroClaw
 
@@ -134,7 +163,7 @@ Add Superaligned under `tools.mcpServers` in Nanobot's JSON configuration:
 
 ### OpenHands
 
-Add Superaligned to OpenHands `settings.json` MCP configuration, copy this skill into `.openhands/skills/superaligned/SKILL.md`, and optionally wire Claude-Code-compatible lifecycle hooks in `.openhands/hooks.json` (`SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `SessionEnd`).
+Add Superaligned to OpenHands `settings.json` MCP configuration and, if the user wants automatic memory, wire Claude-Code-compatible lifecycle hooks in `.openhands/hooks.json` (`SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `SessionEnd`).
 
 ### Generic CLI Agents
 
