@@ -33,10 +33,17 @@ const ENTITIES: [&str; 8] = [
 ];
 const NAMES: [&str; 5] = ["ana", "orbit", "bo", "project:comet", "desk"];
 
+#[derive(Clone, Copy, PartialEq)]
+enum Path {
+    Batched,
+    InOrder,
+    Alone,
+}
+
 struct Side {
     dir: TempDir,
     svc: MemoryService<PostgresStorage>,
-    batched: bool,
+    path: Path,
     batches: AtomicU64,
     derived: AtomicU64,
     reruns: AtomicUsize,
@@ -93,15 +100,21 @@ fn ruled_document() -> OntologyDocument {
 }
 
 impl Side {
-    async fn open(ruled: bool, batched: bool, clock: &Arc<AtomicU64>) -> Self {
+    async fn open(ruled: bool, path: Path, calls_per_ms: u64, clock: &Arc<AtomicU64>) -> Self {
         let dir = temp_dir("superaligned-batch-parity-");
         let cfg = parse_config(&json!({}), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
         let mut deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
-        let at = |clock: &Arc<AtomicU64>| {
+        let at = |calls: u64| {
             let clock = Arc::clone(clock);
-            move || START_MS + clock.load(Ordering::SeqCst) as f64 * 1000.0
+            move || {
+                let ticks = ORDERED_IDS
+                    .try_with(|ids| ids.ticks.replace(ids.ticks.get() + calls))
+                    .unwrap_or_default();
+                let batch = clock.load(Ordering::SeqCst) * 1000;
+                START_MS + (batch + ticks / calls_per_ms) as f64
+            }
         };
-        let (now, wall) = (at(clock), at(clock));
+        let (now, wall) = (at(1), at(0));
         deps.clock = Clock {
             now: Arc::new(move || iso_instant(now()).unwrap_or_default()),
             wall_ms: Arc::new(wall),
@@ -140,7 +153,7 @@ impl Side {
         Self {
             dir,
             svc,
-            batched,
+            path,
             batches: AtomicU64::new(0),
             derived: AtomicU64::new(0),
             reruns: AtomicUsize::new(0),
@@ -230,29 +243,95 @@ impl Side {
     }
 
     async fn apply_in_order(&self, plan: &Plan) -> Result<ApplyOutcome, Fault> {
+        let ops = self.bind(&plan.ops);
+        let st = self.dir.storage();
+        match self.path {
+            Path::Batched => self.send(plan, ops).await,
+            Path::InOrder => st
+                .with_lock(
+                    "in-order",
+                    Box::pin(async { Ok(self.send(plan, ops).await) }),
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{e}")),
+            Path::Alone => {
+                let mut refusal = None;
+                let work = Box::pin(async {
+                    self.send_alone(plan, ops).await.map_err(|fault| {
+                        refusal = Some(fault);
+                        StoreError::message("refused")
+                    })
+                });
+                let sent = st.with_lock("alone", work).await;
+                sent.map_err(|e| refusal.unwrap_or(Fault::from(e)))
+            }
+        }
+    }
+
+    async fn send(&self, plan: &Plan, operations: Vec<BatchOp>) -> Result<ApplyOutcome, Fault> {
         let access = Access::full("tester");
         let graph = GraphName::default();
+        let write = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
+        let lifecycle = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
         let req = ApplyRequest {
             idempotency_key: plan.key.clone(),
             session_key: Some("s-batch".to_owned()),
             agent: None,
-            operations: self.bind(&plan.ops),
+            operations,
         };
-        let write = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
-        let lifecycle = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
-        let run = self.svc.apply_request(
-            Some(write),
-            plan.lifecycle.then_some(lifecycle),
-            &req,
-            Some("body"),
-        );
-        if self.batched {
-            return run.await;
-        }
-        let st = self.dir.storage();
-        st.with_lock("one-by-one", Box::pin(async { Ok(run.await) }))
+        self.svc
+            .apply_request(
+                Some(write),
+                plan.lifecycle.then_some(lifecycle),
+                &req,
+                Some("body"),
+            )
             .await
-            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    async fn send_alone(&self, plan: &Plan, ops: Vec<BatchOp>) -> Result<ApplyOutcome, Fault> {
+        let mut refs: BTreeMap<String, String> = BTreeMap::new();
+        let mut all = ApplyOutcome {
+            revision: None,
+            idempotent_replay: false,
+            results: Vec::new(),
+        };
+        for (i, mut op) in ops.into_iter().enumerate() {
+            if i > 0 {
+                ORDERED_IDS.with(|ids| ids.ticks.set(ids.ticks.get() - 1));
+            }
+            let mut ref_id = None;
+            match &mut op {
+                BatchOp::Write(op) => {
+                    ref_id = op.ref_id.take();
+                    let links = op.links.iter_mut().flat_map(|l| l.as_array_mut());
+                    for link in links.flatten() {
+                        let id = link["targetId"].as_str().unwrap_or_default();
+                        link["targetId"] = resolve_ref(&refs, id).into();
+                    }
+                    for id in op
+                        .supersedes
+                        .iter_mut()
+                        .chain(op.derived_from.iter_mut().flatten())
+                    {
+                        *id = resolve_ref(&refs, id);
+                    }
+                }
+                BatchOp::Retract(op) => op.target_id = resolve_ref(&refs, &op.target_id),
+                other => panic!("{other:?} is not sent alone"),
+            }
+            let mut outcome = self.send(plan, vec![op]).await?;
+            let res = outcome.results.remove(0);
+            if let (
+                Some(ref_id),
+                BatchOpResult::Written { id, .. } | BatchOpResult::Deduplicated { kept_id: id },
+            ) = (ref_id, &res)
+            {
+                refs.insert(ref_id, id.clone());
+            }
+            all.results.push(res);
+        }
+        Ok(all)
     }
 
     fn learn(&mut self, batch: usize, outcome: &ApplyOutcome) {
@@ -733,6 +812,45 @@ impl Gen {
         }
     }
 
+    fn undated_writes(&mut self, batch: usize) -> Plan {
+        let len = 2 + self.below(14);
+        let mut refs: Vec<String> = Vec::new();
+        let mut ops = Vec::with_capacity(len);
+        while ops.len() < len {
+            let i = ops.len();
+            if self.chance(12) && !(refs.is_empty() && self.memories.is_empty()) {
+                ops.push(BatchOp::Retract(BatchRetractOp::new(
+                    self.memory(&refs),
+                    SupersessionCause::Correction,
+                )));
+                continue;
+            }
+            let mut op = self.write(i, &refs);
+            if rejects_task_brief(&op) {
+                continue;
+            }
+            if let Some(links) = op.links.as_mut().and_then(Value::as_array_mut) {
+                links.truncate(1);
+            }
+            if self.chance(70) {
+                op.valid_at = None;
+                op.invalid_at = None;
+            }
+            if matches!(op.condition, WriteCondition::SupersedeByKey { .. })
+                || !op.supersedes.is_empty()
+            {
+                op.content = format!("fact {batch} {i}");
+            }
+            refs.extend(op.ref_id.clone());
+            ops.push(BatchOp::Write(op));
+        }
+        Plan {
+            ops,
+            key: None,
+            lifecycle: true,
+        }
+    }
+
     fn learn(&mut self, side: &Side, batch: usize, outcome: &ApplyOutcome) {
         for (i, res) in outcome.results.iter().enumerate() {
             match res {
@@ -779,15 +897,20 @@ fn shown(side: &Side, res: &Result<ApplyOutcome, Fault>) -> String {
     })
 }
 
-async fn compare(seed: u64, ruled: bool, batches: usize) -> (usize, usize, usize) {
+async fn compare(seed: u64, ruled: bool, path: Path, batches: usize) -> (usize, usize, usize) {
     let clock = Arc::new(AtomicU64::new(0));
-    let mut old = Side::open(ruled, false, &clock).await;
-    let mut new = Side::open(ruled, true, &clock).await;
+    let calls_per_ms = if path == Path::Alone { 1 } else { 2 };
+    let mut old = Side::open(ruled, path, calls_per_ms, &clock).await;
+    let mut new = Side::open(ruled, Path::Batched, calls_per_ms, &clock).await;
     let mut plans = Gen::new(seed, ruled);
     let (mut applied, mut refused) = (0, 0);
     for batch in 0..batches {
         clock.fetch_add(1, Ordering::SeqCst);
-        let plan = plans.plan(batch);
+        let plan = if path == Path::Alone {
+            plans.undated_writes(batch)
+        } else {
+            plans.plan(batch)
+        };
         let at = format!("seed {seed} ruled {ruled} batch {batch}: {:#?}", plan.ops);
         let want = old.apply(&plan).await;
         let got = new.apply(&plan).await;
@@ -803,7 +926,10 @@ async fn compare(seed: u64, ruled: bool, batches: usize) -> (usize, usize, usize
         } else {
             refused += 1;
         }
-        assert_eq!(shown(&old, &want), shown(&new, &got), "results of {at}");
+        let both_refused = want.is_err() && got.is_err();
+        if path != Path::Alone || !both_refused {
+            assert_eq!(shown(&old, &want), shown(&new, &got), "results of {at}");
+        }
         for ((name, want), (_, got)) in old.dump().await.into_iter().zip(new.dump().await) {
             let missing: Vec<&String> = want.iter().filter(|row| !got.contains(row)).collect();
             let extra: Vec<&String> = got.iter().filter(|row| !want.contains(row)).collect();
@@ -819,7 +945,7 @@ async fn compare(seed: u64, ruled: bool, batches: usize) -> (usize, usize, usize
 async fn compare_seeds(ruled: bool) {
     let (mut applied, mut refused, mut reruns) = (0, 0, 0);
     for seed in SEEDS {
-        let counts = compare(seed, ruled, 25).await;
+        let counts = compare(seed, ruled, Path::InOrder, 25).await;
         applied += counts.0;
         refused += counts.1;
         reruns += counts.2;
@@ -839,6 +965,17 @@ async fn a_batch_leaves_the_rows_that_its_operations_leave_one_by_one() {
 #[tokio::test]
 async fn a_batch_under_rules_leaves_the_rows_that_its_operations_leave_one_by_one() {
     compare_seeds(true).await;
+}
+
+#[tokio::test]
+async fn a_batch_of_undated_writes_leaves_the_rows_that_a_request_for_each_leaves() {
+    let (mut applied, mut refused) = (0, 0);
+    for seed in SEEDS {
+        let counts = compare(seed, false, Path::Alone, 25).await;
+        applied += counts.0;
+        refused += counts.1;
+    }
+    assert!(applied > refused, "{applied} applied, {refused} refused");
 }
 
 fn ops_of_each_kind(count: usize) -> Vec<BatchOp> {
@@ -885,7 +1022,7 @@ fn ops_of_each_kind(count: usize) -> Vec<BatchOp> {
 #[tokio::test]
 async fn a_large_batch_writes_in_as_many_statements_as_a_small_one() {
     let clock = Arc::new(AtomicU64::new(0));
-    let side = Side::open(false, true, &clock).await;
+    let side = Side::open(false, Path::Batched, 1, &clock).await;
     {
         let conn = side
             .dir
