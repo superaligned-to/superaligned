@@ -14,13 +14,14 @@ use crate::cloud::{self, CloudProfile, is_loopback_host};
 use crate::commands::auth::run_login;
 use crate::commands::doctor::harness::{installed, installed_aclp};
 use crate::commands::init::{
-    DEFAULT_LISTEN_PORT, WorkerProviderChoice, default_cloud_provider_for,
+    DEFAULT_LISTEN_PORT, WorkerProviderChoice, default_cloud_provider_for, provider_note,
     write_worker_config_preserving,
 };
-use crate::commands::init_wizard::signed_out_hint;
+use crate::commands::init_wizard::{choose_worker_provider, signed_out_hint};
 use crate::commands::install::run_install;
 use crate::commands::service::{restart_worker_or_migrate, worker_service_installed_in};
 use crate::commands::tool::DEFAULT_URL;
+use crate::commands::worker::load_worker_config_summary_in;
 use crate::harness::aclp::{is_hook_installed, worker_config_path};
 use crate::harness::instructions;
 use crate::install_paths::{default_url, normalize_server_url};
@@ -46,6 +47,7 @@ pub(crate) struct CloudSwitchOptions {
     pub provider_choice: Option<WorkerProviderChoice>,
     pub harness_model: Option<String>,
     pub force_worker_config: bool,
+    pub choose_provider: bool,
 }
 
 pub(crate) struct CloudSwitchOutcome {
@@ -353,10 +355,11 @@ pub(crate) async fn switch_to_cloud(
     let worker_path = worker_config_path(&sys.home);
     let worker_exists = worker_path.exists();
     if !worker_exists || opts.force_worker_config || opts.provider_choice.is_some() {
-        let choice = opts
-            .provider_choice
-            .clone()
-            .unwrap_or_else(|| default_cloud_provider_for(sys));
+        let choice = match &opts.provider_choice {
+            Some(choice) => choice.clone(),
+            None if opts.choose_provider => choose_worker_provider(sys).await?,
+            None => default_cloud_provider_for(sys),
+        };
         if let Err(e) = write_worker_config_preserving(
             &sys.home,
             DEFAULT_LISTEN_PORT,
@@ -372,7 +375,9 @@ pub(crate) async fn switch_to_cloud(
             if worker_exists { "updated" } else { "wrote" },
             worker_path.display()
         ));
-        if let WorkerProviderChoice::Harness(name) = &choice {
+        if let WorkerProviderChoice::Harness(name) = &choice
+            && !opts.choose_provider
+        {
             out.extend(signed_out_hint(name, sys));
         }
     }
@@ -420,6 +425,26 @@ pub(crate) async fn switch_to_local(
         return Err(CommandResult::fail(vec![e]));
     }
 
+    let mut out = Vec::new();
+    if load_worker_config_summary_in(&sys.home, &Env::new()).is_ok_and(|w| w.provider == "cloud") {
+        let choice = default_cloud_provider_for(sys);
+        if let Err(e) = write_worker_config_preserving(
+            &sys.home,
+            DEFAULT_LISTEN_PORT,
+            Some(&choice),
+            None,
+            None,
+            None,
+        ) {
+            return Err(CommandResult::fail(vec![e]));
+        }
+        out.push(format!(
+            "worker provider: cloud -> {}, because Superaligned Cloud learns only in cloud mode",
+            choice.provider_name()
+        ));
+        out.extend(provider_note(&choice, sys));
+    }
+
     let worker_updated = match set_worker_server_url(&sys.home, &local_url) {
         Ok(updated) => updated,
         Err(e) => return Err(CommandResult::fail(vec![e])),
@@ -427,8 +452,6 @@ pub(crate) async fn switch_to_local(
 
     let (reconnected, warnings) =
         reconnect_harnesses(&local_url, connect_all, false, false, cfg.as_ref(), sys);
-
-    let mut out = Vec::new();
     out.extend(warnings);
     if worker_updated {
         out.push(restart_worker_line("local", explicit_config, sys).await);
@@ -579,6 +602,7 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                     provider_choice: None,
                     harness_model: None,
                     force_worker_config: false,
+                    choose_provider: false,
                 };
                 let outcome = match switch_to_cloud(&opts, explicit_config, sys).await {
                     Ok(v) => v,
@@ -623,6 +647,7 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                 provider_choice: None,
                 harness_model: None,
                 force_worker_config: false,
+                choose_provider: false,
             };
             let outcome = match switch_to_cloud(&opts, explicit_config, sys).await {
                 Ok(v) => v,

@@ -820,6 +820,7 @@ async fn finish_with_optional_switch(
             provider_choice: None,
             harness_model: None,
             force_worker_config: false,
+            choose_provider: false,
         };
         let outcome = match switch_to_cloud(&switch_opts, explicit_config, sys).await {
             Ok(v) => v,

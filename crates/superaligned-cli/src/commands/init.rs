@@ -8,7 +8,10 @@ use superaligned_engine::service::config::{load_config_file, read_config_path};
 use toml_edit::DocumentMut;
 
 use crate::args::{has, last_of, parse_long};
-use crate::commands::init_wizard::{detect_worker_cli_harnesses_in, signed_out_hint};
+use crate::commands::init_wizard::{
+    CLOUD_LEARNING, detect_worker_cli_harnesses_in, is_interactive, signed_out_hint,
+};
+use crate::commands::worker::{learning_report, load_worker_config_summary_for};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -71,6 +74,7 @@ pub enum WorkerProviderChoice {
         api_key: Option<String>,
     },
     Harness(String),
+    Cloud,
     Passthrough,
 }
 
@@ -103,14 +107,17 @@ impl WorkerProviderChoice {
                 ),
             },
             Some(raw) => match raw.to_ascii_lowercase().as_str() {
-                "passthrough" => {
+                name @ ("passthrough" | "cloud") => {
                     if base_url.is_some() || model.is_some() || api_key.is_some() {
-                        return Err(
-                            "--llm-base-url, --llm-model, and --llm-api-key cannot be used with --provider passthrough"
-                                .to_owned(),
-                        );
+                        return Err(format!(
+                            "--llm-base-url, --llm-model, and --llm-api-key cannot be used with --provider {name}"
+                        ));
                     }
-                    Ok(Some(Self::Passthrough))
+                    Ok(Some(if name == "cloud" {
+                        Self::Cloud
+                    } else {
+                        Self::Passthrough
+                    }))
                 }
                 "anthropic" | "claude-api" => {
                     let u = base_url.unwrap_or(ANTHROPIC_BASE_URL);
@@ -190,7 +197,7 @@ impl WorkerProviderChoice {
                         Ok(Some(Self::Harness(canonical.to_owned())))
                     }
                     None => Err(format!(
-                        "unknown --provider {other:?}: expected anthropic, openai, gemini-api, openrouter, ollama, lm-studio, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, cursor, amp, goose, or copilot"
+                        "unknown --provider {other:?}: expected anthropic, openai, gemini-api, openrouter, ollama, lm-studio, cloud, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, cursor, amp, goose, or copilot"
                     )),
                 },
             },
@@ -203,6 +210,7 @@ impl WorkerProviderChoice {
             Self::OpenAi { .. } => "openai",
             Self::Anthropic { .. } => "anthropic",
             Self::Harness(name) => name.as_str(),
+            Self::Cloud => "cloud",
             Self::Passthrough => "passthrough",
         }
     }
@@ -571,8 +579,8 @@ pub fn render_worker_config_for_url(server_url: &str, provider: &WorkerProviderC
         toml_str(server_url.trim_end_matches('/'))
     );
     match provider {
-        WorkerProviderChoice::Passthrough => {
-            out.push_str("provider = \"passthrough\"\n");
+        WorkerProviderChoice::Passthrough | WorkerProviderChoice::Cloud => {
+            out.push_str(&format!("provider = \"{}\"\n", provider.provider_name()));
         }
         WorkerProviderChoice::OpenAi {
             base_url,
@@ -921,8 +929,8 @@ pub fn write_worker_config_preserving_with_options(
     }
     if let Some(choice) = provider {
         match choice {
-            WorkerProviderChoice::Passthrough => {
-                doc["provider"] = toml_edit::value("passthrough");
+            WorkerProviderChoice::Passthrough | WorkerProviderChoice::Cloud => {
+                doc["provider"] = toml_edit::value(choice.provider_name());
                 doc.remove("llm_base_url");
                 doc.remove("llm_model");
                 doc.remove("llm_api_key");
@@ -1090,7 +1098,7 @@ fn default_cloud_provider(detected: &[(&'static str, bool)]) -> WorkerProviderCh
         })
 }
 
-fn provider_note(choice: &WorkerProviderChoice, sys: &Sys) -> Option<String> {
+pub(crate) fn provider_note(choice: &WorkerProviderChoice, sys: &Sys) -> Option<String> {
     match choice {
         WorkerProviderChoice::Passthrough => Some(PASSTHROUGH_WARNING.to_owned()),
         WorkerProviderChoice::Harness(name) => signed_out_hint(name, sys),
@@ -1103,6 +1111,7 @@ async fn run_cloud_init(
     provider_choice: Option<WorkerProviderChoice>,
     harness_model: Option<String>,
     force: bool,
+    interactive: bool,
     worker_service: bool,
     sys: &Sys,
 ) -> CommandResult {
@@ -1127,6 +1136,7 @@ async fn run_cloud_init(
         provider_choice,
         harness_model,
         force_worker_config: force,
+        choose_provider: interactive,
     };
 
     let outcome = match crate::commands::use_mode::switch_to_cloud(&switch_opts, None, sys).await {
@@ -1138,6 +1148,14 @@ async fn run_cloud_init(
 
     if worker_is_passthrough(&sys.home) {
         out.push(PASSTHROUGH_WARNING.to_owned());
+    }
+    if let Ok(cfg) = load_worker_config_summary_for(sys)
+        && cfg.provider == "cloud"
+    {
+        if !interactive {
+            out.push(CLOUD_LEARNING.to_owned());
+        }
+        out.extend(learning_report(&cfg, sys).await.lines());
     }
 
     let mut mcp_only_connect = false;
@@ -1298,12 +1316,19 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             return CommandResult::fail(err);
         }
     };
+    if !is_cloud && provider_choice == Some(WorkerProviderChoice::Cloud) {
+        return CommandResult::fail(vec![
+            "--provider cloud works only with Superaligned Cloud; run `superaligned init --cloud --provider cloud`"
+                .to_owned(),
+        ]);
+    }
     if is_cloud {
         return run_cloud_init(
             &parsed,
             provider_choice,
             harness_model,
             force,
+            !yes && is_interactive(&sys.env),
             crate::commands::service::worker_service_supported(),
             sys,
         )
@@ -1331,7 +1356,7 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             Err(e) => return CommandResult::fail(vec![e.text().to_owned()]),
         },
     };
-    if normalized.is_empty() && crate::commands::init_wizard::is_interactive(&sys.env) {
+    if normalized.is_empty() && is_interactive(&sys.env) {
         return crate::commands::init_wizard::run_interactive(&target, sys).await;
     }
 
@@ -1820,6 +1845,78 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[tokio::test]
+    async fn cloud_learning_needs_cloud_mode_and_ends_with_it() {
+        use crate::commands::use_mode::run_use;
+        use crate::commands::worker::{load_worker_config_summary_for, run_worker};
+
+        let dir = std::env::temp_dir().join(format!("sa-cloud-learn-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".superaligned")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            dir.join(".superaligned/config.toml"),
+            "database_url = \"postgres://u@127.0.0.1:1/x\"\nlisten_port = 18790\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let h = dir.to_string_lossy().into_owned();
+        let sys = Sys {
+            cwd: h.clone(),
+            home: h,
+            env: superaligned_engine::core::compat::Env::new(),
+        };
+        let stub = crate::commands::test_http::serve(|req| {
+            if req.starts_with("GET /api/cloud/v1/me ") {
+                return (200, r#"{"user":{"id":"u1"}}"#.to_owned());
+            }
+            if req.starts_with("GET /v1/learning ") {
+                let doc = serde_json::json!({
+                    "state": "off", "provider": null, "model": null,
+                    "message": "Connect an AI provider to start learning.",
+                    "waiting": 0, "failed": 0, "last_learned_at": null,
+                });
+                return (200, doc.to_string());
+            }
+            (404, "{}".to_owned())
+        })
+        .await;
+
+        let local = run_init(&strs(&["--yes", "--provider", "cloud"]), None, &sys).await;
+        assert_eq!(local.exit_code, 1);
+        assert!(local.err[0].contains("superaligned init --cloud --provider cloud"));
+        let setup = strs(&["setup", "--provider", "cloud"]);
+        let refused = run_worker(&setup, None, &sys).await;
+        assert_eq!(refused.exit_code, 1);
+        assert!(refused.err[0].contains("superaligned login"));
+        assert!(!crate::harness::aclp::worker_config_path(&sys.home).exists());
+
+        let args = [
+            "--cloud",
+            "--url",
+            &stub.url,
+            "--token",
+            "sa_pat_1",
+            "--provider",
+            "cloud",
+            "--no-service",
+            "--no-connect",
+        ];
+        let res = run_init(&strs(&args), None, &sys).await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        let shown = res.out.join("\n");
+        assert!(shown.contains("Connect an AI provider to start learning."));
+        assert!(shown.contains(&format!("{}/settings/inference", stub.url)));
+        let cfg = || load_worker_config_summary_for(&sys).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg().provider, "cloud");
+        assert_eq!(cfg().server_url, stub.url);
+
+        let back = run_use(&strs(&["local"]), None, &sys).await;
+        assert_eq!(back.exit_code, 0, "{:?}", back.err);
+        assert_ne!(cfg().provider, "cloud");
+        assert_eq!(cfg().server_url, "http://127.0.0.1:18790");
+        assert!(back.out.iter().any(|l| l.contains("cloud -> ")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn default_cloud_provider_prefers_first_found_harness() {
         assert_eq!(
@@ -2062,7 +2159,7 @@ mod tests {
             ("--no-instructions".to_owned(), String::new()),
         ];
 
-        let res = run_cloud_init(&parsed, None, None, false, false, &sys).await;
+        let res = run_cloud_init(&parsed, None, None, false, false, false, &sys).await;
         assert_eq!(res.exit_code, 0, "{:?}", res.err);
 
         let joined = res.out.join("\n");

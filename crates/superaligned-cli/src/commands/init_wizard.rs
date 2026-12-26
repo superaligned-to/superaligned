@@ -15,6 +15,9 @@ use superaligned_engine::core::compat::{Env, env_value};
 #[cfg(unix)]
 use superaligned_engine::service::config::load_config_file;
 
+use crate::cloud;
+#[cfg(unix)]
+use crate::cloud::Bearer;
 use crate::commands::embeddings::EmbeddingsChoice;
 use crate::commands::init::{
     self, ANTHROPIC_BASE_URL, ANTHROPIC_DEFAULT_MODEL, GEMINI_API_BASE_URL,
@@ -611,6 +614,52 @@ fn prompt_optional_api_key<IO: TerminalIo + ?Sized>(
     Ok(non_empty_owned(&entered).or_else(|| detected.map(str::to_owned)))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudOffer {
+    pub server_url: String,
+    pub provider: Option<String>,
+}
+
+pub(crate) const CLOUD_LEARNING: &str = "Superaligned Cloud: session text is sent to Superaligned to learn from it. Secrets are removed on this computer first. The AI provider connected in your account is used.";
+
+#[cfg(unix)]
+async fn cloud_offer(sys: &Sys) -> Option<CloudOffer> {
+    let profile = cloud::active(&sys.home)?;
+    let token = Bearer::for_url(&sys.home, &profile.url);
+    let state = cloud::learning(&profile.url, &token).await.ok().flatten()?;
+    Some(CloudOffer {
+        server_url: profile.url,
+        provider: state.provider,
+    })
+}
+
+#[cfg(unix)]
+pub(crate) async fn choose_worker_provider(
+    sys: &Sys,
+) -> Result<WorkerProviderChoice, CommandResult> {
+    let offer = cloud_offer(sys).await;
+    let probes = probe_providers_live(&sys.home, &sys.env).await;
+    let picked = LiveTerminal::enter()
+        .and_then(|mut io| prompt_worker_provider(&mut io, &probes, offer.as_ref()));
+    picked.map_err(|e| match e {
+        PromptError::Cancelled => CommandResult {
+            exit_code: 130,
+            out: Vec::new(),
+            err: vec!["worker setup cancelled".to_owned()],
+        },
+        PromptError::Io(e) => CommandResult::fail(vec![e.to_string()]),
+    })
+}
+
+#[cfg(not(unix))]
+pub(crate) async fn choose_worker_provider(
+    _sys: &Sys,
+) -> Result<WorkerProviderChoice, CommandResult> {
+    Err(CommandResult::fail(vec![
+        "interactive worker setup requires a Unix TTY; pass --provider".to_owned(),
+    ]))
+}
+
 fn default_worker_provider_choice(probes: &ProviderProbes, any_cli_found: bool) -> u8 {
     if any_cli_found {
         0
@@ -632,13 +681,19 @@ fn default_worker_provider_choice(probes: &ProviderProbes, any_cli_found: bool) 
 pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
     io: &mut IO,
     probes: &ProviderProbes,
+    cloud: Option<&CloudOffer>,
 ) -> Result<WorkerProviderChoice, PromptError> {
     let entries = cli_entries_for(probes);
     let any_cli_found = entries.iter().any(|c| c.found);
-    let default_choice = default_worker_provider_choice(probes, any_cli_found);
+    let connected = cloud.and_then(|c| c.provider.as_deref());
+    let default_choice = if connected.is_some() {
+        1
+    } else {
+        default_worker_provider_choice(probes, any_cli_found)
+    };
     let color = io.color();
     let detected_names: Vec<&str> = entries.iter().filter(|c| c.found).map(|c| c.id).collect();
-    let cli_label = if any_cli_found {
+    let cli_label = if any_cli_found && connected.is_none() {
         "Local agent CLI (recommended)"
     } else {
         "Local agent CLI"
@@ -649,9 +704,23 @@ pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
         detected_names.join(", ")
     };
 
+    let mut first = vec![OptionItem::new(0u8, cli_label).hint(cli_hint)];
+    if let Some(offer) = cloud {
+        log::info_to(io, CLOUD_LEARNING, &LogOptions::new())?;
+        let hint = connected.map_or_else(
+            || {
+                let settings = cloud::learning_settings_url(&offer.server_url);
+                format!("connect an AI provider first at {settings}")
+            },
+            |p| format!("{p} is connected"),
+        );
+        let item = OptionItem::new(1u8, "Superaligned Cloud").hint(hint);
+        first.insert(usize::from(connected.is_none()), item);
+    }
+
     let choice = select("Memory extraction")
         .initial_value(default_choice)
-        .option(OptionItem::new(0u8, cli_label).hint(cli_hint))
+        .options(first)
         .option(
             OptionItem::new(2u8, "Claude (Anthropic API)")
                 .hint(env_hint(&probes.anthropic_api_key, "ANTHROPIC_API_KEY")),
@@ -698,6 +767,7 @@ pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
             }
             Ok(WorkerProviderChoice::Harness(picked.to_owned()))
         }
+        1 => Ok(WorkerProviderChoice::Cloud),
         2 => {
             let model = prompt_model_with_presets(
                 io,
@@ -946,7 +1016,7 @@ pub fn prompt_plan<IO: TerminalIo + ?Sized>(
 
     let install_service = prompt_install_service_for(io, std::env::consts::OS, env)?;
 
-    let worker_provider = prompt_worker_provider(io, probes)?;
+    let worker_provider = prompt_worker_provider(io, probes, None)?;
 
     let mut initial_harnesses = Vec::new();
     let mut agent_options = Vec::with_capacity(harnesses.len());
@@ -1758,13 +1828,14 @@ mod tests {
 
         let mut nothing_found = ProviderProbes::default();
         let mut io_none = TestIo::new(b"\x1b[A\x1b[B\r".to_vec()).with_color(true);
-        let fallback =
-            prompt_worker_provider(&mut io_none, &nothing_found).unwrap_or_else(|e| panic!("{e}"));
+        let fallback = prompt_worker_provider(&mut io_none, &nothing_found, None)
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(fallback, WorkerProviderChoice::Passthrough);
         assert!(!io_none.plain_output().contains("ChatGPT"));
 
         let mut io_anth = TestIo::new(b"\x1b[B\r\r\r".to_vec());
-        let anth = prompt_worker_provider(&mut io_anth, &probes).unwrap_or_else(|e| panic!("{e}"));
+        let anth =
+            prompt_worker_provider(&mut io_anth, &probes, None).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             anth,
             WorkerProviderChoice::Anthropic {
@@ -1775,7 +1846,8 @@ mod tests {
         );
 
         let mut io_oai = TestIo::new(b"\x1b[B\x1b[B\r\r\r".to_vec());
-        let oai = prompt_worker_provider(&mut io_oai, &probes).unwrap_or_else(|e| panic!("{e}"));
+        let oai =
+            prompt_worker_provider(&mut io_oai, &probes, None).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             oai,
             WorkerProviderChoice::OpenAi {
@@ -1786,7 +1858,8 @@ mod tests {
         );
 
         let mut io_gem = TestIo::new(b"\x1b[B\x1b[B\x1b[B\r\r\r".to_vec());
-        let gem = prompt_worker_provider(&mut io_gem, &probes).unwrap_or_else(|e| panic!("{e}"));
+        let gem =
+            prompt_worker_provider(&mut io_gem, &probes, None).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             gem,
             WorkerProviderChoice::OpenAi {
@@ -1799,8 +1872,8 @@ mod tests {
         nothing_found.lm_studio_running = true;
         nothing_found.lm_studio_models = vec!["qwen2.5-coder".to_owned()];
         let mut io_lms = TestIo::new(b"\r\r".to_vec());
-        let lms =
-            prompt_worker_provider(&mut io_lms, &nothing_found).unwrap_or_else(|e| panic!("{e}"));
+        let lms = prompt_worker_provider(&mut io_lms, &nothing_found, None)
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             lms,
             WorkerProviderChoice::OpenAi {
@@ -1815,7 +1888,7 @@ mod tests {
             ..ProviderProbes::default()
         };
         let mut io_empty_local = TestIo::new(b"\r\r\r".to_vec());
-        let fallback_ollama = prompt_worker_provider(&mut io_empty_local, &empty_local)
+        let fallback_ollama = prompt_worker_provider(&mut io_empty_local, &empty_local, None)
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             fallback_ollama,
@@ -1827,7 +1900,8 @@ mod tests {
         );
 
         let mut io_or = TestIo::new(b"\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r\r\r".to_vec());
-        let or = prompt_worker_provider(&mut io_or, &probes).unwrap_or_else(|e| panic!("{e}"));
+        let or =
+            prompt_worker_provider(&mut io_or, &probes, None).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             or,
             WorkerProviderChoice::OpenAi {
@@ -1842,7 +1916,7 @@ mod tests {
                 .to_vec(),
         );
         let custom =
-            prompt_worker_provider(&mut io_custom, &probes).unwrap_or_else(|e| panic!("{e}"));
+            prompt_worker_provider(&mut io_custom, &probes, None).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             custom,
             WorkerProviderChoice::OpenAi {
@@ -1853,9 +1927,42 @@ mod tests {
         );
 
         let mut io_off = TestIo::new(b"\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r".to_vec());
-        let off = prompt_worker_provider(&mut io_off, &probes).unwrap_or_else(|e| panic!("{e}"));
+        let off =
+            prompt_worker_provider(&mut io_off, &probes, None).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(off, WorkerProviderChoice::Passthrough);
         assert!(io_off.plain_output().contains("raw capture only"));
+    }
+
+    #[test]
+    fn cloud_learning_comes_first_only_when_the_account_has_a_provider() {
+        let offer = |provider: Option<&str>| CloudOffer {
+            server_url: "https://cloud.example".to_owned(),
+            provider: provider.map(str::to_owned),
+        };
+        let pick = |keys: &[u8], cloud: Option<&CloudOffer>| {
+            let mut io = TestIo::new(keys.to_vec());
+            let choice = prompt_worker_provider(&mut io, &sample_probes(), cloud)
+                .unwrap_or_else(|e| panic!("{e}"));
+            (choice, io.plain_output())
+        };
+        let claude = WorkerProviderChoice::Harness("claude-code".to_owned());
+
+        let (choice, shown) = pick(b"\r", Some(&offer(Some("anthropic"))));
+        assert_eq!(choice, WorkerProviderChoice::Cloud);
+        assert!(shown.find("Superaligned Cloud") < shown.find("Local agent CLI"));
+
+        let (choice, _) = pick(b"\x1b[B\r\r", Some(&offer(Some("anthropic"))));
+        assert_eq!(choice, claude);
+
+        let (choice, _) = pick(b"\r\r", Some(&offer(None)));
+        assert_eq!(choice, claude);
+
+        let (choice, shown) = pick(b"\x1b[B\r", Some(&offer(None)));
+        assert_eq!(choice, WorkerProviderChoice::Cloud);
+        assert!(shown.contains("https://cloud.example/settings/inference"));
+
+        let (_, shown) = pick(b"\r\r", None);
+        assert!(!shown.contains("Superaligned Cloud"));
     }
 
     #[test]
@@ -1863,7 +1970,7 @@ mod tests {
         let none = ProviderProbes::default();
         let mut io_none = TestIo::new(b"\r".to_vec());
         let picked_none =
-            prompt_worker_provider(&mut io_none, &none).unwrap_or_else(|e| panic!("{e}"));
+            prompt_worker_provider(&mut io_none, &none, None).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(picked_none, WorkerProviderChoice::Passthrough);
         let rendered_none = io_none.plain_output();
         assert!(!rendered_none.contains("Local agent CLI (recommended)"));
@@ -1874,8 +1981,8 @@ mod tests {
             ..ProviderProbes::default()
         };
         let mut io_anth = TestIo::new(b"\r\r\r".to_vec());
-        let picked_anth =
-            prompt_worker_provider(&mut io_anth, &with_anth).unwrap_or_else(|e| panic!("{e}"));
+        let picked_anth = prompt_worker_provider(&mut io_anth, &with_anth, None)
+            .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             picked_anth,
             WorkerProviderChoice::Anthropic {
@@ -1891,7 +1998,7 @@ mod tests {
         };
         let mut io_oai = TestIo::new(b"\r\r\r".to_vec());
         let picked_oai =
-            prompt_worker_provider(&mut io_oai, &with_oai).unwrap_or_else(|e| panic!("{e}"));
+            prompt_worker_provider(&mut io_oai, &with_oai, None).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             picked_oai,
             WorkerProviderChoice::OpenAi {
@@ -1907,7 +2014,7 @@ mod tests {
         };
         let mut io_gem = TestIo::new(b"\r\r\r".to_vec());
         let picked_gem =
-            prompt_worker_provider(&mut io_gem, &with_gem).unwrap_or_else(|e| panic!("{e}"));
+            prompt_worker_provider(&mut io_gem, &with_gem, None).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             picked_gem,
             WorkerProviderChoice::OpenAi {
@@ -1923,7 +2030,7 @@ mod tests {
         };
         let mut io_or = TestIo::new(b"\r\r\r".to_vec());
         let picked_or =
-            prompt_worker_provider(&mut io_or, &with_or).unwrap_or_else(|e| panic!("{e}"));
+            prompt_worker_provider(&mut io_or, &with_or, None).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             picked_or,
             WorkerProviderChoice::OpenAi {

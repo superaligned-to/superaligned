@@ -11,25 +11,24 @@ use superaligned_engine::core::compat::{Env, state_dir};
 use superaligned_engine::service::config::read_config_path;
 
 use crate::args::{has, last_of, parse_long};
-use crate::cloud::Bearer;
+use crate::cloud::{Bearer, LEARNING_NEEDS_CLOUD, can_learn_at};
 use crate::commands::config::{
     format_min_relevance, load_effective_worker_config, on_off, parse_bool_value,
     parse_curator_mode, parse_min_relevance, parse_positive_u64, parse_positive_usize,
     resolve_worker_config_path, str_field, validate_curator_base_url,
 };
 use crate::commands::doctor::harness::missing_aclp_hooks;
-#[cfg(unix)]
-use crate::commands::init::write_worker_config_preserving;
 use crate::commands::init::{
     ANTHROPIC_BASE_URL, ANTHROPIC_DEFAULT_MODEL, DEFAULT_LISTEN_PORT, PASSTHROUGH_WARNING,
     WorkerFeatureOptions, WorkerProviderChoice, listen_port_from_config,
     parse_worker_harness_provider, validate_llm_base_url,
     write_worker_config_preserving_with_options,
 };
-use crate::commands::init_wizard::{is_interactive, signed_out_hint};
-#[cfg(unix)]
-use crate::commands::init_wizard::{probe_providers_live, prompt_worker_provider};
+use crate::commands::init_wizard::{
+    CLOUD_LEARNING, choose_worker_provider, is_interactive, signed_out_hint,
+};
 use crate::commands::service::find_worker_binary;
+use crate::commands::use_mode::set_worker_server_url;
 use crate::daemon::worker_log_path;
 use crate::harness::aclp::{DEFAULT_ACLP_PORT, aclp_endpoint};
 use crate::harness::settings::{env_trimmed, read_settings, read_worker_token};
@@ -1093,65 +1092,6 @@ fn resolved_listen_port(explicit_config: Option<&str>, sys: &Sys) -> u16 {
         .unwrap_or(DEFAULT_LISTEN_PORT)
 }
 
-#[cfg(unix)]
-async fn run_setup_interactive(explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let probes = probe_providers_live(&sys.home, &sys.env).await;
-    let choice = {
-        let mut session = match rprompts::LiveTerminal::enter() {
-            Ok(t) => t,
-            Err(rprompts::PromptError::Io(e)) => return CommandResult::fail(vec![e.to_string()]),
-            Err(rprompts::PromptError::Cancelled) => {
-                return CommandResult::fail(vec!["cancelled".to_owned()]);
-            }
-        };
-        match prompt_worker_provider(&mut session, &probes) {
-            Ok(c) => c,
-            Err(rprompts::PromptError::Cancelled) => {
-                return CommandResult {
-                    exit_code: 130,
-                    out: Vec::new(),
-                    err: vec!["worker setup cancelled".to_owned()],
-                };
-            }
-            Err(rprompts::PromptError::Io(e)) => return CommandResult::fail(vec![e.to_string()]),
-        }
-    };
-    let port = resolved_listen_port(explicit_config, sys);
-    match write_worker_config_preserving(&sys.home, port, Some(&choice), None, None, None) {
-        Ok(wp) => {
-            let mut out = vec![format!("wrote {wp} (mode 600)")];
-            match &choice {
-                WorkerProviderChoice::OpenAi {
-                    base_url, model, ..
-                } => out.push(format!("provider: openai ({base_url}, model: {model})")),
-                WorkerProviderChoice::Anthropic {
-                    base_url, model, ..
-                } => out.push(format!("provider: anthropic ({base_url}, model: {model})")),
-                WorkerProviderChoice::Harness(name) => out.push(format!("provider: {name}")),
-                WorkerProviderChoice::Passthrough => {
-                    out.push("provider: passthrough".to_owned());
-                    out.push(PASSTHROUGH_WARNING.to_owned());
-                }
-            }
-            out.push(
-                "next: run `superaligned service restart` (or `superaligned service install`) to apply changes"
-                    .to_owned(),
-            );
-            CommandResult::ok(out)
-        }
-        Err(e) => CommandResult::fail(vec![e]),
-    }
-}
-
-#[cfg(not(unix))]
-async fn run_setup_interactive(_explicit_config: Option<&str>, _sys: &Sys) -> CommandResult {
-    let mut err = vec![
-        "interactive worker setup requires a Unix TTY; pass flags such as --provider openai --llm-base-url <url> --llm-model <model>".to_owned(),
-    ];
-    err.extend(worker_setup_usage());
-    CommandResult::fail(err)
-}
-
 async fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(worker_setup_usage());
@@ -1164,31 +1104,39 @@ async fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) ->
             return CommandResult::fail(err);
         }
     };
-    if args.is_empty() {
-        if is_interactive(&sys.env) {
-            return run_setup_interactive(explicit_config, sys).await;
-        }
-        let mut err = vec![
-            "worker setup requires an interactive TTY or explicit flags (e.g. --provider openai --llm-base-url <url> --llm-model <model>)"
-                .to_owned(),
-        ];
-        err.extend(worker_setup_usage());
-        return CommandResult::fail(err);
-    }
-
-    let provider_choice = match WorkerProviderChoice::from_flags(
-        args.provider.as_deref(),
-        args.llm_base_url.as_deref(),
-        args.llm_model.as_deref(),
-        args.llm_api_key.as_deref(),
-    ) {
-        Ok(choice) => choice,
-        Err(e) => {
-            let mut err = vec![e];
+    let provider_choice = if args.is_empty() {
+        if !is_interactive(&sys.env) {
+            let mut err = vec![
+                "worker setup requires an interactive TTY or explicit flags (e.g. --provider openai --llm-base-url <url> --llm-model <model>)"
+                    .to_owned(),
+            ];
             err.extend(worker_setup_usage());
             return CommandResult::fail(err);
         }
+        match choose_worker_provider(sys).await {
+            Ok(choice) => Some(choice),
+            Err(res) => return res,
+        }
+    } else {
+        match WorkerProviderChoice::from_flags(
+            args.provider.as_deref(),
+            args.llm_base_url.as_deref(),
+            args.llm_model.as_deref(),
+            args.llm_api_key.as_deref(),
+        ) {
+            Ok(choice) => choice,
+            Err(e) => {
+                let mut err = vec![e];
+                err.extend(worker_setup_usage());
+                return CommandResult::fail(err);
+            }
+        }
     };
+    let cloud = crate::cloud::active(&sys.home)
+        .filter(|_| provider_choice == Some(WorkerProviderChoice::Cloud));
+    if provider_choice == Some(WorkerProviderChoice::Cloud) && cloud.is_none() {
+        return CommandResult::fail(vec![LEARNING_NEEDS_CLOUD.to_owned()]);
+    }
     let port = resolved_listen_port(explicit_config, sys);
     let feature_opts = WorkerFeatureOptions {
         inject_max_items: args.inject_max_items,
@@ -1217,6 +1165,11 @@ async fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) ->
         Ok(p) => p,
         Err(e) => return CommandResult::fail(vec![e]),
     };
+    if let Some(profile) = cloud
+        && let Err(e) = set_worker_server_url(&sys.home, &profile.url)
+    {
+        return CommandResult::fail(vec![e]);
+    }
 
     let wrote = if cfg!(unix) {
         format!("wrote {wp} (mode 600)")
@@ -1238,7 +1191,15 @@ async fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) ->
                 } else {
                     out.push(format!("provider: {name}"));
                 }
-                out.extend(signed_out_hint(name, sys));
+                if !args.is_empty() {
+                    out.extend(signed_out_hint(name, sys));
+                }
+            }
+            WorkerProviderChoice::Cloud => {
+                out.push("provider: cloud".to_owned());
+                if !args.is_empty() {
+                    out.push(CLOUD_LEARNING.to_owned());
+                }
             }
             WorkerProviderChoice::Passthrough => {
                 out.push("provider: passthrough".to_owned());
@@ -1308,6 +1269,19 @@ async fn check_provider_directly(
     match cfg.provider.as_str() {
         "passthrough" => {
             out.push(PASSTHROUGH_WARNING.to_owned());
+        }
+        "cloud" => {
+            let report = learning_report(cfg, sys).await;
+            match report.problem {
+                None => out.push(format!(
+                    "provider: cloud learning is on at {}",
+                    cfg.server_url
+                )),
+                Some(problem) => {
+                    let fix = report.fix.map(|f| format!("; {f}")).unwrap_or_default();
+                    err.push(format!("provider: {problem}{fix}"));
+                }
+            }
         }
         "openai" => {
             let Some(ref base) = cfg.llm_base_url else {
@@ -1514,7 +1488,11 @@ fn format_worker_check_failure(
     format!("superaligned-worker check failed: exited with {status}")
 }
 
-fn validate_worker_summary_config(cfg: &WorkerConfigSummary, err: &mut Vec<String>) -> bool {
+fn validate_worker_summary_config(
+    cfg: &WorkerConfigSummary,
+    home: &str,
+    err: &mut Vec<String>,
+) -> bool {
     let mut cfg_ok = true;
     if url::Url::parse(&cfg.server_url).is_err() {
         err.push(format!("config: invalid server_url {:?}", cfg.server_url));
@@ -1551,6 +1529,11 @@ fn validate_worker_summary_config(cfg: &WorkerConfigSummary, err: &mut Vec<Strin
             err.push(format!("config: {e}"));
             cfg_ok = false;
         }
+    } else if cfg.provider == "cloud" {
+        if !can_learn_at(Some(Path::new(home)), &cfg.server_url) {
+            err.push(format!("config: {LEARNING_NEEDS_CLOUD}"));
+            cfg_ok = false;
+        }
     } else if cfg.provider != "passthrough"
         && parse_worker_harness_provider(&cfg.provider).is_none()
     {
@@ -1585,7 +1568,7 @@ async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
             "config: missing {}; run `superaligned worker setup`",
             cfg.path.display()
         ));
-    } else if validate_worker_summary_config(&cfg, &mut err) {
+    } else if validate_worker_summary_config(&cfg, &sys.home, &mut err) {
         if cfg.exists {
             out.push(format!(
                 "config: valid ({}, provider: {})",
