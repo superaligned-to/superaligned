@@ -3,11 +3,11 @@ use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::TryStreamExt;
-use tokio_postgres::types::ToSql;
-use tokio_postgres::{Client, Row};
+use tokio_postgres::Row;
 
 use crate::core::search::vector::{VectorHit, decode_unit_f16_le};
 use crate::store::port::{EntityVectorHit, StoreError};
+use crate::store::postgres::client::{Client, Param};
 use crate::store::postgres::embeddings::{CURRENT, LABEL, SCAN_ENTITIES, SCAN_IDS};
 use crate::store::postgres::store_error;
 use crate::store::schema;
@@ -201,13 +201,10 @@ impl Scan {
     pub(super) async fn stream(
         client: &Client,
         sql: &str,
-        params: &[&(dyn ToSql + Sync)],
+        params: &[&dyn Param],
         mut visit: impl FnMut(&Row),
     ) -> Result<(), StoreError> {
-        let rows = client
-            .query_raw(sql, params.iter().copied())
-            .await
-            .map_err(store_error)?;
+        let rows = client.query_raw(sql, params).await.map_err(store_error)?;
         let mut rows = pin!(rows);
         while let Some(row) = rows.try_next().await.map_err(store_error)? {
             visit(&row);

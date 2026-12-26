@@ -6,6 +6,7 @@ use tokio_postgres::error::SqlState;
 
 use crate::core::ontology::{GraphOntology, METAMODEL_GRAPH, OntologyRef};
 
+use super::client::Client;
 use super::{BEGIN, Backend, COMMIT, Pool, PostgresStorage, PostgresStore, ROLLBACK, store_error};
 use crate::store::port::StoreError;
 use crate::store::schema::{
@@ -207,11 +208,7 @@ impl Graphs {
         }
     }
 
-    async fn allocate_schema(
-        &self,
-        client: &tokio_postgres::Client,
-        name: &str,
-    ) -> Result<String, StoreError> {
+    async fn allocate_schema(&self, client: &Client, name: &str) -> Result<String, StoreError> {
         let base = self.default.schema();
         let preferred = format!("{base}_g_{name}");
         if !schema::schema_name_is_valid(name) || !schema::schema_name_is_valid(&preferred) {

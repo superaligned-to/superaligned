@@ -4,8 +4,8 @@ use crate::core::graph::build::graph_facts;
 use crate::core::types::{MemoryFile, MemoryStatus, MemoryWrite};
 use serde_json::Value;
 use tokio_postgres::row::Row;
-use tokio_postgres::types::ToSql;
 
+use super::client::Param;
 use super::derive::{Change, Scope};
 use super::record::{COUNTER_COLUMNS, Counters, NODE_COLUMNS, RECORDS, file_of, node_of, split};
 use super::{Backend, EPOCH_ISO, namespace_of, store_error};
@@ -39,7 +39,7 @@ impl Backend {
     pub(super) async fn records(
         &self,
         filter: &str,
-        params: &[&(dyn ToSql + Sync)],
+        params: &[&dyn Param],
     ) -> Result<Vec<MemoryFile>, StoreError> {
         self.settled().await?;
         self.raw_records(filter, params).await
@@ -48,7 +48,7 @@ impl Backend {
     pub(super) async fn raw_records(
         &self,
         filter: &str,
-        params: &[&(dyn ToSql + Sync)],
+        params: &[&dyn Param],
     ) -> Result<Vec<MemoryFile>, StoreError> {
         let sql = format!("select {NODE_COLUMNS}, {COUNTER_COLUMNS} from {RECORDS}{filter}");
         let rows = self

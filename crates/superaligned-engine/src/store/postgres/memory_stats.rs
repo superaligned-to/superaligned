@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
-use tokio_postgres::types::ToSql;
 
+use super::client::Param;
 use super::*;
 use crate::store::port::{
     AgentReuseRow, CrossHarnessFlowRow, DailyReuseRow, GraphEventQuery, GraphEventRecord,
@@ -1015,8 +1015,7 @@ impl Backend {
              kind, actor, agent, session_key, workspace, targets, payload::text \
              from graph_events where id > $1 and (kind <> $2 or actor = $3)",
         );
-        let mut params: Vec<&(dyn ToSql + Sync)> =
-            vec![&query.after_id, &OWNER_ONLY_EVENT, &query.reader];
+        let mut params: Vec<&dyn Param> = vec![&query.after_id, &OWNER_ONLY_EVENT, &query.reader];
         let kinds = &query.kinds;
         if !kinds.is_empty() {
             params.push(kinds);

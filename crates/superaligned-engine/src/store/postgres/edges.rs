@@ -4,8 +4,8 @@ use crate::core::graph::types::Edge;
 use crate::core::types::MemoryFile;
 use serde_json::{Map, Value};
 use tokio_postgres::row::Row;
-use tokio_postgres::types::ToSql;
 
+use super::client::Param;
 use super::nodes::versions_at;
 use super::record::{json, object};
 use super::stage::Staged;
@@ -369,7 +369,7 @@ impl PostgresStorage {
         let limit_i64 = limit.map(|cap| i64::try_from(cap).unwrap_or(i64::MAX));
         let offset_i64 = offset.map(|skip| i64::try_from(skip).unwrap_or(i64::MAX));
         let mut conds: Vec<String> = Vec::new();
-        let mut params: Vec<&(dyn ToSql + Sync)> = Vec::new();
+        let mut params: Vec<&dyn Param> = Vec::new();
         if let Some(ref r) = rev {
             params.push(r);
             let p = params.len();

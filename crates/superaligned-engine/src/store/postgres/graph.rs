@@ -1,9 +1,8 @@
 use crate::core::graph::build::{GraphFacts, graph_facts};
 use crate::core::types::MemoryFile;
-use tokio_postgres::Client;
 use tokio_postgres::row::Row;
-use tokio_postgres::types::ToSql;
 
+use super::client::{Client, Param};
 use super::stage::Staged;
 use super::{Backend, PostgresStorage, store_error};
 use crate::store::port::StoreError;
@@ -166,7 +165,7 @@ impl Backend {
     pub(super) async fn facts_where(
         &self,
         filter: &str,
-        params: &[&(dyn ToSql + Sync)],
+        params: &[&dyn Param],
     ) -> Result<Vec<GraphFacts>, StoreError> {
         let rows = self
             .raw_client()

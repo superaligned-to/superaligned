@@ -719,3 +719,56 @@ async fn rename_merges_overlapping_token_grants_and_rejects_metamodel_as_default
     drop((alpha, onto));
     finish(&url, &schema, store).await;
 }
+
+#[tokio::test]
+async fn a_rolled_back_transaction_leaves_its_connection_in_the_right_graph() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let here = open_postgres_storage(PostgresOptions {
+        url: url.clone(),
+        schema: Some(schema.clone()),
+        pool_max: Some(1),
+    })
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let graphs = Graphs::new(here.clone());
+    let there = graphs
+        .create_graph("there")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    for store in [&here, &there] {
+        put(store, "mem-1", store.graph()).await;
+    }
+    let session = "select pg_backend_pid()::bigint where $1 = ''";
+    let in_graph =
+        "select count(*) from pg_namespace where nspname = current_schema() and nspname = $1";
+    let pid = count(&here, session, "").await;
+
+    for last_step in ["select 1", "select 1 / 0"] {
+        for (last, store) in [(&here, &there), (&there, &here)] {
+            assert_eq!(content(last, "mem-1").await.as_deref(), Some(last.graph()));
+            let undone = store
+                .backend()
+                .transaction_result(|| async {
+                    put(store, "mem-2", "undone").await;
+                    let client = store.backend().active_client()?;
+                    client
+                        .execute(last_step, &[])
+                        .await
+                        .map_err(super::store_error)?;
+                    Err::<(), _>(crate::store::port::StoreError::message("undo"))
+                })
+                .await;
+            assert!(undone.is_err());
+            for next in [store, last, store] {
+                assert_eq!(count(next, in_graph, next.schema()).await, 1);
+                assert_eq!(content(next, "mem-1").await.as_deref(), Some(next.graph()));
+                assert_eq!(content(next, "mem-2").await, None);
+            }
+        }
+    }
+    assert_eq!(count(&here, session, "").await, pid);
+    assert_eq!(graphs.drop_graph("there").await.ok(), Some(true));
+    finish(&url, &schema, here).await;
+}

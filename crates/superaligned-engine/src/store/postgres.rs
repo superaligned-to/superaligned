@@ -4,6 +4,7 @@ mod accounts_tests;
 mod aliases;
 #[cfg(test)]
 mod aliases_tests;
+pub(crate) mod client;
 mod derive;
 #[cfg(test)]
 mod derive_tests;
@@ -48,7 +49,7 @@ use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_postgres::config::SslMode;
-use tokio_postgres::{Client, Config, NoTls};
+use tokio_postgres::{Config, NoTls};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
 use crate::core::graph::build::GraphFacts;
@@ -60,6 +61,7 @@ use crate::core::telemetry;
 use crate::store::port::{
     BatchReads, Candidates, LockedWork, MemoryPatch, StorageLike, StoreError,
 };
+use crate::store::postgres::client::Client;
 use crate::store::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA};
 
 const EPOCH_ISO: &str = "1970-01-01T00:00:00.000Z";
@@ -481,13 +483,13 @@ impl Pool {
             SslMode::Disable => {
                 let (client, connection) = config.connect(NoTls).await.map_err(store_error)?;
                 self.spawn_connection(connection);
-                Ok(client)
+                Ok(Client::new(client))
             }
             _ => {
                 let connector = MakeRustlsConnect::new(tls_config(verified, rootcert.as_deref())?);
                 let (client, connection) = config.connect(connector).await.map_err(store_error)?;
                 self.spawn_connection(connection);
-                Ok(client)
+                Ok(Client::new(client))
             }
         }
     }

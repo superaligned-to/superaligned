@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
-use tokio_postgres::Client;
-
 use crate::store::port::StoreError;
+use crate::store::postgres::client::Client;
 use crate::store::postgres::{describe_error, store_error};
 
 pub const DEFAULT_SCHEMA: &str = "memory";
@@ -173,7 +172,7 @@ async fn run(client: &Client, sql: &str) -> Result<(), StoreError> {
     client.batch_execute(sql).await.map_err(store_error)
 }
 
-pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, StoreError> {
+pub(crate) async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, StoreError> {
     validate_schema_name(schema)?;
     client
         .execute(ADVISORY_XACT_LOCK, &[&migrate_lock_key(schema)])
@@ -237,7 +236,7 @@ pub async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String, Store
     Ok(identity)
 }
 
-pub async fn has_entity_index(client: &Client) -> Result<bool, StoreError> {
+pub(crate) async fn has_entity_index(client: &Client) -> Result<bool, StoreError> {
     Ok(client
         .query_one(ENTITY_INDEX_IS_VALID, &[])
         .await
@@ -245,7 +244,7 @@ pub async fn has_entity_index(client: &Client) -> Result<bool, StoreError> {
         .get(0))
 }
 
-pub async fn build_entity_index(client: &Client, schema: &str) -> Result<(), StoreError> {
+pub(crate) async fn build_entity_index(client: &Client, schema: &str) -> Result<(), StoreError> {
     let key = format!("memory:entity-index:{schema}");
     let locked: bool = client
         .query_one(TRY_ADVISORY_LOCK, &[&key])
@@ -281,7 +280,7 @@ async fn vector_schema(client: &Client) -> Result<Option<String>, StoreError> {
         .map(|row| row.get(0)))
 }
 
-pub async fn detect_pgvector(client: &Client) -> Result<Option<String>, StoreError> {
+pub(crate) async fn detect_pgvector(client: &Client) -> Result<Option<String>, StoreError> {
     if let Some(vs) = vector_schema(client).await? {
         return Ok(Some(vs));
     }
@@ -316,7 +315,7 @@ pub async fn detect_pgvector(client: &Client) -> Result<Option<String>, StoreErr
     vector_schema(client).await
 }
 
-pub async fn add_vector_column(client: &Client, vs: &str) -> Result<(), StoreError> {
+pub(crate) async fn add_vector_column(client: &Client, vs: &str) -> Result<(), StoreError> {
     run(
         client,
         &format!(
@@ -329,7 +328,7 @@ pub async fn add_vector_column(client: &Client, vs: &str) -> Result<(), StoreErr
 
 const SELECT_RENAMED_SCHEMAS: &str = "select nspname::text from pg_namespace where nspname in ($1, $2) or starts_with(nspname, $3) or starts_with(nspname, $4)";
 
-pub async fn rename_legacy(client: &Client) -> Result<(), StoreError> {
+pub(crate) async fn rename_legacy(client: &Client) -> Result<(), StoreError> {
     for key in [DEFAULT_SCHEMA, LEGACY_SCHEMA] {
         client
             .execute(ADVISORY_XACT_LOCK, &[&migrate_lock_key(key)])
@@ -410,7 +409,7 @@ pub async fn rename_legacy(client: &Client) -> Result<(), StoreError> {
     Ok(())
 }
 
-pub async fn install_catalog(client: &Client) -> Result<(), StoreError> {
+pub(crate) async fn install_catalog(client: &Client) -> Result<(), StoreError> {
     for statement in CATALOG_STATEMENTS {
         run(client, statement).await?;
     }
