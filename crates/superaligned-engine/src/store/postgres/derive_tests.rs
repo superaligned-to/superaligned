@@ -7,6 +7,7 @@ use crate::core::graph::types::{Edge, Node, NodeKind, entity_node_id, resolved_e
 use crate::core::vocab::{CategoryDef, EdgeDef, EdgeRole, EntityDef, Vocabulary};
 use serde_json::{Map, Value, json};
 
+use super::derive::Change;
 use super::memory_tests::{AT, LATER, count, finish, memory, ok, open, target};
 use super::{DERIVED, PostgresStore};
 use crate::store::port::{MemoryPatch, StorageLike};
@@ -250,7 +251,7 @@ async fn every_write_leaves_the_derived_rows_equal_to_the_assembly() {
 }
 
 #[tokio::test]
-async fn a_write_reads_only_the_records_that_share_its_entity_or_replace_it() {
+async fn a_write_counts_the_records_of_its_entity_instead_of_reading_them() {
     let Some((url, schema)) = target() else {
         return;
     };
@@ -284,13 +285,16 @@ async fn a_write_reads_only_the_records_that_share_its_entity_or_replace_it() {
     }
 
     let backend = store.backend();
-    let read: BTreeSet<String> = ok(backend
-        .facts_around(&["m1".to_owned()], "m1", &["Acme".to_owned()])
-        .await)
-    .into_iter()
-    .map(|f| f.id)
-    .collect();
-    assert_eq!(read, set(&["m1", "related", "replaced", "same-entity"]));
+    let change = Change {
+        id: "m1".to_owned(),
+        before: None,
+        after: None,
+    };
+    let read: BTreeSet<String> = ok(backend.facts_around(&[change]).await)
+        .into_iter()
+        .map(|f| f.id)
+        .collect();
+    assert_eq!(read, set(&["m1", "replaced"]));
     finish(&url, &schema, store).await;
 }
 

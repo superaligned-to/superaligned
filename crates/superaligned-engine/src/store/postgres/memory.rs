@@ -6,7 +6,7 @@ use serde_json::Value;
 use tokio_postgres::row::Row;
 use tokio_postgres::types::ToSql;
 
-use super::derive::Scope;
+use super::derive::{Change, Scope};
 use super::record::{COUNTER_COLUMNS, Counters, NODE_COLUMNS, RECORDS, file_of, node_of, split};
 use super::{Backend, EPOCH_ISO, namespace_of, store_error};
 use crate::store::port::{MemoryPatch, StoreError};
@@ -109,11 +109,11 @@ impl Backend {
         self.graph_put(after).await?;
         self.mark_changed(&node.id);
         self.mark_dirty(true);
-        self.derive(Scope::Around {
-            id: &node.id,
-            before: before.and_then(graph_facts).as_ref(),
-            after: graph_facts(after).as_ref(),
-        })
+        self.derive(Scope::Around(&[Change {
+            id: node.id.clone(),
+            before: before.and_then(graph_facts),
+            after: graph_facts(after),
+        }]))
         .await?;
         if after.frontmatter.status() == Some(MemoryStatus::Forgotten) {
             self.erase_history(&node.id).await?;
@@ -206,11 +206,11 @@ impl Backend {
             self.erase_node(id).await?;
             self.mark_changed(id);
             self.mark_dirty(true);
-            self.derive(Scope::Around {
-                id,
-                before: graph_facts(&before).as_ref(),
+            self.derive(Scope::Around(&[Change {
+                id: id.to_owned(),
+                before: graph_facts(&before),
                 after: None,
-            })
+            }]))
             .await
         })
         .await

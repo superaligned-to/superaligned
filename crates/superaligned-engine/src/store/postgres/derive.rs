@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::core::entity_alias::{AliasEntry, AliasTable, build_alias_table};
-use crate::core::entity_type::{bare_entity_name_in, normalize_entity_name_for_type};
-use crate::core::graph::build::{GraphFacts, assemble};
+use crate::core::entity_type::{bare_entity_name_in, majority_of, normalize_entity_name_for_type};
+use crate::core::graph::build::{BuiltGraph, GraphFacts, assemble, declared_subtype};
 use crate::core::graph::types::{
     Edge, GraphEdge, Node, NodeKind, entity_node_id, resolved_entity_ref,
 };
@@ -31,8 +31,14 @@ const SET_MARK: &str =
 const SPELLINGS: &str = "select entity from graph_nodes where entity is not null union select target from entity_relations";
 
 const AROUND: &str = "n.indexable and n.id in (select unnest($1::text[]) \
-union select id from graph_nodes where superseded_by = $2 or entity = any($3) \
-union select memory_id from entity_relations where target = any($3))";
+union select id from graph_nodes where superseded_by = any($2))";
+
+const VOTES: &str = "with live as (select n.id, n.entity from graph_nodes n join nodes m on m.id = n.id and m.revision_to is null \
+where n.indexable and n.entity is not null and (n.entity = any($1) \
+or n.id in (select memory_id from entity_relations where target = any($1)))) \
+select spelling, count(*)::bigint from (select entity as spelling from live \
+union all select r.target from entity_relations r join live on live.id = r.memory_id) v \
+where spelling = any($1) group by spelling";
 
 pub(super) struct Ontology {
     vocab: Vocabulary,
@@ -40,13 +46,16 @@ pub(super) struct Ontology {
     pub(super) mark: String,
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct Change {
+    pub(super) id: String,
+    pub(super) before: Option<GraphFacts>,
+    pub(super) after: Option<GraphFacts>,
+}
+
 pub(super) enum Scope<'a> {
     All,
-    Around {
-        id: &'a str,
-        before: Option<&'a GraphFacts>,
-        after: Option<&'a GraphFacts>,
-    },
+    Around(&'a [Change]),
 }
 
 #[derive(Default)]
@@ -73,6 +82,11 @@ impl Reach {
 
 type EdgeKey = (String, String, String, Option<String>, Option<String>);
 type EntityKey = (String, String);
+
+struct Entity {
+    name: String,
+    subtype: Option<String>,
+}
 
 fn key_of(edge: &Edge) -> EdgeKey {
     let text = |key: &str| {
@@ -127,6 +141,45 @@ fn named(f: &GraphFacts, resolve: &dyn Fn(&str) -> String) -> Vec<(String, Strin
         .collect()
 }
 
+fn mentioned(
+    built: &BuiltGraph,
+    corpus: &[GraphFacts],
+    resolve: &dyn Fn(&str) -> String,
+) -> BTreeMap<String, Entity> {
+    corpus
+        .iter()
+        .flat_map(|f| named(f, resolve))
+        .filter_map(|(id, name)| {
+            let node = built.nodes.get(&id)?;
+            let subtype = node.subtype.clone();
+            (node.kind == NodeKind::Entity).then_some((id, Entity { name, subtype }))
+        })
+        .collect()
+}
+
+fn elected(
+    votes: &[(String, i64)],
+    resolve: &dyn Fn(&str) -> String,
+    vocab: &Vocabulary,
+) -> BTreeMap<String, Entity> {
+    let mut tally: BTreeMap<String, (String, HashMap<String, usize>)> = BTreeMap::new();
+    for (spelling, count) in votes {
+        let (_, declared) = tally
+            .entry(entity_node_id(spelling, Some(resolve)))
+            .or_insert_with(|| (resolved_entity_ref(spelling, Some(resolve)), HashMap::new()));
+        if let Some(subtype) = declared_subtype(vocab, spelling, Some(resolve)) {
+            *declared.entry(subtype).or_default() += usize::try_from(*count).unwrap_or(0);
+        }
+    }
+    tally
+        .into_iter()
+        .map(|(id, (name, declared))| {
+            let subtype = majority_of(vocab, |prefix| declared.get(prefix).copied().unwrap_or(0));
+            (id, Entity { name, subtype })
+        })
+        .collect()
+}
+
 fn derived_edge(edge: &GraphEdge, from: &str, to: &str, provenance: &Map<String, Value>) -> Edge {
     let mut properties = Map::new();
     properties.insert("confidence".to_owned(), Value::from(edge.confidence));
@@ -176,46 +229,51 @@ impl Backend {
         Ok(())
     }
 
-    async fn corpus(
+    async fn votes(
         &self,
-        scope: &Scope<'_>,
         reach: &Reach,
         aliases: &AliasTable,
         vocab: &Vocabulary,
-    ) -> Result<Vec<GraphFacts>, StoreError> {
-        let resolve = |name: &str| aliases.resolve(name);
-        let Scope::Around { id, after, .. } = scope else {
-            return self.facts_where("n.indexable", &[]).await;
-        };
-        let mut ids = vec![(*id).to_owned()];
-        ids.extend(after.and_then(|f| f.superseded_by.clone()));
-        let mut spellings: Vec<String> = Vec::new();
-        if !reach.bare_names.is_empty() || !reach.raw_names.is_empty() {
-            let rows = self
-                .active_client()?
-                .query(SPELLINGS, &[])
-                .await
-                .map_err(store_error)?;
-            spellings = rows
-                .iter()
-                .map(|row| row.get::<_, String>(0))
-                .filter(|spelling| {
-                    let resolved = resolved_entity_ref(spelling, Some(&resolve));
-                    let bare = bare_entity_name_in(vocab, &resolved);
-                    reach.bare_names.contains(bare) || reach.raw_names.contains(&resolved)
-                })
-                .collect();
+    ) -> Result<Vec<(String, i64)>, StoreError> {
+        if reach.bare_names.is_empty() && reach.raw_names.is_empty() {
+            return Ok(Vec::new());
         }
-        self.facts_around(&ids, id, &spellings).await
+        let resolve = |name: &str| aliases.resolve(name);
+        let client = self.active_client()?;
+        let spellings: Vec<String> = client
+            .query(SPELLINGS, &[])
+            .await
+            .map_err(store_error)?
+            .iter()
+            .map(|row| row.get::<_, String>(0))
+            .filter(|spelling| {
+                let resolved = resolved_entity_ref(spelling, Some(&resolve));
+                let bare = bare_entity_name_in(vocab, &resolved);
+                reach.bare_names.contains(bare) || reach.raw_names.contains(&resolved)
+            })
+            .collect();
+        if spellings.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = client
+            .query(VOTES, &[&spellings])
+            .await
+            .map_err(store_error)?;
+        Ok(rows.iter().map(|row| (row.get(0), row.get(1))).collect())
     }
 
     pub(super) async fn facts_around(
         &self,
-        ids: &[String],
-        id: &str,
-        spellings: &[String],
+        changes: &[Change],
     ) -> Result<Vec<GraphFacts>, StoreError> {
-        self.facts_where(AROUND, &[&ids, &id, &spellings]).await
+        let own: Vec<&str> = changes.iter().map(|c| c.id.as_str()).collect();
+        let mut ids = own.clone();
+        ids.extend(
+            changes
+                .iter()
+                .filter_map(|c| c.after.as_ref()?.superseded_by.as_deref()),
+        );
+        self.facts_where(AROUND, &[&ids, &own]).await
     }
 
     async fn held_nodes(
@@ -230,7 +288,7 @@ impl Backend {
         );
         let rows = match scope {
             Scope::All => client.query(&base, &[]).await,
-            Scope::Around { .. } => {
+            Scope::Around(_) => {
                 let query_names = reach.query_names(vocab);
                 let names: Vec<&str> = query_names.iter().map(String::as_str).collect();
                 client
@@ -278,7 +336,7 @@ impl Backend {
         );
         let rows = match scope {
             Scope::All => client.query(&base, &[]).await,
-            Scope::Around { .. } => {
+            Scope::Around(_) => {
                 let query_names = reach.query_names(vocab);
                 let names: Vec<&str> = query_names.iter().map(String::as_str).collect();
                 client
@@ -326,13 +384,14 @@ impl Backend {
         );
         let rows = match scope {
             Scope::All => client.query(&base, &[]).await,
-            Scope::Around { id, .. } => {
+            Scope::Around(changes) => {
+                let ids: Vec<&str> = changes.iter().map(|c| c.id.as_str()).collect();
                 client
                     .query(
                         &format!(
-                            "{base} and (src = $1 or dst = $1 or (properties->>'origin' = $1 and src = any($2)))"
+                            "{base} and (src = any($1) or dst = any($1) or (properties->>'origin' = any($1) and src = any($2)))"
                         ),
-                        &[id, &entities],
+                        &[&ids, &entities],
                     )
                     .await
             }
@@ -346,8 +405,8 @@ impl Backend {
             return Ok(());
         };
         self.mark_derived(&ontology.mark);
-        if let Scope::Around { before, after, .. } = &scope
-            && before == after
+        if let Scope::Around(changes) = &scope
+            && changes.iter().all(|c| c.before == c.after)
         {
             return Ok(());
         }
@@ -366,8 +425,12 @@ impl Backend {
         let aliases = merged(self.aliases().await?);
         let resolve = |name: &str| aliases.resolve(name);
         let mut reach = Reach::default();
-        if let Scope::Around { before, after, .. } = &scope {
-            for f in before.iter().chain(after.iter()) {
+        let own: HashSet<&str> = match &scope {
+            Scope::All => HashSet::new(),
+            Scope::Around(changes) => changes.iter().map(|c| c.id.as_str()).collect(),
+        };
+        if let Scope::Around(changes) = &scope {
+            for f in changes.iter().flat_map(|c| [&c.before, &c.after]).flatten() {
                 for (_, name) in named(f, &resolve) {
                     let bare = bare_entity_name_in(vocab, &name).to_owned();
                     reach.raw_names.insert(name);
@@ -375,18 +438,28 @@ impl Backend {
                 }
             }
         }
-        let mut corpus = self.corpus(&scope, &reach, &aliases, vocab).await?;
+        let mut corpus = match &scope {
+            Scope::All => self.facts_where("n.indexable", &[]).await?,
+            Scope::Around(changes) => self.facts_around(changes).await?,
+        };
         corpus.sort_by(|a, b| (&a.namespace, &a.id).cmp(&(&b.namespace, &b.id)));
         let built = assemble(&corpus, Some(&resolve), vocab);
-        let names: HashMap<String, String> =
-            corpus.iter().flat_map(|f| named(f, &resolve)).collect();
+        let entities = match &scope {
+            Scope::All => mentioned(&built, &corpus, &resolve),
+            Scope::Around(_) => {
+                let votes = self.votes(&reach, &aliases, vocab).await?;
+                elected(&votes, &resolve, vocab)
+            }
+        };
         let thread = vocab
             .edge_for(EdgeRole::Thread)
             .map_or("", |def| def.name.as_str());
         let covers = |edge: &GraphEdge| match &scope {
             Scope::All => true,
-            Scope::Around { id, .. } => {
-                edge.from == *id || edge.to == *id || edge.origin.as_deref() == Some(*id)
+            Scope::Around(_) => {
+                own.contains(edge.from.as_str())
+                    || own.contains(edge.to.as_str())
+                    || edge.origin.as_deref().is_some_and(|id| own.contains(id))
             }
         };
         let provenance: Map<String, Value> =
@@ -402,10 +475,10 @@ impl Backend {
             .collect();
         entity_ids.sort();
         entity_ids.dedup();
-        let entities: Vec<&str> = entity_ids.iter().map(String::as_str).collect();
+        let ends: Vec<&str> = entity_ids.iter().map(String::as_str).collect();
         let mut old: HashMap<EdgeKey, Edge> = HashMap::new();
         let mut gone: Vec<String> = Vec::new();
-        for edge in self.held_edges(&scope, &entities).await? {
+        for edge in self.held_edges(&scope, &ends).await? {
             if let Some(twin) = old.insert(key_of(&edge), edge) {
                 gone.push(twin.id);
             }
@@ -413,33 +486,21 @@ impl Backend {
 
         let mut wanted: Vec<(&str, String, String)> = Vec::new();
         let mut skipped: HashSet<&str> = HashSet::new();
-        for node in built.nodes.values() {
-            if node.kind != NodeKind::Entity {
-                continue;
-            }
-            let Some(raw_name) = names.get(&node.id) else {
-                continue;
-            };
-            let bare_name = bare_entity_name_in(vocab, raw_name).to_owned();
-            if matches!(scope, Scope::Around { .. })
-                && !reach.bare_names.contains(&bare_name)
-                && !reach.raw_names.contains(raw_name)
-            {
-                continue;
-            }
-            let kind = match node.subtype.clone() {
+        for (id, entity) in &entities {
+            let kind = match entity.subtype.clone() {
                 Some(subtype) => Some(subtype),
                 None if ontology.pinned => vocab.fallback_entity().map(str::to_owned),
                 None => Some(String::new()),
             };
             let Some(kind) = kind else {
-                skipped.insert(node.id.as_str());
+                skipped.insert(id.as_str());
                 continue;
             };
-            wanted.push((node.id.as_str(), kind, bare_name));
+            let bare_name = bare_entity_name_in(vocab, &entity.name).to_owned();
+            wanted.push((id.as_str(), kind, bare_name));
         }
 
-        if matches!(scope, Scope::Around { .. }) {
+        if matches!(scope, Scope::Around(_)) {
             let needs_full = wanted.iter().any(|(_, kind, bare_name)| {
                 let key = (kind.clone(), bare_name.clone());
                 (explicit.contains_key(&key) && held.contains_key(&key))

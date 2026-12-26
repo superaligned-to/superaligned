@@ -62,10 +62,17 @@ pub fn normalize_entity_name_for_type<'a>(
 
 #[must_use]
 pub fn majority_subtype(vocab: &Vocabulary, declared: &[String]) -> Option<String> {
+    majority_of(vocab, |prefix| {
+        declared.iter().filter(|d| **d == prefix).count()
+    })
+}
+
+#[must_use]
+pub fn majority_of(vocab: &Vocabulary, votes: impl Fn(&str) -> usize) -> Option<String> {
     let mut best: Option<&str> = None;
     let mut best_count = 0usize;
     for def in vocab.entities() {
-        let count = declared.iter().filter(|d| **d == def.prefix).count();
+        let count = votes(&def.prefix);
         if count > best_count {
             best = Some(&def.prefix);
             best_count = count;

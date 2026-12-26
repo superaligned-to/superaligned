@@ -149,6 +149,15 @@ pub(crate) fn entity_node(id: &str, namespace: &str) -> GraphNode {
     }
 }
 
+pub(crate) fn declared_subtype(
+    vocab: &Vocabulary,
+    entity_ref: &str,
+    resolve: Option<&dyn Fn(&str) -> String>,
+) -> Option<String> {
+    classify_entity_subtype_in(vocab, entity_ref)
+        .or_else(|| classify_entity_subtype_in(vocab, &resolved_entity_ref(entity_ref, resolve)))
+}
+
 pub(crate) fn raw_link(
     from: &GraphFacts,
     kind: &str,
@@ -215,10 +224,10 @@ pub fn assemble<F: Borrow<GraphFacts>>(
             let (entity, subtype) = entities
                 .entry(entity_ref)
                 .or_insert_with(|| {
-                    let subtype = classify_entity_subtype_in(vocab, entity_ref).or_else(|| {
-                        classify_entity_subtype_in(vocab, &resolved_entity_ref(entity_ref, resolve))
-                    });
-                    (entity_node_id(entity_ref, resolve), subtype)
+                    (
+                        entity_node_id(entity_ref, resolve),
+                        declared_subtype(vocab, entity_ref, resolve),
+                    )
                 })
                 .clone();
             if !nodes.contains_key(&entity) {
@@ -232,10 +241,7 @@ pub fn assemble<F: Borrow<GraphFacts>>(
                 if !nodes.contains_key(&to) {
                     nodes.insert(to.clone(), entity_node(&to, &f.namespace));
                 }
-                let target_subtype = classify_entity_subtype_in(vocab, target).or_else(|| {
-                    classify_entity_subtype_in(vocab, &resolved_entity_ref(target, resolve))
-                });
-                if let Some(subtype) = target_subtype {
+                if let Some(subtype) = declared_subtype(vocab, target, resolve) {
                     declared.entry(to.clone()).or_default().push(subtype);
                 }
                 let mut edge = GraphEdge::relation(entity.clone(), to, label, id)
