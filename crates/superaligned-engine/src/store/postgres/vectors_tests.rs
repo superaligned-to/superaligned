@@ -1,11 +1,14 @@
+use std::sync::Arc;
+
 use crate::core::graph::types::Node;
 use crate::core::search::vector::{VectorHit, encode_f16_le, l2_normalize};
 use serde_json::json;
 
+use super::held::Set;
 use super::memory_tests::{count, fields, finish, memory, ok, open, target};
 use super::vectors::{Scan, VectorSearch};
 use super::{PostgresStorage, PostgresStore};
-use crate::store::port::{MemoryEmbeddingRow, StorageLike};
+use crate::store::port::{MemoryEmbeddingRow, MemoryPatch, StorageLike, StoreError};
 
 const MODEL: &str = "test-embed";
 
@@ -137,6 +140,110 @@ async fn vector_search_ranks_memories_and_entities_from_postgres() {
             assert!((e.cosine - a.cosine).abs() < 1e-3, "{e:?} vs {a:?}");
         }
     }
+    finish(&url, &schema, store).await;
+}
+
+async fn held(store: &PostgresStore) -> Arc<Set> {
+    ok(store.backend().held_vectors(MODEL).await).unwrap_or_else(|| panic!("nothing is held"))
+}
+
+async fn same_as_a_scan(store: &PostgresStore, ids: &[String]) -> Arc<Set> {
+    let set = held(store).await;
+    let work = ok(store.backend().work_client().await);
+    let client = work.client();
+    for raw in [
+        [1.0, 0.0, 0.2, 0.0],
+        [0.0, 0.3, 1.0, 0.0],
+        [0.1, 0.0, 0.0, 1.0],
+    ] {
+        let q = unit(&raw);
+        let near = ok(Scan.nearest(client, MODEL, &q, ids, 10).await);
+        assert_eq!(set.nearest(&q, ids, 10), near);
+        let ents = ok(Scan.entities(client, MODEL, &q, 10).await);
+        assert_eq!(set.entities(&q, 10), ents);
+    }
+    set
+}
+
+#[tokio::test]
+async fn held_vectors_follow_every_change_and_match_a_scan() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let storage = store.storage();
+    let mut ids = seed(&storage).await;
+    let first = same_as_a_scan(&store, &ids).await;
+    assert!(Arc::ptr_eq(&first, &held(&store).await));
+
+    ok(storage
+        .write_memory(memory("mem-new", json!({}), "Backups run at night"))
+        .await);
+    ids.extend(embed_pending(&storage, &[("Backups", [0.0, 0.4, 1.0, 0.0])]).await);
+    let q = unit(&[0.0, 0.4, 1.0, 0.0]);
+    let near = same_as_a_scan(&store, &ids).await.nearest(&q, &ids, 1);
+    assert_eq!(ids_of(&near), ["mem-new"]);
+
+    let turned = MemoryEmbeddingRow {
+        node_id: "mem-new".to_owned(),
+        content_hash: crate::core::content_hash::sha256_hex("Backups run at night"),
+        model_id: MODEL.to_owned(),
+        dims: 4,
+        vec: encode_f16_le(&unit(&[1.0, 0.0, 0.0, 0.0])).unwrap_or_else(|| panic!("encode")),
+    };
+    ok(storage.upsert_memory_embeddings(&[turned]).await);
+    let near = same_as_a_scan(&store, &ids).await.nearest(&q, &ids, 1);
+    assert_eq!(ids_of(&near), ["mem-pg"]);
+
+    let mut patch = MemoryPatch::new();
+    patch.set("status", "archived");
+    ok(storage.update_memory("mem-pg", &patch, &[]).await);
+    let left = same_as_a_scan(&store, &ids).await.nearest(&q, &ids, 10);
+    assert!(!ids_of(&left).contains(&"mem-pg"));
+
+    ok(storage
+        .add_node(Node {
+            kind: "tool".to_owned(),
+            properties: fields(json!({ "name": "ripgrep" })),
+            ..Node::default()
+        })
+        .await);
+    ids.extend(embed_pending(&storage, &[("ripgrep", [0.0, 0.0, 0.2, 1.0])]).await);
+    let q = unit(&[0.0, 0.0, 0.2, 1.0]);
+    let tool = same_as_a_scan(&store, &ids).await.entities(&q, 1);
+    assert_eq!(tool[0].label, "ripgrep");
+
+    assert!(ok(storage.erase_node(&tool[0].node_id).await));
+    let left = same_as_a_scan(&store, &ids).await.entities(&q, 10);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].label, "superaligned");
+
+    ok(storage.clear_memory_embeddings().await);
+    assert!(held(&store).await.nearest(&q, &ids, 10).is_empty());
+    finish(&url, &schema, store).await;
+}
+
+#[tokio::test]
+async fn a_transaction_reads_its_own_vectors_and_holds_none() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let storage = store.storage();
+    let ids = seed(&storage).await;
+    let before = held(&store).await;
+    let undone: Result<(), StoreError> = store
+        .backend()
+        .transaction_result(|| async {
+            let mut patch = MemoryPatch::new();
+            patch.set("status", "archived");
+            storage.update_memory("mem-fly", &patch, &[]).await?;
+            assert!(store.backend().held_vectors(MODEL).await?.is_none());
+            Err(StoreError::message("undo"))
+        })
+        .await;
+    assert!(undone.is_err());
+    assert!(Arc::ptr_eq(&before, &same_as_a_scan(&store, &ids).await));
     finish(&url, &schema, store).await;
 }
 

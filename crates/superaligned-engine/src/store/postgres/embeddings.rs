@@ -39,13 +39,18 @@ encode(sha256(convert_to(n.content, 'UTF8')), 'hex')) else encode(sha256(convert
     )
 });
 
-pub(super) static CURRENT: LazyLock<String> = LazyLock::new(|| {
+static MATCH: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "from memory_embeddings e join nodes n on n.id = e.node_id and {LIVE} and {} \
-where e.content_hash = {}",
+        "nodes n on n.id = e.node_id and {LIVE} and {} and e.content_hash = {}",
         *EMBEDDABLE, *HASH
     )
 });
+
+pub(super) static CURRENT: LazyLock<String> =
+    LazyLock::new(|| format!("from memory_embeddings e join {} where true", *MATCH));
+
+pub(super) static CHECKED: LazyLock<String> =
+    LazyLock::new(|| format!("memory_embeddings e left join {}", *MATCH));
 
 static LIST_PENDING: LazyLock<String> = LazyLock::new(|| {
     format!(
@@ -164,6 +169,11 @@ impl Backend {
         if ids.is_empty() || limit == 0 || query.is_empty() {
             return Ok(Vec::new());
         }
+        if self.scans_vectors()
+            && let Some(set) = self.held_vectors(model_id).await?
+        {
+            return Ok(set.nearest(query, ids, limit));
+        }
         let work = self.work_client().await?;
         self.vectors()
             .nearest(work.client(), model_id, query, ids, limit)
@@ -179,6 +189,11 @@ impl Backend {
         if ids.is_empty() || query.is_empty() {
             return Ok(Vec::new());
         }
+        if self.scans_vectors()
+            && let Some(set) = self.held_vectors(model_id).await?
+        {
+            return Ok(set.cosines(query, ids));
+        }
         let work = self.work_client().await?;
         self.vectors()
             .cosines(work.client(), model_id, query, ids)
@@ -193,6 +208,11 @@ impl Backend {
     ) -> Result<Vec<EntityVectorHit>, StoreError> {
         if limit == 0 || query.is_empty() {
             return Ok(Vec::new());
+        }
+        if self.scans_vectors()
+            && let Some(set) = self.held_vectors(model_id).await?
+        {
+            return Ok(set.entities(query, limit));
         }
         let work = self.work_client().await?;
         self.vectors()

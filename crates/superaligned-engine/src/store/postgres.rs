@@ -15,6 +15,7 @@ mod graph;
 mod graphs;
 #[cfg(test)]
 mod graphs_tests;
+mod held;
 mod memory;
 mod memory_stats;
 #[cfg(test)]
@@ -315,6 +316,7 @@ struct Pool {
     locked: Arc<Semaphore>,
     closed: AtomicBool,
     vectors: std::sync::OnceLock<vectors::VectorBackend>,
+    held: held::HeldVectors,
 }
 
 impl Pool {
@@ -322,6 +324,7 @@ impl Pool {
         Self {
             url,
             vectors: std::sync::OnceLock::new(),
+            held: held::HeldVectors::default(),
             idle: std::sync::Mutex::new(Vec::new()),
             tasks: std::sync::Mutex::new(Vec::new()),
             permits: Arc::new(Semaphore::new(max)),
@@ -694,6 +697,10 @@ impl Backend {
 
     fn vectors(&self) -> &vectors::VectorBackend {
         self.pool.vectors.get().unwrap_or(&vectors::SCAN)
+    }
+
+    fn scans_vectors(&self) -> bool {
+        matches!(self.vectors(), vectors::VectorBackend::Scan(_))
     }
 
     pub(crate) async fn work_client(&self) -> Result<WorkClient, StoreError> {

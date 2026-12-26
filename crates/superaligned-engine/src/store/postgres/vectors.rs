@@ -117,14 +117,23 @@ impl VectorSearch for VectorBackend {
     }
 }
 
-fn dot(a: &[f32], b: &[f32]) -> f64 {
-    a.iter()
-        .zip(b)
-        .map(|(x, y)| f64::from(*x) * f64::from(*y))
-        .sum()
+pub(super) fn dot(a: &[f32], b: &[f32]) -> f64 {
+    let (xs, x_rest) = a.as_chunks::<8>();
+    let (ys, y_rest) = b.as_chunks::<8>();
+    let mut lanes = [0.0_f64; 8];
+    for (x, y) in xs.iter().zip(ys) {
+        for ((sum, x), y) in lanes.iter_mut().zip(x).zip(y) {
+            *sum += f64::from(*x) * f64::from(*y);
+        }
+    }
+    let rest = x_rest.iter().zip(y_rest);
+    lanes.iter().sum::<f64>()
+        + rest
+            .map(|(x, y)| f64::from(*x) * f64::from(*y))
+            .sum::<f64>()
 }
 
-fn row_unit(row: &Row, dims_at: usize, vec_at: usize) -> Option<Vec<f32>> {
+pub(super) fn row_unit(row: &Row, dims_at: usize, vec_at: usize) -> Option<Vec<f32>> {
     let dims = usize::try_from(row.get::<_, i32>(dims_at)).ok()?;
     decode_unit_f16_le(row.get(vec_at), dims)
 }
@@ -133,8 +142,14 @@ fn by_cosine(a: f64, b: f64) -> std::cmp::Ordering {
     b.partial_cmp(&a).unwrap_or(std::cmp::Ordering::Equal)
 }
 
-fn top(mut hits: Vec<VectorHit>, limit: usize) -> Vec<VectorHit> {
+pub(super) fn top(mut hits: Vec<VectorHit>, limit: usize) -> Vec<VectorHit> {
     hits.sort_by(|a, b| by_cosine(a.cosine, b.cosine).then_with(|| a.id.cmp(&b.id)));
+    hits.truncate(limit);
+    hits
+}
+
+pub(super) fn top_entities(mut hits: Vec<EntityVectorHit>, limit: usize) -> Vec<EntityVectorHit> {
+    hits.sort_by(|a, b| by_cosine(a.cosine, b.cosine).then_with(|| a.node_id.cmp(&b.node_id)));
     hits.truncate(limit);
     hits
 }
@@ -158,7 +173,7 @@ fn hits_of(rows: &[Row]) -> Vec<VectorHit> {
 }
 
 impl Scan {
-    async fn stream(
+    pub(super) async fn stream(
         client: &Client,
         sql: &str,
         params: &[&(dyn ToSql + Sync)],
@@ -256,9 +271,7 @@ impl VectorSearch for Scan {
             });
         })
         .await?;
-        hits.sort_by(|a, b| by_cosine(a.cosine, b.cosine).then_with(|| a.node_id.cmp(&b.node_id)));
-        hits.truncate(limit);
-        Ok(hits)
+        Ok(top_entities(hits, limit))
     }
 
     async fn sync(
