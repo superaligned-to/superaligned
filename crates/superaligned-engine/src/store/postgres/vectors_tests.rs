@@ -271,7 +271,7 @@ async fn pgvector_backfills_rows_without_a_halfvec_copy() {
     assert_eq!(count(&store, unsynced, "").await, 0);
     assert_eq!(ok(storage.sync_vector_column(100).await), 0);
 
-    let indexes = "select count(*) from pg_indexes where tablename = 'memory_embeddings' and indexdef like '%hnsw%' and schemaname = current_schema() and $1 = ''";
+    let indexes = "select count(*) from pg_index i join pg_class c on c.oid = i.indexrelid join pg_am a on a.oid = c.relam where i.indrelid = to_regclass('memory_embeddings') and a.amname = 'hnsw' and $1 = ''";
     assert!(count(&store, indexes, "").await >= 1);
     finish(&url, &schema, store).await;
 }
