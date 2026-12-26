@@ -111,7 +111,7 @@ This opens the browser to sign in. Over SSH, or with `--no-browser`, it shows a 
 
 In a terminal, `superaligned init --cloud` also asks which AI provider learns from your sessions. "Superaligned Cloud" uses the provider connected in your account: session text is sent to Superaligned. Secrets that Superaligned recognizes are removed on this computer first. An installed agent CLI keeps using its own login. With `--provider <name>` this is not asked; see [worker.md](worker.md) for the providers.
 
-It also offers to keep the worker running in the background. Without the worker, no session is saved. With `--yes` nothing is asked and the worker is not installed: run `superaligned service install` to start it. `--no-service` skips the offer.
+It also offers to keep the worker running in the background. Without the worker, no session is saved. With `--yes`, and on Windows, it is installed without asking. `--no-service` leaves it out: run `superaligned service install` later to start it.
 
 Switch between Personal Cloud and your local server at any time without signing in again, and check the active mode and health:
 

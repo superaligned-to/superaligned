@@ -1130,7 +1130,7 @@ async fn run_cloud_init(
     let install_service = match (offer_service && interactive).then(|| choose_worker_service(sys)) {
         Some(Ok(yes)) => yes,
         Some(Err(res)) => return res,
-        None => false,
+        None => offer_service,
     };
 
     let switch_opts = crate::commands::use_mode::CloudSwitchOptions {
@@ -2234,22 +2234,6 @@ mod tests {
             ("--no-instructions".to_owned(), String::new()),
         ];
 
-        let supported = run_cloud_init(&parsed, None, None, false, false, true, &sys).await;
-        assert_eq!(supported.exit_code, 0, "{:?}", supported.err);
-        let next = supported.out.last().cloned().unwrap_or_default();
-        assert!(next.contains("superaligned service install"), "{next}");
-        let shown = supported.out.join("\n");
-        assert!(!shown.contains("worker service skipped"), "{shown}");
-        let skipped = [
-            parsed.clone(),
-            vec![("--no-service".to_owned(), String::new())],
-        ]
-        .concat();
-        let skipped = run_cloud_init(&skipped, None, None, false, true, true, &sys).await;
-        assert_eq!(skipped.exit_code, 0, "{:?}", skipped.err);
-        assert!(!skipped.out.join("\n").contains("service install"));
-        let _ = std::fs::remove_dir_all(dir.join(".cursor"));
-
         let res = run_cloud_init(&parsed, None, None, false, false, false, &sys).await;
         assert_eq!(res.exit_code, 0, "{:?}", res.err);
 
@@ -2264,6 +2248,15 @@ mod tests {
             !cursor_hooks.exists(),
             "unexpected ACLP hook file at {cursor_hooks:?}"
         );
+
+        let skipped = [
+            parsed.clone(),
+            vec![("--no-service".to_owned(), String::new())],
+        ]
+        .concat();
+        let skipped = run_cloud_init(&skipped, None, None, false, true, true, &sys).await;
+        assert_eq!(skipped.exit_code, 0, "{:?}", skipped.err);
+        assert!(!skipped.out.join("\n").contains("service install"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

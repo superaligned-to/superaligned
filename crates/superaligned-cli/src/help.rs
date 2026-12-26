@@ -292,7 +292,7 @@ pub fn page(topic: &str) -> Option<Page> {
                 &[
                     (
                         "--cloud",
-                        "Initialize Personal Cloud mode and offer the worker service",
+                        "Initialize Personal Cloud mode and worker service",
                     ),
                     ("--url <url>", "Cloud server URL (with --cloud)"),
                     ("--token <token>", "Personal API token (with --cloud)"),
@@ -306,7 +306,7 @@ pub fn page(topic: &str) -> Option<Page> {
                     ),
                     (
                         "--no-service",
-                        "Do not offer the background worker service (with --cloud)",
+                        "Skip installing the background worker service (with --cloud)",
                     ),
                     ("--yes", "Use defaults without prompting"),
                     ("--connect", "Also connect detected agent harnesses"),

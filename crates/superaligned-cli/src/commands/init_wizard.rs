@@ -681,7 +681,7 @@ pub(crate) async fn choose_worker_provider(
 
 #[cfg(not(unix))]
 pub(crate) fn choose_worker_service(_sys: &Sys) -> Result<bool, CommandResult> {
-    Ok(false)
+    Ok(true)
 }
 
 fn default_worker_provider_choice(probes: &ProviderProbes, any_cli_found: bool) -> u8 {
