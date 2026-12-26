@@ -10,6 +10,12 @@
 
 <img alt="In Claude Code: we never run migrations before 6pm, checkout breaks. Then in Codex: it's 2pm, can I run the migration now? Codex answers: no, wait until 6 p.m." src="assets/demo.gif" width="100%">
 
+```sh
+curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | sh
+```
+
+macOS and Linux. Here is [Windows and other ways to install](#install).
+
 <p align="center">
   <a href="https://github.com/superaligned-to/superaligned/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/superaligned-to/superaligned?label=release"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
@@ -35,7 +41,7 @@
   </picture>
 </p>
 
-The demo is a real recording, with the waiting cut out. You can do the same from the command line:
+The demo is a real recording, with the waiting cut out. You can do the same from the command line (output shortened):
 
 ```console
 $ superaligned remember "We use pnpm here, not npm." --type preference
@@ -47,11 +53,9 @@ $ superaligned recall "should I use npm or pnpm?"
 
 You don't have to type these commands. Once connected, your tools save and look up memories on their own. If something changes, correct it with `superaligned memory correct <id> "new text"`: the new version is used from then on, and the old one stays in the history.
 
-- **Yours.** Runs locally, no account and no API key needed.
+- **Yours.** Memories are stored on your machine. You don't need a Superaligned account or an API key.
 - **Fast.** Looking something up never calls an LLM.
 - **Honest about change.** You can see what was true before, and when it changed.
-
-If this is useful to you, a star helps other people find it.
 
 ## Install
 
@@ -67,13 +71,15 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.ps1 | iex
 ```
 
-This installs the `superaligned` command, sets up a local database in `~/.superaligned`, and connects the AI tools you already have.
+This installs the `superaligned` command, sets up a local database in `~/.superaligned`, and connects the AI tools you already have. Setup asks a few questions, and Enter picks the recommended answer.
 
 When it's done, restart your tools and run `superaligned doctor`. If it says the worker is not reachable, run `superaligned service install`.
 
 Codex asks you to trust new hooks before it runs them. Open `/hooks` in Codex and accept them, or memories won't come up on their own.
 
 Then try it: tell Claude Code "we never deploy on Fridays, remember it", and ask Codex "can I deploy on Friday?".
+
+If it works for you, a star helps other people find it.
 
 Update anytime with `superaligned update` (pass `--check` to check without modifying binaries). To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/quickstart.md](docs/quickstart.md).
 
@@ -114,10 +120,13 @@ Install and set up Superaligned as my local persistent memory graph:
 An open-source memory layer for AI agents. It stores facts, decisions, and preferences in one place on your machine, so Claude Code, Cursor, Codex, and any other MCP client share one long-term memory instead of starting from zero every session.
 
 **How is it different from Mem0, Zep, Letta, or Supermemory?**
-Recall runs BM25 search and graph traversal on your machine, with no LLM call on the read path. When you correct a fact the old version is kept, and you can read what was true at any point in time. One local binary serves every agent harness at once. See [superaligned.to/compare](https://superaligned.to/compare) for side-by-side comparisons.
+Recall runs BM25 search and graph traversal on your machine, with no LLM call on the read path. When you correct a fact the old version is kept, and you can read what was true at any point in time. One local server is shared by all your tools. See [superaligned.to/compare](https://superaligned.to/compare) for side-by-side comparisons.
 
 **Do I need a cloud account or an API key?**
-No. Self-hosting is free and runs locally on your machine. An LLM key is only used for optional background extraction (`superaligned worker setup`). [Personal Cloud](https://superaligned.to/pricing) adds sync across devices.
+No. It's free and runs on your machine. Saving and looking up memories doesn't call a model. Superaligned can also learn from your sessions. That part is optional and uses the model you pick during setup, so your session text goes to that provider. Pick Ollama to keep it on your machine, or turn it off. [Personal Cloud](https://superaligned.to/pricing) adds sync across devices.
+
+**What does it change on my machine, and how do I remove it?**
+It adds an MCP server, hooks and a short instructions file to the tools you choose. `superaligned disconnect --all` takes them out again, and `superaligned service uninstall` removes the background service. Your memories stay in `~/.superaligned` until you delete that folder.
 
 **Is this related to superalignment research?**
 No. Superaligned is an agent memory product by Superaligned S.r.l. The name is about keeping people and agents aligned on one shared memory.
