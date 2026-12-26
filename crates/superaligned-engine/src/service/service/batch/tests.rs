@@ -147,6 +147,20 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
     assert_eq!(replay.revision, out1.revision);
     assert_eq!(replay.results, out1.results);
 
+    let hashed_after_unhashed = svc
+        .apply_request(
+            Some(write_permit(&access, &graph)),
+            None,
+            &batch1,
+            Some("body-a"),
+        )
+        .await
+        .unwrap();
+    assert!(
+        hashed_after_unhashed.idempotent_replay,
+        "a key stored before hashes were kept still replays"
+    );
+
     let mut w_dup = BatchWriteOp::new("Alice prefers tea", "preference");
     w_dup.condition = WriteCondition::IfAbsentByHash;
     let out_dup = svc

@@ -307,6 +307,46 @@ async fn graph_crud_schema_apply_temporal_vectors_and_erase() {
     assert_eq!(m1_replay["idempotent_replay"], true);
     assert_eq!(m1_replay["revision"], rev1);
 
+    let mut reordered = batch.clone();
+    if let Some(ops) = reordered["operations"].as_array_mut() {
+        ops[0] = json!({
+            "valid_at": "2025-01-01T00:00:00Z",
+            "invalid_at": "2026-01-01T00:00:00Z",
+            "properties": {"name": "Ada"},
+            "type": "person",
+            "ref_id": "p1",
+            "op": "add_node"
+        });
+    }
+    let (st, same_body, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/team_graph/apply",
+        Some(&reordered),
+        None,
+    )
+    .await;
+    assert_eq!(st, 200, "{same_body}");
+    assert_eq!(same_body["idempotent_replay"], true);
+
+    let mut other_body = batch.clone();
+    other_body["operations"][0]["properties"]["name"] = json!("Grace");
+    let (st, refused, _) = req(
+        port,
+        "POST",
+        "/v1/graphs/team_graph/apply",
+        Some(&other_body),
+        None,
+    )
+    .await;
+    assert_eq!(st, 409, "{refused}");
+    assert!(
+        refused
+            .to_string()
+            .contains("idempotency_key was already used with a different request body"),
+        "{refused}"
+    );
+
     let (st, m2, _) = req(
         port,
         "POST",
