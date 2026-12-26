@@ -30,8 +30,9 @@ const SET_MARK: &str =
 
 const SPELLINGS: &str = "select entity from graph_nodes where entity is not null union select target from entity_relations";
 
-const AROUND: &str = "n.indexable and (n.id = any($1) or n.thread = any($2) or n.superseded_by = $3 or n.entity = any($4) \
-or exists (select 1 from entity_relations x where x.memory_id = n.id and x.target = any($4)))";
+const AROUND: &str = "n.indexable and n.id in (select unnest($1::text[]) \
+union select id from graph_nodes where superseded_by = $2 or entity = any($3) \
+union select memory_id from entity_relations where target = any($3))";
 
 pub(super) struct Ontology {
     vocab: Vocabulary,
@@ -52,7 +53,6 @@ pub(super) enum Scope<'a> {
 struct Reach {
     raw_names: BTreeSet<String>,
     bare_names: BTreeSet<String>,
-    threads: BTreeSet<(String, String)>,
 }
 
 impl Reach {
@@ -189,7 +189,6 @@ impl Backend {
         };
         let mut ids = vec![(*id).to_owned()];
         ids.extend(after.and_then(|f| f.superseded_by.clone()));
-        let threads: Vec<&str> = reach.threads.iter().map(|(_, t)| t.as_str()).collect();
         let mut spellings: Vec<String> = Vec::new();
         if !reach.bare_names.is_empty() || !reach.raw_names.is_empty() {
             let rows = self
@@ -207,8 +206,16 @@ impl Backend {
                 })
                 .collect();
         }
-        self.facts_where(AROUND, &[&ids, &threads, id, &spellings])
-            .await
+        self.facts_around(&ids, id, &spellings).await
+    }
+
+    pub(super) async fn facts_around(
+        &self,
+        ids: &[String],
+        id: &str,
+        spellings: &[String],
+    ) -> Result<Vec<GraphFacts>, StoreError> {
+        self.facts_where(AROUND, &[&ids, &id, &spellings]).await
     }
 
     async fn held_nodes(
@@ -311,8 +318,6 @@ impl Backend {
     async fn held_edges(
         &self,
         scope: &Scope<'_>,
-        thread: &str,
-        members: &HashSet<&str>,
         entities: &[&str],
     ) -> Result<Vec<Edge>, StoreError> {
         let client = self.active_client()?;
@@ -322,13 +327,12 @@ impl Backend {
         let rows = match scope {
             Scope::All => client.query(&base, &[]).await,
             Scope::Around { id, .. } => {
-                let members: Vec<&str> = members.iter().copied().collect();
                 client
                     .query(
                         &format!(
-                            "{base} and (src = $1 or dst = $1 or (type = $2 and src = any($3)) or (properties->>'origin' = $1 and src = any($4)))"
+                            "{base} and (src = $1 or dst = $1 or (properties->>'origin' = $1 and src = any($2)))"
                         ),
-                        &[id, &thread, &members, &entities],
+                        &[id, &entities],
                     )
                     .await
             }
@@ -369,9 +373,6 @@ impl Backend {
                     reach.raw_names.insert(name);
                     reach.bare_names.insert(bare);
                 }
-                if let Some(thread) = &f.thread {
-                    reach.threads.insert((f.namespace.clone(), thread.clone()));
-                }
             }
         }
         let mut corpus = self.corpus(&scope, &reach, &aliases, vocab).await?;
@@ -382,22 +383,10 @@ impl Backend {
         let thread = vocab
             .edge_for(EdgeRole::Thread)
             .map_or("", |def| def.name.as_str());
-        let members: HashSet<&str> = corpus
-            .iter()
-            .filter(|f| {
-                f.thread
-                    .as_ref()
-                    .is_some_and(|t| reach.threads.contains(&(f.namespace.clone(), t.clone())))
-            })
-            .map(|f| f.id.as_str())
-            .collect();
         let covers = |edge: &GraphEdge| match &scope {
             Scope::All => true,
             Scope::Around { id, .. } => {
-                edge.from == *id
-                    || edge.to == *id
-                    || edge.origin.as_deref() == Some(*id)
-                    || (edge.kind == thread && members.contains(edge.from.as_str()))
+                edge.from == *id || edge.to == *id || edge.origin.as_deref() == Some(*id)
             }
         };
         let provenance: Map<String, Value> =
@@ -416,7 +405,7 @@ impl Backend {
         let entities: Vec<&str> = entity_ids.iter().map(String::as_str).collect();
         let mut old: HashMap<EdgeKey, Edge> = HashMap::new();
         let mut gone: Vec<String> = Vec::new();
-        for edge in self.held_edges(&scope, thread, &members, &entities).await? {
+        for edge in self.held_edges(&scope, &entities).await? {
             if let Some(twin) = old.insert(key_of(&edge), edge) {
                 gone.push(twin.id);
             }

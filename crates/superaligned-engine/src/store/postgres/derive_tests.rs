@@ -250,6 +250,51 @@ async fn every_write_leaves_the_derived_rows_equal_to_the_assembly() {
 }
 
 #[tokio::test]
+async fn a_write_reads_only_the_records_that_share_its_entity_or_replace_it() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let storage = store.storage();
+    ok(storage
+        .materialize_with_schema(&vocab("about"), false)
+        .await);
+    let records = [
+        (
+            "m1",
+            json!({ "entityRef": "Acme", "threadId": "t", "created": AT }),
+        ),
+        (
+            "same-session",
+            json!({ "entityRef": "Globex", "threadId": "t", "created": AT }),
+        ),
+        (
+            "same-entity",
+            json!({ "entityRef": "Acme", "threadId": "u", "created": AT }),
+        ),
+        (
+            "related",
+            json!({ "entityRef": "Initech", "created": AT,
+            "relations": [{ "type": "uses", "target": "Acme" }] }),
+        ),
+        ("replaced", json!({ "supersededBy": "m1", "created": AT })),
+    ];
+    for (id, fields) in records {
+        ok(storage.write_memory(memory(id, fields, id)).await);
+    }
+
+    let backend = store.backend();
+    let read: BTreeSet<String> = ok(backend
+        .facts_around(&["m1".to_owned()], "m1", &["Acme".to_owned()])
+        .await)
+    .into_iter()
+    .map(|f| f.id)
+    .collect();
+    assert_eq!(read, set(&["m1", "related", "replaced", "same-entity"]));
+    finish(&url, &schema, store).await;
+}
+
+#[tokio::test]
 async fn rows_behind_their_records_are_derived_whole_at_the_next_start() {
     let Some((url, schema)) = target() else {
         return;
