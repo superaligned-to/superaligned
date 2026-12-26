@@ -117,13 +117,20 @@ pub const NODE_USAGE_COUNTERS_STATEMENT: &str = "alter table node_counters add c
 
 const ENTITY_INDEX: &str = "create index nodes_entity_key on nodes(lower(btrim(properties->>'entityRef'))) where content is not null and revision_to is null";
 
-const ENTITY_INDEX_CONCURRENTLY: &str = "create index concurrently nodes_entity_key on nodes(lower(btrim(properties->>'entityRef'))) where content is not null and revision_to is null";
+const REVISION_FROM_INDEX: &str = "create index nodes_revision_from on nodes(revision_from)";
 
-const DROP_ENTITY_INDEX: &str = "drop index concurrently if exists nodes_entity_key";
+const REVISION_TO_INDEX: &str =
+    "create index nodes_revision_to on nodes(revision_to) where revision_to is not null";
 
-const ENTITY_INDEX_IS_VALID: &str = "select coalesce((select indisvalid from pg_index where indexrelid = to_regclass('nodes_entity_key')), false)";
+const LATER_INDEXES: [(&str, &str); 3] = [
+    ("nodes_entity_key", ENTITY_INDEX),
+    ("nodes_revision_from", REVISION_FROM_INDEX),
+    ("nodes_revision_to", REVISION_TO_INDEX),
+];
 
-pub const BASELINE_STATEMENTS: [&str; 40] = [
+const SELECT_MISSING_INDEXES: &str = "select name from unnest($1::text[]) name left join pg_index i on i.indexrelid = to_regclass(name) where i.indisvalid is not true";
+
+pub const BASELINE_STATEMENTS: [&str; 42] = [
     IDEMPOTENCY,
     "create table node_ids (id text primary key)",
     "create table node_tombstones (id text primary key, erased_at_revision bigint not null)",
@@ -164,6 +171,8 @@ pub const BASELINE_STATEMENTS: [&str; 40] = [
     RECALL_TELEMETRY_STATEMENT,
     NODE_USAGE_COUNTERS_STATEMENT,
     ENTITY_INDEX,
+    REVISION_FROM_INDEX,
+    REVISION_TO_INDEX,
 ];
 
 const IDEMPOTENCY: &str = "create table idempotency (key text primary key, body text not null, created_at timestamptz not null default now())";
@@ -236,16 +245,19 @@ pub(crate) async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String
     Ok(identity)
 }
 
-pub(crate) async fn has_entity_index(client: &Client) -> Result<bool, StoreError> {
+pub(crate) async fn missing_indexes(client: &Client) -> Result<Vec<String>, StoreError> {
+    let names: Vec<&str> = LATER_INDEXES.iter().map(|(name, _)| *name).collect();
     Ok(client
-        .query_one(ENTITY_INDEX_IS_VALID, &[])
+        .query(SELECT_MISSING_INDEXES, &[&names])
         .await
         .map_err(store_error)?
-        .get(0))
+        .iter()
+        .map(|row| row.get(0))
+        .collect())
 }
 
-pub(crate) async fn build_entity_index(client: &Client, schema: &str) -> Result<(), StoreError> {
-    let key = format!("memory:entity-index:{schema}");
+pub(crate) async fn build_missing_indexes(client: &Client, schema: &str) -> Result<(), StoreError> {
+    let key = format!("memory:indexes:{schema}");
     let locked: bool = client
         .query_one(TRY_ADVISORY_LOCK, &[&key])
         .await
@@ -254,9 +266,16 @@ pub(crate) async fn build_entity_index(client: &Client, schema: &str) -> Result<
     if !locked {
         return Ok(());
     }
-    if !has_entity_index(client).await? {
-        run(client, DROP_ENTITY_INDEX).await?;
-        run(client, ENTITY_INDEX_CONCURRENTLY).await?;
+    let missing = missing_indexes(client).await?;
+    for (name, create) in LATER_INDEXES {
+        if missing.iter().any(|m| m == name) {
+            run(client, &format!("drop index concurrently if exists {name}")).await?;
+            run(
+                client,
+                &create.replacen("create index", "create index concurrently", 1),
+            )
+            .await?;
+        }
     }
     client
         .execute(ADVISORY_UNLOCK, &[&key])
