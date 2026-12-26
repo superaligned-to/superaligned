@@ -71,6 +71,8 @@ This installs the `superaligned` command, sets up a local database in `~/.supera
 
 When it's done, restart your tools and run `superaligned doctor`. If it says the worker is not reachable, run `superaligned service install`.
 
+Codex asks you to trust new hooks before it runs them. Open `/hooks` in Codex and accept them, or memories won't come up on their own.
+
 Then try it: tell Claude Code "we never deploy on Fridays, remember it", and ask Codex "can I deploy on Friday?".
 
 Update anytime with `superaligned update` (pass `--check` to check without modifying binaries). To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/quickstart.md](docs/quickstart.md).
