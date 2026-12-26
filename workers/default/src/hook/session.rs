@@ -9,6 +9,7 @@ const MAX_DELIVERED_PLAYBOOKS: usize = 64;
 const MAX_DELIVERED_SUMMARY_CHARS: usize = 240;
 const MAX_RECENT_CONTEXT: usize = 6;
 const MAX_RECENT_CONTEXT_CHARS: usize = 400;
+pub(super) const CLEARLY_HIGHER_SCORE_RATIO: f64 = 1.25;
 
 const FILLER: [&str; 36] = [
     "again", "alright", "and", "anything", "carry", "continue", "doing", "done", "else", "going",
@@ -486,6 +487,26 @@ pub(super) fn low_info(prompt: &str) -> bool {
         < 2
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Injected {
+    turn: u64,
+    fingerprint: u64,
+    score: Option<f64>,
+}
+
+#[must_use]
+pub(super) fn clearly_higher_score(previous: f64, current: f64) -> bool {
+    previous.is_finite()
+        && current.is_finite()
+        && previous > 0.0
+        && current >= previous * CLEARLY_HIGHER_SCORE_RATIO
+}
+
+#[must_use]
+fn stored_score(score: Option<f64>) -> Option<f64> {
+    score.filter(|value| value.is_finite() && *value > 0.0)
+}
+
 fn truncate_context_chars(raw: &str, max_chars: usize) -> String {
     if raw.chars().count() <= max_chars {
         return raw.to_owned();
@@ -505,7 +526,7 @@ struct Session {
     harness: Option<String>,
     last_turn: Option<(String, String)>,
     turn: u64,
-    injected: HashMap<String, (u64, u64)>,
+    injected: HashMap<String, Injected>,
     injected_order: VecDeque<String>,
     delivered_playbook_ids: Vec<String>,
     delivered_playbook_summaries: Vec<String>,
@@ -668,7 +689,7 @@ impl Sessions {
             .map_or_else(HashSet::new, |s| {
                 s.injected
                     .iter()
-                    .filter(|(_, (turn, _))| window == 0 || s.turn.saturating_sub(*turn) < window)
+                    .filter(|(_, mark)| window == 0 || s.turn.saturating_sub(mark.turn) < window)
                     .map(|(id, _)| id.clone())
                     .collect()
             })
@@ -680,22 +701,45 @@ impl Sessions {
             .unwrap_or_else(PoisonError::into_inner)
             .get(session)
             .and_then(|s| s.injected.get(id))
-            .is_some_and(|(_, prev)| *prev != 0 && *prev != fp)
+            .is_some_and(|mark| mark.fingerprint != 0 && mark.fingerprint != fp)
+    }
+
+    pub(super) fn injected_score_allows_reshow(
+        &self,
+        session: &str,
+        id: &str,
+        score: Option<f64>,
+    ) -> bool {
+        let Some(current) = stored_score(score) else {
+            return false;
+        };
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session)
+            .and_then(|s| s.injected.get(id))
+            .and_then(|mark| mark.score)
+            .is_some_and(|previous| clearly_higher_score(previous, current))
     }
 
     pub(super) fn mark_injected(
         &self,
         session: &str,
-        ids: impl IntoIterator<Item = (String, u64)>,
+        ids: impl IntoIterator<Item = (String, u64, Option<f64>)>,
     ) {
         self.with(session, |s| {
-            for (raw, fp) in ids {
+            for (raw, fp, score) in ids {
                 let id = raw.trim();
                 if id.is_empty() {
                     continue;
                 }
+                let mark = Injected {
+                    turn: s.turn,
+                    fingerprint: fp,
+                    score: stored_score(score),
+                };
                 if let Some(entry) = s.injected.get_mut(id) {
-                    *entry = (s.turn, fp);
+                    *entry = mark;
                     continue;
                 }
                 while s.injected_order.len() >= MAX_INJECTED_IDS {
@@ -704,7 +748,7 @@ impl Sessions {
                     }
                 }
                 let owned = id.to_owned();
-                s.injected.insert(owned.clone(), (s.turn, fp));
+                s.injected.insert(owned.clone(), mark);
                 s.injected_order.push_back(owned);
             }
         });
@@ -1304,8 +1348,8 @@ mod tests {
         assert!(!sessions.was_injected("s1", "m0"));
         assert!(sessions.injected_ids("s1", 0).is_empty());
 
-        let batch: Vec<(String, u64)> = (0..(MAX_INJECTED_IDS + 20))
-            .map(|i| (format!("m{i}"), 0))
+        let batch: Vec<(String, u64, Option<f64>)> = (0..(MAX_INJECTED_IDS + 20))
+            .map(|i| (format!("m{i}"), 0, None))
             .collect();
         sessions.mark_injected("s1", batch);
         let ids = sessions.injected_ids("s1", 0);
@@ -1324,7 +1368,10 @@ mod tests {
     fn injected_ids_expire_after_turn_window_and_track_content_changes() {
         let sessions = Sessions::default();
         sessions.next_turn("s1");
-        sessions.mark_injected("s1", [("m1".to_owned(), 7), ("cur".to_owned(), 0)]);
+        sessions.mark_injected(
+            "s1",
+            [("m1".to_owned(), 7, Some(1.0)), ("cur".to_owned(), 0, None)],
+        );
         assert!(sessions.injected_changed("s1", "m1", 8));
         assert!(!sessions.injected_changed("s1", "m1", 7));
         assert!(!sessions.injected_changed("s1", "cur", 9));
@@ -1334,9 +1381,44 @@ mod tests {
         assert!(sessions.injected_ids("s1", 0).contains("m1"));
         assert!(sessions.injected_ids("s1", 4).contains("m1"));
         assert!(!sessions.injected_ids("s1", 3).contains("m1"));
-        sessions.mark_injected("s1", [("m1".to_owned(), 8)]);
+        sessions.mark_injected("s1", [("m1".to_owned(), 8, Some(1.0))]);
         assert!(sessions.injected_ids("s1", 1).contains("m1"));
         assert!(!sessions.injected_changed("s1", "m1", 8));
+    }
+
+    #[test]
+    fn a_clearly_higher_recall_score_can_reshow_within_the_dedup_window() {
+        let sessions = Sessions::default();
+        sessions.next_turn("s1");
+        sessions.mark_injected("s1", [("m1".to_owned(), 7, Some(0.92))]);
+        assert!(!sessions.injected_score_allows_reshow("s1", "m1", Some(0.92)));
+        assert!(!sessions.injected_score_allows_reshow("s1", "m1", Some(0.80)));
+        assert!(!sessions.injected_score_allows_reshow("s1", "m1", Some(1.10)));
+        assert!(sessions.injected_score_allows_reshow(
+            "s1",
+            "m1",
+            Some(0.92 * CLEARLY_HIGHER_SCORE_RATIO)
+        ));
+        assert!(sessions.injected_score_allows_reshow("s1", "m1", Some(1.60)));
+        sessions.mark_injected("s1", [("m1".to_owned(), 7, Some(1.60))]);
+        assert!(!sessions.injected_score_allows_reshow("s1", "m1", Some(1.60)));
+        assert!(!sessions.injected_score_allows_reshow("s1", "m1", Some(1.70)));
+        assert!(sessions.injected_ids("s1", 0).contains("m1"));
+    }
+
+    #[test]
+    fn a_mark_without_a_stored_score_keeps_the_previous_session_dedup() {
+        let sessions = Sessions::default();
+        sessions.next_turn("s1");
+        sessions.mark_injected("s1", [("legacy".to_owned(), 7, None)]);
+        assert!(!sessions.injected_score_allows_reshow("s1", "legacy", Some(2.0)));
+        assert!(!sessions.injected_score_allows_reshow("s1", "legacy", None));
+        sessions.mark_injected("s1", [("legacy".to_owned(), 7, Some(f64::NAN))]);
+        assert!(!sessions.injected_score_allows_reshow("s1", "legacy", Some(2.0)));
+        assert!(!clearly_higher_score(0.0, 2.0));
+        assert!(!clearly_higher_score(f64::NAN, 2.0));
+        assert!(clearly_higher_score(1.0, 1.25));
+        assert!(!clearly_higher_score(1.0, 1.24));
     }
 
     #[test]
