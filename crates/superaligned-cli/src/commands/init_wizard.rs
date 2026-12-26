@@ -499,119 +499,31 @@ fn systemd_available(env: &Env) -> bool {
     platform::find_bin("systemctl", &path).is_some()
 }
 
-#[cfg(unix)]
-pub(crate) struct LiveTermSession {
-    inner: Option<LiveTerminal>,
-}
-
-#[cfg(unix)]
-impl LiveTermSession {
-    pub(crate) fn enter() -> Result<Self, PromptError> {
-        Ok(Self {
-            inner: Some(LiveTerminal::enter()?),
-        })
-    }
-
-    pub(crate) fn with_cooked_tty<T>(&mut self, f: impl FnOnce() -> T) -> Result<T, PromptError> {
-        drop(self.inner.take());
-        let out = f();
-        self.inner = Some(LiveTerminal::enter()?);
-        Ok(out)
-    }
-
-    fn term(&mut self) -> Result<&mut LiveTerminal, PromptError> {
-        self.inner
-            .as_mut()
-            .ok_or_else(|| PromptError::Io(io::Error::other("terminal session is not active")))
+fn login_command(cli: &str) -> Option<&'static str> {
+    match cli {
+        "claude-code" => Some("claude auth login"),
+        "codex" => Some("codex login"),
+        _ => None,
     }
 }
 
-#[cfg(unix)]
-impl TerminalIo for LiveTermSession {
-    fn read_key(&mut self) -> rprompts::PromptResult<rprompts::Key> {
-        self.term()?.read_key()
-    }
-
-    fn write_str(&mut self, s: &str) -> io::Result<()> {
-        match self.inner.as_mut() {
-            Some(t) => t.write_str(s),
-            None => Err(io::Error::other("terminal session is not active")),
-        }
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        match self.inner.as_mut() {
-            Some(t) => t.flush(),
-            None => Err(io::Error::other("terminal session is not active")),
-        }
-    }
-
-    fn columns(&self) -> usize {
-        self.inner.as_ref().map_or(80, TerminalIo::columns)
-    }
-
-    fn rows(&self) -> usize {
-        self.inner.as_ref().map_or(24, TerminalIo::rows)
-    }
-
-    fn is_tty(&self) -> bool {
-        self.inner.as_ref().is_some_and(TerminalIo::is_tty)
-    }
-
-    fn color(&self) -> bool {
-        self.inner.as_ref().is_some_and(TerminalIo::color)
-    }
-
-    fn unicode(&self) -> bool {
-        self.inner.as_ref().is_some_and(TerminalIo::unicode)
-    }
+fn login_hint(cli: &str, auth: CliAuthState) -> Option<String> {
+    let cmd = login_command(cli).filter(|_| auth == CliAuthState::LoginRequired)?;
+    Some(format!(
+        "{cli} is signed out, so it cannot learn yet; run `{cmd}`"
+    ))
 }
 
-#[cfg(unix)]
-pub(crate) fn run_live_cli_login(
-    session: &mut LiveTermSession,
-    cli: &str,
-    home: &str,
-    env: &Env,
-) -> Result<bool, PromptError> {
-    let search_path = platform::cli_search_path(home, env);
-    let (bin_name, args): (&str, &[&str]) = match cli {
-        "codex" => ("codex", &["login"]),
-        "claude-code" => ("claude", &["auth", "login"]),
-        _ => return Ok(false),
+#[must_use]
+pub fn signed_out_hint(cli: &str, sys: &Sys) -> Option<String> {
+    let (id, name) = init::parse_worker_harness_provider(cli)?;
+    let bin = platform::find_bin(name, &platform::cli_search_path(&sys.home, &sys.env))?;
+    let auth = match id {
+        "codex" => probe_codex_auth(&bin, &sys.home, &sys.env),
+        "claude-code" => probe_claude_auth(&bin, &sys.home, &sys.env),
+        _ => CliAuthState::Unknown,
     };
-    let Some(bin) = platform::find_bin(bin_name, &search_path) else {
-        return Ok(false);
-    };
-    session.with_cooked_tty(|| {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "interactive cooked-TTY CLI login inherits the user terminal on Unix"
-        )]
-        let mut cmd = Command::new(&bin);
-        cmd.args(args)
-            .stdin(Stdio::inherit())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit());
-        if !home.is_empty() {
-            cmd.env("HOME", home);
-        }
-        if let Some(ch) = env_key(env, "CODEX_HOME") {
-            cmd.env("CODEX_HOME", ch);
-        }
-        if let Some(cc) = env_key(env, "CLAUDE_CONFIG_DIR") {
-            cmd.env("CLAUDE_CONFIG_DIR", cc);
-        }
-        let ok = cmd.status().is_ok_and(|s| s.success());
-        if !ok {
-            return false;
-        }
-        match cli {
-            "codex" => probe_codex_auth(&bin, home, env) == CliAuthState::SignedIn,
-            "claude-code" => probe_claude_auth(&bin, home, env) == CliAuthState::SignedIn,
-            _ => true,
-        }
-    })
+    login_hint(id, auth)
 }
 
 fn cli_entries_for(probes: &ProviderProbes) -> Vec<CliHarnessProbe> {
@@ -714,317 +626,218 @@ fn default_worker_provider_choice(probes: &ProviderProbes, any_cli_found: bool) 
     }
 }
 
-fn is_headless_for_browser_login_on(os: &str, env: &Env) -> bool {
-    if env_key(env, "SSH_CONNECTION").is_some() || env_key(env, "SSH_TTY").is_some() {
-        return true;
-    }
-    if os == "linux" {
-        return env_key(env, "DISPLAY").is_none() && env_key(env, "WAYLAND_DISPLAY").is_none();
-    }
-    false
-}
-
-fn is_headless_for_browser_login(env: &Env) -> bool {
-    is_headless_for_browser_login_on(std::env::consts::OS, env)
-}
-
 pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
     io: &mut IO,
     probes: &ProviderProbes,
 ) -> Result<WorkerProviderChoice, PromptError> {
-    let mut noop = |_io: &mut IO, _cli: &str| Ok(false);
-    prompt_worker_provider_with_login(io, &Env::new(), probes, &mut noop)
-}
-
-pub fn prompt_worker_provider_with_login<IO: TerminalIo + ?Sized>(
-    io: &mut IO,
-    env: &Env,
-    probes: &ProviderProbes,
-    run_login: &mut dyn FnMut(&mut IO, &str) -> Result<bool, PromptError>,
-) -> Result<WorkerProviderChoice, PromptError> {
     let entries = cli_entries_for(probes);
     let any_cli_found = entries.iter().any(|c| c.found);
     let default_choice = default_worker_provider_choice(probes, any_cli_found);
-    let default_login = !is_headless_for_browser_login(env);
-    let codex_signed_in = entries
-        .iter()
-        .any(|c| c.id == "codex" && c.found && c.auth == CliAuthState::SignedIn);
-    let codex_installed = entries.iter().any(|c| c.id == "codex" && c.found);
-    let claude_signed_in = entries
-        .iter()
-        .any(|c| c.id == "claude-code" && c.found && c.auth == CliAuthState::SignedIn);
+    let color = io.color();
+    let detected_names: Vec<&str> = entries.iter().filter(|c| c.found).map(|c| c.id).collect();
+    let cli_label = if any_cli_found {
+        "Local agent CLI (recommended)"
+    } else {
+        "Local agent CLI"
+    };
+    let cli_hint = if detected_names.is_empty() {
+        paint_red("none installed", color)
+    } else {
+        detected_names.join(", ")
+    };
 
-    loop {
-        let color = io.color();
-        let detected_names: Vec<&str> = entries.iter().filter(|c| c.found).map(|c| c.id).collect();
-        let cli_label = if any_cli_found {
-            "Local agent CLI (recommended)"
-        } else {
-            "Local agent CLI"
-        };
-        let cli_hint = if detected_names.is_empty() {
-            paint_red("none installed", color)
-        } else {
-            detected_names.join(", ")
-        };
-        let chatgpt_hint = if codex_signed_in {
-            "signed in (ChatGPT)".to_owned()
-        } else if codex_installed {
-            "Plus / Pro / Team".to_owned()
-        } else {
-            paint_red("install codex CLI", color)
-        };
+    let choice = select("Memory extraction")
+        .initial_value(default_choice)
+        .option(OptionItem::new(0u8, cli_label).hint(cli_hint))
+        .option(
+            OptionItem::new(2u8, "Claude (Anthropic API)")
+                .hint(env_hint(&probes.anthropic_api_key, "ANTHROPIC_API_KEY")),
+        )
+        .option(
+            OptionItem::new(3u8, "OpenAI API")
+                .hint(env_hint(&probes.openai_api_key, "OPENAI_API_KEY")),
+        )
+        .option(
+            OptionItem::new(4u8, "Gemini API")
+                .hint(env_hint(&probes.gemini_api_key, "GEMINI_API_KEY")),
+        )
+        .option(
+            OptionItem::new(5u8, "Ollama / LM Studio (local)")
+                .hint(local_models_hint(probes, color)),
+        )
+        .option(
+            OptionItem::new(6u8, "OpenRouter")
+                .hint(env_hint(&probes.openrouter_api_key, "OPENROUTER_API_KEY")),
+        )
+        .option(OptionItem::new(7u8, "Custom OpenAI-compatible").hint("/v1/chat/completions"))
+        .option(OptionItem::new(8u8, "Off").hint("raw capture only"))
+        .interact_with(io)?;
 
-        let choice = select("Memory extraction")
-            .initial_value(default_choice)
-            .option(OptionItem::new(0u8, cli_label).hint(cli_hint))
-            .option(OptionItem::new(1u8, "ChatGPT (sign in)").hint(chatgpt_hint))
-            .option(
-                OptionItem::new(2u8, "Claude (Anthropic API)")
-                    .hint(env_hint(&probes.anthropic_api_key, "ANTHROPIC_API_KEY")),
-            )
-            .option(
-                OptionItem::new(3u8, "OpenAI API")
-                    .hint(env_hint(&probes.openai_api_key, "OPENAI_API_KEY")),
-            )
-            .option(
-                OptionItem::new(4u8, "Gemini API")
-                    .hint(env_hint(&probes.gemini_api_key, "GEMINI_API_KEY")),
-            )
-            .option(
-                OptionItem::new(5u8, "Ollama / LM Studio (local)")
-                    .hint(local_models_hint(probes, color)),
-            )
-            .option(
-                OptionItem::new(6u8, "OpenRouter")
-                    .hint(env_hint(&probes.openrouter_api_key, "OPENROUTER_API_KEY")),
-            )
-            .option(OptionItem::new(7u8, "Custom OpenAI-compatible").hint("/v1/chat/completions"))
-            .option(OptionItem::new(8u8, "Off").hint("raw capture only"))
-            .interact_with(io)?;
-
-        match choice {
-            0 => {
-                let mut sub = select("Local agent CLI");
-                for c in &entries {
-                    let effective_auth = if (c.id == "codex" && codex_signed_in)
-                        || (c.id == "claude-code" && claude_signed_in)
-                    {
-                        CliAuthState::SignedIn
-                    } else {
-                        c.auth
-                    };
-                    let hint = match (c.found, effective_auth) {
-                        (true, CliAuthState::SignedIn) => "detected · signed in",
-                        (true, CliAuthState::LoginRequired) => "detected · login required",
-                        (true, CliAuthState::Unknown) => "detected",
-                        (false, _) => "not installed",
-                    };
-                    sub = sub.option(OptionItem::new(c.id, c.id).hint(hint));
-                }
-                let picked = sub.interact_with(io)?;
-                let entry = entries.iter().find(|c| c.id == picked);
-                if let Some(c) = entry
-                    && c.found
-                {
-                    if picked == "codex"
-                        && !codex_signed_in
-                        && c.auth == CliAuthState::LoginRequired
-                    {
-                        let do_login = confirm("Sign in with ChatGPT now? (codex login)")
-                            .initial_value(default_login)
-                            .interact_with(io)?;
-                        if do_login && !run_login(io, "codex")? {
-                            log::warn_to(
-                                io,
-                                "codex login did not complete; run `codex login` later",
-                                &LogOptions::new(),
-                            )?;
-                        }
-                    } else if picked == "claude-code"
-                        && !claude_signed_in
-                        && c.auth == CliAuthState::LoginRequired
-                    {
-                        let do_login = confirm("Sign in to Claude Code now? (claude auth login)")
-                            .initial_value(default_login)
-                            .interact_with(io)?;
-                        if do_login && !run_login(io, "claude-code")? {
-                            log::warn_to(
-                                io,
-                                "claude auth login did not complete; run `claude auth login` later",
-                                &LogOptions::new(),
-                            )?;
-                        }
-                    }
-                }
-                return Ok(WorkerProviderChoice::Harness(picked.to_owned()));
-            }
-            1 => {
-                if codex_signed_in {
-                    return Ok(WorkerProviderChoice::Harness("codex".to_owned()));
-                }
-                if codex_installed {
-                    if run_login(io, "codex")? {
-                        return Ok(WorkerProviderChoice::Harness("codex".to_owned()));
-                    }
-                    log::warn_to(
-                        io,
-                        "ChatGPT sign-in did not complete; retry or choose another provider.",
-                        &LogOptions::new(),
-                    )?;
-                    continue;
-                }
-                log::warn_to(
-                    io,
-                    "Install Codex CLI: npm i -g @openai/codex",
-                    &LogOptions::new(),
-                )?;
-                continue;
-            }
-            2 => {
-                let model = prompt_model_with_presets(
-                    io,
-                    "Claude model",
-                    &[
-                        ("claude-haiku-4-5", "fast · recommended"),
-                        ("claude-sonnet-4-6", "higher quality"),
-                    ],
-                    ANTHROPIC_DEFAULT_MODEL,
-                )?;
-                let api_key = prompt_optional_api_key(
-                    io,
-                    "Anthropic API key",
-                    "ANTHROPIC_API_KEY",
-                    probes.anthropic_api_key.as_deref(),
-                )?;
-                return Ok(WorkerProviderChoice::Anthropic {
-                    base_url: ANTHROPIC_BASE_URL.to_owned(),
-                    model,
-                    api_key,
-                });
-            }
-            3 => {
-                let model = prompt_model_with_presets(
-                    io,
-                    "OpenAI model",
-                    &[("gpt-5.4-mini", "recommended"), ("gpt-4.1-mini", "")],
-                    OPENAI_DEFAULT_MODEL,
-                )?;
-                let api_key = prompt_optional_api_key(
-                    io,
-                    "OpenAI API key",
-                    "OPENAI_API_KEY",
-                    probes.openai_api_key.as_deref(),
-                )?;
-                return Ok(WorkerProviderChoice::OpenAi {
-                    base_url: OPENAI_BASE_URL.to_owned(),
-                    model,
-                    api_key,
-                });
-            }
-            4 => {
-                let model = prompt_model_with_presets(
-                    io,
-                    "Gemini model",
-                    &[
-                        ("gemini-2.5-flash", "fast · recommended"),
-                        ("gemini-2.5-pro", ""),
-                    ],
-                    GEMINI_API_DEFAULT_MODEL,
-                )?;
-                let api_key = prompt_optional_api_key(
-                    io,
-                    "Gemini API key",
-                    "GEMINI_API_KEY",
-                    probes.gemini_api_key.as_deref(),
-                )?;
-                return Ok(WorkerProviderChoice::OpenAi {
-                    base_url: GEMINI_API_BASE_URL.to_owned(),
-                    model,
-                    api_key,
-                });
-            }
-            5 => {
-                let mut discovered: Vec<(&'static str, String, String)> = Vec::new();
-                for m in &probes.ollama_models {
-                    discovered.push((OLLAMA_BASE_URL, format!("ollama · {m}"), m.clone()));
-                }
-                for m in &probes.lm_studio_models {
-                    discovered.push((LM_STUDIO_BASE_URL, format!("lm-studio · {m}"), m.clone()));
-                }
-                if !discovered.is_empty() {
-                    let mut m_sel = select("Local model");
-                    for (idx, (_, label, _)) in discovered.iter().enumerate() {
-                        m_sel = m_sel.option(OptionItem::new(idx, label.clone()));
-                    }
-                    let custom_idx = discovered.len();
-                    m_sel = m_sel.option(OptionItem::new(custom_idx, "Custom"));
-                    let picked = m_sel.interact_with(io)?;
-                    if picked < discovered.len() {
-                        let (base_url, _, model) = &discovered[picked];
-                        return Ok(WorkerProviderChoice::OpenAi {
-                            base_url: (*base_url).to_owned(),
-                            model: model.clone(),
-                            api_key: None,
-                        });
-                    }
-                }
-                let server = select("Local server")
-                    .option(OptionItem::new(0u8, "Ollama").hint(OLLAMA_BASE_URL))
-                    .option(OptionItem::new(1u8, "LM Studio").hint(LM_STUDIO_BASE_URL))
-                    .interact_with(io)?;
-                let (base_url, default_model) = if server == 0 {
-                    (OLLAMA_BASE_URL, OLLAMA_DEFAULT_MODEL)
-                } else {
-                    (LM_STUDIO_BASE_URL, LM_STUDIO_DEFAULT_MODEL)
+    match choice {
+        0 => {
+            let mut sub = select("Local agent CLI");
+            for c in &entries {
+                let hint = match (c.found, c.auth) {
+                    (true, CliAuthState::SignedIn) => "detected · signed in",
+                    (true, CliAuthState::LoginRequired) => "detected · signed out",
+                    (true, CliAuthState::Unknown) => "detected",
+                    (false, _) => "not installed",
                 };
-                let model = text("Model name")
-                    .placeholder(default_model)
-                    .default_value(default_model)
-                    .validate(validate_non_empty)
-                    .interact_with(io)?;
-                return Ok(WorkerProviderChoice::OpenAi {
-                    base_url: base_url.to_owned(),
-                    model: model.trim().to_owned(),
-                    api_key: None,
-                });
+                sub = sub.option(OptionItem::new(c.id, c.id).hint(hint));
             }
-            6 => {
-                let model = text("OpenRouter model")
-                    .placeholder(OPENROUTER_DEFAULT_MODEL)
-                    .default_value(OPENROUTER_DEFAULT_MODEL)
-                    .validate(validate_non_empty)
-                    .interact_with(io)?;
-                let api_key = prompt_optional_api_key(
-                    io,
-                    "OpenRouter API key",
-                    "OPENROUTER_API_KEY",
-                    probes.openrouter_api_key.as_deref(),
-                )?;
-                return Ok(WorkerProviderChoice::OpenAi {
-                    base_url: OPENROUTER_BASE_URL.to_owned(),
-                    model: model.trim().to_owned(),
-                    api_key,
-                });
+            let picked = sub.interact_with(io)?;
+            if let Some(hint) = entries
+                .iter()
+                .find(|c| c.id == picked)
+                .and_then(|c| login_hint(c.id, c.auth))
+            {
+                log::warn_to(io, hint, &LogOptions::new())?;
             }
-            7 => {
-                let base_url = text("Base URL")
-                    .placeholder("https://api.example.com/v1")
-                    .validate(validate_http_url)
-                    .interact_with(io)?;
-                let model = text("Model name")
-                    .placeholder(OPENAI_DEFAULT_MODEL)
-                    .validate(validate_non_empty)
-                    .interact_with(io)?;
-                let entered = password("API key (Enter to skip)").interact_with(io)?;
-                return Ok(WorkerProviderChoice::OpenAi {
-                    base_url: base_url.trim().to_owned(),
-                    model: model.trim().to_owned(),
-                    api_key: non_empty_owned(&entered),
-                });
-            }
-            _ => return Ok(WorkerProviderChoice::Passthrough),
+            Ok(WorkerProviderChoice::Harness(picked.to_owned()))
         }
+        2 => {
+            let model = prompt_model_with_presets(
+                io,
+                "Claude model",
+                &[
+                    ("claude-haiku-4-5", "fast · recommended"),
+                    ("claude-sonnet-4-6", "higher quality"),
+                ],
+                ANTHROPIC_DEFAULT_MODEL,
+            )?;
+            let api_key = prompt_optional_api_key(
+                io,
+                "Anthropic API key",
+                "ANTHROPIC_API_KEY",
+                probes.anthropic_api_key.as_deref(),
+            )?;
+            Ok(WorkerProviderChoice::Anthropic {
+                base_url: ANTHROPIC_BASE_URL.to_owned(),
+                model,
+                api_key,
+            })
+        }
+        3 => {
+            let model = prompt_model_with_presets(
+                io,
+                "OpenAI model",
+                &[("gpt-5.4-mini", "recommended"), ("gpt-4.1-mini", "")],
+                OPENAI_DEFAULT_MODEL,
+            )?;
+            let api_key = prompt_optional_api_key(
+                io,
+                "OpenAI API key",
+                "OPENAI_API_KEY",
+                probes.openai_api_key.as_deref(),
+            )?;
+            Ok(WorkerProviderChoice::OpenAi {
+                base_url: OPENAI_BASE_URL.to_owned(),
+                model,
+                api_key,
+            })
+        }
+        4 => {
+            let model = prompt_model_with_presets(
+                io,
+                "Gemini model",
+                &[
+                    ("gemini-2.5-flash", "fast · recommended"),
+                    ("gemini-2.5-pro", ""),
+                ],
+                GEMINI_API_DEFAULT_MODEL,
+            )?;
+            let api_key = prompt_optional_api_key(
+                io,
+                "Gemini API key",
+                "GEMINI_API_KEY",
+                probes.gemini_api_key.as_deref(),
+            )?;
+            Ok(WorkerProviderChoice::OpenAi {
+                base_url: GEMINI_API_BASE_URL.to_owned(),
+                model,
+                api_key,
+            })
+        }
+        5 => {
+            let mut discovered: Vec<(&'static str, String, String)> = Vec::new();
+            for m in &probes.ollama_models {
+                discovered.push((OLLAMA_BASE_URL, format!("ollama · {m}"), m.clone()));
+            }
+            for m in &probes.lm_studio_models {
+                discovered.push((LM_STUDIO_BASE_URL, format!("lm-studio · {m}"), m.clone()));
+            }
+            if !discovered.is_empty() {
+                let mut m_sel = select("Local model");
+                for (idx, (_, label, _)) in discovered.iter().enumerate() {
+                    m_sel = m_sel.option(OptionItem::new(idx, label.clone()));
+                }
+                let custom_idx = discovered.len();
+                m_sel = m_sel.option(OptionItem::new(custom_idx, "Custom"));
+                let picked = m_sel.interact_with(io)?;
+                if picked < discovered.len() {
+                    let (base_url, _, model) = &discovered[picked];
+                    return Ok(WorkerProviderChoice::OpenAi {
+                        base_url: (*base_url).to_owned(),
+                        model: model.clone(),
+                        api_key: None,
+                    });
+                }
+            }
+            let server = select("Local server")
+                .option(OptionItem::new(0u8, "Ollama").hint(OLLAMA_BASE_URL))
+                .option(OptionItem::new(1u8, "LM Studio").hint(LM_STUDIO_BASE_URL))
+                .interact_with(io)?;
+            let (base_url, default_model) = if server == 0 {
+                (OLLAMA_BASE_URL, OLLAMA_DEFAULT_MODEL)
+            } else {
+                (LM_STUDIO_BASE_URL, LM_STUDIO_DEFAULT_MODEL)
+            };
+            let model = text("Model name")
+                .placeholder(default_model)
+                .default_value(default_model)
+                .validate(validate_non_empty)
+                .interact_with(io)?;
+            Ok(WorkerProviderChoice::OpenAi {
+                base_url: base_url.to_owned(),
+                model: model.trim().to_owned(),
+                api_key: None,
+            })
+        }
+        6 => {
+            let model = text("OpenRouter model")
+                .placeholder(OPENROUTER_DEFAULT_MODEL)
+                .default_value(OPENROUTER_DEFAULT_MODEL)
+                .validate(validate_non_empty)
+                .interact_with(io)?;
+            let api_key = prompt_optional_api_key(
+                io,
+                "OpenRouter API key",
+                "OPENROUTER_API_KEY",
+                probes.openrouter_api_key.as_deref(),
+            )?;
+            Ok(WorkerProviderChoice::OpenAi {
+                base_url: OPENROUTER_BASE_URL.to_owned(),
+                model: model.trim().to_owned(),
+                api_key,
+            })
+        }
+        7 => {
+            let base_url = text("Base URL")
+                .placeholder("https://api.example.com/v1")
+                .validate(validate_http_url)
+                .interact_with(io)?;
+            let model = text("Model name")
+                .placeholder(OPENAI_DEFAULT_MODEL)
+                .validate(validate_non_empty)
+                .interact_with(io)?;
+            let entered = password("API key (Enter to skip)").interact_with(io)?;
+            Ok(WorkerProviderChoice::OpenAi {
+                base_url: base_url.trim().to_owned(),
+                model: model.trim().to_owned(),
+                api_key: non_empty_owned(&entered),
+            })
+        }
+        _ => Ok(WorkerProviderChoice::Passthrough),
     }
 }
 
@@ -1062,19 +875,6 @@ pub fn prompt_plan<IO: TerminalIo + ?Sized>(
     harnesses: &[HarnessStatus],
     env: &Env,
     probes: &ProviderProbes,
-) -> Result<WizardPlan, PromptError> {
-    let mut noop = |_io: &mut IO, _cli: &str| Ok(false);
-    prompt_plan_with_login(io, target, config_exists, harnesses, env, probes, &mut noop)
-}
-
-pub fn prompt_plan_with_login<IO: TerminalIo + ?Sized>(
-    io: &mut IO,
-    target: &str,
-    config_exists: bool,
-    harnesses: &[HarnessStatus],
-    env: &Env,
-    probes: &ProviderProbes,
-    run_login: &mut dyn FnMut(&mut IO, &str) -> Result<bool, PromptError>,
 ) -> Result<WizardPlan, PromptError> {
     let badge = rprompts::ansi::paint(&[Style::BgCyan, Style::Black], " Superaligned ", io.color());
     intro_to(io, badge, MessageOptions::new())?;
@@ -1143,7 +943,7 @@ pub fn prompt_plan_with_login<IO: TerminalIo + ?Sized>(
 
     let install_service = prompt_install_service_for(io, std::env::consts::OS, env)?;
 
-    let worker_provider = prompt_worker_provider_with_login(io, env, probes, run_login)?;
+    let worker_provider = prompt_worker_provider(io, probes)?;
 
     let mut initial_harnesses = Vec::new();
     let mut agent_options = Vec::with_capacity(harnesses.len());
@@ -1413,25 +1213,20 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
     let config_exists = Path::new(target).exists();
 
     let plan = {
-        let mut session = match LiveTermSession::enter() {
+        let mut session = match LiveTerminal::enter() {
             Ok(t) => t,
             Err(PromptError::Io(e)) => return CommandResult::fail(vec![e.to_string()]),
             Err(PromptError::Cancelled) => {
                 return CommandResult::fail(vec!["cancelled".to_owned()]);
             }
         };
-        let home = sys.home.clone();
-        let env = sys.env.clone();
-        let mut run_login =
-            |s: &mut LiveTermSession, cli: &str| run_live_cli_login(s, cli, &home, &env);
-        match prompt_plan_with_login(
+        match prompt_plan(
             &mut session,
             target,
             config_exists,
             &harnesses,
             &sys.env,
             &probes,
-            &mut run_login,
         ) {
             Ok(p) => p,
             Err(PromptError::Cancelled) => {
@@ -1875,7 +1670,7 @@ mod tests {
         let mut probes = sample_probes();
         probes.ollama_running = true;
         probes.ollama_models = vec!["qwen2.5:14b".to_owned(), "llama3.2:3b".to_owned()];
-        let keys: &[u8] = b"\rn\r\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r\r\x1b[B\x1b[B \r";
+        let keys: &[u8] = b"\rn\r\x1b[B\x1b[B\x1b[B\x1b[B\r\r\x1b[B\x1b[B \r";
         let mut io = TestIo::new(keys.to_vec());
         let plan = prompt_plan(
             &mut io,
@@ -1903,27 +1698,19 @@ mod tests {
     }
 
     #[test]
-    fn existing_postgres_url_prompt_validates_scheme_and_picks_local_cli_with_login() {
-        let keys: &[u8] = b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/superaligned\ry\r\r\x1b[B\r\r\r";
+    fn existing_postgres_url_prompt_validates_scheme_and_a_signed_out_cli_names_its_command() {
+        let keys: &[u8] = b"\x1b[B\x1b[B\rbad\r\x7f\x7f\x7fpostgres://u@127.0.0.1:5432/superaligned\ry\r\r\x1b[B\r\r";
         let mut io = TestIo::new(keys.to_vec());
-        let mut logged_in = Vec::new();
-        let mut login_cb = |_io: &mut TestIo, cli: &str| {
-            logged_in.push(cli.to_owned());
-            Ok(true)
-        };
-        let mut desktop_env = Env::new();
-        desktop_env.insert("DISPLAY".to_owned(), ":0".to_owned());
-        let plan = prompt_plan_with_login(
+        let plan = prompt_plan(
             &mut io,
             "/h/.superaligned/config.toml",
             false,
             &sample_harnesses(),
-            &desktop_env,
+            &Env::new(),
             &sample_probes(),
-            &mut login_cb,
         )
         .ok();
-        assert_eq!(logged_in, vec!["codex"]);
+        assert!(io.plain_output().contains("run `codex login`"));
         assert_eq!(
             plan,
             Some(WizardPlan {
@@ -1963,66 +1750,17 @@ mod tests {
     }
 
     #[test]
-    fn provider_menu_covers_chatgpt_anthropic_openai_gemini_openrouter_custom_and_off() {
+    fn provider_menu_covers_anthropic_openai_gemini_openrouter_custom_and_off() {
         let probes = sample_probes();
 
-        let mut io_cgpt = TestIo::new(b"\x1b[B\r".to_vec());
-        let mut cgpt_logins = Vec::new();
-        let mut login_ok = |_io: &mut TestIo, cli: &str| {
-            cgpt_logins.push(cli.to_owned());
-            Ok(true)
-        };
-        let cgpt =
-            prompt_worker_provider_with_login(&mut io_cgpt, &Env::new(), &probes, &mut login_ok)
-                .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(cgpt, WorkerProviderChoice::Harness("codex".to_owned()));
-        assert_eq!(cgpt_logins, vec!["codex"]);
-
-        let mut signed_in_probes = probes.clone();
-        signed_in_probes.cli_harnesses[1].auth = CliAuthState::SignedIn;
-        let mut io_cgpt_ready = TestIo::new(b"\x1b[B\r".to_vec());
-        let mut login_calls = 0usize;
-        let mut no_call = |_io: &mut TestIo, _cli: &str| {
-            login_calls += 1;
-            Ok(true)
-        };
-        let cgpt2 = prompt_worker_provider_with_login(
-            &mut io_cgpt_ready,
-            &Env::new(),
-            &signed_in_probes,
-            &mut no_call,
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(cgpt2, WorkerProviderChoice::Harness("codex".to_owned()));
-        assert_eq!(login_calls, 0);
-
-        let mut missing_codex = ProviderProbes::default();
-        let mut io_cgpt_missing = TestIo::new(b"\x1b[B\x1b[B\r\r".to_vec()).with_color(true);
-        let fallback = prompt_worker_provider(&mut io_cgpt_missing, &missing_codex)
-            .unwrap_or_else(|e| panic!("{e}"));
+        let mut nothing_found = ProviderProbes::default();
+        let mut io_none = TestIo::new(b"\x1b[A\x1b[B\r".to_vec()).with_color(true);
+        let fallback =
+            prompt_worker_provider(&mut io_none, &nothing_found).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(fallback, WorkerProviderChoice::Passthrough);
-        assert!(
-            io_cgpt_missing
-                .plain_output()
-                .contains("npm i -g @openai/codex")
-        );
-        assert!(
-            io_cgpt_missing
-                .output()
-                .contains("\x1b[31minstall codex CLI\x1b[0m")
-        );
-        assert!(
-            io_cgpt_missing
-                .output()
-                .contains("\x1b[31mnone installed\x1b[0m")
-        );
-        assert!(
-            !io_cgpt_missing
-                .plain_output()
-                .contains("Local agent CLI (recommended)")
-        );
+        assert!(!io_none.plain_output().contains("ChatGPT"));
 
-        let mut io_anth = TestIo::new(b"\x1b[B\x1b[B\r\r\r".to_vec());
+        let mut io_anth = TestIo::new(b"\x1b[B\r\r\r".to_vec());
         let anth = prompt_worker_provider(&mut io_anth, &probes).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             anth,
@@ -2033,7 +1771,7 @@ mod tests {
             }
         );
 
-        let mut io_oai = TestIo::new(b"\x1b[B\x1b[B\x1b[B\r\r\r".to_vec());
+        let mut io_oai = TestIo::new(b"\x1b[B\x1b[B\r\r\r".to_vec());
         let oai = prompt_worker_provider(&mut io_oai, &probes).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             oai,
@@ -2044,7 +1782,7 @@ mod tests {
             }
         );
 
-        let mut io_gem = TestIo::new(b"\x1b[B\x1b[B\x1b[B\x1b[B\r\r\r".to_vec());
+        let mut io_gem = TestIo::new(b"\x1b[B\x1b[B\x1b[B\r\r\r".to_vec());
         let gem = prompt_worker_provider(&mut io_gem, &probes).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             gem,
@@ -2055,11 +1793,11 @@ mod tests {
             }
         );
 
-        missing_codex.lm_studio_running = true;
-        missing_codex.lm_studio_models = vec!["qwen2.5-coder".to_owned()];
+        nothing_found.lm_studio_running = true;
+        nothing_found.lm_studio_models = vec!["qwen2.5-coder".to_owned()];
         let mut io_lms = TestIo::new(b"\r\r".to_vec());
         let lms =
-            prompt_worker_provider(&mut io_lms, &missing_codex).unwrap_or_else(|e| panic!("{e}"));
+            prompt_worker_provider(&mut io_lms, &nothing_found).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             lms,
             WorkerProviderChoice::OpenAi {
@@ -2085,7 +1823,7 @@ mod tests {
             }
         );
 
-        let mut io_or = TestIo::new(b"\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r\r\r".to_vec());
+        let mut io_or = TestIo::new(b"\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r\r\r".to_vec());
         let or = prompt_worker_provider(&mut io_or, &probes).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             or,
@@ -2097,7 +1835,8 @@ mod tests {
         );
 
         let mut io_custom = TestIo::new(
-            b"\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\rhttps://llm.local/v1\rmy-model\rsk-custom\r".to_vec(),
+            b"\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\rhttps://llm.local/v1\rmy-model\rsk-custom\r"
+                .to_vec(),
         );
         let custom =
             prompt_worker_provider(&mut io_custom, &probes).unwrap_or_else(|e| panic!("{e}"));
@@ -2110,8 +1849,7 @@ mod tests {
             }
         );
 
-        let mut io_off =
-            TestIo::new(b"\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r".to_vec());
+        let mut io_off = TestIo::new(b"\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r".to_vec());
         let off = prompt_worker_provider(&mut io_off, &probes).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(off, WorkerProviderChoice::Passthrough);
         assert!(io_off.plain_output().contains("raw capture only"));
@@ -2191,79 +1929,6 @@ mod tests {
                 api_key: Some("sk-or-test".to_owned()),
             }
         );
-    }
-
-    #[test]
-    fn headless_browser_login_detection_and_default_no_on_login_required() {
-        let empty = Env::new();
-        assert!(is_headless_for_browser_login_on("linux", &empty));
-        assert!(!is_headless_for_browser_login_on("macos", &empty));
-
-        let mut with_display = Env::new();
-        with_display.insert("DISPLAY".to_owned(), ":0".to_owned());
-        assert!(!is_headless_for_browser_login_on("linux", &with_display));
-
-        let mut with_wayland = Env::new();
-        with_wayland.insert("WAYLAND_DISPLAY".to_owned(), "wayland-0".to_owned());
-        assert!(!is_headless_for_browser_login_on("linux", &with_wayland));
-
-        let mut ssh_conn = with_display.clone();
-        ssh_conn.insert("SSH_CONNECTION".to_owned(), "1.2.3.4 5 6 22".to_owned());
-        assert!(is_headless_for_browser_login_on("linux", &ssh_conn));
-        assert!(is_headless_for_browser_login_on("macos", &ssh_conn));
-
-        let mut ssh_tty = Env::new();
-        ssh_tty.insert("SSH_TTY".to_owned(), "/dev/pts/0".to_owned());
-        assert!(is_headless_for_browser_login_on("linux", &ssh_tty));
-        assert!(is_headless_for_browser_login_on("macos", &ssh_tty));
-
-        let logged_out_probes = ProviderProbes {
-            cli_harnesses: vec![
-                CliHarnessProbe {
-                    id: "claude-code",
-                    found: true,
-                    auth: CliAuthState::LoginRequired,
-                },
-                CliHarnessProbe {
-                    id: "codex",
-                    found: true,
-                    auth: CliAuthState::LoginRequired,
-                },
-            ],
-            ..ProviderProbes::default()
-        };
-
-        let mut io_claude = TestIo::new(b"\r\r\r".to_vec());
-        let mut login_calls = Vec::new();
-        let mut record_login = |_io: &mut TestIo, cli: &str| {
-            login_calls.push(cli.to_owned());
-            Ok(true)
-        };
-        let picked_claude = prompt_worker_provider_with_login(
-            &mut io_claude,
-            &ssh_tty,
-            &logged_out_probes,
-            &mut record_login,
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            picked_claude,
-            WorkerProviderChoice::Harness("claude-code".to_owned())
-        );
-
-        let mut io_codex = TestIo::new(b"\r\x1b[B\r\r".to_vec());
-        let picked_codex = prompt_worker_provider_with_login(
-            &mut io_codex,
-            &ssh_tty,
-            &logged_out_probes,
-            &mut record_login,
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(
-            picked_codex,
-            WorkerProviderChoice::Harness("codex".to_owned())
-        );
-        assert!(login_calls.is_empty(), "{login_calls:?}");
     }
 
     #[test]

@@ -15,8 +15,9 @@ use crate::commands::auth::run_login;
 use crate::commands::doctor::harness::{installed, installed_aclp};
 use crate::commands::init::{
     DEFAULT_LISTEN_PORT, WorkerProviderChoice, default_cloud_provider_for,
-    ensure_cloud_worker_config_with, write_worker_config_preserving,
+    write_worker_config_preserving,
 };
+use crate::commands::init_wizard::signed_out_hint;
 use crate::commands::install::run_install;
 use crate::commands::service::{restart_worker_or_migrate, worker_service_installed_in};
 use crate::commands::tool::DEFAULT_URL;
@@ -351,60 +352,32 @@ pub(crate) async fn switch_to_cloud(
 
     let worker_path = worker_config_path(&sys.home);
     let worker_exists = worker_path.exists();
-    if worker_exists {
-        if opts.force_worker_config || opts.provider_choice.is_some() {
-            let choice = opts
-                .provider_choice
-                .clone()
-                .unwrap_or_else(|| default_cloud_provider_for(sys));
-            if let Err(e) = write_worker_config_preserving(
-                &sys.home,
-                DEFAULT_LISTEN_PORT,
-                Some(&choice),
-                opts.harness_model.as_deref(),
-                None,
-                None,
-            ) {
-                return Err(CommandResult::fail(vec![e]));
-            }
-            if let Err(e) = set_worker_server_url(&sys.home, &profile.url) {
-                return Err(CommandResult::fail(vec![e]));
-            }
-            out.push(format!("updated {}", worker_path.display()));
-        } else if let Err(e) = set_worker_server_url(&sys.home, &profile.url) {
-            return Err(CommandResult::fail(vec![e]));
-        }
-    } else {
+    if !worker_exists || opts.force_worker_config || opts.provider_choice.is_some() {
         let choice = opts
             .provider_choice
             .clone()
             .unwrap_or_else(|| default_cloud_provider_for(sys));
-        if let Err(e) = ensure_cloud_worker_config_with(
+        if let Err(e) = write_worker_config_preserving(
             &sys.home,
-            &profile.url,
-            &choice,
-            opts.force_worker_config,
+            DEFAULT_LISTEN_PORT,
+            Some(&choice),
+            opts.harness_model.as_deref(),
+            None,
+            None,
         ) {
             return Err(CommandResult::fail(vec![e]));
         }
-        if let Some(model) = opts.harness_model.as_deref()
-            && matches!(choice, WorkerProviderChoice::Harness(_))
-        {
-            if let Err(e) = write_worker_config_preserving(
-                &sys.home,
-                DEFAULT_LISTEN_PORT,
-                Some(&choice),
-                Some(model),
-                None,
-                None,
-            ) {
-                return Err(CommandResult::fail(vec![e]));
-            }
-            if let Err(e) = set_worker_server_url(&sys.home, &profile.url) {
-                return Err(CommandResult::fail(vec![e]));
-            }
+        out.push(format!(
+            "{} {}",
+            if worker_exists { "updated" } else { "wrote" },
+            worker_path.display()
+        ));
+        if let WorkerProviderChoice::Harness(name) = &choice {
+            out.extend(signed_out_hint(name, sys));
         }
-        out.push(format!("wrote {}", worker_path.display()));
+    }
+    if let Err(e) = set_worker_server_url(&sys.home, &profile.url) {
+        return Err(CommandResult::fail(vec![e]));
     }
 
     let mut reconnected = Vec::new();

@@ -26,11 +26,9 @@ use crate::commands::init::{
     parse_worker_harness_provider, validate_llm_base_url,
     write_worker_config_preserving_with_options,
 };
-use crate::commands::init_wizard::is_interactive;
+use crate::commands::init_wizard::{is_interactive, signed_out_hint};
 #[cfg(unix)]
-use crate::commands::init_wizard::{
-    LiveTermSession, probe_providers_live, prompt_worker_provider_with_login, run_live_cli_login,
-};
+use crate::commands::init_wizard::{probe_providers_live, prompt_worker_provider};
 use crate::commands::service::find_worker_binary;
 use crate::daemon::worker_log_path;
 use crate::harness::aclp::{DEFAULT_ACLP_PORT, aclp_endpoint};
@@ -1099,18 +1097,14 @@ fn resolved_listen_port(explicit_config: Option<&str>, sys: &Sys) -> u16 {
 async fn run_setup_interactive(explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
     let probes = probe_providers_live(&sys.home, &sys.env).await;
     let choice = {
-        let mut session = match LiveTermSession::enter() {
+        let mut session = match rprompts::LiveTerminal::enter() {
             Ok(t) => t,
             Err(rprompts::PromptError::Io(e)) => return CommandResult::fail(vec![e.to_string()]),
             Err(rprompts::PromptError::Cancelled) => {
                 return CommandResult::fail(vec!["cancelled".to_owned()]);
             }
         };
-        let home = sys.home.clone();
-        let env = sys.env.clone();
-        let mut run_login =
-            |io: &mut LiveTermSession, cli: &str| run_live_cli_login(io, cli, &home, &env);
-        match prompt_worker_provider_with_login(&mut session, &sys.env, &probes, &mut run_login) {
+        match prompt_worker_provider(&mut session, &probes) {
             Ok(c) => c,
             Err(rprompts::PromptError::Cancelled) => {
                 return CommandResult {
@@ -1244,6 +1238,7 @@ async fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) ->
                 } else {
                     out.push(format!("provider: {name}"));
                 }
+                out.extend(signed_out_hint(name, sys));
             }
             WorkerProviderChoice::Passthrough => {
                 out.push("provider: passthrough".to_owned());

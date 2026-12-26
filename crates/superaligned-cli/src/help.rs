@@ -323,7 +323,7 @@ pub fn page(topic: &str) -> Option<Page> {
                     ),
                     (
                         "--provider <name>",
-                        "anthropic, openai, gemini-api, openrouter, ollama, lm-studio, chatgpt, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, cursor, amp, goose, copilot",
+                        "anthropic, openai, gemini-api, openrouter, ollama, lm-studio, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, cursor, amp, goose, copilot",
                     ),
                     ("--llm-base-url <url>", "OpenAI-compatible API base URL"),
                     ("--llm-model <model>", "Model name for LLM extraction"),
@@ -1001,7 +1001,7 @@ pub fn page(topic: &str) -> Option<Page> {
                 &[
                     (
                         "--provider <name>",
-                        "anthropic, openai, gemini-api, openrouter, ollama, lm-studio, chatgpt, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, cursor, amp, goose, copilot",
+                        "anthropic, openai, gemini-api, openrouter, ollama, lm-studio, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, cursor, amp, goose, copilot",
                     ),
                     ("--llm-base-url <url>", "OpenAI-compatible API base URL"),
                     ("--llm-model <model>", "Model name for LLM extraction"),

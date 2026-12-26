@@ -8,7 +8,7 @@ use superaligned_engine::service::config::{load_config_file, read_config_path};
 use toml_edit::DocumentMut;
 
 use crate::args::{has, last_of, parse_long};
-use crate::commands::init_wizard::detect_worker_cli_harnesses_in;
+use crate::commands::init_wizard::{detect_worker_cli_harnesses_in, signed_out_hint};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -162,15 +162,10 @@ impl WorkerProviderChoice {
                         api_key: api_key.map(str::to_owned),
                     }))
                 }
-                "chatgpt" => {
-                    if base_url.is_some() || api_key.is_some() {
-                        return Err(
-                            "--llm-base-url and --llm-api-key cannot be used with --provider chatgpt"
-                                .to_owned(),
-                        );
-                    }
-                    Ok(Some(Self::Harness("codex".to_owned())))
-                }
+                "chatgpt" => Err(
+                    "--provider chatgpt was removed; use --provider codex, which learns with your own Codex login"
+                        .to_owned(),
+                ),
                 "openai" => {
                     let Some(u) = base_url else {
                         return Err("--provider openai requires --llm-base-url <url>".to_owned());
@@ -195,7 +190,7 @@ impl WorkerProviderChoice {
                         Ok(Some(Self::Harness(canonical.to_owned())))
                     }
                     None => Err(format!(
-                        "unknown --provider {other:?}: expected anthropic, openai, gemini-api, openrouter, ollama, lm-studio, chatgpt, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, cursor, amp, goose, or copilot"
+                        "unknown --provider {other:?}: expected anthropic, openai, gemini-api, openrouter, ollama, lm-studio, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, cursor, amp, goose, or copilot"
                     )),
                 },
             },
@@ -1095,6 +1090,14 @@ fn default_cloud_provider(detected: &[(&'static str, bool)]) -> WorkerProviderCh
         })
 }
 
+fn provider_note(choice: &WorkerProviderChoice, sys: &Sys) -> Option<String> {
+    match choice {
+        WorkerProviderChoice::Passthrough => Some(PASSTHROUGH_WARNING.to_owned()),
+        WorkerProviderChoice::Harness(name) => signed_out_hint(name, sys),
+        _ => None,
+    }
+}
+
 async fn run_cloud_init(
     parsed: &[(String, String)],
     provider_choice: Option<WorkerProviderChoice>,
@@ -1360,9 +1363,7 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
                     Ok(wp) => out.push(wrote_line(&wp)),
                     Err(e) => return CommandResult::fail(vec![e]),
                 }
-                if *choice == WorkerProviderChoice::Passthrough {
-                    out.push(PASSTHROUGH_WARNING.to_owned());
-                }
+                out.extend(provider_note(choice, sys));
             } else {
                 match ensure_worker_config_with(
                     &sys.home,
@@ -1438,9 +1439,7 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             Ok(wp) => out.push(wrote_line(&wp)),
             Err(e) => return CommandResult::fail(vec![e]),
         }
-        if *choice == WorkerProviderChoice::Passthrough {
-            out.push(PASSTHROUGH_WARNING.to_owned());
-        }
+        out.extend(provider_note(choice, sys));
     } else {
         match ensure_worker_config_with(
             &sys.home,
@@ -2082,7 +2081,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn init_provider_shortcuts_cover_anthropic_gemini_api_local_llms_chatgpt_and_harnesses() {
+    async fn init_provider_shortcuts_cover_anthropic_gemini_api_local_llms_and_harnesses() {
         assert_eq!(
             WorkerProviderChoice::from_flags(Some("anthropic"), None, None, Some("sk-ant-1")),
             Ok(Some(WorkerProviderChoice::Anthropic {
@@ -2139,10 +2138,6 @@ mod tests {
             );
         }
         assert_eq!(
-            WorkerProviderChoice::from_flags(Some("chatgpt"), None, None, None),
-            Ok(Some(WorkerProviderChoice::Harness("codex".to_owned())))
-        );
-        assert_eq!(
             WorkerProviderChoice::from_flags(Some("pi"), None, None, None),
             Ok(Some(WorkerProviderChoice::Harness("pi".to_owned())))
         );
@@ -2197,16 +2192,43 @@ mod tests {
             "{raw_ant}"
         );
 
-        let r_cgpt = run_init(
+        let removed = run_init(
             &strs(&["--yes", "--provider", "chatgpt"]),
             Some(&target),
             &sys,
         )
         .await;
-        assert_eq!(r_cgpt.exit_code, 0, "{:?}", r_cgpt.err);
-        let raw_cgpt = std::fs::read_to_string(&worker_cfg).unwrap_or_default();
-        assert!(raw_cgpt.contains("provider = \"codex\""), "{raw_cgpt}");
-        assert!(!raw_cgpt.contains("llm_api_key"), "{raw_cgpt}");
+        assert_eq!(removed.exit_code, 1);
+        assert!(removed.err[0].contains("use --provider codex"));
+        let kept = std::fs::read_to_string(&worker_cfg).unwrap_or_default();
+        assert_eq!(kept, raw_ant);
+
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap_or_else(|e| panic!("{e}"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let codex = bin.join("codex");
+            std::fs::write(&codex, "#!/bin/sh\nexit 1\n").unwrap_or_else(|e| panic!("{e}"));
+            std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let mut signed_out = sys.clone();
+        signed_out
+            .env
+            .insert("PATH".to_owned(), bin.to_string_lossy().into_owned());
+        let r_codex = run_init(
+            &strs(&["--yes", "--provider", "codex"]),
+            Some(&target),
+            &signed_out,
+        )
+        .await;
+        assert_eq!(r_codex.exit_code, 0, "{:?}", r_codex.err);
+        #[cfg(unix)]
+        assert!(r_codex.out.iter().any(|l| l.contains("run `codex login`")));
+        let raw_codex = std::fs::read_to_string(&worker_cfg).unwrap_or_default();
+        assert!(raw_codex.contains("provider = \"codex\""), "{raw_codex}");
+        assert!(!raw_codex.contains("llm_api_key"), "{raw_codex}");
 
         let r_gem = run_init(
             &strs(&["--yes", "--provider", "gemini-api"]),
