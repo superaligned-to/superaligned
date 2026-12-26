@@ -76,6 +76,29 @@ pub(super) async fn open_store(
     open_with_pool(pool, true, schema, graph).await
 }
 
+async fn build_entity_index(pool: Arc<Pool>, schema: String) {
+    let _turn = pool.index_turn.lock().await;
+    let built = async {
+        let mut conn = pool.acquire(&schema).await?;
+        schema::build_entity_index(conn.client(), &schema).await?;
+        conn.keep();
+        Ok::<(), StoreError>(())
+    }
+    .await;
+    if let Err(err) = built
+        && !pool.is_closed()
+    {
+        crate::core::log::warn(
+            "store",
+            "the index on entity names could not be built; saves about an entity stay slower",
+            &[
+                ("schema", serde_json::Value::String(schema)),
+                ("error", serde_json::Value::String(err.to_string())),
+            ],
+        );
+    }
+}
+
 async fn open_with_pool(
     pool: Arc<Pool>,
     owns_pool: bool,
@@ -93,7 +116,8 @@ async fn open_with_pool(
         if owns_pool && schema == DEFAULT_SCHEMA {
             schema::rename_legacy(migration.client()).await?;
         }
-        let opened = schema::migrate(&migration.client_arc(), &schema).await?;
+        let identity = schema::migrate(&migration.client_arc(), &schema).await?;
+        let indexed = schema::has_entity_index(migration.client()).await?;
         if let Some(vs) = schema::detect_pgvector(migration.client()).await? {
             schema::add_vector_column(migration.client(), &vs).await?;
             let _ = pool
@@ -103,10 +127,10 @@ async fn open_with_pool(
         if owns_pool {
             schema::install_catalog(migration.client()).await?;
         }
-        Ok(opened)
+        Ok((identity, indexed))
     }
     .await;
-    let identity = match migrated {
+    let (identity, indexed) = match migrated {
         Ok(opened) => opened,
         Err(error) => {
             let _ = migration.client().execute(ROLLBACK, &[]).await;
@@ -120,6 +144,9 @@ async fn open_with_pool(
         .map_err(store_error)?;
     migration.keep();
     drop(migration);
+    if !indexed {
+        tokio::spawn(build_entity_index(Arc::clone(&pool), schema.clone()));
+    }
     let locked = Arc::clone(&pool.locked);
     let backend = Arc::new(Backend {
         pool,
