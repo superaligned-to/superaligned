@@ -343,7 +343,7 @@ async fn graph_crud_schema_apply_temporal_vectors_and_erase() {
     assert!(
         refused
             .to_string()
-            .contains("idempotency_key was already used with a different request body"),
+            .contains("use a new idempotency_key, or update the superaligned CLI"),
         "{refused}"
     );
 
