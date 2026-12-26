@@ -9,7 +9,7 @@ use crate::core::graph::live::LiveGraph;
 use crate::core::graph::store::{live_facts, source_facts};
 use crate::core::graph::traverse::GraphView;
 use crate::core::ontology::{ChannelSpec, CompositeSchema};
-use crate::core::rank::ScopeIndex;
+use crate::core::rank::{AdmissionTable, ScopeIndex};
 use crate::core::search::bm25::Bm25Index;
 use crate::core::source::{MapSource, MemorySource};
 use crate::core::types::MemoryFile;
@@ -27,8 +27,12 @@ use super::channels::ChannelIndex;
 use super::playbooks::CompositeIndex;
 use super::search::{bm25_of, snapshot};
 
+#[cfg(test)]
+mod admission_tests;
+
 const HELD_MAX: usize = 8;
 const RECORD_BYTES: usize = 2048;
+const ADMISSION_BYTES: usize = 160;
 const CONTENT_FACTOR: usize = 3;
 const NODE_BYTES: usize = 256;
 const EDGE_BYTES: usize = 384;
@@ -44,6 +48,7 @@ pub struct Projection {
     pub aliases: AliasTable,
     pub principal: Option<String>,
     pub bm25: Arc<Bm25Index>,
+    pub admission: Arc<AdmissionTable>,
     pub facts: Vec<GraphFacts>,
     pub live: LiveGraph,
     pub channels: Option<Arc<ChannelIndex>>,
@@ -63,6 +68,7 @@ impl Projection {
             aliases: self.aliases.clone(),
             principal: self.principal.clone(),
             bm25: Arc::clone(&self.bm25),
+            admission: Arc::clone(&self.admission),
             facts: self.facts.clone(),
             live: self.live.clone(),
             channels: self.channels.clone(),
@@ -819,11 +825,12 @@ impl Projections {
                 )?;
                 let vocab = self.vocab.clone();
                 let owned = ns.to_owned();
-                let (snap, aliases, bm25, facts, live) = tokio::task::spawn_blocking(move || {
-                    build(snap, aliases, facts, &owned, &vocab)
-                })
-                .await
-                .map_err(|e| Fault::internal(e.to_string()))?;
+                let (snap, aliases, bm25, admission, facts, live) =
+                    tokio::task::spawn_blocking(move || {
+                        build(snap, aliases, facts, &owned, &vocab)
+                    })
+                    .await
+                    .map_err(|e| Fault::internal(e.to_string()))?;
                 (
                     Projection {
                         rev,
@@ -834,6 +841,7 @@ impl Projections {
                         aliases,
                         principal,
                         bm25: Arc::new(bm25),
+                        admission: Arc::new(admission),
                         facts,
                         live,
                         channels: None,
@@ -941,7 +949,7 @@ impl Projections {
 fn weigh(p: &Projection) -> u64 {
     let held = p.snap.memories(&p.ns);
     let content: usize = held.iter().map(|f| f.content.len()).sum();
-    let records = held.len() * RECORD_BYTES + content * CONTENT_FACTOR;
+    let records = held.len() * (RECORD_BYTES + ADMISSION_BYTES) + content * CONTENT_FACTOR;
     let view = p.graph();
     let edges: usize = view.adjacency.values().map(Vec::len).sum();
     let channels = p.channels.as_ref().map_or(0, |c| c.approx_bytes);
@@ -1065,10 +1073,14 @@ fn patch(
         }
     }
     p.snap.patch(&gone, fresh);
+    let admission = Arc::make_mut(&mut p.admission);
     for id in ids {
-        if let Some(f) = p.snap.get_memory_by_id(id)
-            && is_indexable(&f.frontmatter)
-        {
+        admission.remove(id);
+        let Some(f) = p.snap.get_memory_by_id(id) else {
+            continue;
+        };
+        admission.put(&f);
+        if is_indexable(&f.frontmatter) {
             bm25.add(id, &f.content);
         }
     }
@@ -1087,7 +1099,14 @@ fn patch(
     }
 }
 
-type Built = (MapSource, AliasTable, Bm25Index, Vec<GraphFacts>, LiveGraph);
+type Built = (
+    MapSource,
+    AliasTable,
+    Bm25Index,
+    AdmissionTable,
+    Vec<GraphFacts>,
+    LiveGraph,
+);
 
 fn build(
     snap: MapSource,
@@ -1096,15 +1115,17 @@ fn build(
     ns: &str,
     vocab: &Vocabulary,
 ) -> Built {
-    let (bm25, live) = std::thread::scope(|s| {
+    let (bm25, admission, live) = std::thread::scope(|s| {
         let h = s.spawn(|| bm25_of(&snap, ns));
+        let admission = AdmissionTable::build(&snap.memories(ns));
         let live = LiveGraph::build(live_facts(&facts, ns), Some(&aliases), vocab);
         (
             h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)),
+            admission,
             live,
         )
     });
-    (snap, aliases, bm25, facts, live)
+    (snap, aliases, bm25, admission, facts, live)
 }
 
 #[cfg(test)]
@@ -1633,13 +1654,14 @@ mod tests {
         };
         assert_eq!(by_id(p.facts.clone()), by_id(stored));
         let want_scope = ScopeIndex::from_corpus(&full, ns, Some(&derived), Some(&aliases));
-        let (_, _, bm25, _, _) = build(full, aliases, Vec::new(), ns, &vocab());
+        let (_, _, bm25, _, _, _) = build(full, aliases, Vec::new(), ns, &vocab());
         assert_eq!(p.bm25.size(), bm25.size());
         for q in ["note svc", "rewritten", "brand new", "svc-3"] {
             assert_eq!(p.bm25.search(q, 100), bm25.search(q, 100), "{q}");
         }
         assert_eq!(p.graph(), &derived);
         assert_eq!(p.scope_index(), &want_scope);
+        admission_tests::agrees_with_the_rules(p, &mut admission_tests::Seen::new());
     }
 
     #[tokio::test]

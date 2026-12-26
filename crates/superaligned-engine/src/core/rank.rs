@@ -23,11 +23,18 @@ use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryOrigin, MemoryStat
 use crate::core::vocab::default_decay_days;
 use crate::store::port::EntityVectorHit;
 
+mod admission;
+
+pub use admission::{Admission, AdmissionTable};
+
 const ARTIFACT_PREFIXES: [&str; 2] = ["artifacts/", "work/"];
 pub const DEFAULT_MIN_RELEVANCE: f64 = 0.42;
 const RELATIVE_TAIL_RATIO: f64 = 0.25;
 const RELEVANCE_DROP_RATIO: f64 = 0.35;
 const ENTITY_FALLBACK_MAX_DEGREE: usize = 200;
+const GROUP: &str = "openclaw:group:";
+const NOT_CURRENT: &str = "not current as of instant";
+const OUT_OF_SCOPE: &str = "workspace_scope";
 
 fn resolve_entity_ref(entity_ref: &str, aliases: Option<&AliasTable>) -> String {
     let norm = normalize_entity(entity_ref);
@@ -377,7 +384,6 @@ fn cross_workspace_verdict(
     scope_index: &ScopeIndex,
     aliases: Option<&AliasTable>,
 ) -> Option<bool> {
-    const GROUP: &str = "openclaw:group:";
     let mem_ws = file
         .frontmatter
         .get("workspace")
@@ -424,7 +430,7 @@ pub fn workspace_admits(
     {
         return workspace_matches(&canonical_workspace(mem_ws, aliases), &target);
     }
-    if target.starts_with("openclaw:group:") {
+    if target.starts_with(GROUP) {
         return false;
     }
     project_workspace(file, scope_index, aliases).is_none_or(|ws| workspace_matches(&ws, &target))
@@ -459,7 +465,7 @@ pub fn workspace_admits_vector(
     {
         return workspace_matches(&canonical_workspace(mem_ws, aliases), &target);
     }
-    if target.starts_with("openclaw:group:") {
+    if target.starts_with(GROUP) {
         return false;
     }
     if let Some(entity_ref) = file
@@ -573,6 +579,16 @@ pub struct RankRequest {
     pub weights: Weights,
 }
 
+impl RankRequest {
+    fn target_workspace(&self) -> Option<&str> {
+        self.strict_workspace
+            .then_some(self.workspace.as_deref())
+            .flatten()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DroppedCandidate {
     pub id: String,
@@ -672,12 +688,12 @@ pub fn seed_rejection(
         return Some("archived");
     }
     if !is_valid_as_of(&file.frontmatter, as_of_ms) {
-        return Some("not current as of instant");
+        return Some(NOT_CURRENT);
     }
     if let Some(ws) = target_ws
         && !workspace_admits(file, ws, scope, aliases)
     {
-        return Some("workspace_scope");
+        return Some(OUT_OF_SCOPE);
     }
     None
 }
@@ -706,7 +722,7 @@ pub fn vector_seed_rejection(
     if let Some(ws) = target_ws
         && !workspace_admits_vector(file, ws, scope, aliases)
     {
-        return Some("workspace_scope");
+        return Some(OUT_OF_SCOPE);
     }
     None
 }
@@ -715,7 +731,26 @@ pub fn seed_stage(
     deps: &mut RankDeps<'_>,
     request: &RankRequest,
 ) -> Result<SeedOutcome, RankError> {
-    let as_of_ms = request.as_of_ms.unwrap_or(deps.now_ms);
+    let scope = match deps.scope_index {
+        Some(existing) => Cow::Borrowed(existing),
+        None => Cow::Owned(ScopeIndex::from_corpus(
+            deps.source,
+            &request.namespace,
+            deps.graph,
+            deps.aliases,
+        )),
+    };
+    let table = AdmissionTable::build(&deps.source.memories(&request.namespace));
+    let admission = Admission::new(&table, request, deps.now_ms, &scope, deps.aliases);
+    seed_admitted(deps.search, request, &admission)
+}
+
+pub fn seed_admitted(
+    search: &mut dyn SearchBackend,
+    request: &RankRequest,
+    admission: &Admission<'_>,
+) -> Result<SeedOutcome, RankError> {
+    let as_of_ms = admission.as_of_ms();
     if request.min_relevance > 0.0 && is_acknowledgement_prompt(&request.prompt) {
         return Ok(SeedOutcome {
             lexical: Vec::new(),
@@ -729,21 +764,6 @@ pub fn seed_stage(
             as_of_ms,
         });
     }
-    let scope = match deps.scope_index {
-        Some(existing) => Cow::Borrowed(existing),
-        None => Cow::Owned(ScopeIndex::from_corpus(
-            deps.source,
-            &request.namespace,
-            deps.graph,
-            deps.aliases,
-        )),
-    };
-    let target_ws = request
-        .strict_workspace
-        .then_some(request.workspace.as_deref())
-        .flatten()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
     let dropped: RefCell<Vec<DroppedCandidate>> = RefCell::new(Vec::new());
     let query = SearchQuery {
         text: request.prompt.clone(),
@@ -751,32 +771,19 @@ pub fn seed_stage(
         limit: request.width,
         raw_terms: request.min_relevance <= 0.0,
     };
-    let source = deps.source;
-    let aliases = deps.aliases;
     let allow = |id: &str| -> bool {
-        let Some(file) = source.get_memory_by_id(id) else {
-            return false;
+        let Some(reason) = admission.seed_rejection(id) else {
+            return true;
         };
-        if let Some(reason) = seed_rejection(
-            &file,
-            as_of_ms,
-            request.include_archived,
-            request.filter_candidates,
-            target_ws,
-            &scope,
-            aliases,
-        ) {
-            if reason != "forgotten" {
-                dropped.borrow_mut().push(DroppedCandidate {
-                    id: id.to_owned(),
-                    reason: reason.to_owned(),
-                });
-            }
-            return false;
+        if !matches!(reason, "forgotten" | admission::UNKNOWN) {
+            dropped.borrow_mut().push(DroppedCandidate {
+                id: id.to_owned(),
+                reason: reason.to_owned(),
+            });
         }
-        true
+        false
     };
-    let outcome = deps.search.search_where(&query, Some(&allow));
+    let outcome = search.search_where(&query, Some(&allow));
     match outcome {
         SearchOutcome::Err { error } => Err(RankError::new(error)),
         SearchOutcome::Ok(ok) => Ok(SeedOutcome {

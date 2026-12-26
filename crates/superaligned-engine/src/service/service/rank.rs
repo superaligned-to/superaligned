@@ -3,11 +3,10 @@ use std::sync::Arc;
 use crate::core::access::{Permit, Read};
 use crate::core::graph::traverse::TraversalOptions;
 use crate::core::rank::{
-    RankDeps, RankRequest, Ranking, Weights, rank_seeded, seed_stage, vector_seed_rejection,
+    Admission, RankDeps, RankRequest, Ranking, Weights, rank_seeded, seed_admitted,
 };
 use crate::core::search::bm25::is_acknowledgement_prompt;
 use crate::core::search::vector::VectorHit;
-use crate::core::source::MemorySource;
 
 use crate::store::port::{RecallEventRecord, StorageLike};
 
@@ -123,18 +122,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             weights,
         };
         let now_ms = (self.clock.wall_ms)();
+        let admission = Admission::new(
+            &proj.admission,
+            &rreq,
+            now_ms,
+            proj.scope_index(),
+            Some(&proj.aliases),
+        );
         let mut seeded = {
             let mut search =
                 ArmedSearch::new(&proj.snap).primed(proj.ns.clone(), proj.bm25.clone());
-            let mut deps = RankDeps {
-                source: &proj.snap,
-                search: &mut search,
-                now_ms,
-                graph: Some(proj.graph()),
-                aliases: Some(&proj.aliases),
-                scope_index: Some(proj.scope_index()),
-            };
-            seed_stage(&mut deps, &rreq).map_err(|e| Fault::internal(e.message))?
+            seed_admitted(&mut search, &rreq, &admission).map_err(|e| Fault::internal(e.message))?
         };
 
         let should_embed = self.embeddings.is_enabled()
@@ -151,30 +149,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             let embedded = self.embeddings.embed_query(&rreq.prompt).await;
             let searched = match embedded {
                 Ok(query) => {
-                    let target_ws = rreq
-                        .strict_workspace
-                        .then_some(rreq.workspace.as_deref())
-                        .flatten()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty());
-                    let allowed: Vec<String> = proj
-                        .snap
-                        .memories(&proj.ns)
-                        .iter()
-                        .filter(|file| {
-                            vector_seed_rejection(
-                                file,
-                                seeded.as_of_ms,
-                                rreq.include_archived,
-                                rreq.filter_candidates,
-                                target_ws,
-                                proj.scope_index(),
-                                Some(&proj.aliases),
-                            )
-                            .is_none()
-                        })
-                        .filter_map(|file| file.frontmatter.id().map(str::to_owned))
-                        .collect();
+                    let allowed = admission.vector_ids();
                     let limit = usize::try_from(rreq.width.max(1))
                         .unwrap_or(16)
                         .saturating_mul(2);
@@ -199,7 +174,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             };
             match searched {
                 Ok(((nearest, cosines, entities), min_cos, limit)) => {
-                    seeded.vector = floor_hits(nearest, min_cos, limit);
+                    seeded.vector =
+                        admission.confirmed(&proj.snap, floor_hits(nearest, min_cos, limit));
                     seeded.lexical_cosines = cosines
                         .into_iter()
                         .map(|hit| (hit.id, hit.cosine))
