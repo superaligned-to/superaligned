@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.33] - 2026-12-26
+
+### Features
+
+- **cli:** After `superaligned login`, the browser shows the result in the same look and font as Superaligned Cloud, in light and dark
+
 ## [0.6.32] - 2026-12-26
 
 ### Features
