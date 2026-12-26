@@ -4,6 +4,12 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+## [0.6.29] - 2026-12-26
+
+### Performance
+
+- **engine:** Recalls keep the vectors of a graph in memory when the database has no vector extension, instead of reading all of them from the database each time
+
 ## [0.6.28] - 2026-12-26
 
 ### Performance
