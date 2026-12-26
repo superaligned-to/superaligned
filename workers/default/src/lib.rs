@@ -1274,6 +1274,7 @@ mod workspace_hint_tests {
             is_group,
             delivered_playbook_ids: Vec::new(),
             delivered_playbook_summaries: Vec::new(),
+            cloud: false,
         }
     }
 

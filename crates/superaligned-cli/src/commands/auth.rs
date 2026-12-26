@@ -1639,6 +1639,13 @@ mod tests {
             (&json!("ok"), &Value::Null)
         );
 
+        write(
+            "learning.json",
+            r#"{"last_learned_at":"2026-12-26T08:30:00.000Z","last_problem":{"at":"2026-12-26T08:45:00.000Z","message":"claude exited with 1"}}"#,
+        );
+        let mut marked: Value = serde_json::from_str(&turn("s1")).unwrap_or_default();
+        marked["cloud"] = json!(true);
+        write("spool.jsonl", &format!("{}\n{marked}\n", turn("s1")));
         for (token, state, problem) in [
             ("ready", "ok", Value::Null),
             ("paused", "problem", json!("Learning is paused.")),
@@ -1654,6 +1661,11 @@ mod tests {
             assert_eq!(doc["state"], state);
             assert_eq!(doc["problem"], problem);
             assert_eq!(doc["cloud"]["waiting"], 4);
+            assert_eq!(doc["spool"]["spool_sessions"], 1);
+            assert_eq!(doc["spool"]["failed_sessions"], 0);
+            assert_eq!(doc["kept_sessions"], 3);
+            assert_eq!(text.matches("superaligned worker setup").count(), 1);
+            assert!(!text.contains("worker retry"), "{text}");
             assert_eq!(doc["last_learned_at"], "2026-12-26T09:30:00.000Z");
             let settings = format!("{}/settings/inference", stub.url);
             assert_eq!(text.contains(&settings), token == "paused", "{text}");

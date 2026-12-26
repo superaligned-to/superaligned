@@ -666,6 +666,147 @@ mod learning {
         );
     }
 
+    async fn local_model(State(seen): State<Arc<Mutex<String>>>, req: Request) -> Json<Value> {
+        let raw = axum::body::to_bytes(req.into_body(), usize::MAX)
+            .await
+            .unwrap_or_default();
+        let body: Value = serde_json::from_slice(&raw).unwrap_or_default();
+        if body.get("messages").is_some() {
+            seen.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push_str(&body.to_string());
+        }
+        let tools: Vec<Value> = superaligned_worker::mcp::TOOLS
+            .into_iter()
+            .map(|n| json!({"name": n, "description": n, "inputSchema": {"type": "object"}}))
+            .collect();
+        Json(json!({
+            "jsonrpc": "2.0", "id": body["id"], "result": {"tools": tools},
+            "choices": [{"message": {"role": "assistant", "content": "done"}}],
+        }))
+    }
+
+    #[tokio::test]
+    async fn text_from_before_the_cloud_was_chosen_stays_until_a_local_model_learns_it() {
+        let s = Setup::new().await;
+        let old = json!({
+            "session": "s1", "id": "t0", "role": "user", "content": "OLDTEXT from 0.6.31",
+            "at": "2026-12-20T10:00:00Z",
+        });
+        std::fs::write(s.cfg.state_dir.join(SPOOL), format!("{old}\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let turn = |id: &str, content: &str| -> Turn {
+            let doc =
+                json!({"id": id, "role": "user", "content": content, "at": "2026-12-26T10:00:00Z"});
+            serde_json::from_value(doc).unwrap_or_else(|e| panic!("{e}"))
+        };
+        let local = Buffer::open(&s.cfg.state_dir).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(local.pending(), 1);
+        for (session, id) in [("s1", "t1"), ("s2", "t2")] {
+            local
+                .push(session, turn(id, "LOCALTEXT under claude-code"))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        drop(local);
+        let before = s.read(SPOOL);
+
+        let buf = open(&s.cfg);
+        for (session, id) in [("s1", "t3"), ("s3", "t4")] {
+            buf.push(session, turn(id, "CLOUDTEXT"))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        buf.record_playbooks_with_summaries("s2", &["p1".to_owned()], &["Cloud steps".to_owned()])
+            .unwrap_or_else(|e| panic!("{e}"));
+        s.learn.answer(503, "");
+        flush(&s.worker, &buf, Duration::ZERO).await;
+        assert_eq!(s.learn.seen().len(), 1);
+        assert!(buf.drop_oldest(0).is_ok_and(|n| n == 2));
+        assert_eq!(s.read(SPOOL), before);
+
+        for (session, id) in [("s1", "t5"), ("s3", "t6")] {
+            buf.push(session, turn(id, "CLOUDTEXT"))
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        assert_eq!(buf.requeue_failed().map(|r| r.turns), Ok(0));
+        flush(&s.worker, &buf, Duration::ZERO).await;
+        let sent = s.learn.seen();
+        assert_eq!(sent.len(), 2);
+        for (_, body) in &sent {
+            let text = body["text"].as_str().unwrap_or_default();
+            assert!(text.contains("CLOUDTEXT"), "{text}");
+            assert!(!body.to_string().contains("LOCALTEXT"));
+            assert!(!body.to_string().contains("OLDTEXT"));
+        }
+        assert_eq!((s.read(SPOOL), s.read(FAILED)), (before, String::new()));
+        for _ in 0..4 {
+            flush(&s.worker, &buf, Duration::ZERO).await;
+        }
+        assert!(s.learn.seen().is_empty() && !buf.held());
+        buf.push("s3", turn("t7", "CLOUDTEXT that still waits"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        drop(buf);
+
+        let seen = Arc::new(Mutex::new(String::new()));
+        let app = Router::new()
+            .fallback(local_model)
+            .with_state(Arc::clone(&seen));
+        let l = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let url = l
+            .local_addr()
+            .map(|a| format!("http://{a}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(l, app).await;
+        });
+        let mut cfg = s.cfg.clone();
+        cfg.server_url = url.clone();
+        cfg.token = Bearer::None;
+        cfg.provider = InferenceProvider::OpenAi {
+            base_url: format!("{url}/v1"),
+            model: "m1".to_owned(),
+            api_key: None,
+        };
+        let worker = Worker::new(&cfg).unwrap_or_else(|e| panic!("{e}"));
+        let buf = open(&cfg);
+        assert_eq!(buf.pending(), 4);
+        flush(&worker, &buf, Duration::ZERO).await;
+        assert_eq!((buf.pending(), s.read(FAILED)), (0, String::new()));
+        let seen = seen.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        for text in ["OLDTEXT", "LOCALTEXT", "still waits"] {
+            assert!(seen.contains(text), "{text}");
+        }
+        assert!(s.learn.seen().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refused_cloud_turn_leaves_the_kept_text_of_its_session_alone() {
+        let mut s = Setup::new().await;
+        let local = Buffer::open(&s.cfg.state_dir).unwrap_or_else(|e| panic!("{e}"));
+        let kept = json!({"id": "t0", "role": "user", "content": "LOCALTEXT", "at": "2026-12-26T09:00:00Z"});
+        let kept: Turn = serde_json::from_value(kept).unwrap_or_else(|e| panic!("{e}"));
+        local.push("s1", kept).unwrap_or_else(|e| panic!("{e}"));
+        drop(local);
+        let before = s.read(SPOOL);
+
+        s.buf = open(&s.cfg);
+        s.push("s1", "t1", "Refused text.");
+        for _ in 0..MAX_TRIES {
+            s.learn.answer(400, "");
+            s.flush().await;
+        }
+        assert_eq!(s.read(SPOOL), before);
+        let failed = s.read(FAILED);
+        assert!(failed.contains("Refused text.") && !failed.contains("LOCALTEXT"));
+
+        s.push("s1", "t2", "Tried once.");
+        s.learn.answer(400, "");
+        s.flush().await;
+        assert_eq!(s.read(FAILED), failed);
+        assert!(s.read(SPOOL).contains("Tried once."));
+    }
+
     #[tokio::test]
     async fn a_queue_from_the_cloud_survives_a_run_in_local_memory() {
         let s = Setup::new().await;

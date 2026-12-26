@@ -39,6 +39,8 @@ pub struct Turn {
     pub delivered_playbook_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub delivered_playbook_summaries: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cloud: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -149,6 +151,16 @@ fn replay(path: &Path) -> Result<BTreeMap<String, Pending>, String> {
             .push(line.turn);
     }
     Ok(out)
+}
+
+fn take(turns: &mut Vec<Turn>, mut n: usize, cloud_only: bool) -> Vec<Turn> {
+    turns
+        .extract_if(.., |t| {
+            let hit = n > 0 && (t.cloud || !cloud_only);
+            n -= usize::from(hit);
+            hit
+        })
+        .collect()
 }
 
 fn scrub_failed_file(path: &Path) -> Result<(), String> {
@@ -276,6 +288,7 @@ impl Buffer {
         if self.is_off() {
             return Ok(());
         }
+        turn.cloud = self.cloud.is_some();
         turn.content = crate::scrub::scrub_text(&turn.content);
         for summary in &mut turn.delivered_playbook_summaries {
             *summary = crate::scrub::scrub_text(summary);
@@ -333,6 +346,7 @@ impl Buffer {
         let mut changed = false;
         if let Some(p) = st.sessions.get_mut(session)
             && let Some(last) = p.turns.last_mut()
+            && last.cloud == self.cloud.is_some()
         {
             for id in clean_ids {
                 if !last.delivered_playbook_ids.iter().any(|e| e == &id) {
@@ -375,7 +389,12 @@ impl Buffer {
             .sessions
             .iter()
             .filter(|(_, p)| p.ended || p.flush || p.seen.elapsed() >= idle)
-            .map(|(s, p)| (s.clone(), p.turns.clone()))
+            .map(|(s, p)| {
+                let mut turns = p.turns.clone();
+                turns.retain(|t| t.cloud || self.cloud.is_none());
+                (s.clone(), turns)
+            })
+            .filter(|(_, turns)| !turns.is_empty())
             .collect()
     }
 
@@ -383,8 +402,9 @@ impl Buffer {
         let mut st = self.lock();
         let empty = match st.sessions.get_mut(session) {
             Some(p) => {
-                p.turns.drain(..n.min(p.turns.len()));
+                take(&mut p.turns, n, self.cloud.is_some());
                 p.flush = false;
+                p.fails = 0;
                 p.turns.is_empty()
             }
             None => return Ok(()),
@@ -407,7 +427,8 @@ impl Buffer {
         if p.fails < MAX_TRIES {
             return Ok(false);
         }
-        let dead: Vec<Turn> = p.turns.drain(..n.min(p.turns.len())).collect();
+        p.fails = 0;
+        let dead = take(&mut p.turns, n, self.cloud.is_some());
         if p.turns.is_empty() {
             st.sessions.remove(session);
         }
@@ -538,6 +559,7 @@ impl Buffer {
             .flat_map(|(s, p)| {
                 p.turns
                     .iter()
+                    .filter(|t| t.cloud)
                     .map(|t| (t.at.as_str(), s.as_str(), t.content.len()))
             })
             .collect();
@@ -558,7 +580,7 @@ impl Buffer {
         }
         for (session, n) in counts {
             if let Some(p) = st.sessions.get_mut(&session) {
-                p.turns.drain(..n);
+                take(&mut p.turns, n, true);
             }
         }
         st.sessions.retain(|_, p| !p.turns.is_empty());
@@ -620,6 +642,7 @@ mod tests {
             is_group: false,
             delivered_playbook_ids: Vec::new(),
             delivered_playbook_summaries: Vec::new(),
+            cloud: false,
         }
     }
 

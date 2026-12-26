@@ -1,10 +1,12 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use aclp_hooks::cloud::Learning;
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use super::{SpoolStats, WorkerConfigSummary, inspect_spool};
+use super::{SpoolStats, WorkerConfigSummary, inspect_spool, read_turns, spool_stats};
 use crate::cloud::{
     LEARNING_OFF, LEARNING_OFF_FIX, is_cloud_target, learning, learning_settings_url,
 };
@@ -43,6 +45,7 @@ pub struct LearningReport {
     pub problem: Option<String>,
     pub fix: Option<String>,
     pub spool: SpoolStats,
+    pub kept_sessions: usize,
     pub cloud: Option<Learning>,
 }
 
@@ -51,6 +54,18 @@ fn read_progress(state_dir: &Path) -> Progress {
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default()
+}
+
+fn is_for_cloud(turn: &Value) -> bool {
+    turn["cloud"] == true
+}
+
+fn count_kept(state_dir: &Path) -> usize {
+    ["spool.jsonl", "failed.jsonl"]
+        .into_iter()
+        .flat_map(|name| read_turns(&state_dir.join(name), |t| !is_for_cloud(t)).0)
+        .collect::<BTreeSet<_>>()
+        .len()
 }
 
 fn local_fix(provider: &str, sys: &Sys) -> Option<String> {
@@ -93,7 +108,15 @@ fn cloud_problem(
 }
 
 pub async fn learning_report(cfg: &WorkerConfigSummary, sys: &Sys) -> LearningReport {
-    let spool = inspect_spool(&cfg.state_dir);
+    let is_cloud = cfg.provider == "cloud";
+    let (spool, kept_sessions) = if is_cloud {
+        (
+            spool_stats(&cfg.state_dir, is_for_cloud),
+            count_kept(&cfg.state_dir),
+        )
+    } else {
+        (inspect_spool(&cfg.state_dir), 0)
+    };
     let progress = read_progress(&cfg.state_dir);
     let mut last_learned_at = progress.last_learned_at;
     let mut cloud = None;
@@ -101,7 +124,6 @@ pub async fn learning_report(cfg: &WorkerConfigSummary, sys: &Sys) -> LearningRe
         .last_problem
         .filter(|p| Some(&p.at) > last_learned_at.as_ref())
         .map(|p| (p.message, local_fix(&cfg.provider, sys)));
-    let is_cloud = cfg.provider == "cloud";
     let is_off =
         is_cloud && !is_cloud_target(Some(Path::new(&sys.home)), &cfg.server_url, &cfg.token);
     if is_cloud && !is_off {
@@ -136,6 +158,7 @@ pub async fn learning_report(cfg: &WorkerConfigSummary, sys: &Sys) -> LearningRe
         problem,
         fix: (!fixes.is_empty()).then(|| fixes.join(", then ")),
         spool,
+        kept_sessions,
         cloud,
     }
 }
@@ -180,6 +203,12 @@ impl LearningReport {
             if !parts.is_empty() {
                 out.push(format!("  {name}: {}", parts.join(", ")));
             }
+        }
+        if self.kept_sessions > 0 {
+            out.push(format!(
+                "  not sent: {} session(s) from before Superaligned Cloud was chosen stay on this computer; choose a model on this computer with `superaligned worker setup` to learn from them",
+                self.kept_sessions
+            ));
         }
         if self.state != LearningState::Off
             && let Some(problem) = &self.problem

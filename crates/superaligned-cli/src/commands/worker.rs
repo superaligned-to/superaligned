@@ -438,9 +438,9 @@ pub fn load_worker_config_summary_for(sys: &Sys) -> Result<WorkerConfigSummary, 
     })
 }
 
-fn count_jsonl(path: &Path) -> (usize, usize) {
+fn read_turns(path: &Path, pick: fn(&Value) -> bool) -> (BTreeSet<String>, usize) {
     let Ok(raw) = std::fs::read_to_string(path) else {
-        return (0, 0);
+        return (BTreeSet::new(), 0);
     };
     let mut sessions = BTreeSet::new();
     let mut turns = 0usize;
@@ -452,6 +452,9 @@ fn count_jsonl(path: &Path) -> (usize, usize) {
         let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
+        if !pick(&val) {
+            continue;
+        }
         turns += 1;
         if let Some(session) = val.get("session").and_then(Value::as_str)
             && !session.trim().is_empty()
@@ -459,17 +462,21 @@ fn count_jsonl(path: &Path) -> (usize, usize) {
             sessions.insert(session.to_owned());
         }
     }
-    (sessions.len(), turns)
+    (sessions, turns)
 }
 
 #[must_use]
 pub fn inspect_spool(state_dir: &Path) -> SpoolStats {
-    let (spool_sessions, spool_turns) = count_jsonl(&state_dir.join("spool.jsonl"));
-    let (failed_sessions, failed_turns) = count_jsonl(&state_dir.join("failed.jsonl"));
+    spool_stats(state_dir, |_| true)
+}
+
+fn spool_stats(state_dir: &Path, pick: fn(&Value) -> bool) -> SpoolStats {
+    let (waiting, spool_turns) = read_turns(&state_dir.join("spool.jsonl"), pick);
+    let (failed, failed_turns) = read_turns(&state_dir.join("failed.jsonl"), pick);
     SpoolStats {
-        spool_sessions,
+        spool_sessions: waiting.len(),
         spool_turns,
-        failed_sessions,
+        failed_sessions: failed.len(),
         failed_turns,
     }
 }

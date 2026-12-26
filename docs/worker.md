@@ -322,8 +322,9 @@ With `provider = "cloud"` the worker still handles the hooks and the capture on 
 - Choose it with `superaligned init --cloud --provider cloud`, or with `superaligned worker setup` while Personal Cloud is active. It learns only in cloud mode. `superaligned use local`, `superaligned use cloud`, and `superaligned logout` never change the choice.
 - In local memory the worker runs but does not learn: it takes the hook calls and stores no new turns, so text from local memory never goes to the cloud later. Turns that already wait stay in the spool and are sent after `superaligned use cloud`. Documents are refused. `superaligned use local`, `superaligned status`, `superaligned doctor`, and `learning.off_reason` in `/healthz` say so. To learn in local memory, choose a model on this computer with `superaligned worker setup`.
 - Each part has a stable id, so a restart never makes the cloud learn the same part twice.
+- Only turns that were stored while Superaligned Cloud was the chosen provider in cloud mode are sent. Turns from another provider, from local memory, or from a version before this one stay in the spool, and `superaligned status` and `superaligned doctor` count them as `not sent`. A model on this computer learns from them after `superaligned worker setup`.
 - When the cloud cannot take a session now (no connection, no AI provider, learning paused, the monthly limit reached, a problem at the AI provider, too many sessions waiting, or an ended sign-in), the session stays in the spool without using up its three tries. The worker waits 5 seconds and then longer, up to 5 minutes, or as long as the server asks.
-- While sessions wait, the spool keeps at most 32 MiB of text and drops the oldest turns first.
+- While sessions wait for the cloud, the spool keeps at most 32 MiB of their text and drops the oldest turns first. Turns that are not sent do not count and are never dropped.
 - A text that the cloud refuses goes to `failed.jsonl` after three tries.
 
 ## Session buffer
