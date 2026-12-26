@@ -130,7 +130,20 @@ const LATER_INDEXES: [(&str, &str); 3] = [
 
 const SELECT_MISSING_INDEXES: &str = "select name from unnest($1::text[]) name left join pg_index i on i.indexrelid = to_regclass(name) where i.indisvalid is not true";
 
-pub const BASELINE_STATEMENTS: [&str; 42] = [
+const EMBEDDING_REVISION_STATEMENTS: [&str; 5] = [
+    "create table if not exists embedding_revision (singleton boolean primary key default true check (singleton), revision bigint not null default 0)",
+    "insert into embedding_revision default values on conflict do nothing",
+    "create or replace function raise_embedding_revision() returns trigger language plpgsql as $$ begin \
+if tg_op = 'DELETE' then if not exists (select 1 from gone) then return null; end if; end if; \
+execute format('update %I.embedding_revision set revision = revision + 1 where xmin <> pg_current_xact_id()::xid', tg_table_schema); \
+return null; end $$",
+    "create trigger embeddings_written after insert or update of content_hash, model_id, dims, vec, updated_at or truncate on memory_embeddings for each statement execute function raise_embedding_revision()",
+    "create trigger embeddings_deleted after delete on memory_embeddings referencing old table as gone for each statement execute function raise_embedding_revision()",
+];
+
+const HAS_EMBEDDING_REVISION: &str = "select exists (select 1 from pg_trigger where tgrelid = to_regclass('memory_embeddings') and tgname = 'embeddings_deleted')";
+
+pub const BASELINE_STATEMENTS: [&str; 47] = [
     IDEMPOTENCY,
     "create table node_ids (id text primary key)",
     "create table node_tombstones (id text primary key, erased_at_revision bigint not null)",
@@ -173,6 +186,11 @@ pub const BASELINE_STATEMENTS: [&str; 42] = [
     ENTITY_INDEX,
     REVISION_FROM_INDEX,
     REVISION_TO_INDEX,
+    EMBEDDING_REVISION_STATEMENTS[0],
+    EMBEDDING_REVISION_STATEMENTS[1],
+    EMBEDDING_REVISION_STATEMENTS[2],
+    EMBEDDING_REVISION_STATEMENTS[3],
+    EMBEDDING_REVISION_STATEMENTS[4],
 ];
 
 const IDEMPOTENCY: &str = "create table idempotency (key text primary key, body text not null, created_at timestamptz not null default now())";
@@ -231,6 +249,16 @@ pub(crate) async fn migrate(client: &Arc<Client>, schema: &str) -> Result<String
                 )
                 .await
                 .map_err(store_error)?;
+        }
+        let counted: bool = client
+            .query_one(HAS_EMBEDDING_REVISION, &[])
+            .await
+            .map_err(store_error)?
+            .get(0);
+        if !counted {
+            for statement in EMBEDDING_REVISION_STATEMENTS {
+                run(client, statement).await?;
+            }
         }
         return Ok(row.get(1));
     }

@@ -95,6 +95,13 @@ pub struct PendingEmbeddingRow {
     pub content: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmbeddingStamp {
+    pub identity: String,
+    pub revision: i64,
+    pub vectors: i64,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EmbeddingStoreStats {
     pub total_live: u64,
@@ -1051,6 +1058,12 @@ pub trait StorageLike: Send + Sync {
     ) -> impl Future<Output = Result<usize, StoreError>> + Send {
         let _ = rows;
         std::future::ready(Ok(0))
+    }
+
+    fn embedding_stamp(
+        &self,
+    ) -> impl Future<Output = Result<Option<EmbeddingStamp>, StoreError>> + Send {
+        std::future::ready(Ok(None))
     }
 
     fn has_embeddings(

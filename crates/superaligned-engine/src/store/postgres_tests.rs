@@ -740,3 +740,48 @@ async fn a_graph_without_a_valid_index_gets_it_after_it_opens() {
     let _ = driver.await;
     crate::store::tests_support::drop_schema(&url, &schema).await;
 }
+
+#[tokio::test]
+async fn a_graph_of_an_earlier_release_gets_the_embedding_revision_when_it_opens() {
+    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
+        eprintln!("embedding revision test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let schema = format!("test_emb_rev_{}", uuid::Uuid::new_v4().simple());
+    let (client, driver) = crate::store::tests_support::connect(&url).await;
+    let store = pg_test_store(&url, &schema).await;
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    client
+        .batch_execute(&format!(
+            "set search_path to {schema}; drop trigger embeddings_written on memory_embeddings; \
+             drop trigger embeddings_deleted on memory_embeddings; \
+             drop function raise_embedding_revision; drop table embedding_revision; \
+             insert into node_ids(id) values ('mem-old');"
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    for opened in 0..2 {
+        let store = pg_test_store(&url, &schema).await;
+        let stamp = store.storage().embedding_stamp().await;
+        assert_eq!(stamp.ok().flatten().map(|s| s.vectors), Some(opened));
+        client
+            .batch_execute(
+                "insert into memory_embeddings(node_id, content_hash, model_id, dims, vec) \
+                 values ('mem-old', 'h', 'm', 1, '\\x0000') on conflict (node_id) do update set vec = excluded.vec",
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let stamp = store.storage().embedding_stamp().await;
+        assert_eq!(stamp.ok().flatten().map(|s| s.vectors), Some(opened + 1));
+        assert_eq!(
+            store.storage().schema_version().await.ok(),
+            Some(Some((17, 17))),
+            "an earlier release must still open the graph"
+        );
+        store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    }
+    drop(client);
+    let _ = driver.await;
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+}

@@ -205,6 +205,7 @@ To change the startup schema, import a YAML or JSON schema via `superaligned gra
 
 - Plain PostgreSQL 13 or later (no extra extensions required). `compose.yml` uses `postgres:18-alpine`.
 - The role in `SUPERALIGNED_DATABASE_URL` needs `CREATE` on the database so `superaligned-server` can create the catalog schema (`memory`) and per-graph schemas (`memory_g_<name>`).
+- The engine creates a trigger function in each graph schema, so the default `plpgsql` language must stay installed.
 - Keep `SUPERALIGNED_PG_POOL_MAX` below your database's connection limit.
 - Catalog tables live in schema `memory` by default; add `?schema=<name>` to `SUPERALIGNED_DATABASE_URL` to use another schema.
 - Upgrading from 0.5.x renames schema `bfm` and its `bfm_g_<name>` graph schemas to `memory` and `memory_g_<name>` on first start; stop every pre-0.6 server and worker first, and see [Configuration](configuration.md) for the ownership it needs.
@@ -303,9 +304,9 @@ Two `superaligned-server` replicas can serve the same database at once. Every pr
 | Node BM25 index                      | Safe            | Keyed by the graph revision, which is read from Postgres on every query.                                                                                                                                                                                                |
 | Graph handles                        | Safe            | Each `get` reads the graph row, the identity of the graph's PostgreSQL schema, and any pinned schema back from Postgres. A rebind, a recreated PostgreSQL schema, or an erase in the pinned schema reopens the handle, and a dropped graph returns not found.           |
 | Schema cache                         | Safe            | An entry is used only while the schema graph identity and its current revision match Postgres.                                                                                                                                                                          |
-| Embeddings                           | Safe            | Vectors live in Postgres. Each open graph keeps the vectors of its last 128 query texts in memory for up to an hour, keyed by the model settings and a hash of the text. `superaligned embeddings rebuild` empties that list only on the replica that runs it.          |
+| Embeddings                           | Safe            | Vectors live in Postgres. Vectors held in memory are used only while the graph revision and the embedding revision match Postgres. A database trigger raises the embedding revision with every change of a vector.                                                      |
 
-If the weights behind the same model name change, run `superaligned embeddings rebuild` on one replica and then restart the others. Until then they can search the new vectors with query vectors of the old weights for up to an hour.
+Each open graph also keeps the vectors of its last 128 query texts in memory for up to an hour, keyed by the model settings and a hash of the text. `superaligned embeddings rebuild` empties that list only on the replica that runs it. If the weights behind the same model name change, run `superaligned embeddings rebuild` on one replica and then restart the others. Until then they can search the new vectors with query vectors of the old weights for up to an hour.
 
 Both replicas run the embedding backfill. During an overlap they can embed the same pending rows, which costs duplicate provider calls. The stored result is the same because writes are upserts.
 

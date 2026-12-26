@@ -150,6 +150,28 @@ impl Backend {
     }
 
     pub(super) async fn has_embeddings(&self, model_id: &str) -> Result<bool, StoreError> {
+        if self.in_transaction() {
+            return self.has_current(model_id).await;
+        }
+        if self.scans_vectors()
+            && let Some(set) = self.held_vectors(model_id).await?
+        {
+            return Ok(set.has_vectors());
+        }
+        let stamp = self.embedding_stamp().await?;
+        let mut last = self.embedded.lock().await;
+        if let Some((at, model, found)) = last.as_ref()
+            && *at == stamp
+            && model == model_id
+        {
+            return Ok(*found);
+        }
+        let found = self.has_current(model_id).await?;
+        *last = Some((stamp, model_id.to_owned(), found));
+        Ok(found)
+    }
+
+    async fn has_current(&self, model_id: &str) -> Result<bool, StoreError> {
         let work = self.work_client().await?;
         let row = work
             .client()

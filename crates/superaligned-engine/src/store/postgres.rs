@@ -59,7 +59,7 @@ use serde_json::Value;
 use crate::core::entity_alias::AliasEntry;
 use crate::core::telemetry;
 use crate::store::port::{
-    BatchReads, Candidates, LockedWork, MemoryPatch, StorageLike, StoreError,
+    BatchReads, Candidates, EmbeddingStamp, LockedWork, MemoryPatch, StorageLike, StoreError,
 };
 use crate::store::postgres::client::Client;
 use crate::store::schema::{self, DEFAULT_GRAPH, DEFAULT_SCHEMA};
@@ -541,6 +541,7 @@ pub(crate) struct Backend {
     pub(crate) changes: crate::store::changes::ChangeLog,
     ontology: std::sync::RwLock<Option<Arc<derive::Ontology>>>,
     pub(crate) idem_pruned: std::sync::Mutex<Option<std::time::Instant>>,
+    embedded: tokio::sync::Mutex<Option<(EmbeddingStamp, String, bool)>>,
 }
 
 impl Backend {
@@ -1563,6 +1564,10 @@ impl StorageLike for PostgresStorage {
         rows: &[crate::store::port::MemoryEmbeddingRow],
     ) -> Result<usize, StoreError> {
         self.upsert_memory_embeddings(rows).await
+    }
+
+    async fn embedding_stamp(&self) -> Result<Option<EmbeddingStamp>, StoreError> {
+        self.backend.embedding_stamp().await.map(Some)
     }
 
     async fn has_embeddings(&self, model_id: &str) -> Result<bool, StoreError> {
