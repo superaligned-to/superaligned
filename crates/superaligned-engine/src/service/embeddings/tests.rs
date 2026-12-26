@@ -16,10 +16,12 @@ use crate::core::compat::Env;
 use crate::core::ontology::CreateGraphOntology;
 use crate::core::search::vector::encode_f16_le;
 use crate::core::types::{MemoryStatus, SupersessionCause};
+use crate::memory::recall::RecallResult;
 use crate::memory::service::{RecallIn, RecallOverrides, recall};
-use crate::service::config::parse_config;
-use crate::service::embeddings::EmbeddingRuntime;
+use crate::service::config::{Config, parse_config};
 use crate::service::embeddings::indexer::DEFAULT_BACKFILL_BATCH_SIZE;
+use crate::service::embeddings::queries::MAX_QUERIES;
+use crate::service::embeddings::{EmbeddingRuntime, QueryVectors};
 use crate::service::service::{
     ApplyRequest, BatchOp, BatchOpResult, BatchRetractOp, BatchUpdateLifecycleOp, BatchWriteOp,
     GraphServices, MemoryService, ServiceDeps, WriteCondition,
@@ -1240,4 +1242,278 @@ async fn query_embeddings_retry_transient_errors_and_fail_fast_on_client_error()
         1,
         "non-retryable HTTP 400 must not retry"
     );
+}
+
+fn query_config(embedder: &MockEmbedder, database_url: &str, model: &str) -> Config {
+    parse_config(
+        &json!({
+            "database_url": database_url,
+            "embeddings": {
+                "enabled": true,
+                "mode": "openai",
+                "base_url": embedder.base_url(),
+                "model": model,
+                "timeout_ms": 1000,
+                "min_cosine": 0.45
+            }
+        }),
+        &Env::new(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn query_runtime(embedder: &MockEmbedder, model: &str) -> Arc<EmbeddingRuntime> {
+    let cfg = query_config(embedder, "postgres://unused/unused", model);
+    Arc::new(EmbeddingRuntime::new(cfg.embeddings))
+}
+
+async fn until_called(embedder: &MockEmbedder, calls: usize) {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while embedder.calls() < calls {
+            tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the provider was called {} times", embedder.calls()));
+}
+
+#[tokio::test]
+async fn identical_queries_share_one_provider_call_and_a_repeat_makes_none() {
+    let embedder = MockEmbedder::start().await;
+    let runtime = query_runtime(&embedder, "mock-embed-v1");
+    let queries = QueryVectors::default();
+    embedder.set_slow();
+    let asked = futures_util::future::join_all(
+        (0..10).map(|_| queries.embed(&runtime, "hosting platform")),
+    )
+    .await;
+    let direct = runtime
+        .embed_query("hosting platform")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(embedder.calls(), 2);
+    for answer in asked {
+        assert_eq!(answer.as_deref(), Ok(direct.as_slice()));
+    }
+    let repeat = queries.embed(&runtime, "hosting platform").await;
+    assert_eq!(repeat.as_deref(), Ok(direct.as_slice()));
+    assert_eq!(embedder.calls(), 2);
+
+    let _ = queries.embed(&runtime, "Hosting platform").await;
+    assert_eq!(embedder.calls(), 3);
+    let other_model = query_runtime(&embedder, "mock-embed-v2");
+    let _ = queries.embed(&other_model, "hosting platform").await;
+    assert_eq!(embedder.calls(), 4);
+    let other_graph = QueryVectors::default();
+    let _ = other_graph.embed(&runtime, "hosting platform").await;
+    assert_eq!(embedder.calls(), 5);
+}
+
+#[tokio::test]
+async fn a_failed_query_embedding_reaches_every_waiter_and_is_never_remembered() {
+    let embedder = MockEmbedder::start().await;
+    let runtime = query_runtime(&embedder, "mock-embed-v1");
+    let queries = QueryVectors::default();
+    embedder.set_bad_request();
+    let (first, second) = tokio::join!(
+        queries.embed(&runtime, "hosting platform"),
+        queries.embed(&runtime, "hosting platform")
+    );
+    assert!(first.is_err_and(|e| e.contains("invalid model")));
+    assert!(second.is_err_and(|e| e.contains("invalid model")));
+    assert_eq!(embedder.calls(), 1);
+
+    embedder.set_ok();
+    assert!(queries.embed(&runtime, "hosting platform").await.is_ok());
+    assert_eq!(embedder.calls(), 2);
+}
+
+#[tokio::test]
+async fn a_cancelled_first_caller_does_not_fail_the_others() {
+    let embedder = MockEmbedder::start().await;
+    let runtime = query_runtime(&embedder, "mock-embed-v1");
+    let queries = Arc::new(QueryVectors::default());
+    embedder.set_slow();
+    let ask = || {
+        let (queries, runtime) = (Arc::clone(&queries), Arc::clone(&runtime));
+        tokio::spawn(async move { queries.embed(&runtime, "hosting platform").await })
+    };
+    let first = ask();
+    until_called(&embedder, 1).await;
+    let second = ask();
+    tokio::task::yield_now().await;
+    first.abort();
+    assert!(first.await.is_err_and(|e| e.is_cancelled()));
+    let answer = second.await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(answer.is_ok(), "{answer:?}");
+    assert_eq!(embedder.calls(), 1);
+}
+
+#[tokio::test]
+async fn the_least_recently_used_query_vector_is_dropped_first() {
+    let embedder = MockEmbedder::start().await;
+    let runtime = query_runtime(&embedder, "mock-embed-v1");
+    let queries = QueryVectors::default();
+    for i in 0..MAX_QUERIES {
+        let _ = queries.embed(&runtime, &format!("query {i}")).await;
+    }
+    let _ = queries.embed(&runtime, "query 0").await;
+    assert_eq!(embedder.calls(), MAX_QUERIES);
+    let _ = queries.embed(&runtime, "one too many").await;
+    let _ = queries.embed(&runtime, "query 0").await;
+    assert_eq!(embedder.calls(), MAX_QUERIES + 1);
+    let _ = queries.embed(&runtime, "query 1").await;
+    assert_eq!(embedder.calls(), MAX_QUERIES + 2);
+}
+
+async fn write_fly<S: StorageLike + 'static>(svc: &MemoryService<S>) {
+    let access = Access::full("local");
+    let mut write = BatchWriteOp::new(
+        "Production services run on Fly.io in Frankfurt.",
+        "decision",
+    );
+    write.workspace = Some("superaligned".to_owned());
+    svc.apply_batch(
+        Some(
+            access
+                .permit::<Write>(&GraphName::default())
+                .unwrap_or_else(|e| panic!("{e}")),
+        ),
+        None,
+        &ApplyRequest {
+            idempotency_key: None,
+            session_key: None,
+            agent: None,
+            operations: vec![BatchOp::Write(write)],
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+}
+
+async fn ask_hosting<S: StorageLike + 'static>(svc: &MemoryService<S>) -> RecallResult {
+    let access = Access::full("local");
+    recall(
+        svc,
+        access
+            .permit::<Read>(&GraphName::default())
+            .unwrap_or_else(|e| panic!("{e}")),
+        &RecallIn {
+            prompt: Some(Value::String(
+                "Which hosting platform do we ship production to?".to_owned(),
+            )),
+            workspace: Some("superaligned".to_owned()),
+            with_memories: true,
+            overrides: RecallOverrides::default(),
+            session_key: None,
+            as_of: None,
+            principal: None,
+            agent: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"))
+    .result
+}
+
+#[tokio::test]
+async fn recall_asks_the_provider_once_per_text_and_never_for_a_graph_without_vectors() {
+    let dir = temp_dir("memory-query-vectors-");
+    let embedder = MockEmbedder::start().await;
+    let cfg = query_config(&embedder, &dir.database_url(), "mock-embed-v1");
+    let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::new(dir.storage())))
+        .unwrap_or_else(|e| panic!("{e}"));
+    write_fly(&svc).await;
+
+    let without = ask_hosting(&svc).await;
+    assert!(without.telemetry.vector_degraded);
+    assert_eq!(embedder.calls(), 0);
+
+    svc.embeddings()
+        .backfill_once("default", svc.storage(), DEFAULT_BACKFILL_BATCH_SIZE)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(embedder.calls(), 1);
+    let first = ask_hosting(&svc).await;
+    assert!(first.telemetry.vector_used);
+    assert_eq!(first.included_memories.len(), 1);
+    assert_eq!(embedder.calls(), 2);
+    let repeat = ask_hosting(&svc).await;
+    assert!(repeat.telemetry.vector_used);
+    assert_eq!(repeat.included_memories.len(), 1);
+    assert_eq!(embedder.calls(), 2);
+
+    svc.clear_embeddings()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    svc.embeddings()
+        .backfill_once("default", svc.storage(), DEFAULT_BACKFILL_BATCH_SIZE)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(embedder.calls(), 3);
+    assert!(ask_hosting(&svc).await.telemetry.vector_used);
+    assert_eq!(embedder.calls(), 4);
+}
+
+#[tokio::test]
+async fn recall_checks_its_memories_while_the_provider_call_is_in_flight() {
+    let dir = temp_dir("memory-query-overlap-");
+    let embedder = MockEmbedder::start().await;
+    let cfg = query_config(&embedder, &dir.database_url(), "mock-embed-v1");
+    let mut deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
+    let wall_ms = Arc::clone(&deps.clock.wall_ms);
+    let calls = Arc::clone(&embedder.calls);
+    let seen_while_checking = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&seen_while_checking);
+    let runtime_thread = std::thread::current().id();
+    deps.clock.wall_ms = Arc::new(move || {
+        if std::thread::current().id() != runtime_thread {
+            let waiting = std::time::Instant::now();
+            while calls.load(Ordering::Relaxed) < 2 && waiting.elapsed().as_secs() < 5 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            seen.store(calls.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
+        wall_ms()
+    });
+    let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+    write_fly(&svc).await;
+    svc.embeddings()
+        .backfill_once("default", svc.storage(), DEFAULT_BACKFILL_BATCH_SIZE)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(embedder.calls(), 1);
+
+    embedder.set_slow();
+    let out = ask_hosting(&svc).await;
+    assert!(out.telemetry.vector_used);
+    assert_eq!(out.included_memories.len(), 1);
+    assert_eq!(seen_while_checking.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test]
+async fn recalls_at_once_check_their_memories_on_no_more_threads_than_cores() {
+    let dir = temp_dir("memory-seeding-turns-");
+    let cfg = parse_config(&json!({"database_url": dir.database_url()}), &Env::new())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut deps = ServiceDeps::new(cfg, Arc::new(dir.storage()));
+    let wall_ms = Arc::clone(&deps.clock.wall_ms);
+    let (running, most) = (AtomicUsize::new(0), Arc::new(AtomicUsize::new(0)));
+    let seen = Arc::clone(&most);
+    let runtime_thread = std::thread::current().id();
+    deps.clock.wall_ms = Arc::new(move || {
+        if std::thread::current().id() != runtime_thread {
+            seen.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            running.fetch_sub(1, Ordering::SeqCst);
+        }
+        wall_ms()
+    });
+    let svc = MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"));
+    write_fly(&svc).await;
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let answers = futures_util::future::join_all((0..cores * 3).map(|_| ask_hosting(&svc))).await;
+    assert_eq!(answers.len(), cores * 3);
+    let most = most.load(Ordering::SeqCst);
+    assert!((1..=cores).contains(&most), "{most} of {cores}");
 }

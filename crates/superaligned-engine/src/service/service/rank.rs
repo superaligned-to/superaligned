@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
+use std::time::Instant;
+
+use tokio::sync::Semaphore;
 
 use crate::core::access::{Permit, Read};
 use crate::core::graph::traverse::TraversalOptions;
@@ -21,6 +24,9 @@ pub type Stages = Vec<(&'static str, f64)>;
 
 const ENTITY_VECTOR_LIMIT: usize = 8;
 const BELOW_FLOOR_KEEP: usize = 4;
+
+static SEEDING: LazyLock<Semaphore> =
+    LazyLock::new(|| Semaphore::new(std::thread::available_parallelism().map_or(1, usize::from)));
 
 fn floor_hits(hits: Vec<VectorHit>, min_cosine: f64, limit: usize) -> Vec<VectorHit> {
     if hits.iter().any(|hit| hit.cosine >= min_cosine) {
@@ -71,6 +77,16 @@ pub struct RankIn {
     pub weights: Weights,
 }
 
+fn admission<'a>(proj: &'a Projection, rreq: &'a RankRequest, now_ms: f64) -> Admission<'a> {
+    Admission::new(
+        &proj.admission,
+        rreq,
+        now_ms,
+        proj.scope_index(),
+        Some(&proj.aliases),
+    )
+}
+
 pub struct RankOut {
     pub ranking: Ranking,
     pub proj: Arc<Projection>,
@@ -86,70 +102,87 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let suppress_contradictions = self.learning.effective_contradiction_suppression();
         let mut weights = req.weights.clone();
         weights.type_decay = self.learning.effective_type_decay();
-        laps.lap("context");
-        let proj = self.projections.get(&*self.storage, namespace).await?;
-        laps.lap("projection");
-        let in_openclaw_group = req
-            .workspace
-            .as_deref()
-            .is_some_and(|w| w.trim().to_ascii_lowercase().starts_with("openclaw:group:"));
-        let effective_principal = req
-            .principal
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| {
-                (!in_openclaw_group)
-                    .then(|| proj.principal.clone())
-                    .flatten()
-            });
-        let rreq = RankRequest {
-            prompt: req.prompt.clone(),
-            namespace: namespace.to_owned(),
-            as_of_ms: req.as_of_ms,
-            width: req.width,
-            depth: req.depth,
-            include_derived: req.include_derived,
-            include_archived: req.include_archived,
-            filter_candidates,
-            suppress_contradictions,
-            workspace: req.workspace.clone(),
-            strict_workspace: req.strict_workspace,
-            min_relevance: req.min_relevance,
-            principal: effective_principal,
-            graph: Some(req.graph),
-            weights,
-        };
-        let now_ms = (self.clock.wall_ms)();
-        let admission = Admission::new(
-            &proj.admission,
-            &rreq,
-            now_ms,
-            proj.scope_index(),
-            Some(&proj.aliases),
-        );
-        let mut seeded = {
-            let mut search =
-                ArmedSearch::new(&proj.snap).primed(proj.ns.clone(), proj.bm25.clone());
-            seed_admitted(&mut search, &rreq, &admission).map_err(|e| Fault::internal(e.message))?
-        };
-
         let should_embed = self.embeddings.is_enabled()
-            && !(rreq.min_relevance > 0.0 && is_acknowledgement_prompt(&rreq.prompt));
+            && !(req.min_relevance > 0.0 && is_acknowledgement_prompt(&req.prompt));
         let model = self.embeddings.model_identity();
-        let has_vectors =
-            should_embed && self.storage.has_embeddings(&model).await.unwrap_or(false);
-        if should_embed && !has_vectors {
+        laps.lap("context");
+        let embedding = async {
+            if !should_embed || !self.storage.has_embeddings(&model).await.unwrap_or(false) {
+                return Ok::<_, Fault>(None);
+            }
+            let started = Instant::now();
+            let query = self.queries.embed(&self.embeddings, &req.prompt).await;
+            Ok(Some((started, query)))
+        };
+        let seeding = async {
+            let proj = self.projections.get(&*self.storage, namespace).await?;
+            laps.lap("projection");
+            let in_openclaw_group = req
+                .workspace
+                .as_deref()
+                .is_some_and(|w| w.trim().to_ascii_lowercase().starts_with("openclaw:group:"));
+            let effective_principal = req
+                .principal
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    (!in_openclaw_group)
+                        .then(|| proj.principal.clone())
+                        .flatten()
+                });
+            let rreq = RankRequest {
+                prompt: req.prompt.clone(),
+                namespace: namespace.to_owned(),
+                as_of_ms: req.as_of_ms,
+                width: req.width,
+                depth: req.depth,
+                include_derived: req.include_derived,
+                include_archived: req.include_archived,
+                filter_candidates,
+                suppress_contradictions,
+                workspace: req.workspace.clone(),
+                strict_workspace: req.strict_workspace,
+                min_relevance: req.min_relevance,
+                principal: effective_principal,
+                graph: Some(req.graph),
+                weights,
+            };
+            let wall_ms = Arc::clone(&self.clock.wall_ms);
+            let turn = SEEDING
+                .acquire()
+                .await
+                .map_err(|e| Fault::internal(e.to_string()))?;
+            tokio::task::spawn_blocking(move || {
+                let _turn = turn;
+                let now_ms = wall_ms();
+                let admission = admission(&proj, &rreq, now_ms);
+                let mut search =
+                    ArmedSearch::new(&proj.snap).primed(proj.ns.clone(), proj.bm25.clone());
+                let seeded = seed_admitted(&mut search, &rreq, &admission)
+                    .map_err(|e| Fault::internal(e.message))?;
+                let allowed = if should_embed {
+                    admission.vector_ids()
+                } else {
+                    Vec::new()
+                };
+                drop((search, admission));
+                Ok((proj, rreq, now_ms, seeded, allowed))
+            })
+            .await
+            .map_err(|e| Fault::internal(e.to_string()))?
+        };
+        let (embedded, (proj, rreq, now_ms, mut seeded, allowed)) =
+            tokio::try_join!(embedding, seeding)?;
+
+        if should_embed && embedded.is_none() {
             seeded.vector_used = false;
             seeded.vector_degraded = true;
         }
-        if has_vectors {
-            let started = std::time::Instant::now();
-            let embedded = self.embeddings.embed_query(&rreq.prompt).await;
+        if let Some((started, embedded)) = embedded {
             let searched = match embedded {
                 Ok(query) => {
-                    let allowed = admission.vector_ids();
                     let limit = usize::try_from(rreq.width.max(1))
                         .unwrap_or(16)
                         .saturating_mul(2);
@@ -174,8 +207,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             };
             match searched {
                 Ok(((nearest, cosines, entities), min_cos, limit)) => {
-                    seeded.vector =
-                        admission.confirmed(&proj.snap, floor_hits(nearest, min_cos, limit));
+                    seeded.vector = admission(&proj, &rreq, now_ms)
+                        .confirmed(&proj.snap, floor_hits(nearest, min_cos, limit));
                     seeded.lexical_cosines = cosines
                         .into_iter()
                         .map(|hit| (hit.id, hit.cosine))

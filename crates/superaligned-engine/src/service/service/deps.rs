@@ -3,14 +3,14 @@ use std::sync::Arc;
 use crate::core::access::{GraphName, Need, Permit};
 use crate::core::ontology::{CompiledOntology, GraphOntology};
 use crate::core::vocab::Vocabulary;
-use crate::store::port::StorageLike;
+use crate::store::port::{StorageLike, StoreError};
 use crate::store::schema::DEFAULT_GRAPH;
 
 use super::clock::Clock;
 use super::task_context::TaskContextRegistry;
 use super::{WritePolicy, projection, recorder};
 use crate::service::config::{Config, LearningConfig};
-use crate::service::embeddings::EmbeddingRuntime;
+use crate::service::embeddings::{EmbeddingRuntime, QueryVectors};
 use crate::service::fault::{Fault, ServiceCode};
 use crate::service::ontology::default_ontology;
 
@@ -64,6 +64,7 @@ pub struct MemoryService<S: StorageLike + 'static> {
     pub(crate) node_bm25: Arc<super::search::NodeBm25Cache>,
     pub(crate) recorder: recorder::Recorder,
     pub(crate) embeddings: Arc<EmbeddingRuntime>,
+    pub(crate) queries: QueryVectors,
     pub(crate) task_context: Arc<TaskContextRegistry>,
     pub(crate) learning: LearningConfig,
 }
@@ -115,6 +116,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             ontology_binding,
             recorder,
             embeddings,
+            queries: QueryVectors::default(),
             task_context,
             learning,
         })
@@ -176,6 +178,15 @@ impl<S: StorageLike + 'static> MemoryService<S> {
     #[must_use]
     pub fn embeddings(&self) -> &Arc<EmbeddingRuntime> {
         &self.embeddings
+    }
+
+    pub async fn clear_embeddings(&self) -> Result<u64, StoreError> {
+        let removed = self
+            .embeddings
+            .clear_graph(self.graph.as_str(), &*self.storage)
+            .await?;
+        self.queries.clear();
+        Ok(removed)
     }
 
     #[must_use]
