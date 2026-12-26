@@ -2,7 +2,7 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
-## [Unreleased]
+## [0.6.31] - 2026-12-26
 
 ### Fixes
 
