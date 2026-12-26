@@ -9,7 +9,8 @@ use toml_edit::DocumentMut;
 
 use crate::args::{has, last_of, parse_long};
 use crate::commands::init_wizard::{
-    CLOUD_LEARNING, detect_worker_cli_harnesses_in, is_interactive, signed_out_hint,
+    CLOUD_LEARNING, choose_worker_service, detect_worker_cli_harnesses_in, is_interactive,
+    signed_out_hint,
 };
 use crate::commands::worker::{cloud_state, load_worker_config_summary_for};
 use crate::private_file::write_private;
@@ -17,6 +18,9 @@ use crate::result::CommandResult;
 use crate::sys::Sys;
 
 pub const PASSTHROUGH_WARNING: &str = "warning: superaligned-worker is in passthrough mode (raw capture only, no LLM entity extraction); run `superaligned worker setup` to configure an LLM provider";
+
+pub(crate) const STILL_CLOUD: &str =
+    "memory is still in Superaligned Cloud; run `superaligned use local` to use the local server";
 
 pub const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
 pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-haiku-4-5";
@@ -1122,6 +1126,12 @@ async fn run_cloud_init(
     let no_service = parsed.iter().any(|(k, _)| k == "--no-service");
     let no_connect = parsed.iter().any(|(k, _)| k == "--no-connect");
     let no_instructions = parsed.iter().any(|(k, _)| k == "--no-instructions");
+    let offer_service = worker_service && !no_service;
+    let install_service = match (offer_service && interactive).then(|| choose_worker_service(sys)) {
+        Some(Ok(yes)) => yes,
+        Some(Err(res)) => return res,
+        None => false,
+    };
 
     let switch_opts = crate::commands::use_mode::CloudSwitchOptions {
         url: url_flag,
@@ -1163,7 +1173,7 @@ async fn run_cloud_init(
 
     let mut mcp_only_connect = false;
     if !no_service {
-        if worker_service {
+        if install_service {
             let svc =
                 crate::commands::service::run_cloud_worker_service(&["install".to_owned()], sys)
                     .await;
@@ -1172,7 +1182,7 @@ async fn run_cloud_init(
             } else {
                 out.push(format!("worker service skipped: {}", svc.err.join("; ")));
             }
-        } else {
+        } else if !worker_service {
             mcp_only_connect = true;
             out.push(
                 "worker service is not supported on this OS; run `superaligned-worker` manually, then run `superaligned connect --all` to add ACLP hooks"
@@ -1202,6 +1212,12 @@ async fn run_cloud_init(
     }
 
     out.push(format!("Superaligned Cloud initialized ({})", profile.url));
+    if offer_service && !install_service {
+        out.push(
+            "next: run `superaligned service install` to keep the worker running in the background"
+                .to_owned(),
+        );
+    }
     CommandResult::ok(out)
 }
 
@@ -1485,6 +1501,9 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
     }
     if connect {
         connect_local_harnesses(DEFAULT_LISTEN_PORT, no_instructions, sys, &mut out);
+    }
+    if crate::cloud::active(&sys.home).is_some() {
+        out.push(STILL_CLOUD.to_owned());
     }
     match url {
         Ok(_) => out.push(
@@ -2214,6 +2233,22 @@ mod tests {
             ("--token".to_owned(), "sa_pat_nosvc_123".to_owned()),
             ("--no-instructions".to_owned(), String::new()),
         ];
+
+        let supported = run_cloud_init(&parsed, None, None, false, false, true, &sys).await;
+        assert_eq!(supported.exit_code, 0, "{:?}", supported.err);
+        let next = supported.out.last().cloned().unwrap_or_default();
+        assert!(next.contains("superaligned service install"), "{next}");
+        let shown = supported.out.join("\n");
+        assert!(!shown.contains("worker service skipped"), "{shown}");
+        let skipped = [
+            parsed.clone(),
+            vec![("--no-service".to_owned(), String::new())],
+        ]
+        .concat();
+        let skipped = run_cloud_init(&skipped, None, None, false, true, true, &sys).await;
+        assert_eq!(skipped.exit_code, 0, "{:?}", skipped.err);
+        assert!(!skipped.out.join("\n").contains("service install"));
+        let _ = std::fs::remove_dir_all(dir.join(".cursor"));
 
         let res = run_cloud_init(&parsed, None, None, false, false, false, &sys).await;
         assert_eq!(res.exit_code, 0, "{:?}", res.err);
