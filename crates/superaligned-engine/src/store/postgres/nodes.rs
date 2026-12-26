@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::core::graph::types::{GraphStats, Node};
+use crate::core::search::nodes::Cmp;
 use crate::core::types::SourceNode;
 use serde_json::Value;
 use tokio_postgres::types::ToSql;
@@ -9,7 +10,7 @@ use super::aliases::ALIAS;
 use super::derive::Scope;
 use super::record::{Counters, NODE_COLUMNS, file_of, json, node_of, object};
 use super::{Backend, PostgresStorage, store_error};
-use crate::store::port::StoreError;
+use crate::store::port::{Candidates, StoreError};
 use crate::store::schema::METADATA_MISSING;
 
 const NODE_KINDS: &str = "select id, type from nodes where id = any($1) and revision_to is null";
@@ -110,14 +111,29 @@ order by id collate \"C\"";
 const ERASE_HISTORY: &str = "with gone as (delete from edges where (src = $1 or dst = $1 or properties->>'origin' = $1) and revision_to is not null) \
 delete from nodes where id = $1 and revision_to is not null";
 
+const LIVE: &str = "revision_to is null";
+
+const AT_REVISION: &str = "revision_from >= 0 and revision_from <= $1 and (revision_to is null or revision_to < 0 or revision_to > $1)";
+
 pub(super) fn versions_at(columns: &str, table: &str, rev: Option<i64>) -> String {
-    let at = match rev {
-        Some(_) => {
-            "revision_from >= 0 and revision_from <= $1 and (revision_to is null or revision_to < 0 or revision_to > $1)"
-        }
-        None => "revision_to is null",
-    };
+    let at = if rev.is_some() { AT_REVISION } else { LIVE };
     format!("select {columns} from {table} where {at} order by id collate \"C\"")
+}
+
+fn storable(text: &str) -> bool {
+    !text.contains('\0')
+}
+
+fn property_order(p: usize, descending: bool) -> String {
+    let dir = if descending { " desc" } else { "" };
+    let kind = format!("jsonb_typeof(properties -> ${p}::text)");
+    let text = format!("(properties ->> ${p}::text)");
+    format!(
+        "case {kind} when 'number' then 0 when 'string' then 1 when 'boolean' then 2 else 3 end, \
+case {kind} when 'number' then {text}::numeric end{dir}, \
+case {kind} when 'string' then {text} end collate \"C\"{dir}, \
+case {kind} when 'boolean' then {text}::boolean end{dir}, "
+    )
 }
 
 impl Backend {
@@ -227,6 +243,73 @@ impl PostgresStorage {
         }
         .map_err(store_error)?;
         rows.iter().map(node_of).collect()
+    }
+
+    pub async fn candidate_nodes(
+        &self,
+        ask: Candidates<'_>,
+        cap: usize,
+    ) -> Result<(Vec<Node>, bool), StoreError> {
+        let nested = |path: &str| path.contains('.') || !storable(path);
+        if ask.order_by.is_some_and(|(by, _)| nested(by)) {
+            return Ok((self.nodes_at(ask.revision).await?, true));
+        }
+        let limit = i64::try_from(cap).unwrap_or(i64::MAX);
+        let mut params: Vec<&(dyn ToSql + Sync)> = Vec::new();
+        let at = match &ask.revision {
+            Some(rev) => {
+                params.push(rev);
+                AT_REVISION
+            }
+            None => LIVE,
+        };
+        let mut conds = vec![at.to_owned()];
+        if let Some(kind) = ask.kind.as_ref().filter(|k| storable(k)) {
+            params.push(kind);
+            conds.push(format!("type = ${}", params.len()));
+        }
+        for cond in ask.conditions.iter().filter(|c| !nested(&c.path)) {
+            for cmp in &cond.cmps {
+                let (op, want) = match cmp {
+                    Cmp::Eq(Value::String(want)) => ("=", want),
+                    Cmp::Gt(Value::String(want)) => (">", want),
+                    Cmp::Gte(Value::String(want)) => (">=", want),
+                    Cmp::Lt(Value::String(want)) => ("<", want),
+                    Cmp::Lte(Value::String(want)) => ("<=", want),
+                    _ => continue,
+                };
+                if !storable(want) {
+                    continue;
+                }
+                params.push(&cond.path);
+                params.push(want);
+                let (path, val) = (params.len() - 1, params.len());
+                conds.push(format!(
+                    "jsonb_typeof(properties -> ${path}::text) = 'string' and (properties ->> ${path}::text) collate \"C\" {op} ${val}"
+                ));
+            }
+        }
+        let mut order = String::new();
+        if let Some((by, descending)) = &ask.order_by {
+            params.push(by);
+            order = property_order(params.len(), *descending);
+        }
+        params.push(&limit);
+        let sql = format!(
+            "select {NODE_COLUMNS} from nodes where (id, revision_from) in (\
+select id, revision_from from nodes where {} order by {order}id collate \"C\" limit ${}) order by id collate \"C\"",
+            conds.join(" and "),
+            params.len()
+        );
+        let client = self.backend.work_client().await?;
+        let rows = client
+            .client()
+            .query(&sql, &params)
+            .await
+            .map_err(store_error)?;
+        let nodes = rows.iter().map(node_of).collect::<Result<Vec<_>, _>>()?;
+        let all = nodes.len() < cap;
+        Ok((nodes, all))
     }
 
     pub async fn node_changes(

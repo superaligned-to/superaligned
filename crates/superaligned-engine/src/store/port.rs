@@ -6,11 +6,20 @@ use std::path::PathBuf;
 use crate::core::entity_alias::AliasEntry;
 use crate::core::graph::build::GraphFacts;
 use crate::core::graph::types::{Edge, GraphGcReport, GraphStats, Node};
+use crate::core::search::nodes::Condition;
 use crate::core::search::vector::VectorHit;
 use crate::core::types::{MemoryFile, MemoryWrite, SourceNode};
 use crate::core::vocab::Vocabulary;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Candidates<'a> {
+    pub revision: Option<i64>,
+    pub kind: Option<&'a str>,
+    pub conditions: &'a [Condition],
+    pub order_by: Option<(&'a str, bool)>,
+}
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -551,6 +560,15 @@ pub trait StorageLike: Send + Sync {
     ) -> impl Future<Output = Result<Vec<Node>, StoreError>> + Send {
         let _ = rev;
         std::future::ready(Ok(Vec::new()))
+    }
+
+    fn candidate_nodes(
+        &self,
+        ask: Candidates<'_>,
+        cap: usize,
+    ) -> impl Future<Output = Result<(Vec<Node>, bool), StoreError>> + Send {
+        let _ = cap;
+        async move { Ok((self.nodes_at(ask.revision).await?, true)) }
     }
 
     fn node_changes(
