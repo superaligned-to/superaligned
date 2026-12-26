@@ -816,7 +816,9 @@ export default {
                   ...(typeof args.includeContext === "boolean"
                     ? { includeContext: args.includeContext }
                     : {}),
-                  ...(typeof args.trace === "boolean" ? { trace: args.trace } : {}),
+                  ...(typeof args.trace === "boolean"
+                    ? { trace: args.trace, fullTrace: args.trace }
+                    : {}),
                 },
                 defaultTimeoutMs,
                 reqSignal,
