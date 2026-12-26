@@ -1078,7 +1078,7 @@ pub async fn run_status(
     if healthy && !worker_healthy {
         out.push(
             if mode == "cloud" {
-                "Start: open the Superaligned desktop app  (or: superaligned-worker)"
+                "Start: superaligned service install  (or: open the Superaligned desktop app)"
             } else {
                 "Start: superaligned service install  (or: superaligned-worker)"
             }
@@ -1698,7 +1698,7 @@ mod tests {
         assert_eq!(doc["last_learned_at"], "2026-12-26T08:30:00.000Z");
         let (doc, text) = status_at("cloud", 1, "local").await;
         assert_eq!(doc["state"], "stopped");
-        assert!(!text.contains("service install"), "{text}");
+        assert!(text.contains("service install"), "{text}");
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 
@@ -1868,7 +1868,9 @@ mod tests {
         assert_eq!(cloud_wk_down.exit_code, 0);
         let text5 = cloud_wk_down.out.join("\n");
         assert!(
-            text5.contains("Start: open the Superaligned desktop app  (or: superaligned-worker)"),
+            text5.contains(
+                "Start: superaligned service install  (or: open the Superaligned desktop app)"
+            ),
             "{text5}"
         );
         assert!(text5.contains(&worker_log_path(&sys.home)), "{text5}");

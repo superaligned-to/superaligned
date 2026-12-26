@@ -179,17 +179,19 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
             Err(err) => return CommandResult::fail(vec![err.text().to_owned()]),
         },
     };
-    if !explicit && !resolved(&sys.cwd, &config_path).exists() {
+    let has_config = explicit || resolved(&sys.cwd, &config_path).exists();
+    let is_cloud = !explicit && crate::cloud::active(&sys.home).is_some();
+    if command == "service" && is_cloud {
+        return service::run_cloud_worker_service(rest, sys).await;
+    }
+    if command == "doctor" && is_cloud && !(has_config && has(rest, "--fix")) {
+        return doctor::run_cloud_doctor(sys).await;
+    }
+    if !has_config {
         if command == "connect" || command == "install" {
             return install::run_install(None, rest, sys);
         }
-        if command == "service" && crate::cloud::active(&sys.home).is_some() {
-            return service::run_cloud_worker_service(rest, sys).await;
-        }
         if command == "doctor" {
-            if crate::cloud::active(&sys.home).is_some() {
-                return doctor::run_cloud_doctor(sys).await;
-            }
             return doctor::run_harness_doctor(sys);
         }
     }
@@ -238,6 +240,7 @@ async fn run_bound(
 mod tests {
     use super::*;
     use crate::args::strs;
+    use crate::commands::{systemd, windows_service};
 
     #[test]
     fn the_serve_config_path_expands_tilde_like_the_loader() {
@@ -535,6 +538,79 @@ mod tests {
         assert_eq!(calls[2].1["name"], "Ada Lovelace");
         assert_eq!(calls[3].0, "remember");
         assert_eq!(calls[3].1["content"], "Use --config /etc/superaligned.toml");
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn cloud_mode_manages_only_the_worker_even_with_a_local_config() {
+        let sys = temp_sys("cloud-service");
+        let stub = crate::commands::test_http::serve(|_| (200, "{\"ok\":true}".to_owned())).await;
+        crate::cloud::save(
+            &sys.home,
+            &crate::cloud::CloudProfile {
+                url: stub.url.clone(),
+                token: "tok".to_owned(),
+                active: true,
+                ..crate::cloud::CloudProfile::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let write = |path: &Path, body: &str| {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{e}"));
+            }
+            crate::private_file::write_private(&path.to_string_lossy(), body)
+                .unwrap_or_else(|e| panic!("{e}"));
+        };
+        let dir = Path::new(&sys.home).join(".superaligned");
+        write(
+            &dir.join("config.toml"),
+            "database_url = \"postgres://u@127.0.0.1:1/x\"\nlisten_port = 1\n",
+        );
+        write(
+            &dir.join("worker.toml"),
+            "server_url = \"http://127.0.0.1:8787\"\naclp_port = 1\n",
+        );
+        let run = async |args: &[&str]| {
+            let res = main_fn(&strs(args), &sys).await;
+            [res.out, res.err].concat().join("\n")
+        };
+
+        let memory = format!("memory: in Superaligned Cloud ({})", stub.url);
+        for sub in ["install", "status", "restart", "stop", "uninstall"] {
+            let shown = run(&["service", sub]).await;
+            assert!(shown.starts_with(&memory), "{sub}: {shown}");
+            assert!(!shown.contains("local server"), "{sub}: {shown}");
+        }
+        assert_eq!(service::services_installed(&sys), (false, false));
+        let shown = run(&["doctor"]).await;
+        assert!(shown.contains("cloud health: ok"), "{shown}");
+        assert!(!shown.contains("storage"), "{shown}");
+        let shown = run(&["doctor", "--fix"]).await;
+        assert!(shown.contains("storage"), "{shown}");
+
+        let h = &sys.home;
+        let (server, worker) = if cfg!(target_os = "macos") {
+            (service::plist_path(h), service::worker_plist_path(h))
+        } else if cfg!(windows) {
+            let text = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
+            (
+                text(windows_service::server_manifest_path(h)),
+                text(windows_service::worker_manifest_path(h)),
+            )
+        } else {
+            (systemd::unit_path(h), systemd::worker_unit_path(h))
+        };
+        write(Path::new(&server), "");
+        write(Path::new(&worker), "");
+        for sub in ["install", "status", "restart", "stop"] {
+            let shown = run(&["service", sub]).await;
+            assert!(shown.contains("superaligned use cloud"), "{sub}: {shown}");
+            assert!(shown.contains("superaligned use local"), "{sub}: {shown}");
+        }
+        run(&["service", "uninstall"]).await;
+        assert_eq!(service::services_installed(&sys), (true, false));
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

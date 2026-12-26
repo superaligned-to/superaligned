@@ -1,9 +1,9 @@
 use std::path::Path;
 
-use superaligned_engine::core::compat::{home_config, legacy_home_config};
+use superaligned_engine::core::compat::{Env, home_config, legacy_home_config};
 use superaligned_engine::service::config::Config;
 
-use crate::commands::init;
+use crate::commands::{init, worker};
 use crate::daemon::{
     Health, Ops, RealOps, await_answer, format_startup_lines, server_log_path, worker_log_path,
 };
@@ -1146,6 +1146,29 @@ pub fn real_ctx_for(sys: &Sys, exe: String) -> SvcCtx<'static, RealOps> {
     }
 }
 
+pub(crate) async fn port_conflict<O: Ops>(
+    home: &str,
+    is_ours: bool,
+    ops: &O,
+) -> Option<CommandResult> {
+    let addr = read_worker_aclp_listen_address(home);
+    let port = read_worker_aclp_port(home);
+    if is_ours || ops.probe(&addr, port).await == Health::Silent {
+        return None;
+    }
+    Some(res(
+        1,
+        Vec::new(),
+        vec![
+            format!(
+                "another program already answers on {addr}:{port}, so the worker was not installed"
+            ),
+            "if it is the Superaligned desktop app, its worker already saves your sessions; if not, stop it and run `superaligned service install` again"
+                .to_owned(),
+        ],
+    ))
+}
+
 async fn install_cloud_worker<O: Ops>(server_url: &str, c: &SvcCtx<'_, O>) -> CommandResult {
     let Some(worker_exe) = find_worker_binary(&c.exe, &c.env_path) else {
         return res(
@@ -1154,6 +1177,14 @@ async fn install_cloud_worker<O: Ops>(server_url: &str, c: &SvcCtx<'_, O>) -> Co
             vec!["could not find superaligned-worker binary on PATH".to_owned()],
         );
     };
+    let is_ours = locate_worker(&c.uid, c.run).is_some_and(|(d, l)| {
+        parse_print(&printed(c.run, &format!("{d}/{l}")).stdout)
+            .1
+            .is_some()
+    });
+    if let Some(conflict) = port_conflict(&c.home, is_ours, c.ops).await {
+        return conflict;
+    }
     if let Err(e) = init::ensure_cloud_worker_config_with(
         &c.home,
         server_url,
@@ -1212,17 +1243,17 @@ async fn install_cloud_worker<O: Ops>(server_url: &str, c: &SvcCtx<'_, O>) -> Co
         );
     }
     let aclp_port = read_worker_aclp_port(&c.home);
-    res(
-        0,
-        vec![
-            format!("installed {WORKER_LABEL} (cloud mode -> {server_url})"),
-            format!("worker agent: {worker_plist}"),
-            format!("worker config: {worker_cfg}"),
-            format!("worker log: {worker_log}"),
-            format!("worker port: {aclp_port}"),
-        ],
-        Vec::new(),
-    )
+    let mut out = vec![
+        format!("installed {WORKER_LABEL}"),
+        format!("worker agent: {worker_plist}"),
+        format!("worker config: {worker_cfg}"),
+        format!("worker log: {worker_log}"),
+        format!("worker port: {aclp_port}"),
+    ];
+    if domain.starts_with("user/") {
+        out.push(BOOT_NOTE.to_owned());
+    }
+    res(0, out, Vec::new())
 }
 
 async fn start_or_restart_cloud_worker<O: Ops>(
@@ -1349,7 +1380,7 @@ pub async fn run_cloud_worker_service_with<O: Ops>(
         }
         "restart" => start_or_restart_cloud_worker(server_url, c, true).await,
         "status" => {
-            let mut out = vec![format!("mode: cloud ({server_url})")];
+            let mut out = Vec::new();
             let worker_ok = append_worker_status(c, &mut out).await.unwrap_or_else(|| {
                 out.push(format!(
                     "worker: {WORKER_LABEL} is not installed (run `superaligned service install`)"
@@ -1381,18 +1412,44 @@ pub(crate) fn worker_service_supported() -> bool {
     ))
 }
 
-pub(crate) fn worker_service_installed_in(home: &str) -> bool {
+pub(crate) fn services_installed(sys: &Sys) -> (bool, bool) {
     if cfg!(target_os = "macos") {
-        Path::new(&worker_plist_path(home)).exists()
-            || Path::new(&plist_of(home, LEGACY_WORKER_LABEL)).exists()
+        let has = |label: &str| Path::new(&plist_of(&sys.home, label)).exists();
+        (
+            has(LABEL) || has(LEGACY_LABEL),
+            has(WORKER_LABEL) || has(LEGACY_WORKER_LABEL),
+        )
     } else if cfg!(target_os = "linux") {
-        Path::new(&super::systemd::worker_unit_path(home)).exists()
-            || Path::new(&super::systemd::legacy_worker_unit_path(home)).exists()
+        super::systemd::installed(&sys.home, &sys.env)
     } else if cfg!(target_os = "windows") {
-        super::windows_service::worker_installed(home)
+        (
+            super::windows_service::server_manifest_path(&sys.home).exists(),
+            super::windows_service::worker_installed(&sys.home),
+        )
     } else {
-        false
+        (false, false)
     }
+}
+
+fn cloud_lines(url: &str, sys: &Sys) -> Vec<String> {
+    let mut out = vec![format!("memory: in Superaligned Cloud ({url})")];
+    let (has_server, has_worker) = services_installed(sys);
+    if has_worker
+        && let Ok(cfg) = worker::load_worker_config_summary_in(&sys.home, &Env::new())
+        && !crate::cloud::is_cloud_target(Some(Path::new(&sys.home)), &cfg.server_url, &cfg.token)
+    {
+        out.push(format!(
+            "the worker is set to send sessions to {}; run `superaligned use cloud` to change it",
+            cfg.server_url
+        ));
+    }
+    if has_server {
+        out.push(
+            "the local server stays as it is; to manage it, run `superaligned use local` first"
+                .to_owned(),
+        );
+    }
+    out
 }
 
 pub async fn run_cloud_worker_service(argv: &[String], sys: &Sys) -> CommandResult {
@@ -1405,23 +1462,23 @@ pub async fn run_cloud_worker_service(argv: &[String], sys: &Sys) -> CommandResu
                 .to_owned(),
         ]);
     };
-    if cfg!(target_os = "macos") {
-        return run_cloud_worker_service_with(argv, &profile.url, &real_ctx(sys)).await;
-    }
-    if cfg!(target_os = "linux") {
-        let sub = argv.first().map(String::as_str);
+    let sub = argv.first().map(String::as_str);
+    let mut done = if cfg!(target_os = "macos") {
+        run_cloud_worker_service_with(argv, &profile.url, &real_ctx(sys)).await
+    } else if cfg!(target_os = "linux") {
         let linux = super::systemd::real_ctx(sys);
-        return super::systemd::run_cloud_worker(sub, &profile.url, &linux);
-    }
-    if cfg!(target_os = "windows") {
-        let sub = argv.first().map(String::as_str);
+        super::systemd::run_cloud_worker(sub, &profile.url, &linux).await
+    } else if cfg!(target_os = "windows") {
         let win = super::windows_service::real_ctx(sys);
-        return super::windows_service::run_cloud_worker(sub, &profile.url, &win).await;
-    }
-    CommandResult::fail(vec![
-        "background service management is only supported on macOS (launchd), Linux (systemd), and Windows (Task Scheduler); run `superaligned-worker` directly"
-            .to_owned(),
-    ])
+        super::windows_service::run_cloud_worker(sub, &profile.url, &win).await
+    } else {
+        return CommandResult::fail(vec![
+            "background service management is only supported on macOS (launchd), Linux (systemd), and Windows (Task Scheduler); run `superaligned-worker` directly"
+                .to_owned(),
+        ]);
+    };
+    done.out.splice(0..0, cloud_lines(&profile.url, sys));
+    done
 }
 
 pub async fn run_service(
@@ -1547,11 +1604,8 @@ pub async fn restart_worker_or_migrate(
 ) -> Result<(), String> {
     let (server_legacy, worker_legacy) = migration_state(sys);
     if server_legacy || worker_legacy {
-        let server_config_exists = explicit_config.is_some_and(|p| Path::new(p).exists())
-            || superaligned_engine::service::config::read_config_path(&[], &sys.cwd, &sys.home)
-                .ok()
-                .is_some_and(|p| Path::new(&p).exists());
-        if !server_legacy && !server_config_exists && crate::cloud::active(&sys.home).is_some() {
+        if !server_legacy && explicit_config.is_none() && crate::cloud::active(&sys.home).is_some()
+        {
             return command_ok(run_cloud_worker_service(&["install".to_owned()], sys).await);
         }
         let (config_path, cfg) = load_server_cfg(explicit_config, sys)?;
@@ -1582,12 +1636,17 @@ mod tests {
     #[derive(Default)]
     struct NoOps {
         listening: bool,
+        answering: bool,
         clock: AtomicU64,
     }
 
     impl Ops for NoOps {
         async fn probe(&self, _a: &str, _p: u16) -> Health {
-            Health::Silent
+            if self.answering {
+                Health::Foreign
+            } else {
+                Health::Silent
+            }
         }
         async fn free(&self, _a: &str, _p: u16) -> bool {
             !self.listening
@@ -1635,9 +1694,15 @@ mod tests {
                 }
                 _ => 0,
             };
+            let is_up = a[0] == "print" && set.contains(&a[1]);
             Exec {
                 status: Some(status),
-                stdout: String::new(),
+                stdout: if is_up {
+                    "state = running\npid = 42\n"
+                } else {
+                    ""
+                }
+                .to_owned(),
                 stderr: String::new(),
             }
         }
@@ -2037,6 +2102,111 @@ mod tests {
         assert_eq!(un.exit_code, 0, "{:?}", un.err);
         assert!(!Path::new(&worker_plist_path(&h)).exists());
         assert!(!fake.has(&format!("gui/501/{WORKER_LABEL}")));
+
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[tokio::test]
+    async fn cloud_worker_leaves_the_local_server_alone_and_never_fights_for_the_port() {
+        const URL: &str = "https://app.superaligned.to";
+        let h = temp();
+        let name = if cfg!(windows) {
+            "superaligned-worker.exe"
+        } else {
+            "superaligned-worker"
+        };
+        let worker_bin = Path::new(&h).join(name);
+        std::fs::write(&worker_bin, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        let _ = crate::platform::set_mode(&worker_bin, 0o755);
+        std::fs::write(plist_path(&h), "<plist/>").unwrap_or_else(|e| panic!("{e}"));
+
+        let server = format!("gui/501/{LABEL}");
+        let fake = Fake::new(true, std::slice::from_ref(&server));
+        let run = |a: &[String]| fake.call(a);
+        let busy = NoOps {
+            listening: true,
+            answering: true,
+            ..Default::default()
+        };
+        let quiet = NoOps::default();
+        let on = |ops| SvcCtx {
+            env_path: h.clone(),
+            ..ctx(&h, &run, ops)
+        };
+
+        let refused = run_cloud_worker_service_with(&argv(&["install"]), URL, &on(&busy)).await;
+        assert_eq!(refused.exit_code, 1);
+        assert!(refused.err[0].contains("127.0.0.1:8788"), "{refused:?}");
+        assert!(refused.err[1].contains("desktop app"), "{refused:?}");
+        assert!(!Path::new(&worker_plist_path(&h)).exists());
+        let missing = run_cloud_worker_service_with(&argv(&["status"]), URL, &on(&quiet)).await;
+        assert_eq!(missing.exit_code, 1);
+        assert!(missing.out[0].contains("superaligned service install"));
+
+        for (sub, ops) in [
+            ("install", &quiet),
+            ("install", &busy),
+            ("status", &busy),
+            ("restart", &busy),
+            ("stop", &busy),
+            ("start", &quiet),
+            ("uninstall", &quiet),
+        ] {
+            let done = run_cloud_worker_service_with(&argv(&[sub]), URL, &on(ops)).await;
+            assert_eq!(done.exit_code, 0, "{sub}: {done:?}");
+        }
+        assert!(!Path::new(&worker_plist_path(&h)).exists());
+
+        assert_eq!(
+            std::fs::read_to_string(plist_path(&h)).ok().as_deref(),
+            Some("<plist/>")
+        );
+        assert!(fake.has(&server));
+        assert!(!fake.saw(&format!("bootout {server}")));
+        assert!(!fake.saw(&format!("kickstart -k {server}")));
+
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_old_worker_moves_to_the_new_service_without_the_local_server_in_cloud_mode() {
+        let h = temp();
+        let units = Path::new(&h).join(".config/systemd/user");
+        let bin = Path::new(&h).join(".local/bin");
+        for dir in [&units, &bin, &Path::new(&h).join(".superaligned")] {
+            std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let worker_bin = bin.join("superaligned-worker");
+        std::fs::write(&worker_bin, "#!/bin/sh\n").unwrap_or_else(|e| panic!("{e}"));
+        crate::platform::set_mode(&worker_bin, 0o755).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(units.join("bfm-worker.service"), "").unwrap_or_else(|e| panic!("{e}"));
+        crate::private_file::write_private(
+            &home_config(&h),
+            "database_url = \"postgres://u@127.0.0.1:1/x\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let mut profile = crate::cloud::CloudProfile {
+            url: "https://app.superaligned.to".to_owned(),
+            token: "sa_pat_test".to_owned(),
+            active: true,
+            ..crate::cloud::CloudProfile::default()
+        };
+        let sys = Sys {
+            home: h.clone(),
+            cwd: h.clone(),
+            env: Env::new(),
+        };
+        for active in [true, false] {
+            profile.active = active;
+            crate::cloud::save(&h, &profile).unwrap_or_else(|e| panic!("{e}"));
+            let err = restart_worker_or_migrate(None, &sys)
+                .await
+                .err()
+                .unwrap_or_default();
+            assert!(err.contains("no systemd user session here"), "{err}");
+            assert_eq!(err.contains("superaligned serve"), !active, "{err}");
+        }
 
         let _ = std::fs::remove_dir_all(&h);
     }
@@ -2513,6 +2683,12 @@ mod tests {
             restart_uninstalled.err
         );
 
+        let quiet = NoOps::default();
+        let c = SvcCtx {
+            exe: c.exe,
+            env_path: c.env_path,
+            ..ctx(&h, &run, &quiet)
+        };
         let cw_inst =
             run_cloud_worker_service_with(&argv(&["install"]), "https://app.superaligned.to", &c)
                 .await;
