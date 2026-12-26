@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -7,6 +8,8 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, Response, StatusCode};
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use serde_json::Value;
 use tokio::net::TcpListener;
 
@@ -39,7 +42,7 @@ impl Recorded {
 pub(crate) struct Reply {
     status: u16,
     headers: Vec<(String, String)>,
-    body: String,
+    body: Vec<u8>,
     delay: Duration,
 }
 
@@ -48,7 +51,7 @@ impl Reply {
         Self {
             status,
             headers: vec![("content-type".into(), "application/json".into())],
-            body: body.to_string(),
+            body: body.to_string().into_bytes(),
             delay: Duration::ZERO,
         }
     }
@@ -57,7 +60,7 @@ impl Reply {
         Self {
             status,
             headers: Vec::new(),
-            body: body.to_owned(),
+            body: body.as_bytes().to_vec(),
             delay: Duration::ZERO,
         }
     }
@@ -72,6 +75,14 @@ impl Reply {
     pub(crate) fn header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.into(), value.into()));
         self
+    }
+
+    pub(crate) fn gzip(mut self) -> Self {
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(&self.body)
+            .unwrap_or_else(|e| panic!("gzip: {e}"));
+        self.body = enc.finish().unwrap_or_else(|e| panic!("gzip: {e}"));
+        self.header("content-encoding", "gzip")
     }
 
     pub(crate) fn delayed(mut self, delay: Duration) -> Self {

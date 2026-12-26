@@ -177,6 +177,14 @@ async fn a_trace_decodes_every_stage() {
 }
 
 #[tokio::test]
+async fn a_compressed_recall_is_asked_for_and_decoded() {
+    let mock = Mock::start(vec![Reply::json(200, &result_body()).gzip()]).await;
+    let res = client(&mock).recall("p").await.unwrap();
+    assert_eq!(res.included_memories[0].id, "mem-c54d");
+    assert_eq!(mock.only().header("accept-encoding"), Some("gzip"));
+}
+
+#[tokio::test]
 async fn an_empty_recall_is_a_normal_result() {
     let mut body = result_body();
     body["context"] = json!("");
