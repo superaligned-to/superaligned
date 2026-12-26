@@ -16,6 +16,8 @@ harness ──ACLP──▶ superaligned-worker ──HTTP API──▶ superali
 
 When `superaligned-worker` is installed beside `superaligned` or on `PATH`, `superaligned service install` installs and starts both the engine (`superaligned.service` / `com.superaligned.server`) and the worker (`superaligned-worker.service` / `com.superaligned.worker`) together. `superaligned service status`, `restart`, and `uninstall` manage both services in lockstep.
 
+In cloud mode, memory is in Superaligned Cloud and no local server is needed, so `superaligned service` manages only the worker. A local server that is already installed stays as it is; run `superaligned use local` first to manage it. The Superaligned desktop app runs its own worker: if a worker already answers on the port, `superaligned service install` says so and installs nothing.
+
 Use `superaligned worker` and `superaligned config` to configure, toggle features, inspect, and operate the worker:
 
 ```sh
