@@ -33,6 +33,7 @@ const CONTENT_FACTOR: usize = 3;
 const NODE_BYTES: usize = 256;
 const EDGE_BYTES: usize = 384;
 const NO_GRAPH_REV: i64 = i64::MIN;
+const COUNTERS: [&str; 4] = ["accessCount", "lastAccessed", "recurrence", "usage"];
 
 pub struct Projection {
     pub rev: Option<String>,
@@ -52,6 +53,25 @@ pub struct Projection {
 }
 
 impl Projection {
+    fn copy(&self) -> Self {
+        Self {
+            rev: self.rev.clone(),
+            channel_rev: self.channel_rev,
+            ns: self.ns.clone(),
+            snap: self.snap.clone(),
+            versions: self.versions.clone(),
+            aliases: self.aliases.clone(),
+            principal: self.principal.clone(),
+            bm25: Arc::clone(&self.bm25),
+            facts: self.facts.clone(),
+            live: self.live.clone(),
+            channels: self.channels.clone(),
+            bytes: self.bytes,
+            entities: Arc::clone(&self.entities),
+            scope: Arc::clone(&self.scope),
+        }
+    }
+
     #[must_use]
     pub fn graph(&self) -> &GraphView {
         self.live.view()
@@ -301,7 +321,10 @@ pub struct Projections {
     used: AtomicU64,
     budget: Arc<Budget>,
     vocab: Arc<Vocabulary>,
+    stale: std::sync::Mutex<HashMap<String, Stale>>,
 }
+
+type Stale = HashMap<String, u64>;
 
 impl Projections {
     #[must_use]
@@ -343,6 +366,7 @@ impl Projections {
             used: AtomicU64::new(0),
             budget,
             vocab,
+            stale: std::sync::Mutex::default(),
         });
         own.budget.join(&own);
         own
@@ -350,6 +374,55 @@ impl Projections {
 
     fn next_tick(&self) -> u64 {
         self.tick.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub(crate) fn mark_stale(&self, ns: &str, ids: Vec<String>) {
+        if ids.is_empty() {
+            return;
+        }
+        let tick = self.next_tick();
+        self.stale
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(ns.to_owned())
+            .or_default()
+            .extend(ids.into_iter().map(|id| (id, tick)));
+    }
+
+    fn stale(&self, ns: &str) -> Stale {
+        let stale = self.stale.lock().unwrap_or_else(PoisonError::into_inner);
+        stale.get(ns).cloned().unwrap_or_default()
+    }
+
+    fn settle(&self, ns: &str, seen: &Stale) {
+        let mut stale = self.stale.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(left) = stale.get_mut(ns) {
+            left.retain(|id, tick| seen.get(id) != Some(tick));
+            if left.is_empty() {
+                stale.remove(ns);
+            }
+        }
+    }
+
+    fn is_stale(&self, ns: &str) -> bool {
+        let stale = self.stale.lock().unwrap_or_else(PoisonError::into_inner);
+        stale.contains_key(ns)
+    }
+
+    fn take(&self, ns: &str, proj: Arc<Projection>) -> Projection {
+        {
+            let mut held = self.held.write().unwrap_or_else(PoisonError::into_inner);
+            let only_held_here = Arc::strong_count(&proj) == 2;
+            if only_held_here
+                && held
+                    .sets
+                    .get(ns)
+                    .is_some_and(|e| Arc::ptr_eq(&e.proj, &proj))
+            {
+                held.sets.remove(ns);
+            }
+        }
+        Arc::try_unwrap(proj).unwrap_or_else(|shared| shared.copy())
     }
 
     fn has_channel_work(&self) -> bool {
@@ -478,6 +551,9 @@ impl Projections {
         meta: Option<&(AliasTable, Option<String>)>,
     ) -> Option<Arc<Projection>> {
         let rev = rev?;
+        if self.is_stale(ns) {
+            return None;
+        }
         let held = self.held.read().unwrap_or_else(PoisonError::into_inner);
         let entry = held.sets.get(ns)?;
         if let Some(g_rev) = graph_rev {
@@ -515,6 +591,9 @@ impl Projections {
         let Some(rev) = rev else {
             return true;
         };
+        if self.is_stale(ns) {
+            return false;
+        }
         if let Some(g_rev) = graph_rev {
             if built.channel_rev.is_some_and(|c| c > g_rev) {
                 return true;
@@ -586,12 +665,14 @@ impl Projections {
                     FlightState::Cancelled | FlightState::Pending => {}
                 },
                 Ok(guard) => {
+                    let stale = self.stale(ns);
                     let built = self
-                        .build_projection(storage, ns, rev, graph_rev, meta)
+                        .build_projection(storage, ns, rev, graph_rev, meta, &stale)
                         .await;
                     let res = match built {
                         Ok(outcome) => {
                             let p = self.commit_outcome(ns, outcome);
+                            self.settle(ns, &stale);
                             Ok(p)
                         }
                         Err(fault) => Err(fault),
@@ -673,6 +754,7 @@ impl Projections {
         rev: Option<String>,
         graph_rev: Option<i64>,
         prefetched_meta: Option<(AliasTable, Option<String>)>,
+        stale: &Stale,
     ) -> Result<BuildOutcome, Fault> {
         let prev = self
             .held
@@ -685,14 +767,16 @@ impl Projections {
             Some(pair) => pair,
             None => tokio::try_join!(read_alias_table(storage, ns), storage.principal_entity())?,
         };
-        if let Some(existing) = prev.as_ref()
-            && rev.is_some()
-            && existing.rev == rev
-            && existing.aliases == aliases
-            && existing.principal == principal
-        {
+        let verified = prev.as_ref().is_some_and(|p| {
+            rev.is_some()
+                && stale.is_empty()
+                && p.rev == rev
+                && p.aliases == aliases
+                && p.principal == principal
+        });
+        if verified && let Some(existing) = prev {
             if !self.has_channel_work() {
-                return Ok(BuildOutcome::VerifiedOnly(Arc::clone(existing), graph_rev));
+                return Ok(BuildOutcome::VerifiedOnly(existing, graph_rev));
             }
             let channels = self.channels_at(storage, graph_rev).await?;
             let unchanged = match (&existing.channels, &channels) {
@@ -702,24 +786,11 @@ impl Projections {
             } || (channels_are_empty(existing.channels.as_deref())
                 && channels_are_empty(channels.as_deref()));
             if unchanged {
-                return Ok(BuildOutcome::VerifiedOnly(Arc::clone(existing), graph_rev));
+                return Ok(BuildOutcome::VerifiedOnly(existing, graph_rev));
             }
-            let mut updated = Projection {
-                rev: existing.rev.clone(),
-                channel_rev: graph_rev,
-                ns: existing.ns.clone(),
-                snap: existing.snap.clone(),
-                versions: existing.versions.clone(),
-                aliases: existing.aliases.clone(),
-                principal: existing.principal.clone(),
-                bm25: Arc::clone(&existing.bm25),
-                facts: existing.facts.clone(),
-                live: existing.live.clone(),
-                channels,
-                bytes: existing.bytes,
-                entities: Arc::clone(&existing.entities),
-                scope: Arc::clone(&existing.scope),
-            };
+            let mut updated = self.take(ns, existing);
+            updated.channel_rev = graph_rev;
+            updated.channels = channels;
             updated.bytes = weigh(&updated);
             return Ok(BuildOutcome::Replaced(Arc::new(updated), graph_rev));
         }
@@ -730,9 +801,11 @@ impl Projections {
                 .flatten()
         });
         let (mut p, channels) = match (prev, changes) {
-            (Some(prev), Some(ids)) => {
+            (Some(prev), Some(mut ids)) => {
+                let known: HashSet<String> = ids.iter().cloned().collect();
+                ids.extend(stale.keys().filter(|id| !known.contains(*id)).cloned());
                 let (mut p, channels) = tokio::try_join!(
-                    patched(storage, ns, prev, &ids, self.vocab.clone()),
+                    self.patched(storage, ns, prev, ids),
                     self.channels_at(storage, graph_rev),
                 )?;
                 p.rev = rev;
@@ -787,6 +860,40 @@ impl Projections {
             return Ok(BuildOutcome::Uncached(p));
         }
         Ok(BuildOutcome::Replaced(p, graph_rev))
+    }
+
+    async fn patched<S: StorageLike>(
+        &self,
+        storage: &S,
+        ns: &str,
+        prev: Arc<Projection>,
+        ids: Vec<String>,
+    ) -> Result<Projection, Fault> {
+        if ids.is_empty() {
+            return Ok(self.take(ns, prev));
+        }
+        let in_read = |n: &str| n == ns;
+        let fresh: Vec<MemoryFile> = storage
+            .memories_by_ids(&ids)
+            .await?
+            .into_iter()
+            .filter(|f| in_read(namespace_of(f)))
+            .collect();
+        let fresh_facts: Vec<GraphFacts> = storage
+            .graph_facts_by_ids(&ids)
+            .await?
+            .unwrap_or_else(|| fresh.iter().filter_map(graph_facts).collect())
+            .into_iter()
+            .filter(|f| in_read(&f.namespace))
+            .collect();
+        let mut p = self.take(ns, prev);
+        let vocab = self.vocab.clone();
+        tokio::task::spawn_blocking(move || {
+            patch(&mut p, &ids, fresh, fresh_facts, &vocab);
+            p
+        })
+        .await
+        .map_err(|e| Fault::internal(e.to_string()))
     }
 
     pub fn spawn_refresh<S: StorageLike + 'static>(
@@ -915,85 +1022,69 @@ async fn refreshed<S: StorageLike>(
     Ok((snap, Some(now), facts))
 }
 
-async fn patched<S: StorageLike>(
-    storage: &S,
-    ns: &str,
-    prev: Arc<Projection>,
+fn only_counters_differ(old: &MemoryFile, fresh: &MemoryFile) -> bool {
+    let bare = |f: &MemoryFile| {
+        let mut fm = f.frontmatter.clone();
+        for key in COUNTERS {
+            fm.remove(key);
+        }
+        fm
+    };
+    old.content == fresh.content && bare(old) == bare(fresh)
+}
+
+fn patch(
+    p: &mut Projection,
     ids: &[String],
-    vocab: Arc<Vocabulary>,
-) -> Result<Projection, Fault> {
-    let mut p = Arc::try_unwrap(prev).unwrap_or_else(|shared| Projection {
-        rev: shared.rev.clone(),
-        channel_rev: shared.channel_rev,
-        ns: shared.ns.clone(),
-        snap: shared.snap.clone(),
-        versions: shared.versions.clone(),
-        aliases: shared.aliases.clone(),
-        principal: shared.principal.clone(),
-        bm25: Arc::new((*shared.bm25).clone()),
-        facts: shared.facts.clone(),
-        live: shared.live.clone(),
-        channels: shared.channels.clone(),
-        bytes: shared.bytes,
-        entities: Arc::clone(&shared.entities),
-        scope: Arc::clone(&shared.scope),
-    });
-    if ids.is_empty() {
-        return Ok(p);
+    fresh: Vec<MemoryFile>,
+    fresh_facts: Vec<GraphFacts>,
+    vocab: &Vocabulary,
+) {
+    let counters_only = fresh.len() == ids.len()
+        && fresh.iter().all(|f| {
+            f.frontmatter
+                .id()
+                .and_then(|id| p.snap.get_memory_by_id(id))
+                .is_some_and(|old| only_counters_differ(&old, f))
+        });
+    if counters_only {
+        for f in fresh {
+            p.snap.replace(f);
+        }
+        return;
     }
     p.entities = Arc::new(OnceLock::new());
     p.scope = Arc::new(OnceLock::new());
-    let in_read = |n: &str| n == ns;
-    let fresh: Vec<MemoryFile> = storage
-        .memories_by_ids(ids)
-        .await?
+    let gone: HashSet<String> = ids.iter().cloned().collect();
+    let bm25 = Arc::make_mut(&mut p.bm25);
+    for id in ids {
+        if bm25.contains(id)
+            && let Some(old) = p.snap.get_memory_by_id(id)
+        {
+            bm25.remove(id, &old.content);
+        }
+    }
+    p.snap.patch(&gone, fresh);
+    for id in ids {
+        if let Some(f) = p.snap.get_memory_by_id(id)
+            && is_indexable(&f.frontmatter)
+        {
+            bm25.add(id, &f.content);
+        }
+    }
+    if bm25.dead() > bm25.size() / 4 {
+        *bm25 = bm25_of(&p.snap, &p.ns);
+    }
+    p.facts.retain(|f| !gone.contains(&f.id));
+    p.facts.extend(fresh_facts);
+    let now: Vec<GraphFacts> = live_facts(&p.facts, &p.ns)
         .into_iter()
-        .filter(|f| in_read(namespace_of(f)))
+        .filter(|f| gone.contains(&f.id))
+        .cloned()
         .collect();
-    let fresh_facts: Vec<GraphFacts> = storage
-        .graph_facts_by_ids(ids)
-        .await?
-        .unwrap_or_else(|| fresh.iter().filter_map(graph_facts).collect())
-        .into_iter()
-        .filter(|f| in_read(&f.namespace))
-        .collect();
-    let ids = ids.to_vec();
-    let set = ns.to_owned();
-    tokio::task::spawn_blocking(move || {
-        let gone: HashSet<String> = ids.iter().cloned().collect();
-        let bm25 = Arc::make_mut(&mut p.bm25);
-        for id in &ids {
-            if bm25.contains(id)
-                && let Some(old) = p.snap.get_memory_by_id(id)
-            {
-                bm25.remove(id, &old.content);
-            }
-        }
-        p.snap.patch(&gone, fresh);
-        for id in &ids {
-            if let Some(f) = p.snap.get_memory_by_id(id)
-                && is_indexable(&f.frontmatter)
-            {
-                bm25.add(id, &f.content);
-            }
-        }
-        if bm25.dead() > bm25.size() / 4 {
-            *bm25 = bm25_of(&p.snap, &set);
-        }
-        p.facts.retain(|f| !gone.contains(&f.id));
-        p.facts.extend(fresh_facts);
-        let now: Vec<GraphFacts> = live_facts(&p.facts, &set)
-            .into_iter()
-            .filter(|f| gone.contains(&f.id))
-            .cloned()
-            .collect();
-        if !p.live.patch(&ids, now) {
-            p.live = LiveGraph::build(live_facts(&p.facts, &set), Some(&p.aliases), &vocab);
-        }
-        p
-    })
-    .await
-    .map_err(|e| Fault::internal(e.to_string()))
+    if !p.live.patch(ids, now) {
+        p.live = LiveGraph::build(live_facts(&p.facts, &p.ns), Some(&p.aliases), vocab);
+    }
 }
 
 type Built = (MapSource, AliasTable, Bm25Index, Vec<GraphFacts>, LiveGraph);
@@ -1023,7 +1114,7 @@ mod tests {
 
     use crate::core::entity_alias::{AliasEntry, Verdict};
     use crate::core::types::{MemoryFrontmatter, MemoryWrite};
-    use crate::store::port::{LockedWork, MemoryPatch, StorageLike, StoreError};
+    use crate::store::port::{LockedWork, MemoryPatch, StorageLike, StoreError, UsageField};
     use crate::store::postgres::PostgresStorage;
     use tokio::sync::{Notify, watch};
 
@@ -1213,6 +1304,87 @@ mod tests {
         assert!(has(&again, "mem-00000041"));
         assert!(kept(&a).await.is_empty());
         assert_eq!(kept(&c).await.len(), 1);
+    }
+
+    async fn two_memories() -> (crate::store::testing::TempDir, PostgresStorage) {
+        let dir = temp_dir("memory-projection-");
+        let st = dir.storage();
+        for (id, content) in [("mem-000000a1", "alpha"), ("mem-000000a2", "beta")] {
+            ok(st.write_memory(mem(id, "team", content, "svc")).await);
+        }
+        (dir, st)
+    }
+
+    async fn report(p: &Projections, st: &PostgresStorage, id: &str) {
+        let ids = vec![id.to_owned()];
+        ok(st.bump_usage(&ids, UsageField::Used).await);
+        p.mark_stale("team", ids);
+    }
+
+    fn used(p: &Projection, id: &str) -> Option<i64> {
+        let file = p.snap.get_memory_by_id(id)?;
+        file.frontmatter.get("usage")?.get("used")?.as_i64()
+    }
+
+    #[tokio::test]
+    async fn a_usage_report_updates_the_memory_and_keeps_the_indexes() {
+        let (_dir, st) = two_memories().await;
+        let p = graph(&roomy());
+        let before = proj(&p, &st).await;
+        report(&p, &st, "mem-000000a1").await;
+        let after = proj(&p, &st).await;
+        assert_eq!(used(&before, "mem-000000a1"), None);
+        assert_eq!(used(&after, "mem-000000a1"), Some(1));
+        assert_eq!(used(&after, "mem-000000a2"), None);
+        assert!(Arc::ptr_eq(&before.bm25, &after.bm25));
+        assert!(Arc::ptr_eq(&before.entities, &after.entities));
+        assert!(Arc::ptr_eq(&after, &proj(&p, &st).await));
+    }
+
+    #[tokio::test]
+    async fn a_save_and_a_usage_report_reach_the_same_refresh() {
+        let (_dir, st) = two_memories().await;
+        let p = graph(&roomy());
+        proj(&p, &st).await;
+        report(&p, &st, "mem-000000a1").await;
+        ok(st
+            .write_memory(mem("mem-000000a3", "team", "gamma", "svc"))
+            .await);
+        let after = proj(&p, &st).await;
+        assert_eq!(used(&after, "mem-000000a1"), Some(1));
+        assert!(has(&after, "mem-000000a3"));
+        assert_eq!(after.bm25.size(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_save_changes_the_held_graph_in_place_unless_someone_reads_it() {
+        let (_dir, st) = two_memories().await;
+        let p = graph(&roomy());
+        let held = Arc::as_ptr(&proj(&p, &st).await.bm25);
+        ok(st
+            .write_memory(mem("mem-000000a3", "team", "gamma", "svc"))
+            .await);
+        let reader = proj(&p, &st).await;
+        assert_eq!(Arc::as_ptr(&reader.bm25), held);
+        ok(st
+            .write_memory(mem("mem-000000a4", "team", "delta", "svc"))
+            .await);
+        let after = proj(&p, &st).await;
+        assert!(has(&after, "mem-000000a4"));
+        assert!(!has(&reader, "mem-000000a4"));
+        assert_eq!((reader.bm25.size(), after.bm25.size()), (3, 4));
+    }
+
+    #[test]
+    fn a_report_made_during_a_refresh_is_kept_for_the_next_one() {
+        let p = graph(&roomy());
+        p.mark_stale("team", vec!["a".to_owned(), "b".to_owned()]);
+        let seen = p.stale("team");
+        p.mark_stale("team", vec!["a".to_owned()]);
+        p.settle("team", &seen);
+        assert_eq!(p.stale("team").into_keys().collect::<Vec<_>>(), ["a"]);
+        p.settle("team", &p.stale("team"));
+        assert!(!p.is_stale("team"));
     }
 
     #[tokio::test]

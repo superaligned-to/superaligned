@@ -35,17 +35,14 @@ struct UsageBumps {
 }
 
 impl UsageBumps {
-    fn is_empty(&self) -> bool {
-        self.delivered.is_empty()
-            && self.judged.is_empty()
-            && self.used.is_empty()
-            && self.misleading.is_empty()
+    fn into_ids(self) -> Vec<String> {
+        [self.delivered, self.judged, self.used, self.misleading].concat()
     }
 }
 
 pub(crate) struct EmitEventEffects {
     pub(crate) wrote_memory: bool,
-    pub(crate) usage_changed: bool,
+    pub(crate) usage_changed: Vec<String>,
 }
 
 fn expand_usage_ids(raw: &str, out: &mut Vec<String>) {
@@ -488,9 +485,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
         };
 
-        if effects.usage_changed {
-            self.projections.evict_namespace(&namespace).await;
-        }
+        self.projections
+            .mark_stale(&namespace, effects.usage_changed);
         if effects.wrote_memory {
             self.reindex(&namespace);
         }
@@ -872,7 +868,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             })
             .await?;
 
-        let usage_changed = !usage_bumps.is_empty();
         if !usage_bumps.delivered.is_empty() {
             self.storage
                 .bump_usage(&usage_bumps.delivered, UsageField::Delivered)
@@ -901,7 +896,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             },
             EmitEventEffects {
                 wrote_memory,
-                usage_changed,
+                usage_changed: usage_bumps.into_ids(),
             },
         ))
     }

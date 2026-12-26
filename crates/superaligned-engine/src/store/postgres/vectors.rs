@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::pin::pin;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::TryStreamExt;
 use tokio_postgres::types::ToSql;
@@ -117,25 +117,50 @@ impl VectorSearch for VectorBackend {
     }
 }
 
-pub(super) fn dot(a: &[f32], b: &[f32]) -> f64 {
-    let (xs, x_rest) = a.as_chunks::<8>();
-    let (ys, y_rest) = b.as_chunks::<8>();
-    let mut lanes = [0.0_f64; 8];
-    for (x, y) in xs.iter().zip(ys) {
-        for ((sum, x), y) in lanes.iter_mut().zip(x).zip(y) {
-            *sum += f64::from(*x) * f64::from(*y);
+#[derive(Clone)]
+pub(super) struct Packed {
+    scale: f64,
+    parts: Arc<[i16]>,
+}
+
+impl Packed {
+    pub(super) fn new(unit: &[f32]) -> Self {
+        let max = unit.iter().fold(f32::MIN_POSITIVE, |m, x| m.max(x.abs()));
+        let one = f32::from(i16::MAX);
+        Self {
+            scale: f64::from(max) / f64::from(one),
+            parts: unit
+                .iter()
+                .map(|x| (x / max * one).round() as i16)
+                .collect(),
         }
     }
-    let rest = x_rest.iter().zip(y_rest);
-    lanes.iter().sum::<f64>()
-        + rest
-            .map(|(x, y)| f64::from(*x) * f64::from(*y))
-            .sum::<f64>()
+
+    pub(super) fn len(&self) -> usize {
+        self.parts.len()
+    }
+
+    pub(super) fn dot(&self, query: &[f32]) -> f64 {
+        let (xs, x_rest) = self.parts.as_chunks::<16>();
+        let (ys, y_rest) = query.as_chunks::<16>();
+        let mut lanes = [0.0_f32; 16];
+        for (x, y) in xs.iter().zip(ys) {
+            for ((sum, x), y) in lanes.iter_mut().zip(x).zip(y) {
+                *sum += f32::from(*x) * y;
+            }
+        }
+        let rest = x_rest.iter().zip(y_rest).map(|(x, y)| f32::from(*x) * y);
+        lanes.into_iter().chain(rest).map(f64::from).sum::<f64>() * self.scale
+    }
 }
 
 pub(super) fn row_unit(row: &Row, dims_at: usize, vec_at: usize) -> Option<Vec<f32>> {
     let dims = usize::try_from(row.get::<_, i32>(dims_at)).ok()?;
     decode_unit_f16_le(row.get(vec_at), dims)
+}
+
+pub(super) fn row_packed(row: &Row, dims_at: usize, vec_at: usize) -> Option<Packed> {
+    row_unit(row, dims_at, vec_at).map(|unit| Packed::new(&unit))
 }
 
 fn by_cosine(a: f64, b: f64) -> std::cmp::Ordering {
@@ -243,7 +268,7 @@ impl VectorSearch for Scan {
             if unit.len() == query.len() {
                 hits.push(VectorHit {
                     id,
-                    cosine: dot(&unit, query),
+                    cosine: Packed::new(&unit).dot(query),
                 });
             }
         })
@@ -265,7 +290,7 @@ impl VectorSearch for Scan {
             };
             hits.push(EntityVectorHit {
                 node_id: row.get(0),
-                cosine: dot(&unit, query),
+                cosine: Packed::new(&unit).dot(query),
                 kind: row.get(3),
                 label: row.get(4),
             });
@@ -443,5 +468,30 @@ impl VectorSearch for Pgvector {
             self.ensure_hnsw(client, schema, &model, dims).await?;
         }
         Ok(usize::try_from(synced).unwrap_or(ids.len()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(seed: f64) -> Vec<f32> {
+        let raw: Vec<f64> = (0..1539).map(|i| (seed * f64::from(i)).sin()).collect();
+        let len = raw.iter().map(|x| x * x).sum::<f64>().sqrt();
+        raw.iter().map(|x| (x / len) as f32).collect()
+    }
+
+    #[test]
+    fn a_packed_vector_keeps_its_cosines() {
+        let (a, b) = (unit(0.37), unit(0.3705));
+        for (x, y) in [(&a, &a), (&a, &b), (&b, &b)] {
+            let exact: f64 = x
+                .iter()
+                .zip(y)
+                .map(|(x, y)| f64::from(*x) * f64::from(*y))
+                .sum();
+            assert!((Packed::new(x).dot(y) - exact).abs() < 5e-6);
+        }
+        assert_eq!(Packed::new(&[0.0; 4]).dot(&[1.0; 4]), 0.0);
     }
 }

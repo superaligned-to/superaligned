@@ -157,6 +157,17 @@ impl MapSource {
         self.by_namespace.entry(namespace).or_default().push(file);
     }
 
+    pub fn replace(&mut self, file: MemoryFile) {
+        let slot = file
+            .frontmatter
+            .id()
+            .and_then(|id| self.ids.get(id))
+            .and_then(|(ns, idx)| self.by_namespace.get_mut(ns)?.get_mut(*idx));
+        if let Some(slot) = slot {
+            *slot = file;
+        }
+    }
+
     #[must_use]
     pub fn into_files(self) -> Vec<MemoryFile> {
         self.by_namespace.into_values().flatten().collect()

@@ -8,7 +8,7 @@ use tokio_postgres::{Client, Row};
 use crate::core::search::vector::VectorHit;
 use crate::store::port::{EntityVectorHit, StoreError};
 use crate::store::postgres::embeddings::{CHECKED, LABEL};
-use crate::store::postgres::vectors::{Scan, dot, row_unit, top, top_entities};
+use crate::store::postgres::vectors::{Packed, Scan, row_packed, top, top_entities};
 use crate::store::postgres::{Backend, store_error};
 
 const MAX_BYTES: u64 = 192 * 1024 * 1024;
@@ -17,7 +17,7 @@ const OVERLAP_US: i64 = 60_000_000;
 
 const STAMP: &str = "select s.revision, e.n, e.at, e.bytes from schema_version s, \
 (select count(*) as n, coalesce(sum((extract(epoch from updated_at) * 1000000)::bigint), 0)::text as at, \
-coalesce(sum(dims), 0)::bigint * 4 as bytes from memory_embeddings where model_id = $1) e where s.singleton";
+coalesce(sum(dims), 0)::bigint * 2 as bytes from memory_embeddings where model_id = $1) e where s.singleton";
 
 static ROWS: LazyLock<String> = LazyLock::new(|| {
     format!(
@@ -51,7 +51,7 @@ struct Stamp {
 #[derive(Clone)]
 struct Unit {
     at: i64,
-    vec: Option<Arc<[f32]>>,
+    vec: Option<Packed>,
     entity: Option<(String, String)>,
 }
 
@@ -126,7 +126,7 @@ impl Set {
     fn bytes(&self) -> u64 {
         self.0
             .values()
-            .map(|u| (u.vec.as_ref().map_or(0, |v| v.len() * size_of::<f32>()) + ROW_BYTES) as u64)
+            .map(|u| (u.vec.as_ref().map_or(0, |v| v.len() * size_of::<i16>()) + ROW_BYTES) as u64)
             .sum()
     }
 
@@ -166,7 +166,7 @@ impl Set {
         if !missing.is_empty() {
             Scan::stream(client, UNITS, &[&model_id, &missing], |row| {
                 if let Some(unit) = self.0.get_mut(row.get::<_, &str>(0)) {
-                    unit.vec = row_unit(row, 1, 2).map(Into::into);
+                    unit.vec = row_packed(row, 1, 2);
                 }
             })
             .await?;
@@ -203,7 +203,7 @@ impl Set {
                 let vec = self.0.get(id)?.vec.as_ref()?;
                 (vec.len() == query.len()).then(|| VectorHit {
                     id: id.clone(),
-                    cosine: dot(vec, query),
+                    cosine: vec.dot(query),
                 })
             })
             .collect()
@@ -222,7 +222,7 @@ impl Set {
                 let (kind, label) = u.entity.as_ref()?;
                 Some(EntityVectorHit {
                     node_id: id.clone(),
-                    cosine: dot(vec, query),
+                    cosine: vec.dot(query),
                     kind: kind.clone(),
                     label: label.clone(),
                 })
