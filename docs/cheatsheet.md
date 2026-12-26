@@ -154,6 +154,7 @@
 | `amp`         | `amp`                   | `amp`                                | Headless `amp -x --stream-json --mcp-config`                                           |
 | `goose`       | `goose`                 | `goose`                              | Headless `goose run --no-session --output-format stream-json --with-remote-extension`  |
 | `copilot`     | `github-copilot`        | `copilot`                            | Headless `copilot --output-format json --disable-builtin-mcps --additional-mcp-config` |
+| `cloud`       | `cloud`                 | `/v1/graphs/{graph}/learn`           | Superaligned Cloud learns with the AI provider of the account; needs cloud mode        |
 | `passthrough` | `passthrough`           | none                                 | Stores captured turns directly as raw `fact` memories without LLM extraction           |
 
 ## Environment Variables

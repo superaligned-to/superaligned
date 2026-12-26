@@ -35,6 +35,7 @@ superaligned worker retry
 - `superaligned worker check`: verify worker config, engine, daemon, and provider.
 - `superaligned worker logs --lines 100`: print recent worker log lines.
 - `superaligned worker retry`: re-queue failed turns back into the active spool.
+- `superaligned status` and `superaligned doctor`: say whether learning works, when the last session was learned, how many sessions wait or failed, the last problem, and how to fix it.
 
 `superaligned config` edits `~/.superaligned/worker.toml` (worker retrieval, curator, and learning toggles) and `~/.superaligned/config.toml` (engine `[embeddings]` and `[learning]` settings) in place while preserving existing tables and comments (`--config <path>` / `--worker-config <path>` override file paths, `--restart` restarts the affected service(s) after saving, and API keys are written with mode `600` and never printed):
 
@@ -93,7 +94,7 @@ superaligned worker check
 superaligned-worker --check
 ```
 
-`superaligned-worker --check` prints the provider, checks that `<server_url>/mcp` lists the six core extraction graph tools, then gives the agent one read-only task: call `schema_get` on `default`. Prints `verified: ...` and exits 0, or `failed: <error>` and exits 1. It writes nothing and needs the engine running but not ACLP. With `passthrough` only the tool listing is checked.
+`superaligned-worker --check` prints the provider, checks that `<server_url>/mcp` lists the six core extraction graph tools, then gives the agent one read-only task: call `schema_get` on `default`. Prints `verified: ...` and exits 0, or `failed: <error>` and exits 1. It writes nothing and needs the engine running but not ACLP. With `passthrough` only the tool listing is checked, and with `cloud` only the learning state of the account.
 
 ## Import documents and OpenClaw history
 
@@ -112,7 +113,7 @@ superaligned-worker import --graph ops runbooks/payments.md notes.md
 cat notes.md | superaligned-worker import -
 ```
 
-Each file is split on paragraphs into chunks of up to 16,000 characters. The agent gets one run per chunk; `passthrough` writes each chunk as a memory with its path as `document_ref`.
+Each file is split on paragraphs into chunks of up to 16,000 characters. The agent gets one run per chunk; `cloud` sends each chunk to Superaligned Cloud without its secrets; `passthrough` writes each chunk as a memory with its path as `document_ref`.
 
 ## Configuration
 
@@ -309,13 +310,24 @@ Erase, delete, and admin tools are never offered. A run succeeds when it ends cl
 | `amp`         | `amp -x --stream-json --dangerously-allow-all --mcp-config <dir>/mcp.json` pointing to the `superaligned` HTTP MCP server.                                                                                                                            |
 | `goose`       | `goose run --no-session --output-format stream-json --with-remote-extension <url> -i -` connecting directly to the `superaligned` MCP endpoint.                                                                                                       |
 | `copilot`     | `copilot --output-format json --disable-builtin-mcps --additional-mcp-config @<dir>/mcp.json --allow-tool superaligned` scoped to the allowlisted tools.                                                                                              |
+| `cloud`       | No model on this computer: each transcript part is sent to `POST /v1/graphs/{graph}/learn`, and Superaligned Cloud runs the model with the AI provider connected in the account.                                                                      |
 | `passthrough` | No model: each turn is written as a `fact` memory through `/v1/graphs/{graph}/apply`.                                                                                                                                                                 |
 
 A harness CLI runs headless, one process per run, in an empty temporary directory, with its built-in tools disabled and Superaligned secrets removed from its environment.
 
+## Learning through Superaligned Cloud
+
+With `provider = "cloud"` the worker still handles the hooks, the capture, and the removal of secrets on this computer. It then sends the text of a finished session to Superaligned Cloud, which learns from it with the AI provider connected at `<server_url>/settings/inference`. No agent CLI sign-in and no API key is needed on this computer.
+
+- Choose it with `superaligned init --cloud --provider cloud`, or with `superaligned worker setup` while Personal Cloud is active. It works only in cloud mode. `superaligned use local` changes it to an installed agent CLI, or to `passthrough` when there is none, and says so.
+- Each part has a stable id, so a restart never makes the cloud learn the same part twice.
+- When the cloud cannot take a session now (no connection, no AI provider, learning paused, the monthly limit reached, a problem at the AI provider, too many sessions waiting, or an ended sign-in), the session stays in the spool without using up its three tries. The worker waits 5 seconds and then longer, up to 5 minutes, or as long as the server asks.
+- While sessions wait, the spool keeps at most 32 MiB of text and drops the oldest turns first.
+- A text that the cloud refuses goes to `failed.jsonl` after three tries.
+
 ## Session buffer
 
-Turns are appended to `<state_dir>/spool.jsonl`, one JSON object per line: `{"session", "id", "role", "content", "at", "workspace"?}`. On start the worker replays the file and rewrites it without any torn last line. A session is extracted when the harness sends `session.ended` or after `idle_flush_ms` without a new turn; once every turn is written the session is dropped from the file. A failed run leaves the session in the spool and is retried on the next pass; after three failures its turns move to `<state_dir>/failed.jsonl`.
+Turns are appended to `<state_dir>/spool.jsonl`, one JSON object per line: `{"session", "id", "role", "content", "at", "workspace"?}`. On start the worker replays the file and rewrites it without any torn last line. A session is extracted when the harness sends `session.ended` or after `idle_flush_ms` without a new turn; once every turn is written the session is dropped from the file. A failed run leaves the session in the spool and is retried on the next pass; after three failures its turns move to `<state_dir>/failed.jsonl`. `superaligned worker retry` sends them again. `<state_dir>/learning.json` keeps the time of the last learned session and the last problem, without session text.
 
 ## Session usage
 
