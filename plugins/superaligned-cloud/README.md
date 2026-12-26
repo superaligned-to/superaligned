@@ -20,7 +20,7 @@ What Claude looks up and saves goes to your Personal Cloud at `app.superaligned.
 
 ## ChatGPT and Codex
 
-`plugin.json` and `mcp.json` are the same plugin for ChatGPT and Codex, with the listing text and the review examples. To build the ZIP for <https://platform.openai.com/plugins>, run this here:
+`plugin.json` and `mcp.json` are the same plugin for ChatGPT and Codex, with the listing text and the review examples. It connects to `https://app.superaligned.to/mcp/chat`, which has five tools: `recall`, `list`, `remember`, `correct` and `forget`. To build the ZIP for <https://platform.openai.com/plugins>, run this here:
 
 ```bash
 zip -r superaligned-cloud.zip plugin.json mcp.json assets skills

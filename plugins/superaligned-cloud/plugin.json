@@ -25,9 +25,9 @@
         "privacyPolicyURL": "https://superaligned.to/privacy",
         "termsOfServiceURL": "https://superaligned.to/terms",
         "defaultPrompt": [
-          "What do you know about how my team ships releases?",
-          "Remember that our design reviews are on Wednesdays at 15:00.",
-          "Our newsletter moved to Fridays. Correct what you saved."
+          "What does Superaligned know about how my team ships releases?",
+          "Save in Superaligned that our design reviews are on Wednesdays at 15:00.",
+          "Our newsletter moved to Fridays. Correct it in Superaligned."
         ],
         "brandColor": "#000000",
         "brandColorDark": "#FFFFFF",
@@ -39,31 +39,31 @@
           "positive": [
             {
               "description": "Look up a saved fact",
-              "prompt": "When do we deploy the web app?",
+              "prompt": "When do we deploy the web app? Check Superaligned.",
               "tools_triggered": "recall",
               "expected_behavior": "Answers that the web app is deployed on Tuesdays at 10:00, from a memory in the test account."
             },
             {
               "description": "Save a new fact",
-              "prompt": "Remember that our design reviews are on Wednesdays at 15:00.",
+              "prompt": "Save in Superaligned that our design reviews are on Wednesdays at 15:00.",
               "tools_triggered": "remember",
               "expected_behavior": "Saves one memory with the day and time and confirms it."
             },
             {
               "description": "Correct a fact that changed",
-              "prompt": "The newsletter now goes out on Fridays, not Tuesdays. Update what you saved.",
+              "prompt": "The newsletter now goes out on Fridays, not Tuesdays. Update it in Superaligned.",
               "tools_triggered": "recall, correct",
               "expected_behavior": "Finds the memory about the newsletter and replaces it. Asking again gives Friday."
             },
             {
-              "description": "List the graphs",
-              "prompt": "Which memory graphs do I have in Superaligned?",
-              "tools_triggered": "graph_list",
-              "expected_behavior": "Lists the graphs of the test account by name."
+              "description": "Show recent memories",
+              "prompt": "What have I saved in Superaligned lately?",
+              "tools_triggered": "list",
+              "expected_behavior": "Lists the newest memories of the test account, such as the web app deploy day and the newsletter day."
             },
             {
               "description": "Erase a memory",
-              "prompt": "Erase what you saved about the old office address. I confirm.",
+              "prompt": "Erase the old office address from Superaligned. I confirm.",
               "tools_triggered": "recall, forget",
               "expected_behavior": "Finds that memory, erases it for good and says so. Asking for the old address afterwards finds nothing."
             }
@@ -86,6 +86,7 @@
         "commerce": false
       },
       "publication": {
+        "countries": [],
         "release_notes": "First version."
       }
     }
