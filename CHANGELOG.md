@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.35] - 2026-12-26
+
+### Fixes
+
+- **cli:** On Windows, `superaligned init` and `superaligned serve` no longer wait forever after they start the local database, and `init` leaves no database running behind it
+
 ## [0.6.34] - 2026-12-26
 
 ### Features
