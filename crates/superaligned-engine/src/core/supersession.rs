@@ -120,7 +120,11 @@ fn declarations_conflict(a: &MemoryFrontmatter, b: &MemoryFrontmatter, field: &s
     matches!((declared(a), declared(b)), (Some(a), Some(b)) if a != b)
 }
 
-fn has_standing_to_replace(candidate: &MemoryFrontmatter, existing: &MemoryFrontmatter) -> bool {
+#[must_use]
+pub fn has_standing_to_replace(
+    candidate: &MemoryFrontmatter,
+    existing: &MemoryFrontmatter,
+) -> bool {
     let active = |fm: &MemoryFrontmatter| {
         fm.status().unwrap_or(MemoryStatus::Active) == MemoryStatus::Active
     };
