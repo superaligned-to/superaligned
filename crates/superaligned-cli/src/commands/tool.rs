@@ -2,6 +2,7 @@ use std::io::Read as _;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
+use superaligned_engine::memory::recall_sections::{SECTIONS, SectionId};
 use superaligned_engine::server::mcp::tools::find_tool;
 use superaligned_engine::service::config::{load_config_file, read_config_path};
 
@@ -29,6 +30,7 @@ pub(crate) const JSON_OUT: &str = "--json";
 pub(crate) const USE_FLAG: &str = "--use";
 pub(crate) const ALL_FLAG: &str = "--all";
 const BARE_RESERVED: [&str; 1] = [HELP];
+const SECTION_SEPARATOR: &str = "\n\n---\n\n";
 
 #[derive(Clone, Copy)]
 struct PageSpec {
@@ -634,6 +636,36 @@ fn graph_help() -> Vec<String> {
     crate::help::for_topic("graph")
 }
 
+fn section_heading(id: SectionId) -> Option<String> {
+    SECTIONS
+        .iter()
+        .find(|s| s.id == id)
+        .map(|s| format!("## {}\n\n", s.title))
+}
+
+fn is_day_heading(block: &str) -> bool {
+    block.strip_prefix("### ").is_some_and(|label| {
+        label == "Undated" || chrono::NaiveDate::parse_from_str(label, "%A %d %B %Y").is_ok()
+    })
+}
+
+fn readable_context(context: &str) -> String {
+    let schema = section_heading(SectionId::Ontology);
+    let shown = context
+        .split(SECTION_SEPARATOR)
+        .filter(|s| !schema.as_deref().is_some_and(|h| s.starts_with(h)))
+        .collect::<Vec<_>>()
+        .join(SECTION_SEPARATOR);
+    let memories = section_heading(SectionId::Memories)
+        .and_then(|h| shown.strip_prefix(h.as_str()))
+        .unwrap_or(&shown);
+    memories
+        .split("\n\n")
+        .filter(|block| !is_day_heading(block))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 fn format_recall(body: &str) -> String {
     let Ok(v) = serde_json::from_str::<Value>(body) else {
         return body.to_owned();
@@ -641,10 +673,10 @@ fn format_recall(body: &str) -> String {
     let context = v
         .get("context")
         .and_then(Value::as_str)
-        .map(str::trim)
+        .map(|c| readable_context(c.trim()))
         .unwrap_or_default();
     let mut out = if !context.is_empty() {
-        context.to_owned()
+        context
     } else {
         let lines: Vec<String> = v
             .get("memories")

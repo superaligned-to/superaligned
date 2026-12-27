@@ -46,7 +46,7 @@ superaligned import notes.md runbook.md
 
 ## From the command line
 
-An agent with a shell and no MCP client gets the same capabilities from `superaligned` itself, including structured ergonomic commands (`recall`, `remember`, `memory`, `entity`, `config`) that avoid hand-crafting raw JSON, plus low-level `graph` commands. `recall` prints formatted memories by default (pass `--json` for the raw JSON response); `graph` commands print their JSON result. [tools.md](tools.md) lists every MCP tool and built-in CLI command with its HTTP route.
+An agent with a shell and no MCP client gets the same capabilities from `superaligned` itself, including structured ergonomic commands (`recall`, `remember`, `memory`, `entity`, `config`) that avoid hand-crafting raw JSON, plus low-level `graph` commands. `recall` prints only the memories by default (pass `--json` for the full response, with the active schema and dates); `graph` commands print their JSON result. [tools.md](tools.md) lists every MCP tool and built-in CLI command with its HTTP route.
 
 ```bash
 superaligned recall "How do we deploy services?" --workspace backend

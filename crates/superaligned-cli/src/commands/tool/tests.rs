@@ -326,7 +326,29 @@ fn recall_formats_human_output_by_default() {
         })
         .to_string(),
     );
-    assert_eq!(md, "## Relevant memories\n\n- Orbit ships via Coolify.");
+    assert_eq!(md, "- Orbit ships via Coolify.");
+
+    let with_schema = format_recall(
+        &json!({
+            "context": "## Active schema\n\nCategories: fact\nEntities: tool\n\n---\n\n## Relevant memories\n\n### Sunday 7 June 2026\n\n- [fact | id:m1] First\n\n### Undated\n\n- [fact | id:m2] Second\n\n### Notes\n\nkept"
+        })
+        .to_string(),
+    );
+    assert_eq!(
+        with_schema,
+        "- [fact | id:m1] First\n\n- [fact | id:m2] Second\n\n### Notes\n\nkept"
+    );
+
+    let with_entities = format_recall(
+        &json!({
+            "context": "[PLAYBOOK: Deploy]\n\n---\n\n## Active schema\n\nCategories: fact\n\n---\n\n## Related entities\n\n### project:web\n- Web is owned by Ana.\n\n---\n\n## Relevant memories\n\n- [fact | id:m1] First"
+        })
+        .to_string(),
+    );
+    assert_eq!(
+        with_entities,
+        "[PLAYBOOK: Deploy]\n\n---\n\n## Related entities\n\n### project:web\n- Web is owned by Ana.\n\n---\n\n## Relevant memories\n\n- [fact | id:m1] First"
+    );
 
     let fallback = format_recall(
         &json!({
@@ -400,7 +422,7 @@ async fn a_command_posts_one_tool_call_and_prints_its_result() {
         .await
         .unwrap_or_else(|| panic!("a tool"));
     assert_eq!(r.exit_code, 0, "{:?}", r.err);
-    assert_eq!(r.out, ["## Relevant memories\n\n- Postgres"]);
+    assert_eq!(r.out, ["- Postgres"]);
     let req = stub.requests().join("\n");
     assert!(req.starts_with("POST /mcp "), "{req}");
     assert!(
@@ -428,6 +450,7 @@ async fn a_command_posts_one_tool_call_and_prints_its_result() {
     assert_eq!(rj.exit_code, 0, "{:?}", rj.err);
     let parsed: Value = serde_json::from_str(&rj.out[0]).unwrap_or(Value::Null);
     assert_eq!(parsed["memories"][0]["content"], "Postgres");
+    assert_eq!(parsed["context"], "## Relevant memories\n\n- Postgres");
 
     let bad_token = run(
         &strs(&["recall", "hi", "--token", "secret", "--url", &stub.url]),
