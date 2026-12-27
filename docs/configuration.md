@@ -128,10 +128,12 @@ Superaligned keeps its engine catalog tables in schema `memory` (override with `
 
 Recall and graph reads serve the current revision of each graph from an in-memory per-graph projection (records, lexical index, facts, and graph topology). Each graph builds and refreshes independently.
 
-| Key                    | Default | Meaning                                                                            |
-| ---------------------- | ------- | ---------------------------------------------------------------------------------- |
-| `projection_memory_mb` | `4096`  | Megabytes of projections kept in memory across all graphs, 1 to 1048576; read-only |
-| `vector_memory_mb`     | `512`   | Megabytes of embedding vectors kept in memory across all graphs, 1 to 1048576. 512 holds about 165,000 vectors of 1,536 numbers. The vectors of a graph that does not fit are read from the database on each recall; read-only |
+| Key                    | Default | Meaning                                                                                  |
+| ---------------------- | ------- | ---------------------------------------------------------------------------------------- |
+| `projection_memory_mb` | `4096`  | Megabytes of projections kept in memory across all graphs, 1 to 1048576; read-only       |
+| `vector_memory_mb`     | `512`   | Megabytes of embedding vectors kept in memory across all graphs, 1 to 1048576; read-only |
+
+512 megabytes hold about 165,000 vectors of 1,536 numbers. The vectors of a graph that does not fit are read from the database on each recall.
 
 When total estimated projection memory exceeds the budget, the least recently used graph's projection is evicted and rebuilt on its next read. Historical `revision` reads are answered directly from PostgreSQL without building an in-memory projection.
 
