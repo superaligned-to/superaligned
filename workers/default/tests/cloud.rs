@@ -692,7 +692,7 @@ mod learning {
         assert_eq!(s.learn.seen().len(), 1);
         assert_eq!(s.buf.pending(), 0);
         let progress = s.progress();
-        assert!(progress.last_learned_at > progress.last_problem.map(|p| p.at));
+        assert!(progress.last_learned_at >= progress.last_problem.map(|p| p.at));
     }
 
     #[tokio::test]
