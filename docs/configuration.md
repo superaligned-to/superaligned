@@ -149,6 +149,21 @@ min_cosine = 0.48
 timeout_ms = 20000
 ```
 
+With `mode = "ollama"`, Ollama must be running and must have the model:
+
+```bash
+# Install Ollama from https://ollama.com/download, then:
+ollama pull qwen3-embedding:0.6b
+superaligned init --embeddings ollama
+superaligned doctor
+```
+
+- The model is a 639 MB download. While loaded it uses about 1.1 GB of memory, and Ollama unloads it after 5 idle minutes.
+- `superaligned init --embeddings ollama` checks both. In a terminal it offers to download a missing model. With `--yes` or without a terminal it prints the `ollama pull` command and downloads nothing.
+- If `config.toml` already exists, use `superaligned embeddings setup --mode ollama --restart` instead of `init`. It checks both too and never downloads.
+
+Settings:
+
 - `mode`: `"off"`, `"ollama"`, or `"openai"`.
 - `base_url`: Ollama or any OpenAI-compatible `/v1` endpoint.
 - `model`: embedding model name (default local model: `qwen3-embedding:0.6b`).
