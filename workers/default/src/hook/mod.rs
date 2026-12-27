@@ -3420,7 +3420,8 @@ impl Hooks {
             .exclude_same_session(true)
             .include_source(false)
             .include_context(false)
-            .with_memories(true);
+            .with_memories(true)
+            .trace(true);
         if constraints_only || !self.meta.include_playbooks {
             req = req.include_playbooks(false);
         }
@@ -3428,12 +3429,9 @@ impl Hooks {
             req = req.agent(harness);
         }
         if constraints_only {
-            req = req.max_hops(0).trace(true);
+            req = req.max_hops(0);
         } else {
             req = req.task_context("record");
-            if self.meta.inject_min_score > 0.0 || self.meta.session_dedup {
-                req = req.trace(true);
-            }
         }
         if let Some(mr) = self.meta.min_relevance {
             req = req.min_relevance(mr);
@@ -3528,6 +3526,17 @@ impl Hooks {
         let min_score = (!constraints_only && self.meta.inject_min_score > 0.0)
             .then_some(self.meta.inject_min_score);
         let apply_selected_filter = constraints_only || min_score.is_some();
+        let one_word: HashSet<String> = [
+            res.trace.as_ref(),
+            user_res.as_ref().and_then(|r| r.trace.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|_| !constraints_only)
+        .flat_map(|trace| &trace.selected)
+        .filter(|scored| scored.matched_words == Some(1))
+        .map(|scored| scored.id.clone())
+        .collect();
         let mut scores: HashMap<String, f64> = HashMap::new();
         if let Some(trace) = &res.trace {
             merge_selected_scores(&mut scores, &trace.selected);
@@ -3564,6 +3573,14 @@ impl Hooks {
             );
             memories.extend(extra.into_iter().filter(|m| !seen.contains(&m.id)));
         }
+        let (weak, enough): (Vec<_>, Vec<_>) =
+            memories.into_iter().partition(|m| one_word.contains(&m.id));
+        memories = enough;
+        inj.drop_ids(
+            ItemKind::Memory,
+            DropReason::Relevance,
+            weak.into_iter().map(|m| m.id),
+        );
         let agent_id = self.sessions.agent_id(session);
         let (admitted, off_role): (Vec<_>, Vec<_>) = memories
             .into_iter()

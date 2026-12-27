@@ -23,7 +23,13 @@ fn hits(list: &[SearchHit]) -> Value {
 fn scored(list: &[Scored]) -> Value {
     Value::Array(
         list.iter()
-            .map(|h| obj(vec![("id", s(&h.id)), ("score", n(h.score))]))
+            .map(|h| {
+                let mut e = vec![("id", s(&h.id)), ("score", n(h.score))];
+                if let Some(words) = h.matched_words {
+                    e.push(("matchedWords", n(words as f64)));
+                }
+                obj(e)
+            })
             .collect(),
     )
 }

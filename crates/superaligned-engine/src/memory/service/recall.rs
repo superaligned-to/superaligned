@@ -967,6 +967,7 @@ mod tests {
             Value::Array(vec![elsewhere, weak.clone()])
         );
         assert_eq!(full["trace"]["selected"][0]["id"], "near");
+        assert_eq!(full["trace"]["selected"][0]["matchedWords"], num(4.0));
         assert_eq!(
             compact["trace"],
             serde_json::json!({"dropped": [weak], "selected": full["trace"]["selected"]})

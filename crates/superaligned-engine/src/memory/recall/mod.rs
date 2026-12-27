@@ -170,6 +170,7 @@ pub struct RecallTrace {
 pub struct Scored {
     pub id: String,
     pub score: f64,
+    pub matched_words: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -796,25 +797,26 @@ fn build_trace(
     if !enabled {
         return None;
     }
+    let score_of = |entry: &Ranked| {
+        let id = entry.file.frontmatter.id().unwrap_or_default().to_owned();
+        Scored {
+            matched_words: merged
+                .iter()
+                .find(|hit| hit.id == id)
+                .and_then(|hit| hit.matched_words),
+            id,
+            score: entry.score,
+        }
+    };
+    let ranked = scored.iter().map(score_of).collect();
+    let selected = selected.iter().map(score_of).collect();
     Some(RecallTrace {
         lexical,
         merged,
         walk,
         dropped,
-        ranked: scored
-            .iter()
-            .map(|entry| Scored {
-                id: entry.file.frontmatter.id().unwrap_or_default().to_owned(),
-                score: entry.score,
-            })
-            .collect(),
-        selected: selected
-            .iter()
-            .map(|entry| Scored {
-                id: entry.file.frontmatter.id().unwrap_or_default().to_owned(),
-                score: entry.score,
-            })
-            .collect(),
+        ranked,
+        selected,
     })
 }
 

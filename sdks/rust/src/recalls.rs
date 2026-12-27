@@ -406,6 +406,8 @@ pub struct ScoredId {
     pub score: f64,
     #[serde(default)]
     pub hops: Option<u32>,
+    #[serde(default, rename = "matchedWords")]
+    pub matched_words: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]

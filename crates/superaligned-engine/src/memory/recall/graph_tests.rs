@@ -1749,3 +1749,32 @@ fn relations_and_openclaw_group_scoping_exclude_candidate_and_untagged_leaks() {
         ids(&group_got)
     );
 }
+
+#[test]
+fn the_trace_counts_shared_words_unless_the_prompt_names_a_linked_entity() {
+    let source = source_of(&[
+        mem(
+            "rule",
+            "Dana reconciles the ledger",
+            "team",
+            &[("entityRef", "service:billing".into())],
+        ),
+        mem("paper", "printers take blue paper", "team", &[]),
+        mem("lunch", "lunch is at noon", "team", &[]),
+    ]);
+    let view = graph_view_for(&source, "team");
+    let ask = RecallRequest {
+        trace: true,
+        ..RecallRequest::new("billing ledger", "team")
+            .with_min_relevance(crate::core::rank::DEFAULT_MIN_RELEVANCE)
+            .with_budget(6000, 1500)
+    };
+    for (graph, matched_words) in [(None, Some(1)), (Some(&view), None)] {
+        let got = run_full(&source, &ask, graph, Some(&graph_options()), None)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let selected = got.trace.unwrap_or_else(|| panic!("no trace")).selected;
+        assert_eq!(selected.len(), 1, "{selected:?}");
+        assert_eq!(selected[0].id, "rule");
+        assert_eq!(selected[0].matched_words, matched_words);
+    }
+}
