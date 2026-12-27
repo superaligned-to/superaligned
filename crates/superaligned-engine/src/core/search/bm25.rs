@@ -56,6 +56,19 @@ fn distinct_terms(words: Vec<String>) -> Vec<QueryTerm> {
         .collect()
 }
 
+fn search_terms(text: &str, raw_terms: bool) -> Vec<QueryTerm> {
+    distinct_terms(if raw_terms {
+        tokenize(text)
+    } else {
+        query_terms(text)
+    })
+}
+
+#[must_use]
+pub fn count_query_words(text: &str, raw_terms: bool) -> usize {
+    search_terms(text, raw_terms).len()
+}
+
 fn is_stopword(token: &str) -> bool {
     matches!(
         token,
@@ -568,11 +581,7 @@ impl Bm25Index {
         if !raw_terms && is_acknowledgement_prompt(text) {
             return Vec::new();
         }
-        let terms = distinct_terms(if raw_terms {
-            tokenize(text)
-        } else {
-            query_terms(text)
-        });
+        let terms = search_terms(text, raw_terms);
         if terms.is_empty() {
             return Vec::new();
         }

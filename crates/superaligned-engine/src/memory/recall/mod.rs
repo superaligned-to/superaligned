@@ -11,6 +11,7 @@ use crate::core::rank::{
     DroppedCandidate, FieldBoost, RankDeps, RankError, RankRequest, Ranked, Ranking, ScopeIndex,
     Weights, entity_admitted_in_scope, rank, rejection_with_scope,
 };
+use crate::core::search::bm25::count_query_words;
 use crate::core::search::port::{SearchBackend, SearchHit};
 use crate::core::source::MemorySource;
 use crate::core::temporal::{effective_invalid_at, is_derived, iso_instant, parse_instant};
@@ -158,6 +159,7 @@ impl RecallRequest {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecallTrace {
+    pub query_words: usize,
     pub lexical: Vec<SearchHit>,
     pub merged: Vec<SearchHit>,
     pub walk: Vec<TraversalHit>,
@@ -786,7 +788,7 @@ fn walked_pairs_of(walk: &[TraversalHit]) -> HashSet<(&str, &str)> {
 }
 
 fn build_trace(
-    enabled: bool,
+    request: &RecallRequest,
     lexical: Vec<SearchHit>,
     merged: Vec<SearchHit>,
     walk: Vec<TraversalHit>,
@@ -794,7 +796,7 @@ fn build_trace(
     scored: &[Ranked],
     selected: &[Ranked],
 ) -> Option<RecallTrace> {
-    if !enabled {
+    if !request.trace {
         return None;
     }
     let score_of = |entry: &Ranked| {
@@ -811,6 +813,7 @@ fn build_trace(
     let ranked = scored.iter().map(score_of).collect();
     let selected = selected.iter().map(score_of).collect();
     Some(RecallTrace {
+        query_words: count_query_words(&request.prompt, request.min_relevance <= 0.0),
         lexical,
         merged,
         walk,
@@ -1140,15 +1143,7 @@ pub fn pack(
     );
 
     let seed_count = merged.len();
-    let trace = build_trace(
-        request.trace,
-        lexical,
-        merged,
-        walk,
-        dropped,
-        &scored,
-        &selected,
-    );
+    let trace = build_trace(request, lexical, merged, walk, dropped, &scored, &selected);
 
     RecallResult {
         context: assembled.context,
@@ -1324,15 +1319,7 @@ pub fn pack_without_context(
     );
 
     let seed_count = merged.len();
-    let trace = build_trace(
-        request.trace,
-        lexical,
-        merged,
-        walk,
-        dropped,
-        &scored,
-        &selected,
-    );
+    let trace = build_trace(request, lexical, merged, walk, dropped, &scored, &selected);
 
     RecallResult {
         context: String::new(),

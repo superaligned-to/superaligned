@@ -3532,7 +3532,10 @@ impl Hooks {
         ]
         .into_iter()
         .flatten()
-        .filter(|_| !constraints_only)
+        .filter(|trace| {
+            let one_word_question = trace.query_words == Some(1) && query.trim_end().ends_with('?');
+            !constraints_only && !one_word_question
+        })
         .flat_map(|trace| &trace.selected)
         .filter(|scored| scored.matched_words == Some(1))
         .map(|scored| scored.id.clone())

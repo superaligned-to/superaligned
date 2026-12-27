@@ -120,6 +120,7 @@
         "vectorDegraded": false
       },
       "trace": {
+        "queryWords": 5,
         "lexical": [
           {
             "id": "reviewers",
@@ -257,6 +258,7 @@
         "vectorDegraded": false
       },
       "trace": {
+        "queryWords": 5,
         "dropped": [
           {
             "id": "window",
@@ -363,6 +365,7 @@
         "vectorDegraded": false
       },
       "trace": {
+        "queryWords": 5,
         "lexical": [
           {
             "id": "force",
@@ -454,6 +457,7 @@
         "vectorDegraded": false
       },
       "trace": {
+        "queryWords": 5,
         "dropped": [
           {
             "id": "changelog",

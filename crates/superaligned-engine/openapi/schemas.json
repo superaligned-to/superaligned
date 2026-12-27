@@ -347,6 +347,10 @@
         "type": "object",
         "description": "Present when the request set trace.",
         "properties": {
+          "queryWords": {
+            "type": "integer",
+            "description": "Distinct meaningful words in the prompt."
+          },
           "lexical": {
             "type": "array",
             "items": {

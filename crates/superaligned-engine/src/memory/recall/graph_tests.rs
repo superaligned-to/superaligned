@@ -1772,7 +1772,9 @@ fn the_trace_counts_shared_words_unless_the_prompt_names_a_linked_entity() {
     for (graph, matched_words) in [(None, Some(1)), (Some(&view), None)] {
         let got = run_full(&source, &ask, graph, Some(&graph_options()), None)
             .unwrap_or_else(|e| panic!("{e}"));
-        let selected = got.trace.unwrap_or_else(|| panic!("no trace")).selected;
+        let trace = got.trace.unwrap_or_else(|| panic!("no trace"));
+        assert_eq!(trace.query_words, 2);
+        let selected = trace.selected;
         assert_eq!(selected.len(), 1, "{selected:?}");
         assert_eq!(selected[0].id, "rule");
         assert_eq!(selected[0].matched_words, matched_words);
