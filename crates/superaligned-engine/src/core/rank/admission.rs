@@ -6,9 +6,9 @@ use std::hash::Hash;
 use serde_json::Value;
 
 use super::{
-    GROUP, NOT_CURRENT, OUT_OF_SCOPE, RankRequest, ScopeIndex, canonical_workspace,
-    project_workspace, seed_rejection, vector_seed_rejection, workspace_admits_vector,
-    workspace_matches,
+    GROUP, NOT_CURRENT, OUT_OF_SCOPE, RankRequest, SAVED_TURN, SavedTurns, ScopeIndex,
+    canonical_workspace, project_workspace, saved_turn, seed_rejection, turns::SavedTurn,
+    vector_seed_rejection, workspace_admits_vector, workspace_matches,
 };
 use crate::core::entity_alias::AliasTable;
 use crate::core::search::vector::VectorHit;
@@ -55,6 +55,7 @@ struct Row {
     from: f64,
     until: f64,
     successor: Option<String>,
+    turn: Option<SavedTurn>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -105,8 +106,14 @@ impl AdmissionTable {
                 .and_then(parse_instant)
                 .unwrap_or(f64::INFINITY),
             successor: name(fm, SUCCESSOR).map(str::to_owned),
+            turn: saved_turn(file),
         };
         self.rows.insert(id.to_owned(), row);
+    }
+
+    #[must_use]
+    pub fn is_saved_turn(&self, id: &str) -> bool {
+        self.rows.get(id).is_some_and(|row| row.turn.is_some())
     }
 
     pub fn remove(&mut self, id: &str) {
@@ -144,7 +151,7 @@ impl PartialEq for AdmissionTable {
         let facts = |table: &Self, id: &str| {
             let row = table.rows.get(id)?;
             let sample = table.sample(Some(row.kind), row.place, row.entity);
-            Some((sample, row.from, row.until, row.successor.clone()))
+            Some((sample, row.from, row.until, row.successor.clone(), row.turn))
         };
         self.rows.len() == other.rows.len()
             && self
@@ -192,6 +199,8 @@ pub struct Admission<'a> {
     as_of_ms: f64,
     include_archived: bool,
     filter_candidates: bool,
+    saved_turns: SavedTurns,
+    prompt_key: u64,
     target_ws: Option<&'a str>,
     target: String,
     places: Vec<OnceCell<PlaceFit>>,
@@ -216,6 +225,8 @@ impl<'a> Admission<'a> {
             as_of_ms: request.as_of_ms.unwrap_or(now_ms),
             include_archived: request.include_archived,
             filter_candidates: request.filter_candidates,
+            saved_turns: request.saved_turns,
+            prompt_key: request.saved_turns.prompt_key(&request.prompt),
             target_ws,
             target: target_ws.map_or_else(String::new, |ws| canonical_workspace(ws, aliases)),
             places: vec![OnceCell::new(); table.places.items.len()],
@@ -290,6 +301,7 @@ impl<'a> Admission<'a> {
             !self.as_of_ms.is_finite() || (row.from <= self.as_of_ms && row.until > self.as_of_ms);
         match undated {
             None | Some(OUT_OF_SCOPE) if !current => Some(NOT_CURRENT),
+            None if self.saved_turns.hides(row.turn, self.prompt_key) => Some(SAVED_TURN),
             reason => reason,
         }
     }
@@ -368,6 +380,7 @@ mod tests {
             strict_workspace: true,
             min_relevance: 0.0,
             principal: None,
+            saved_turns: SavedTurns::Keep,
             graph: None,
             weights: Weights {
                 importance: 0.5,
