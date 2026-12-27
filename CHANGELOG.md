@@ -2,6 +2,31 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.38] - 2026-12-27
+
+### Features
+
+- **engine:** `vector_memory_mb` (`SUPERALIGNED_VECTOR_MEMORY_MB`) sets how many megabytes of search vectors stay in memory across all graphs. The default is 512. Before, it was always 192, and recall got slow when several large graphs shared one server
+
+### Fixes
+
+- **recall:** A question with a word that no memory contains, or with the wording of a replaced memory, finds the memory
+- **recall:** The task prompt of a session can add memories and no longer hides the ones the question finds. A prompt from another session or workspace is never used
+- **recall:** With `passthrough`, saved questions no longer hide memories or come ahead of them
+- **worker:** A memory is added to a prompt only when both share two meaningful words, or one if the question has only one
+- **worker:** With `passthrough`, importing a document again after its text changed saves the new text. Before, the change was ignored
+- **engine:** An idempotency key that is used again with a different body is refused with 409. Before, the new body was ignored
+- **cli:** `superaligned recall` prints only the memories. `--json` prints the full answer
+- **cli:** `superaligned init` checks that Ollama runs and offers to download the model
+- **cli:** `superaligned init` asks where memories should be stored
+- **install:** Run as root without an existing setup, `install.sh` stops before it installs anything and says what to do instead, because the local database cannot run as root
+
+### Performance
+
+- **engine:** Imports are much faster: 3,600 memories into a graph with 30,000 take 18 seconds instead of 8 minutes
+- **engine:** Recall needs fewer trips to the database, which helps most when the database is on another machine
+- **engine:** At the first start, three indexes are built in the background for each graph. Saves and recalls keep working meanwhile
+
 ## [0.6.37] - 2026-12-26
 
 ### Features
