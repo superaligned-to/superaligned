@@ -41,7 +41,7 @@ macOS and Linux. Here is [Windows and other ways to install](#install).
   </picture>
 </p>
 
-The demo is a real recording, with the waiting cut out. You can do the same from the command line (output shortened):
+The demo is a real recording, with the waiting cut out. You can do the same from the command line:
 
 ```console
 $ superaligned remember "We use pnpm here, not npm." --type preference
