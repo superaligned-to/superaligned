@@ -6,7 +6,7 @@ use tokio::sync::Semaphore;
 use crate::core::access::{Permit, Read};
 use crate::core::graph::traverse::TraversalOptions;
 use crate::core::rank::{
-    Admission, RankDeps, RankRequest, Ranking, Weights, rank_seeded, seed_admitted,
+    Admission, RankDeps, RankRequest, Ranking, SavedTurns, Weights, rank_seeded, seed_admitted,
 };
 use crate::core::search::bm25::is_acknowledgement_prompt;
 use crate::core::search::vector::VectorHit;
@@ -73,6 +73,7 @@ pub struct RankIn {
     pub strict_workspace: bool,
     pub min_relevance: f64,
     pub principal: Option<String>,
+    pub saved_turns: SavedTurns,
     pub graph: TraversalOptions,
     pub weights: Weights,
 }
@@ -146,6 +147,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 strict_workspace: req.strict_workspace,
                 min_relevance: req.min_relevance,
                 principal: effective_principal,
+                saved_turns: req.saved_turns,
                 graph: Some(req.graph),
                 weights,
             };
