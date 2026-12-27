@@ -936,6 +936,10 @@ impl PostgresStore {
         Arc::clone(&self.storage.backend)
     }
 
+    pub fn limit_vector_memory(&self, megabytes: u32) {
+        self.storage.backend.pool.held.limit(megabytes);
+    }
+
     #[must_use]
     pub fn schema(&self) -> &str {
         self.storage.backend.schema()

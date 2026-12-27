@@ -15,7 +15,7 @@ const fn ek(name: &'static str, key: &'static str, file: bool) -> EnvKey {
     EnvKey { name, key, file }
 }
 
-pub(super) const ENV_KEYS: [EnvKey; 9] = [
+pub(super) const ENV_KEYS: [EnvKey; 10] = [
     ek("SUPERALIGNED_LOG_LEVEL", "log_level", true),
     ek("SUPERALIGNED_LISTEN_ADDRESS", "listen_address", false),
     ek("SUPERALIGNED_LISTEN_PORT", "listen_port", false),
@@ -33,6 +33,7 @@ pub(super) const ENV_KEYS: [EnvKey; 9] = [
         "projection_memory_mb",
         false,
     ),
+    ek("SUPERALIGNED_VECTOR_MEMORY_MB", "vector_memory_mb", false),
 ];
 
 pub(super) const EMBEDDINGS_ENV: [(&str, &str); 3] = [
@@ -205,6 +206,7 @@ mod tests {
         assert_eq!(cfg.pg_pool_max, 10);
         assert_eq!(cfg.http_max_connections, 64);
         assert_eq!(cfg.projection_memory_mb, 4096);
+        assert_eq!(cfg.vector_memory_mb, 512);
         assert_eq!(cfg.public_url, None);
     }
 
@@ -219,6 +221,7 @@ mod tests {
             ("SUPERALIGNED_PG_POOL_MAX", "20"),
             ("SUPERALIGNED_HTTP_MAX_CONNECTIONS", "128"),
             ("SUPERALIGNED_PROJECTION_MEMORY_MB", "512"),
+            ("SUPERALIGNED_VECTOR_MEMORY_MB", "768"),
         ])
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.listen_address, "127.0.0.1");
@@ -228,6 +231,7 @@ mod tests {
         assert_eq!(cfg.pg_pool_max, 20);
         assert_eq!(cfg.http_max_connections, 128);
         assert_eq!(cfg.projection_memory_mb, 512);
+        assert_eq!(cfg.vector_memory_mb, 768);
     }
 
     #[test]
@@ -257,6 +261,7 @@ mod tests {
                 "1048577",
                 "projection_memory_mb",
             ),
+            ("SUPERALIGNED_VECTOR_MEMORY_MB", "0", "vector_memory_mb"),
         ] {
             let e = cfg_of(&[(name, val)]).err().unwrap_or_default();
             assert!(e.contains(key), "{name}={val}: {e}");

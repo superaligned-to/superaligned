@@ -61,6 +61,7 @@ pub struct Config {
     pub pg_pool_max: u32,
     pub http_max_connections: u32,
     pub projection_memory_mb: u32,
+    pub vector_memory_mb: u32,
     pub embeddings: EmbeddingsConfig,
     pub learning: LearningConfig,
     pub telemetry: TelemetryConfig,
@@ -113,6 +114,7 @@ impl Config {
             pg_pool_max: number_of(object, "pg_pool_max"),
             http_max_connections: number_of(object, "http_max_connections"),
             projection_memory_mb: number_of(object, "projection_memory_mb"),
+            vector_memory_mb: number_of(object, "vector_memory_mb"),
             embeddings: embeddings_of(object),
             learning: learning_of(object),
             telemetry: telemetry_of(object),
@@ -427,6 +429,7 @@ impl Config {
             "projection_memory_mb",
             num(f64::from(self.projection_memory_mb)),
         );
+        put("vector_memory_mb", num(f64::from(self.vector_memory_mb)));
         put(
             "auth_mode",
             Value::String(self.auth_mode.as_str().to_owned()),
