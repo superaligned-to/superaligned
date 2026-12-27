@@ -1001,13 +1001,12 @@ pub fn prompt_plan<IO: TerminalIo + ?Sized>(
                 DockerStatus::NotRunning => paint_red("docker not running", color),
                 DockerStatus::NotInstalled => paint_red("not installed", color),
             };
-            let choice = select("Storage")
+            let choice = select("Where should memories be stored?")
                 .option(
-                    OptionItem::new(0u8, "Local PostgreSQL 18 (recommended)")
-                        .hint("~/.superaligned"),
+                    OptionItem::new(0u8, "On this computer (recommended)").hint("~/.superaligned"),
                 )
-                .option(OptionItem::new(1u8, "Docker").hint(docker_hint))
-                .option(OptionItem::new(2u8, "Existing PostgreSQL URL").hint("postgres://..."))
+                .option(OptionItem::new(1u8, "In Docker").hint(docker_hint))
+                .option(OptionItem::new(2u8, "In a database I already run").hint("postgres://..."))
                 .interact_with(io)?;
             match choice {
                 0 => break StorageChoice::LocalPg,
@@ -1358,7 +1357,7 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
         }
         StorageChoice::LocalPg => {
             let mut s = spinner();
-            s.start("Provisioning local PostgreSQL 18");
+            s.start("Setting up local storage");
             let mut logs = Vec::new();
             let res = init::plain_pg_local_db(&sys.home, &mut logs).await;
             match res {
@@ -1369,12 +1368,12 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
                         let _ = cancel("Setup failed.");
                         return silent_exit(1);
                     }
-                    s.stop(format!("PostgreSQL 18 ready, wrote {target} (mode 600)"));
+                    s.stop(format!("Local storage ready, wrote {target} (mode 600)"));
                 }
                 Err(e) => {
                     s.error(e);
                     let _ = cancel(
-                        "Setup failed. Re-run `superaligned init` to choose Docker or an existing URL.",
+                        "Setup failed. Re-run `superaligned init` to choose Docker or a database you already run.",
                     );
                     return silent_exit(1);
                 }
@@ -1713,7 +1712,11 @@ mod tests {
         let rendered = io.plain_output();
         assert!(rendered.contains("Superaligned"), "{rendered}");
         assert!(
-            rendered.contains("Local PostgreSQL 18 (recommended)"),
+            rendered.contains("Where should memories be stored?"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("On this computer (recommended)"),
             "{rendered}"
         );
         assert!(!rendered.contains("Docker-free"), "{rendered}");
