@@ -1109,6 +1109,7 @@ async fn run(ds: &Dataset, lane: &Lane) -> Report {
             strict_workspace: settings.strict_workspace,
             min_relevance: settings.min_relevance,
             principal: None,
+            saved_turns: superaligned_engine::core::rank::SavedTurns::Keep,
             graph: Some(graph_options_of(&settings, None)),
             weights: weights(settings.mmr_lambda, None),
         };
@@ -1487,6 +1488,7 @@ async fn reach(strict: bool) -> Vec<HashSet<usize>> {
             strict_workspace: strict,
             min_relevance: settings.min_relevance,
             principal: None,
+            saved_turns: superaligned_engine::core::rank::SavedTurns::Keep,
             graph: Some(graph_options_of(&settings, None)),
             weights: weights(settings.mmr_lambda, None),
         };
@@ -1603,6 +1605,7 @@ async fn stub_vector_narrow_query_cuts_the_near_floor_tail() {
         strict_workspace: settings.strict_workspace,
         min_relevance: settings.min_relevance,
         principal: None,
+        saved_turns: superaligned_engine::core::rank::SavedTurns::Keep,
         graph: Some(graph_options_of(&settings, None)),
         weights: weights(settings.mmr_lambda, None),
     };
@@ -1772,6 +1775,7 @@ async fn expired_one_off_task_instructions_are_absent_while_durable_merge_prefer
         strict_workspace: settings.strict_workspace,
         min_relevance: settings.min_relevance,
         principal: None,
+        saved_turns: superaligned_engine::core::rank::SavedTurns::Keep,
         graph: Some(graph_options_of(&settings, None)),
         weights: weights(settings.mmr_lambda, None),
     };

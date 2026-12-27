@@ -210,6 +210,7 @@ fn request(
         strict_workspace,
         min_relevance: 0.0,
         principal: None,
+        saved_turns: crate::core::rank::SavedTurns::Keep,
         graph: None,
         weights: Weights {
             importance: 0.5,

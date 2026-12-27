@@ -315,6 +315,8 @@ Erase, delete, and admin tools are never offered. A run succeeds when it ends cl
 | `cloud`       | No model on this computer: each transcript part is sent to `POST /v1/graphs/{graph}/learn`, and Superaligned Cloud runs the model with the AI provider connected in the account.                                                                      |
 | `passthrough` | No model: each turn is written as a `fact` memory through `/v1/graphs/{graph}/apply`.                                                                                                                                                                 |
 
+With `passthrough`, recall treats a saved turn that only asks a question, or repeats the prompt word for word, as a last resort: it comes back only when nothing else matches. When a memory saved any other way matches the prompt, the best one always comes first. `search` finds every saved turn.
+
 A harness CLI runs headless, one process per run, in an empty temporary directory, with its built-in tools disabled and Superaligned secrets removed from its environment.
 
 ## Learning through Superaligned Cloud

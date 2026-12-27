@@ -147,3 +147,7 @@ path = "tests/wire/batch_import.rs"
 [[test]]
 name = "wire_migrate_cloud"
 path = "tests/wire/migrate_cloud.rs"
+
+[[test]]
+name = "wire_saved_turns"
+path = "tests/wire/saved_turns.rs"

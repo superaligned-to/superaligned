@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashSet};
 use crate::core::access::{Permit, Read};
 use crate::core::code_anchor::{CodeAnchors, code_anchors};
 use crate::core::json::num;
-use crate::core::rank::{DroppedCandidate, Ranked, Ranking};
+use crate::core::rank::{DroppedCandidate, Ranked, Ranking, SAVED_TURN, SavedTurns};
 use crate::core::source::MemorySource;
 use crate::core::temporal::{iso_instant, parse_as_of_timestamp};
 use crate::core::types::MemoryFile;
@@ -285,6 +285,37 @@ fn add_task_ranking(own: &mut Ranking, task: Ranking, limit: Option<i64>) {
     own.dropped.retain(|d| settled.insert(d.id.clone()));
 }
 
+async fn rank_statements<S: StorageLike + 'static>(
+    svc: &MemoryService<S>,
+    p: Permit<'_, Read>,
+    rank_in: &RankIn,
+) -> Result<RankOut, Fault> {
+    let mut out = svc.rank(p, rank_in).await?;
+    let ranking = &out.ranking;
+    let saved = |id: &str| out.proj.admission.is_saved_turn(id);
+    if !ranking.lexical.iter().any(|hit| saved(&hit.id))
+        && !ranking.dropped.iter().any(|d| saved(&d.id))
+        && !ranking
+            .picked
+            .iter()
+            .any(|r| r.file.frontmatter.id().is_some_and(saved))
+    {
+        return Ok(out);
+    }
+    let remembered = RankIn {
+        saved_turns: SavedTurns::Hide,
+        ..rank_in.clone()
+    };
+    let mut first = svc.rank(p, &remembered).await?.ranking;
+    if !first.picked.is_empty() {
+        first.ranked.truncate(1);
+        first.picked.truncate(1);
+        add_task_ranking(&mut first, out.ranking, None);
+        out.ranking = first;
+    }
+    Ok(out)
+}
+
 pub async fn recall<S: StorageLike + 'static>(
     svc: &MemoryService<S>,
     p: Permit<'_, Read>,
@@ -366,6 +397,7 @@ pub async fn recall<S: StorageLike + 'static>(
         strict_workspace: rreq.strict_workspace,
         min_relevance: rreq.min_relevance,
         principal: rreq.principal.clone(),
+        saved_turns: SavedTurns::HideQuestions,
         graph: graph_options,
         weights: weights(settings.mmr_lambda, req.workspace.as_deref()),
     };
@@ -373,9 +405,9 @@ pub async fn recall<S: StorageLike + 'static>(
         prompt: prompt.clone(),
         ..rank_in.clone()
     });
-    let (ranked, task_ranked) = tokio::try_join!(svc.rank(p, &rank_in), async {
+    let (ranked, task_ranked) = tokio::try_join!(rank_statements(svc, p, &rank_in), async {
         match &task_rank_in {
-            Some(task) => svc.rank(p, task).await.map(Some),
+            Some(task) => rank_statements(svc, p, task).await.map(Some),
             None => Ok(None),
         }
     })?;
@@ -387,16 +419,19 @@ pub async fn recall<S: StorageLike + 'static>(
     if let Some(task) = task_ranked {
         add_task_ranking(&mut ranking, task.ranking, limit);
     }
-    let same_session_ids = match req
-        .session_key
-        .as_ref()
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && req.overrides.exclude_same_session)
-    {
-        Some(session) => drop_same_session(&mut ranking, session),
-        None => Vec::new(),
-    };
+    let own_session = session_key_trimmed.filter(|_| req.overrides.exclude_same_session);
+    let mut same_session_ids =
+        own_session.map_or_else(Vec::new, |session| drop_same_session(&mut ranking, session));
+    if ranking.picked.is_empty() && ranking.dropped.iter().any(|d| d.reason == SAVED_TURN) {
+        let everything = RankIn {
+            saved_turns: SavedTurns::Keep,
+            ..rank_in
+        };
+        ranking = svc.rank(p, &everything).await?.ranking;
+        if let Some(session) = own_session {
+            same_session_ids = drop_same_session(&mut ranking, session);
+        }
+    }
     let include_context = req.overrides.include_context.unwrap_or(true);
     let sources = if include_context && req.overrides.include_source.unwrap_or(true) {
         let ids: Vec<String> = ranking

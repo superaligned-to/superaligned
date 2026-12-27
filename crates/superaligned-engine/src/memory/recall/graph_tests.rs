@@ -1701,6 +1701,7 @@ fn relations_and_openclaw_group_scoping_exclude_candidate_and_untagged_leaks() {
             strict_workspace: true,
             min_relevance: 0.0,
             principal: None,
+            saved_turns: crate::core::rank::SavedTurns::Keep,
             graph: Some(graph_options()),
             weights: crate::memory::recall::weights(0.7, None),
         },

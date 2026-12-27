@@ -24,9 +24,11 @@ use crate::core::vocab::default_decay_days;
 use crate::store::port::EntityVectorHit;
 
 mod admission;
+mod turns;
 
 use admission::name;
 pub use admission::{Admission, AdmissionTable};
+pub use turns::{SAVED_TURN, SavedTurns, saved_turn};
 
 const ARTIFACT_PREFIXES: [&str; 2] = ["artifacts/", "work/"];
 pub const DEFAULT_MIN_RELEVANCE: f64 = 0.42;
@@ -562,6 +564,7 @@ pub struct RankRequest {
     pub strict_workspace: bool,
     pub min_relevance: f64,
     pub principal: Option<String>,
+    pub saved_turns: SavedTurns,
     pub graph: Option<TraversalOptions>,
     pub weights: Weights,
 }
@@ -2205,6 +2208,7 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
     }
 
     let mut by_id: BTreeMap<String, MemoryFile> = BTreeMap::new();
+    let prompt_key = request.saved_turns.prompt_key(&request.prompt);
     for hit in &seeds {
         let Some(file) = deps.source.get_memory_by_id(&hit.id) else {
             if dropped_ids.insert(hit.id.clone()) {
@@ -2234,7 +2238,13 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             request.include_archived,
             Some(&scope),
             deps.aliases,
-        ) {
+        )
+        .or_else(|| {
+            request
+                .saved_turns
+                .hides(saved_turn(&file), prompt_key)
+                .then_some(SAVED_TURN)
+        }) {
             if dropped_ids.insert(hit.id.clone()) {
                 dropped.push(DroppedCandidate {
                     id: hit.id.clone(),
@@ -2472,6 +2482,7 @@ mod tests {
             strict_workspace: true,
             min_relevance: 0.0,
             principal: None,
+            saved_turns: SavedTurns::Keep,
             graph: None,
             weights,
         }
