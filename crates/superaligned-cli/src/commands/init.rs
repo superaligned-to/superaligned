@@ -1426,6 +1426,9 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             if connect {
                 connect_local_harnesses(port, no_instructions, sys, &mut out);
             }
+            if let Some(ref emb) = embeddings_choice {
+                out.extend(crate::commands::embeddings::choice_status(emb, false).await);
+            }
             return CommandResult::ok(out);
         }
         return CommandResult::fail(vec![format!(
@@ -1442,6 +1445,7 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
     let env_db_url = env_value(&sys.env, "SUPERALIGNED_DATABASE_URL")
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
+    let ask = !yes && is_interactive(&sys.env);
     let mut out = Vec::new();
     let url = if let Some(u) = given {
         Ok(u)
@@ -1504,6 +1508,9 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
     }
     if crate::cloud::active(&sys.home).is_some() {
         out.push(STILL_CLOUD.to_owned());
+    }
+    if let Some(ref emb) = embeddings_choice {
+        out.extend(crate::commands::embeddings::choice_status(emb, ask).await);
     }
     match url {
         Ok(_) => out.push(

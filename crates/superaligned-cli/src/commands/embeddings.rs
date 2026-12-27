@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use rprompts::{LiveTerminal, PromptError, TerminalIo, confirm, spinner};
 use serde_json::{Value, json};
 use superaligned_engine::core::compat::Env;
 use superaligned_engine::service::config::{
@@ -16,7 +17,7 @@ use crate::commands::init::listen_port_from_config;
 use crate::commands::service;
 use crate::commands::tool::token_of;
 use crate::harness::settings::read_settings;
-use crate::http::client as http_client;
+use crate::http::{client as http_client, failure_text};
 use crate::install_paths::{default_url, normalize_server_url};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
@@ -24,6 +25,7 @@ use crate::sys::Sys;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const API_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_OLLAMA_MODEL_DOWNLOAD: &str = "639 MB";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum EmbeddingsChoice {
@@ -300,13 +302,13 @@ pub struct OllamaProbe {
     pub models: Vec<String>,
 }
 
+fn ollama_root(base_url: &str) -> &str {
+    let base = base_url.trim().trim_end_matches('/');
+    base.strip_suffix("/v1").unwrap_or(base)
+}
+
 pub async fn probe_ollama(base_url: &str) -> OllamaProbe {
-    let root = base_url
-        .trim()
-        .trim_end_matches('/')
-        .strip_suffix("/v1")
-        .unwrap_or(base_url.trim().trim_end_matches('/'));
-    let tags_url = format!("{root}/api/tags");
+    let tags_url = format!("{}/api/tags", ollama_root(base_url));
     let Ok(client) = http_client() else {
         return OllamaProbe {
             reachable: false,
@@ -340,6 +342,155 @@ pub async fn probe_ollama(base_url: &str) -> OllamaProbe {
         reachable: true,
         models,
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OllamaState {
+    Unreachable,
+    ModelMissing,
+    Ready,
+}
+
+pub async fn ollama_state(base_url: &str, model: &str) -> OllamaState {
+    let probe = probe_ollama(base_url).await;
+    let tagged = format!("{model}:");
+    if !probe.reachable {
+        OllamaState::Unreachable
+    } else if probe
+        .models
+        .iter()
+        .any(|m| m == model || m.starts_with(&tagged))
+    {
+        OllamaState::Ready
+    } else {
+        OllamaState::ModelMissing
+    }
+}
+
+fn pull_step(model: &str) -> String {
+    if model == DEFAULT_OLLAMA_MODEL {
+        format!("`ollama pull {model}` ({DEFAULT_OLLAMA_MODEL_DOWNLOAD})")
+    } else {
+        format!("`ollama pull {model}`")
+    }
+}
+
+pub fn ollama_status_line(state: OllamaState, base_url: &str, model: &str) -> String {
+    match state {
+        OllamaState::Unreachable => format!(
+            "embeddings: not ready - no Ollama at {base_url}; start it or install it from ollama.com, then run {}",
+            pull_step(model)
+        ),
+        OllamaState::ModelMissing => format!(
+            "embeddings: not ready - model missing; run {}",
+            pull_step(model)
+        ),
+        OllamaState::Ready => format!("embeddings: ready (ollama, {model})"),
+    }
+}
+
+fn pull_question(model: &str) -> String {
+    let size = if model == DEFAULT_OLLAMA_MODEL {
+        DEFAULT_OLLAMA_MODEL_DOWNLOAD
+    } else {
+        "size unknown"
+    };
+    format!("Download {model}? ({size})")
+}
+
+fn prompt_pull<IO: TerminalIo + ?Sized>(io: &mut IO, model: &str) -> Result<bool, PromptError> {
+    confirm(pull_question(model))
+        .initial_value(false)
+        .interact_with(io)
+}
+
+async fn pull_ollama_model(
+    base_url: &str,
+    model: &str,
+    mut on_progress: impl FnMut(u64, u64),
+) -> Result<(), String> {
+    let mut resp = http_client()?
+        .post(format!("{}/api/pull", ollama_root(base_url)))
+        .json(&json!({"model": model}))
+        .send()
+        .await
+        .map_err(|e| failure_text(&e))?;
+    let status = resp.status();
+    let mut pending = Vec::new();
+    let mut largest = 0;
+    let mut done = false;
+    loop {
+        let chunk = resp.chunk().await.map_err(|e| failure_text(&e))?;
+        let ended = chunk.is_none();
+        match chunk {
+            Some(bytes) => pending.extend_from_slice(&bytes),
+            None => pending.push(b'\n'),
+        }
+        while let Some(end) = pending.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = pending.drain(..=end).collect();
+            let Ok(event) = serde_json::from_slice::<Value>(&line) else {
+                continue;
+            };
+            if let Some(error) = event.get("error").and_then(Value::as_str) {
+                return Err(error.to_owned());
+            }
+            done |= event.get("status").and_then(Value::as_str) == Some("success");
+            let total = event.get("total").and_then(Value::as_u64).unwrap_or(0);
+            if total > 0 && total >= largest {
+                largest = total;
+                let completed = event.get("completed").and_then(Value::as_u64).unwrap_or(0);
+                on_progress(completed, total);
+            }
+        }
+        if ended {
+            break;
+        }
+    }
+    if !status.is_success() {
+        Err(format!("HTTP {status}"))
+    } else if done {
+        Ok(())
+    } else {
+        Err("Ollama stopped before the download finished".to_owned())
+    }
+}
+
+pub async fn choice_status(choice: &EmbeddingsChoice, ask: bool) -> Option<String> {
+    let EmbeddingsChoice::Ollama {
+        base_url, model, ..
+    } = choice
+    else {
+        return None;
+    };
+    let state = ollama_state(base_url, model).await;
+    if ask
+        && state == OllamaState::ModelMissing
+        && LiveTerminal::enter()
+            .and_then(|mut io| prompt_pull(&mut io, model))
+            .unwrap_or(false)
+    {
+        let mut s = spinner();
+        s.start(format!("Downloading {model}"));
+        let pulled = pull_ollama_model(base_url, model, |completed, total| {
+            s.message(format!(
+                "Downloading {model}: {} of {} MB",
+                completed / 1_000_000,
+                total / 1_000_000
+            ));
+        })
+        .await;
+        if let Err(e) = pulled {
+            s.error("Download failed");
+            return Some(format!(
+                "embeddings: not ready - download failed: {e}; run {}",
+                pull_step(model)
+            ));
+        }
+        s.stop(format!("Downloaded {model}"));
+        let state = ollama_state(base_url, model).await;
+        return Some(ollama_status_line(state, base_url, model));
+    }
+    Some(ollama_status_line(state, base_url, model))
 }
 
 fn embeddings_usage() -> Vec<String> {
@@ -702,22 +853,7 @@ async fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) ->
             out.push(format!(
                 "embeddings: enabled (ollama, {model} at {base_url})"
             ));
-            let probe = probe_ollama(base_url).await;
-            if !probe.reachable {
-                out.push(format!(
-                    "note: Ollama not reachable at {base_url}; start Ollama and run `ollama pull {model}` (recall stays fail-open to BM25)"
-                ));
-            } else if !probe
-                .models
-                .iter()
-                .any(|m| m == model || m.starts_with(&format!("{model}:")))
-            {
-                out.push(format!(
-                    "note: Ollama is running, pull the model with `ollama pull {model}`"
-                ));
-            } else {
-                out.push(format!("ollama: detected running with {model} available"));
-            }
+            out.extend(choice_status(&choice, false).await);
         }
         EmbeddingsChoice::OpenAi {
             base_url, model, ..
@@ -795,25 +931,16 @@ pub async fn doctor_report_in(cfg: &Config, sys: &Sys) -> Vec<String> {
         .unwrap_or_else(|| DEFAULT_OLLAMA_BASE_URL.to_owned());
     let model = cfg.embeddings.model_identity();
     if cfg.embeddings.mode == EmbeddingMode::Ollama {
-        let probe = probe_ollama(&base).await;
-        if probe.reachable {
-            let model_name = cfg.embeddings.effective_model();
-            let has_model = probe
-                .models
-                .iter()
-                .any(|m| m == &model_name || m.starts_with(&format!("{model_name}:")));
-            if has_model {
-                lines.push(format!("embeddings: ok (ollama {model} at {base})"));
-            } else {
-                lines.push(format!(
-                    "embeddings: warning - ollama reachable at {base}, but model {model_name:?} is not pulled (run `ollama pull {model_name}`; recall fails open to BM25)"
-                ));
-            }
-        } else {
-            lines.push(format!(
+        let model_name = cfg.embeddings.effective_model();
+        lines.push(match ollama_state(&base, &model_name).await {
+            OllamaState::Ready => format!("embeddings: ok (ollama {model} at {base})"),
+            OllamaState::ModelMissing => format!(
+                "embeddings: warning - ollama reachable at {base}, but model {model_name:?} is not pulled (run `ollama pull {model_name}`; recall fails open to BM25)"
+            ),
+            OllamaState::Unreachable => format!(
                 "embeddings: warning - ollama unreachable at {base} (recall fails open to BM25)"
-            ));
-        }
+            ),
+        });
     } else {
         lines.push(format!("embeddings: enabled (openai {model} at {base})"));
     }
@@ -841,6 +968,7 @@ mod tests {
     use crate::args::strs;
     use crate::commands::test_http;
     use crate::dispatch;
+    use rprompts::TestIo;
 
     #[tokio::test]
     async fn mode_switches_clear_stale_openai_fields_and_http_calls_send_bearer_auth() {
@@ -995,5 +1123,93 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn init_with_ollama_reports_a_missing_server_or_model_and_never_pulls_unasked() {
+        let dir = std::env::temp_dir().join(format!("sa-emb-init-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let home = dir.to_string_lossy().into_owned();
+        let cfg_path = dir.join("config.toml").to_string_lossy().into_owned();
+        let sys = Sys {
+            home: home.clone(),
+            cwd: home,
+            env: Env::from([("CI".to_owned(), "1".to_owned())]),
+        };
+        let empty = test_http::serve(|_| (200, r#"{"models":[]}"#.to_owned())).await;
+        let full = test_http::serve(|_| {
+            (
+                200,
+                json!({"models": [{"name": DEFAULT_OLLAMA_MODEL}]}).to_string(),
+            )
+        })
+        .await;
+        for (url, force, expected) in [
+            ("http://127.0.0.1:1", "--force", "not ready - no Ollama at"),
+            (
+                &*empty.url,
+                "--force",
+                "run `ollama pull qwen3-embedding:0.6b` (639 MB",
+            ),
+            (
+                &*empty.url,
+                "--yes",
+                "run `ollama pull qwen3-embedding:0.6b` (639 MB",
+            ),
+            (&*full.url, "--yes", "embeddings: ready"),
+        ] {
+            let res = dispatch::main_fn(
+                &strs(&[
+                    "--config",
+                    &cfg_path,
+                    "init",
+                    force,
+                    "--database-url",
+                    "postgres://u@127.0.0.1:5432/superaligned",
+                    "--embeddings",
+                    "ollama",
+                    "--embeddings-url",
+                    &format!("{url}/v1"),
+                ]),
+                &sys,
+            )
+            .await;
+            assert_eq!(res.exit_code, 0, "{:?}", res.err);
+            let text = res.out.join("\n");
+            assert!(text.contains(expected), "{text}");
+        }
+        let seen = empty.requests();
+        assert_eq!(seen.len(), 2);
+        assert!(seen.iter().all(|r| r.starts_with("GET /api/tags")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pull_question_defaults_to_no() {
+        for (keys, expected) in [("\r", false), ("y\r", true), ("n\r", false)] {
+            let mut io = TestIo::new(keys.as_bytes().to_vec());
+            let answer =
+                prompt_pull(&mut io, DEFAULT_OLLAMA_MODEL).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(answer, expected, "{keys:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn pull_succeeds_only_when_ollama_reports_success() {
+        let progress = r#"{"status":"pulling","total":200,"completed":50}"#;
+        for (status, last, ok) in [
+            (200, r#"{"status":"success"}"#, true),
+            (200, r#"{"error":"no space left"}"#, false),
+            (200, r#"{"status":"verifying"}"#, false),
+            (500, "", false),
+        ] {
+            let srv = test_http::serve(move |_| (status, format!("{progress}\n{last}"))).await;
+            let mut seen = Vec::new();
+            let res =
+                pull_ollama_model(&format!("{}/v1/", srv.url), "m", |c, t| seen.push((c, t))).await;
+            assert_eq!(res.is_ok(), ok, "{last}: {res:?}");
+            assert_eq!(seen, [(50, 200)]);
+            assert!(srv.requests()[0].starts_with("POST /api/pull"));
+        }
     }
 }
