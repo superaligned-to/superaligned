@@ -41,6 +41,34 @@ case "${os_name}/${arch_name}" in
     ;;
 esac
 
+skip_init=0
+case "${NO_PROMPT}" in
+  1|[Tt][Rr][Uu][Ee])
+    skip_init=1
+    ;;
+esac
+
+root_can_init() {
+  if [ -e config.toml ] || [ -e "${HOME}/.superaligned/config.toml" ]; then
+    return 0
+  fi
+  [ ! -t 1 ] && [ -n "${SUPERALIGNED_DATABASE_URL:-}" ]
+}
+
+if [ "${skip_init}" = "0" ] && [ "$(id -u)" = "0" ] && ! root_can_init; then
+  cat >&2 <<MSG
+Nothing was installed: the local database cannot run as root.
+
+Run this script as a normal user, or install as root without setup:
+  curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
+
+Then run one of these:
+  ${INSTALL_DIR}/superaligned init --docker
+  ${INSTALL_DIR}/superaligned init --database-url <url>
+MSG
+  exit 1
+fi
+
 if command -v sha256sum >/dev/null 2>&1; then
   sha256_of() { sha256sum "$1" | cut -d ' ' -f 1; }
 elif command -v shasum >/dev/null 2>&1; then
@@ -116,12 +144,10 @@ case ":${PATH}:" in
     ;;
 esac
 
-case "${NO_PROMPT}" in
-  1|[Tt][Rr][Uu][Ee])
-    echo "skipping init (SUPERALIGNED_NO_PROMPT=${NO_PROMPT}); run: ${INSTALL_DIR}/superaligned init"
-    exit 0
-    ;;
-esac
+if [ "${skip_init}" = "1" ]; then
+  echo "skipping init (SUPERALIGNED_NO_PROMPT=${NO_PROMPT}); run: ${INSTALL_DIR}/superaligned init"
+  exit 0
+fi
 
 rm -rf "${tmp}"
 trap - EXIT
