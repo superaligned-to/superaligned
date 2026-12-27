@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use super::bm25::ScoredHit;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchQuery {
     pub text: String,
@@ -26,6 +28,8 @@ pub struct SearchHit {
     pub score: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relevance: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_words: Option<usize>,
 }
 
 impl SearchHit {
@@ -35,6 +39,7 @@ impl SearchHit {
             id: id.into(),
             score,
             relevance: None,
+            matched_words: None,
         }
     }
 
@@ -44,6 +49,16 @@ impl SearchHit {
             id: id.into(),
             score,
             relevance: Some(relevance),
+            matched_words: None,
+        }
+    }
+}
+
+impl From<ScoredHit> for SearchHit {
+    fn from(hit: ScoredHit) -> Self {
+        Self {
+            matched_words: Some(hit.matched_words),
+            ..Self::with_relevance(hit.id, hit.score, hit.relevance)
         }
     }
 }

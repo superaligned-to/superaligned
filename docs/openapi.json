@@ -1937,6 +1937,10 @@
           },
           "hops": {
             "type": "integer"
+          },
+          "matchedWords": {
+            "type": "integer",
+            "description": "Distinct meaningful query words the memory shares with the prompt. Absent when embeddings ranked the results, or when the memory is linked to an entity the prompt names."
           }
         },
         "additionalProperties": true

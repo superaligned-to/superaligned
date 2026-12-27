@@ -853,25 +853,27 @@ pub fn expand_via_graph(
 #[must_use]
 pub fn scale_hits(lexical: &[SearchHit]) -> Vec<SearchHit> {
     let top = lexical.iter().map(|hit| hit.score).fold(0.0, f64::max);
-    let mut best: BTreeMap<&str, (f64, Option<f64>)> = BTreeMap::new();
+    let mut best: BTreeMap<&str, (f64, Option<f64>, Option<usize>)> = BTreeMap::new();
     for hit in lexical {
         let score = if top > 0.0 { hit.score / top } else { 0.0 };
         let entry = best
             .entry(hit.id.as_str())
-            .or_insert((score, hit.relevance));
+            .or_insert((score, hit.relevance, None));
         if score > entry.0 {
             entry.0 = score;
         }
         if let Some(rel) = hit.relevance {
             entry.1 = Some(entry.1.map_or(rel, |prior| prior.max(rel)));
         }
+        entry.2 = entry.2.max(hit.matched_words);
     }
     let mut out: Vec<SearchHit> = best
         .into_iter()
-        .map(|(id, (score, relevance))| SearchHit {
+        .map(|(id, (score, relevance, matched_words))| SearchHit {
             id: id.to_owned(),
             score,
             relevance,
+            matched_words,
         })
         .collect();
     out.sort_by(by_score_then_id);
@@ -1791,6 +1793,7 @@ fn fuse_rrf(lexical: &[SearchHit], vector: &[VectorHit]) -> Vec<SearchHit> {
             id,
             score,
             relevance: None,
+            matched_words: None,
         })
         .collect();
     fused.sort_by(|a, b| {
@@ -1897,7 +1900,7 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
         seeded.lexical.clone()
     };
 
-    let raw_seeds = if vector_used {
+    let mut raw_seeds = if vector_used {
         let enforce_similarity = request.min_relevance > 0.0 && seeded.min_cosine > 0.0;
         if enforce_similarity {
             let lexical_floor = (seeded.min_cosine * 0.78).min(seeded.min_cosine);
@@ -2180,9 +2183,10 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             .flat_map(|hit| graph.adjacency.get(&hit.id).map_or(&[][..], Vec::as_slice))
             .flat_map(|edge| [edge.from.as_str(), edge.to.as_str()])
             .collect();
+        let linked = |id: &str| named_links.contains(id) || role_protected_ids.contains(id);
         seeds.retain(|hit| {
             let id = hit.id.as_str();
-            if matched.contains(id) || named_links.contains(id) || role_protected_ids.contains(id) {
+            if matched.contains(id) || linked(id) {
                 return true;
             }
             if dropped_ids.insert(hit.id.clone()) {
@@ -2193,6 +2197,11 @@ pub fn rank_seeded(deps: &RankDeps<'_>, request: &RankRequest, seeded: SeedOutco
             }
             false
         });
+        for hit in &mut raw_seeds {
+            if linked(&hit.id) {
+                hit.matched_words = None;
+            }
+        }
     }
 
     let mut by_id: BTreeMap<String, MemoryFile> = BTreeMap::new();

@@ -44,6 +44,7 @@ export const ScoredId = Schema.Struct({
   id: Schema.String,
   score: Schema.Number,
   hops: Schema.optionalKey(Schema.Int),
+  matchedWords: Schema.optionalKey(Schema.Int),
 })
 export type ScoredId = typeof ScoredId.Type
 

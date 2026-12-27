@@ -326,6 +326,7 @@ pub struct ScoredHit {
     pub bm25: f64,
     pub coverage: f64,
     pub relevance: f64,
+    pub matched_words: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -371,6 +372,7 @@ fn best_per_id(hits: Vec<ScoredHit>) -> Vec<ScoredHit> {
                 prior.bm25 = prior.bm25.max(hit.bm25);
                 prior.coverage = prior.coverage.max(hit.coverage);
                 prior.relevance = prior.relevance.max(hit.relevance);
+                prior.matched_words = prior.matched_words.max(hit.matched_words);
             }
             None => {
                 best.insert(hit.id.clone(), hit);
@@ -699,6 +701,7 @@ impl Bm25Index {
                     bm25: raw_bm25,
                     coverage,
                     relevance,
+                    matched_words: matched[i],
                 })
             })
             .collect();

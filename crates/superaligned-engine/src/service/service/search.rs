@@ -554,7 +554,7 @@ impl SearchBackend for ArmedSearch<'_> {
         let lexical = index
             .search_scored_with_options(&query.text, query.limit, credit, query.raw_terms)
             .into_iter()
-            .map(|hit| SearchHit::with_relevance(hit.id, hit.score, hit.relevance))
+            .map(SearchHit::from)
             .collect();
         SearchOutcome::Ok(SearchOk { lexical })
     }

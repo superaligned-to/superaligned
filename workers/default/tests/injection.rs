@@ -863,7 +863,7 @@ async fn user_prompt_submit_caps_strong_candidates_at_default_items_and_tokens()
 }
 
 #[tokio::test]
-async fn user_prompt_submit_recalls_with_the_prompt_alone_and_sends_the_workspace_as_scope() {
+async fn user_prompt_submit_recalls_with_the_prompt_alone_and_adds_no_one_word_match() {
     const PROMPT: &str = "it's 2pm, can I run the migration now?";
     let recalls: Arc<Mutex<Vec<Value>>> = Arc::default();
     let sink = Arc::clone(&recalls);
@@ -871,7 +871,11 @@ async fn user_prompt_submit_recalls_with_the_prompt_alone_and_sends_the_workspac
         "/v1/graphs/{graph}/recalls",
         post(move |Json(body): Json<Value>| async move {
             let memories = if body["prompt"] == PROMPT {
-                json!([{"id": "mem-rule", "content": "we never run migrations before 6pm"}])
+                json!([
+                    {"id": "mem-word", "content": "we run every morning"},
+                    {"id": "mem-rule", "content": "we never run migrations before 6pm"},
+                    {"id": "mem-linked", "content": "Dana approves each one"}
+                ])
             } else {
                 json!([])
             };
@@ -885,7 +889,11 @@ async fn user_prompt_submit_recalls_with_the_prompt_alone_and_sends_the_workspac
                 "omitted": [],
                 "settings": {},
                 "memories": memories,
-                "trace": {"dropped": [], "selected": [{"id": "mem-rule", "score": 1.5}]}
+                "trace": {"dropped": [], "selected": [
+                    {"id": "mem-word", "score": 1.6, "matchedWords": 1},
+                    {"id": "mem-rule", "score": 1.5, "matchedWords": 2},
+                    {"id": "mem-linked", "score": 1.4}
+                ]}
             }))
         }),
     );
@@ -933,9 +941,10 @@ async fn user_prompt_submit_recalls_with_the_prompt_alone_and_sends_the_workspac
             .await
             .unwrap_or_default();
         assert!(
-            body.contains("we never run migrations"),
+            body.contains("we never run migrations") && body.contains("Dana approves"),
             "{harness}: {body}"
         );
+        assert!(!body.contains("every morning"), "{harness}: {body}");
     }
     let seen = recalls.lock().map(|g| g.clone()).unwrap_or_default();
     assert_eq!(seen.len(), 2, "{seen:?}");
