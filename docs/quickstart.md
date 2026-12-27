@@ -20,6 +20,8 @@ export PATH="$HOME/.local/bin:$PATH"
 superaligned init --yes && superaligned service install && superaligned connect --all
 ```
 
+Local PostgreSQL 18 cannot run as root, so as root `install.sh` stops before it installs anything unless Superaligned is already configured. Run it as a normal user, or install with `SUPERALIGNED_NO_PROMPT=1` and then run `superaligned init --docker` or `superaligned init --database-url <url>`.
+
 Environment overrides supported by `install.sh` and `install.ps1`: `SUPERALIGNED_VERSION`, `SUPERALIGNED_INSTALL_DIR`, `SUPERALIGNED_RELEASE_BASE_URL`, and `SUPERALIGNED_NO_PROMPT` (`1` or `true`).
 
 ## Build from source

@@ -100,7 +100,7 @@ superaligned service install
 superaligned connect --all
 ```
 
-No systemd, for example in a container or on some WSL setups? Keep `superaligned serve` and `superaligned-worker` running instead of `superaligned service install`. Without the worker, your tools don't save or look up memories on their own. With Personal Cloud, `superaligned service install` runs only the worker. Run as a non-root user for local storage, or pass `--docker` or `--database-url <url>` to `superaligned init`.
+No systemd, for example in a container or on some WSL setups? Keep `superaligned serve` and `superaligned-worker` running instead of `superaligned service install`. Without the worker, your tools don't save or look up memories on their own. With Personal Cloud, `superaligned service install` runs only the worker. Local storage needs a normal user. As root, install with `SUPERALIGNED_NO_PROMPT=1` as above, then run `superaligned init --docker` or `superaligned init --database-url <url>` instead of `superaligned init --yes`.
 
 ## Agent setup prompt
 
