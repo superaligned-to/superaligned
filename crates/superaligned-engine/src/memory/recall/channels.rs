@@ -390,9 +390,14 @@ fn select_channel_winners<'a>(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "channel planning takes the index, both prompts, aliases, and the caller's channel filters"
+)]
 pub(crate) fn plan_channels<'a>(
     index: Option<&'a ChannelIndex>,
     rreq: &RecallRequest,
+    task_prompt: Option<&str>,
     aliases: Option<&AliasTable>,
     include_playbooks: Option<bool>,
     channels_filter: Option<&[String]>,
@@ -402,12 +407,15 @@ pub(crate) fn plan_channels<'a>(
     let Some(index) = index else {
         return PlannedChannels::default();
     };
-    if index.channels.is_empty() || is_acknowledgement_prompt(&rreq.prompt) {
+    let asks: Vec<(String, Vec<String>)> = std::iter::once(rreq.prompt.as_str())
+        .chain(task_prompt)
+        .filter(|prompt| !is_acknowledgement_prompt(prompt))
+        .map(|prompt| (prompt.trim().to_ascii_lowercase(), query_terms(prompt)))
+        .collect();
+    if index.channels.is_empty() || asks.is_empty() {
         return PlannedChannels::default();
     }
 
-    let raw_q_terms = query_terms(&rreq.prompt);
-    let prompt_trimmed_lower = rreq.prompt.trim().to_ascii_lowercase();
     let target_ws = rreq
         .workspace
         .as_deref()
@@ -442,16 +450,23 @@ pub(crate) fn plan_channels<'a>(
             continue;
         }
 
-        let (winners, gated) = select_channel_winners(
-            channel,
-            rreq,
-            &prompt_trimmed_lower,
-            &raw_q_terms,
-            target_ws.as_deref(),
-            aliases,
-            context_tags,
-        );
-        ratio_gated += gated;
+        let mut winners = Vec::new();
+        for (prompt_trimmed_lower, raw_q_terms) in &asks {
+            let (found, gated) = select_channel_winners(
+                channel,
+                rreq,
+                prompt_trimmed_lower,
+                raw_q_terms,
+                target_ws.as_deref(),
+                aliases,
+                context_tags,
+            );
+            ratio_gated += gated;
+            winners = found;
+            if !winners.is_empty() {
+                break;
+            }
+        }
         if winners.is_empty() {
             continue;
         }

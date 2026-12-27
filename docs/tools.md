@@ -34,7 +34,7 @@ The older `ontology` names (tools, commands, flags, routes, fields and the `onto
 
 Every tool command also takes `--input <object|@file|->` for all arguments at once, `--url <base>`, and global `--config <path>`. For self-hosted authenticated servers, set `SUPERALIGNED_TOKEN` in the environment; Personal Cloud uses the `superaligned login` session. `recall` also takes `--json` to print the full JSON payload instead of formatted memories. Array and object arguments take JSON, `@file`, or `-` for stdin; an array also takes `a,b,c`.
 
-Over MCP, `recall` defaults `taskContext` to `"use"` (pass `"off"` to disable or `"record"` with `sessionKey` to note the prompt) and `search` defaults `task_context` to `true` (accepting optional `session_key` and `workspace` for lookup, or `task_context: false` for a literal query), combining the actor's recent in-memory task prompt with the query.
+Over MCP, `recall` defaults `taskContext` to `"use"` (pass `"off"` to disable or `"record"` with `sessionKey` to note the prompt) and `search` defaults `task_context` to `true` (accepting optional `session_key` and `workspace` for lookup, or `task_context: false` for a literal query), which also looks for the in-memory task prompt of the same session or, without a session key, of the only recent session in the same workspace. A prompt from another session or workspace is never used, and a call with neither argument uses the query alone. The query is ranked on its own first: in `recall` the task prompt only adds memories after the ones the query finds, and takes at most one place in five when `limit` is reached; in `search` it fills every fifth hit.
 
 ## Active graph commands
 

@@ -5,6 +5,7 @@ use std::sync::{Mutex, PoisonError};
 pub const TASK_CONTEXT_TTL_MS: f64 = 30.0 * 60.0 * 1000.0;
 pub const MAX_ENTRIES_PER_ACTOR: usize = 32;
 pub const MAX_TASK_PROMPT_CHARS: usize = 1000;
+pub const TASK_SLOT_EVERY: usize = 5;
 
 #[derive(Clone, Debug)]
 struct TaskEntry {
@@ -106,7 +107,7 @@ impl TaskContextRegistry {
     }
 
     #[must_use]
-    pub fn latest(
+    pub fn prompt_for(
         &self,
         actor: &str,
         session: Option<&str>,
@@ -117,28 +118,21 @@ impl TaskContextRegistry {
         if actor.is_empty() || !now_ms.is_finite() {
             return None;
         }
-        let session = clean_opt(session);
-        let workspace = clean_opt(workspace);
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        let entries = state.actors.get(actor)?;
-        let pick = |predicate: &dyn Fn(&TaskEntry) -> bool| -> Option<String> {
-            entries
-                .iter()
-                .filter(|e| is_fresh(e.at_ms, now_ms) && predicate(e))
-                .max_by(|a, b| entry_order(a, b))
-                .map(|e| e.prompt.clone())
-        };
-        if let Some(sess) = session
-            && let Some(hit) = pick(&|e| e.session == sess)
-        {
-            return Some(hit);
+        let mut fresh = state
+            .actors
+            .get(actor)?
+            .iter()
+            .filter(|e| is_fresh(e.at_ms, now_ms));
+        if let Some(session) = clean_opt(session) {
+            return fresh
+                .find(|e| e.session == session)
+                .map(|e| e.prompt.clone());
         }
-        if let Some(ws) = workspace
-            && let Some(hit) = pick(&|e| e.workspace.as_deref() == Some(ws))
-        {
-            return Some(hit);
-        }
-        pick(&|_| true)
+        let workspace = clean_opt(workspace)?;
+        let mut here = fresh.filter(|e| e.workspace.as_deref() == Some(workspace));
+        let only = here.next()?;
+        here.next().is_none().then(|| only.prompt.clone())
     }
 }
 
@@ -147,42 +141,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn precedence_prefers_session_then_workspace_then_actor_latest() {
+    fn a_prompt_is_used_only_for_its_own_session_or_the_only_session_of_its_workspace() {
         let reg = TaskContextRegistry::new();
         reg.note("alice", "s1", Some("repo-a"), "task in repo a", 1_000.0);
         reg.note("alice", "s2", Some("repo-b"), "task in repo b", 2_000.0);
-        reg.note("alice", "s3", Some("repo-c"), "newest task", 3_000.0);
-        reg.note("bob", "s1", Some("repo-a"), "bob task", 4_000.0);
+        reg.note("alice", "s3", None, "newest task", 3_000.0);
+        reg.note("bob", "s4", Some("repo-c"), "bob task", 4_000.0);
+        let ask = |actor: &str, session: Option<&str>, workspace: Option<&str>| {
+            reg.prompt_for(actor, session, workspace, 4_500.0)
+        };
 
         assert_eq!(
-            reg.latest("alice", Some("s1"), Some("repo-b"), 3_500.0)
-                .as_deref(),
+            ask("alice", Some("s1"), Some("repo-b")).as_deref(),
             Some("task in repo a")
         );
         assert_eq!(
-            reg.latest("alice", Some("missing"), Some("repo-b"), 3_500.0)
-                .as_deref(),
-            Some("task in repo b")
-        );
-        assert_eq!(
-            reg.latest("alice", None, Some("repo-a"), 3_500.0)
-                .as_deref(),
+            ask("alice", None, Some("repo-a")).as_deref(),
             Some("task in repo a")
         );
+        assert_eq!(ask("alice", Some("missing"), Some("repo-b")), None);
+        assert_eq!(ask("alice", None, Some("repo-missing")), None);
+        assert_eq!(ask("alice", None, Some("repo-c")), None);
+        assert_eq!(ask("alice", None, None), None);
+        assert_eq!(ask("charlie", None, Some("repo-a")), None);
+
+        reg.note("alice", "s5", Some("repo-a"), "second session", 4_000.0);
+        assert_eq!(ask("alice", None, Some("repo-a")), None);
         assert_eq!(
-            reg.latest("alice", None, Some("repo-missing"), 3_500.0)
-                .as_deref(),
-            Some("newest task")
+            ask("alice", Some("s1"), None).as_deref(),
+            Some("task in repo a")
         );
-        assert_eq!(
-            reg.latest("alice", None, None, 3_500.0).as_deref(),
-            Some("newest task")
-        );
-        assert_eq!(
-            reg.latest("bob", None, None, 4_500.0).as_deref(),
-            Some("bob task")
-        );
-        assert_eq!(reg.latest("charlie", None, None, 4_500.0), None);
     }
 
     #[test]
@@ -192,7 +180,7 @@ mod tests {
         reg.note("alice", "s1", Some("repo-a"), "stale task", t0);
 
         assert_eq!(
-            reg.latest(
+            reg.prompt_for(
                 "alice",
                 Some("s1"),
                 Some("repo-a"),
@@ -202,7 +190,7 @@ mod tests {
             Some("stale task")
         );
         assert_eq!(
-            reg.latest(
+            reg.prompt_for(
                 "alice",
                 Some("s1"),
                 Some("repo-a"),
@@ -219,9 +207,9 @@ mod tests {
             t0 + TASK_CONTEXT_TTL_MS - 1_000.0,
         );
         assert_eq!(
-            reg.latest(
+            reg.prompt_for(
                 "alice",
-                Some("s1"),
+                None,
                 Some("repo-a"),
                 t0 + TASK_CONTEXT_TTL_MS + 1.0
             )
@@ -242,19 +230,17 @@ mod tests {
                 idx as f64 * 10.0,
             );
         }
+        assert_eq!(reg.prompt_for("alice", Some("s-0"), None, 1_000.0), None);
         assert_eq!(
-            reg.latest("alice", Some("s-0"), None, 1_000.0).as_deref(),
-            Some(format!("prompt-{}", MAX_ENTRIES_PER_ACTOR + 9).as_str())
-        );
-        assert_eq!(
-            reg.latest("alice", Some("s-10"), None, 1_000.0).as_deref(),
+            reg.prompt_for("alice", Some("s-10"), None, 1_000.0)
+                .as_deref(),
             Some("prompt-10")
         );
 
         let long_utf8 = "é".repeat(MAX_TASK_PROMPT_CHARS + 250);
         reg.note("alice", "s-utf8", None, &long_utf8, 2_000.0);
         let stored = reg
-            .latest("alice", Some("s-utf8"), None, 2_000.0)
+            .prompt_for("alice", Some("s-utf8"), None, 2_000.0)
             .unwrap_or_default();
         assert_eq!(stored.chars().count(), MAX_TASK_PROMPT_CHARS);
     }

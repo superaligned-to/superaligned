@@ -181,7 +181,7 @@
       "taskContext": {
         "type": "string",
         "enum": ["off", "record", "use"],
-        "description": "In-memory task context mode: \"record\" stores the prompt for the actor's session (when sessionKey is set), \"use\" combines the latest recorded task prompt with the query, \"off\" or absent leaves recall unchanged."
+        "description": "In-memory task context mode: \"record\" stores the prompt for the actor's session (when sessionKey is set), \"use\" also looks for the prompt recorded for the same sessionKey (or, without one, for the only recent session of the same workspace) and can add memories without lowering what the query finds, \"off\" or absent leaves recall unchanged."
       }
     }
   },
@@ -987,7 +987,7 @@
       "taskContext": {
         "type": "string",
         "enum": ["off", "use"],
-        "description": "When set to \"use\", appends the actor's latest fresh recorded task prompt to text."
+        "description": "When set to \"use\", every fifth hit comes from text combined with the prompt recorded for the same sessionKey or, without one, for the only recent session of the same workspace."
       },
       "sessionKey": {
         "type": "string",

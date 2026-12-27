@@ -1,15 +1,15 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use crate::core::access::{Permit, Read};
 use crate::core::code_anchor::{CodeAnchors, code_anchors};
 use crate::core::json::num;
-use crate::core::rank::{DroppedCandidate, Ranking};
+use crate::core::rank::{DroppedCandidate, Ranked, Ranking};
 use crate::core::source::MemorySource;
 use crate::core::temporal::{iso_instant, parse_as_of_timestamp};
 use crate::core::types::MemoryFile;
 use crate::service::fault::Fault;
 use crate::service::service::{
-    MemoryService, RankIn, RankOut, Stages, combine_query_with_task, require_text,
+    MemoryService, RankIn, RankOut, Stages, TASK_SLOT_EVERY, combine_query_with_task, require_text,
 };
 use crate::store::port::{RecallEventRecord, StorageLike};
 use serde::{Deserialize, Serialize};
@@ -244,6 +244,47 @@ fn drop_same_session(ranking: &mut Ranking, session: &str) -> Vec<String> {
     gone.into_iter().collect()
 }
 
+fn add_task_ranking(own: &mut Ranking, task: Ranking, limit: Option<i64>) {
+    let id_of = |r: &Ranked| r.file.frontmatter.id().unwrap_or_default().to_owned();
+    let picked: HashSet<String> = own.picked.iter().map(id_of).collect();
+    let contradicted: HashSet<&str> = own
+        .dropped
+        .iter()
+        .filter(|d| d.reason == "contradicted")
+        .map(|d| d.id.as_str())
+        .collect();
+    let mut added: Vec<Ranked> = task
+        .picked
+        .into_iter()
+        .filter(|r| {
+            let id = id_of(r);
+            !picked.contains(&id) && !contradicted.contains(id.as_str())
+        })
+        .collect();
+    if let Some(limit) = limit.and_then(|n| usize::try_from(n).ok()) {
+        let share = added.len().min(limit / TASK_SLOT_EVERY);
+        own.picked.truncate(limit - share);
+        added.truncate(limit - own.picked.len());
+    }
+    let mut ranked: HashSet<String> = own.ranked.iter().map(id_of).collect();
+    own.ranked
+        .extend(added.iter().filter(|r| ranked.insert(id_of(r))).cloned());
+    own.picked.extend(added);
+
+    for (hits, more) in [
+        (&mut own.lexical, task.lexical),
+        (&mut own.merged, task.merged),
+    ] {
+        let known: HashSet<String> = hits.iter().map(|h| h.id.clone()).collect();
+        hits.extend(more.into_iter().filter(|h| !known.contains(&h.id)));
+    }
+    own.walk.extend(task.walk);
+    own.expanded_count = own.expanded_count.max(task.expanded_count);
+    let mut settled = ranked;
+    own.dropped.extend(task.dropped);
+    own.dropped.retain(|d| settled.insert(d.id.clone()));
+}
+
 pub async fn recall<S: StorageLike + 'static>(
     svc: &MemoryService<S>,
     p: Permit<'_, Read>,
@@ -268,30 +309,29 @@ pub async fn recall<S: StorageLike + 'static>(
         .filter(|s| !s.is_empty());
     let actor = p.actor().origin().principal;
     let now_ms = (svc.clock().wall_ms)();
-    let prompt = match req.overrides.task_context {
-        Some(TaskContextMode::Record) => {
-            if let Some(session) = session_key_trimmed {
-                svc.task_context().note(
-                    &actor,
-                    session,
-                    req.workspace.as_deref(),
-                    raw_prompt,
-                    now_ms,
-                );
-            }
-            raw_prompt.to_owned()
-        }
-        Some(TaskContextMode::Use) => match svc.task_context().latest(
+    if req.overrides.task_context == Some(TaskContextMode::Record)
+        && let Some(session) = session_key_trimmed
+    {
+        svc.task_context().note(
             &actor,
-            session_key_trimmed,
+            session,
             req.workspace.as_deref(),
+            raw_prompt,
             now_ms,
-        ) {
-            Some(task) => combine_query_with_task(raw_prompt, &task),
-            None => raw_prompt.to_owned(),
-        },
-        None => raw_prompt.to_owned(),
-    };
+        );
+    }
+    let task_prompt = (req.overrides.task_context == Some(TaskContextMode::Use))
+        .then(|| {
+            svc.task_context().prompt_for(
+                &actor,
+                session_key_trimmed,
+                req.workspace.as_deref(),
+                now_ms,
+            )
+        })
+        .flatten()
+        .map(|task| combine_query_with_task(raw_prompt, &task))
+        .filter(|combined| combined != raw_prompt);
     let settings = recall_settings(&req.overrides);
     let as_of_ms = match &req.as_of {
         None => None,
@@ -299,7 +339,7 @@ pub async fn recall<S: StorageLike + 'static>(
     };
     let limit = cap_of(settings.limit as i64);
     let rreq = RecallRequest {
-        prompt: prompt.clone(),
+        prompt: raw_prompt.to_owned(),
         namespace: namespace.to_owned(),
         as_of_ms,
         limit,
@@ -314,30 +354,39 @@ pub async fn recall<S: StorageLike + 'static>(
         principal: req.principal.clone(),
     };
     let graph_options = graph_options_of(&settings, req.overrides.max_nodes);
+    let rank_in = RankIn {
+        prompt: raw_prompt.to_owned(),
+        as_of_ms,
+        width: seed_width(limit, rreq.budget_tokens),
+        depth: mmr_depth(limit, rreq.budget_tokens),
+        include_derived: rreq.include_derived,
+        include_archived: rreq.include_archived,
+        include_candidates: req.overrides.include_candidates,
+        workspace: rreq.workspace.clone(),
+        strict_workspace: rreq.strict_workspace,
+        min_relevance: rreq.min_relevance,
+        principal: rreq.principal.clone(),
+        graph: graph_options,
+        weights: weights(settings.mmr_lambda, req.workspace.as_deref()),
+    };
+    let task_rank_in = task_prompt.as_ref().map(|prompt| RankIn {
+        prompt: prompt.clone(),
+        ..rank_in.clone()
+    });
+    let (ranked, task_ranked) = tokio::try_join!(svc.rank(p, &rank_in), async {
+        match &task_rank_in {
+            Some(task) => svc.rank(p, task).await.map(Some),
+            None => Ok(None),
+        }
+    })?;
     let RankOut {
         mut ranking,
         proj,
         mut laps,
-    } = svc
-        .rank(
-            p,
-            &RankIn {
-                prompt: prompt.clone(),
-                as_of_ms,
-                width: seed_width(limit, rreq.budget_tokens),
-                depth: mmr_depth(limit, rreq.budget_tokens),
-                include_derived: rreq.include_derived,
-                include_archived: rreq.include_archived,
-                include_candidates: req.overrides.include_candidates,
-                workspace: rreq.workspace.clone(),
-                strict_workspace: rreq.strict_workspace,
-                min_relevance: rreq.min_relevance,
-                principal: rreq.principal.clone(),
-                graph: graph_options,
-                weights: weights(settings.mmr_lambda, req.workspace.as_deref()),
-            },
-        )
-        .await?;
+    } = ranked;
+    if let Some(task) = task_ranked {
+        add_task_ranking(&mut ranking, task.ranking, limit);
+    }
     let same_session_ids = match req
         .session_key
         .as_ref()
@@ -364,6 +413,7 @@ pub async fn recall<S: StorageLike + 'static>(
     let planned_channels = plan_channels(
         proj.channels(),
         &rreq,
+        task_prompt.as_deref(),
         Some(&proj.aliases),
         req.overrides.include_playbooks,
         req.overrides.channels.as_deref(),
@@ -1090,5 +1140,67 @@ mod tests {
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(ids(&other), ["source-echo", "thread-echo"]);
         assert_eq!(other.same_session_ids, ["other"]);
+    }
+
+    #[tokio::test]
+    async fn a_task_prompt_adds_memories_and_never_hides_one_the_question_finds() {
+        let mut memories = vec![
+            make_mem("pnpm", "We use pnpm here, not npm.", &[]),
+            make_mem("push", "Please don't force push again.", &[]),
+            make_mem("port", "The api runs on port 4000.", &[]),
+        ];
+        for idx in 0..6 {
+            memories.push(make_mem(
+                &format!("palette-{idx}"),
+                &format!("palette tokens for theme {idx}"),
+                &[],
+            ));
+        }
+        let storage = Arc::new(MockRecallStorage::new(memories));
+        let cfg =
+            parse_config(&Value::Object(Map::new()), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::clone(&storage)))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let access = Access::full("test");
+        let graph = GraphName::default();
+        let ask = async |mode: TaskContextMode, prompt: &str, limit: Option<f64>| {
+            let mut req = RecallIn::new(prompt);
+            req.session_key = Some(Value::String("mine".to_owned()));
+            req.overrides.task_context = Some(mode);
+            req.overrides.limit = limit;
+            let permit = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
+            recall(&svc, permit, &req)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .result
+                .included_memories
+                .into_iter()
+                .map(|m| m.id)
+                .collect::<Vec<_>>()
+        };
+        let question = "should I use npm or pnpm?";
+
+        ask(
+            TaskContextMode::Record,
+            "rewrite the billing email template with a friendlier tone and shorter paragraphs",
+            None,
+        )
+        .await;
+        assert_eq!(ask(TaskContextMode::Use, question, None).await, ["pnpm"]);
+
+        ask(TaskContextMode::Record, "force push again", None).await;
+        assert_eq!(
+            ask(TaskContextMode::Use, "npm", None).await,
+            ["pnpm", "push"]
+        );
+        assert_eq!(ask(TaskContextMode::Use, "npm", Some(1.0)).await, ["pnpm"]);
+
+        let own = ask(TaskContextMode::Use, "palette tokens", Some(4.0)).await;
+        assert_eq!(own.len(), 4);
+        assert!(own.iter().all(|id| id.starts_with("palette-")), "{own:?}");
+        let shared = ask(TaskContextMode::Use, "palette tokens", Some(5.0)).await;
+        assert_eq!(shared.len(), 5);
+        assert_eq!(shared[..4], own);
+        assert_eq!(shared[4], "push");
     }
 }
