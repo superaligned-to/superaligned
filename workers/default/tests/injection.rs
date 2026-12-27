@@ -863,6 +863,90 @@ async fn user_prompt_submit_caps_strong_candidates_at_default_items_and_tokens()
 }
 
 #[tokio::test]
+async fn user_prompt_submit_recalls_with_the_prompt_alone_and_sends_the_workspace_as_scope() {
+    const PROMPT: &str = "it's 2pm, can I run the migration now?";
+    let recalls: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = Arc::clone(&recalls);
+    let engine_router = Router::new().route(
+        "/v1/graphs/{graph}/recalls",
+        post(move |Json(body): Json<Value>| async move {
+            let memories = if body["prompt"] == PROMPT {
+                json!([{"id": "mem-rule", "content": "we never run migrations before 6pm"}])
+            } else {
+                json!([])
+            };
+            if let Ok(mut seen) = sink.lock() {
+                seen.push(body);
+            }
+            Json(json!({
+                "context": "",
+                "truncated": false,
+                "includedMemories": [],
+                "omitted": [],
+                "settings": {},
+                "memories": memories,
+                "trace": {"dropped": [], "selected": [{"id": "mem-rule", "score": 1.5}]}
+            }))
+        }),
+    );
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let dir = tmp_dir("prompt-alone");
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(
+        worker_cfg(eng_addr, &dir),
+        aclp_listener,
+        async {
+            let _ = stop_rx.await;
+        },
+    ));
+
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    for harness in ["claude-code", "codex"] {
+        let body = http
+            .post(format!(
+                "http://{aclp_addr}/aclp/hooks/{harness}?event=UserPromptSubmit"
+            ))
+            .json(&json!({
+                "session_id": format!("s-{harness}"),
+                "hook_event_name": "UserPromptSubmit",
+                "prompt": PROMPT,
+                "cwd": "/work/shop",
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{harness}: {e}"))
+            .text()
+            .await
+            .unwrap_or_default();
+        assert!(
+            body.contains("we never run migrations"),
+            "{harness}: {body}"
+        );
+    }
+    let seen = recalls.lock().map(|g| g.clone()).unwrap_or_default();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(seen.iter().all(|r| r["workspace"] == "shop"), "{seen:?}");
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn user_prompt_submit_injects_nothing_when_all_candidates_fall_below_inject_min_score() {
     let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
     let events_route = Arc::clone(&events);

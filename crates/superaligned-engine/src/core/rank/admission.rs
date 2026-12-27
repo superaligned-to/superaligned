@@ -19,6 +19,8 @@ use crate::core::types::{MemoryFile, MemoryFrontmatter};
 const KIND: [&str; 4] = ["status", "archived", "scope", "category"];
 const PLACE: &str = "workspace";
 const ENTITY: &str = "entityRef";
+const SUCCESSOR: &str = "supersededBy";
+const MAX_SUCCESSOR_HOPS: usize = 64;
 pub(super) const UNKNOWN: &str = "no such memory";
 
 type Kind = [Option<Value>; KIND.len()];
@@ -45,13 +47,14 @@ impl<T: Clone + Eq + Hash> Interned<T> {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Row {
     kind: usize,
     place: Option<usize>,
     entity: Option<usize>,
     from: f64,
     until: f64,
+    successor: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -101,6 +104,7 @@ impl AdmissionTable {
             until: effective_invalid_at(fm)
                 .and_then(parse_instant)
                 .unwrap_or(f64::INFINITY),
+            successor: name(fm, SUCCESSOR).map(str::to_owned),
         };
         self.rows.insert(id.to_owned(), row);
     }
@@ -140,7 +144,7 @@ impl PartialEq for AdmissionTable {
         let facts = |table: &Self, id: &str| {
             let row = table.rows.get(id)?;
             let sample = table.sample(Some(row.kind), row.place, row.entity);
-            Some((sample, row.from, row.until))
+            Some((sample, row.from, row.until, row.successor.clone()))
         };
         self.rows.len() == other.rows.len()
             && self
@@ -296,6 +300,14 @@ impl<'a> Admission<'a> {
             .rows
             .get(id)
             .map_or(Some(UNKNOWN), |row| self.dated(row, self.undated(row).seed))
+    }
+
+    #[must_use]
+    pub fn current_successor(&self, id: &str) -> Option<&str> {
+        let next = |id: &str| self.table.rows.get(id)?.successor.as_deref();
+        std::iter::successors(next(id), |id| next(id))
+            .take(MAX_SUCCESSOR_HOPS)
+            .find(|id| self.seed_rejection(id).is_none())
     }
 
     #[must_use]

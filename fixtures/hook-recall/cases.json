@@ -79,7 +79,7 @@
       "prompt": "How do we deploy the billing ledger service to production?"
     },
     "request": {
-      "prompt": "How do we deploy the billing ledger service to production?\nbilling",
+      "prompt": "How do we deploy the billing ledger service to production?",
       "sessionKey": "s-mixed",
       "limit": 8,
       "budgetTokens": 900,

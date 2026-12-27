@@ -66,12 +66,19 @@ impl SearchOutcome {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Credit<'a> {
+    Itself,
+    Successor(&'a str),
+    Nothing,
+}
+
 pub trait SearchBackend {
     fn search(&mut self, query: &SearchQuery) -> SearchOutcome;
-    fn search_where(
+    fn search_where<'a>(
         &mut self,
         query: &SearchQuery,
-        _allow: Option<&dyn Fn(&str) -> bool>,
+        _credit: Option<&dyn Fn(&str) -> Credit<'a>>,
     ) -> SearchOutcome {
         self.search(query)
     }

@@ -4074,7 +4074,6 @@ impl Hooks {
             });
         }
 
-        let query = self.sessions.query(id, &scrubbed_prompt);
         let mut context = Vec::new();
 
         if self.meta.include_playbooks {
@@ -4083,7 +4082,7 @@ impl Hooks {
                 let (playbook_entries, memory_items, scores) = self
                     .recall_candidates(
                         id,
-                        &query,
+                        &scrubbed_prompt,
                         self.meta
                             .inject_max_tokens
                             .saturating_add(self.meta.inject_playbook_max_tokens),
@@ -4217,7 +4216,7 @@ impl Hooks {
             if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
                 let already = self.effective_injected_ids(id);
                 let (_, memory_items, scores) = self
-                    .recall_candidates(id, &query, rem_tokens, &already, inj, false)
+                    .recall_candidates(id, &scrubbed_prompt, rem_tokens, &already, inj, false)
                     .await?;
                 let (packed_mems, mem_drops) =
                     pack_tracked(memory_items, rem_items, rem_tokens, rem_bytes);
@@ -4232,6 +4231,7 @@ impl Hooks {
         }
 
         if allow_curate {
+            let query = self.sessions.query(id, &scrubbed_prompt);
             self.curator
                 .trigger(self.build_curator_trigger(id, CuratorTriggerKind::Prompt, query));
         }
