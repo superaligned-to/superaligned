@@ -13,7 +13,7 @@ use crate::core::temporal::is_indexable;
 use crate::store::port::{StorageLike, StoreError};
 
 use super::read::check_deadline;
-use super::task_context::combine_query_with_task;
+use super::task_context::{TASK_SLOT_EVERY, combine_query_with_task};
 use super::{MemoryService, NodeView};
 use crate::service::fault::Fault;
 
@@ -105,6 +105,31 @@ pub struct Ranking {
     pub hits: Vec<Ranked>,
 }
 
+fn interleave_task_hits(own: Ranking, task: Ranking, limit: usize) -> Ranking {
+    let mut own = own.hits.into_iter();
+    let mut task = task.hits.into_iter();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut hits: Vec<Ranked> = Vec::new();
+    while hits.len() < limit {
+        let task_turn = (hits.len() + 1).is_multiple_of(TASK_SLOT_EVERY);
+        let mut unseen = |hit: &Ranked| seen.insert(hit.node.id.clone());
+        let next = if task_turn {
+            task.find(&mut unseen).or_else(|| own.find(&mut unseen))
+        } else {
+            own.find(&mut unseen).or_else(|| task.find(&mut unseen))
+        };
+        let Some(mut hit) = next else {
+            break;
+        };
+        if let Some(last) = hits.last() {
+            hit.score = hit.score.min(last.score);
+        }
+        hit.lexical_rank = Some(hits.len() + 1);
+        hits.push(hit);
+    }
+    Ranking { hits }
+}
+
 impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn search_lexical_with_task_context(
         &self,
@@ -116,21 +141,24 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         task_ctx: SearchTaskContext<'_>,
     ) -> Result<Ranking, Fault> {
         self.check_graph(p)?;
-        let effective = if task_ctx.use_task_context {
-            let now_ms = (self.clock.wall_ms)();
-            let actor = p.actor().origin().principal;
-            match self
-                .task_context
-                .latest(&actor, task_ctx.session_key, task_ctx.workspace, now_ms)
-            {
-                Some(task) => combine_query_with_task(text, &task),
-                None => text.to_owned(),
-            }
-        } else {
-            text.to_owned()
+        let own = self.search_lexical(p, view, text, limit, deadline).await?;
+        if !task_ctx.use_task_context {
+            return Ok(own);
+        }
+        let now_ms = (self.clock.wall_ms)();
+        let actor = p.actor().origin().principal;
+        let Some(combined) = self
+            .task_context
+            .prompt_for(&actor, task_ctx.session_key, task_ctx.workspace, now_ms)
+            .map(|task| combine_query_with_task(text, &task))
+            .filter(|combined| combined != text)
+        else {
+            return Ok(own);
         };
-        self.search_lexical(p, view, &effective, limit, deadline)
-            .await
+        let task = self
+            .search_lexical(p, view, &combined, limit, deadline)
+            .await?;
+        Ok(interleave_task_hits(own, task, limit))
     }
 
     pub async fn search_lexical(
@@ -676,6 +704,35 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             Ok(guard.1.clone())
         }
+    }
+
+    #[test]
+    fn task_hits_take_every_fifth_place_and_pages_stay_stable() {
+        let ranking = |prefix: &str, count: usize, top: f64| Ranking {
+            hits: (0..count)
+                .map(|i| Ranked {
+                    node: text_node(&format!("{prefix}{i}"), "text", None, None),
+                    score: top - i as f64,
+                    lexical_rank: Some(i + 1),
+                })
+                .collect(),
+        };
+        let ids = |limit: usize| -> Vec<String> {
+            let merged =
+                interleave_task_hits(ranking("own", 20, 30.0), ranking("task", 20, 90.0), limit);
+            assert!(merged.hits.windows(2).all(|w| w[0].score >= w[1].score));
+            merged.hits.into_iter().map(|h| h.node.id).collect()
+        };
+        assert_eq!(
+            ids(11),
+            [
+                "own0", "own1", "own2", "own3", "task0", "own4", "own5", "own6", "own7", "task1",
+                "own8"
+            ]
+        );
+        assert_eq!(ids(11)[..6], ids(6));
+        let empty = interleave_task_hits(Ranking::default(), ranking("task", 2, 9.0), 5);
+        assert_eq!(empty.hits.len(), 2);
     }
 
     fn text_node(

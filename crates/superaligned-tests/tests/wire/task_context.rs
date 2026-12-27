@@ -340,3 +340,87 @@ async fn task_context_bridges_prompt_record_to_off_target_mcp_recall_and_search(
 
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_from_another_session_or_workspace_does_not_change_recall_or_search() {
+    let (live, _dir) = start().await;
+    let port = live.port();
+    let ops: Vec<Value> = [
+        "We use pnpm here, not npm.",
+        "Please don't force push again.",
+        "The api runs on port 4000.",
+    ]
+    .iter()
+    .map(|text| {
+        json!({
+            "op": "write",
+            "content": text,
+            "category": "fact",
+            "origin": "explicit",
+            "status": "active"
+        })
+    })
+    .collect();
+    let (status, applied) = http_post(
+        port,
+        ADA_TOK,
+        "/v1/graphs/default/apply",
+        json!({"operations": ops}),
+    )
+    .await;
+    assert_eq!(status, 200, "{applied}");
+    let ids: Vec<String> = applied["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r["id"].as_str().map(str::to_owned))
+        .collect();
+    let record = async |session: &str, workspace: &str, prompt: &str| {
+        let (status, body) = http_post(
+            port,
+            ADA_TOK,
+            "/v1/graphs/default/recalls",
+            json!({
+                "prompt": prompt,
+                "sessionKey": session,
+                "workspace": workspace,
+                "taskContext": "record"
+            }),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+    };
+    let question = "should I use npm or pnpm?";
+    let off_topic =
+        "rewrite the billing email template with a friendlier tone and shorter paragraphs";
+
+    record("other", "elsewhere", off_topic).await;
+    record("other-2", "elsewhere", "can I force push the branch?").await;
+    for scope in [
+        json!({}),
+        json!({"workspace": "shop"}),
+        json!({"workspace": "elsewhere"}),
+        json!({"sessionKey": "mine", "workspace": "elsewhere"}),
+    ] {
+        let mut args = json!({"prompt": question, "withMemories": true});
+        for (k, v) in scope.as_object().into_iter().flatten() {
+            args[k] = v.clone();
+        }
+        let found = mcp_call(port, ADA_TOK, "recall", args).await;
+        assert_eq!(recall_ids(&found), ids[..1], "{scope}");
+    }
+    let searched = mcp_call(port, ADA_TOK, "search", json!({"query": "pnpm"})).await;
+    assert_eq!(search_ids(&searched), ids[..1]);
+
+    record("mine", "shop", "force push again").await;
+    let found = mcp_call(
+        port,
+        ADA_TOK,
+        "search",
+        json!({"query": "pnpm", "session_key": "mine"}),
+    )
+    .await;
+    assert_eq!(search_ids(&found), ids[..2]);
+
+    live.stop().await;
+}

@@ -64,6 +64,6 @@ pub use rank::{RankIn, RankOut, Stages};
 pub use read::{NodeQuery, NodeView};
 pub use search::{ArmedSearch, Ranked, Ranking, SearchTaskContext, snapshot};
 pub use task_context::{
-    MAX_ENTRIES_PER_ACTOR, MAX_TASK_PROMPT_CHARS, TASK_CONTEXT_TTL_MS, TaskContextRegistry,
-    combine_query_with_task,
+    MAX_ENTRIES_PER_ACTOR, MAX_TASK_PROMPT_CHARS, TASK_CONTEXT_TTL_MS, TASK_SLOT_EVERY,
+    TaskContextRegistry, combine_query_with_task,
 };
