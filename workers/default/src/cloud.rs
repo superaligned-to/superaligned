@@ -80,11 +80,15 @@ fn clip(s: &str, max: usize) -> &str {
     &s[..end]
 }
 
-fn part_id(graph: &str, session: &str, idx: usize, text: &str) -> String {
-    Sha256::digest(json!([graph, session, idx, text]).to_string())
+pub(crate) fn sha256_hex(text: &str) -> String {
+    Sha256::digest(text)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+fn part_id(graph: &str, session: &str, idx: usize, text: &str) -> String {
+    sha256_hex(&json!([graph, session, idx, text]).to_string())
 }
 
 #[derive(Clone, Debug)]

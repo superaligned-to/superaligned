@@ -784,6 +784,34 @@ async fn import_chunks_a_file_and_writes_it_as_memories() {
 }
 
 #[tokio::test]
+async fn a_changed_file_is_imported_again_and_an_unchanged_one_is_a_replay() {
+    let (url, calls) = engine().await;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let file = dir.join("notes.md");
+    let path = file.display().to_string();
+    let config = cfg(&url, &dir, Duration::from_secs(1));
+    for text in [
+        "Deploys happen on Friday.",
+        "Deploys happen on Friday.",
+        "Deploys happen on Monday.",
+    ] {
+        std::fs::write(&file, text).unwrap_or_else(|e| panic!("{e}"));
+        superaligned_worker::import(&config, "ops", std::slice::from_ref(&path))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let keys: Vec<Value> = seen(&calls, "/v1/graphs/ops/apply")
+        .iter()
+        .map(|m| m["idempotency_key"].clone())
+        .collect();
+    assert_eq!(keys.len(), 3);
+    assert_eq!(keys[0], keys[1]);
+    assert_ne!(keys[1], keys[2]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn import_with_session_key_and_workspace_tags_chunks() {
     let (url, calls) = engine().await;
     let dir = tmp();

@@ -360,7 +360,8 @@ async fn passthrough_writes_each_turn_as_a_memory_through_apply() {
     assert_eq!(ops[0]["workspace"], "atlas");
     assert_eq!(ops[0]["condition"], "if_absent_by_hash");
     assert_eq!(ops[1]["content"], "Noted.");
-    assert_eq!(applies[0].1["idempotency_key"], "worker:default:s1:t1:t2");
+    let key = applies[0].1["idempotency_key"].as_str().unwrap_or_default();
+    assert!(key.starts_with("worker:default:s1:t1:t2:"), "{key}");
 }
 
 #[tokio::test]

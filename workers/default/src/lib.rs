@@ -380,12 +380,14 @@ impl Worker {
             return Ok(());
         }
         let op_count = ops.len() as i64;
-        let mut batch = ApplyBatch::new(ops)
-            .idempotency_key(format!("worker:{graph}:{key}:{id}"))
-            .session_key(key);
+        let mut batch = ApplyBatch::new(ops).session_key(key);
         if let Some(a) = agent {
             batch = batch.agent(a);
         }
+        let body = serde_json::to_string(&batch).map_err(|e| format!("apply: {e}"))?;
+        let mut hash = cloud::sha256_hex(&body);
+        hash.truncate(16);
+        batch = batch.idempotency_key(format!("worker:{graph}:{key}:{id}:{hash}"));
         let client = telemetry::attach_traceparent(&self.client);
         telemetry::in_span_result(
             "worker.engine_write",
