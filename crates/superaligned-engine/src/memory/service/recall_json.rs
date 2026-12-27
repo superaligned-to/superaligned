@@ -65,6 +65,7 @@ fn dropped<'a>(list: impl IntoIterator<Item = &'a DroppedCandidate>) -> Value {
 
 fn trace(t: &RecallTrace) -> Value {
     obj(vec![
+        ("queryWords", n(t.query_words as f64)),
         ("lexical", hits(&t.lexical)),
         ("merged", hits(&t.merged)),
         ("walk", walk(&t.walk)),
@@ -80,6 +81,7 @@ fn compact_trace(t: &RecallTrace) -> Value {
         .iter()
         .filter(|d| d.reason == "below_relevance_threshold");
     obj(vec![
+        ("queryWords", n(t.query_words as f64)),
         ("dropped", dropped(below)),
         ("selected", scored(&t.selected)),
     ])

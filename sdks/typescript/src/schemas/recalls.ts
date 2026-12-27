@@ -107,6 +107,7 @@ export const RecallResult = Schema.Struct({
   telemetry: Schema.optionalKey(RecallTelemetry),
   trace: Schema.optionalKey(
     Schema.Struct({
+      queryWords: Schema.optionalKey(Schema.Int),
       lexical: scored,
       merged: scored,
       walk: scored,

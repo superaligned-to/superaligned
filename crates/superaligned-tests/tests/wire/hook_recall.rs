@@ -34,11 +34,14 @@ fn shape(answer: &Value, names: &BTreeMap<String, String>) -> Value {
             })
             .collect()
     };
-    let trace: BTreeMap<&String, Vec<(String, Value)>> = answer["trace"]
+    let trace: BTreeMap<&String, Value> = answer["trace"]
         .as_object()
         .into_iter()
         .flatten()
-        .map(|(k, v)| (k, ids(v)))
+        .map(|(k, v)| match v {
+            Value::Array(_) => (k, json!(ids(v))),
+            count => (k, count.clone()),
+        })
         .collect();
     json!({
         "memories": ids(&answer["memories"]),

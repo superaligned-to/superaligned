@@ -413,6 +413,8 @@ pub struct ScoredId {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[non_exhaustive]
 pub struct Trace {
+    #[serde(default, rename = "queryWords")]
+    pub query_words: Option<u32>,
     #[serde(default)]
     pub lexical: Vec<ScoredId>,
     #[serde(default)]

@@ -863,14 +863,15 @@ async fn user_prompt_submit_caps_strong_candidates_at_default_items_and_tokens()
 }
 
 #[tokio::test]
-async fn user_prompt_submit_recalls_with_the_prompt_alone_and_adds_no_one_word_match() {
+async fn a_one_word_match_is_added_only_for_a_question_with_one_meaningful_word() {
     const PROMPT: &str = "it's 2pm, can I run the migration now?";
     let recalls: Arc<Mutex<Vec<Value>>> = Arc::default();
     let sink = Arc::clone(&recalls);
     let engine_router = Router::new().route(
         "/v1/graphs/{graph}/recalls",
         post(move |Json(body): Json<Value>| async move {
-            let memories = if body["prompt"] == PROMPT {
+            let query_words = if body["prompt"] == PROMPT { 4 } else { 1 };
+            let memories = if body["workspace"] == "shop" {
                 json!([
                     {"id": "mem-word", "content": "we run every morning"},
                     {"id": "mem-rule", "content": "we never run migrations before 6pm"},
@@ -889,7 +890,7 @@ async fn user_prompt_submit_recalls_with_the_prompt_alone_and_adds_no_one_word_m
                 "omitted": [],
                 "settings": {},
                 "memories": memories,
-                "trace": {"dropped": [], "selected": [
+                "trace": {"queryWords": query_words, "dropped": [], "selected": [
                     {"id": "mem-word", "score": 1.6, "matchedWords": 1},
                     {"id": "mem-rule", "score": 1.5, "matchedWords": 2},
                     {"id": "mem-linked", "score": 1.4}
@@ -923,15 +924,24 @@ async fn user_prompt_submit_recalls_with_the_prompt_alone_and_adds_no_one_word_m
         .tls_backend_preconfigured(superaligned_worker::tls_config())
         .build()
         .unwrap_or_else(|e| panic!("{e}"));
-    for harness in ["claude-code", "codex"] {
+    for (idx, (harness, prompt, one_word)) in [
+        ("claude-code", PROMPT, false),
+        ("codex", PROMPT, false),
+        ("claude-code", "when does it run?", true),
+        ("codex", "when does it run?", true),
+        ("claude-code", "make it run", false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let body = http
             .post(format!(
                 "http://{aclp_addr}/aclp/hooks/{harness}?event=UserPromptSubmit"
             ))
             .json(&json!({
-                "session_id": format!("s-{harness}"),
+                "session_id": format!("s-{idx}"),
                 "hook_event_name": "UserPromptSubmit",
-                "prompt": PROMPT,
+                "prompt": prompt,
                 "cwd": "/work/shop",
             }))
             .send()
@@ -944,10 +954,15 @@ async fn user_prompt_submit_recalls_with_the_prompt_alone_and_adds_no_one_word_m
             body.contains("we never run migrations") && body.contains("Dana approves"),
             "{harness}: {body}"
         );
-        assert!(!body.contains("every morning"), "{harness}: {body}");
+        assert_eq!(
+            body.contains("every morning"),
+            one_word,
+            "{harness} {prompt}: {body}"
+        );
     }
     let seen = recalls.lock().map(|g| g.clone()).unwrap_or_default();
-    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen.len(), 5, "{seen:?}");
+    assert_eq!(seen[0]["prompt"], PROMPT);
     assert!(seen.iter().all(|r| r["workspace"] == "shop"), "{seen:?}");
 
     let _ = stop_tx.send(());

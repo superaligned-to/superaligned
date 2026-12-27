@@ -1055,7 +1055,11 @@ mod tests {
         assert_eq!(full["trace"]["selected"][0]["matchedWords"], num(4.0));
         assert_eq!(
             compact["trace"],
-            serde_json::json!({"dropped": [weak], "selected": full["trace"]["selected"]})
+            serde_json::json!({
+                "queryWords": full["trace"]["queryWords"],
+                "dropped": [weak],
+                "selected": full["trace"]["selected"]
+            })
         );
         assert_eq!(compact["memories"], full["memories"]);
         assert_eq!(compact["telemetry"], full["telemetry"]);
