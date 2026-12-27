@@ -12,7 +12,8 @@ use crate::store::postgres::embeddings::{CHECKED, LABEL};
 use crate::store::postgres::vectors::{Packed, Scan, row_packed, top, top_entities};
 use crate::store::postgres::{Backend, store_error};
 
-const MAX_BYTES: u64 = 192 * 1024 * 1024;
+const MEGABYTE: u64 = 1024 * 1024;
+const DEFAULT_MEGABYTES: u32 = 512;
 const ROW_BYTES: usize = 160;
 const OVERLAP_US: i64 = 60_000_000;
 
@@ -96,24 +97,33 @@ struct Slot {
 }
 
 pub(super) struct HeldVectors {
-    max: u64,
+    max: AtomicU64,
     tick: AtomicU64,
     slots: Mutex<HashMap<(String, String), Arc<Slot>>>,
 }
 
 impl Default for HeldVectors {
     fn default() -> Self {
-        Self::new(MAX_BYTES)
+        Self::new(u64::from(DEFAULT_MEGABYTES) * MEGABYTE)
     }
 }
 
 impl HeldVectors {
     fn new(max: u64) -> Self {
         Self {
-            max,
+            max: AtomicU64::new(max),
             tick: AtomicU64::new(0),
             slots: Mutex::default(),
         }
+    }
+
+    pub(super) fn limit(&self, megabytes: u32) {
+        self.max
+            .store(u64::from(megabytes) * MEGABYTE, Ordering::Relaxed);
+    }
+
+    fn max(&self) -> u64 {
+        self.max.load(Ordering::Relaxed)
     }
 
     fn slot(&self, schema: &str, model_id: &str) -> Arc<Slot> {
@@ -132,7 +142,7 @@ impl HeldVectors {
             .values()
             .map(|s| s.bytes.load(Ordering::Relaxed))
             .sum();
-        while total > self.max {
+        while total > self.max() {
             let oldest = slots
                 .iter()
                 .filter(|(_, s)| !Arc::ptr_eq(s, keep) && s.bytes.load(Ordering::Relaxed) > 0)
@@ -322,7 +332,7 @@ impl Backend {
             c.at = at;
             return Ok(c.set.clone());
         }
-        let set = Set::after(client, model_id, &stamp, cur.as_ref(), held.max)
+        let set = Set::after(client, model_id, &stamp, cur.as_ref(), held.max())
             .await?
             .map(Arc::new);
         slot.bytes
@@ -367,6 +377,19 @@ mod tests {
         let c = filled(&held, "c", 40);
         held.trim(&c);
         assert_eq!(graphs(&held), ["a", "c"]);
+    }
+
+    #[test]
+    fn two_large_graphs_stay_held_when_the_limit_allows_both() {
+        let held = HeldVectors::default();
+        let bytes = 50_000 * (1536 * 2 + ROW_BYTES as u64);
+        filled(&held, "a", bytes);
+        let b = filled(&held, "b", bytes);
+        held.trim(&b);
+        assert_eq!(graphs(&held), ["a", "b"]);
+        held.limit(192);
+        held.trim(&b);
+        assert_eq!(graphs(&held), ["b"]);
     }
 
     #[test]

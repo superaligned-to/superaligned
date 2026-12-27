@@ -35,7 +35,7 @@ const LOG_LEVELS: [&str; 3] = ["error", "warn", "info"];
 
 const AUTH_MODES: [&str; 2] = ["none", "tokens"];
 
-pub(crate) const FIELDS: [Field; 15] = [
+pub(crate) const FIELDS: [Field; 16] = [
     Field {
         key: "listen_address",
         default: Default::Str("127.0.0.1"),
@@ -82,6 +82,14 @@ pub(crate) const FIELDS: [Field; 15] = [
     Field {
         key: "projection_memory_mb",
         default: Default::Int(4096),
+        validator: Validator::Intish {
+            min: 1,
+            max: 1_048_576,
+        },
+    },
+    Field {
+        key: "vector_memory_mb",
+        default: Default::Int(512),
         validator: Validator::Intish {
             min: 1,
             max: 1_048_576,

@@ -168,6 +168,7 @@ pub async fn boot(cfg: Config, opts: BootOpts) -> Result<Booted, BootError> {
     })
     .await
     .map_err(fail)?;
+    store.limit_vector_memory(cfg.vector_memory_mb);
     let accounts = match cfg.auth_mode {
         AuthMode::None => None,
         AuthMode::Tokens => {

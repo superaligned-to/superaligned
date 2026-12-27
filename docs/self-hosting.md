@@ -147,6 +147,7 @@ For `superaligned-worker`, set `SUPERALIGNED_WORKER_TOKEN` to require `Authoriza
 | `SUPERALIGNED_PG_POOL_MAX`           | `10`                  | Largest connection pool, 4 to 1000                                                                                         |
 | `SUPERALIGNED_HTTP_MAX_CONNECTIONS`  | `64`                  | Open HTTP connections, 1 to 65535                                                                                          |
 | `SUPERALIGNED_PROJECTION_MEMORY_MB`  | `4096`                | Megabytes of in-memory projections across all graphs, 1 to 1048576                                                         |
+| `SUPERALIGNED_VECTOR_MEMORY_MB`      | `512`                 | Megabytes of in-memory embedding vectors across all graphs, 1 to 1048576                                                   |
 | `SUPERALIGNED_LOG_LEVEL`             | `info`                | `error`, `warn`, or `info`; see [Logs](#logs)                                                                              |
 | `SUPERALIGNED_EMBEDDINGS_MODE`       | `off`                 | `off`, `ollama`, or `openai`. Anything but `off` turns semantic recall on                                                  |
 | `SUPERALIGNED_EMBEDDINGS_BASE_URL`   | by mode               | OpenAI-compatible `/v1` endpoint. `https://api.openai.com/v1` for `openai`, `http://127.0.0.1:11434/v1` for `ollama`       |

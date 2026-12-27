@@ -46,6 +46,7 @@ const SERVER_CONFIG_KEYS: &[&str] = &[
     "pg_pool_max",
     "http_max_connections",
     "projection_memory_mb",
+    "vector_memory_mb",
     "users",
     "tokens",
 ];

@@ -107,6 +107,7 @@ Both local setups use role `memory` and database `superaligned`. A local cluster
 | `SUPERALIGNED_PG_POOL_MAX`           | `pg_pool_max`               | `10`                  |
 | `SUPERALIGNED_HTTP_MAX_CONNECTIONS`  | `http_max_connections`      | `64`                  |
 | `SUPERALIGNED_PROJECTION_MEMORY_MB`  | `projection_memory_mb`      | `4096`                |
+| `SUPERALIGNED_VECTOR_MEMORY_MB`      | `vector_memory_mb`          | `512`                 |
 | `SUPERALIGNED_EMBEDDINGS_MODE`       | `embeddings.mode`           | `off`                 |
 | `SUPERALIGNED_EMBEDDINGS_BASE_URL`   | `embeddings.base_url`       | by mode               |
 | `SUPERALIGNED_EMBEDDINGS_MODEL`      | `embeddings.model`          | none                  |
@@ -130,6 +131,7 @@ Recall and graph reads serve the current revision of each graph from an in-memor
 | Key                    | Default | Meaning                                                                            |
 | ---------------------- | ------- | ---------------------------------------------------------------------------------- |
 | `projection_memory_mb` | `4096`  | Megabytes of projections kept in memory across all graphs, 1 to 1048576; read-only |
+| `vector_memory_mb`     | `512`   | Megabytes of embedding vectors kept in memory across all graphs, 1 to 1048576. 512 holds about 165,000 vectors of 1,536 numbers. The vectors of a graph that does not fit are read from the database on each recall; read-only |
 
 When total estimated projection memory exceeds the budget, the least recently used graph's projection is evicted and rebuilt on its next read. Historical `revision` reads are answered directly from PostgreSQL without building an in-memory projection.
 
