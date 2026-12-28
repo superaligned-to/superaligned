@@ -12,6 +12,7 @@ pub mod json;
 pub mod log;
 pub mod ontology;
 pub mod rank;
+pub mod redact;
 pub mod scrub;
 pub mod search;
 pub mod source;
