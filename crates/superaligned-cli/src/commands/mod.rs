@@ -1,5 +1,7 @@
 pub mod auth;
 mod auth_page;
+#[cfg(any(unix, test))]
+pub mod cloud_wizard;
 pub mod config;
 pub mod consolidate;
 pub mod doctor;

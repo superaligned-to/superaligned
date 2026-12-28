@@ -17,13 +17,15 @@ use crate::commands::init::{
     DEFAULT_LISTEN_PORT, WorkerProviderChoice, default_cloud_provider_for,
     write_worker_config_preserving,
 };
-use crate::commands::init_wizard::{choose_worker_provider, signed_out_hint};
+use crate::commands::init_wizard::signed_out_hint;
 use crate::commands::install::run_install;
 use crate::commands::service::{restart_worker_or_migrate, services_installed};
 use crate::commands::tool::DEFAULT_URL;
 use crate::commands::worker::{check_worker_learns_in_cloud, load_worker_config_summary_in};
 use crate::harness::aclp::{is_hook_installed, worker_config_path};
+use crate::harness::detect::display_name;
 use crate::harness::instructions;
+use crate::harness::plan::{CloudLogin, cloud_login, is_harness_id};
 use crate::install_paths::{default_url, normalize_server_url};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
@@ -47,13 +49,13 @@ pub(crate) struct CloudSwitchOptions {
     pub provider_choice: Option<WorkerProviderChoice>,
     pub harness_model: Option<String>,
     pub force_worker_config: bool,
-    pub choose_provider: bool,
 }
 
 pub(crate) struct CloudSwitchOutcome {
     pub profile: CloudProfile,
     pub out: Vec<String>,
     pub reconnected: Vec<String>,
+    pub was_active: bool,
 }
 
 pub(crate) struct LocalSwitchOutcome {
@@ -124,7 +126,7 @@ fn read_loopback_service_url(path: &Path) -> Option<String> {
     .then_some(normalized)
 }
 
-fn is_loopback_url_reachable(url: &str) -> bool {
+pub(crate) fn is_loopback_url_reachable(url: &str) -> bool {
     let Ok(parsed) = Url::parse(url) else {
         return false;
     };
@@ -220,7 +222,7 @@ pub(crate) fn set_worker_server_url(home: &str, url: &str) -> Result<bool, Strin
     Ok(true)
 }
 
-fn connected_harnesses(sys: &Sys) -> Vec<&'static str> {
+pub(crate) fn connected_harnesses(sys: &Sys) -> Vec<&'static str> {
     let read_file = |p: &str| std::fs::read_to_string(p).ok();
     let mut ids: Vec<&'static str> = installed(&sys.home, &sys.env, &read_file)
         .into_iter()
@@ -297,6 +299,37 @@ fn reconnect_harnesses(
     (reconnected, warnings)
 }
 
+pub(crate) fn sign_in_steps<'a>(
+    ids: impl IntoIterator<Item = &'a str>,
+) -> Vec<(&'static str, String)> {
+    ids.into_iter()
+        .filter(|id| is_harness_id(id))
+        .filter_map(|id| {
+            let how = match cloud_login(id) {
+                CloudLogin::Session => return None,
+                CloudLogin::Command(login) => login,
+                CloudLogin::Browser => "approve it in the browser when it asks".to_owned(),
+            };
+            Some((display_name(id)?, how))
+        })
+        .collect()
+}
+
+fn sign_in_line(outcome: &CloudSwitchOutcome) -> Option<String> {
+    let steps = sign_in_steps(outcome.reconnected.iter().map(String::as_str));
+    if outcome.was_active || steps.is_empty() {
+        return None;
+    }
+    let steps: Vec<String> = steps
+        .into_iter()
+        .map(|(name, how)| format!("{name}: {how}"))
+        .collect();
+    Some(format!(
+        "sign in once in each agent, if you have not yet: {}",
+        steps.join(" | ")
+    ))
+}
+
 async fn restart_worker_line(mode: &str, explicit_config: Option<&str>, sys: &Sys) -> String {
     if !services_installed(sys).1 {
         return format!("worker: -> {mode}");
@@ -365,7 +398,6 @@ pub(crate) async fn switch_to_cloud(
     if !worker_exists || opts.force_worker_config || opts.provider_choice.is_some() {
         let choice = match &opts.provider_choice {
             Some(choice) => choice.clone(),
-            None if opts.choose_provider => choose_worker_provider(sys).await.map_err(undo)?,
             None => default_cloud_provider_for(sys),
         };
         if choice == WorkerProviderChoice::Cloud
@@ -388,9 +420,7 @@ pub(crate) async fn switch_to_cloud(
             if worker_exists { "updated" } else { "wrote" },
             worker_path.display()
         ));
-        if let WorkerProviderChoice::Harness(name) = &choice
-            && !opts.choose_provider
-        {
+        if let WorkerProviderChoice::Harness(name) = &choice {
             out.extend(signed_out_hint(name, sys));
         }
     }
@@ -420,6 +450,30 @@ pub(crate) async fn switch_to_cloud(
         profile,
         out,
         reconnected,
+        was_active,
+    })
+}
+
+pub(crate) struct LocalAgents {
+    pub reconnected: Vec<String>,
+    pub warnings: Vec<String>,
+    pub worker_updated: bool,
+}
+
+pub(crate) fn point_to_local(
+    local_url: &str,
+    connect_all: bool,
+    cfg: Option<&Config>,
+    sys: &Sys,
+) -> Result<LocalAgents, String> {
+    cloud::set_active(&sys.home, false)?;
+    let worker_updated = set_worker_server_url(&sys.home, local_url)?;
+    let (reconnected, warnings) =
+        reconnect_harnesses(local_url, connect_all, false, false, cfg, sys);
+    Ok(LocalAgents {
+        reconnected,
+        warnings,
+        worker_updated,
     })
 }
 
@@ -434,9 +488,8 @@ pub(crate) async fn switch_to_local(
         ]));
     };
 
-    if let Err(e) = cloud::set_active(&sys.home, false) {
-        return Err(CommandResult::fail(vec![e]));
-    }
+    let agents = point_to_local(&local_url, connect_all, cfg.as_ref(), sys)
+        .map_err(|e| CommandResult::fail(vec![e]))?;
 
     let learning_off = load_worker_config_summary_in(&sys.home, &Env::new())
         .is_ok_and(|w| w.provider == "cloud")
@@ -446,15 +499,8 @@ pub(crate) async fn switch_to_local(
         .map(|msg| format!("learning: off, {msg}"))
         .collect();
 
-    let worker_updated = match set_worker_server_url(&sys.home, &local_url) {
-        Ok(updated) => updated,
-        Err(e) => return Err(CommandResult::fail(vec![e])),
-    };
-
-    let (reconnected, warnings) =
-        reconnect_harnesses(&local_url, connect_all, false, false, cfg.as_ref(), sys);
-    out.extend(warnings);
-    if worker_updated {
+    out.extend(agents.warnings);
+    if agents.worker_updated {
         out.push(restart_worker_line("local", explicit_config, sys).await);
     }
     if !is_loopback_url_reachable(&local_url) {
@@ -472,7 +518,7 @@ pub(crate) async fn switch_to_local(
         url: local_url,
         learning_off,
         out,
-        reconnected,
+        reconnected: agents.reconnected,
     })
 }
 
@@ -595,6 +641,7 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                     &profile_for_mig.url,
                     explicit_config,
                     sys,
+                    |_| {},
                 )
                 .await
                 {
@@ -614,7 +661,6 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                     provider_choice: None,
                     harness_model: None,
                     force_worker_config: false,
-                    choose_provider: false,
                 };
                 let outcome = match switch_to_cloud(&opts, explicit_config, sys).await {
                     Ok(v) => v,
@@ -643,6 +689,7 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                 if !outcome.reconnected.is_empty() {
                     lines.push(format!("reconnected: {}", outcome.reconnected.join(", ")));
                 }
+                lines.extend(sign_in_line(&outcome));
                 lines.extend(outcome.out);
                 return CommandResult::ok(lines);
             }
@@ -659,7 +706,6 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                 provider_choice: None,
                 harness_model: None,
                 force_worker_config: false,
-                choose_provider: false,
             };
             let outcome = match switch_to_cloud(&opts, explicit_config, sys).await {
                 Ok(v) => v,
@@ -676,6 +722,7 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                     serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
                 return CommandResult::ok(vec![text]);
             }
+            let sign_in = sign_in_line(&outcome);
             let mut lines = Vec::new();
             let mut trailing = Vec::new();
             for line in outcome.out {
@@ -692,6 +739,7 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
             if !outcome.reconnected.is_empty() {
                 lines.push(format!("reconnected: {}", outcome.reconnected.join(", ")));
             }
+            lines.extend(sign_in);
             lines.extend(trailing);
             CommandResult::ok(lines)
         }
@@ -772,6 +820,15 @@ mod tests {
         std::fs::write(dir.join("config.toml"), body).unwrap_or_else(|e| panic!("{e}"));
     }
 
+    #[test]
+    fn sign_in_steps_name_only_agents_that_sign_in_themselves() {
+        let steps = sign_in_steps(["claude-code", "codex", "cursor", "plasma", "pi"]);
+        let names: Vec<&str> = steps.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, ["Claude Code", "Codex", "Cursor"]);
+        assert_eq!(steps[0].1, "/mcp");
+        assert_eq!(steps[1].1, "codex mcp login superaligned");
+    }
+
     #[tokio::test]
     async fn cloud_local_cloud_roundtrip_logs_in_once_and_clears_bearer_and_worker_url_in_local() {
         let me_hits = Arc::new(AtomicUsize::new(0));
@@ -843,6 +900,14 @@ mod tests {
         .await;
         assert_eq!(first_cloud.exit_code, 0, "{:?}", first_cloud.err);
         assert_eq!(me_hits.load(Ordering::SeqCst), 1);
+        assert!(
+            first_cloud
+                .out
+                .iter()
+                .any(|l| l.ends_with("Claude Code: /mcp | Codex: codex mcp login superaligned")),
+            "{:?}",
+            first_cloud.out
+        );
         assert!(
             !first_cloud
                 .out

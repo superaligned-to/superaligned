@@ -63,6 +63,7 @@ Run this script as a normal user, or install as root without setup:
   curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
 
 Then run one of these:
+  ${INSTALL_DIR}/superaligned init --cloud
   ${INSTALL_DIR}/superaligned init --docker
   ${INSTALL_DIR}/superaligned init --database-url <url>
 MSG

@@ -130,7 +130,7 @@ fn superaligned_binary_exposes_version_and_help() {
             help_text.contains("Usage:\n  superaligned <command> [options]"),
             "{help_text}"
         );
-        assert!(help_text.contains("Set up local storage, config, and worker"));
+        assert!(help_text.contains("Set up memory on this computer or in the cloud"));
         assert!(!help_text.contains("PG18"));
         let hook_help = t.run(bin, &["hook", "--help"]);
         assert!(

@@ -33,7 +33,7 @@ const TOP: &[(&str, Rows)] = &[
                 "migrate <target>",
                 "Migrate local memory graphs to Superaligned Cloud",
             ),
-            ("init", "Set up local storage, config, and worker"),
+            ("init", "Set up memory on this computer or in the cloud"),
             (
                 "config [action]",
                 "Inspect, toggle, and tune engine and worker features",
@@ -286,13 +286,13 @@ pub fn page(topic: &str) -> Option<Page> {
     Some(match topic {
         "init" => Page {
             usage: &["init [options]", "init --cloud [options]"],
-            about: "Set up local PostgreSQL storage, write config.toml, and configure the memory extraction worker. Pass --cloud to configure Personal Cloud and its worker instead of local PostgreSQL.",
+            about: "Set up memory for your agents. In a terminal it asks first whether memories are kept on this computer or in Superaligned Cloud, and moves the agents that are already connected. With flags it asks nothing: --yes uses local PostgreSQL, --cloud --yes uses Superaligned Cloud.",
             sections: &[(
                 "Options",
                 &[
                     (
                         "--cloud",
-                        "Initialize Personal Cloud mode and worker service",
+                        "Use Superaligned Cloud and skip the first question",
                     ),
                     ("--url <url>", "Cloud server URL (with --cloud)"),
                     ("--token <token>", "Personal API token (with --cloud)"),

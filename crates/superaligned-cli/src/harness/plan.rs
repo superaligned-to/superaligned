@@ -423,27 +423,40 @@ fn cloud_entry(opts: &InstallOpts, mcp_url: &str) -> Value {
     entry
 }
 
-fn cloud_note(harness: &str) -> String {
-    let login = match harness {
-        h if BRIDGED.contains(&h) => {
-            return format!(
-                "{harness} reaches Superaligned Cloud through `superaligned mcp {harness}`, which uses your `superaligned login` session."
-            );
-        }
-        "claude-code" => "/mcp".to_owned(),
-        "copilot-cli" => format!("/mcp auth {MCP_NAME}"),
-        "omp" => format!("/mcp reauth {MCP_NAME}"),
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CloudLogin {
+    Session,
+    Command(String),
+    Browser,
+}
+
+#[must_use]
+pub fn cloud_login(harness: &str) -> CloudLogin {
+    match harness {
+        h if BRIDGED.contains(&h) => CloudLogin::Session,
+        "claude-code" => CloudLogin::Command("/mcp".to_owned()),
+        "copilot-cli" => CloudLogin::Command(format!("/mcp auth {MCP_NAME}")),
+        "omp" => CloudLogin::Command(format!("/mcp reauth {MCP_NAME}")),
         "codex" | "hermes" | "openclaw" | "devin-cli" => {
             let bin = harness.trim_end_matches("-cli");
-            format!("{bin} mcp login {MCP_NAME}")
+            CloudLogin::Command(format!("{bin} mcp login {MCP_NAME}"))
         }
-        _ => {
-            return format!(
-                "{harness} signs in to Superaligned Cloud on its own; approve it in the browser when it asks."
-            );
+        _ => CloudLogin::Browser,
+    }
+}
+
+fn cloud_note(harness: &str) -> String {
+    match cloud_login(harness) {
+        CloudLogin::Session => format!(
+            "{harness} reaches Superaligned Cloud through `superaligned mcp {harness}`, which uses your `superaligned login` session."
+        ),
+        CloudLogin::Command(login) => {
+            format!("{harness} signs in to Superaligned Cloud on its own; start it with `{login}`.")
         }
-    };
-    format!("{harness} signs in to Superaligned Cloud on its own; start it with `{login}`.")
+        CloudLogin::Browser => format!(
+            "{harness} signs in to Superaligned Cloud on its own; approve it in the browser when it asks."
+        ),
+    }
 }
 
 #[must_use]

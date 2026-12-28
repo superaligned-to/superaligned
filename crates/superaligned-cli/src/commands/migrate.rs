@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use superaligned_migrate::{
@@ -820,7 +820,6 @@ async fn finish_with_optional_switch(
             provider_choice: None,
             harness_model: None,
             force_worker_config: false,
-            choose_provider: false,
         };
         let outcome = match switch_to_cloud(&switch_opts, explicit_config, sys).await {
             Ok(v) => v,
@@ -861,11 +860,18 @@ async fn finish_with_optional_switch(
     CommandResult::ok(format_report_human(&report, sw_ref))
 }
 
-pub(crate) async fn migrate_local_to_cloud_for_use(
+pub(crate) struct LocalToCloud {
+    pub plan: MigrationPlan,
+    bearer: Bearer,
+    checkpoint_dir: PathBuf,
+    local_token: Option<String>,
+}
+
+pub(crate) async fn plan_local_to_cloud(
     target_url: &str,
     explicit_config: Option<&str>,
     sys: &Sys,
-) -> Result<MigrationReport, String> {
+) -> Result<LocalToCloud, String> {
     let local_url =
         validate_endpoint_url(&local_base_url(explicit_config, sys)).map_err(|e| e.to_string())?;
     let valid_target = validate_endpoint_url(target_url).map_err(|e| e.to_string())?;
@@ -877,18 +883,33 @@ pub(crate) async fn migrate_local_to_cloud_for_use(
         EndpointConfig::new(valid_target, None),
     );
     opts.checkpoint_dir = Some(checkpoint_dir.clone());
-    let mut migration_plan = with_token(&bearer, async |token| {
+    let plan = with_token(&bearer, async |token| {
         opts.target.token = token;
         plan(&opts, |_| {}).await
     })
     .await
     .map_err(|e| e.to_string())?;
-    execute_with_token(
-        &mut migration_plan,
-        &bearer,
-        &checkpoint_dir,
+    Ok(LocalToCloud {
+        plan,
+        bearer,
+        checkpoint_dir,
         local_token,
-        |_| {},
+    })
+}
+
+pub(crate) async fn migrate_local_to_cloud_for_use(
+    target_url: &str,
+    explicit_config: Option<&str>,
+    sys: &Sys,
+    on_event: impl FnMut(MigrateEvent),
+) -> Result<MigrationReport, String> {
+    let mut found = plan_local_to_cloud(target_url, explicit_config, sys).await?;
+    execute_with_token(
+        &mut found.plan,
+        &found.bearer,
+        &found.checkpoint_dir,
+        found.local_token,
+        on_event,
     )
     .await
     .map_err(|e| e.to_string())
@@ -896,7 +917,6 @@ pub(crate) async fn migrate_local_to_cloud_for_use(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use aclp_hooks::cloud::now_secs;

@@ -71,7 +71,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.ps1 | iex
 ```
 
-This installs the `superaligned` command, sets up a local database in `~/.superaligned`, and connects the AI tools you already have. Setup asks a few questions, and Enter picks the recommended answer.
+This installs the `superaligned` command and connects the AI tools you already have. Setup first asks where they keep their memory: on this computer, in a local database in `~/.superaligned`, or in Superaligned Cloud. Enter picks the recommended answer. Run `superaligned init` again to change your mind: your connected tools move along, and local memories can be copied to the cloud.
 
 When it's done, restart your tools and run `superaligned doctor`. If it says the worker is not reachable, run `superaligned service install`.
 
@@ -100,7 +100,7 @@ superaligned service install
 superaligned connect --all
 ```
 
-No systemd, for example in a container or on some WSL setups? Keep `superaligned serve` and `superaligned-worker` running instead of `superaligned service install`. Without the worker, your tools don't save or look up memories on their own. With Personal Cloud, `superaligned service install` runs only the worker. Local storage needs a normal user. As root, install with `SUPERALIGNED_NO_PROMPT=1` as above, then run `superaligned init --docker` or `superaligned init --database-url <url>` instead of `superaligned init --yes`.
+No systemd, for example in a container or on some WSL setups? Keep `superaligned serve` and `superaligned-worker` running instead of `superaligned service install`. Without the worker, your tools don't save or look up memories on their own. With Personal Cloud, `superaligned service install` runs only the worker. Local storage needs a normal user. As root, install with `SUPERALIGNED_NO_PROMPT=1` as above, then run `superaligned init --cloud`, `superaligned init --docker` or `superaligned init --database-url <url>` instead of `superaligned init --yes`.
 
 ## Agent setup prompt
 
@@ -139,7 +139,7 @@ No. Superaligned is an agent memory product by Superaligned S.r.l. The name is a
 - **Automatic capture & injection via [ACLP](https://github.com/superaligned-to/aclp):** [ACLP (Agent Context Lifecycle Protocol)](https://github.com/superaligned-to/aclp) is the open lifecycle hook protocol Superaligned uses to inject relevant context before prompts and tool calls, observe session turns, and trigger memory extraction on compaction or session end without per-harness glue code. [`superaligned-worker`](docs/worker.md) serves `/aclp` and `/aclp/hooks/*`, deduplicates injected memories per session, runs an optional async context curator (`tool.requested` / `PreToolUse`), and extracts memories with your configured LLM (`superaligned worker setup`, `superaligned config`). Build custom lifecycle integrations with [aclp-sdk](https://github.com/superaligned-to/aclp-sdk).
 - **Harnesses, MCP clients & native plugins:** Zero-Node [ACLP](https://github.com/superaligned-to/aclp) hooks, Streamable HTTP MCP clients (`superaligned connect --all`), native [OpenClaw](plugins/openclaw/README.md) (`@superaligned/openclaw`) and [Hermes](plugins/hermes/README.md) plugins, OpenClaw backfill (`superaligned import openclaw`), and portable skills in [skills/superaligned/SKILL.md](skills/superaligned/SKILL.md).
 - **Official SDKs:** Idiomatic [TypeScript](sdks/typescript/README.md) (`@superaligned/sdk`) and [Rust](sdks/rust/README.md) (`superaligned`) clients for custom and production agents.
-- **Local, Personal Cloud, or self-hosted:** Runs locally without Docker (`superaligned init`), connects to Personal Cloud (`superaligned login`), or runs in Docker Compose (`db` + `server` + `worker`) for VPS deployments. See [docs/self-hosting.md](docs/self-hosting.md).
+- **Local, Personal Cloud, or self-hosted:** Runs locally without Docker (`superaligned init`), keeps memories in Personal Cloud (`superaligned init --cloud`), or runs in Docker Compose (`db` + `server` + `worker`) for VPS deployments. See [docs/self-hosting.md](docs/self-hosting.md).
 
 ## SDKs
 
