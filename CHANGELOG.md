@@ -13,7 +13,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 - **engine:** Usage numbers of a graph with 40,000 recalls take under a second. Before, they took close to a minute, and they stopped working at 30 days
 - **recall:** Recall in a graph with long sessions uses about a seventh of the processor time. Finding the memories before and after a match no longer compares the ids of the whole session letter by letter
 - **engine:** The size of a graph is counted once per change. Reading it again takes 2 milliseconds, down from 45
-- **engine:** Reading a graph with 42,000 memories page by page takes about 2 seconds on a small database, down from 22. A page no longer sorts the whole graph. New indexes are added when the engine starts, and the graph stays in use while they are built
+- **engine:** Reading a graph with 42,000 memories page by page takes about 2 seconds on a small database, down from 38. A page no longer sorts the whole graph. New indexes are added when the engine starts, and the graph stays in use while they are built
 
 ## [0.6.40] - 2026-12-28
 
