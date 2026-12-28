@@ -2,6 +2,21 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.39] - 2026-12-28
+
+### Features
+
+- **cli:** `superaligned init` first asks where your agents keep their memory: on this computer or in Superaligned Cloud. Choosing the cloud signs you in, moves every agent that is already connected, and offers to copy the memories of this computer. Choosing this computer moves the agents back
+- **cli:** Agents that are installed but not connected are offered in a list when you set up the cloud. Before, all of them were connected without asking
+- **cli:** If the sign-in fails or you press Ctrl+C, setup lets you try again or use this computer
+- **cli:** After a move to the cloud, `superaligned init` and `superaligned use cloud` say how each agent signs in, such as `/mcp` in Claude Code
+- **cli:** The browser page after sign-in has a new look
+
+### Fixes
+
+- **cli:** `superaligned init --cloud` no longer signs in again when you are already signed in to that server
+- **cli:** `superaligned init --cloud` names `superaligned migrate cloud` for local memories. Before, it printed two commands for a context pack
+
 ## [0.6.38] - 2026-12-27
 
 ### Features

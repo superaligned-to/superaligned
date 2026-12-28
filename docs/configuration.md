@@ -20,7 +20,7 @@ superaligned serve
 superaligned doctor
 ```
 
-- `superaligned init`: interactive setup writing `~/.superaligned/config.toml` and `worker.toml` (pass `--yes` for defaults).
+- `superaligned init`: interactive setup on this computer or in Superaligned Cloud, writing `~/.superaligned/config.toml` and `worker.toml` (pass `--yes` for local defaults).
 - `superaligned config show`: inspect effective engine and worker feature toggles.
 - `superaligned embeddings status`: check optional semantic embeddings coverage.
 - `superaligned consolidate`: run an idempotent memory consolidation and dormancy pass.
