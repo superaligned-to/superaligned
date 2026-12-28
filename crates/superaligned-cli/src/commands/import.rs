@@ -293,6 +293,10 @@ pub struct CheckpointEntry {
     pub sha256: String,
     pub graph: String,
     pub imported_at: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub written: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared: Vec<String>,
 }
 
 pub type CheckpointMap = BTreeMap<String, CheckpointEntry>;
@@ -1178,6 +1182,74 @@ fn select_execution_mode(
     Ok(ExecutionMode::Passthrough { server_url, token })
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Applied {
+    written: Vec<String>,
+    kept: Vec<String>,
+}
+
+async fn post_operations(
+    http: &reqwest::Client,
+    server_url: &str,
+    token: &Bearer,
+    graph: &str,
+    body: &Value,
+) -> Result<Result<Value, (u16, String)>, String> {
+    let url = format!(
+        "{}/v1/graphs/{graph}/apply",
+        server_url.trim_end_matches('/')
+    );
+    let req = http
+        .post(&url)
+        .header("content-type", "application/json")
+        .timeout(APPLY_TIMEOUT)
+        .body(body.to_string());
+    let res = token
+        .send(req)
+        .await
+        .map_err(|e| send_failure(server_url, &e))?;
+    let status = res.status().as_u16();
+    let ok = (200..300).contains(&status);
+    let text = res.text().await;
+    if ok {
+        let text = text.map_err(|e| format!("could not read the reply from {server_url}: {e}"))?;
+        return serde_json::from_str(&text)
+            .map(Ok)
+            .map_err(|e| format!("invalid reply from {server_url}: {e}"));
+    }
+    let text = text.unwrap_or_default();
+    let msg = serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| {
+            v.pointer("/error/message")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| text.trim().to_owned());
+    Ok(Err((status, msg)))
+}
+
+async fn retract_dropped(
+    http: &reqwest::Client,
+    server_url: &str,
+    token: &Bearer,
+    graph: &str,
+    document: &str,
+    id: &str,
+) -> Result<(), String> {
+    let body = json!({
+        "operations": [{
+            "op": "retract",
+            "target_id": id,
+            "reason": format!("no longer in {document}"),
+        }],
+    });
+    match post_operations(http, server_url, token, graph, &body).await? {
+        Ok(_) | Err((404 | 409, _)) => Ok(()),
+        Err((status, msg)) => Err(format!("HTTP {status}: {msg}")),
+    }
+}
+
 async fn apply_passthrough(
     shared_http: Option<&reqwest::Client>,
     server_url: &str,
@@ -1185,10 +1257,12 @@ async fn apply_passthrough(
     graph: &str,
     item: &ImportItem,
     text: &str,
-) -> Result<(), String> {
+    previous: &[String],
+) -> Result<Applied, String> {
+    let mut applied = Applied::default();
     let chunks = chunk_text(text, MAX_CHUNK_CHARS);
     if chunks.is_empty() {
-        return Ok(());
+        return Ok(applied);
     }
     let owned_http;
     let http = match shared_http {
@@ -1198,13 +1272,14 @@ async fn apply_passthrough(
             &owned_http
         }
     };
-    let url = format!(
-        "{}/v1/graphs/{graph}/apply",
-        server_url.trim_end_matches('/')
-    );
     let hash_prefix = &item.sha256[..item.sha256.len().min(16)];
     let src = sha256_hex(&item.source_key);
     let src_prefix = &src[..16];
+    let after = if previous.is_empty() {
+        String::new()
+    } else {
+        format!(":{}", &sha256_hex(&previous.join(","))[..16])
+    };
 
     for (batch_idx, chunk_batch) in chunks.chunks(MAX_OPS_PER_BATCH).enumerate() {
         let mut ops = Vec::with_capacity(chunk_batch.len());
@@ -1229,34 +1304,22 @@ async fn apply_passthrough(
         }
         let ops_hash = operations_hash(&ops);
         let body = json!({
-            "idempotency_key": format!("import:{graph}:{src_prefix}:{hash_prefix}:{batch_idx}:{ops_hash}"),
+            "idempotency_key": format!("import:{graph}:{src_prefix}:{hash_prefix}:{batch_idx}:{ops_hash}{after}"),
             "session_key": item.session_key,
             "operations": ops,
         });
-        let req = http
-            .post(&url)
-            .header("content-type", "application/json")
-            .timeout(APPLY_TIMEOUT)
-            .body(body.to_string());
-        let res = token
-            .send(req)
-            .await
-            .map_err(|e| send_failure(server_url, &e))?;
-        let status = res.status().as_u16();
-        if !(200..300).contains(&status) {
-            let text = res.text().await.unwrap_or_default();
-            let msg = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|v| {
-                    v.pointer("/error/message")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
-                .unwrap_or_else(|| text.trim().to_owned());
-            return Err(format!("HTTP {status}: {msg}"));
+        let reply = post_operations(http, server_url, token, graph, &body)
+            .await?
+            .map_err(|(status, msg)| format!("HTTP {status}: {msg}"))?;
+        for result in reply["results"].as_array().into_iter().flatten() {
+            if let Some(id) = result["kept_id"].as_str() {
+                applied.kept.push(id.to_owned());
+            } else if let Some(id) = result["id"].as_str() {
+                applied.written.push(id.to_owned());
+            }
         }
     }
-    Ok(())
+    Ok(applied)
 }
 
 async fn apply_via_worker(
@@ -1324,7 +1387,8 @@ async fn apply_item(
     shared_http: Option<&reqwest::Client>,
     target_graph: &str,
     item: &ImportItem,
-) -> Result<(), String> {
+    previous: &[String],
+) -> Result<Option<Applied>, String> {
     let text = item_text(item)?;
     match mode {
         ExecutionMode::Worker {
@@ -1332,20 +1396,27 @@ async fn apply_item(
             worker_config,
             server_override,
             ..
-        } => {
-            apply_via_worker(
-                bin,
-                worker_config,
-                server_override.as_deref(),
-                target_graph,
-                item,
-                &text,
-            )
-            .await
-        }
-        ExecutionMode::Passthrough { server_url, token } => {
-            apply_passthrough(shared_http, server_url, token, target_graph, item, &text).await
-        }
+        } => apply_via_worker(
+            bin,
+            worker_config,
+            server_override.as_deref(),
+            target_graph,
+            item,
+            &text,
+        )
+        .await
+        .map(|()| None),
+        ExecutionMode::Passthrough { server_url, token } => apply_passthrough(
+            shared_http,
+            server_url,
+            token,
+            target_graph,
+            item,
+            &text,
+            previous,
+        )
+        .await
+        .map(Some),
     }
 }
 

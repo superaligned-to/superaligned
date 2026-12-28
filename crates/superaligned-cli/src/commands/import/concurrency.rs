@@ -6,8 +6,8 @@ use chrono::{SecondsFormat, Utc};
 use tokio::task::JoinSet;
 
 use super::{
-    CheckpointEntry, CheckpointMap, ExecutionMode, ImportItem, ItemKind, apply_item,
-    save_checkpoint,
+    Applied, CheckpointEntry, CheckpointMap, ExecutionMode, ImportItem, ItemKind, apply_item,
+    retract_dropped, save_checkpoint,
 };
 use crate::http::client;
 
@@ -116,6 +116,117 @@ pub(super) struct ExecutionOutcome {
     pub failures: Vec<String>,
 }
 
+type Joined = (usize, ImportItem, Result<Option<Applied>, String>);
+
+struct Dropped {
+    idx: usize,
+    item: ImportItem,
+    ids: Vec<String>,
+}
+
+fn record_import(
+    checkpoint: &mut CheckpointMap,
+    item: &ImportItem,
+    graph: &str,
+    applied: Option<Applied>,
+) -> Vec<String> {
+    let previous = checkpoint
+        .get(&item.source_key)
+        .filter(|e| e.graph == graph)
+        .map(|e| (e.written.clone(), e.shared.clone()))
+        .unwrap_or_default();
+    let mut dropped = Vec::new();
+    let (written, shared) = match applied {
+        None => previous,
+        Some(applied) => {
+            let (own, shared): (Vec<String>, Vec<String>) = applied
+                .kept
+                .into_iter()
+                .partition(|id| previous.0.contains(id) || applied.written.contains(id));
+            let mut written = applied.written;
+            written.extend(own);
+            written.sort();
+            written.dedup();
+            dropped = previous.0;
+            dropped.retain(|id| !written.contains(id) && !shared.contains(id));
+            if item.kind == ItemKind::Session {
+                written.append(&mut dropped);
+            }
+            (written, shared)
+        }
+    };
+    checkpoint.insert(
+        item.source_key.clone(),
+        CheckpointEntry {
+            sha256: if dropped.is_empty() {
+                item.sha256.clone()
+            } else {
+                String::new()
+            },
+            graph: graph.to_owned(),
+            imported_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+            written: written.into_iter().chain(dropped.clone()).collect(),
+            shared,
+        },
+    );
+    dropped
+}
+
+async fn retract_all_dropped(
+    http: &reqwest::Client,
+    mode: &ExecutionMode,
+    graph: &str,
+    dropped: Vec<Dropped>,
+    ckpt_path: &Path,
+    checkpoint: &mut CheckpointMap,
+) -> Vec<(usize, String)> {
+    let ExecutionMode::Passthrough { server_url, token } = mode else {
+        return Vec::new();
+    };
+    let mut failures = Vec::new();
+    for Dropped { idx, item, ids } in dropped {
+        let mut failed = None;
+        for id in &ids {
+            let used_elsewhere = checkpoint.iter().any(|(key, e)| {
+                *key != item.source_key
+                    && e.graph == graph
+                    && (e.written.contains(id) || e.shared.contains(id))
+            });
+            if !used_elsewhere
+                && let Err(e) =
+                    retract_dropped(http, server_url, token, graph, &item.display_path, id).await
+            {
+                failed = Some(e);
+                break;
+            }
+            if let Some(entry) = checkpoint.get_mut(&item.source_key) {
+                entry.written.retain(|w| w != id);
+            }
+        }
+        match failed {
+            Some(e) => failures.push((
+                idx,
+                format!(
+                    "{}: the new text is saved, but older text could not be retracted: {e}",
+                    item.display_path
+                ),
+            )),
+            None => {
+                if let Some(entry) = checkpoint.get_mut(&item.source_key) {
+                    entry.sha256.clone_from(&item.sha256);
+                }
+            }
+        }
+        if let Err(e) = save_checkpoint(ckpt_path, checkpoint) {
+            failures.push((
+                idx,
+                format!("checkpoint save failed after {}: {e}", item.display_path),
+            ));
+        }
+    }
+    failures
+}
+
 pub(super) async fn execute_pending_items(
     mut pending: VecDeque<(usize, ImportItem)>,
     effective: usize,
@@ -141,11 +252,12 @@ pub(super) async fn execute_pending_items(
     let shared_graph: Arc<str> = Arc::from(target_graph);
 
     let mut window = AdaptiveWindow::new(effective);
-    let mut join_set: JoinSet<(usize, ImportItem, Result<(), String>)> = JoinSet::new();
+    let mut join_set: JoinSet<Joined> = JoinSet::new();
     let mut imported_docs = 0usize;
     let mut imported_sessions = 0usize;
     let mut done = 0usize;
     let mut indexed_failures: Vec<(usize, String)> = Vec::new();
+    let mut all_dropped: Vec<Dropped> = Vec::new();
 
     while !pending.is_empty() || !join_set.is_empty() {
         while join_set.len() < window.current_limit()
@@ -154,8 +266,20 @@ pub(super) async fn execute_pending_items(
             let task_mode = Arc::clone(&shared_mode);
             let task_graph = Arc::clone(&shared_graph);
             let task_http = shared_http.clone();
+            let previous = checkpoint
+                .get(&item.source_key)
+                .filter(|e| e.graph == target_graph)
+                .map(|e| e.written.clone())
+                .unwrap_or_default();
             join_set.spawn(async move {
-                let res = apply_item(&task_mode, task_http.as_ref(), &task_graph, &item).await;
+                let res = apply_item(
+                    &task_mode,
+                    task_http.as_ref(),
+                    &task_graph,
+                    &item,
+                    &previous,
+                )
+                .await;
                 (idx, item, res)
             });
         }
@@ -164,25 +288,21 @@ pub(super) async fn execute_pending_items(
             break;
         };
         match joined {
-            Ok((idx, item, Ok(()))) => {
+            Ok((idx, item, Ok(applied))) => {
                 window.record_success();
                 match item.kind {
                     ItemKind::Doc => imported_docs += 1,
                     ItemKind::Session => imported_sessions += 1,
                 }
-                checkpoint.insert(
-                    item.source_key.clone(),
-                    CheckpointEntry {
-                        sha256: item.sha256.clone(),
-                        graph: target_graph.to_owned(),
-                        imported_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
-                    },
-                );
+                let ids = record_import(checkpoint, &item, target_graph, applied);
                 if let Err(e) = save_checkpoint(ckpt_path, checkpoint) {
                     indexed_failures.push((
                         idx,
                         format!("checkpoint save failed after {}: {e}", item.display_path),
                     ));
+                }
+                if !ids.is_empty() {
+                    all_dropped.push(Dropped { idx, item, ids });
                 }
             }
             Ok((idx, item, Err(e))) => {
@@ -205,6 +325,12 @@ pub(super) async fn execute_pending_items(
         }
         done += 1;
         on_done(done);
+    }
+
+    if let Some(http) = &shared_http {
+        indexed_failures.extend(
+            retract_all_dropped(http, mode, target_graph, all_dropped, ckpt_path, checkpoint).await,
+        );
     }
 
     indexed_failures.sort_by_key(|(idx, _)| *idx);
