@@ -36,6 +36,8 @@ Every tool command also takes `--input <object|@file|->` for all arguments at on
 
 Over MCP, `recall` defaults `taskContext` to `"use"` (pass `"off"` to disable or `"record"` with `sessionKey` to note the prompt) and `search` defaults `task_context` to `true` (accepting optional `session_key` and `workspace` for lookup, or `task_context: false` for a literal query), which also looks for the in-memory task prompt of the same session or, without a session key, of the only recent session in the same workspace. A prompt from another session or workspace is never used, and a call with neither argument uses the query alone. The query is ranked on its own first: in `recall` the task prompt only adds memories after the ones the query finds, and takes at most one place in five when `limit` is reached; in `search` it fills every fifth hit.
 
+Every MCP tool that writes removes the passwords, keys, and card numbers that Superaligned recognizes from its arguments before anything is saved, and puts a placeholder such as `[REDACTED_API_KEY]` in their place. The result then has a second text that says so. The HTTP `apply` route saves text as it was sent.
+
 ## Active graph commands
 
 | Command                      | What it does                                                                                                     |

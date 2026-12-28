@@ -1,6 +1,7 @@
 use crate::core::access::GraphName;
 use crate::core::entity_alias::normalize_entity;
 use crate::core::json::obj;
+use crate::core::redact::without_secrets;
 use crate::core::temporal::{iso_instant, parse_instant};
 use serde_json::{Map, Value, json};
 
@@ -14,6 +15,8 @@ const INVALID_PARAMS: i64 = -32602;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INTERNAL: i64 = -32603;
 const REFUSED: i64 = -32000;
+const SECRETS_REMOVED: &str =
+    "Passwords, keys or card numbers in this text were removed before it was saved.";
 const DEFAULT_CORRECTION_REASON: &str = "corrected by newer memory";
 
 pub const LATEST_PROTOCOL_VERSION: &str = "2025-11-25";
@@ -1542,7 +1545,10 @@ pub async fn dispatch_mcp_with_read_only<B: McpBackend>(
             "invalid_request",
         );
     }
-    let args = Args::of(raw_args);
+    let clean = raw_args
+        .filter(|_| !is_read_only_tool(tool))
+        .and_then(without_secrets);
+    let args = Args::of(clean.as_ref().or(raw_args));
 
     let unknown: Vec<String> = args
         .keys()
@@ -1555,19 +1561,19 @@ pub async fn dispatch_mcp_with_read_only<B: McpBackend>(
     }
 
     match run_tool(backend, principal, canonical, &args).await {
-        Ok(result) => reply(
-            id,
-            obj(vec![
-                (
-                    "content",
-                    Value::Array(vec![obj(vec![
-                        ("type", text("text")),
-                        ("text", Value::String(result.to_string())),
-                    ])]),
-                ),
-                ("isError", Value::Bool(false)),
-            ]),
-        ),
+        Ok(result) => {
+            let content = std::iter::once(result.to_string())
+                .chain(clean.is_some().then(|| SECRETS_REMOVED.to_owned()))
+                .map(|t| obj(vec![("type", text("text")), ("text", Value::String(t))]))
+                .collect();
+            reply(
+                id,
+                obj(vec![
+                    ("content", Value::Array(content)),
+                    ("isError", Value::Bool(false)),
+                ]),
+            )
+        }
         Err(err) => fail(id, error_code(&err), &shown(&err), err.code()),
     }
 }
@@ -2449,6 +2455,50 @@ mod tests {
         )
         .await;
         assert!(ok_null.get("error").is_none(), "{ok_null}");
+    }
+
+    #[tokio::test]
+    async fn a_key_is_removed_before_a_memory_is_saved_and_the_agent_is_told() {
+        let backend = CaptureBackend::new();
+        let default = GraphName::default();
+        let access = Access::full("ada");
+        let ctx = Ctx {
+            access: &access,
+            graph: &default,
+        };
+        let key = format!("sk-{}", "a1B2".repeat(8));
+        for (tool, args, notes) in [
+            (
+                "remember",
+                json!({"content": format!("The build key is {key}")}),
+                1,
+            ),
+            (
+                "batch",
+                json!({"operations": [{"op": "write", "content": key}]}),
+                1,
+            ),
+            ("remember", json!({"content": "Mail ada@example.test"}), 0),
+            ("search", json!({"query": key}), 0),
+        ] {
+            let reply = dispatch_mcp(
+                &backend,
+                &ctx,
+                &Value::from(5),
+                "tools/call",
+                Some(&json!({"name": tool, "arguments": args})),
+            )
+            .await;
+            let content = reply["result"]["content"].as_array().map_or(0, Vec::len);
+            assert_eq!(content, 1 + notes, "{tool}: {reply}");
+            let sent = backend
+                .take()
+                .iter()
+                .map(|c| c.body.to_string())
+                .collect::<String>();
+            assert_eq!(sent.contains(&key), tool == "search", "{sent}");
+            assert_eq!(sent.contains("[REDACTED_API_KEY]"), notes == 1, "{sent}");
+        }
     }
 
     #[tokio::test]
