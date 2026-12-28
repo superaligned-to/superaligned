@@ -2,6 +2,17 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.40] - 2026-12-28
+
+### Fixes
+
+- **engine:** The cleanup of duplicate memories merges two memories only when one repeats or completes the other. Before, facts that only looked alike, such as two different numbers or a rule and its exception, could be merged and one was lost
+- **cli:** `superaligned import` of a document that changed since the last import retracts the memories whose text is no longer in it. Memories that you corrected by hand stay, and so does text that another imported document still has
+
+### Documentation
+
+- The HTTP quick start finds the procedure it saves
+
 ## [0.6.39] - 2026-12-28
 
 ### Features
