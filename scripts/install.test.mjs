@@ -47,7 +47,13 @@ test("root stops before anything is installed and sees the ways that work", (t) 
   const run = install(t, { uid: 0 });
   assert.equal(run.status, 1);
   assert.equal(run.installed, false);
-  for (const way of ["normal user", "SUPERALIGNED_NO_PROMPT=1", "init --docker", "init --database-url <url>"])
+  for (const way of [
+    "normal user",
+    "SUPERALIGNED_NO_PROMPT=1",
+    "init --cloud",
+    "init --docker",
+    "init --database-url <url>",
+  ])
     assert.ok(run.stderr.includes(way), run.stderr);
 });
 

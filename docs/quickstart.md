@@ -20,7 +20,7 @@ export PATH="$HOME/.local/bin:$PATH"
 superaligned init --yes && superaligned service install && superaligned connect --all
 ```
 
-Local PostgreSQL 18 cannot run as root, so as root `install.sh` stops before it installs anything unless Superaligned is already configured. Run it as a normal user, or install with `SUPERALIGNED_NO_PROMPT=1` and then run `superaligned init --docker` or `superaligned init --database-url <url>`.
+Local PostgreSQL 18 cannot run as root, so as root `install.sh` stops before it installs anything unless Superaligned is already configured. Run it as a normal user, or install with `SUPERALIGNED_NO_PROMPT=1` and then run `superaligned init --cloud`, `superaligned init --docker` or `superaligned init --database-url <url>`.
 
 Environment overrides supported by `install.sh` and `install.ps1`: `SUPERALIGNED_VERSION`, `SUPERALIGNED_INSTALL_DIR`, `SUPERALIGNED_RELEASE_BASE_URL`, and `SUPERALIGNED_NO_PROMPT` (`1` or `true`).
 
@@ -40,7 +40,7 @@ superaligned doctor
 superaligned serve
 ```
 
-The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback. It stores everything in PostgreSQL. In a terminal, `superaligned init` runs an interactive setup wizard that asks where memories should be stored (on this computer in a local Docker-free PostgreSQL 18 under `~/.superaligned/`, in Docker with `postgres:18-alpine`, or in a PostgreSQL database you already run), optionally installs the background service, and connects detected agent harnesses. Local Docker-free PostgreSQL 18 binaries on macOS require macOS 15 or newer (both Apple Silicon and Intel); on older macOS releases, pass `--docker`, `--database-url <url>`, or `--cloud`. On Windows ARM64, local PostgreSQL 18 runs the pinned `x86_64` Windows binaries under Windows 11 Prism emulation. Pass `--yes` (or set `SUPERALIGNED_NO_PROMPT=1`) for non-interactive local PostgreSQL 18 setup (`--yes` is idempotent and keeps an existing config unless `--force` is passed), `--docker` for Docker, or `--database-url <url>` for an external PostgreSQL 18 server. To run Superaligned itself in Docker, see [self-hosting.md](self-hosting.md).
+The engine listens on <http://127.0.0.1:8787> with `auth_mode = "none"` on loopback. It stores everything in PostgreSQL. In a terminal, `superaligned init` first asks where your agents keep their memory: on this computer or in [Superaligned Cloud](#personal-cloud-and-switching-modes). On this computer it asks which database to use (a built-in Docker-free PostgreSQL 18 under `~/.superaligned/`, Docker with `postgres:18-alpine`, or a PostgreSQL database you already run), optionally installs the background service, and connects detected agent harnesses. Local Docker-free PostgreSQL 18 binaries on macOS require macOS 15 or newer (both Apple Silicon and Intel); on older macOS releases, pass `--docker`, `--database-url <url>`, or `--cloud`. On Windows ARM64, local PostgreSQL 18 runs the pinned `x86_64` Windows binaries under Windows 11 Prism emulation. Pass `--yes` (or set `SUPERALIGNED_NO_PROMPT=1`) for non-interactive local PostgreSQL 18 setup (`--yes` is idempotent and keeps an existing config unless `--force` is passed), `--docker` for Docker, or `--database-url <url>` for an external PostgreSQL 18 server. To run Superaligned itself in Docker, see [self-hosting.md](self-hosting.md).
 
 ## Write and recall without a model
 
@@ -103,19 +103,21 @@ Use `superaligned service status` and `superaligned doctor` to check where the s
 
 ## Personal Cloud and switching modes
 
-To connect to Superaligned Personal Cloud instead of running local PostgreSQL:
+To keep memories in Superaligned Cloud instead of local PostgreSQL, run `superaligned init` and choose "Superaligned Cloud", or skip that question:
 
 ```bash
 superaligned init --cloud
 ```
 
-This opens the browser to sign in. Over SSH, or with `--no-browser`, it shows a page and a short code that you approve on any device. The session is kept in `~/.superaligned/cloud.json` and refreshes itself; if it ends, run `superaligned login` again. In CI, pass a personal API token with `--token-stdin`.
+Agents that are already connected to the local server are moved to the cloud, with their hooks. Most agents then sign in once by themselves; setup lists how, for example `/mcp` in Claude Code or `codex mcp login superaligned`. Agents that are installed but not connected are offered in a list. If the local server runs and holds memories that the cloud does not have yet, setup offers to copy them; the originals stay on this computer. `superaligned migrate cloud` does the same later.
 
-In a terminal, `superaligned init --cloud` also asks which AI provider learns from your sessions. "Superaligned Cloud" uses the provider connected in your account: session text is sent to Superaligned. Secrets that Superaligned recognizes are removed on this computer first. An installed agent CLI keeps using its own login. With `--provider <name>` this is not asked; see [worker.md](worker.md) for the providers.
+Sign-in opens the browser. Over SSH, or with `--no-browser`, it shows a page and a short code that you approve on any device. The session is kept in `~/.superaligned/cloud.json` and refreshes itself; if it ends, run `superaligned login` again. In CI, pass a personal API token with `--token-stdin`.
 
-It also offers to keep the worker running in the background. Without the worker, no session is saved. With `--yes`, and on Windows, it is installed without asking. `--no-service` leaves it out: run `superaligned service install` later to start it.
+If no AI provider learns from your sessions yet, setup asks for one. "Superaligned Cloud" uses the provider connected in your account: session text is sent to Superaligned. Secrets that Superaligned recognizes are removed on this computer first. An installed agent CLI keeps using its own login. A provider that you chose before is kept, and with `--provider <name>` this is not asked; see [worker.md](worker.md) for the providers.
 
-Switch between Personal Cloud and your local server at any time without signing in again, and check the active mode and health:
+It also offers to keep the worker running in the background. Without the worker, no session is saved. With `--yes`, without a terminal, and on Windows, nothing is asked: the worker is installed and every detected agent is connected. `--no-service` leaves it out: run `superaligned service install` later to start it.
+
+To go back, run `superaligned init` and choose "This computer". Once both are set up, switch at any time without questions and without signing in again, and check the active mode and health:
 
 ```bash
 superaligned use local

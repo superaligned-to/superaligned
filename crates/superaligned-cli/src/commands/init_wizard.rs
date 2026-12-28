@@ -5,10 +5,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
-use rprompts::{LiveTerminal, cancel, outro, spinner};
+use rprompts::{LiveTerminal, Style, cancel, intro, outro, spinner};
 use rprompts::{
-    LogOptions, MessageOptions, OptionItem, PromptError, Style, TerminalIo, confirm, intro_to, log,
-    multiselect, password, select, text,
+    LogOptions, OptionItem, PromptError, TerminalIo, confirm, log, multiselect, password, select,
+    text,
 };
 use serde_json::{Value, json};
 use superaligned_engine::core::compat::{Env, env_value};
@@ -18,13 +18,17 @@ use superaligned_engine::service::config::load_config_file;
 use crate::cloud;
 #[cfg(unix)]
 use crate::cloud::Bearer;
+#[cfg(unix)]
+use crate::commands::cloud_wizard::{self, Place, prompt_after_failed_sign_in, prompt_place};
 use crate::commands::embeddings::EmbeddingsChoice;
 use crate::commands::init::{
-    self, ANTHROPIC_BASE_URL, ANTHROPIC_DEFAULT_MODEL, GEMINI_API_BASE_URL,
+    self, ANTHROPIC_BASE_URL, ANTHROPIC_DEFAULT_MODEL, CloudSetup, GEMINI_API_BASE_URL,
     GEMINI_API_DEFAULT_MODEL, LM_STUDIO_BASE_URL, LM_STUDIO_DEFAULT_MODEL, OLLAMA_BASE_URL,
     OLLAMA_DEFAULT_MODEL, OPENAI_BASE_URL, OPENAI_DEFAULT_MODEL, OPENROUTER_BASE_URL,
     OPENROUTER_DEFAULT_MODEL, WorkerProviderChoice,
 };
+#[cfg(unix)]
+use crate::commands::use_mode::point_to_local;
 use crate::commands::worker::{WorkerHealth, probe_worker_healthz_timeout};
 #[cfg(unix)]
 use crate::commands::{install, service};
@@ -474,7 +478,7 @@ pub async fn probe_providers_live(home: &str, env: &Env) -> ProviderProbes {
 }
 
 #[cfg(unix)]
-fn detect_harnesses(sys: &Sys) -> Vec<HarnessStatus> {
+pub(crate) fn detect_harnesses(sys: &Sys) -> Vec<HarnessStatus> {
     let path = platform::cli_search_path(&sys.home, &sys.env);
     let apps = platform::app_dirs(&sys.home);
     let mut list = status_all(&sys.home, &sys.env, &apps, &path);
@@ -623,12 +627,11 @@ pub struct CloudOffer {
 pub(crate) const CLOUD_LEARNING: &str = "Superaligned Cloud: session text is sent to Superaligned to learn from it. Secrets that Superaligned recognizes are removed on this computer first. The AI provider connected in your account is used.";
 
 #[cfg(unix)]
-async fn cloud_offer(sys: &Sys) -> Option<CloudOffer> {
-    let profile = cloud::active(&sys.home)?;
-    let token = Bearer::for_url(&sys.home, &profile.url);
-    let state = cloud::learning(&profile.url, &token).await.ok().flatten()?;
+pub(crate) async fn cloud_offer(url: &str, sys: &Sys) -> Option<CloudOffer> {
+    let token = Bearer::for_url(&sys.home, url);
+    let state = cloud::learning(url, &token).await.ok().flatten()?;
     Some(CloudOffer {
-        server_url: profile.url,
+        server_url: url.to_owned(),
         provider: state.provider,
     })
 }
@@ -637,7 +640,10 @@ async fn cloud_offer(sys: &Sys) -> Option<CloudOffer> {
 pub(crate) async fn choose_worker_provider(
     sys: &Sys,
 ) -> Result<WorkerProviderChoice, CommandResult> {
-    let offer = cloud_offer(sys).await;
+    let offer = match cloud::active(&sys.home) {
+        Some(profile) => cloud_offer(&profile.url, sys).await,
+        None => None,
+    };
     let probes = probe_providers_live(&sys.home, &sys.env).await;
     LiveTerminal::enter()
         .and_then(|mut io| prompt_worker_provider(&mut io, &probes, offer.as_ref()))
@@ -657,17 +663,22 @@ fn prompt_failure(err: PromptError) -> CommandResult {
 }
 
 #[cfg(unix)]
-pub(crate) fn choose_worker_service(sys: &Sys) -> Result<bool, CommandResult> {
+pub(crate) fn ask<T>(
+    question: impl FnOnce(&mut LiveTerminal) -> Result<T, PromptError>,
+) -> Result<T, CommandResult> {
     LiveTerminal::enter()
-        .and_then(|mut io| {
-            prompt_install_service_for(
-                &mut io,
-                "Keep the worker running in the background",
-                std::env::consts::OS,
-                &sys.env,
-            )
+        .and_then(|mut io| question(&mut io))
+        .map_err(|e| match e {
+            PromptError::Cancelled => {
+                let _ = cancel("Setup canceled.");
+                silent_exit(130)
+            }
+            PromptError::Io(e) => {
+                let _ = log::error(e.to_string());
+                let _ = cancel("Setup failed.");
+                silent_exit(1)
+            }
         })
-        .map_err(prompt_failure)
 }
 
 #[cfg(not(unix))]
@@ -677,11 +688,6 @@ pub(crate) async fn choose_worker_provider(
     Err(CommandResult::fail(vec![
         "interactive worker setup requires a Unix TTY; pass --provider".to_owned(),
     ]))
-}
-
-#[cfg(not(unix))]
-pub(crate) fn choose_worker_service(_sys: &Sys) -> Result<bool, CommandResult> {
-    Ok(true)
 }
 
 fn default_worker_provider_choice(probes: &ProviderProbes, any_cli_found: bool) -> u8 {
@@ -938,7 +944,7 @@ pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
     }
 }
 
-fn prompt_install_service_for<IO: TerminalIo + ?Sized>(
+pub(crate) fn prompt_install_service_for<IO: TerminalIo + ?Sized>(
     io: &mut IO,
     what: &str,
     os: &str,
@@ -974,9 +980,6 @@ pub fn prompt_plan<IO: TerminalIo + ?Sized>(
     env: &Env,
     probes: &ProviderProbes,
 ) -> Result<WizardPlan, PromptError> {
-    let badge = rprompts::ansi::paint(&[Style::BgCyan, Style::Black], " Superaligned ", io.color());
-    intro_to(io, badge, MessageOptions::new())?;
-
     let reconfigure = if config_exists {
         log::warn_to(
             io,
@@ -1001,12 +1004,10 @@ pub fn prompt_plan<IO: TerminalIo + ?Sized>(
                 DockerStatus::NotRunning => paint_red("docker not running", color),
                 DockerStatus::NotInstalled => paint_red("not installed", color),
             };
-            let choice = select("Where should memories be stored?")
-                .option(
-                    OptionItem::new(0u8, "On this computer (recommended)").hint("~/.superaligned"),
-                )
-                .option(OptionItem::new(1u8, "In Docker").hint(docker_hint))
-                .option(OptionItem::new(2u8, "In a database I already run").hint("postgres://..."))
+            let choice = select("Database")
+                .option(OptionItem::new(0u8, "Built in (recommended)").hint("~/.superaligned"))
+                .option(OptionItem::new(1u8, "Docker").hint(docker_hint))
+                .option(OptionItem::new(2u8, "My own database").hint("postgres://..."))
                 .interact_with(io)?;
             match choice {
                 0 => break StorageChoice::LocalPg,
@@ -1190,7 +1191,7 @@ pub async fn verify_live_stack(
     base_url: &str,
     worker_endpoint: &str,
     aclp_token: Option<&str>,
-    wait_for_worker: bool,
+    started: bool,
 ) -> LiveVerification {
     let base = base_url.trim_end_matches('/');
     let server_ok = match crate::http::client() {
@@ -1207,11 +1208,22 @@ pub async fn verify_live_stack(
     } else {
         false
     };
-    let attempts = if wait_for_worker { 15 } else { 1 };
+    LiveVerification {
+        server_ok,
+        mcp_ok,
+        ..verify_worker(worker_endpoint, aclp_token, started).await
+    }
+}
+
+pub(crate) async fn verify_worker(
+    endpoint: &str,
+    aclp_token: Option<&str>,
+    started: bool,
+) -> LiveVerification {
+    let attempts = if started { 15 } else { 1 };
     let mut worker_health: Option<WorkerHealth> = None;
     for attempt in 0..attempts {
-        if let Ok(h) =
-            probe_worker_healthz_timeout(worker_endpoint, aclp_token, VERIFY_HTTP_TIMEOUT).await
+        if let Ok(h) = probe_worker_healthz_timeout(endpoint, aclp_token, VERIFY_HTTP_TIMEOUT).await
         {
             worker_health = Some(h);
             break;
@@ -1221,11 +1233,10 @@ pub async fn verify_live_stack(
         }
     }
     LiveVerification {
-        server_ok,
-        mcp_ok,
         worker_ok: worker_health.is_some(),
         worker_provider: worker_health.as_ref().and_then(|h| h.provider.clone()),
         worker_model: worker_health.as_ref().and_then(|h| h.model.clone()),
+        ..LiveVerification::default()
     }
 }
 
@@ -1273,6 +1284,25 @@ pub(crate) fn format_verification_summary(
     } else {
         paint_red("unreachable", color)
     };
+    let mut lines = vec![format!("Server   {srv_addr}  {srv_state}")];
+    lines.extend(worker_and_agents(
+        worker_endpoint,
+        configured_provider,
+        connected_agents,
+        v,
+        color,
+    ));
+    lines
+}
+
+#[cfg(any(unix, test))]
+pub(crate) fn worker_and_agents(
+    worker_endpoint: &str,
+    configured_provider: &str,
+    connected_agents: &[&str],
+    v: &LiveVerification,
+    color: bool,
+) -> [String; 2] {
     let wk_addr = host_port_display(worker_endpoint);
     let wk_state = if v.worker_ok {
         let provider = v.worker_provider.as_deref().unwrap_or(configured_provider);
@@ -1288,15 +1318,14 @@ pub(crate) fn format_verification_summary(
     } else {
         connected_agents.join(", ")
     };
-    vec![
-        format!("Server   {srv_addr}  {srv_state}"),
+    [
         format!("Worker   {wk_addr}  {wk_state}"),
         format!("Agents   {agents}"),
     ]
 }
 
 #[cfg(unix)]
-fn silent_exit(code: u32) -> CommandResult {
+pub(crate) fn silent_exit(code: u32) -> CommandResult {
     CommandResult {
         exit_code: code,
         out: Vec::new(),
@@ -1305,40 +1334,76 @@ fn silent_exit(code: u32) -> CommandResult {
 }
 
 #[cfg(unix)]
-pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
+pub(crate) fn warn_worker_down(sys: &Sys) {
+    let wk_log = worker_log_path(&sys.home);
+    let wk_tail = tail_log_lines(&wk_log, 5);
+    if !wk_tail.is_empty() {
+        let _ = log::warn(format!("Last lines of {wk_log}:\n{}", wk_tail.join("\n")));
+    }
+    let _ = log::warn(format!(
+        "Worker is not running (log: {wk_log}). Run: superaligned service restart"
+    ));
+}
+
+#[cfg(unix)]
+async fn quit_on_ctrl_c() {
+    if tokio::signal::ctrl_c().await.is_ok() {
+        std::process::exit(130);
+    }
+}
+
+#[cfg(unix)]
+pub async fn run_interactive(target: &str, cloud: Option<CloudSetup>, sys: &Sys) -> CommandResult {
+    let _ = intro(rprompts::ansi::paint(
+        &[Style::BgCyan, Style::Black],
+        " Superaligned ",
+        rprompts::use_color(),
+    ));
+    let mut place = Place::Cloud;
+    if cloud.is_none() {
+        let saved = cloud::load(&sys.home);
+        let cur = match &saved {
+            Some(p) if p.active => Place::Cloud,
+            _ => Place::Computer,
+        };
+        let account = saved.as_ref().and_then(|p| p.user_email.as_deref());
+        place = match ask(|io| prompt_place(io, cur, account)) {
+            Ok(place) => place,
+            Err(res) => return res,
+        };
+    }
+    let setup = cloud.unwrap_or_default();
+    let mut quit: Option<tokio::task::JoinHandle<()>> = None;
+    while place == Place::Cloud {
+        if let Some(prev) = quit.take() {
+            prev.abort();
+        }
+        let signed_in = cloud_wizard::sign_in(&setup, sys).await;
+        quit = Some(tokio::spawn(quit_on_ctrl_c()));
+        match signed_in {
+            Ok(profile) => return cloud_wizard::run(&profile, &setup, sys).await,
+            Err(why) => {
+                let _ = log::error(why);
+            }
+        }
+        place = match ask(prompt_after_failed_sign_in) {
+            Ok(place) => place,
+            Err(res) => return res,
+        };
+    }
+    run_on_this_computer(target, sys).await
+}
+
+#[cfg(unix)]
+async fn run_on_this_computer(target: &str, sys: &Sys) -> CommandResult {
     let harnesses = detect_harnesses(sys);
     let probes = probe_providers_live(&sys.home, &sys.env).await;
     let config_exists = Path::new(target).exists();
 
-    let plan = {
-        let mut session = match LiveTerminal::enter() {
-            Ok(t) => t,
-            Err(PromptError::Io(e)) => return CommandResult::fail(vec![e.to_string()]),
-            Err(PromptError::Cancelled) => {
-                return CommandResult::fail(vec!["cancelled".to_owned()]);
-            }
-        };
-        match prompt_plan(
-            &mut session,
-            target,
-            config_exists,
-            &harnesses,
-            &sys.env,
-            &probes,
-        ) {
-            Ok(p) => p,
-            Err(PromptError::Cancelled) => {
-                drop(session);
-                let _ = cancel("Setup cancelled.");
-                return silent_exit(130);
-            }
-            Err(PromptError::Io(e)) => {
-                drop(session);
-                let _ = log::error(e.to_string());
-                let _ = cancel("Setup failed.");
-                return silent_exit(1);
-            }
-        }
+    let plan = match ask(|io| prompt_plan(io, target, config_exists, &harnesses, &sys.env, &probes))
+    {
+        Ok(plan) => plan,
+        Err(res) => return res,
     };
 
     let target_path = Path::new(target);
@@ -1458,6 +1523,35 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
     }
     let base_url = default_url(&cfg);
 
+    if cloud::active(&sys.home).is_some() {
+        match point_to_local(&base_url, false, Some(&cfg), sys) {
+            Ok(moved) => {
+                for line in moved.warnings {
+                    let _ = log::warn(line);
+                }
+                let names: Vec<&str> = moved
+                    .reconnected
+                    .iter()
+                    .map(|id| display_name(id).unwrap_or(id))
+                    .collect();
+                if !names.is_empty() {
+                    let _ = log::success(format!("Moved to this computer: {}", names.join(", ")));
+                }
+                if !plan.install_service
+                    && service::services_installed(sys).1
+                    && let Err(e) = service::restart_worker_or_migrate(Some(target), sys).await
+                {
+                    let _ = log::warn(format!("Worker not restarted: {e}"));
+                }
+            }
+            Err(e) => {
+                let _ = log::error(e);
+                let _ = cancel("Setup failed.");
+                return silent_exit(1);
+            }
+        }
+    }
+
     if plan.install_service {
         let mut s = spinner();
         s.start("Starting Superaligned background service");
@@ -1503,10 +1597,6 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
     )
     .await;
 
-    if cloud::active(&sys.home).is_some() {
-        let _ = log::warn(init::STILL_CLOUD);
-    }
-
     let color = rprompts::use_color();
     for line in format_verification_summary(
         &base_url,
@@ -1538,14 +1628,7 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
             return silent_exit(1);
         }
         if !verified.worker_ok {
-            let wk_log = worker_log_path(&sys.home);
-            let wk_tail = tail_log_lines(&wk_log, 5);
-            if !wk_tail.is_empty() {
-                let _ = log::warn(format!("Last lines of {wk_log}:\n{}", wk_tail.join("\n")));
-            }
-            let _ = log::warn(format!(
-                "Worker is not running (log: {wk_log}). Run: superaligned service restart"
-            ));
+            warn_worker_down(sys);
             let _ = outro("Server ready; worker needs attention: superaligned service restart");
             return CommandResult::ok(Vec::new());
         }
@@ -1563,6 +1646,12 @@ pub async fn run_interactive(target: &str, sys: &Sys) -> CommandResult {
     let _ = outro(outcome.outro);
     CommandResult::ok(Vec::new())
 }
+
+#[cfg(any(unix, test))]
+pub(crate) const WORKER_OFF: &str = "Worker is not running; automatic memory extraction is paused.";
+#[cfg(any(unix, test))]
+pub(crate) const START_WORKER: &str =
+    "Start: superaligned service install  or  superaligned-worker";
 
 #[cfg(any(unix, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1586,8 +1675,8 @@ fn no_service_outcome(verified: &LiveVerification) -> NoServiceOutcome {
         }
     } else if !verified.worker_ok {
         NoServiceOutcome {
-            warn: Some("Worker is not running; automatic memory extraction is paused."),
-            step: Some("Start: superaligned service install  or  superaligned-worker"),
+            warn: Some(WORKER_OFF),
+            step: Some(START_WORKER),
             outro: "Configured; worker not running. Start: superaligned service install  or  superaligned-worker",
         }
     } else {
@@ -1600,7 +1689,11 @@ fn no_service_outcome(verified: &LiveVerification) -> NoServiceOutcome {
 }
 
 #[cfg(not(unix))]
-pub async fn run_interactive(_target: &str, _sys: &Sys) -> CommandResult {
+pub async fn run_interactive(
+    _target: &str,
+    _cloud: Option<CloudSetup>,
+    _sys: &Sys,
+) -> CommandResult {
     CommandResult::fail(vec![
         "interactive setup requires a Unix TTY; pass --yes, --docker, or --database-url".to_owned(),
     ])
@@ -1710,15 +1803,7 @@ mod tests {
             })
         );
         let rendered = io.plain_output();
-        assert!(rendered.contains("Superaligned"), "{rendered}");
-        assert!(
-            rendered.contains("Where should memories be stored?"),
-            "{rendered}"
-        );
-        assert!(
-            rendered.contains("On this computer (recommended)"),
-            "{rendered}"
-        );
+        assert!(rendered.contains("Built in (recommended)"), "{rendered}");
         assert!(!rendered.contains("Docker-free"), "{rendered}");
         assert!(rendered.contains("Memory extraction"), "{rendered}");
         assert!(

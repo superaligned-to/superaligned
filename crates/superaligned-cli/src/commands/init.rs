@@ -9,8 +9,7 @@ use toml_edit::DocumentMut;
 
 use crate::args::{has, last_of, parse_long};
 use crate::commands::init_wizard::{
-    CLOUD_LEARNING, choose_worker_service, detect_worker_cli_harnesses_in, is_interactive,
-    signed_out_hint,
+    CLOUD_LEARNING, detect_worker_cli_harnesses_in, is_interactive, signed_out_hint,
 };
 use crate::commands::worker::{cloud_state, load_worker_config_summary_for};
 use crate::private_file::write_private;
@@ -1085,7 +1084,7 @@ async fn local_graph_migration_hint(sys: &Sys) -> Option<String> {
         return None;
     }
     Some(format!(
-        "local graph has {nodes} memories: run `superaligned pack export --out local.sapack.json --url {local_url}` then `superaligned pack import local.sapack.json`"
+        "this computer has {nodes} memories; to copy them to the cloud, run `superaligned migrate cloud`"
     ))
 }
 
@@ -1110,43 +1109,54 @@ fn provider_note(choice: &WorkerProviderChoice, sys: &Sys) -> Option<String> {
     }
 }
 
-async fn run_cloud_init(
-    parsed: &[(String, String)],
-    provider_choice: Option<WorkerProviderChoice>,
-    harness_model: Option<String>,
-    force: bool,
-    interactive: bool,
-    worker_service: bool,
-    sys: &Sys,
-) -> CommandResult {
-    let url_flag = last_of(parsed, "--url").map(str::to_owned);
-    let token_flag = last_of(parsed, "--token").map(str::to_owned);
-    let token_stdin = parsed.iter().any(|(k, _)| k == "--token-stdin");
-    let no_browser = parsed.iter().any(|(k, _)| k == "--no-browser");
-    let no_service = parsed.iter().any(|(k, _)| k == "--no-service");
-    let no_connect = parsed.iter().any(|(k, _)| k == "--no-connect");
-    let no_instructions = parsed.iter().any(|(k, _)| k == "--no-instructions");
-    let offer_service = worker_service && !no_service;
-    let install_service = match (offer_service && interactive).then(|| choose_worker_service(sys)) {
-        Some(Ok(yes)) => yes,
-        Some(Err(res)) => return res,
-        None => offer_service,
-    };
+#[derive(Clone, Debug, Default)]
+pub struct CloudSetup {
+    pub url: Option<String>,
+    pub token: Option<String>,
+    pub token_stdin: bool,
+    pub no_browser: bool,
+    pub no_service: bool,
+    pub no_connect: bool,
+    pub no_instructions: bool,
+    pub provider: Option<WorkerProviderChoice>,
+    pub harness_model: Option<String>,
+    pub force: bool,
+}
 
+impl CloudSetup {
+    fn from_flags(
+        parsed: &[(String, String)],
+        provider: Option<WorkerProviderChoice>,
+        harness_model: Option<String>,
+    ) -> Self {
+        let on = |flag: &str| parsed.iter().any(|(k, _)| k == flag);
+        Self {
+            url: last_of(parsed, "--url").map(str::to_owned),
+            token: last_of(parsed, "--token").map(str::to_owned),
+            token_stdin: on("--token-stdin"),
+            no_browser: on("--no-browser"),
+            no_service: on("--no-service"),
+            no_connect: on("--no-connect"),
+            no_instructions: on("--no-instructions"),
+            provider,
+            harness_model,
+            force: on("--force"),
+        }
+    }
+}
+
+async fn run_cloud_init(setup: &CloudSetup, worker_service: bool, sys: &Sys) -> CommandResult {
     let switch_opts = crate::commands::use_mode::CloudSwitchOptions {
-        url: url_flag,
-        token: token_flag,
-        token_stdin,
-        no_browser,
-        connect_all: false,
+        url: setup.url.clone(),
+        token: setup.token.clone(),
+        token_stdin: setup.token_stdin,
+        no_browser: setup.no_browser,
         no_connect: true,
-        mcp_only: false,
-        no_instructions,
-        restart_worker: false,
-        provider_choice,
-        harness_model,
-        force_worker_config: force,
-        choose_provider: interactive,
+        no_instructions: setup.no_instructions,
+        provider_choice: setup.provider.clone(),
+        harness_model: setup.harness_model.clone(),
+        force_worker_config: setup.force,
+        ..Default::default()
     };
 
     let outcome = match crate::commands::use_mode::switch_to_cloud(&switch_opts, None, sys).await {
@@ -1162,9 +1172,7 @@ async fn run_cloud_init(
     if let Ok(cfg) = load_worker_config_summary_for(sys)
         && cfg.provider == "cloud"
     {
-        if !interactive {
-            out.push(CLOUD_LEARNING.to_owned());
-        }
+        out.push(CLOUD_LEARNING.to_owned());
         if let Some((problem, fix)) = cloud_state(&cfg, sys).await.1 {
             out.push(format!("learning: not ready, {problem}"));
             out.push(format!("  fix: {fix}"));
@@ -1172,8 +1180,8 @@ async fn run_cloud_init(
     }
 
     let mut mcp_only_connect = false;
-    if !no_service {
-        if install_service {
+    if !setup.no_service {
+        if worker_service {
             let svc =
                 crate::commands::service::run_cloud_worker_service(&["install".to_owned()], sys)
                     .await;
@@ -1182,7 +1190,7 @@ async fn run_cloud_init(
             } else {
                 out.push(format!("worker service skipped: {}", svc.err.join("; ")));
             }
-        } else if !worker_service {
+        } else {
             mcp_only_connect = true;
             out.push(
                 "worker service is not supported on this OS; run `superaligned-worker` manually, then run `superaligned connect --all` to add ACLP hooks"
@@ -1191,12 +1199,12 @@ async fn run_cloud_init(
         }
     }
 
-    if !no_connect {
+    if !setup.no_connect {
         let mut conn_args = vec!["--all".to_owned()];
         if mcp_only_connect {
             conn_args.push("--mcp-only".to_owned());
         }
-        if no_instructions {
+        if setup.no_instructions {
             conn_args.push("--no-instructions".to_owned());
         }
         let conn = crate::commands::install::run_install(None, &conn_args, sys);
@@ -1212,12 +1220,6 @@ async fn run_cloud_init(
     }
 
     out.push(format!("Superaligned Cloud initialized ({})", profile.url));
-    if offer_service && !install_service {
-        out.push(
-            "next: run `superaligned service install` to keep the worker running in the background"
-                .to_owned(),
-        );
-    }
     CommandResult::ok(out)
 }
 
@@ -1341,13 +1343,10 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
                 .to_owned(),
         ]);
     }
-    if is_cloud {
+    let ask = !yes && is_interactive(&sys.env);
+    if is_cloud && !ask {
         return run_cloud_init(
-            &parsed,
-            provider_choice,
-            harness_model,
-            force,
-            !yes && is_interactive(&sys.env),
+            &CloudSetup::from_flags(&parsed, provider_choice, harness_model),
             crate::commands::service::worker_service_supported(),
             sys,
         )
@@ -1375,8 +1374,10 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             Err(e) => return CommandResult::fail(vec![e.text().to_owned()]),
         },
     };
-    if normalized.is_empty() && is_interactive(&sys.env) {
-        return crate::commands::init_wizard::run_interactive(&target, sys).await;
+    if ask && (is_cloud || normalized.is_empty()) {
+        let cloud =
+            is_cloud.then(|| CloudSetup::from_flags(&parsed, provider_choice, harness_model));
+        return crate::commands::init_wizard::run_interactive(&target, cloud, sys).await;
     }
 
     let target_path = Path::new(&target);
@@ -1445,7 +1446,6 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
     let env_db_url = env_value(&sys.env, "SUPERALIGNED_DATABASE_URL")
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
-    let ask = !yes && is_interactive(&sys.env);
     let mut out = Vec::new();
     let url = if let Some(u) = given {
         Ok(u)
@@ -2093,7 +2093,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cloud_init_prints_pack_migration_hint_only_when_local_graph_has_nodes() {
+    async fn cloud_init_names_the_migrate_command_only_when_this_computer_has_memories() {
         let cloud_stub = crate::commands::test_http::serve(|req| {
             if req.starts_with("GET /api/cloud/v1/me ") {
                 return (
@@ -2178,17 +2178,11 @@ mod tests {
             assert_eq!(res.exit_code, 0, "{:?}", res.err);
 
             let joined = res.out.join("\n");
-            let expected_cmd =
-                format!("superaligned pack export --out local.sapack.json --url {local_url}");
-            if expect_hint {
-                assert!(joined.contains(&expected_cmd), "{joined}");
-                assert!(
-                    joined.contains("superaligned pack import local.sapack.json"),
-                    "{joined}"
-                );
-            } else {
-                assert!(!joined.contains("superaligned pack export"), "{joined}");
-            }
+            assert_eq!(
+                joined.contains("12 memories") && joined.contains("`superaligned migrate cloud`"),
+                expect_hint,
+                "{joined}"
+            );
 
             let _ = std::fs::remove_dir_all(&dir);
         }
@@ -2234,14 +2228,14 @@ mod tests {
         })
         .await;
 
-        let parsed = vec![
-            ("--cloud".to_owned(), String::new()),
-            ("--url".to_owned(), stub.url.clone()),
-            ("--token".to_owned(), "sa_pat_nosvc_123".to_owned()),
-            ("--no-instructions".to_owned(), String::new()),
-        ];
+        let mut setup = CloudSetup {
+            url: Some(stub.url.clone()),
+            token: Some("sa_pat_nosvc_123".to_owned()),
+            no_instructions: true,
+            ..CloudSetup::default()
+        };
 
-        let res = run_cloud_init(&parsed, None, None, false, false, false, &sys).await;
+        let res = run_cloud_init(&setup, false, &sys).await;
         assert_eq!(res.exit_code, 0, "{:?}", res.err);
 
         let joined = res.out.join("\n");
@@ -2256,14 +2250,10 @@ mod tests {
             "unexpected ACLP hook file at {cursor_hooks:?}"
         );
 
-        let skipped = [
-            parsed.clone(),
-            vec![("--no-service".to_owned(), String::new())],
-        ]
-        .concat();
-        let skipped = run_cloud_init(&skipped, None, None, false, true, true, &sys).await;
+        setup.no_service = true;
+        let skipped = run_cloud_init(&setup, true, &sys).await;
         assert_eq!(skipped.exit_code, 0, "{:?}", skipped.err);
-        assert!(!skipped.out.join("\n").contains("service install"));
+        assert!(!skipped.out.join("\n").contains("worker service"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
