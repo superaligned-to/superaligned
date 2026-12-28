@@ -729,3 +729,73 @@ async fn node_changes_reports_added_updated_closed_and_erased_nodes_in_range() {
 
     finish(&url, &schema, store).await;
 }
+
+#[tokio::test]
+async fn a_reader_that_follows_the_changes_ends_with_the_same_graph() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let storage = store.storage();
+    let ann = ok(storage.add_node(entity("person", "ann")).await);
+    let bob = ok(storage.add_node(entity("person", "bob")).await);
+    let cat = ok(storage.add_node(entity("person", "cat")).await);
+    ok(storage.add_edge(edge("knows", &ann.id, &bob.id)).await);
+    let gone = ok(storage.add_edge(edge("knows", &ann.id, &cat.id)).await);
+    let since = ok(storage.revision().await);
+
+    let mut renamed = ann.clone();
+    renamed
+        .properties
+        .insert("name".to_owned(), Value::from("Ann B"));
+    assert!(ok(storage.set_node(&renamed).await));
+    let dan = ok(storage.add_node(entity("person", "dan")).await);
+    let brief = ok(storage.add_node(entity("person", "brief")).await);
+    assert!(ok(storage.close_node(&brief.id).await));
+    assert!(ok(storage.close_edge(&gone.id).await));
+    assert!(ok(storage.close_node(&cat.id).await));
+    assert!(ok(storage.erase_node(&bob.id).await));
+    let rev = ok(storage.revision().await);
+
+    let all = ok(storage.changed_nodes(since, rev, 10, 0).await);
+    let ids = |rows: &[Node]| rows.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
+    let sorted = |mut ids: Vec<String>| {
+        ids.sort();
+        ids
+    };
+    assert_eq!(ids(&all.rows), sorted(vec![ann.id.clone(), dan.id.clone()]));
+    assert_eq!(
+        all.rows
+            .iter()
+            .find(|n| n.id == ann.id)
+            .and_then(|n| n.properties.get("name")),
+        Some(&json!("Ann B"))
+    );
+    assert_eq!(
+        all.removed,
+        sorted(vec![bob.id.clone(), cat.id.clone(), brief.id.clone()])
+    );
+    assert!(!all.has_more);
+
+    let mut paged = (Vec::new(), Vec::new());
+    for offset in [0, 2, 4] {
+        let page = ok(storage.changed_nodes(since, rev, 2, offset).await);
+        assert_eq!(page.has_more, offset < 4);
+        paged.0.extend(ids(&page.rows));
+        paged.1.extend(page.removed);
+    }
+    assert_eq!(paged, (ids(&all.rows), all.removed));
+
+    let edges = ok(storage.changed_edges(since, rev, 10, 0).await);
+    assert!(edges.rows.is_empty());
+    assert_eq!(edges.removed, vec![gone.id.clone()]);
+    let first = ok(storage.changed_edges(0, since, 10, 0).await);
+    assert_eq!(
+        first.rows.iter().map(|e| &e.id).collect::<Vec<_>>(),
+        [&gone.id]
+    );
+
+    let quiet = ok(storage.changed_nodes(rev, rev, 10, 0).await);
+    assert!(quiet.rows.is_empty() && quiet.removed.is_empty() && !quiet.has_more);
+    finish(&url, &schema, store).await;
+}

@@ -354,8 +354,22 @@ when at - created < interval '30 days' then 'under30d' \
 else 'older' end as age \
 from per_item\
 ), \
+counts as (\
+select sk, agent, count(*)::bigint as items, \
+count(*) filter (where echo)::bigint as echo, \
+count(*) filter (where late)::bigint as late, \
+count(*) filter (where age = 'under1h')::bigint as under1h, \
+count(*) filter (where age = 'under1d')::bigint as under1d, \
+count(*) filter (where age = 'under7d')::bigint as under7d, \
+count(*) filter (where age = 'under30d')::bigint as under30d, \
+count(*) filter (where age = 'older')::bigint as older, \
+count(*) filter (where age = 'unknown')::bigint as unknown \
+from labeled group by 1, 2\
+), \
 kinds as (\
+select sk, agent, jsonb_object_agg(kind, n) as kinds from (\
 select sk, agent, kind, count(*)::bigint as n from labeled group by 1, 2, 3\
+) k group by 1, 2\
 ), \
 usefulness_ev as (\
 select coalesce(nullif(btrim(ge.session_key), ''), 'event:' || ge.id::text) as sk, \
@@ -401,27 +415,20 @@ from ev\
 where recall_ms is not null \
 group by 1, 2\
 ) \
-select l.sk, l.agent, count(*)::bigint, \
-count(*) filter (where l.echo)::bigint, \
-count(*) filter (where l.late)::bigint, \
-count(*) filter (where l.age = 'under1h')::bigint, \
-count(*) filter (where l.age = 'under1d')::bigint, \
-count(*) filter (where l.age = 'under7d')::bigint, \
-count(*) filter (where l.age = 'under30d')::bigint, \
-count(*) filter (where l.age = 'older')::bigint, \
-count(*) filter (where l.age = 'unknown')::bigint, \
-(select jsonb_object_agg(k.kind, k.n) from kinds k where k.sk = l.sk and k.agent = l.agent)::text, \
+select c.sk, c.agent, c.items, c.echo, c.late, \
+c.under1h, c.under1d, c.under7d, c.under30d, c.older, c.unknown, \
+k.kinds::text, \
 coalesce(u.used, 0)::bigint, \
 coalesce(u.judged, 0)::bigint, \
 coalesce(u.misleading, 0)::bigint, \
 lat.p50, \
 lat.p95, \
 lat.samples \
-from labeled l \
-left join usefulness u on u.sk = l.sk and u.agent = l.agent \
-left join latency lat on lat.sk = l.sk and lat.agent = l.agent \
-group by l.sk, l.agent, u.used, u.judged, u.misleading, lat.p50, lat.p95, lat.samples \
-order by count(*) desc, l.sk collate \"C\" asc, l.agent collate \"C\" asc";
+from counts c \
+left join kinds k on k.sk = c.sk and k.agent = c.agent \
+left join usefulness u on u.sk = c.sk and u.agent = c.agent \
+left join latency lat on lat.sk = c.sk and lat.agent = c.agent \
+order by c.items desc, c.sk collate \"C\" asc, c.agent collate \"C\" asc";
 
 fn injection_quality_sql(with_ws: bool) -> String {
     let ws_pred = if with_ws {
@@ -479,7 +486,12 @@ struct RawTransfer {
     actor: String,
 }
 
-fn reuse_sql(with_ws: bool) -> String {
+fn reuse_sql(with_ws: bool, skip_flows: bool) -> String {
+    let (memories, playbooks) = if skip_flows {
+        ("'{}'::text[]", "'{}'::text[]")
+    } else {
+        ("re.memory_ids", "re.playbook_ids")
+    };
     let ws_pred = if with_ws {
         "and lower(btrim(coalesce(re.workspace, ''))) = lower(btrim($2))"
     } else {
@@ -489,8 +501,8 @@ fn reuse_sql(with_ws: bool) -> String {
         "with ev as (\
         select nullif(btrim(re.agent), '') as to_agent, \
         lower(nullif(btrim(re.agent), '')) as to_agent_l, \
-        re.memory_ids, \
-        re.playbook_ids, \
+        {memories} as memory_ids, \
+        {playbooks} as playbook_ids, \
         cardinality(re.memory_ids) as mem_cnt, \
         cardinality(re.playbook_ids) as pb_cnt, \
         (re.at at time zone 'UTC')::date as day_key \
@@ -725,20 +737,21 @@ impl Backend {
         since_iso: &str,
         workspace: Option<&str>,
         limit: usize,
+        skip_flows: bool,
     ) -> Result<ReuseMetricsAggregate, StoreError> {
         let client = self.work_client().await?;
         let trimmed_ws = workspace.map(str::trim).filter(|s| !s.is_empty());
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
         let row = match trimmed_ws {
             Some(ws) => {
-                let sql = reuse_sql(true);
+                let sql = reuse_sql(true, skip_flows);
                 client
                     .client()
                     .query_one(&sql, &[&since_iso, &ws, &limit_i64])
                     .await
             }
             None => {
-                let sql = reuse_sql(false);
+                let sql = reuse_sql(false, skip_flows);
                 client
                     .client()
                     .query_one(&sql, &[&since_iso, &limit_i64])

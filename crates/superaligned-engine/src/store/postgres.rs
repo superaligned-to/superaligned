@@ -472,7 +472,7 @@ impl Pool {
         config.ssl_mode(ssl_mode);
         config.connect_timeout(CONNECT_TIMEOUT);
         config.options(format!(
-            "-c search_path={schema} -c hnsw.iterative_scan=relaxed_order"
+            "-c search_path={schema} -c hnsw.iterative_scan=relaxed_order -c jit=off"
         ));
         Ok((config, verified, rootcert))
     }
@@ -542,6 +542,7 @@ pub(crate) struct Backend {
     ontology: std::sync::RwLock<Option<Arc<derive::Ontology>>>,
     pub(crate) idem_pruned: std::sync::Mutex<Option<std::time::Instant>>,
     embedded: tokio::sync::Mutex<Option<(EmbeddingStamp, String, bool)>>,
+    counted: tokio::sync::Mutex<Option<crate::core::graph::types::GraphStats>>,
 }
 
 impl Backend {
@@ -1469,9 +1470,10 @@ impl StorageLike for PostgresStorage {
         since_iso: &str,
         workspace: Option<&str>,
         limit: usize,
+        skip_flows: bool,
     ) -> Result<Option<crate::store::port::ReuseMetricsAggregate>, StoreError> {
         self.backend
-            .reuse_metrics(since_iso, workspace, limit)
+            .reuse_metrics(since_iso, workspace, limit, skip_flows)
             .await
             .map(Some)
     }

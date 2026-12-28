@@ -706,7 +706,10 @@ pub trait StorageLike: Send + Sync {
 
     fn graph_stats(&self) -> impl Future<Output = Result<GraphStats, StoreError>> + Send {
         async move {
-            let mut stats = GraphStats::default();
+            let mut stats = GraphStats {
+                revision: self.graph_revision().await?.unwrap_or(0),
+                ..GraphStats::default()
+            };
             for node in self.nodes_at(None).await? {
                 stats.nodes = stats.nodes.saturating_add(1);
                 if node.kind.is_empty() {
@@ -920,8 +923,9 @@ pub trait StorageLike: Send + Sync {
         since_iso: &str,
         workspace: Option<&str>,
         limit: usize,
+        skip_flows: bool,
     ) -> impl Future<Output = Result<Option<ReuseMetricsAggregate>, StoreError>> + Send {
-        let _ = (since_iso, workspace, limit);
+        let _ = (since_iso, workspace, limit, skip_flows);
         std::future::ready(Ok(None))
     }
 

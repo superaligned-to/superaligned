@@ -413,10 +413,33 @@ async fn graph_crud_schema_apply_temporal_vectors_and_erase() {
         format!("/v1/graphs/team_graph/edges/{e1_id}?revision={future}"),
         format!("/v1/graphs/team_graph/nodes?revision={future}"),
         format!("/v1/graphs/team_graph/edges?revision={future}"),
+        format!("/v1/internal/graphs/team_graph/changes?since=0&revision={future}"),
     ] {
         let (st, v, _) = req(port, "GET", &target, None, None).await;
         assert_eq!(st, 400, "{target}: {v}");
         assert!(v.to_string().contains("out of range"), "{v}");
+    }
+
+    let changes = |query: String| async move {
+        let target = format!("/v1/internal/graphs/team_graph/changes?{query}");
+        let (st, v, _) = req(port, "GET", &target, None, None).await;
+        (st, v)
+    };
+    let (st, v) = changes(format!("since={rev1}")).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["revision"], rev2);
+    assert_eq!(v["nodes"], json!([n_cur]));
+    assert_eq!(v["removed"], json!([]));
+    assert_eq!(v["has_more"], false);
+    let (st, v) = changes("since=0&kind=edges".to_owned()).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["edges"][0]["id"], json!(e1_id), "{v}");
+    let (st, v) = changes(format!("since={rev2}")).await;
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["nodes"], json!([]));
+    for bad in ["", "since=0&kind=words"] {
+        let (st, v) = changes(bad.to_owned()).await;
+        assert_eq!(st, 400, "{bad}: {v}");
     }
 
     let (st, list_2025, _) = req(

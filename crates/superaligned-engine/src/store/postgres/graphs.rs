@@ -173,6 +173,7 @@ async fn open_with_pool(
         ontology: std::sync::RwLock::new(None),
         idem_pruned: std::sync::Mutex::new(None),
         embedded: tokio::sync::Mutex::new(None),
+        counted: tokio::sync::Mutex::new(None),
     });
     Ok(PostgresStore {
         storage: PostgresStorage { backend },

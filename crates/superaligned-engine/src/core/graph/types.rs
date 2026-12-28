@@ -134,6 +134,7 @@ pub struct Edge {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GraphStats {
+    pub revision: i64,
     pub nodes: u64,
     pub edges: u64,
     pub untyped_nodes: u64,
