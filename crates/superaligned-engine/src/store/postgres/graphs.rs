@@ -80,27 +80,27 @@ pub(super) async fn open_store(
     open_with_pool(pool, true, schema, graph).await
 }
 
-async fn try_missing_indexes(pool: &Arc<Pool>, schema: &str) -> Result<bool, StoreError> {
+async fn try_upkeep(pool: &Arc<Pool>, schema: &str) -> Result<bool, StoreError> {
     let _turn = pool.index_turn.lock().await;
     let mut conn = pool.acquire(schema).await?;
-    let built = schema::build_missing_indexes(conn.client(), schema).await?;
+    let done = schema::upkeep(conn.client(), schema).await?;
     conn.keep();
-    Ok(built)
+    Ok(done)
 }
 
-async fn build_missing_indexes(pool: Arc<Pool>, schema: String) {
-    let built = loop {
-        match try_missing_indexes(&pool, &schema).await {
+async fn upkeep(pool: Arc<Pool>, schema: String) {
+    let done = loop {
+        match try_upkeep(&pool, &schema).await {
             Ok(false) => tokio::time::sleep(INDEX_RETRY).await,
-            built => break built,
+            done => break done,
         }
     };
-    if let Err(err) = built
+    if let Err(err) = done
         && !pool.is_closed()
     {
         crate::core::log::warn(
             "store",
-            "an index could not be built; saves and recalls stay slower",
+            "an index could not be built or a table not tidied; saves and recalls stay slower",
             &[
                 ("schema", serde_json::Value::String(schema)),
                 ("error", serde_json::Value::String(err.to_string())),
@@ -127,9 +127,7 @@ async fn open_with_pool(
             schema::rename_legacy(migration.client()).await?;
         }
         let identity = schema::migrate(&migration.client_arc(), &schema).await?;
-        let indexed = schema::missing_indexes(migration.client())
-            .await?
-            .is_empty();
+        let upkeep_is_due = schema::upkeep_is_due(migration.client()).await?;
         if let Some(vs) = schema::detect_pgvector(migration.client()).await? {
             schema::add_vector_column(migration.client(), &vs).await?;
             let _ = pool
@@ -139,10 +137,10 @@ async fn open_with_pool(
         if owns_pool {
             schema::install_catalog(migration.client()).await?;
         }
-        Ok((identity, indexed))
+        Ok((identity, upkeep_is_due))
     }
     .await;
-    let (identity, indexed) = match migrated {
+    let (identity, upkeep_is_due) = match migrated {
         Ok(opened) => opened,
         Err(error) => {
             let _ = migration.client().execute(ROLLBACK, &[]).await;
@@ -156,8 +154,8 @@ async fn open_with_pool(
         .map_err(store_error)?;
     migration.keep();
     drop(migration);
-    if !indexed {
-        tokio::spawn(build_missing_indexes(Arc::clone(&pool), schema.clone()));
+    if upkeep_is_due {
+        tokio::spawn(upkeep(Arc::clone(&pool), schema.clone()));
     }
     let locked = Arc::clone(&pool.locked);
     let backend = Arc::new(Backend {

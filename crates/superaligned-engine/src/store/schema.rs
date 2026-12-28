@@ -143,6 +143,12 @@ const LATER_INDEXES: [(&str, &str); 7] = [
     ("edges_revision_to", EDGES_REVISION_TO_INDEX),
 ];
 
+const LARGE_TABLES: [&str; 2] = ["nodes", "edges"];
+
+const SELECT_UNTIDY_TABLES: &str = "select name from unnest($1::text[]) name join pg_class c on c.oid = to_regclass(name) \
+where pg_relation_size(c.oid) > 1048576 \
+and c.relallvisible * current_setting('block_size')::bigint < pg_relation_size(c.oid) * 0.9";
+
 const SELECT_MISSING_INDEXES: &str = "select name from unnest($1::text[]) name left join pg_index i on i.indexrelid = to_regclass(name) where i.indisvalid is not true";
 
 const EMBEDDING_REVISION_STATEMENTS: [&str; 5] = [
@@ -303,11 +309,22 @@ pub(crate) async fn missing_indexes(client: &Client) -> Result<Vec<String>, Stor
         .collect())
 }
 
-pub(crate) async fn build_missing_indexes(
-    client: &Client,
-    schema: &str,
-) -> Result<bool, StoreError> {
-    if missing_indexes(client).await?.is_empty() {
+pub(crate) async fn untidy_tables(client: &Client) -> Result<Vec<String>, StoreError> {
+    Ok(client
+        .query(SELECT_UNTIDY_TABLES, &[&LARGE_TABLES.as_slice()])
+        .await
+        .map_err(store_error)?
+        .iter()
+        .map(|row| row.get(0))
+        .collect())
+}
+
+pub(crate) async fn upkeep_is_due(client: &Client) -> Result<bool, StoreError> {
+    Ok(!missing_indexes(client).await?.is_empty() || !untidy_tables(client).await?.is_empty())
+}
+
+pub(crate) async fn upkeep(client: &Client, schema: &str) -> Result<bool, StoreError> {
+    if !upkeep_is_due(client).await? {
         return Ok(true);
     }
     let key = format!("memory:indexes:{schema}");
@@ -329,6 +346,14 @@ pub(crate) async fn build_missing_indexes(
             )
             .await?;
         }
+    }
+    for table in untidy_tables(client).await? {
+        run(
+            client,
+            &format!("alter table {table} set (autovacuum_vacuum_scale_factor = 0.02, autovacuum_vacuum_insert_scale_factor = 0.02)"),
+        )
+        .await?;
+        run(client, &format!("vacuum (analyze) {table}")).await?;
     }
     client
         .execute(ADVISORY_UNLOCK, &[&key])
