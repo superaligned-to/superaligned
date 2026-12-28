@@ -2,6 +2,18 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.41] - 2026-12-28
+
+### Features
+
+- **engine:** Keys, passwords and card numbers are removed from what agents save, before it is stored. The agent is told that something was removed
+
+### Performance
+
+- **engine:** Usage numbers of a graph with 40,000 recalls take under a second. Before, they took close to a minute, and they stopped working at 30 days
+- **engine:** The size of a graph is counted once per change. Reading it again takes 2 milliseconds, down from 45
+- **engine:** Reading a whole graph page by page takes about half the time. New indexes are added when the engine starts, and the graph stays in use while they are built
+
 ## [0.6.40] - 2026-12-28
 
 ### Fixes
