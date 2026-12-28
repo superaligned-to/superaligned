@@ -5,10 +5,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
-use rprompts::{LiveTerminal, Style, cancel, intro, outro, spinner};
+use rprompts::{LiveTerminal, cancel, intro, outro, spinner};
 use rprompts::{
-    LogOptions, OptionItem, PromptError, TerminalIo, confirm, log, multiselect, password, select,
-    text,
+    LogOptions, OptionItem, PromptError, Style, TerminalIo, confirm, log, multiselect, password,
+    select, text,
 };
 use serde_json::{Value, json};
 use superaligned_engine::core::compat::{Env, env_value};
