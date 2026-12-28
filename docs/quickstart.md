@@ -65,7 +65,7 @@ curl -fsS http://127.0.0.1:8787/v1/graphs/default/apply \
     "idempotency_key": "quickstart-1",
     "operations": [
       {"op": "write", "content": "Use PostgreSQL as our primary database.", "category": "decision", "entity_ref": "service:api"},
-      {"op": "write", "content": "Deploy services with zero-downtime rolling updates.", "category": "procedure", "entity_ref": "service:api"}
+      {"op": "write", "content": "Deploy services with zero-downtime rolling updates.", "category": "procedure", "entity_ref": "service:api", "origin": "explicit"}
     ]
   }'
 
