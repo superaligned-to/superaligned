@@ -341,9 +341,14 @@ impl MemorySource for MapSource {
         ) else {
             return Vec::new();
         };
+        let holds = |(idx, _): &(usize, bool)| bucket[*idx].frontmatter.id() == Some(id);
+        let order = thread_order(file);
+        let place = members.partition_point(|(idx, _)| thread_order(&bucket[*idx]) < order);
         let Some(pos) = members
-            .iter()
-            .position(|(idx, _)| bucket[*idx].frontmatter.id() == Some(id))
+            .get(place)
+            .is_some_and(holds)
+            .then_some(place)
+            .or_else(|| members.iter().position(holds))
         else {
             return Vec::new();
         };
