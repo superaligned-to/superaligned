@@ -1,3 +1,4 @@
+use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
 
 use crate::core::temporal::{is_indexable, parse_instant};
@@ -67,7 +68,30 @@ fn thread_order(m: &MemoryFile) -> ThreadOrder<'_> {
     )
 }
 
-type Threads = std::collections::HashMap<(String, String), Vec<(usize, bool)>>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Member {
+    idx: usize,
+    indexable: bool,
+    id_hash: u64,
+}
+
+impl Member {
+    fn new(idx: usize, file: &MemoryFile) -> Self {
+        Self {
+            idx,
+            indexable: is_indexable(&file.frontmatter),
+            id_hash: hash_of(file.frontmatter.id()),
+        }
+    }
+}
+
+fn hash_of(id: Option<&str>) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    id.hash(&mut hasher);
+    hasher.finish()
+}
+
+type Threads = std::collections::HashMap<(String, String), Vec<Member>>;
 
 pub trait MemorySource {
     fn get_memory_by_id(&self, id: &str) -> Option<MemoryFile>;
@@ -133,13 +157,13 @@ impl MapSource {
                         threads
                             .entry((namespace.clone(), thread.to_owned()))
                             .or_default()
-                            .push((idx, is_indexable(&m.frontmatter)));
+                            .push(Member::new(idx, m));
                     }
                 }
             }
             for ((namespace, _), members) in &mut threads {
                 let bucket = &self.by_namespace[namespace];
-                members.sort_by_cached_key(|(idx, _)| thread_order(&bucket[*idx]));
+                members.sort_by_cached_key(|m| thread_order(&bucket[m.idx]));
             }
             threads
         })
@@ -255,9 +279,9 @@ impl MapSource {
         if let Some(threads) = &mut threads {
             threads.retain(|(namespace, _), members| {
                 if let Some(shift) = shifts.get(namespace) {
-                    members.retain_mut(|(idx, _)| match shift.moved(*idx) {
+                    members.retain_mut(|m| match shift.moved(m.idx) {
                         Some(to) => {
-                            *idx = to;
+                            m.idx = to;
                             true
                         }
                         None => false,
@@ -281,8 +305,8 @@ impl MapSource {
                         .entry((namespace.clone(), thread.to_owned()))
                         .or_default();
                     let order = thread_order(file);
-                    let place = members.partition_point(|(i, _)| thread_order(&bucket[*i]) < order);
-                    members.insert(place, (idx, is_indexable(&file.frontmatter)));
+                    let place = members.partition_point(|m| thread_order(&bucket[m.idx]) < order);
+                    members.insert(place, Member::new(idx, file));
                 }
             }
         }
@@ -341,24 +365,19 @@ impl MemorySource for MapSource {
         ) else {
             return Vec::new();
         };
-        let holds = |(idx, _): &(usize, bool)| bucket[*idx].frontmatter.id() == Some(id);
-        let order = thread_order(file);
-        let place = members.partition_point(|(idx, _)| thread_order(&bucket[*idx]) < order);
-        let Some(pos) = members
-            .get(place)
-            .is_some_and(holds)
-            .then_some(place)
-            .or_else(|| members.iter().position(holds))
-        else {
+        let id_hash = hash_of(Some(id));
+        let is_target =
+            |m: &Member| m.id_hash == id_hash && bucket[m.idx].frontmatter.id() == Some(id);
+        let Some(pos) = members.iter().position(is_target) else {
             return Vec::new();
         };
-        let prev = members[..pos].iter().rev().find(|(_, ok)| *ok);
+        let prev = members[..pos].iter().rev().find(|m| m.indexable);
         let next = members[pos + 1..]
             .iter()
-            .find(|(idx, ok)| *ok || bucket[*idx].frontmatter.id() == Some(id));
+            .find(|m| m.indexable || is_target(m));
         prev.into_iter()
             .chain(next)
-            .map(|(idx, _)| MemoryFile::clone(&bucket[*idx]))
+            .map(|m| MemoryFile::clone(&bucket[m.idx]))
             .collect()
     }
 }
