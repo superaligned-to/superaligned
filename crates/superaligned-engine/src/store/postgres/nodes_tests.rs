@@ -653,8 +653,8 @@ async fn filtered_lists_paginate_deterministically_by_c_collation_order() {
     assert_eq!(etail, all_edges[3..5]);
 
     let rev = ok(storage.revision().await);
-    assert!(ok(storage.close_node(&all_nodes[1].id).await));
     assert!(ok(storage.close_edge(&all_edges[1].id).await));
+    assert!(ok(storage.close_node(&all_nodes[1].id).await));
     let mut renamed = all_nodes[2].clone();
     renamed
         .properties
