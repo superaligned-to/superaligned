@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.42] - 2026-12-28
+
+### Performance
+
+- **engine:** Large graphs open faster on a small or hosted database. When a graph opens, the engine tidies the tables of its nodes and edges if they need it, and the database repeats that after 2 percent of changes. A page far back in a graph no longer reads the whole table. The graph stays in use meanwhile
+
 ## [0.6.41] - 2026-12-28
 
 ### Features

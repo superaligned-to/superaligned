@@ -742,6 +742,65 @@ async fn a_graph_without_a_valid_index_gets_it_after_it_opens() {
 }
 
 #[tokio::test]
+async fn a_large_untidy_graph_is_tidied_after_it_opens() {
+    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
+        eprintln!("tidy test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
+        return;
+    };
+    let schema = format!("test_tidy_{}", uuid::Uuid::new_v4().simple());
+    let (client, driver) = crate::store::tests_support::connect(&url).await;
+    let client = super::client::Client::new(client);
+    let store = pg_test_store(&url, &schema).await;
+    store.close().await.unwrap_or_else(|e| panic!("{e}"));
+    client
+        .batch_execute(&format!(
+            "set search_path to {schema}; \
+             alter table nodes set (autovacuum_enabled = off); \
+             insert into node_ids select 'n' || i from generate_series(1, 8000) i; \
+             insert into nodes(id, revision_from, type, content) \
+             select 'n' || i, 1, 'fact', repeat('x', 200) from generate_series(1, 8000) i"
+        ))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        schema::untidy_tables(&client).await.ok(),
+        Some(vec!["nodes".to_owned()])
+    );
+
+    let mut tidy = false;
+    for _ in 0..20 {
+        let store = pg_test_store(&url, &schema).await;
+        for _ in 0..10 {
+            tidy = schema::untidy_tables(&client).await.ok() == Some(vec![]);
+            if tidy {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        store.close().await.unwrap_or_else(|e| panic!("{e}"));
+        if tidy {
+            break;
+        }
+    }
+    assert!(tidy);
+    let steps = client
+        .query(
+            "explain select id from nodes where revision_to is null order by id collate \"C\" limit 1 offset 7000",
+            &[],
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(steps.iter().any(|row| {
+        row.get::<_, String>(0)
+            .contains("Index Only Scan using nodes_id_order")
+    }));
+
+    drop(client);
+    let _ = driver.await;
+    crate::store::tests_support::drop_schema(&url, &schema).await;
+}
+
+#[tokio::test]
 async fn a_missing_index_is_built_once_another_session_lets_go_of_the_lock() {
     let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
         eprintln!("index lock test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
