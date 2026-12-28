@@ -377,6 +377,122 @@ fn installing_replaces_legacy_node_runtime_command_with_the_stable_binary() {
 }
 
 #[test]
+fn installing_replaces_old_desktop_app_commands_and_keeps_foreign_hooks() {
+    let cases = [
+        (
+            HarnessId::ClaudeCode,
+            ".claude/settings.json",
+            &["Superaligned"][..],
+            &[
+                "SessionStart",
+                "UserPromptSubmit",
+                "PostToolUse",
+                "PostToolUseFailure",
+                "Stop",
+                "SessionEnd",
+            ][..],
+        ),
+        (
+            HarnessId::Codex,
+            ".codex/hooks.json",
+            &["Superaligned", "Superaligned Dev"][..],
+            &[
+                "SessionStart",
+                "UserPromptSubmit",
+                "PostToolUse",
+                "Stop",
+                "SessionEnd",
+            ][..],
+        ),
+    ];
+    for (harness, file, apps, events) in cases {
+        let tmp = TempDir::new("old-desktop");
+        let env = tmp.env();
+        let path = env.home.join(file);
+        let stable = env.hook_binary_path().to_string_lossy().into_owned();
+        let opts = PlanOptions {
+            runtime: HookRuntime::stable(stable, "/usr/local/bin/superaligned"),
+            ..PlanOptions::default()
+        };
+        let p = plan(harness, &env, &opts);
+        if let Err(err) = install(&p) {
+            panic!("{harness} first install failed: {err}");
+        }
+
+        let mut want: Value = match serde_json::from_str(&read_file(&path)) {
+            Ok(v) => v,
+            Err(err) => panic!("{harness} parse failed: {err}"),
+        };
+        want["theme"] = json!("dark");
+        let mut seeded = want.clone();
+        for event in events {
+            let mut groups = Vec::new();
+            for app in apps {
+                let mut group = json!({"hooks": [{
+                    "type": "command",
+                    "command": format!("'/Applications/{app}.app/Contents/MacOS/superaligned-desktop' aclp-hook '/Users/t/Library/Application Support/to.superaligned/engine/harness.toml' {harness} {event}"),
+                    "timeout": 5
+                }]});
+                if event.starts_with("PostToolUse") {
+                    group["matcher"] = json!("*");
+                }
+                groups.push(group);
+            }
+            if let Some(cur) = seeded["hooks"][event].as_array() {
+                groups.extend(cur.iter().cloned());
+            }
+            seeded["hooks"][event] = Value::Array(groups);
+        }
+        let done = json!({"hooks": [{"type": "command", "command": "echo done"}]});
+        let shared = json!({"type": "command", "command": "echo shared"});
+        if let Some(hooks) = seeded["hooks"]["Stop"][0]["hooks"].as_array_mut() {
+            hooks.push(shared.clone());
+        }
+        if let Some(groups) = seeded["hooks"]["Stop"].as_array_mut() {
+            groups.insert(0, done.clone());
+        }
+        if let Some(groups) = want["hooks"]["Stop"].as_array_mut() {
+            groups.splice(0..0, [done, json!({"hooks": [shared]})]);
+        }
+        write_file(&path, &seeded.to_string());
+
+        if let Err(err) = install(&p) {
+            panic!("{harness} migration failed: {err}");
+        }
+        let text = read_file(&path);
+        let got: Value = match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(err) => panic!("{harness} parse after migration failed: {err}"),
+        };
+        assert!(!text.contains("superaligned-desktop"), "{harness}: {text}");
+        assert_eq!(got, want, "{harness}");
+        for edit in &p.edits {
+            let Edit::Hooks(e) = edit else { continue };
+            for (event, expected) in &e.entries {
+                let owned: Vec<Value> = got["hooks"][event]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|v| owns_command(&v.to_string(), harness.as_str()))
+                    .cloned()
+                    .collect();
+                assert_eq!(&owned, expected, "{harness} {event}");
+                assert_eq!(owned.len(), 1, "{harness} {event}");
+            }
+        }
+
+        let again = match install(&p) {
+            Ok(c) => c,
+            Err(err) => panic!("{harness} re-install failed: {err}"),
+        };
+        assert!(
+            again.iter().all(|c| c.action == ChangeAction::Unchanged),
+            "{harness}: {again:?}"
+        );
+    }
+}
+
+#[test]
 fn executable_script_and_plugin_files_guard_unmanaged_user_files() {
     let tmp = TempDir::new("scripts");
     let env = tmp.env();

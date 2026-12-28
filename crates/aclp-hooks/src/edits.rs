@@ -128,6 +128,15 @@ fn owned_commands(value: &str, harness: &str) -> Vec<bool> {
         {
             found.push(true);
         }
+        if harness != "antigravity"
+            && tokens[i] == "aclp-hook"
+            && let Some(cfg) =
+                (i + 1..tokens.len()).find(|&j| clean_bin_name(tokens[j]) == "harness.toml")
+            && cfg + 2 < tokens.len()
+            && clean_token(tokens[cfg + 1]) == harness
+        {
+            found.push(true);
+        }
     }
     found
 }
@@ -626,6 +635,30 @@ mod tests {
             "\"C:\\Users\\op\\.config\\aclp\\bin\\aclp-hook.exe\" cursor Stop",
             "cursor"
         ));
+    }
+
+    #[test]
+    fn old_desktop_app_commands_are_owned_and_flagged() {
+        for cmd in [
+            "'/Applications/Superaligned Dev.app/Contents/MacOS/superaligned-desktop' aclp-hook '/Users/t/Library/Application Support/to.superaligned/engine/harness.toml' codex Stop",
+            "/usr/bin/superaligned-desktop aclp-hook /home/t/.local/share/to.superaligned/engine/harness.toml codex Stop",
+            "'/Users/t/Bob'\"'\"'s Apps/superaligned-desktop' aclp-hook '/Users/t/engine/harness.toml' codex Stop",
+        ] {
+            assert!(owns_command(cmd, "codex"), "{cmd}");
+            assert!(has_legacy_command(cmd, "codex"), "{cmd}");
+            assert!(!owns_command(cmd, "claude-code"), "{cmd}");
+            assert!(!has_legacy_command(cmd, "claude-code"), "{cmd}");
+        }
+        for cmd in [
+            "'/Applications/Superaligned.app/Contents/MacOS/superaligned-desktop' aclp-hook '/Users/t/Library/Application Support/to.superaligned/engine/harness.toml'",
+            "'/x/tool' --cfg '/x/harness.toml' codex Stop",
+        ] {
+            assert!(!owns_command(cmd, "codex"), "{cmd}");
+            assert!(!has_legacy_command(cmd, "codex"), "{cmd}");
+        }
+        let antigravity = "/usr/bin/superaligned-desktop aclp-hook /home/t/.local/share/to.superaligned/engine/harness.toml antigravity Stop";
+        assert!(!owns_command(antigravity, "antigravity"));
+        assert!(!has_legacy_command(antigravity, "antigravity"));
     }
 
     #[test]
