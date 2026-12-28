@@ -1811,3 +1811,149 @@ fn a_cloud_choice_without_the_worker_binary_never_stores_files_as_written() {
     assert!(mode("passthrough").is_ok_and(|label| label.contains("passthrough")));
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[derive(Default)]
+struct FakeGraph {
+    next: usize,
+    active: std::collections::BTreeMap<String, String>,
+    corrected: BTreeSet<String>,
+    replays: std::collections::BTreeMap<String, Value>,
+    refuse_retract: bool,
+}
+
+impl FakeGraph {
+    fn apply(&mut self, body: &Value) -> (u16, String) {
+        let key = body["idempotency_key"].as_str().map(str::to_owned);
+        if let Some(reply) = key.as_ref().and_then(|k| self.replays.get(k)) {
+            return (200, reply.to_string());
+        }
+        let mut results = Vec::new();
+        for op in body["operations"].as_array().into_iter().flatten() {
+            if op["op"] == "retract" {
+                let id = op["target_id"].as_str().unwrap_or_default();
+                if self.refuse_retract {
+                    return (500, r#"{"error":{"message":"down"}}"#.to_owned());
+                }
+                if self.corrected.contains(id) {
+                    return (
+                        409,
+                        r#"{"error":{"message":"already replaced"}}"#.to_owned(),
+                    );
+                }
+                self.active.remove(id);
+                results.push(serde_json::json!({"kind": "retracted", "id": id, "replay": false}));
+                continue;
+            }
+            let content = op["content"].as_str().unwrap_or_default();
+            if let Some((id, _)) = self.active.iter().find(|(_, c)| *c == content) {
+                results.push(serde_json::json!({"kind": "deduplicated", "kept_id": id}));
+                continue;
+            }
+            self.next += 1;
+            let id = format!("mem-{}", self.next);
+            self.active.insert(id.clone(), content.to_owned());
+            results.push(serde_json::json!({"kind": "written", "id": id, "superseded_ids": []}));
+        }
+        let reply =
+            serde_json::json!({"revision": 1, "idempotent_replay": false, "results": results});
+        if let Some(key) = key {
+            self.replays.insert(key, reply.clone());
+        }
+        (200, reply.to_string())
+    }
+}
+
+#[tokio::test]
+async fn importing_a_changed_document_retracts_only_the_text_it_no_longer_has() {
+    use std::sync::{Arc, Mutex};
+
+    let sys = temp_sys("reimport");
+    let graph = Arc::new(Mutex::new(FakeGraph::default()));
+    let on_server = Arc::clone(&graph);
+    let srv = test_http::serve(move |req| {
+        let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let body: Value = serde_json::from_str(body).unwrap_or_default();
+        on_server
+            .lock()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .apply(&body)
+    })
+    .await;
+    let doc = Path::new(&sys.home).join("phones.md");
+    let copy = Path::new(&sys.home).join("copy.md");
+    let import = async |path: &Path, text: &str| {
+        std::fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
+        run_import(
+            &strs(&[
+                &path.display().to_string(),
+                "--url",
+                &srv.url,
+                "--passthrough",
+            ]),
+            None,
+            &sys,
+        )
+        .await
+    };
+    let active = || -> Vec<String> {
+        let mut texts: Vec<String> = graph
+            .lock()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .active
+            .values()
+            .cloned()
+            .collect();
+        texts.sort();
+        texts
+    };
+
+    assert_eq!(import(&doc, "extension 4417").await.exit_code, 0);
+    assert_eq!(import(&doc, "extension 9026").await.exit_code, 0);
+    assert_eq!(active(), ["extension 9026"]);
+
+    assert_eq!(import(&doc, "extension 4417").await.exit_code, 0);
+    assert_eq!(active(), ["extension 4417"], "changing it back");
+
+    assert_eq!(import(&copy, "extension 4417").await.exit_code, 0);
+    assert_eq!(import(&doc, "extension 5000").await.exit_code, 0);
+    assert_eq!(
+        active(),
+        ["extension 4417", "extension 5000"],
+        "text that another document still has stays"
+    );
+
+    {
+        let mut g = graph.lock().unwrap_or_else(|e| panic!("{e}"));
+        let id = g
+            .active
+            .iter()
+            .find(|(_, c)| *c == "extension 5000")
+            .map(|(id, _)| id.clone())
+            .unwrap_or_default();
+        g.corrected.insert(id);
+    }
+    let res = import(&doc, "extension 6000").await;
+    assert_eq!(res.exit_code, 0, "{:?}", res.err);
+
+    graph
+        .lock()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .refuse_retract = true;
+    let res = import(&doc, "extension 7000").await;
+    assert_eq!(res.exit_code, 1);
+    assert!(
+        res.err.join("\n").contains("could not be retracted"),
+        "{:?}",
+        res.err
+    );
+    graph
+        .lock()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .refuse_retract = false;
+    assert_eq!(import(&doc, "extension 7000").await.exit_code, 0);
+    let texts = active();
+    assert!(!texts.contains(&"extension 6000".to_owned()), "{texts:?}");
+    assert!(texts.contains(&"extension 7000".to_owned()), "{texts:?}");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
