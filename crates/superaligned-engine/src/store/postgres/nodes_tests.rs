@@ -652,6 +652,27 @@ async fn filtered_lists_paginate_deterministically_by_c_collation_order() {
     assert!(epast.is_empty());
     assert_eq!(etail, all_edges[3..5]);
 
+    let rev = ok(storage.revision().await);
+    assert!(ok(storage.close_node(&all_nodes[1].id).await));
+    assert!(ok(storage.close_edge(&all_edges[1].id).await));
+    let mut renamed = all_nodes[2].clone();
+    renamed
+        .properties
+        .insert("name".to_owned(), Value::from("renamed"));
+    assert!(ok(storage.set_node(&renamed).await));
+    let mut old_nodes = Vec::new();
+    let mut old_edges = Vec::new();
+    for skip in [0, 2, 4] {
+        old_nodes.extend(ok(storage
+            .list_nodes_filtered(Some("item"), Some(rev), Some(2), Some(skip))
+            .await));
+        old_edges.extend(ok(storage
+            .list_edges_filtered(Some("linked"), None, None, Some(rev), Some(2), Some(skip))
+            .await));
+    }
+    assert_eq!(old_nodes, all_nodes);
+    assert_eq!(old_edges, all_edges);
+
     finish(&url, &schema, store).await;
 }
 

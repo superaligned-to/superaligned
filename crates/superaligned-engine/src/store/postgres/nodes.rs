@@ -161,6 +161,17 @@ pub struct Changes<T> {
     pub has_more: bool,
 }
 
+pub(super) fn ordered_by_id(table: &str, columns: &str, conds: &str, page: &str) -> String {
+    if page.is_empty() {
+        return format!("select {columns} from {table} where {conds} order by id collate \"C\"");
+    }
+    format!(
+        "select {columns} from {table} where {conds} and id = any(array(\
+        select id from {table} where {conds} order by id collate \"C\"{page})) \
+        order by id collate \"C\""
+    )
+}
+
 impl Backend {
     pub(super) async fn changes_between<T>(
         &self,
@@ -537,18 +548,16 @@ select id, revision_from from nodes where {} order by {order}id collate \"C\" li
             params.push(k);
             conds.push(format!("type = ${}", params.len()));
         }
-        let mut sql = format!(
-            "select {NODE_COLUMNS} from nodes where {} order by id collate \"C\"",
-            conds.join(" and ")
-        );
+        let mut page = String::new();
         if let Some(ref cap) = limit_i64 {
             params.push(cap);
-            sql.push_str(&format!(" limit ${}", params.len()));
+            page.push_str(&format!(" limit ${}", params.len()));
         }
         if let Some(ref skip) = offset_i64 {
             params.push(skip);
-            sql.push_str(&format!(" offset ${}", params.len()));
+            page.push_str(&format!(" offset ${}", params.len()));
         }
+        let sql = ordered_by_id("nodes", NODE_COLUMNS, &conds.join(" and "), &page);
         let client = self.backend.work_client().await?;
         let rows = client
             .client()

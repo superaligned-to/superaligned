@@ -6,8 +6,7 @@ use serde_json::{Map, Value};
 use tokio_postgres::row::Row;
 
 use super::client::Param;
-use super::nodes::Changes;
-use super::nodes::versions_at;
+use super::nodes::{Changes, ordered_by_id, versions_at};
 use super::record::{json, object};
 use super::stage::Staged;
 use super::{Backend, PostgresStorage, fresh_id, store_error};
@@ -414,18 +413,16 @@ impl PostgresStorage {
             params.push(t);
             conds.push(format!("dst = ${}", params.len()));
         }
-        let mut sql = format!(
-            "select {EDGE_COLUMNS} from edges where {} order by id collate \"C\"",
-            conds.join(" and ")
-        );
+        let mut page = String::new();
         if let Some(ref cap) = limit_i64 {
             params.push(cap);
-            sql.push_str(&format!(" limit ${}", params.len()));
+            page.push_str(&format!(" limit ${}", params.len()));
         }
         if let Some(ref skip) = offset_i64 {
             params.push(skip);
-            sql.push_str(&format!(" offset ${}", params.len()));
+            page.push_str(&format!(" offset ${}", params.len()));
         }
+        let sql = ordered_by_id("edges", EDGE_COLUMNS, &conds.join(" and "), &page);
         let client = self.backend.work_client().await?;
         let rows = client
             .client()
