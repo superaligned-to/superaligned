@@ -122,9 +122,11 @@ const REVISION_FROM_INDEX: &str = "create index nodes_revision_from on nodes(rev
 const REVISION_TO_INDEX: &str =
     "create index nodes_revision_to on nodes(revision_to) where revision_to is not null";
 
-const NODES_ID_ORDER_INDEX: &str = "create index nodes_id_order on nodes(id collate \"C\")";
+const NODES_ID_ORDER_INDEX: &str =
+    "create index nodes_id_order on nodes(id collate \"C\") include (revision_from, revision_to)";
 
-const EDGES_ID_ORDER_INDEX: &str = "create index edges_id_order on edges(id collate \"C\")";
+const EDGES_ID_ORDER_INDEX: &str =
+    "create index edges_id_order on edges(id collate \"C\") include (revision_from, revision_to)";
 
 const EDGES_REVISION_FROM_INDEX: &str = "create index edges_revision_from on edges(revision_from)";
 
