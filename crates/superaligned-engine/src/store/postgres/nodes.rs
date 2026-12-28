@@ -4,6 +4,7 @@ use crate::core::graph::types::{GraphStats, Node};
 use crate::core::search::nodes::Cmp;
 use crate::core::types::SourceNode;
 use serde_json::Value;
+use tokio_postgres::Row;
 
 use super::aliases::ALIAS;
 use super::client::Param;
@@ -15,15 +16,13 @@ use crate::store::schema::METADATA_MISSING;
 
 const NODE_KINDS: &str = "select id, type from nodes where id = any($1) and revision_to is null";
 
-const NODE_TYPE_COUNTS: &str =
-    "select type, count(*)::bigint from nodes where revision_to is null group by type";
-
-const EDGE_TYPE_COUNTS: &str =
-    "select type, count(*)::bigint from edges where revision_to is null group by type";
-
-const AGENT_COUNTS: &str = "select properties->>'agent', count(*)::bigint from nodes where revision_to is null and properties ? 'agent' and btrim(coalesce(properties->>'agent', '')) <> '' group by 1";
-
-const NODE_STATUS_COUNTS: &str = "select lower(btrim(properties->>'status')), count(*)::bigint from nodes where revision_to is null and btrim(coalesce(properties->>'status', '')) <> '' group by 1";
+const GRAPH_COUNTS: &str = "select 'revision', '', revision from schema_version where singleton \
+union all select 'node', type, count(*) from nodes where revision_to is null group by 2 \
+union all select 'edge', type, count(*) from edges where revision_to is null group by 2 \
+union all select 'agent', properties->>'agent', count(*) from nodes \
+where revision_to is null and properties ? 'agent' and btrim(coalesce(properties->>'agent', '')) <> '' group by 2 \
+union all select 'status', lower(btrim(properties->>'status')), count(*) from nodes \
+where revision_to is null and btrim(coalesce(properties->>'status', '')) <> '' group by 2";
 
 const SELECT_REVISION: &str = "select revision from schema_version where singleton";
 
@@ -138,12 +137,63 @@ where erased_at_revision > $1 and erased_at_revision <= $2\
 ) changed \
 order by id collate \"C\"";
 
+const CHANGED_NODES: &str = "with changed as (\
+select id from nodes where revision_from > $1 and revision_from <= $2 \
+union select id from nodes where revision_to > $1 and revision_to <= $2 \
+union select id from node_tombstones where erased_at_revision > $1 and erased_at_revision <= $2\
+), \
+page as (select id from changed order by id collate \"C\" limit $3 offset $4) \
+select n.id, n.type, n.properties::text, n.content, n.valid_at, n.invalid_at, n.provenance::text, page.id as changed_id \
+from page left join nodes n on n.id = page.id and n.revision_from between 0 and $2 \
+and (n.revision_to is null or n.revision_to < 0 or n.revision_to > $2) \
+order by page.id collate \"C\"";
+
 const ERASE_HISTORY: &str = "with gone as (delete from edges where (src = $1 or dst = $1 or properties->>'origin' = $1) and revision_to is not null) \
 delete from nodes where id = $1 and revision_to is not null";
 
 const LIVE: &str = "revision_to is null";
 
 const AT_REVISION: &str = "revision_from >= 0 and revision_from <= $1 and (revision_to is null or revision_to < 0 or revision_to > $1)";
+
+pub struct Changes<T> {
+    pub rows: Vec<T>,
+    pub removed: Vec<String>,
+    pub has_more: bool,
+}
+
+impl Backend {
+    pub(super) async fn changes_between<T>(
+        &self,
+        sql: &str,
+        read: fn(&Row) -> Result<T, StoreError>,
+        [since, rev]: [i64; 2],
+        limit: usize,
+        offset: usize,
+    ) -> Result<Changes<T>, StoreError> {
+        let cap = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
+        let skip = i64::try_from(offset).unwrap_or(i64::MAX);
+        let found = self
+            .work_client()
+            .await?
+            .client()
+            .query(sql, &[&since, &rev, &cap, &skip])
+            .await
+            .map_err(store_error)?;
+        let mut out = Changes {
+            rows: Vec::new(),
+            removed: Vec::new(),
+            has_more: found.len() > limit,
+        };
+        for row in found.iter().take(limit) {
+            if row.get::<_, Option<String>>(0).is_some() {
+                out.rows.push(read(row)?);
+            } else {
+                out.removed.push(row.get("changed_id"));
+            }
+        }
+        Ok(out)
+    }
+}
 
 pub(super) fn versions_at(columns: &str, table: &str, rev: Option<i64>) -> String {
     let at = if rev.is_some() { AT_REVISION } else { LIVE };
@@ -432,6 +482,18 @@ select id, revision_from from nodes where {} order by {order}id collate \"C\" li
         Ok(Some(rows.iter().map(|r| r.get(0)).collect()))
     }
 
+    pub async fn changed_nodes(
+        &self,
+        since: i64,
+        rev: i64,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Changes<Node>, StoreError> {
+        self.backend
+            .changes_between(CHANGED_NODES, node_of, [since, rev], limit, offset)
+            .await
+    }
+
     pub async fn node_by_id(&self, id: &str, rev: Option<i64>) -> Result<Option<Node>, StoreError> {
         let client = self.backend.work_client().await?;
         let row = match rev {
@@ -497,52 +559,48 @@ select id, revision_from from nodes where {} order by {order}id collate \"C\" li
     }
 
     pub async fn graph_stats(&self) -> Result<GraphStats, StoreError> {
-        let client = self.backend.work_client().await?;
-        let node_rows = client
+        if self.backend.in_transaction() {
+            return self.count_graph().await;
+        }
+        let mut counted = self.backend.counted.lock().await;
+        let rev = self.revision().await?;
+        if let Some(stats) = counted.as_ref().filter(|stats| stats.revision == rev) {
+            return Ok(stats.clone());
+        }
+        let stats = self.count_graph().await?;
+        *counted = Some(stats.clone());
+        Ok(stats)
+    }
+
+    async fn count_graph(&self) -> Result<GraphStats, StoreError> {
+        let rows = self
+            .backend
+            .work_client()
+            .await?
             .client()
-            .query(NODE_TYPE_COUNTS, &[])
-            .await
-            .map_err(store_error)?;
-        let edge_rows = client
-            .client()
-            .query(EDGE_TYPE_COUNTS, &[])
-            .await
-            .map_err(store_error)?;
-        let agent_rows = client
-            .client()
-            .query(AGENT_COUNTS, &[])
-            .await
-            .map_err(store_error)?;
-        let status_rows = client
-            .client()
-            .query(NODE_STATUS_COUNTS, &[])
+            .query(GRAPH_COUNTS, &[])
             .await
             .map_err(store_error)?;
         let mut stats = GraphStats::default();
-        for row in node_rows {
-            let kind: String = row.get(0);
-            let count = u64::try_from(row.get::<_, i64>(1)).unwrap_or(0);
-            stats.nodes = stats.nodes.saturating_add(count);
-            if kind.is_empty() {
-                stats.untyped_nodes = stats.untyped_nodes.saturating_add(count);
+        for row in rows {
+            let (what, name, n) = (row.get::<_, &str>(0), row.get::<_, String>(1), row.get(2));
+            let count = u64::try_from(n).unwrap_or(0);
+            match what {
+                "revision" => stats.revision = n,
+                "node" => {
+                    stats.nodes = stats.nodes.saturating_add(count);
+                    if name.is_empty() {
+                        stats.untyped_nodes = count;
+                    }
+                    stats.node_types.insert(name, count);
+                }
+                "edge" => {
+                    stats.edges = stats.edges.saturating_add(count);
+                    stats.edge_types.insert(name, count);
+                }
+                "agent" => drop(stats.agents.insert(name, count)),
+                _ => drop(stats.node_statuses.insert(name, count)),
             }
-            stats.node_types.insert(kind, count);
-        }
-        for row in edge_rows {
-            let kind: String = row.get(0);
-            let count = u64::try_from(row.get::<_, i64>(1)).unwrap_or(0);
-            stats.edges = stats.edges.saturating_add(count);
-            stats.edge_types.insert(kind, count);
-        }
-        for row in agent_rows {
-            let agent: String = row.get(0);
-            let count = u64::try_from(row.get::<_, i64>(1)).unwrap_or(0);
-            stats.agents.insert(agent, count);
-        }
-        for row in status_rows {
-            let status: String = row.get(0);
-            let count = u64::try_from(row.get::<_, i64>(1)).unwrap_or(0);
-            stats.node_statuses.insert(status, count);
         }
         Ok(stats)
     }

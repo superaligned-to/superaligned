@@ -986,12 +986,6 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     .map_err(|e| fault(Fault::from(e)))?
                     .ok_or_else(|| Fail::new(404, format!("graph {graph_name} does not exist")))?;
                 let svc = b.graph_service(graph_name).await?;
-                let rev = svc
-                    .storage()
-                    .graph_revision()
-                    .await
-                    .map_err(|e| fault(Fault::from(e)))?
-                    .unwrap_or(0);
                 let stats = svc
                     .storage()
                     .graph_stats()
@@ -999,7 +993,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     .map_err(|e| fault(Fault::from(e)))?;
                 Ok(Out::Json(json!({
                     "graph": graph_name,
-                    "revision": rev,
+                    "revision": stats.revision,
                     "schema": ontology_binding_json(&meta.ontology_ref),
                     "ontology": ontology_binding_json(&meta.ontology_ref),
                     "nodes": stats.nodes,
@@ -1089,6 +1083,41 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     );
                 }
                 Ok(Out::Json(Value::Object(out)))
+            }
+            .await
+        }
+        "GET /v1/internal/graphs/{graph}/changes" => {
+            async {
+                let _read = c.permit::<Read>()?;
+                let since = parse_revision_param(c.url.get("since"))?
+                    .ok_or_else(|| Fail::range("since is required"))?;
+                let kind = c.url.get("kind").unwrap_or("nodes");
+                let revision = parse_revision_param(c.url.get("revision"))?;
+                let limit = parse_limit_param(c.url.get("limit"))?;
+                let offset = parse_offset_param(c.url.get("offset"))?;
+                let svc = b.graph_service(graph_name).await?;
+                let st = svc.storage();
+                let cur = checked_revision(st, revision).await?;
+                let rev = revision.unwrap_or(cur);
+                let (rows, removed, has_more): (Vec<Value>, _, _) = match kind {
+                    "nodes" => st
+                        .changed_nodes(since, rev, limit, offset)
+                        .await
+                        .map(|c| (c.rows.iter().map(node_json).collect(), c.removed, c.has_more)),
+                    "edges" => st
+                        .changed_edges(since, rev, limit, offset)
+                        .await
+                        .map(|c| (c.rows.iter().map(edge_json).collect(), c.removed, c.has_more)),
+                    _ => return Err(Fail::range("kind must be nodes or edges")),
+                }
+                .map_err(|e| fault(Fault::from(e)))?;
+                Ok(Out::Json(json!({
+                    "graph": graph_name,
+                    "revision": rev,
+                    kind: rows,
+                    "removed": removed,
+                    "has_more": has_more,
+                })))
             }
             .await
         }

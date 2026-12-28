@@ -122,10 +122,23 @@ const REVISION_FROM_INDEX: &str = "create index nodes_revision_from on nodes(rev
 const REVISION_TO_INDEX: &str =
     "create index nodes_revision_to on nodes(revision_to) where revision_to is not null";
 
-const LATER_INDEXES: [(&str, &str); 3] = [
+const NODES_ID_ORDER_INDEX: &str = "create index nodes_id_order on nodes(id collate \"C\")";
+
+const EDGES_ID_ORDER_INDEX: &str = "create index edges_id_order on edges(id collate \"C\")";
+
+const EDGES_REVISION_FROM_INDEX: &str = "create index edges_revision_from on edges(revision_from)";
+
+const EDGES_REVISION_TO_INDEX: &str =
+    "create index edges_revision_to on edges(revision_to) where revision_to is not null";
+
+const LATER_INDEXES: [(&str, &str); 7] = [
     ("nodes_entity_key", ENTITY_INDEX),
     ("nodes_revision_from", REVISION_FROM_INDEX),
     ("nodes_revision_to", REVISION_TO_INDEX),
+    ("nodes_id_order", NODES_ID_ORDER_INDEX),
+    ("edges_id_order", EDGES_ID_ORDER_INDEX),
+    ("edges_revision_from", EDGES_REVISION_FROM_INDEX),
+    ("edges_revision_to", EDGES_REVISION_TO_INDEX),
 ];
 
 const SELECT_MISSING_INDEXES: &str = "select name from unnest($1::text[]) name left join pg_index i on i.indexrelid = to_regclass(name) where i.indisvalid is not true";
@@ -143,7 +156,7 @@ return null; end $$",
 
 const HAS_EMBEDDING_REVISION: &str = "select exists (select 1 from pg_trigger where tgrelid = to_regclass('memory_embeddings') and tgname = 'embeddings_deleted')";
 
-pub const BASELINE_STATEMENTS: [&str; 47] = [
+pub const BASELINE_STATEMENTS: [&str; 51] = [
     IDEMPOTENCY,
     "create table node_ids (id text primary key)",
     "create table node_tombstones (id text primary key, erased_at_revision bigint not null)",
@@ -186,6 +199,10 @@ pub const BASELINE_STATEMENTS: [&str; 47] = [
     ENTITY_INDEX,
     REVISION_FROM_INDEX,
     REVISION_TO_INDEX,
+    NODES_ID_ORDER_INDEX,
+    EDGES_ID_ORDER_INDEX,
+    EDGES_REVISION_FROM_INDEX,
+    EDGES_REVISION_TO_INDEX,
     EMBEDDING_REVISION_STATEMENTS[0],
     EMBEDDING_REVISION_STATEMENTS[1],
     EMBEDDING_REVISION_STATEMENTS[2],

@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 use tokio_postgres::row::Row;
 
 use super::client::Param;
+use super::nodes::Changes;
 use super::nodes::versions_at;
 use super::record::{json, object};
 use super::stage::Staged;
@@ -14,6 +15,16 @@ use crate::store::port::StoreError;
 
 pub(super) const EDGE_COLUMNS: &str =
     "id, type, src, dst, properties::text, valid_at, invalid_at, provenance::text";
+
+const CHANGED_EDGES: &str = "with changed as (\
+select id from edges where revision_from > $1 and revision_from <= $2 \
+union select id from edges where revision_to > $1 and revision_to <= $2\
+), \
+page as (select id from changed order by id collate \"C\" limit $3 offset $4) \
+select e.id, e.type, e.src, e.dst, e.properties::text, e.valid_at, e.invalid_at, e.provenance::text, page.id as changed_id \
+from page left join edges e on e.id = page.id and e.revision_from between 0 and $2 \
+and (e.revision_to is null or e.revision_to < 0 or e.revision_to > $2) \
+order by page.id collate \"C\"";
 
 const LOCK_ENDPOINTS: &str = "select id from nodes where id = any($1) and revision_to is null order by id collate \"C\" for share";
 
@@ -336,6 +347,18 @@ impl PostgresStorage {
         }
         .map_err(store_error)?;
         rows.iter().map(edge_of).collect()
+    }
+
+    pub async fn changed_edges(
+        &self,
+        since: i64,
+        rev: i64,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Changes<Edge>, StoreError> {
+        self.backend
+            .changes_between(CHANGED_EDGES, edge_of, [since, rev], limit, offset)
+            .await
     }
 
     pub async fn edge_by_id(&self, id: &str, rev: Option<i64>) -> Result<Option<Edge>, StoreError> {

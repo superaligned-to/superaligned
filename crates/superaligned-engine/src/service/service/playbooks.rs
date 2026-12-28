@@ -225,6 +225,8 @@ pub struct ReuseQuery {
     pub days: Option<usize>,
     pub workspace: Option<String>,
     pub limit: Option<usize>,
+    pub skip_quality: bool,
+    pub skip_flows: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -2046,25 +2048,25 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .map(str::trim)
             .filter(|s| !s.is_empty());
 
-        self.drain_records(DRAIN_TIMEOUT).await;
+        if !query.skip_quality {
+            self.drain_records(DRAIN_TIMEOUT).await;
+        }
 
         let now_ms = (self.clock.wall_ms)();
         let since_ms = now_ms - (window_days as f64) * MS_PER_DAY;
         let since_iso = iso_instant(since_ms).unwrap_or_else(|| self.now());
-        let inj = self
-            .storage
-            .injection_metrics(&since_iso, ws_filter)
-            .await?;
-        let injection_quality = injection_quality_view(
-            self.storage
-                .injection_quality(&since_iso, ws_filter)
-                .await?,
-            limit,
-        );
-        let retraction_candidates: Vec<RetractionCandidateView> = self
-            .storage
-            .retraction_candidates(RETRACTION_CANDIDATE_MIN_MISLEADING, ws_filter)
-            .await?
+        let (inj, quality, candidates) = if query.skip_quality {
+            Default::default()
+        } else {
+            tokio::try_join!(
+                self.storage.injection_metrics(&since_iso, ws_filter),
+                self.storage.injection_quality(&since_iso, ws_filter),
+                self.storage
+                    .retraction_candidates(RETRACTION_CANDIDATE_MIN_MISLEADING, ws_filter),
+            )?
+        };
+        let injection_quality = injection_quality_view(quality, limit);
+        let retraction_candidates: Vec<RetractionCandidateView> = candidates
             .into_iter()
             .take(limit)
             .map(|row| RetractionCandidateView {
@@ -2104,7 +2106,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
         if let Some(agg) = self
             .storage
-            .reuse_metrics(&since_iso, ws_filter, limit)
+            .reuse_metrics(&since_iso, ws_filter, limit, query.skip_flows)
             .await?
         {
             return Ok(ReuseResponse {

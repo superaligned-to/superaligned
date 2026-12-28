@@ -246,11 +246,10 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned),
                     limit,
+                    skip_quality: c.url.get("quality") == Some("false"),
+                    skip_flows: c.url.get("flows") == Some("false"),
                 };
                 let svc = b.graph_service(graph_name).await?;
-                if b.is_default_graph(graph_name).await {
-                    svc.drain_records(DRAIN_TIMEOUT).await;
-                }
                 let resp = svc.query_reuse_metrics(read, &query).await.map_err(fault)?;
                 let val = serde_json::to_value(&resp)
                     .map_err(|e| Fail::other(format!("serialize reuse metrics: {e}")))?;

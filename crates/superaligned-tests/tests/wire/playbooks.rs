@@ -654,6 +654,27 @@ async fn recall_events_cross_harness_reuse_ledger() {
         "{reuse}"
     );
 
+    let path =
+        "/v1/internal/graphs/default/reuse?days=7&workspace=superaligned&limit=10&quality=false";
+    let plain = json_ok(port, None, "GET", path, None).await;
+    let brief = json_ok(port, None, "GET", &format!("{path}&flows=false"), None).await;
+    for total in [
+        "recalls",
+        "memoriesDelivered",
+        "playbookRecalls",
+        "activePlaybooks",
+        "stalePlaybooks",
+    ] {
+        assert_eq!(brief["totals"][total], reuse["totals"][total], "{brief}");
+    }
+    assert_eq!(brief["byAgent"], reuse["byAgent"], "{brief}");
+    assert_eq!(brief["daily"][0]["recalls"], json!(2), "{brief}");
+    for skipped in ["crossHarnessFlows", "recentTransfers"] {
+        assert_eq!(brief[skipped], json!([]), "{brief}");
+        assert_eq!(plain[skipped], reuse[skipped], "{plain}");
+    }
+    assert_eq!(plain["daily"], reuse["daily"], "{plain}");
+
     live.stop().await;
 }
 
