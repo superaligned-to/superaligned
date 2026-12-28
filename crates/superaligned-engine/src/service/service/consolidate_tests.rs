@@ -825,7 +825,10 @@ async fn consolidation_in_a_fresh_service_finds_vector_duplicates_from_postgres(
         .unwrap_or_else(|e| panic!("{e}"));
     let mut a = BatchWriteOp::new("Production deploys go to Fly.io in Frankfurt.", "decision");
     a.workspace = Some("superaligned".to_owned());
-    let mut b = BatchWriteOp::new("Our hosting platform lives in a German region.", "decision");
+    let mut b = BatchWriteOp::new(
+        "Production deploys go to Fly.io in Frankfurt and roll out one machine at a time.",
+        "decision",
+    );
     b.workspace = Some("superaligned".to_owned());
     writer
         .apply_batch(
@@ -1151,4 +1154,135 @@ async fn consolidate_code_dormancy_zero_turns_expiry_off() {
         got.iter().all(|(_, s, r)| s == "active" && r.is_none()),
         "{got:?}"
     );
+}
+
+async fn open_after_consolidation(category: &str, statements: &[&str]) -> Vec<String> {
+    let dir = temp_dir("memory-consolidate-distinct-");
+    let cfg = parse_config(&json!({"database_url": dir.database_url()}), &Env::new())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let storage = Arc::new(dir.storage());
+    let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::clone(&storage)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let access = Access::full("local");
+    let graph = GraphName::default();
+    let operations = statements
+        .iter()
+        .enumerate()
+        .map(|(day, text)| {
+            let mut op = BatchWriteOp::new(text, category);
+            op.valid_at = Some(format!("2026-03-{:02}T00:00:00.000Z", day + 1));
+            BatchOp::Write(op)
+        })
+        .collect();
+    let write = || {
+        access
+            .permit::<Write>(&graph)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    svc.apply_batch(
+        Some(write()),
+        None,
+        &ApplyRequest {
+            idempotency_key: None,
+            session_key: None,
+            agent: None,
+            operations,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let lifecycle = access
+        .permit::<Lifecycle>(&graph)
+        .unwrap_or_else(|e| panic!("{e}"));
+    svc.consolidate(write(), Some(lifecycle), ConsolidateOptions::default())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let mut open: Vec<String> = storage
+        .read_all_memories(Some(graph.as_str()))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .filter(|m| m.frontmatter.invalid_at().is_none())
+        .map(|m| m.content)
+        .collect();
+    open.sort();
+    open
+}
+
+#[tokio::test]
+async fn consolidation_keeps_facts_that_say_different_things() {
+    let groups: [&[&str]; 10] = [
+        &[
+            "Customer database number 1 listens on port 5431.",
+            "Customer database number 2 listens on port 5432.",
+            "Customer database number 3 listens on port 5433.",
+        ],
+        &[
+            "Invoice batch 1 for the client is due on March 3.",
+            "Invoice batch 2 for the client is due on March 9.",
+        ],
+        &[
+            "The checkout service always deploys from the main branch.",
+            "The checkout service never deploys from the main branch.",
+        ],
+        &[
+            "The checkout service deploys from the main branch.",
+            "The checkout service does not deploy from the main branch.",
+        ],
+        &[
+            "The spare key for the pump room is stored with the maintenance team.",
+            "The spare key for the pump room is stored with the finance team.",
+        ],
+        &[
+            "Copy the nightly backup from staging to production.",
+            "Copy the nightly backup from production to staging.",
+        ],
+        &[
+            "The nightly backup of plan A runs on the small server.",
+            "The nightly backup of plan B runs on the small server.",
+        ],
+        &[
+            "The release script builds the web app and the worker.",
+            "The release script builds the web app and the worker except on Fridays.",
+        ],
+        &[
+            "The release script builds the web app, the worker and the docs.",
+            "The release script builds the web app and the worker.",
+        ],
+        &[
+            "The staging cluster runs in region eu-1.",
+            "The staging cluster runs in region eu-1 and eu-2.",
+        ],
+    ];
+    for group in groups {
+        let mut expected: Vec<String> = group.iter().map(|s| (*s).to_owned()).collect();
+        expected.sort();
+        assert_eq!(open_after_consolidation("fact", group).await, expected);
+    }
+}
+
+#[tokio::test]
+async fn consolidation_still_merges_a_fact_that_a_newer_one_repeats_or_completes() {
+    let groups: [&[&str]; 3] = [
+        &[
+            "The release script builds the web app and the worker.",
+            "the release script builds the web app and the worker",
+        ],
+        &[
+            "The release script builds the web app and the worker.",
+            "The release script builds the web app and the worker in parallel.",
+        ],
+        &[
+            "Run the linter and formatter before every push.",
+            "Run the formatter and linter before every single push.",
+        ],
+    ];
+    for group in groups {
+        assert_eq!(
+            open_after_consolidation("principle", group).await,
+            [group[1]],
+        );
+    }
 }
