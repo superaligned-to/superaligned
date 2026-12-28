@@ -113,6 +113,95 @@ fn has_negation_cue(text: &str) -> bool {
     NEGATION_CUES.iter().any(|cue| lower.contains(cue))
 }
 
+const LIMITING_WORDS: [&str; 34] = [
+    "avoid",
+    "cannot",
+    "deprecated",
+    "don",
+    "dont",
+    "except",
+    "forbid",
+    "forbidden",
+    "former",
+    "formerly",
+    "if",
+    "instead",
+    "isnt",
+    "never",
+    "no",
+    "nor",
+    "not",
+    "offboarded",
+    "old",
+    "only",
+    "previously",
+    "removed",
+    "stop",
+    "stopped",
+    "t",
+    "temporarily",
+    "unless",
+    "until",
+    "unlike",
+    "unused",
+    "used",
+    "was",
+    "were",
+    "without",
+];
+
+fn statement_words(text: &str) -> Vec<String> {
+    let mut said: Vec<String> = words(text)
+        .into_iter()
+        .filter(|word| *word != "a")
+        .map(str::to_lowercase)
+        .filter(|word| word != "the" && word != "an")
+        .collect();
+    for i in 1..said.len().saturating_sub(1) {
+        if matches!(said[i].as_str(), "and" | "or") && said[i - 1] > said[i + 1] {
+            said.swap(i - 1, i + 1);
+        }
+    }
+    said
+}
+
+fn limits(text: &str) -> BTreeSet<String> {
+    statement_words(text)
+        .into_iter()
+        .filter(|word| {
+            word.chars().any(char::is_numeric) || LIMITING_WORDS.contains(&word.as_str())
+        })
+        .collect()
+}
+
+fn numbers(text: &str) -> BTreeSet<String> {
+    limits(text)
+        .into_iter()
+        .filter(|word| word.chars().any(char::is_numeric))
+        .collect()
+}
+
+fn repeats_or_completes(newer: &str, older: &str) -> bool {
+    let newer_words = statement_words(newer);
+    let mut rest = newer_words.iter();
+    limits(newer) == limits(older)
+        && statement_words(older)
+            .iter()
+            .all(|word| rest.any(|said| said == word))
+}
+
+fn states_the_same(a: &MemoryFile, b: &MemoryFile) -> bool {
+    let (at_a, at_b) = (stated_at(a), stated_at(b));
+    (at_a >= at_b && repeats_or_completes(&a.content, &b.content))
+        || (at_b >= at_a && repeats_or_completes(&b.content, &a.content))
+}
+
+fn may_corroborate(a: &MemoryFile, b: &MemoryFile) -> bool {
+    let (entity_a, entity_b) = (entity_key(a), entity_key(b));
+    limits(&a.content) == limits(&b.content)
+        && (entity_a.is_empty() || entity_b.is_empty() || entity_a == entity_b)
+}
+
 fn workspace_key(file: &MemoryFile) -> String {
     file.frontmatter
         .get("workspace")
@@ -399,8 +488,9 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
                 (Some(ta), Some(tb)) => jaccard(ta, tb),
                 _ => 0.0,
             };
-            if sim >= CANDIDATE_JACCARD_THRESHOLD
-                || vector_similar(base_id, other_id, CANDIDATE_COSINE_THRESHOLD)
+            if (sim >= CANDIDATE_JACCARD_THRESHOLD
+                || vector_similar(base_id, other_id, CANDIDATE_COSINE_THRESHOLD))
+                && cluster.iter().all(|m| may_corroborate(m, other))
             {
                 visited_cand.insert(other_id.to_owned());
                 cluster.push(other);
@@ -525,8 +615,9 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
                     (Some(ta), Some(tb)) => jaccard(ta, tb),
                     _ => 0.0,
                 };
-                if sim >= DUPLICATE_JACCARD_THRESHOLD
-                    || vector_similar(base_id, other_id, DUPLICATE_COSINE_THRESHOLD)
+                if (sim >= DUPLICATE_JACCARD_THRESHOLD
+                    || vector_similar(base_id, other_id, DUPLICATE_COSINE_THRESHOLD))
+                    && cluster.iter().all(|m| states_the_same(m, other))
                 {
                     visited.insert(other_id.to_owned());
                     cluster.push(other);
@@ -537,8 +628,13 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
             }
             let canonical = cluster
                 .iter()
-                .max_by_key(|m| (m.content.len(), m.frontmatter.created().unwrap_or_default()))
                 .copied()
+                .max_by(|a, b| {
+                    let said = |m: &MemoryFile| statement_words(&m.content).len();
+                    said(a)
+                        .cmp(&said(b))
+                        .then_with(|| stated_at(a).total_cmp(&stated_at(b)))
+                })
                 .unwrap_or(*base);
             let member_ids: Vec<String> = cluster
                 .iter()
@@ -651,9 +747,10 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
                     (Some(ta), Some(tb)) => jaccard(ta, tb),
                     _ => 0.0,
                 };
-                if !replaced
-                    && !(CONTRADICTION_JACCARD_MIN..CONTRADICTION_JACCARD_MAX).contains(&sim)
-                {
+                let comparable = sim >= CONTRADICTION_JACCARD_MIN
+                    && (sim < CONTRADICTION_JACCARD_MAX
+                        || numbers(&a.content) == numbers(&b.content));
+                if !replaced && !comparable {
                     continue;
                 }
                 let pair = if a_id < b_id {
