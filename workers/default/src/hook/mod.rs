@@ -173,6 +173,10 @@ const CALL_TERM_KEYS: &[&str] = &[
 ];
 const BELOW_RELEVANCE: &str = "below_relevance_threshold";
 const MAX_COMMAND_SUMMARY_CHARS: usize = 200;
+const MAX_COMMAND_TERM_CHARS: usize = 60;
+const MAX_SEGMENT_TERMS: usize = 8;
+const MIN_SHARED_TERMS: usize = 2;
+const MAX_COMMAND_ITEMS: usize = 2;
 const MAX_ARG_SUMMARY_CHARS: usize = 300;
 const MAX_ERROR_SUMMARY_CHARS: usize = 300;
 
@@ -312,6 +316,36 @@ fn call_terms(args: Option<&Value>) -> String {
         .join(" ")
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lookup {
+    Prompt,
+    Rules,
+    Command,
+}
+
+const CURL_SENDS: &[&str] = &[
+    "-X",
+    "-d",
+    "-F",
+    "-T",
+    "--request",
+    "--data",
+    "--json",
+    "--form",
+    "--upload-file",
+];
+
+const SHELL_LEADS: &[&str] = &[
+    "do", "then", "else", "elif", "if", "while", "until", "!", "{", "sudo", "nohup", "env",
+];
+
+const SILENT_COMMANDS: &[&str] = &[
+    "for", "case", "done", "fi", "esac", "}", "in", "export", "unset", "set", "source", ".",
+    "local", "read", "break", "continue", "return", "exit", "wait", "trap", "sleep", "shift",
+    "eval", "alias", "ulimit", "umask", "awk", "xargs", "column", "diff", "cmp", "comm", "python",
+    "python3", "node", "bash", "sh", "zsh", "free",
+];
+
 const ACTION_VALUE_FLAGS: &[&str] = &[
     "-m",
     "--message",
@@ -384,17 +418,108 @@ fn action_terms(action: &str) -> &'static str {
     }
 }
 
-fn call_action(args: Option<&Value>) -> Option<(&'static str, String)> {
-    let cmd = COMMAND_KEYS.iter().find_map(|k| arg(args, k))?;
+fn command_segments(cmd: &str) -> Option<Vec<Vec<ShellWord>>> {
     let cleaned = strip_heredoc_bodies(cmd);
-    let segs = tokenize_shell_segments_with(&cleaned, true).or_else(|| {
+    tokenize_shell_segments_with(&cleaned, true).or_else(|| {
         let cut = cleaned
             .find("$(")
             .into_iter()
             .chain(cleaned.find('`'))
             .min()?;
         tokenize_shell_segments_with(cleaned[..cut].trim_end_matches(['"', '\'']), true)
-    })?;
+    })
+}
+
+fn is_plain_term(word: &str) -> bool {
+    word.chars().count() <= MAX_COMMAND_TERM_CHARS
+        && !word.contains(['$', '\n', ' '])
+        && word.chars().any(char::is_alphabetic)
+}
+
+fn bare_segment(seg: &[ShellWord]) -> &[ShellWord] {
+    let lead = seg
+        .iter()
+        .take_while(|w| is_env_assignment(w) || SHELL_LEADS.contains(&w.text.as_str()))
+        .count();
+    let seg = &seg[lead..];
+    if seg.first().is_none_or(|w| w.text != "timeout") {
+        return seg;
+    }
+    let flags = seg[1..]
+        .iter()
+        .take_while(|w| w.text.starts_with('-'))
+        .count();
+    seg.get(flags + 2..).unwrap_or_default()
+}
+
+fn only_looks(name: &str, args: &[ShellWord]) -> bool {
+    let has = |found: fn(&str) -> bool| args.iter().any(|w| found(&w.text));
+    if has(|w| matches!(w, "--help" | "--version")) {
+        return true;
+    }
+    let mut subs = args
+        .iter()
+        .map(|w| w.text.as_str())
+        .filter(|w| !w.starts_with('-'));
+    let sub = subs.next().unwrap_or_default();
+    match name {
+        "gh" | "glab" => matches!(
+            subs.next(),
+            Some("list" | "view" | "diff" | "status" | "checks" | "watch")
+        ),
+        "docker" | "podman" => matches!(sub, "images" | "ps" | "logs" | "stats" | "inspect"),
+        "fly" | "flyctl" => matches!(sub, "logs" | "status"),
+        "kubectl" => matches!(sub, "get" | "describe" | "logs"),
+        "sed" => !has(|w| w.starts_with("-i") || w.starts_with("--in-place")),
+        "curl" => !has(|w| CURL_SENDS.iter().any(|flag| w.starts_with(flag))),
+        _ => false,
+    }
+}
+
+fn meaningful_words(text: &str) -> HashSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3 && w.chars().any(char::is_alphabetic))
+        .map(|w| w.to_lowercase().trim_end_matches('s').to_owned())
+        .collect()
+}
+
+fn is_about_command(content: &str, terms: &HashSet<String>) -> bool {
+    let shared = meaningful_words(content).intersection(terms).count();
+    shared >= terms.len().clamp(1, MIN_SHARED_TERMS)
+}
+
+fn command_terms(cmd: &str) -> String {
+    let segs = command_segments(cmd).unwrap_or_default();
+    let mut terms: Vec<String> = Vec::new();
+    for seg in &segs {
+        let seg = bare_segment(seg);
+        let Some((name, rest, _)) = unwrap_segment_with_rtk(seg) else {
+            continue;
+        };
+        if SILENT_COMMANDS.contains(&name) || only_looks(name, rest) || is_always_noisy_segment(seg)
+        {
+            continue;
+        }
+        let words = std::iter::once(name).chain(rest.iter().map(|w| w.text.as_str()));
+        for word in words
+            .filter(|w| is_plain_term(w))
+            .take(MAX_SEGMENT_TERMS)
+            .map(short_path)
+        {
+            if !terms.contains(&word) {
+                terms.push(word);
+            }
+        }
+    }
+    truncate_chars(
+        &crate::scrub::scrub_text(&terms.join(" ")),
+        MAX_COMMAND_SUMMARY_CHARS,
+    )
+}
+
+fn call_action(args: Option<&Value>) -> Option<(&'static str, String)> {
+    let cmd = COMMAND_KEYS.iter().find_map(|k| arg(args, k))?;
+    let segs = command_segments(cmd)?;
     let action = segs.iter().find_map(|s| segment_action(s))?;
     let mut words = vec![action_terms(action).to_owned()];
     for seg in &segs {
@@ -1523,7 +1648,7 @@ fn is_read_only_git(args: &[ShellWord]) -> bool {
     match sub {
         "status" | "rev-parse" | "ls-files" | "blame" | "shortlog" | "describe" | "merge-base"
         | "rev-list" | "ls-tree" | "ls-remote" | "cat-file" | "name-rev" | "check-ignore"
-        | "for-each-ref" | "diff-tree" | "diff-index" | "diff-files" => true,
+        | "for-each-ref" | "diff-tree" | "diff-index" | "diff-files" | "grep" => true,
         "diff" | "log" | "show" => {
             for r in rest {
                 if r.text == "--" {
@@ -3399,7 +3524,7 @@ impl Hooks {
         max_tokens: usize,
         already_injected: &HashSet<String>,
         inj: &mut Injection,
-        constraints_only: bool,
+        lookup: Lookup,
     ) -> Result<
         (
             Vec<(ContextItem, String)>,
@@ -3408,6 +3533,7 @@ impl Hooks {
         ),
         String,
     > {
+        let constraints_only = lookup != Lookup::Prompt;
         if max_tokens == 0 || query.trim().is_empty() {
             return Ok((Vec::new(), Vec::new(), HashMap::new()));
         }
@@ -3526,7 +3652,7 @@ impl Hooks {
             res.same_session_ids,
         );
         let mut memories = res.memories.unwrap_or_default();
-        let min_score = (!constraints_only && self.meta.inject_min_score > 0.0)
+        let min_score = (lookup != Lookup::Rules && self.meta.inject_min_score > 0.0)
             .then_some(self.meta.inject_min_score);
         let apply_selected_filter = constraints_only || min_score.is_some();
         let one_word: HashSet<String> = [
@@ -3579,8 +3705,11 @@ impl Hooks {
             );
             memories.extend(extra.into_iter().filter(|m| !seen.contains(&m.id)));
         }
-        let (weak, enough): (Vec<_>, Vec<_>) =
-            memories.into_iter().partition(|m| one_word.contains(&m.id));
+        let terms = meaningful_words(query);
+        let (weak, enough): (Vec<_>, Vec<_>) = memories.into_iter().partition(|m| {
+            one_word.contains(&m.id)
+                || (lookup == Lookup::Command && !is_about_command(&m.content, &terms))
+        });
         memories = enough;
         inj.drop_ids(
             ItemKind::Memory,
@@ -4111,7 +4240,7 @@ impl Hooks {
                             .saturating_add(self.meta.inject_playbook_max_tokens),
                         &already,
                         inj,
-                        false,
+                        Lookup::Prompt,
                     )
                     .await?;
                 let mut summary_by_id: std::collections::HashMap<String, String> =
@@ -4239,7 +4368,14 @@ impl Hooks {
             if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
                 let already = self.effective_injected_ids(id);
                 let (_, memory_items, scores) = self
-                    .recall_candidates(id, &scrubbed_prompt, rem_tokens, &already, inj, false)
+                    .recall_candidates(
+                        id,
+                        &scrubbed_prompt,
+                        rem_tokens,
+                        &already,
+                        inj,
+                        Lookup::Prompt,
+                    )
                     .await?;
                 let (packed_mems, mem_drops) =
                     pack_tracked(memory_items, rem_items, rem_tokens, rem_bytes);
@@ -4304,10 +4440,15 @@ impl Hooks {
             && rem_bytes >= 2
             && wants_constraints(&params.call.name, args)
         {
-            let action = is_shell_tool(&params.call.name)
-                .then(|| call_action(args))
-                .flatten();
+            let is_shell = is_shell_tool(&params.call.name);
+            let action = is_shell.then(|| call_action(args)).flatten();
             let seen = self.effective_injected_ids(id);
+            let cmd = COMMAND_KEYS.iter().find_map(|k| arg(args, k));
+            let (lookup, max_items) = if is_shell && action.is_none() {
+                (Lookup::Command, rem_items.min(MAX_COMMAND_ITEMS))
+            } else {
+                (Lookup::Rules, rem_items)
+            };
             let (query, already) = match &action {
                 Some((a, q)) => {
                     let prefix = format!("{a}:");
@@ -4318,14 +4459,15 @@ impl Hooks {
                         .collect();
                     (q.clone(), keyed)
                 }
+                None if is_shell => (command_terms(cmd.unwrap_or_default()), seen),
                 None => (call_terms(args), seen),
             };
             match self
-                .recall_candidates(id, &query, rem_tokens, &already, &mut inj, true)
+                .recall_candidates(id, &query, rem_tokens, &already, &mut inj, lookup)
                 .await
             {
                 Ok((_, mems, scores)) => {
-                    let (packed, drops) = pack_tracked(mems, rem_items, rem_tokens, rem_bytes);
+                    let (packed, drops) = pack_tracked(mems, max_items, rem_tokens, rem_bytes);
                     record_drops(&mut inj, ItemKind::Memory, drops);
                     inj.add(ItemKind::Memory, &packed);
                     let marks = delivered_marks(&packed, content_fingerprint, &scores);
@@ -5008,6 +5150,60 @@ mod tests {
             },
             outcome: ToolCompletion::Succeeded { output: None },
         }
+    }
+
+    #[test]
+    fn command_terms_keep_only_the_parts_that_change_something() {
+        for (cmd, want) in [
+            ("rm -rf target", "rm -rf target"),
+            (
+                "T=/tmp/x; cd $T/app; cat a.rs | head -3; pnpm install",
+                "pnpm install",
+            ),
+            (
+                "timeout 60 flyctl secrets list -a api-prod",
+                "flyctl secrets list -a api-prod",
+            ),
+            ("for f in a b; do docker rm -f $f; done", "docker rm -f"),
+            (
+                "cat > /tmp/run.py <<'EOF'\nimport os\nEOF\npython3 /tmp/run.py",
+                "",
+            ),
+            ("git grep -n timing origin/main", ""),
+            ("acme deploy --help; acme --version", ""),
+            ("curl -s https://acme.dev/health | sed 's/a/b/'", ""),
+            (
+                "curl -s -X POST https://acme.dev/jobs",
+                "curl -s -X POST https://acme.dev/jobs",
+            ),
+            ("sed -i 's/a/b/' main.rs", "sed -i s/a/b/ main.rs"),
+            ("gh run list -R acme/api --json status", ""),
+            ("gh pr checks 12 && docker ps -a", ""),
+            (
+                "sudo systemctl restart api; systemctl restart api",
+                "systemctl restart api",
+            ),
+        ] {
+            assert_eq!(command_terms(cmd), want, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn a_rule_is_about_a_command_when_they_share_two_words() {
+        let about = |rule: &str, cmd: &str| is_about_command(rule, &meaningful_words(cmd));
+        assert!(about(
+            "Avoid deleting targets during a build.",
+            "rm -rf target"
+        ));
+        assert!(about(
+            "Use pnpm to install packages, never npm.",
+            "pnpm install"
+        ));
+        assert!(!about(
+            "In the docs app, install fonts locally.",
+            "pnpm install"
+        ));
+        assert!(!about("Answer in short sentences.", "rm -rf target"));
     }
 
     #[test]

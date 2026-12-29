@@ -2245,8 +2245,20 @@ async fn pre_tool_use_injects_only_constraints_about_the_call() {
             .to_owned()
     };
 
-    let looped: Value = pre(
+    let scripts: Value = pre(
         "for f in /Users/alice/repos/superaligned/scripts/*.sh; do bash \"$f\"; done",
+        "Run each recall timing script for superaligned",
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"))
+    .json()
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(context(&scripts), "");
+    assert_eq!(recall_count(&engine.calls), 0);
+
+    let looped: Value = pre(
+        "cd /Users/alice/repos/superaligned; docker run --rm superaligned/timing",
         "Run each recall timing script for superaligned",
     )
     .await
@@ -2273,10 +2285,7 @@ async fn pre_tool_use_injects_only_constraints_about_the_call() {
 
     let recalls = bodies(&engine.calls, "/recalls");
     assert_eq!(recalls.len(), 2);
-    assert_eq!(
-        recalls[0]["prompt"],
-        "for f in scripts/*.sh; do bash \"$f\"; done"
-    );
+    assert_eq!(recalls[0]["prompt"], "docker run --rm superaligned/timing");
     assert_eq!(recalls[1]["prompt"], "git push --force origin main");
     for r in &recalls {
         assert_eq!(r["maxHops"], 0);
@@ -2289,7 +2298,7 @@ async fn pre_tool_use_injects_only_constraints_about_the_call() {
                 ev["payload"]["hookEvent"] == "PreToolUse"
                     && ev["payload"]["items"] == json!([])
                     && ev["payload"]["dropped"]
-                        == json!([{"kind": "memory", "reason": "relevance", "count": 3, "ids": ["mem-ui", "mem-push", "mem-users"]}])
+                        == json!([{"kind": "memory", "reason": "relevance", "count": 3, "ids": ["mem-push", "mem-users", "mem-ui"]}])
             });
             let injected = evs.iter().any(|ev| {
                 ev["payload"]["hookEvent"] == "PreToolUse"
@@ -2302,6 +2311,50 @@ async fn pre_tool_use_injects_only_constraints_about_the_call() {
         .await,
         "{:?}",
         bodies(&engine.calls, "/events")
+    );
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn an_ordinary_command_gets_at_most_two_rules_that_name_it() {
+    let rules = [
+        ("mem-a", "Use pnpm install, never npm install."),
+        ("mem-b", "Run pnpm install with a frozen lockfile in CI."),
+        ("mem-c", "After pnpm install, start the api."),
+        ("mem-d", "Answer in short sentences."),
+    ];
+    let engine = mock_engine(
+        rules
+            .iter()
+            .map(|(id, text)| json!({"id": id, "category": "principle", "content": text}))
+            .collect(),
+    )
+    .await;
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.session_instructions = false;
+    let live = start(cfg).await;
+    let schema = tool_guard_schema().unwrap_or_else(|e| panic!("{e}"));
+    let call: ToolRequestedParams = event(json!({
+        "sessionId": "s-ordinary",
+        "call": {"name": "Bash", "arguments": {"command": "cd /srv/api && ls && pnpm install"}}
+    }));
+    let reply = live
+        .client
+        .request(&call, &schema)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ids: Vec<&str> = reply
+        .context
+        .iter()
+        .filter_map(|c| c.id.as_deref())
+        .collect();
+    assert_eq!(ids, ["mem-a", "mem-b"]);
+    assert_eq!(
+        bodies(&engine.calls, "/recalls")[0]["prompt"],
+        "pnpm install"
     );
 
     halt(live).await;
