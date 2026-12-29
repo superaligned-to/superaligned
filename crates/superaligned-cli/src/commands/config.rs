@@ -897,16 +897,7 @@ pub fn load_effective_worker_config(
     let api_key_inherited = !explicit_curator_key_set && inherited_primary_url && fallback_key_set;
     let api_key_set = explicit_curator_key_set || api_key_inherited;
 
-    let curator_mode = match explicit_curator_mode {
-        Some(m) => m,
-        None => {
-            if base_url.is_some() && model.is_some() {
-                CuratorMode::Async
-            } else {
-                CuratorMode::Off
-            }
-        }
-    };
+    let curator_mode = explicit_curator_mode.unwrap_or(CuratorMode::Off);
 
     let curator = ResolvedCuratorConfig {
         mode: curator_mode,
