@@ -976,6 +976,15 @@ pub fn write_worker_config_preserving_with_options(
                 doc.remove("harness_bin");
             }
             WorkerProviderChoice::Harness(name) => {
+                let is_other = doc
+                    .get("provider")
+                    .and_then(toml_edit::Item::as_str)
+                    .is_some_and(|old| {
+                        parse_worker_harness_provider(old) != parse_worker_harness_provider(name)
+                    });
+                if is_other {
+                    doc.remove("harness_bin");
+                }
                 doc["provider"] = toml_edit::value(name.as_str());
                 doc.remove("llm_base_url");
                 doc.remove("llm_api_key");
@@ -1803,6 +1812,35 @@ mod tests {
             );
         }
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn switching_the_harness_drops_the_path_of_the_old_one() {
+        let dir = std::env::temp_dir().join(format!("sa-harness-bin-{}", uuid::Uuid::new_v4()));
+        let home = dir.to_string_lossy().into_owned();
+        let path = crate::harness::aclp::worker_config_path(&home);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        }
+        for (before, next, kept) in [
+            ("provider = \"claude-code\"\n", "codex", false),
+            ("provider = \"claude-code\"\n", "claude-code", true),
+            ("provider = \"claude\"\n", "claude-code", true),
+            ("", "codex", true),
+        ] {
+            let raw = format!("{before}harness_bin = \"/opt/bin/agent\"\n");
+            std::fs::write(&path, raw).unwrap_or_else(|e| panic!("{e}"));
+            let choice = WorkerProviderChoice::Harness(next.to_owned());
+            write_worker_config_preserving(&home, PORT, Some(&choice), None, None, None)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let saved = std::fs::read_to_string(&path).unwrap_or_default();
+            assert_eq!(
+                saved.contains("harness_bin"),
+                kept,
+                "{before} to {next}: {saved}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
