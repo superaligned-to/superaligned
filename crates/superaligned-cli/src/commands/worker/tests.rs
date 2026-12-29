@@ -460,6 +460,32 @@ async fn retry_leaves_files_alone_when_a_running_worker_refuses_or_is_slow() {
     let _ = std::fs::remove_dir_all(&sys.home);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn retry_waits_longer_than_windows_needs_to_refuse_a_connection() {
+    let sys = temp_sys("retry-late");
+    let worker = test_http::serve(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        (200, r#"{"turns":1,"sessions":1,"duplicates":0}"#.to_owned())
+    })
+    .await;
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    let spool_dir = sa_dir.join("worker");
+    std::fs::create_dir_all(&spool_dir).unwrap_or_else(|e| panic!("{e}"));
+    let cfg = format!("aclp_port = {}\n", port_of(&worker.url));
+    std::fs::write(sa_dir.join("worker.toml"), cfg).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(spool_dir.join("failed.jsonl"), "{}\n").unwrap_or_else(|e| panic!("{e}"));
+
+    let retried = run_worker(&strs(&["retry"]), None, &sys).await;
+    assert_eq!(retried.exit_code, 0, "{:?}", retried.err);
+    assert!(
+        retried.out[0].contains("in the running worker"),
+        "{:?}",
+        retried.out
+    );
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
 #[tokio::test]
 async fn doctor_report_surfaces_health_passthrough_and_failed_spool_warnings() {
     let sys = temp_sys("doctor");
