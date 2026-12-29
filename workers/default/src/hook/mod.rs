@@ -3143,7 +3143,7 @@ fn render_session_orientation(workspace: Option<&str>) -> String {
         None => "Superaligned persistent memory is active for this session.".to_owned(),
     };
     format!(
-        "<superaligned-memory>\n{scope}\n- Follow injected `<superaligned-memory>` context silently; hooks add it on prompts.\n- Call `recall` (with `workspace`) in an unfamiliar area, before re-deriving a stored fact, and after a tool failure; use `search` for exact names or IDs.\n- Call `remember` only for durable decisions, conventions, or constraints; call `correct` on user corrections.\n- Follow injected playbook steps, then call `playbook_report` with the outcome.\n</superaligned-memory>"
+        "<superaligned-memory>\n{scope}\n- Follow injected `<superaligned-memory>` context silently; hooks add it on prompts.\n- Call `recall` (with the repository name as `project`) in an unfamiliar area, before working out a fact that may be saved, and after a tool failure; use `search` for file names, ticket numbers and error texts.\n- Call `remember` only for lasting decisions, preferences and rules; call `correct` when the user corrects you.\n- Follow injected playbook steps, then call `playbook_report` with the outcome.\n</superaligned-memory>"
     )
 }
 

@@ -2,7 +2,7 @@ use serde_json::json;
 
 use crate::types::{HookOutput, Outcome};
 
-pub const LIVE_LOOP_GUIDANCE: &str = "Apply relevant memories silently. Use Superaligned MCP (`recall`, `search`, `neighbors`) for deeper context, `correct` when the user corrects you, and `remember` only for durable decisions or constraints.";
+pub const LIVE_LOOP_GUIDANCE: &str = "Apply relevant memories silently. In the Superaligned tools, `recall` and `search` find more, `get` opens one memory, `correct` replaces a wrong one as soon as the user corrects you, and `remember` saves only lasting decisions, preferences and rules.";
 
 fn replace_ascii_case_insensitive(haystack: &str, needle: &str, replacement: &str) -> String {
     let lower_haystack = haystack.to_ascii_lowercase();
