@@ -215,9 +215,9 @@ fn all_27_harnesses_install_idempotently_and_uninstall_cleanly_in_both_scopes() 
                         assert!(text.contains("- other-plugin"));
                         assert!(text.contains(&format!("- {}", e.item)));
                     }
-                    Edit::Json(_) => {
+                    Edit::Json(e) => {
                         assert!(text.contains("\"mine\""));
-                        assert!(text.contains("\"aclp\""));
+                        assert!(text.contains(&format!("\"{}\"", e.key)));
                     }
                     Edit::File(_) => {
                         assert!(

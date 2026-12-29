@@ -138,7 +138,10 @@ async fn install_writes_all_harnesses_uses_env_token_and_disconnects() {
         &Env::new(),
     ));
     let _ = std::fs::create_dir_all(openclaw_path.parent().unwrap_or(Path::new(".")));
-    let _ = std::fs::write(&openclaw_path, "{\n  \"gateway\": {\"port\": 3000}\n}\n");
+    let _ = std::fs::write(
+        &openclaw_path,
+        r#"{"gateway":{"port":3000},"plugins":{"entries":{"superaligned":{"enabled":true}}}}"#,
+    );
 
     let mut env_sys = sys_in(ws.home.path(), cwd.path());
     env_sys
@@ -180,7 +183,7 @@ async fn install_writes_all_harnesses_uses_env_token_and_disconnects() {
     let claw_raw = std::fs::read_to_string(&openclaw_path).unwrap_or_default();
     assert!(
         claw_raw.contains("\"gateway\"")
-            && claw_raw.contains("\"aclp\"")
+            && claw_raw.contains("\"aclpUrl\"")
             && claw_raw.contains(&format!("\"{url}\"")),
         "{claw_raw}"
     );

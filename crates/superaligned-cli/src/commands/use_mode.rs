@@ -266,6 +266,8 @@ fn reconnect_harnesses(
                     && let Some(id) = rest.strip_suffix(" to Superaligned:")
                 {
                     reconnected.push(id.to_owned());
+                } else if line.starts_with("skipped ") {
+                    warnings.push(line.clone());
                 }
             }
         } else {

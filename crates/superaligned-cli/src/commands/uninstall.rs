@@ -161,7 +161,7 @@ pub fn run_uninstall(argv: &[String], sys: &Sys) -> CommandResult {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use aclp_hooks::find_server;
 
@@ -181,6 +181,21 @@ mod tests {
             cwd: dir.to_string_lossy().into_owned(),
             env: superaligned_engine::core::compat::Env::new(),
         }
+    }
+
+    fn old_openclaw(sys: &Sys, entries: &str) -> PathBuf {
+        let root = Path::new(&sys.home).join(".openclaw");
+        let ext = root.join("extensions").join("aclp");
+        std::fs::create_dir_all(&ext).unwrap_or_else(|e| panic!("{e}"));
+        for name in ["package.json", "openclaw.plugin.json", "index.js"] {
+            std::fs::write(ext.join(name), aclp_hooks::MANAGED).unwrap_or_else(|e| panic!("{e}"));
+        }
+        std::fs::write(
+            root.join("openclaw.json"),
+            format!(r#"{{"plugins":{{"entries":{entries}}}}}"#),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        ext
     }
 
     #[test]
@@ -215,13 +230,7 @@ mod tests {
         let env = hook_env_from_sys(&sys);
         assert_eq!(find_server(&env, "superaligned").unwrap_or_default(), None);
 
-        let oc_r = run_install(
-            None,
-            &strs(&["openclaw", "--url", "http://127.0.0.1:8787"]),
-            &sys,
-        );
-        assert_eq!(oc_r.exit_code, 0, "{:?}", oc_r.err);
-        assert!(Path::new(&format!("{}/.openclaw/extensions/aclp/index.js", sys.home)).exists());
+        let ext = old_openclaw(&sys, r#"{"aclp":{"enabled":true}}"#);
         let oc_off = run_uninstall(&strs(&["openclaw"]), &sys);
         assert_eq!(oc_off.exit_code, 0, "{:?}", oc_off.err);
         let oc_off_text = oc_off.out.join("\n");
@@ -229,8 +238,10 @@ mod tests {
             oc_off_text.contains("removed ACLP hook for openclaw"),
             "{oc_off_text}"
         );
-        assert!(!Path::new(&format!("{}/.openclaw/extensions/aclp/index.js", sys.home)).exists());
-        assert_eq!(find_server(&env, "superaligned").unwrap_or_default(), None);
+        assert!(!ext.exists());
+        let cfg = std::fs::read_to_string(format!("{}/.openclaw/openclaw.json", sys.home))
+            .unwrap_or_default();
+        assert!(!cfg.contains("aclp"), "{cfg}");
 
         let again = run_uninstall(&strs(&["openclaw"]), &sys);
         assert_eq!(again.exit_code, 0);
@@ -241,25 +252,15 @@ mod tests {
     #[test]
     fn disconnect_openclaw_removes_legacy_aclp_extension_next_to_native_plugin() {
         let sys = temp_sys("oc-native");
-        let r = run_install(
-            None,
-            &strs(&["openclaw", "--url", "http://127.0.0.1:8787"]),
+        let ext = old_openclaw(
             &sys,
+            r#"{"aclp":{"enabled":true},"superaligned":{"enabled":true}}"#,
         );
-        assert_eq!(r.exit_code, 0, "{:?}", r.err);
         let cfg = format!("{}/.openclaw/openclaw.json", sys.home);
-        let mut doc: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap_or_default())
-                .unwrap_or_else(|e| panic!("{e}"));
-        doc["plugins"]["slots"] = serde_json::json!({ "memory": "superaligned" });
-        doc["plugins"]["entries"]["superaligned"] = serde_json::json!({ "enabled": true });
-        std::fs::write(&cfg, doc.to_string()).unwrap_or_else(|e| panic!("{e}"));
-        let ext = format!("{}/.openclaw/extensions/aclp", sys.home);
-        assert!(Path::new(&ext).join("index.js").exists());
 
         let off = run_uninstall(&strs(&["openclaw"]), &sys);
         assert_eq!(off.exit_code, 0, "{:?}", off.err);
-        assert!(!Path::new(&ext).exists(), "{:?}", off.out);
+        assert!(!ext.exists(), "{:?}", off.out);
         let after: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&cfg).unwrap_or_default())
                 .unwrap_or_else(|e| panic!("{e}"));
