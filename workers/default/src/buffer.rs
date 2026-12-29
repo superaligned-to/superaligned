@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{File, OpenOptions};
+use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -112,9 +112,36 @@ fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut builder = DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(true).create(dir)
+}
+
+fn private_opts() -> OpenOptions {
+    let mut opts = OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    opts.create(true);
+    opts
+}
+
+fn make_private(path: &Path) {
+    #[cfg(unix)]
+    let _ = std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600));
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+fn create_private(path: &Path) -> std::io::Result<File> {
+    let f = private_opts().write(true).truncate(true).open(path)?;
+    make_private(path);
+    Ok(f)
+}
+
 fn append(path: &Path) -> Result<File, String> {
-    OpenOptions::new()
-        .create(true)
+    private_opts()
         .append(true)
         .open(path)
         .map_err(|e| format!("open spool {}: {e}", path.display()))
@@ -222,7 +249,7 @@ fn scrub_failed_file(path: &Path) -> Result<(), String> {
     if !body.is_empty() {
         body.push('\n');
     }
-    let mut out = File::create(&tmp).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    let mut out = create_private(&tmp).map_err(|e| format!("write {}: {e}", tmp.display()))?;
     out.write_all(body.as_bytes())
         .and_then(|()| out.sync_all())
         .map_err(|e| format!("write {}: {e}", tmp.display()))?;
@@ -238,10 +265,12 @@ fn scrub_failed_file(path: &Path) -> Result<(), String> {
 
 impl Buffer {
     pub fn open(dir: &Path) -> Result<Self, String> {
-        std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+        create_private_dir(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
         let path = dir.join(SPOOL);
         let sessions = replay(&path)?;
-        scrub_failed_file(&dir.join(FAILED))?;
+        let failed = dir.join(FAILED);
+        scrub_failed_file(&failed)?;
+        make_private(&failed);
         let progress = std::fs::read_to_string(dir.join(PROGRESS))
             .ok()
             .and_then(|raw| serde_json::from_str(&raw).ok())
@@ -293,7 +322,7 @@ impl Buffer {
                 body.push('\n');
             }
         }
-        let mut f = File::create(&tmp).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        let mut f = create_private(&tmp).map_err(|e| format!("write {}: {e}", tmp.display()))?;
         f.write_all(body.as_bytes())
             .and_then(|()| f.sync_all())
             .map_err(|e| format!("write {}: {e}", tmp.display()))?;
@@ -826,6 +855,44 @@ mod tests {
         assert_eq!(b.pending(), 0);
         let kept = std::fs::read_to_string(d.join(FAILED)).unwrap_or_default();
         assert!(kept.contains("\"turn 1\""), "{kept}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_owner_can_read_the_spool_and_the_failed_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let d = dir();
+        let mode = |name: &str| {
+            std::fs::metadata(d.join(name)).map_or(0, |m| m.permissions().mode() & 0o777)
+        };
+        let open_to_all = |name: &str| {
+            let path = d.join(name);
+            std::fs::write(&path, "").unwrap_or_else(|e| panic!("{e}"));
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664))
+                .unwrap_or_else(|e| panic!("{e}"));
+        };
+        let fail = |b: &Buffer, id: &str| {
+            b.push("s", turn(id)).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(mode(SPOOL), 0o600);
+            for _ in 0..MAX_TRIES {
+                b.failed("s", 1).unwrap_or_else(|e| panic!("{e}"));
+            }
+            assert_eq!((mode(SPOOL), mode(FAILED)), (0o600, 0o600));
+        };
+
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(mode("."), 0o700);
+        fail(&b, "1");
+        drop(b);
+
+        for name in [SPOOL, FAILED, "spool.jsonl.tmp"] {
+            open_to_all(name);
+        }
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((mode(SPOOL), mode(FAILED)), (0o600, 0o600));
+        fail(&b, "2");
         let _ = std::fs::remove_dir_all(&d);
     }
 
