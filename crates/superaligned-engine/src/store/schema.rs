@@ -412,12 +412,23 @@ pub(crate) async fn detect_pgvector(client: &Client) -> Result<Option<String>, S
     vector_schema(client).await
 }
 
-pub(crate) async fn add_vector_column(client: &Client, vs: &str) -> Result<(), StoreError> {
+const HAS_VECTOR_COLUMNS: &str = "select count(*) = 2 from pg_attribute where attrelid = to_regclass('memory_embeddings') and attname in ('emb', 'emb_at') and not attisdropped";
+
+pub(crate) async fn add_vector_columns(client: &Client, vs: &str) -> Result<(), StoreError> {
+    let added: bool = client
+        .query_one(HAS_VECTOR_COLUMNS, &[])
+        .await
+        .map_err(store_error)?
+        .get(0);
+    if added {
+        return Ok(());
+    }
+    let vs = quote_schema(vs);
     run(
         client,
         &format!(
-            "alter table memory_embeddings add column if not exists emb {}.halfvec",
-            quote_schema(vs)
+            "alter table memory_embeddings add column if not exists emb {vs}.halfvec, add column if not exists emb_at timestamptz; \
+update memory_embeddings set emb = null where {vs}.vector_dims(emb) <> dims"
         ),
     )
     .await

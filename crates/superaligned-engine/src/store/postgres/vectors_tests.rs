@@ -409,3 +409,131 @@ async fn pgvector_backfills_rows_without_a_halfvec_copy() {
     assert!(count(&store, indexes, "").await >= 1);
     finish(&url, &schema, store).await;
 }
+
+fn turned(node_id: &str, text: &str, raw: &[f32]) -> MemoryEmbeddingRow {
+    let vec = unit(raw);
+    MemoryEmbeddingRow {
+        node_id: node_id.to_owned(),
+        content_hash: crate::core::content_hash::sha256_hex(text),
+        model_id: MODEL.to_owned(),
+        dims: vec.len(),
+        vec: encode_f16_le(&vec).unwrap_or_else(|| panic!("encode")),
+    }
+}
+
+async fn search_matches_a_scan(store: &PostgresStore, ids: &[String]) {
+    let storage = store.storage();
+    let work = ok(store.backend().work_client().await);
+    for raw in [
+        [1.0, 0.0, 0.2, 0.0],
+        [0.0, 0.3, 1.0, 0.0],
+        [0.1, 0.0, 0.0, 1.0],
+    ] {
+        let q = unit(&raw);
+        let exact = ok(Scan.nearest(work.client(), MODEL, &q, ids, 10).await);
+        let near = ok(storage.nearest_embeddings(MODEL, &q, ids, 10).await);
+        assert_eq!(ids_of(&near), ids_of(&exact));
+        for (e, a) in exact.iter().zip(&near) {
+            assert!((e.cosine - a.cosine).abs() < 1e-3, "{e:?} vs {a:?}");
+        }
+        let exact = ok(Scan.entities(work.client(), MODEL, &q, 10).await);
+        let near = ok(storage.nearest_entity_embeddings(MODEL, &q, 10).await);
+        assert_eq!(near.len(), exact.len());
+        for (e, a) in exact.iter().zip(&near) {
+            assert_eq!(e.node_id, a.node_id);
+            assert!((e.cosine - a.cosine).abs() < 1e-3, "{e:?} vs {a:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn pgvector_searches_the_new_vector_of_a_changed_memory() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    if !has_pgvector(&store).await {
+        finish(&url, &schema, store).await;
+        return;
+    }
+    let storage = store.storage();
+    let ids = seed(&storage).await;
+    search_matches_a_scan(&store, &ids).await;
+    let row = turned(
+        "mem-fly",
+        "Production runs on Fly.io",
+        &[0.0, 0.2, 0.9, 0.3],
+    );
+    ok(storage.upsert_memory_embeddings(&[row]).await);
+    search_matches_a_scan(&store, &ids).await;
+    finish(&url, &schema, store).await;
+}
+
+#[tokio::test]
+async fn pgvector_search_leaves_out_a_memory_without_a_copy() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    if !has_pgvector(&store).await {
+        finish(&url, &schema, store).await;
+        return;
+    }
+    let storage = store.storage();
+    let ids = seed(&storage).await;
+    ok(ok(store.backend().work_client().await)
+        .client()
+        .batch_execute(
+            "update memory_embeddings set emb = null where node_id not in ('mem-tar', 'mem-pg')",
+        )
+        .await
+        .map_err(super::store_error));
+    let q = unit(&[1.0, 0.0, 0.2, 0.0]);
+    let near = ok(storage.nearest_embeddings(MODEL, &q, &ids, 10).await);
+    assert_eq!(ids_of(&near), ["mem-pg", "mem-tar"]);
+    let mut cos = ok(storage.embedding_cosines(MODEL, &q, &ids).await);
+    cos.sort_by(|a, b| a.id.cmp(&b.id));
+    assert_eq!(ids_of(&cos), ["mem-pg", "mem-tar"]);
+    assert!(ok(storage.nearest_entity_embeddings(MODEL, &q, 10).await).is_empty());
+    finish(&url, &schema, store).await;
+}
+
+#[tokio::test]
+async fn pgvector_replaces_old_copies_that_an_earlier_engine_left() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let old = open(&url, &schema).await;
+    if !has_pgvector(&old).await {
+        finish(&url, &schema, old).await;
+        return;
+    }
+    let ids = seed(&old.storage()).await;
+    let digest = crate::core::content_hash::sha256_hex(&format!("{MODEL}\u{0}4"));
+    ok(ok(old.backend().work_client().await)
+        .client()
+        .batch_execute(&format!(
+            "alter table memory_embeddings drop column if exists emb_at; \
+drop index memory_embeddings_hnsw_{}; \
+update memory_embeddings set emb = '[0,0,0,1]' where node_id = 'mem-fly'; \
+update memory_embeddings set emb = '[1,0]' where node_id = 'mem-tar'",
+            &digest[..16]
+        ))
+        .await
+        .map_err(super::store_error));
+    ok(old.close().await);
+
+    let store = open(&url, &schema).await;
+    let storage = store.storage();
+    let q = unit(&[1.0, 0.0, 0.2, 0.0]);
+    let near = ok(storage.nearest_embeddings(MODEL, &q, &ids, 10).await);
+    assert_eq!(near.len(), 3);
+    while ok(storage.sync_vector_column(1).await) > 0 {}
+    search_matches_a_scan(&store, &ids).await;
+    ok(store.close().await);
+
+    let store = open(&url, &schema).await;
+    assert_eq!(ok(store.storage().sync_vector_column(100).await), 0);
+    search_matches_a_scan(&store, &ids).await;
+    finish(&url, &schema, store).await;
+}

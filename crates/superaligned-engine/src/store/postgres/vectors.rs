@@ -13,8 +13,8 @@ use crate::store::postgres::store_error;
 use crate::store::schema;
 
 const SYNC_BATCH_MAX: usize = 256;
-const UNSYNCED: &str =
-    "select node_id, model_id, dims, vec from memory_embeddings where emb is null limit $1";
+const UNSYNCED: &str = "select node_id, model_id, dims, vec, (extract(epoch from updated_at) * 1000000)::bigint \
+from memory_embeddings where emb is null or emb_at is distinct from updated_at limit $1";
 
 pub(super) trait VectorSearch {
     async fn nearest(
@@ -365,7 +365,7 @@ impl VectorSearch for Pgvector {
             return Ok(Vec::new());
         }
         let sql = format!(
-            "select e.node_id, 1 - {d} {cur} and e.model_id = {m} and e.node_id = any($2) order by {d} limit $3",
+            "select e.node_id, 1 - {d} {cur} and e.emb is not null and e.model_id = {m} and e.node_id = any($2) order by {d} limit $3",
             d = self.distance(query.len()),
             cur = *CURRENT,
             m = literal(model_id)
@@ -389,7 +389,7 @@ impl VectorSearch for Pgvector {
             return Ok(Vec::new());
         }
         let sql = format!(
-            "select e.node_id, 1 - {d} {cur} and e.model_id = {m} and e.node_id = any($2)",
+            "select e.node_id, 1 - {d} {cur} and e.emb is not null and e.model_id = {m} and e.node_id = any($2)",
             d = self.distance(query.len()),
             cur = *CURRENT,
             m = literal(model_id)
@@ -412,7 +412,7 @@ impl VectorSearch for Pgvector {
             return Ok(Vec::new());
         }
         let sql = format!(
-            "select e.node_id, 1 - {d}, n.type, {LABEL} {cur} and e.model_id = {m} and n.content is null order by {d} limit $2",
+            "select e.node_id, 1 - {d}, n.type, {LABEL} {cur} and e.emb is not null and e.model_id = {m} and n.content is null order by {d} limit $2",
             d = self.distance(query.len()),
             cur = *CURRENT,
             m = literal(model_id)
@@ -438,6 +438,7 @@ impl VectorSearch for Pgvector {
         let rows = client.query(UNSYNCED, &[&lim]).await.map_err(store_error)?;
         let mut ids: Vec<String> = Vec::with_capacity(rows.len());
         let mut texts: Vec<String> = Vec::with_capacity(rows.len());
+        let mut ats: Vec<i64> = Vec::with_capacity(rows.len());
         let mut models: Vec<(String, usize)> = Vec::new();
         for row in &rows {
             let Some(unit) = row_unit(row, 2, 3) else {
@@ -449,16 +450,19 @@ impl VectorSearch for Pgvector {
             }
             ids.push(row.get(0));
             texts.push(halfvec_text(&unit));
+            ats.push(row.get(4));
         }
         if ids.is_empty() {
             return Ok(0);
         }
         let sql = format!(
-            "update memory_embeddings e set emb = t.v::{}.halfvec from unnest($1::text[], $2::text[]) as t(id, v) where e.node_id = t.id",
+            "update memory_embeddings e set emb = t.v::{}.halfvec, emb_at = e.updated_at \
+from unnest($1::text[], $2::text[], $3::int8[]) as t(id, v, at) \
+where e.node_id = t.id and (extract(epoch from e.updated_at) * 1000000)::bigint = t.at",
             schema::quote_schema(&self.vs)
         );
         let synced = client
-            .execute(&sql, &[&ids, &texts])
+            .execute(&sql, &[&ids, &texts, &ats])
             .await
             .map_err(store_error)?;
         for (model, dims) in models {
