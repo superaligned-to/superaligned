@@ -65,7 +65,7 @@ superaligned graph use ops
 superaligned graph current
 superaligned graph stats
 superaligned graph search lexical "rolling updates" --limit 5
-superaligned graph apply '[{"op":"write","content":"Deploy services with rolling updates.","category":"procedure"}]'
+superaligned graph apply '[{"op":"write","content":"Deploy services with rolling updates.","category":"procedure","origin":"explicit"}]'
 superaligned graph query --type project --where '{"status":"active"}'
 superaligned graph traverse mem-1,mem-2 --max-hops 2
 superaligned graph node get mem-1

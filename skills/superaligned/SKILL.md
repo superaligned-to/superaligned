@@ -156,7 +156,7 @@ superaligned config enable curator --restart
 superaligned graph stats
 superaligned graph search lexical "rolling updates" --limit 5
 superaligned graph traverse node-1 --max-hops 2
-superaligned graph apply '[{"op":"write","content":"Deploy services with rolling updates.","category":"procedure"}]'
+superaligned graph apply '[{"op":"write","content":"Deploy services with rolling updates.","category":"procedure","origin":"explicit"}]'
 superaligned worker status
 superaligned import openclaw
 ```

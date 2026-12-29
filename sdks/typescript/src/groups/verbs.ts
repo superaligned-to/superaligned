@@ -187,6 +187,8 @@ export const verbs = (settings: Settings, graphApi: ReturnType<typeof graphs>) =
       return badInput('supersedeByKey cannot be combined with ifAbsent')
     }
     const relations = raw.relations ?? []
+    const procedure = raw.type?.trim().toLowerCase() === 'procedure'
+    const origin = raw.origin ?? (procedure && raw.status === undefined ? 'explicit' : undefined)
     const writeOp: Record<string, unknown> = {
       op: 'write',
       content: raw.content,
@@ -203,7 +205,7 @@ export const verbs = (settings: Settings, graphApi: ReturnType<typeof graphs>) =
       ...(raw.sessionKey !== undefined ? { session_key: raw.sessionKey } : {}),
       ...(raw.documentRef !== undefined ? { document_ref: raw.documentRef } : {}),
       ...(raw.chunkHash !== undefined ? { chunk_hash: raw.chunkHash } : {}),
-      ...(raw.origin !== undefined ? { origin: raw.origin } : {}),
+      ...(origin !== undefined ? { origin } : {}),
       ...(raw.status !== undefined ? { status: raw.status } : {}),
       ...(raw.scope !== undefined ? { scope: raw.scope } : {}),
       ...(raw.sources !== undefined ? { sources: raw.sources.map((s) => ({ ...s })) } : {}),
