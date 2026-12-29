@@ -966,6 +966,22 @@ async fn a_correction_stays_in_the_project_and_topic_of_the_old_memory() {
         place(&wide).await,
         [Value::Null, Value::Null, json!("user")]
     );
+
+    let rule = call_ok(
+        port,
+        ADMIN_TOK,
+        "remember",
+        json!({"content": "Builds run on node 24", "workspace": "billing", "scope": "user"}),
+    )
+    .await;
+    let new = correct(
+        json!({"id": rule["results"][0]["id"], "content": "Builds run on node 26", "type": "fact"}),
+    )
+    .await;
+    assert_eq!(
+        place(&new).await,
+        [json!("billing"), Value::Null, json!("user")]
+    );
     live.stop().await;
 }
 
