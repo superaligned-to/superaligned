@@ -18,6 +18,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 - **engine:** Search by meaning finds a changed memory by its new text right away. A memory whose search data is not ready yet no longer makes the search fail, and a change to a model with another vector size no longer stops the rest from being prepared
 - **engine:** A search that ran into its time limit no longer slows down the next request to the same graph
 - **engine:** The number of active memories no longer includes retracted ones
+- **hooks:** Before an ordinary shell command, an agent gets at most two rules, and only rules that fit the command. Commands that only read or look something up get none. Before, almost every command got several rules that had nothing to do with it
 - **worker:** When the agent that learns reaches its usage limit, sessions wait and are tried again every 30 minutes. Before, they were given up after a few tries
 - **worker:** `superaligned worker retry` leaves failed turns in place when the running worker refuses or does not answer, and says what to do next. Turns also keep waiting when the file for failed turns cannot be written
 - **worker:** Only you can read the prompts and replies that the worker keeps on disk
