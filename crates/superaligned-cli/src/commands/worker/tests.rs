@@ -406,6 +406,42 @@ async fn retry_asks_the_running_worker_to_requeue_and_leaves_files_alone() {
 }
 
 #[tokio::test]
+async fn retry_leaves_files_alone_when_a_running_worker_refuses_or_is_slow() {
+    let sys = temp_sys("retry-refused");
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    let spool_dir = sa_dir.join("worker");
+    std::fs::create_dir_all(&spool_dir).unwrap_or_else(|e| panic!("{e}"));
+    let failed = "{\"session\":\"s1\",\"id\":\"t2\",\"role\":\"user\",\"content\":\"retry1\",\"at\":\"2026-12-01T00:00:01Z\"}\n";
+    std::fs::write(spool_dir.join("failed.jsonl"), failed).unwrap_or_else(|e| panic!("{e}"));
+    let retry = async |port: u16| {
+        let cfg = format!("server_url = \"http://127.0.0.1:8787\"\naclp_port = {port}\n");
+        std::fs::write(sa_dir.join("worker.toml"), cfg).unwrap_or_else(|e| panic!("{e}"));
+        let res = run_worker(&strs(&["retry"]), None, &sys).await;
+        assert_eq!(res.exit_code, 1, "{:?}", res.out);
+        assert!(!spool_dir.join("spool.jsonl").exists());
+        assert_eq!(
+            std::fs::read_to_string(spool_dir.join("failed.jsonl")).unwrap_or_default(),
+            failed
+        );
+        res.err.join("\n")
+    };
+
+    for status in [401, 404, 500] {
+        let worker = test_http::serve(move |_| (status, "{}".to_owned())).await;
+        let err = retry(port_of(&worker.url)).await;
+        assert!(err.contains(&format!("HTTP {status}")), "{err}");
+        assert!(err.contains("restart"), "{err}");
+    }
+
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
+    let port = silent.local_addr().map_or(0, |a| a.port());
+    let err = retry(port).await;
+    assert!(err.contains("may still finish"), "{err}");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
 async fn doctor_report_surfaces_health_passthrough_and_failed_spool_warnings() {
     let sys = temp_sys("doctor");
     let missing = doctor_report(&sys.home).await;
