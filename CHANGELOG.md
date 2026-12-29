@@ -2,6 +2,38 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.44] - 2026-12-29
+
+### Features
+
+- **engine:** The list of graph events accepts `since`, a point in time, and returns only the events from then on
+- **migrate:** The dry run of a move to the cloud names the types that the cloud schema does not have
+
+### Fixes
+
+- **engine:** A corrected memory stays in the project and topic of the memory it replaces, and one that applies everywhere still does, unless you give new values
+- **engine:** Correcting a memory to a text that is already known retires the old memory. Before, both stayed active
+- **engine:** Saving something on purpose that Superaligned had already learned by itself makes that memory active at once
+- **engine:** A procedure that you save with `remember` is used at once. Before, it was held back like one that Superaligned learned by itself
+- **engine:** Search by meaning finds a changed memory by its new text right away. A memory whose search data is not ready yet no longer makes the search fail, and a change to a model with another vector size no longer stops the rest from being prepared
+- **engine:** A search that ran into its time limit no longer slows down the next request to the same graph
+- **engine:** The number of active memories no longer includes retracted ones
+- **worker:** When the agent that learns reaches its usage limit, sessions wait and are tried again every 30 minutes. Before, they were given up after a few tries
+- **worker:** `superaligned worker retry` leaves failed turns in place when the running worker refuses or does not answer, and says what to do next. Turns also keep waiting when the file for failed turns cannot be written
+- **worker:** Only you can read the prompts and replies that the worker keeps on disk
+- **worker:** When learning moves to another agent, the path of the old agent is forgotten
+- **hooks:** Pi, OpenCode, Amp, Cline and OpenClaw keep running when a turn is too large for the hook. Run `superaligned connect <agent>` again to get the new plugin file
+- **import:** `superaligned import` imports files again when the server is a different one
+- **migrate:** A move to the cloud that resumes after the local graph changed copies everything that is left
+- **update:** The update notice names the right way to update for your installation
+- **hermes:** A memory that is corrected to the text it already has is kept
+
+### Performance
+
+- **engine:** Requests to a graph with a schema wait less for the database, and opening one graph no longer holds up requests to the others
+- **engine:** The server frees the memory of a word search index 15 minutes after its last use, and closes graphs that were not used for a day also when search by meaning is off
+- **hooks:** In very long sessions only the end of the transcript is read to count tokens and find the last reply
+
 ## [0.6.43] - 2026-12-29
 
 ### Fixes
