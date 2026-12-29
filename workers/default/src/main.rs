@@ -153,7 +153,9 @@ async fn main() {
                     path.display()
                 ),
                 Ok(None) => {}
-                Err(e) => eprintln!("superaligned-worker: could not update the OpenCode plugin: {e}"),
+                Err(e) => {
+                    eprintln!("superaligned-worker: could not update the OpenCode plugin: {e}")
+                }
             }
             run_with_reload(*cfg, &args, &env).await
         }
