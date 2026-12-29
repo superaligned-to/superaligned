@@ -20,7 +20,7 @@ fn js_invoke_helper(runtime: &HookRuntime, harness: HarnessId) -> String {
     let argv = json_argv(&runtime.hook_argv);
     let h = json_str(harness.as_str());
     format!(
-        "import {{ execFile }} from \"node:child_process\";\n\nconst HOOK_ARGV = {argv};\nconst HARNESS = {h};\n\nfunction invokeHook(event, payload, timeoutMs = 15000) {{\n  return new Promise((resolve) => {{\n    const [cmd, ...baseArgs] = HOOK_ARGV;\n    if (!cmd) {{\n      resolve({{}});\n      return;\n    }}\n    const child = execFile(\n      cmd,\n      [...baseArgs, HARNESS, event],\n      {{ timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true }},\n      (_err, stdout) => {{\n        try {{\n          resolve(JSON.parse((stdout || \"\").trim() || \"{{}}\"));\n        }} catch {{\n          resolve({{}});\n        }}\n      }},\n    );\n    child.stdin?.end(JSON.stringify(payload ?? {{}}));\n  }});\n}}\n"
+        "import {{ execFile }} from \"node:child_process\";\n\nconst HOOK_ARGV = {argv};\nconst HARNESS = {h};\n\nfunction invokeHook(event, payload, timeoutMs = 15000) {{\n  return new Promise((resolve) => {{\n    const [cmd, ...baseArgs] = HOOK_ARGV;\n    if (!cmd) {{\n      resolve({{}});\n      return;\n    }}\n    const child = execFile(\n      cmd,\n      [...baseArgs, HARNESS, event],\n      {{ timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true }},\n      (_err, stdout) => {{\n        try {{\n          resolve(JSON.parse((stdout || \"\").trim() || \"{{}}\"));\n        }} catch {{\n          resolve({{}});\n        }}\n      }},\n    );\n    child.stdin?.on(\"error\", () => {{}});\n    child.stdin?.end(JSON.stringify(payload ?? {{}}));\n  }});\n}}\n"
     )
 }
 
@@ -1230,6 +1230,38 @@ mod tests {
                 "{name} plugin missing windowsHide: true"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn js_helper_survives_a_hook_that_stops_reading_a_large_payload() {
+        let node_ok = crate::process::command("node")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !node_ok {
+            return;
+        }
+        let rt = HookRuntime {
+            hook_argv: ["sh", "-c", "head -c 1 >/dev/null"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..HookRuntime::default()
+        };
+        let helper = js_invoke_helper(&rt, HarnessId::Pi);
+        let script = format!(
+            "{helper}\nconst reply = await invokeHook(\"agent_end\", {{ text: \"x\".repeat(6 * 1024 * 1024) }});\nprocess.stdout.write(JSON.stringify(reply));\n"
+        );
+        let out = crate::process::command("node")
+            .args(["--input-type=module", "-e", &script])
+            .output()
+            .unwrap_or_else(|e| panic!("failed to run node: {e}"));
+        assert!(
+            out.status.success(),
+            "node failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "{}");
     }
 
     #[test]
