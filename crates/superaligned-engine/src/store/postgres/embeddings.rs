@@ -129,24 +129,30 @@ impl Backend {
             dims.push(dim_i32);
             vecs.push(row.vec.as_slice());
         }
-        let written = {
-            let work = self.work_client().await?;
-            work.client()
-                .execute(
-                    UPSERT_EMBEDDINGS,
-                    &[&node_ids, &content_hashes, &model_ids, &dims, &vecs],
-                )
-                .await
-                .map_err(store_error)?
+        let copy = if self.scans_vectors() {
+            ""
+        } else {
+            ", emb = null"
         };
-        self.sync_vector_column(rows.len()).await?;
+        let work = self.work_client().await?;
+        let written = work
+            .client()
+            .execute(
+                &format!("{UPSERT_EMBEDDINGS}{copy}"),
+                &[&node_ids, &content_hashes, &model_ids, &dims, &vecs],
+            )
+            .await
+            .map_err(store_error)?;
+        self.vectors()
+            .sync(work.client(), &self.schema, rows.len(), &node_ids)
+            .await?;
         Ok(usize::try_from(written).unwrap_or(rows.len()))
     }
 
     pub(super) async fn sync_vector_column(&self, limit: usize) -> Result<usize, StoreError> {
         let work = self.work_client().await?;
         self.vectors()
-            .sync(work.client(), &self.schema, limit)
+            .sync(work.client(), &self.schema, limit, &[])
             .await
     }
 

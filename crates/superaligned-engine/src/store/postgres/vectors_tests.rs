@@ -528,6 +528,12 @@ update memory_embeddings set emb = '[1,0]' where node_id = 'mem-tar'",
     let q = unit(&[1.0, 0.0, 0.2, 0.0]);
     let near = ok(storage.nearest_embeddings(MODEL, &q, &ids, 10).await);
     assert_eq!(near.len(), 3);
+    let row = turned("mem-pg", "Storage is PostgreSQL", &[0.0, 1.0, 0.0, 0.0]);
+    ok(storage.upsert_memory_embeddings(&[row]).await);
+    let q = unit(&[0.0, 1.0, 0.0, 0.0]);
+    let near = ok(storage.nearest_embeddings(MODEL, &q, &ids, 1).await);
+    assert_eq!(ids_of(&near), ["mem-pg"]);
+    assert!(near[0].cosine > 0.999, "{near:?}");
     while ok(storage.sync_vector_column(1).await) > 0 {}
     search_matches_a_scan(&store, &ids).await;
     ok(store.close().await);
@@ -535,5 +541,39 @@ update memory_embeddings set emb = '[1,0]' where node_id = 'mem-tar'",
     let store = open(&url, &schema).await;
     assert_eq!(ok(store.storage().sync_vector_column(100).await), 0);
     search_matches_a_scan(&store, &ids).await;
+    finish(&url, &schema, store).await;
+}
+
+#[tokio::test]
+async fn pgvector_takes_vectors_of_another_size_after_a_model_change() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    if !has_pgvector(&store).await {
+        finish(&url, &schema, store).await;
+        return;
+    }
+    let storage = store.storage();
+    seed(&storage).await;
+    let ids = ["mem-fly", "mem-tar", "mem-pg"].map(str::to_owned);
+    let q = unit(&[0.6, 0.8]);
+    for (id, text) in [
+        ("mem-fly", "Production runs on Fly.io"),
+        ("mem-tar", "Release bundle is a tar.gz"),
+    ] {
+        let row = MemoryEmbeddingRow {
+            model_id: "other-model".to_owned(),
+            ..turned(id, text, &[0.6, 0.8])
+        };
+        ok(storage.upsert_memory_embeddings(&[row]).await);
+    }
+    let near = ok(storage
+        .nearest_embeddings("other-model", &q, &ids, 10)
+        .await);
+    assert_eq!(ids_of(&near), ["mem-fly", "mem-tar"]);
+    let left = unit(&[1.0, 0.0, 0.2, 0.0]);
+    let near = ok(storage.nearest_embeddings(MODEL, &left, &ids, 10).await);
+    assert_eq!(ids_of(&near), ["mem-pg"]);
     finish(&url, &schema, store).await;
 }
