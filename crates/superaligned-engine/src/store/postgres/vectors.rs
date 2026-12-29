@@ -1,8 +1,6 @@
 use std::collections::HashSet;
-use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use futures_util::TryStreamExt;
 use tokio_postgres::Row;
 
 use crate::core::search::vector::{VectorHit, decode_unit_f16_le};
@@ -202,14 +200,9 @@ impl Scan {
         client: &Client,
         sql: &str,
         params: &[&dyn Param],
-        mut visit: impl FnMut(&Row),
+        visit: impl FnMut(&Row),
     ) -> Result<(), StoreError> {
-        let rows = client.query_raw(sql, params).await.map_err(store_error)?;
-        let mut rows = pin!(rows);
-        while let Some(row) = rows.try_next().await.map_err(store_error)? {
-            visit(&row);
-        }
-        Ok(())
+        client.each(sql, params, visit).await.map_err(store_error)
     }
 
     async fn each(

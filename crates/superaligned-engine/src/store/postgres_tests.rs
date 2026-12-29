@@ -678,7 +678,7 @@ async fn a_graph_without_a_valid_index_gets_it_after_it_opens() {
     };
     let schema = format!("test_entity_idx_{}", uuid::Uuid::new_v4().simple());
     let (client, driver) = crate::store::tests_support::connect(&url).await;
-    let client = super::client::Client::new(client);
+    let client = super::client::Client::new(client, None);
     let set_path = format!("set search_path to \"{schema}\"");
     let store = pg_test_store(&url, &schema).await;
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
@@ -749,7 +749,7 @@ async fn a_large_untidy_graph_is_tidied_after_it_opens() {
     };
     let schema = format!("test_tidy_{}", uuid::Uuid::new_v4().simple());
     let (client, driver) = crate::store::tests_support::connect(&url).await;
-    let client = super::client::Client::new(client);
+    let client = super::client::Client::new(client, None);
     let store = pg_test_store(&url, &schema).await;
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
     client
@@ -808,7 +808,7 @@ async fn a_missing_index_is_built_once_another_session_lets_go_of_the_lock() {
     };
     let schema = format!("test_idx_lock_{}", uuid::Uuid::new_v4().simple());
     let (client, driver) = crate::store::tests_support::connect(&url).await;
-    let client = super::client::Client::new(client);
+    let client = super::client::Client::new(client, None);
     let store = pg_test_store(&url, &schema).await;
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
     client

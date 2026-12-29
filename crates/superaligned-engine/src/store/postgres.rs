@@ -299,8 +299,16 @@ impl PooledConn {
 
 impl Drop for PooledConn {
     fn drop(&mut self) {
-        if let Some(client) = self.client.take()
+        let client = self.client.take();
+        if let Some(client) = &client
+            && client.is_busy()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(client.cancel());
+        }
+        if let Some(client) = client
             && self.reusable
+            && !client.is_busy()
             && !client.is_closed()
             && !self.pool.is_closed()
         {
@@ -483,13 +491,16 @@ impl Pool {
             SslMode::Disable => {
                 let (client, connection) = config.connect(NoTls).await.map_err(store_error)?;
                 self.spawn_connection(connection);
-                Ok(Client::new(client))
+                Ok(Client::new(client, None))
             }
             _ => {
                 let connector = MakeRustlsConnect::new(tls_config(verified, rootcert.as_deref())?);
-                let (client, connection) = config.connect(connector).await.map_err(store_error)?;
+                let (client, connection) = config
+                    .connect(connector.clone())
+                    .await
+                    .map_err(store_error)?;
                 self.spawn_connection(connection);
-                Ok(Client::new(client))
+                Ok(Client::new(client, Some(connector)))
             }
         }
     }
