@@ -24,7 +24,9 @@ use crate::core::temporal::{
     LifecycleKind, is_current, is_indexable, is_interval_valid_as_of, iso_instant, lifecycle_of,
     parse_instant,
 };
-use crate::core::types::{MemoryFile, MemoryLink, MemoryOrigin, MemoryStatus, SupersessionCause};
+use crate::core::types::{
+    MemoryFile, MemoryFrontmatter, MemoryLink, MemoryOrigin, MemoryStatus, SupersessionCause,
+};
 use crate::core::vocab::EdgeRole;
 use crate::core::write_envelope::{
     EnvelopeContext, MemoryWriteInput, TASK_TTL_MS, compose_memory_envelope_in, has_task_tag,
@@ -625,7 +627,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         for op in &req.operations {
             match op {
                 BatchOp::Write(write_op) => {
-                    let res = self
+                    let (res, changed) = self
                         .exec_batch_write(
                             write_op,
                             req.session_key.as_deref(),
@@ -638,9 +640,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             &mut corpus,
                         )
                         .await?;
+                    any_changed |= changed;
                     let id = match &res {
                         BatchOpResult::Written { id, superseded_ids } => {
-                            any_changed = true;
                             live_nodes.insert(id.clone(), write_op.category.clone());
                             if write_op.links.is_some() {
                                 cache.invalidate_edges_from(id);
@@ -1357,9 +1359,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         actor: &Actor,
         policy: &WritePolicy,
         corpus: &mut Corpus<'_>,
-    ) -> Result<BatchOpResult, Fault> {
+    ) -> Result<(BatchOpResult, bool), Fault> {
         if rejects_task_brief(op) {
-            return Ok(task_brief_rejected());
+            return Ok((task_brief_rejected(), false));
         }
         let trimmed = op.content.trim();
         let hash = compute_hash(trimmed);
@@ -1404,6 +1406,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             now_ms,
         );
 
+        let origin = op.origin.or_else(|| {
+            (op.status.is_none()
+                && !op.consolidated
+                && op.category.trim().eq_ignore_ascii_case("procedure"))
+            .then_some(MemoryOrigin::Inferred)
+        });
+
         corpus.load_hash(&*self.storage, &hash).await?;
         let merges_duplicates = op.consolidated && !op.supersedes.is_empty();
         if !merges_duplicates
@@ -1425,7 +1434,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             };
             if let Some(kept_id) = found {
                 self.storage.record_recurrence(&kept_id, &at).await?;
-                return Ok(BatchOpResult::Deduplicated { kept_id });
+                let lasts_as_stated = origin != Some(MemoryOrigin::Inferred)
+                    && op.status.is_none_or(|s| s == MemoryStatus::Active)
+                    && effective_invalid_at.is_none();
+                let confirmed = lasts_as_stated && self.confirm_kept(&kept_id, &at, corpus).await?;
+                return Ok((BatchOpResult::Deduplicated { kept_id }, confirmed));
             }
         }
 
@@ -1540,12 +1553,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 derived_from,
                 agent: effective_agent,
                 actor: Some(actor.clone()),
-                origin: op.origin.or_else(|| {
-                    (op.status.is_none()
-                        && !op.consolidated
-                        && op.category.trim().eq_ignore_ascii_case("procedure"))
-                    .then_some(MemoryOrigin::Inferred)
-                }),
+                origin,
                 status: op.status,
                 scope: op.scope.clone(),
                 corroborations: op.corroborations.clone(),
@@ -1775,10 +1783,36 @@ impl<S: StorageLike + 'static> MemoryService<S> {
 
         corpus.wrote(hash, file);
 
-        Ok(BatchOpResult::Written {
-            id: new_id,
-            superseded_ids,
-        })
+        Ok((
+            BatchOpResult::Written {
+                id: new_id,
+                superseded_ids,
+            },
+            true,
+        ))
+    }
+
+    async fn confirm_kept(
+        &self,
+        id: &str,
+        at: &str,
+        corpus: &mut Corpus<'_>,
+    ) -> Result<bool, Fault> {
+        let Some(kept) = corpus.current(id).filter(|kept| {
+            matches!(
+                kept.frontmatter.status(),
+                Some(MemoryStatus::Candidate | MemoryStatus::Dormant)
+            )
+        }) else {
+            return Ok(false);
+        };
+        let mut patch = MemoryPatch::new();
+        confirm(&kept.frontmatter, at, &mut patch);
+        patch.set("status", MemoryStatus::Active.as_str());
+        patch.set("updated", at);
+        self.storage.update_memory(id, &patch, &[]).await?;
+        corpus.patch(id, &patch);
+        Ok(true)
     }
 
     async fn newest_replacement(
@@ -1870,24 +1904,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             if next_status == MemoryStatus::Candidate || next_status == MemoryStatus::Dormant {
                 next_status = MemoryStatus::Active;
             }
-            if target.frontmatter.origin() != Some(MemoryOrigin::Explicit) {
-                patch.set("origin", MemoryOrigin::Explicit.as_str());
-            }
-            patch.set("confirmedAt", at.clone());
-            if let Some(Value::Object(attrs)) = target.frontmatter.get("structuredAttributes")
-                && attrs.contains_key("dormantReason")
-            {
-                let mut attrs = attrs.clone();
-                if attrs
-                    .remove("dormantReason")
-                    .as_ref()
-                    .and_then(Value::as_str)
-                    .is_some_and(|r| r.starts_with("stale:"))
-                {
-                    attrs.insert("anchorsKept".to_owned(), Value::Bool(true));
-                }
-                patch.set("structuredAttributes", Value::Object(attrs));
-            }
+            confirm(&target.frontmatter, &at, &mut patch);
             changed = true;
         }
 
@@ -3080,6 +3097,27 @@ fn is_rejected_ref(rejected_refs: &HashSet<String>, id: &str) -> bool {
 fn task_brief_rejected() -> BatchOpResult {
     BatchOpResult::Rejected {
         reason: TASK_BRIEF_REASON.to_owned(),
+    }
+}
+
+fn confirm(fm: &MemoryFrontmatter, at: &str, patch: &mut MemoryPatch) {
+    if fm.origin() != Some(MemoryOrigin::Explicit) {
+        patch.set("origin", MemoryOrigin::Explicit.as_str());
+    }
+    patch.set("confirmedAt", at);
+    if let Some(Value::Object(attrs)) = fm.get("structuredAttributes")
+        && attrs.contains_key("dormantReason")
+    {
+        let mut attrs = attrs.clone();
+        if attrs
+            .remove("dormantReason")
+            .as_ref()
+            .and_then(Value::as_str)
+            .is_some_and(|r| r.starts_with("stale:"))
+        {
+            attrs.insert("anchorsKept".to_owned(), Value::Bool(true));
+        }
+        patch.set("structuredAttributes", Value::Object(attrs));
     }
 }
 

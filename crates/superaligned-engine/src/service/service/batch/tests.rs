@@ -2386,3 +2386,77 @@ async fn correcting_an_old_memory_leaves_a_withdrawn_version_as_it_was() {
     assert_eq!(stored(&svc, &b).await.frontmatter.superseded_by(), None);
     assert_open(&svc, &c).await;
 }
+
+fn inferred(mut op: BatchWriteOp) -> BatchWriteOp {
+    op.origin = Some(MemoryOrigin::Inferred);
+    op
+}
+
+async fn set_status(svc: &MemoryService<PostgresStorage>, id: &str, status: MemoryStatus) {
+    apply_ops(
+        svc,
+        vec![BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
+            target_id: id.to_owned(),
+            status: Some(status),
+            ..Default::default()
+        })],
+    )
+    .await;
+}
+
+async fn assert_kept(svc: &MemoryService<PostgresStorage>, op: BatchWriteOp, id: &str) {
+    let out = apply_ops(svc, vec![BatchOp::Write(op)]).await;
+    assert!(
+        matches!(&out.results[0], BatchOpResult::Deduplicated { kept_id } if kept_id == id),
+        "{:?}",
+        out.results
+    );
+}
+
+#[tokio::test]
+async fn saying_a_learned_memory_again_makes_it_active() {
+    let dir = temp_dir("superaligned-repeat-candidate-");
+    let svc = open_service(&dir);
+    let plain = || BatchWriteOp::new("Deploy with blue-green", "procedure");
+    let id = write_ids(&svc, vec![inferred(plain())]).await.remove(0).0;
+    let status = async || stored(&svc, &id).await.frontmatter.status();
+    assert_eq!(status().await, Some(MemoryStatus::Candidate));
+
+    let mut task = plain();
+    task.origin = Some(MemoryOrigin::Explicit);
+    task.scope = Some("task".to_owned());
+    for op in [inferred(plain()), plain(), task] {
+        assert_kept(&svc, op, &id).await;
+        assert_eq!(status().await, Some(MemoryStatus::Candidate));
+    }
+
+    let mut said = plain();
+    said.origin = Some(MemoryOrigin::Explicit);
+    for before in [MemoryStatus::Candidate, MemoryStatus::Dormant] {
+        set_status(&svc, &id, before).await;
+        assert_kept(&svc, said.clone(), &id).await;
+        let kept = stored(&svc, &id).await.frontmatter;
+        assert_eq!(kept.status(), Some(MemoryStatus::Active));
+        assert_eq!(kept.origin(), Some(MemoryOrigin::Explicit));
+        assert!(kept.get("confirmedAt").is_some());
+    }
+}
+
+#[tokio::test]
+async fn a_memory_said_again_has_its_new_standing_in_the_rest_of_the_batch() {
+    let dir = temp_dir("superaligned-repeat-standing-");
+    let svc = open_service(&dir);
+    let out = apply_ops(
+        &svc,
+        vec![
+            BatchOp::Write(inferred(redis_since_april())),
+            BatchOp::Write(redis_since_april()),
+            BatchOp::Write(inferred(session_store("postgres", CHANGE_AT, EXPLICIT))),
+        ],
+    )
+    .await;
+    let BatchOpResult::Written { id, .. } = &out.results[0] else {
+        panic!("expected Written, got {:?}", out.results[0]);
+    };
+    assert_open(&svc, id).await;
+}

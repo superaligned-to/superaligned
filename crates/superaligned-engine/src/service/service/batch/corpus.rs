@@ -7,7 +7,7 @@ use crate::core::entity_alias::normalize_entity;
 use crate::core::supersession::claim_key;
 use crate::core::temporal::{is_current, is_indexable, iso_instant, parse_instant};
 use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryStatus};
-use crate::store::port::{StorageLike, StoreError};
+use crate::store::port::{MemoryPatch, StorageLike, StoreError};
 
 pub(super) struct Corpus<'a> {
     namespace: &'a str,
@@ -184,6 +184,21 @@ impl<'a> Corpus<'a> {
 
     pub(super) fn kept(&self, h: &str) -> Option<&String> {
         self.by_hash.get(h)
+    }
+
+    pub(super) fn current(&self, id: &str) -> Option<&MemoryFile> {
+        self.files.iter().find(|m| m.frontmatter.id() == Some(id))
+    }
+
+    pub(super) fn patch(&mut self, id: &str, patch: &MemoryPatch) {
+        let all = self.by_hash_all.values_mut().flatten();
+        for m in self.files.iter_mut().chain(all) {
+            if m.frontmatter.id() == Some(id) {
+                for (k, v) in patch.entries() {
+                    m.frontmatter.set(k, v.clone());
+                }
+            }
+        }
     }
 
     pub(super) fn kept_window(
