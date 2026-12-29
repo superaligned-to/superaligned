@@ -106,6 +106,7 @@ pub struct McpCall<'a, P = ()> {
     pub principal: &'a P,
     pub access: &'a Access,
     pub graph: &'a GraphName,
+    pub core: bool,
     pub rpc: &'a Value,
 }
 

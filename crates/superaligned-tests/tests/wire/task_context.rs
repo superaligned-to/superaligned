@@ -189,7 +189,7 @@ async fn task_context_bridges_prompt_record_to_off_target_mcp_recall_and_search(
         port,
         ADA_TOK,
         "search",
-        json!({"query": off_query, "workspace": "billing", "limit": 5}),
+        json!({"query": off_query, "workspace": "billing", "limit": 5, "task_context": true}),
     )
     .await;
     assert!(
@@ -234,7 +234,7 @@ async fn task_context_bridges_prompt_record_to_off_target_mcp_recall_and_search(
         port,
         ADA_TOK,
         "search",
-        json!({"query": off_query, "workspace": "billing", "limit": 5}),
+        json!({"query": off_query, "workspace": "billing", "limit": 5, "task_context": true}),
     )
     .await;
     let ctx_search_ids = search_ids(&ctx_search);
@@ -269,8 +269,7 @@ async fn task_context_bridges_prompt_record_to_off_target_mcp_recall_and_search(
         json!({
             "query": off_query,
             "workspace": "billing",
-            "limit": 5,
-            "task_context": false
+            "limit": 5
         }),
     )
     .await;
@@ -329,7 +328,7 @@ async fn task_context_bridges_prompt_record_to_off_target_mcp_recall_and_search(
         port,
         BOB_TOK,
         "search",
-        json!({"query": off_query, "workspace": "billing", "limit": 5}),
+        json!({"query": off_query, "workspace": "billing", "limit": 5, "task_context": true}),
     )
     .await;
     assert!(
@@ -417,7 +416,7 @@ async fn a_prompt_from_another_session_or_workspace_does_not_change_recall_or_se
         port,
         ADA_TOK,
         "search",
-        json!({"query": "pnpm", "session_key": "mine"}),
+        json!({"query": "pnpm", "session_key": "mine", "task_context": true}),
     )
     .await;
     assert_eq!(search_ids(&found), ids[..2]);

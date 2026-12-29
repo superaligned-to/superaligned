@@ -80,6 +80,16 @@ async fn start(extra: Value) -> (Booted, TempDir) {
 }
 
 async fn mcp_rpc(port: u16, token: Option<&str>, method: &str, params: Value) -> Value {
+    mcp_rpc_at(port, "/mcp", token, method, params).await
+}
+
+async fn mcp_rpc_at(
+    port: u16,
+    target: &str,
+    token: Option<&str>,
+    method: &str,
+    params: Value,
+) -> Value {
     let host = format!("127.0.0.1:{port}");
     let mut headers = vec![
         json!(["Host", "{host}"]),
@@ -96,7 +106,7 @@ async fn mcp_rpc(port: u16, token: Option<&str>, method: &str, params: Value) ->
     });
     let spec = json!({
         "method": "POST",
-        "target": "/mcp",
+        "target": target,
         "headers": headers,
         "body": rpc.to_string(),
     });
@@ -1005,5 +1015,103 @@ async fn a_remembered_procedure_is_recalled_at_once() {
         let text = found["context"].as_str().unwrap_or_default();
         assert_eq!(text.contains(content), origin.is_none(), "{found}");
     }
+    live.stop().await;
+}
+
+async fn core_call(port: u16, name: &str, args: Value) -> Value {
+    let body = mcp_rpc_at(
+        port,
+        "/mcp?tools=core",
+        Some(ADMIN_TOK),
+        "tools/call",
+        json!({"name": name, "arguments": args}),
+    )
+    .await;
+    let text = body["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{name}: {body}"));
+    serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_core_address_lists_eight_tools_that_work_as_described() {
+    let (live, _dir) = start(auth_extra()).await;
+    let port = live.port();
+
+    for (target, count) in [
+        ("/mcp", 26),
+        ("/mcp?tools=core", 8),
+        ("/mcp?tools=other", 26),
+    ] {
+        let out = mcp_rpc_at(port, target, Some(ADMIN_TOK), "tools/list", json!({})).await;
+        let listed = out["result"]["tools"].as_array().map(Vec::len);
+        assert_eq!(listed, Some(count), "{target}");
+    }
+
+    let rule = json!({
+        "text": "Billing migrations run with psql",
+        "type": "decision",
+        "project": "billing",
+        "about": "tool:postgres"
+    });
+    let saved = core_call(port, "remember", rule.clone()).await;
+    let old = saved["results"][0]["id"].clone();
+    let again = core_call(port, "remember", rule).await;
+    assert_eq!(again["results"][0]["kind"], "deduplicated", "{again}");
+    assert_eq!(again["results"][0]["kept_id"], old);
+    core_call(port, "remember", json!({"text": "The shop opens at nine"})).await;
+
+    let text = "Billing migrations run with sqlx";
+    let fixed = core_call(port, "correct", json!({"id": old, "text": text})).await;
+    let new = fixed["results"][0]["id"].clone();
+    let got = core_call(port, "get", json!({"id": new})).await;
+    assert_eq!(got["content"], text);
+    assert_eq!(got["type"], "decision");
+    assert_eq!(got["properties"]["workspace"], "billing");
+    assert_eq!(got["properties"]["entityRef"], "tool:postgres");
+    let linked = got["linked"].as_array().cloned().unwrap_or_default();
+    assert!(
+        linked.iter().any(|l| l["link"] == "corrects"
+            && l["to"] == old
+            && l["text"] == "Billing migrations run with psql"),
+        "{linked:?}"
+    );
+    assert!(
+        linked
+            .iter()
+            .any(|l| l["link"] == "about" && l["type"] == "tool"),
+        "{linked:?}"
+    );
+
+    let listed = core_call(port, "list", json!({})).await;
+    let texts: Vec<&str> = listed["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n["content"].as_str())
+        .collect();
+    assert_eq!(texts, [text, "The shop opens at nine"], "{listed}");
+    let plain = call_ok(port, ADMIN_TOK, "list", json!({"workspace": "billing"})).await;
+    let project = core_call(port, "list", json!({"project": "billing"})).await;
+    assert_eq!(plain["nodes"], project["nodes"]);
+
+    let found = core_call(port, "search", json!({"query": "sqlx"})).await;
+    assert_eq!(found["hits"][0]["id"], new);
+    let recalled = core_call(
+        port,
+        "recall",
+        json!({"query": "how do billing migrations run", "project": "billing"}),
+    )
+    .await;
+    let id = format!("id:{}", new.as_str().unwrap_or_default());
+    let context = recalled["context"].as_str().unwrap_or_default();
+    assert!(context.contains(&id), "{recalled}");
+    let hops = core_call(port, "neighbors", json!({"id": new})).await;
+    assert!(hops["hits"].is_array(), "{hops}");
+
+    core_call(port, "forget", json!({"id": new})).await;
+    let gone = call_err(port, ADMIN_TOK, "get", json!({"id": new})).await;
+    assert_eq!(gone["error"]["data"]["code"], "not_found");
+
     live.stop().await;
 }

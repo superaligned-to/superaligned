@@ -143,7 +143,7 @@
         },
         "task_context": {
           "type": "boolean",
-          "description": "let the session's recorded task prompt fill every fifth hit (default true, needs session_key or workspace); set false to search only the literal query"
+          "description": "let the session's recorded task prompt fill every fifth hit (default false, needs session_key or workspace)"
         },
         "limit": {
           "type": "integer",
@@ -710,7 +710,7 @@
         },
         "type": {
           "type": "string",
-          "description": "memory category for the new memory (default correction)"
+          "description": "memory category for the new memory (defaults to the one of the old memory, or to correction with keep_old)"
         },
         "about": {
           "type": "string",

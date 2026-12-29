@@ -320,6 +320,7 @@ impl<G: Auth> Server<G> {
         &self,
         admitted: &Admitted<G::Principal>,
         graph: &GraphName,
+        core: bool,
         body: &Value,
     ) -> Result<Value, Fail> {
         let started = Instant::now();
@@ -370,6 +371,7 @@ impl<G: Auth> Server<G> {
             principal: &admitted.principal,
             access: &admitted.access,
             graph,
+            core,
             rpc: body,
         };
         let mut attrs = vec![
@@ -530,7 +532,8 @@ impl<G: Auth> Server<G> {
             if body.get("id").is_none() {
                 return Ok(Reply::empty(202));
             }
-            return match self.run_rpc(&admitted, &effective_graph, &body).await {
+            let core = url.get("tools") == Some("core");
+            return match self.run_rpc(&admitted, &effective_graph, core, &body).await {
                 Ok(out) => Ok(Reply::json(200, &out)),
                 Err(fail) if fail.status == 403 => Ok(refuse(true, &body, &fail)),
                 Err(fail) => Err(fail),

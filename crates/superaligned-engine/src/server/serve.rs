@@ -418,6 +418,7 @@ mod tests {
                 let ctx = crate::server::mcp::Ctx {
                     access: call.access,
                     graph: call.graph,
+                    core: call.core,
                 };
                 Ok(crate::server::mcp::dispatch_mcp(
                     &NoopMcp,

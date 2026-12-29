@@ -6,8 +6,8 @@ use crate::core::temporal::{iso_instant, parse_instant};
 use serde_json::{Map, Value, json};
 
 use super::tools::{
-    accepts_arg, find_tool, has_graph_arg, is_read_only_tool, need_of, public_tool,
-    read_only_tool_message, tools,
+    accepts_arg, core_tools, find_tool, has_graph_arg, is_read_only_tool, need_of, public_tool,
+    read_only_tool_message, tools, with_old_args,
 };
 use super::{Ctx, ErrKind, McpBackend, McpError, McpResult, RouteCall, ServiceCode};
 
@@ -18,6 +18,9 @@ const REFUSED: i64 = -32000;
 const SECRETS_REMOVED: &str =
     "Passwords, keys or card numbers in this text were removed before it was saved.";
 const DEFAULT_CORRECTION_REASON: &str = "corrected by newer memory";
+const CORE_LIST_LIMIT: u64 = 20;
+const LINKED_LIMIT: usize = 20;
+const LINKED_TEXT_CHARS: usize = 300;
 
 pub const LATEST_PROTOCOL_VERSION: &str = "2025-11-25";
 
@@ -25,13 +28,13 @@ const SUPPORTED_PROTOCOL_VERSIONS: [&str; 4] =
     ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 pub const MCP_INSTRUCTIONS: &str = concat!(
-    "Superaligned is the user's persistent cross-session and cross-harness memory graph.\n",
-    "- Respect injected <superaligned-memory> context silently; follow standing rules, conventions, and preferences without citing them unless helpful.\n",
-    "- Hooks already inject relevant memories on user prompts. Do not call `recall` on trivial or routine turns.\n",
-    "- Call `recall` (passing `workspace` when inside a repo) before starting unfamiliar work, making architectural or product decisions, or when injected context looks incomplete. Use `search` for exact terms and `neighbors` to follow linked entities.\n",
-    "- Call `correct` immediately when the user corrects a mistake or outdated belief so the old memory is superseded.\n",
-    "- Call `remember` only for durable user preferences, architectural decisions, standing constraints, or hard-won repo gotchas (pass `workspace` and `about`). Discard by default: never log routine shell commands, progress chatter, or transient debug notes.\n",
-    "- Built-in MCP prompts: `memory-brief`, `capture-decision`, and `record-correction`."
+    "Superaligned is the user's memory. It lasts between sessions and is shared by all their AI tools.\n",
+    "- Memories inside <superaligned-memory> were added for you. Follow the rules and preferences in them, and mention them only when that helps.\n",
+    "- Call `recall` with a `query`, and with the repository name as `project`, before unfamiliar work, before an architecture or product decision, or when the added memories look incomplete. Do not call it on routine turns.\n",
+    "- Use `search` for exact names, ids and error texts.\n",
+    "- Call `correct` as soon as the user corrects something that is saved, or a memory turns out to be wrong.\n",
+    "- Call `remember` only for lasting preferences, decisions, rules, and fixes that were hard to find. Do not save routine commands, progress or debug notes.\n",
+    "- MCP prompts: `memory-brief`, `capture-decision` and `record-correction`."
 );
 
 fn negotiate_protocol_version(params: Option<&Value>) -> &'static str {
@@ -52,12 +55,12 @@ fn prompt_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "memory-brief",
-            "title": "Workspace Memory Brief",
-            "description": "Recall standing rules, architecture decisions, and recent context for the active workspace before starting non-trivial work.",
+            "title": "Project Memory Brief",
+            "description": "Look up the rules, decisions and recent memories of a project before you start larger work.",
             "arguments": [
                 {
-                    "name": "workspace",
-                    "description": "Repository or project workspace name (e.g. superaligned)",
+                    "name": "project",
+                    "description": "Repository or project name, such as billing",
                     "required": false
                 },
                 {
@@ -70,7 +73,7 @@ fn prompt_definitions() -> Vec<Value> {
         json!({
             "name": "capture-decision",
             "title": "Capture Durable Decision",
-            "description": "Record an accepted architectural, product, or workflow decision in Superaligned with workspace and entity provenance.",
+            "description": "Save a decision that was made, with the project it belongs to.",
             "arguments": [
                 {
                     "name": "topic",
@@ -78,8 +81,8 @@ fn prompt_definitions() -> Vec<Value> {
                     "required": true
                 },
                 {
-                    "name": "workspace",
-                    "description": "Repository or project workspace name",
+                    "name": "project",
+                    "description": "Repository or project name",
                     "required": false
                 }
             ]
@@ -87,21 +90,21 @@ fn prompt_definitions() -> Vec<Value> {
         json!({
             "name": "record-correction",
             "title": "Record User Correction",
-            "description": "Search for an outdated memory and supersede it immediately with `correct` after a user correction.",
+            "description": "Find a memory that is wrong and replace it with `correct`.",
             "arguments": [
                 {
                     "name": "old_belief",
-                    "description": "The outdated or wrong claim to locate and supersede",
+                    "description": "What the wrong or outdated memory says",
                     "required": true
                 },
                 {
                     "name": "new_truth",
-                    "description": "The corrected rule, preference, or fact",
+                    "description": "What is true now",
                     "required": true
                 },
                 {
-                    "name": "workspace",
-                    "description": "Repository or project workspace name",
+                    "name": "project",
+                    "description": "Repository or project name",
                     "required": false
                 }
             ]
@@ -116,16 +119,14 @@ fn render_prompt(name: &str, args: &Map<String, Value>) -> Option<(String, Strin
             .map(str::trim)
             .filter(|s| !s.is_empty())
     };
+    let project = arg_str("project").or_else(|| arg_str("workspace"));
     match name {
         "memory-brief" => {
-            let ws = arg_str("workspace");
             let focus = arg_str("focus");
             let mut prompt =
                 String::from("Call Superaligned `recall` to orient yourself before starting work.");
-            if let Some(w) = ws {
-                prompt.push_str(&format!(
-                    " Pass `workspace: \"{w}\"` and `strictWorkspace: true`."
-                ));
+            if let Some(p) = project {
+                prompt.push_str(&format!(" Pass `project: \"{p}\"`."));
             }
             if let Some(f) = focus {
                 prompt.push_str(&format!(" Focus the recall query on: {f}."));
@@ -144,12 +145,11 @@ fn render_prompt(name: &str, args: &Map<String, Value>) -> Option<(String, Strin
         }
         "capture-decision" => {
             let topic = arg_str("topic")?;
-            let ws = arg_str("workspace");
             let mut prompt = format!(
-                "First call `search` or `recall` to check if an existing memory already covers \"{topic}\". If it supersedes an earlier decision, use `correct`; otherwise call `remember` with `type: \"decision\"`, `origin: \"explicit\"`, and concise rationale."
+                "First call `search` or `recall` to check if an existing memory already covers \"{topic}\". If it supersedes an earlier decision, use `correct`; otherwise call `remember` with `type: \"decision\"` and a short reason."
             );
-            if let Some(w) = ws {
-                prompt.push_str(&format!(" Tag it with `workspace: \"{w}\"`."));
+            if let Some(p) = project {
+                prompt.push_str(&format!(" Pass `project: \"{p}\"`."));
             }
             Some((
                 "Capture a durable decision in Superaligned".to_owned(),
@@ -159,12 +159,11 @@ fn render_prompt(name: &str, args: &Map<String, Value>) -> Option<(String, Strin
         "record-correction" => {
             let old_belief = arg_str("old_belief")?;
             let new_truth = arg_str("new_truth")?;
-            let ws = arg_str("workspace");
             let mut prompt = format!(
-                "Call `search` for \"{old_belief}\" to find the outdated memory id. If found, call `correct` with that `id` and content \"{new_truth}\" so the old memory is superseded. If no prior memory exists, call `remember` with `type: \"correction\"`, `origin: \"explicit\"`, and content \"{new_truth}\"."
+                "Call `recall` with \"{old_belief}\" to find the id of the outdated memory. If found, call `correct` with that `id` and the text \"{new_truth}\". If there is no such memory, call `remember` with `type: \"correction\"` and the text \"{new_truth}\"."
             );
-            if let Some(w) = ws {
-                prompt.push_str(&format!(" Pass `workspace: \"{w}\"`."));
+            if let Some(p) = project {
+                prompt.push_str(&format!(" For a new memory pass `project: \"{p}\"`."));
             }
             Some((
                 "Supersede an outdated memory with a user correction".to_owned(),
@@ -558,13 +557,7 @@ async fn run_search<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_
     let query = req_non_empty_str(a, "query")?;
     let session_key = opt_non_empty_str(a, "session_key")?;
     let workspace = opt_non_empty_str(a, "workspace")?;
-    let task_context = match a.raw("task_context") {
-        None | Some(Value::Null) => true,
-        Some(Value::Bool(b)) => *b,
-        Some(_) => {
-            return Err(McpError::bad_request("task_context must be a boolean"));
-        }
-    };
+    let task_context = opt_bool(a, "task_context")?;
     let mut body = Map::new();
     body.insert("text".to_owned(), Value::String(query));
     if let Some(sk) = session_key {
@@ -745,19 +738,112 @@ async fn run_get<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) 
             )));
         }
     };
-    let query = query_params(a, &["revision", "as_of"]);
+    let at = query_params(a, &["revision", "as_of"]);
+    let mut out = read_route(
+        backend,
+        principal,
+        key,
+        graph.as_deref(),
+        Some(&id),
+        at.clone(),
+    )
+    .await?;
+    if principal.core && kind.as_deref() != Some("edge") {
+        let (linked, more) = linked_to(backend, principal, graph.as_deref(), &id, &at).await?;
+        if let Value::Object(fields) = &mut out {
+            fields.insert("linked".to_owned(), Value::Array(linked));
+            if more {
+                fields.insert("more_linked".to_owned(), Value::Bool(true));
+            }
+        }
+    }
+    Ok(out)
+}
+
+async fn read_route<B: McpBackend>(
+    backend: &B,
+    principal: &Ctx<'_>,
+    key: &'static str,
+    graph: Option<&str>,
+    id: Option<&str>,
+    query: Vec<(&'static str, String)>,
+) -> McpResult {
     backend
         .route(
             principal,
             &RouteCall {
                 key,
-                graph: graph.as_deref(),
-                id: Some(&id),
+                graph,
+                id,
                 query,
                 body: Value::Object(Map::new()),
             },
         )
         .await
+}
+
+fn short_text(node: &Value) -> Option<String> {
+    ["/content", "/properties/name", "/properties/title"]
+        .iter()
+        .find_map(|path| node.pointer(path).and_then(Value::as_str))
+        .map(|s| s.chars().take(LINKED_TEXT_CHARS).collect())
+}
+
+async fn linked_to<B: McpBackend>(
+    backend: &B,
+    principal: &Ctx<'_>,
+    graph: Option<&str>,
+    id: &str,
+    at: &[(&'static str, String)],
+) -> Result<(Vec<Value>, bool), McpError> {
+    let mut linked = Vec::new();
+    let mut more = false;
+    for (here, there) in [("from", "to"), ("to", "from")] {
+        let mut query = at.to_vec();
+        query.push((here, id.to_owned()));
+        query.push(("limit", LINKED_LIMIT.to_string()));
+        let page = read_route(
+            backend,
+            principal,
+            "GET /v1/graphs/{graph}/edges",
+            graph,
+            None,
+            query,
+        )
+        .await?;
+        more |= page.get("has_more") == Some(&Value::Bool(true));
+        for edge in page
+            .get("edges")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(other) = edge.get(there).and_then(Value::as_str) else {
+                continue;
+            };
+            let node = match read_route(
+                backend,
+                principal,
+                "GET /v1/graphs/{graph}/nodes/{id}",
+                graph,
+                Some(other),
+                at.to_vec(),
+            )
+            .await
+            {
+                Ok(node) => node,
+                Err(e) if e.kind == ErrKind::Service(ServiceCode::NotFound) => continue,
+                Err(e) => return Err(e),
+            };
+            linked.push(json!({
+                "link": edge.get("type"),
+                there: other,
+                "type": node.get("type"),
+                "text": short_text(&node),
+            }));
+        }
+    }
+    Ok((linked, more))
 }
 
 async fn run_list<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {
@@ -855,6 +941,16 @@ async fn run_list<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>)
                 where_map.insert("updated".to_owned(), json!({ "$gt": normalized }));
             }
             let mut body = Map::new();
+            if principal.core && kind.is_none() {
+                where_map
+                    .entry("contentHash")
+                    .or_insert_with(|| json!({ "$exists": true }));
+                if a.raw("order_by").is_none_or(Value::is_null) {
+                    body.insert("order_by".to_owned(), text("created"));
+                    body.insert("order".to_owned(), text("desc"));
+                }
+                body.insert("limit".to_owned(), Value::from(CORE_LIST_LIMIT));
+            }
             copy_present(
                 &mut body,
                 a,
@@ -1018,11 +1114,37 @@ async fn run_update<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_
     .await
 }
 
+async fn memory_type<B: McpBackend>(
+    backend: &B,
+    principal: &Ctx<'_>,
+    graph: Option<&str>,
+    id: &str,
+) -> Result<Option<String>, McpError> {
+    let key = "GET /v1/graphs/{graph}/nodes/{id}";
+    match read_route(backend, principal, key, graph, Some(id), Vec::new()).await {
+        Ok(node) => Ok(node
+            .pointer("/properties/contentHash")
+            .and(node.get("type"))
+            .and_then(Value::as_str)
+            .filter(|t| *t != "turn")
+            .map(str::to_owned)),
+        Err(e)
+            if matches!(
+                e.kind,
+                ErrKind::Service(ServiceCode::NotFound | ServiceCode::Forbidden)
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 async fn run_correct<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {
     let graph = opt_graph(a)?;
     let old_id = req_non_empty_str(a, "id")?;
     let content = req_non_empty_str(a, "content")?;
-    let category = opt_non_empty_str(a, "type")?.unwrap_or_else(|| "correction".to_owned());
+    let given = opt_non_empty_str(a, "type")?;
     let about = opt_non_empty_str(a, "about")?;
     let workspace = opt_non_empty_str(a, "workspace")?;
     let reason =
@@ -1030,6 +1152,11 @@ async fn run_correct<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'
     let keep_old = opt_bool(a, "keep_old")?;
     let session_key = opt_non_empty_str(a, "session_key")?;
     let idempotency_key = opt_non_empty_str(a, "idempotency_key")?;
+    let category = match given {
+        None if !keep_old => memory_type(backend, principal, graph.as_deref(), &old_id).await?,
+        given => given,
+    }
+    .unwrap_or_else(|| "correction".to_owned());
 
     let mut write_op = Map::new();
     write_op.insert("op".to_owned(), text("write"));
@@ -1341,33 +1468,11 @@ fn error_code(err: &McpError) -> i64 {
     }
 }
 
-pub(super) enum Args<'a> {
-    Obj(&'a Map<String, Value>),
-    Indexed(usize),
-}
+pub(super) struct Args<'a>(&'a Map<String, Value>);
 
 impl<'a> Args<'a> {
-    fn of(val: Option<&'a Value>) -> Self {
-        match val {
-            Some(Value::Object(entries)) => Args::Obj(entries),
-            Some(Value::Array(items)) => Args::Indexed(items.len()),
-            Some(Value::String(s)) => Args::Indexed(s.encode_utf16().count()),
-            _ => Args::Indexed(0),
-        }
-    }
-
-    fn keys(&self) -> Vec<String> {
-        match self {
-            Args::Obj(entries) => entries.keys().cloned().collect(),
-            Args::Indexed(n) => (0..*n).map(|i| i.to_string()).collect(),
-        }
-    }
-
     pub(super) fn raw(&self, key: &str) -> Option<&'a Value> {
-        match self {
-            Args::Obj(entries) => entries.get(key),
-            Args::Indexed(_) => None,
-        }
+        self.0.get(key)
     }
 
     pub(super) fn s(&self, key: &str) -> Option<String> {
@@ -1494,7 +1599,12 @@ pub async fn dispatch_mcp_with_read_only<B: McpBackend>(
                 );
             }
         };
-        let listed: Vec<Value> = tools()
+        let all = if principal.core {
+            core_tools()
+        } else {
+            tools()
+        };
+        let listed: Vec<Value> = all
             .iter()
             .filter(|tool| {
                 if read_only && !is_read_only_tool(tool) {
@@ -1552,19 +1662,28 @@ pub async fn dispatch_mcp_with_read_only<B: McpBackend>(
     let clean = raw_args
         .filter(|_| !is_read_only_tool(tool))
         .and_then(without_secrets);
-    let args = Args::of(clean.as_ref().or(raw_args));
+    let given = clean
+        .as_ref()
+        .or(raw_args)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
 
-    let unknown: Vec<String> = args
+    let unknown: Vec<&str> = given
         .keys()
-        .into_iter()
+        .map(String::as_str)
         .filter(|k| !accepts_arg(tool, k))
         .collect();
     if !unknown.is_empty() {
         let msg = format!("unknown argument(s) for {called}: {}", unknown.join(", "));
         return fail(id, INVALID_PARAMS, &msg, "invalid_request");
     }
+    let args = match with_old_args(tool, given) {
+        Ok(args) => args,
+        Err(msg) => return fail(id, INVALID_PARAMS, &msg, "invalid_request"),
+    };
 
-    match run_tool(backend, principal, canonical, &args).await {
+    match run_tool(backend, principal, canonical, &Args(&args)).await {
         Ok(result) => {
             let content = std::iter::once(result.to_string())
                 .chain(clean.is_some().then(|| SECRETS_REMOVED.to_owned()))
@@ -1589,7 +1708,8 @@ async fn call_tool<B: McpBackend>(
     name: &str,
     args: &Value,
 ) -> McpResult {
-    run_tool(backend, principal, name, &Args::of(Some(args))).await
+    let args = args.as_object().cloned().unwrap_or_default();
+    run_tool(backend, principal, name, &Args(&args)).await
 }
 
 async fn run_tool<B: McpBackend>(
@@ -1781,6 +1901,7 @@ mod tests {
         let ctx = Ctx {
             access: &access,
             graph: &default,
+            core: false,
         };
         let list_default =
             dispatch_mcp(&DummyBackend, &ctx, &Value::from(1), "tools/list", None).await;
@@ -1857,6 +1978,7 @@ mod tests {
         let ctx = Ctx {
             access: &access,
             graph: &default,
+            core: false,
         };
 
         for args in [
@@ -1921,6 +2043,7 @@ mod tests {
         let ctx = Ctx {
             access: &access,
             graph: &default,
+            core: false,
         };
 
         assert!(
@@ -1940,7 +2063,7 @@ mod tests {
                 graph: None,
                 id: None,
                 query: Vec::new(),
-                body: json!({"text": "orbit coolify", "limit": 5, "taskContext": "use"}),
+                body: json!({"text": "orbit coolify", "limit": 5}),
             }]
         );
 
@@ -2171,7 +2294,11 @@ mod tests {
             .await
             .is_ok()
         );
-        let corr_calls = backend.take();
+        let corr_calls: Vec<RecordedCall> = backend
+            .take()
+            .into_iter()
+            .filter(|c| c.key == "POST /v1/graphs/{graph}/apply")
+            .collect();
         assert_eq!(
             corr_calls[0].body["operations"].as_array().map(Vec::len),
             Some(2)
@@ -2307,6 +2434,7 @@ mod tests {
         let ctx = Ctx {
             access: &access,
             graph: &default,
+            core: false,
         };
         let init = dispatch_mcp(&DummyBackend, &ctx, &Value::from(1), "initialize", None).await;
         assert_eq!(init["result"]["protocolVersion"], LATEST_PROTOCOL_VERSION);
@@ -2356,10 +2484,7 @@ mod tests {
         let msg_text = brief["result"]["messages"][0]["content"]["text"]
             .as_str()
             .unwrap_or_default();
-        assert!(
-            msg_text.contains("workspace: \"superaligned\""),
-            "{msg_text}"
-        );
+        assert!(msg_text.contains("project: \"superaligned\""), "{msg_text}");
         assert!(msg_text.contains("auth"), "{msg_text}");
 
         let bad_prompt = json!({"name": "nonexistent"});
@@ -2408,6 +2533,7 @@ mod tests {
         let ctx = Ctx {
             access: &access,
             graph: &default,
+            core: false,
         };
         for args in [
             json!({"id": "e1", "type": "agent"}),
@@ -2437,6 +2563,7 @@ mod tests {
         let ctx = Ctx {
             access: &access,
             graph: &default,
+            core: false,
         };
         for bad_args in [json!(42), json!([]), json!(""), json!(true)] {
             let reply = dispatch_mcp(
@@ -2469,6 +2596,7 @@ mod tests {
         let ctx = Ctx {
             access: &access,
             graph: &default,
+            core: false,
         };
         let key = format!("sk-{}", "a1B2".repeat(8));
         for (tool, args, notes) in [
@@ -2513,6 +2641,7 @@ mod tests {
         let ctx = Ctx {
             access: &access,
             graph: &default,
+            core: false,
         };
 
         assert!(
@@ -2545,20 +2674,15 @@ mod tests {
                 &backend,
                 &ctx,
                 "search",
-                &json!({"query": "config", "session_key": "s1", "workspace": "billing"})
+                &json!({"query": "config", "session_key": "s1", "workspace": "billing", "task_context": true})
             )
             .await
             .is_ok()
         );
         assert!(
-            call_tool(
-                &backend,
-                &ctx,
-                "search",
-                &json!({"query": "config", "task_context": false})
-            )
-            .await
-            .is_ok()
+            call_tool(&backend, &ctx, "search", &json!({"query": "config"}))
+                .await
+                .is_ok()
         );
         assert!(
             call_tool(
@@ -2605,6 +2729,7 @@ mod tests {
         let ctx = Ctx {
             access: &access,
             graph: &default,
+            core: false,
         };
 
         let listed =
@@ -2707,6 +2832,7 @@ mod tests {
         let ctx = Ctx {
             access: &access,
             graph: &default,
+            core: false,
         };
         let calls = [
             (
@@ -2767,5 +2893,248 @@ mod tests {
         )
         .await;
         assert_eq!(refused["error"]["code"], INVALID_PARAMS, "{refused}");
+    }
+
+    struct GraphBackend {
+        sent: Mutex<Vec<(String, Value)>>,
+        old: Result<Value, ServiceCode>,
+    }
+
+    impl GraphBackend {
+        fn with(old: Result<Value, ServiceCode>) -> Self {
+            Self {
+                sent: Mutex::new(Vec::new()),
+                old,
+            }
+        }
+
+        fn sent(&self, key: &str) -> Vec<Value> {
+            self.sent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .filter(|(k, _)| k == key)
+                .map(|(_, body)| body.clone())
+                .collect()
+        }
+    }
+
+    impl McpBackend for GraphBackend {
+        async fn route(&self, _ctx: &Ctx<'_>, call: &RouteCall<'_>) -> McpResult {
+            self.sent
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((call.key.to_owned(), call.body.clone()));
+            let from = call.query.iter().find(|(k, _)| *k == "from");
+            match (call.key, call.id) {
+                ("GET /v1/graphs/{graph}/nodes/{id}", Some("m1")) => self
+                    .old
+                    .clone()
+                    .map_err(|code| McpError::new(ErrKind::Service(code), "refused")),
+                ("GET /v1/graphs/{graph}/nodes/{id}", Some("p1")) => Ok(json!({
+                    "id": "p1",
+                    "type": "project",
+                    "properties": {"name": "billing"},
+                })),
+                ("GET /v1/graphs/{graph}/nodes/{id}", _) => Err(McpError::new(
+                    ErrKind::Service(ServiceCode::NotFound),
+                    "gone",
+                )),
+                ("GET /v1/graphs/{graph}/edges", _) if from.is_some() => Ok(json!({
+                    "edges": [
+                        {"id": "e1", "type": "about", "from": "m1", "to": "p1"},
+                        {"id": "e2", "type": "source", "from": "m1", "to": "erased"},
+                    ],
+                    "has_more": false,
+                })),
+                ("GET /v1/graphs/{graph}/edges", _) => Ok(json!({"edges": [], "has_more": true})),
+                _ => Ok(Value::Null),
+            }
+        }
+    }
+
+    fn old_memory() -> Value {
+        json!({
+            "id": "m1",
+            "type": "decision",
+            "content": "Billing uses sqlx",
+            "properties": {"contentHash": "h1"},
+        })
+    }
+
+    #[tokio::test]
+    async fn the_core_address_lists_eight_tools_and_calls_all() {
+        let default = GraphName::default();
+        let access = Access::full("ada");
+        let listed = async |core: bool, read_only: bool| {
+            let ctx = Ctx {
+                access: &access,
+                graph: &default,
+                core,
+            };
+            let out = dispatch_mcp_with_read_only(
+                &DummyBackend,
+                &ctx,
+                &Value::from(1),
+                "tools/list",
+                None,
+                read_only,
+            )
+            .await;
+            out["result"]["tools"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert_eq!(listed(false, false).await.len(), tools().len());
+        let core = listed(true, false).await;
+        assert_eq!(core.len(), 8);
+        assert!(core.iter().all(|t| t.get("scope").is_none()));
+        let safe: Vec<Value> = listed(true, true)
+            .await
+            .into_iter()
+            .map(|t| t["name"].clone())
+            .collect();
+        assert_eq!(safe, ["recall", "search", "list", "get"]);
+
+        let ctx = Ctx {
+            access: &access,
+            graph: &default,
+            core: true,
+        };
+        for tool in tools() {
+            let out = dispatch_mcp(
+                &DummyBackend,
+                &ctx,
+                &Value::from(1),
+                "tools/call",
+                Some(&json!({"name": tool["name"], "arguments": {"nope": 1}})),
+            )
+            .await;
+            let msg = out["error"]["message"].as_str().unwrap_or_default();
+            assert!(msg.starts_with("unknown argument(s)"), "{out}");
+        }
+    }
+
+    #[tokio::test]
+    async fn calls_take_old_and_new_argument_names() {
+        let default = GraphName::default();
+        let access = Access::full("ada");
+        let ctx = Ctx {
+            access: &access,
+            graph: &default,
+            core: false,
+        };
+        let call = async |args: Value| {
+            let backend = CaptureBackend::new();
+            let out = dispatch_mcp(
+                &backend,
+                &ctx,
+                &Value::from(1),
+                "tools/call",
+                Some(&json!({"name": "recall", "arguments": args})),
+            )
+            .await;
+            (out, backend.take())
+        };
+        let (_, old) = call(json!({"prompt": "ports", "workspace": "billing"})).await;
+        let (_, new) = call(json!({"query": "ports", "project": "billing"})).await;
+        assert_eq!(old, new);
+        assert_eq!(new[0].body["prompt"], "ports");
+        let (out, sent) = call(json!({"query": "ports", "prompt": "hosts"})).await;
+        assert_eq!(out["error"]["data"]["code"], "invalid_request");
+        assert!(sent.is_empty());
+    }
+
+    #[tokio::test]
+    async fn correct_keeps_the_type_of_the_old_memory() {
+        let default = GraphName::default();
+        let access = Access::full("ada");
+        let ctx = Ctx {
+            access: &access,
+            graph: &default,
+            core: false,
+        };
+        let turn = json!({"id": "m1", "type": "turn", "properties": {"contentHash": "h1"}});
+        let person = json!({"id": "m1", "type": "person", "properties": {"name": "Ada"}});
+        for (old, given, want) in [
+            (Ok(old_memory()), json!({}), "decision"),
+            (Ok(old_memory()), json!({"type": "fact"}), "fact"),
+            (Ok(old_memory()), json!({"keep_old": true}), "correction"),
+            (Ok(turn), json!({}), "correction"),
+            (Ok(person), json!({}), "correction"),
+            (Err(ServiceCode::Forbidden), json!({}), "correction"),
+            (Err(ServiceCode::NotFound), json!({}), "correction"),
+        ] {
+            let backend = GraphBackend::with(old);
+            let mut args = json!({"id": "m1", "content": "Billing uses diesel"});
+            for (k, v) in given.as_object().into_iter().flatten() {
+                args[k] = v.clone();
+            }
+            call_tool(&backend, &ctx, "correct", &args)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            let sent = backend.sent("POST /v1/graphs/{graph}/apply");
+            assert_eq!(sent[0]["operations"][0]["category"], want, "{args}");
+        }
+        let down = GraphBackend::with(Err(ServiceCode::Unavailable));
+        let args = json!({"id": "m1", "content": "Billing uses diesel"});
+        assert!(call_tool(&down, &ctx, "correct", &args).await.is_err());
+        assert!(down.sent("POST /v1/graphs/{graph}/apply").is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_core_address_links_get_and_lists_memories_newest_first() {
+        let default = GraphName::default();
+        let access = Access::full("ada");
+        let at = |core: bool| Ctx {
+            access: &access,
+            graph: &default,
+            core,
+        };
+        let backend = GraphBackend::with(Ok(old_memory()));
+        let id = json!({"id": "m1"});
+        let plain = call_tool(&backend, &at(false), "get", &id).await;
+        assert_eq!(plain, Ok(old_memory()));
+        let got = call_tool(&backend, &at(true), "get", &id)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(got["content"], "Billing uses sqlx");
+        assert_eq!(
+            got["linked"],
+            json!([{"link": "about", "to": "p1", "type": "project", "text": "billing"}])
+        );
+        assert_eq!(got["more_linked"], true);
+
+        for (core, args, want) in [
+            (false, json!({}), json!({})),
+            (
+                true,
+                json!({"type": "fact"}),
+                json!({
+                    "type": "fact",
+                    "limit": 20,
+                    "order_by": "created",
+                    "order": "desc",
+                    "where": {"contentHash": {"$exists": true}},
+                }),
+            ),
+            (
+                true,
+                json!({"limit": 3, "order_by": "updated"}),
+                json!({
+                    "limit": 3,
+                    "order_by": "updated",
+                    "where": {"contentHash": {"$exists": true}},
+                }),
+            ),
+            (true, json!({"kind": "nodes"}), json!({})),
+        ] {
+            let backend = CaptureBackend::new();
+            call_tool(&backend, &at(core), "list", &args)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(backend.take()[0].body, want, "{core} {args}");
+        }
     }
 }
