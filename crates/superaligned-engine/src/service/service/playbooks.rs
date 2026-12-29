@@ -1422,30 +1422,6 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         })
     }
 
-    pub async fn get_playbook_view(
-        &self,
-        permit: Permit<'_, Read>,
-        id: &str,
-    ) -> Result<Option<PlaybookView>, Fault> {
-        self.check_graph(permit)?;
-        let Some(index) = self.composite_index().await? else {
-            return Ok(None);
-        };
-        let Some(&pos) = index.by_id.get(id) else {
-            return Ok(None);
-        };
-        let pb = &index.playbooks[pos];
-        let since_iso = self.recall_agents_since_iso();
-        let recall_agents = self
-            .storage
-            .playbook_recall_agents(std::slice::from_ref(&pb.root.id), &since_iso)
-            .await?;
-        Ok(Some(index.to_view(
-            pb,
-            recall_agents.get(&pb.root.id).map(Vec::as_slice),
-        )))
-    }
-
     pub async fn report_playbook_outcome(
         &self,
         permit: Permit<'_, Write>,

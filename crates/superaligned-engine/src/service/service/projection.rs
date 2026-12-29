@@ -344,19 +344,6 @@ impl Projections {
     }
 
     #[must_use]
-    pub fn with_composite(
-        vocab: Arc<Vocabulary>,
-        budget: Arc<Budget>,
-        composite_spec: Option<CompositeSchema>,
-    ) -> Arc<Self> {
-        let channel_specs = composite_spec
-            .as_ref()
-            .map(|cs| vec![crate::core::ontology::synthesize_composite_channel(cs)])
-            .unwrap_or_default();
-        Self::with_channels(vocab, budget, channel_specs, composite_spec)
-    }
-
-    #[must_use]
     pub fn with_channels(
         vocab: Arc<Vocabulary>,
         budget: Arc<Budget>,
