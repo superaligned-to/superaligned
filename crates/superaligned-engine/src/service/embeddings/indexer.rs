@@ -338,10 +338,7 @@ impl EmbeddingRuntime {
                 if *stop.borrow() {
                     break;
                 }
-                graphs.evict().await;
-                for (_, svc) in graphs.held_services() {
-                    svc.queries.forget_old();
-                }
+                graphs.tidy(Instant::now()).await;
                 let sweep = Instant::now() >= sweep_at;
                 if sweep {
                     sweep_at = Instant::now() + IDLE_POLL_INTERVAL;

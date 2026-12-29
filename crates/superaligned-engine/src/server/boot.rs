@@ -29,6 +29,8 @@ const WORKER_STACK: usize = 64 * 1024 * 1024;
 
 const RECORD_DRAIN: Duration = Duration::from_secs(4);
 
+const TIDY_INTERVAL: Duration = Duration::from_secs(30);
+
 fn log_phase(name: &str, ms: f64) {
     let rounded = if ms.is_finite() && ms >= 0.0 {
         (ms * 10.0).round() / 10.0
@@ -403,11 +405,11 @@ async fn assemble(
             },
         )));
     }
-    if graphs.embeddings().is_enabled() {
-        let handle =
-            Arc::clone(graphs.embeddings()).spawn_background_loop(Arc::clone(&graphs), rx.clone());
-        tasks.push(handle);
-    }
+    tasks.push(if graphs.embeddings().is_enabled() {
+        Arc::clone(graphs.embeddings()).spawn_background_loop(Arc::clone(&graphs), rx.clone())
+    } else {
+        spawn_tidy(Arc::clone(&graphs), rx.clone())
+    });
     tasks.push(spawn_startup(
         Arc::clone(&graphs),
         Arc::clone(&startup),
@@ -434,6 +436,18 @@ async fn assemble(
         stop,
         tasks,
         closer: Some(closer),
+    })
+}
+
+fn spawn_tidy(graphs: Arc<GraphServices>, mut stop: watch::Receiver<bool>) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut turns = tokio::time::interval(TIDY_INTERVAL);
+        loop {
+            tokio::select! {
+                () = stopped(&mut stop) => return,
+                _ = turns.tick() => graphs.tidy(Instant::now()).await,
+            }
+        }
     })
 }
 
@@ -472,6 +486,44 @@ mod tests {
         ] {
             assert!(!loopback(addr), "{addr}");
         }
+    }
+
+    #[tokio::test]
+    async fn an_idle_graph_is_closed_without_embeddings() {
+        let dir = crate::store::testing::temp_dir("memory-tidy-");
+        let cfg = crate::service::config::parse_config(
+            &serde_json::json!({}),
+            &crate::core::compat::Env::new(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let store = Arc::new(Graphs::new(dir.store().clone()));
+        store
+            .create_graph("idle")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let graphs = Arc::new(GraphServices::with_limits(
+            store,
+            ServiceDeps::new(cfg, Arc::new(dir.storage())),
+            OpenLimits {
+                max: 64,
+                idle: Duration::ZERO,
+            },
+        ));
+        for name in [DEFAULT_GRAPH, "idle"] {
+            graphs.get(name).await.unwrap_or_else(|e| panic!("{e}"));
+        }
+        assert_eq!(graphs.held_names().len(), 2);
+        let (stop, stopped) = watch::channel(false);
+        let task = spawn_tidy(Arc::clone(&graphs), stopped);
+        for _ in 0..500 {
+            if graphs.held_names().len() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(graphs.held_names(), [DEFAULT_GRAPH]);
+        stop.send_replace(true);
+        task.await.unwrap_or_else(|e| panic!("{e}"));
     }
 
     const HASH: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";

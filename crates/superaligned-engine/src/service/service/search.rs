@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::core::graph::types::Node;
 use crate::core::search::bm25::Bm25Index;
@@ -24,6 +25,8 @@ pub struct SearchTaskContext<'a> {
     pub workspace: Option<&'a str>,
 }
 
+const INDEX_IDLE: Duration = Duration::from_secs(15 * 60);
+
 type BuildOutcome = Result<Arc<CachedNodeBm25>, Fault>;
 
 pub(crate) struct NodeBm25Cache {
@@ -35,6 +38,7 @@ struct NodeBm25State {
     generation: u64,
     cached: Option<Arc<CachedNodeBm25>>,
     in_flight: Option<tokio::sync::watch::Receiver<Option<BuildOutcome>>>,
+    used: Option<Instant>,
 }
 
 impl NodeBm25Cache {
@@ -52,6 +56,29 @@ impl NodeBm25Cache {
         state.generation = state.generation.wrapping_add(1);
         state.cached = None;
         state.in_flight = None;
+    }
+
+    pub(crate) fn forget_old(&self, now: Instant) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.in_flight.is_none()
+            && state
+                .used
+                .is_some_and(|at| now.saturating_duration_since(at) >= INDEX_IDLE)
+        {
+            state.cached = None;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_held(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cached
+            .is_some()
     }
 }
 
@@ -210,6 +237,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     .state
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
+                state.used = Some(Instant::now());
                 if let Some(cached) = state.cached.as_ref()
                     && cached.is_fresh(revision, at)
                 {

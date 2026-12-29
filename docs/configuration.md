@@ -135,7 +135,7 @@ Recall and graph reads serve the current revision of each graph from an in-memor
 
 512 megabytes hold about 165,000 vectors of 1,536 numbers. The vectors of a graph that does not fit are read from the database on each recall.
 
-When total estimated projection memory exceeds the budget, the least recently used graph's projection is evicted and rebuilt on its next read. Historical `revision` reads are answered directly from PostgreSQL without building an in-memory projection.
+When total estimated projection memory exceeds the budget, the least recently used graph's projection is evicted and rebuilt on its next read. The keyword search index of a graph (`search`, `/search/lexical`) is not part of this budget; it leaves memory 15 minutes after the last search and is built again by the next one. Historical `revision` reads are answered directly from PostgreSQL without building an in-memory projection.
 
 ## Optional semantic embeddings
 
