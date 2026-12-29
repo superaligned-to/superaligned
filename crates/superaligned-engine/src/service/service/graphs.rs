@@ -38,7 +38,7 @@ pub struct OntologyImportOutcome {
 }
 
 pub const MAX_OPEN_GRAPHS: usize = 64;
-pub const IDLE_GRAPH_TTL: Duration = Duration::from_secs(15 * 60);
+pub const IDLE_GRAPH_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Copy, Debug)]
 pub struct OpenLimits {
@@ -1284,6 +1284,23 @@ mod tests {
         let _ = service(&services, &a).await;
         services.evict().await;
         assert_eq!(services.held_names(), vec![DEFAULT_GRAPH.to_owned()]);
+
+        drop(services);
+        graphs
+            .drop_graph(&a)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    #[tokio::test]
+    async fn a_graph_stays_open_for_a_night_and_closes_after_a_day_without_use() {
+        let dir = temp_dir("memory-graph-night-");
+        let (graphs, services) = open_limited(&dir, OpenLimits::default()).await;
+        let a = new_graph(&graphs).await;
+        let _ = service(&services, &a).await;
+        let hours = |n: u64| Instant::now() + Duration::from_secs(n * 60 * 60);
+        assert!(services.inner.pick_evictions(hours(12)).is_empty());
+        assert_eq!(services.inner.pick_evictions(hours(25)), vec![a.clone()]);
 
         drop(services);
         graphs
