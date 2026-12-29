@@ -36,7 +36,7 @@ superaligned worker retry
 - `superaligned worker status`: show config, live health, curator metrics, and spool queues.
 - `superaligned worker check`: verify worker config, engine, daemon, and provider.
 - `superaligned worker logs --lines 100`: print recent worker log lines.
-- `superaligned worker retry`: re-queue failed turns back into the active spool.
+- `superaligned worker retry`: re-queue failed turns back into the active spool. A running worker does this itself. When it answers with an error or not in time, the command fails and leaves the files as they are.
 - `superaligned status` and `superaligned doctor`: say whether learning works, when the last session was learned, how many sessions wait or failed, the last problem, and how to fix it.
 
 `superaligned config` edits `~/.superaligned/worker.toml` (worker retrieval, curator, and learning toggles) and `~/.superaligned/config.toml` (engine `[embeddings]` and `[learning]` settings) in place while preserving existing tables and comments (`--config <path>` / `--worker-config <path>` override file paths, `--restart` restarts the affected service(s) after saving, and API keys are written with mode `600` and never printed):

@@ -46,6 +46,11 @@ const DEFAULT_GRAPH: &str = "default";
 const DEFAULT_IDLE_FLUSH_MS: u64 = 30_000;
 const DEFAULT_LOG_LINES: usize = 50;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
+const RESTART_WORKER: &str = if cfg!(unix) {
+    "run `superaligned service restart`"
+} else {
+    "restart `superaligned-worker`"
+};
 const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 const CLOUD_SINCE: &str = "0.6.32";
 
@@ -1747,20 +1752,37 @@ fn line_dedup_key(raw: &str, parsed: &Value) -> String {
     }
 }
 
-async fn request_worker_retry(endpoint: &str, aclp_token: Option<&str>) -> Result<Value, String> {
+async fn request_worker_retry(
+    endpoint: &str,
+    aclp_token: Option<&str>,
+) -> Result<Option<Value>, String> {
     let http = client()?;
     let url = format!("{}/retry", endpoint.trim_end_matches('/'));
     let mut req = http.post(&url).timeout(HEALTH_TIMEOUT);
     if let Some(tok) = aclp_token.filter(|t| !t.trim().is_empty()) {
         req = req.bearer_auth(tok);
     }
-    let res = req.send().await.map_err(|e| failure_text(&e))?;
+    let res = match req.send().await {
+        Ok(res) => res,
+        Err(e) if e.is_connect() => return Ok(None),
+        Err(e) if e.is_timeout() => {
+            return Err(
+                "the running worker did not answer in time and may still finish the retry; check `superaligned worker status` before you try again"
+                    .to_owned(),
+            );
+        }
+        Err(e) => return Err(failure_text(&e)),
+    };
     let status = res.status().as_u16();
     if status != 200 {
-        return Err(format!("HTTP {status}"));
+        return Err(format!(
+            "the running worker answered HTTP {status}; {RESTART_WORKER} so it uses the current version and settings, then try again"
+        ));
     }
     let body = res.text().await.map_err(|e| failure_text(&e))?;
-    serde_json::from_str(&body).map_err(|e| format!("invalid /retry JSON: {e}"))
+    serde_json::from_str(&body)
+        .map(Some)
+        .map_err(|e| format!("invalid /retry JSON: {e}"))
 }
 
 async fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
@@ -1783,7 +1805,16 @@ async fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
     if !failed_path.exists() {
         return CommandResult::ok(vec!["no failed turns to retry".to_owned()]);
     }
-    if let Ok(res) = request_worker_retry(&cfg.aclp_endpoint(), cfg.aclp_token.as_deref()).await {
+    let reply = match request_worker_retry(&cfg.aclp_endpoint(), cfg.aclp_token.as_deref()).await {
+        Ok(reply) => reply,
+        Err(e) => {
+            return CommandResult::fail(vec![
+                e,
+                format!("the failed turns are still in {}", failed_path.display()),
+            ]);
+        }
+    };
+    if let Some(res) = reply {
         let count = |k: &str| res.get(k).and_then(Value::as_u64).unwrap_or(0);
         let (turns, sessions, dups) = (count("turns"), count("sessions"), count("duplicates"));
         if turns == 0 && dups == 0 {
@@ -1904,14 +1935,9 @@ async fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
     if skipped_dups > 0 {
         out.push(format!("skipped {skipped_dups} duplicate turn(s)"));
     }
-    out.push(
-        if cfg!(unix) {
-            "hint: run `superaligned service restart` if the worker daemon is already running so it reloads the spool"
-        } else {
-            "hint: restart `superaligned-worker` if the worker daemon is already running so it reloads the spool"
-        }
-        .to_owned(),
-    );
+    out.push(format!(
+        "hint: {RESTART_WORKER} if the worker daemon is already running so it reloads the spool"
+    ));
     CommandResult::ok(out)
 }
 
