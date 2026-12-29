@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
@@ -306,6 +307,14 @@ fn resolve_cloud_target(
     Ok((url, bearer))
 }
 
+fn counted(types: &BTreeMap<String, usize>) -> String {
+    types
+        .iter()
+        .map(|(name, n)| format!("{name} ({n})"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn format_dry_run_human(p: &MigrationPlan) -> Vec<String> {
     let mut out = vec![
         format!("migration plan ({}) [dry-run]", p.run_id),
@@ -344,6 +353,18 @@ fn format_dry_run_human(p: &MigrationPlan) -> Vec<String> {
             s.new_edges,
             s.already_on_cloud_edges,
         ));
+        if !s.unknown_node_types.is_empty() {
+            out.push(format!(
+                "    warning: the cloud schema has no type {}; the migration stops when it reaches them",
+                counted(&s.unknown_node_types)
+            ));
+        }
+        if !s.unknown_edge_types.is_empty() {
+            out.push(format!(
+                "    warning: the cloud schema has no edge type {}; these edges are left out",
+                counted(&s.unknown_edge_types)
+            ));
+        }
     }
     out.push("dry run: no changes were written to target".to_owned());
     out
@@ -1164,6 +1185,75 @@ mod tests {
             assert_eq!(sent, left, "{gone} disappears after {batches_before}");
 
             let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_plan_names_the_types_that_the_cloud_schema_does_not_have() {
+        let local = serve(|req| {
+            let doc = if req.starts_with("GET /v1/graphs ") {
+                json!({"graphs": [{"name": "default"}]})
+            } else if req.starts_with("GET /v1/graphs/default/nodes") {
+                json!({"nodes": [
+                    {"id": "s1", "type": "step", "properties": {"title": "Test"}},
+                    {"id": "s2", "type": "step", "properties": {"title": "Ship"}},
+                    {"id": "p1", "type": "person", "properties": {"name": "Ada"}},
+                    {"id": "m1", "type": "fact", "content": "memory 1"},
+                    {"id": "m2", "type": "gotcha", "content": "memory 2"},
+                ]})
+            } else {
+                json!({"edges": [
+                    {"id": "e1", "type": "next", "from": "s1", "to": "s2"},
+                    {"id": "e2", "type": "about", "from": "m1", "to": "p1"},
+                ]})
+            };
+            (200, doc.to_string())
+        })
+        .await;
+        let schema = json!({
+            "node_types": [
+                {"name": "fact", "kind": "category"},
+                {"name": "person", "kind": "entity"},
+            ],
+            "edge_types": [{"name": "about"}],
+        });
+        for (status, schema, found) in [
+            (200, schema, true),
+            (200, json!({"node_types": [], "edge_types": []}), false),
+            (404, json!({}), false),
+        ] {
+            let cloud = serve(move |req| {
+                if req.starts_with("GET /v1/graphs/default/ontology ") {
+                    return (status, schema.to_string());
+                }
+                let doc = if req.starts_with("GET /v1/graphs ") {
+                    json!({"graphs": [{"name": "default"}]})
+                } else {
+                    json!({"nodes": [], "edges": []})
+                };
+                (200, doc.to_string())
+            })
+            .await;
+            let opts = MigrateOptions::new(
+                EndpointConfig::new(&local.url, None),
+                EndpointConfig::new(&cloud.url, None),
+            );
+            let planned = plan(&opts, |_| {}).await.unwrap_or_else(|e| panic!("{e}"));
+            let graphs = serde_json::to_value(planned.summaries()).unwrap_or_default();
+            let text = format_dry_run_human(&planned).join("\n");
+            if found {
+                assert_eq!(
+                    graphs[0]["unknown_node_types"],
+                    json!({"gotcha": 1, "step": 2})
+                );
+                assert_eq!(graphs[0]["unknown_edge_types"], json!({"next": 1}));
+                assert!(text.contains("gotcha (1), step (2)"), "{text}");
+                assert!(text.contains("next (1)"), "{text}");
+            } else {
+                assert!(graphs[0].get("unknown_node_types").is_none(), "{graphs}");
+                assert!(graphs[0].get("unknown_edge_types").is_none(), "{graphs}");
+                assert!(!text.contains("warning"), "{text}");
+            }
         }
     }
 

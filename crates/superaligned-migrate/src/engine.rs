@@ -21,7 +21,7 @@ use crate::http::{EndpointConfig, MigrateHttpClient, RetryPolicy, validate_endpo
 use crate::ops::{
     MAX_BATCH_BYTES, PreparedGraphData, SnapshotFilter, build_add_edge_op, build_add_node_op,
     build_all_memory_link_ops, build_write_memory_op, diff_graph_data, extract_result_id,
-    next_byte_bounded_batch_end, prepare_graph_data,
+    next_byte_bounded_batch_end, prepare_graph_data, types_missing_in,
 };
 
 pub const MAX_GRAPHS_PER_USER: usize = 10;
@@ -402,6 +402,16 @@ where
             }
         };
 
+        let (unknown_node_types, unknown_edge_types) = if exists_on_cloud && !is_custom_ont {
+            client
+                .get_ontology(&opts.target, &cloud_graph)
+                .await
+                .map(|schema| types_missing_in(&schema, &data))
+                .unwrap_or_default()
+        } else {
+            Default::default()
+        };
+
         snapshots.push(GraphSnapshot {
             summary: GraphPlanSummary {
                 local_graph: local_graph.clone(),
@@ -418,6 +428,8 @@ where
                 local_edges: diff.local_edges,
                 already_on_cloud_edges: diff.already_on_cloud_edges,
                 new_edges: diff.new_edges,
+                unknown_node_types,
+                unknown_edge_types,
             },
             ontology_doc,
             data,
