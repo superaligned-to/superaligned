@@ -405,6 +405,25 @@ async fn retry_asks_the_running_worker_to_requeue_and_leaves_files_alone() {
     let _ = std::fs::remove_dir_all(&sys.home);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn retry_without_a_running_worker_writes_a_private_spool() {
+    let sys = temp_sys("retry-private");
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    let spool_dir = sa_dir.join("worker");
+    std::fs::create_dir_all(&spool_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(sa_dir.join("worker.toml"), "aclp_port = 1\n").unwrap_or_else(|e| panic!("{e}"));
+    let failed = r#"{"session":"s1","id":"t2","role":"user","content":"retry1","at":"2026-12-01T00:00:01Z"}"#;
+    std::fs::write(spool_dir.join("failed.jsonl"), failed).unwrap_or_else(|e| panic!("{e}"));
+
+    let retried = run_worker(&strs(&["retry"]), None, &sys).await;
+    assert_eq!(retried.exit_code, 0, "{:?}", retried.err);
+    let spool = spool_dir.join("spool.jsonl");
+    assert_eq!(crate::platform::mode(&spool), Some(0o600));
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
 #[tokio::test]
 async fn retry_leaves_files_alone_when_a_running_worker_refuses_or_is_slow() {
     let sys = temp_sys("retry-refused");

@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -1894,7 +1893,7 @@ async fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
     {
         return CommandResult::fail(vec![format!("could not create {}: {e}", parent.display())]);
     }
-    let mut file = match OpenOptions::new()
+    let mut file = match crate::platform::private_opts()
         .create(true)
         .append(true)
         .open(&spool_path)
