@@ -1,5 +1,5 @@
 use std::fs::{self, File};
-use std::io::Read as _;
+use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::Path;
 
 use aclp::events::{ModelCompletion, ModelFinishedParams, ModelOutput, ModelRef, Usage};
@@ -7,7 +7,8 @@ use serde_json::{Map, Number, Value, json};
 
 use crate::types::{AclpEvent, HookMessage};
 
-const MAX_TRANSCRIPT_BYTES: u64 = 64 * 1024 * 1024;
+const MIN_TAIL_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_TAIL_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsageRecord {
@@ -24,44 +25,44 @@ pub fn non_neg_u64(value: Option<&Value>) -> u64 {
     value.and_then(Value::as_u64).unwrap_or(0)
 }
 
-fn read_jsonl_objects(path: &Path) -> Vec<Map<String, Value>> {
-    let Ok(pre_meta) = fs::metadata(path) else {
-        return Vec::new();
-    };
-    if !pre_meta.is_file() || pre_meta.len() > MAX_TRANSCRIPT_BYTES {
-        return Vec::new();
-    }
-    let Ok(file) = File::open(path) else {
-        return Vec::new();
-    };
-    let Ok(meta) = file.metadata() else {
-        return Vec::new();
-    };
-    if !meta.is_file() || meta.len() > MAX_TRANSCRIPT_BYTES {
-        return Vec::new();
-    }
+fn read_tail(file: &mut File, len: u64, tail: u64) -> Option<Vec<Map<String, Value>>> {
+    let from = len.saturating_sub(tail);
+    file.seek(SeekFrom::Start(from)).ok()?;
     let mut bytes = Vec::new();
-    if file
-        .take(MAX_TRANSCRIPT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .is_err()
-    {
+    file.take(len - from).read_to_end(&mut bytes).ok()?;
+    let mut lines = bytes.split(|b| *b == b'\n');
+    if from > 0 {
+        lines.next();
+    }
+    Some(
+        lines
+            .filter_map(|line| serde_json::from_slice(line).ok())
+            .collect(),
+    )
+}
+
+fn read_jsonl_objects(
+    path: &Path,
+    is_enough: impl Fn(&[Map<String, Value>]) -> bool,
+) -> Vec<Map<String, Value>> {
+    if !fs::metadata(path).is_ok_and(|m| m.is_file()) {
         return Vec::new();
     }
-    if (bytes.len() as u64) > MAX_TRANSCRIPT_BYTES {
-        return Vec::new();
-    }
-    let Ok(raw) = String::from_utf8(bytes) else {
+    let Ok(mut file) = File::open(path) else {
         return Vec::new();
     };
-    raw.lines()
-        .filter(|line| !line.trim().is_empty())
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter_map(|val| match val {
-            Value::Object(map) => Some(map),
-            _ => None,
-        })
-        .collect()
+    let Some(meta) = file.metadata().ok().filter(fs::Metadata::is_file) else {
+        return Vec::new();
+    };
+    let len = meta.len();
+    let mut tail = MIN_TAIL_BYTES;
+    loop {
+        let entries = read_tail(&mut file, len, tail).unwrap_or_default();
+        if tail >= len.min(MAX_TAIL_BYTES) || is_enough(&entries) {
+            return entries;
+        }
+        tail *= 4;
+    }
 }
 
 fn is_prompt_content(content: Option<&Value>) -> bool {
@@ -116,7 +117,7 @@ fn is_prompt_line(entry: &Map<String, Value>) -> bool {
 
 #[must_use]
 pub fn claude_turn_usage(path: &Path) -> Vec<UsageRecord> {
-    let entries = read_jsonl_objects(path);
+    let entries = read_jsonl_objects(path, |tail| tail.iter().any(is_prompt_line));
     let mut start = 0usize;
     for (idx, entry) in entries.iter().enumerate() {
         if is_prompt_line(entry) {
@@ -168,7 +169,12 @@ pub fn claude_turn_usage(path: &Path) -> Vec<UsageRecord> {
 
 #[must_use]
 pub fn codex_turn_usage(path: &Path) -> Vec<UsageRecord> {
-    let entries = read_jsonl_objects(path);
+    let entries = read_jsonl_objects(path, |tail| {
+        tail.iter().any(is_codex_prompt)
+            && tail
+                .iter()
+                .any(|e| e.get("type").and_then(Value::as_str) == Some("turn_context"))
+    });
     let mut out = Vec::new();
     let mut model: Option<String> = None;
 
@@ -214,6 +220,13 @@ pub fn codex_turn_usage(path: &Path) -> Vec<UsageRecord> {
     }
 
     out
+}
+
+fn is_codex_prompt(entry: &Map<String, Value>) -> bool {
+    entry.get("type").and_then(Value::as_str) == Some("event_msg")
+        && entry
+            .get("payload")
+            .is_some_and(|p| p["type"] == "user_message")
 }
 
 fn trimmed_str(value: Option<&Value>) -> Option<String> {
@@ -398,12 +411,16 @@ fn antigravity_last_assistant_text_entries(entries: &[Map<String, Value>]) -> Op
     last_text
 }
 
+fn last_assistant_text(entries: &[Map<String, Value>]) -> Option<String> {
+    claude_last_assistant_text_entries(entries)
+        .or_else(|| codex_last_assistant_text_entries(entries))
+        .or_else(|| antigravity_last_assistant_text_entries(entries))
+}
+
 #[must_use]
 pub fn transcript_last_assistant_text(path: &Path) -> Option<String> {
-    let entries = read_jsonl_objects(path);
-    claude_last_assistant_text_entries(&entries)
-        .or_else(|| codex_last_assistant_text_entries(&entries))
-        .or_else(|| antigravity_last_assistant_text_entries(&entries))
+    let entries = read_jsonl_objects(path, |tail| last_assistant_text(tail).is_some());
+    last_assistant_text(&entries)
 }
 
 #[must_use]
@@ -545,14 +562,104 @@ mod tests {
         let _ = fs::remove_file(&follow_up_path);
     }
 
+    fn filler(bytes: usize) -> String {
+        let line = format!(
+            "{{\"type\":\"progress\",\"data\":\"{}\"}}\n",
+            "\u{e9}".repeat(512 * 1024)
+        );
+        line.repeat(bytes / line.len() + 1)
+    }
+
+    #[test]
+    fn a_transcript_above_64_mib_still_returns_the_last_turn() {
+        let long = filler(64 * 1024 * 1024);
+        for pad in ["", " "] {
+            let claude = write_temp_jsonl(
+                "claude-long",
+                &format!(
+                    "{long}{pad}{}",
+                    concat!(
+                        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Ship it\"}}\n",
+                        "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_9\",\"content\":\"Shipped.\",\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}}\n"
+                    )
+                ),
+            );
+            let usage = claude_turn_usage(&claude);
+            assert_eq!(usage.len(), 1);
+            assert_eq!((usage[0].input_tokens, usage[0].output_tokens), (7, 3));
+            assert_eq!(
+                transcript_last_assistant_text(&claude).as_deref(),
+                Some("Shipped.")
+            );
+            let _ = fs::remove_file(&claude);
+        }
+
+        let codex = write_temp_jsonl(
+            "codex-long",
+            &format!(
+                "{long}{}",
+                concat!(
+                    "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Ship it\"}}\n",
+                    "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"input_tokens\":5,\"output_tokens\":2}}}}\n"
+                )
+            ),
+        );
+        let usage = codex_turn_usage(&codex);
+        assert_eq!(usage.len(), 1);
+        assert_eq!(
+            (usage[0].input_tokens, usage[0].model.as_deref()),
+            (5, None)
+        );
+        let _ = fs::remove_file(&codex);
+    }
+
+    #[test]
+    fn a_long_last_turn_is_counted_from_its_prompt() {
+        let long = filler(6 * 1024 * 1024);
+        let path = write_temp_jsonl(
+            "claude-long-turn",
+            &format!(
+                "{}{long}{}",
+                concat!(
+                    "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_0\",\"content\":\"Old.\",\"usage\":{\"input_tokens\":9}}}\n",
+                    "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Go on\"}}\n",
+                    "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_1\",\"content\":\"One.\",\"usage\":{\"input_tokens\":1}}}\n"
+                ),
+                "{\"type\":\"assistant\",\"message\":{\"id\":\"msg_2\",\"content\":\"Two.\",\"usage\":{\"input_tokens\":2}}}\n"
+            ),
+        );
+        let tokens: Vec<u64> = claude_turn_usage(&path)
+            .iter()
+            .map(|u| u.input_tokens)
+            .collect();
+        assert_eq!(tokens, [1, 2]);
+        let _ = fs::remove_file(&path);
+
+        let path = write_temp_jsonl(
+            "codex-long-turn",
+            &format!(
+                "{}{long}{}",
+                "{\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-5\"}}\n",
+                concat!(
+                    "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"Go on\"}}\n",
+                    "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"input_tokens\":5}}}}\n"
+                )
+            ),
+        );
+        let usage = codex_turn_usage(&path);
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0].model.as_deref(), Some("gpt-5"));
+        let _ = fs::remove_file(&path);
+    }
+
     #[test]
     fn non_regular_paths_are_rejected_without_reading() {
         let dir = std::env::temp_dir();
-        assert!(read_jsonl_objects(&dir).is_empty());
+        assert!(read_jsonl_objects(&dir, |_| true).is_empty());
         assert_eq!(transcript_last_assistant_text(&dir), None);
         #[cfg(unix)]
         {
-            assert!(read_jsonl_objects(Path::new("/dev/null")).is_empty());
+            assert!(read_jsonl_objects(Path::new("/dev/null"), |_| true).is_empty());
             assert_eq!(transcript_last_assistant_text(Path::new("/dev/null")), None);
         }
     }
