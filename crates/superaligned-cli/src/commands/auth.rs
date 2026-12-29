@@ -398,7 +398,7 @@ pub async fn run_login(argv: &[String], sys: &Sys) -> CommandResult {
         .or_else(|| cloud::load(&sys.home).map(|c| c.url))
         .unwrap_or_else(|| DEFAULT_CLOUD_URL.to_owned());
     let base_url = match normalize_server_url(&raw_url) {
-        Ok(u) => cloud::canonical_cloud_url(&u),
+        Ok(u) => u,
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let graph = match last_of(&parsed, "--graph") {
@@ -432,6 +432,11 @@ pub async fn run_login(argv: &[String], sys: &Sys) -> CommandResult {
         Some(trimmed)
     } else {
         None
+    };
+    let base_url = if direct_token.as_deref().is_some_and(cloud::is_desktop_token) {
+        base_url
+    } else {
+        cloud::canonical_cloud_url(&base_url)
     };
 
     let mut profile = if let Some(tok) = direct_token {

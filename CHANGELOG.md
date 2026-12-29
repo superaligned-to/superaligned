@@ -14,6 +14,11 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 - **worker:** Sessions of OpenCode 2 are learned. Superaligned got the prompts but never the answers, and it took the project from the wrong folder. After the update, restart OpenCode once
 - **server:** The log names the tool that an agent called, so that a slow one can be found. It never holds what the agent sent
 
+### Changes
+
+- **cloud:** Superaligned Cloud is now at `https://platform.superaligned.to`. `superaligned login`, `superaligned use cloud` and `superaligned use local` change a saved `https://app.superaligned.to` to it, for the worker too. You stay signed in, and the old address keeps working. A sign-in of the desktop app keeps its address until the app changes it
+- **worker:** A worker of an older version that still runs after `superaligned login` needs a restart. `superaligned update` and `superaligned use cloud` restart the background worker
+
 ## [0.6.45] - 2026-12-29
 
 ### Features

@@ -8,6 +8,7 @@ use reqwest::{Client, Request, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::AsyncWriteExt as _;
+use toml_edit::{DocumentMut, Item};
 use url::Url;
 
 use crate::files::write_atomic;
@@ -18,6 +19,7 @@ use crate::process::{configure_background_process, tokio_command};
 pub const DEFAULT_CLOUD_URL: &str = "https://platform.superaligned.to";
 pub const LEGACY_CLOUD_URL: &str = "https://app.superaligned.to";
 pub const CLIENT_ID: &str = "superaligned-cli";
+pub const DESKTOP_TOKEN_PREFIX: &str = "sa_desktop_";
 pub const SESSION_ENDED: &str =
     "your Superaligned Cloud session ended; run `superaligned login` again";
 pub const REFRESH_SESSION: &str = "refresh-session";
@@ -70,6 +72,14 @@ fn clean(val: Option<&str>) -> Option<String> {
 }
 
 impl CloudProfile {
+    #[must_use]
+    pub fn settled_url(&self) -> String {
+        if is_desktop_token(&self.token) {
+            return self.url.clone();
+        }
+        canonical_cloud_url(&self.url)
+    }
+
     fn cleaned(&self) -> Result<Self, String> {
         let token =
             clean(Some(&self.token)).ok_or_else(|| "cloud token must not be empty".to_owned())?;
@@ -100,6 +110,11 @@ impl CloudProfile {
         }
         Some(Ok(self.token.clone()))
     }
+}
+
+#[must_use]
+pub fn is_desktop_token(token: &str) -> bool {
+    token.trim().starts_with(DESKTOP_TOKEN_PREFIX)
 }
 
 #[must_use]
@@ -253,13 +268,36 @@ fn lock_within(home: &Path, limit: Duration) -> Result<File, String> {
 
 fn write(home: &Path, profile: &CloudProfile) -> Result<PathBuf, String> {
     let path = cloud_config_path(home);
-    let mut cleaned = profile.cleaned()?;
-    cleaned.url = canonical_cloud_url(&cleaned.url);
-    let body = serde_json::to_string_pretty(&cleaned)
+    let body = serde_json::to_string_pretty(&profile.cleaned()?)
         .map_err(|e| format!("serialize cloud profile: {e}"))?;
     write_atomic(&path, &format!("{body}\n"), 0o600)
         .map_err(|e| format!("write {}: {e}", path.display()))?;
     Ok(path)
+}
+
+fn move_worker(home: &Path, url: &str) -> Result<(), String> {
+    let path = cloud_config_path(home).with_file_name("worker.toml");
+    let Some(mut doc) = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| raw.parse::<DocumentMut>().ok())
+    else {
+        return Ok(());
+    };
+    let Some(server) = doc
+        .get_mut("server_url")
+        .and_then(Item::as_value_mut)
+        .filter(|v| {
+            v.as_str()
+                .is_some_and(|cur| !same_origin(cur, url) && same_cloud_origin(cur, url))
+        })
+    else {
+        return Ok(());
+    };
+    let decor = server.decor().clone();
+    *server = url.into();
+    *server.decor_mut() = decor;
+    write_atomic(&path, &doc.to_string(), 0o600)
+        .map_err(|e| format!("write {}: {e}", path.display()))
 }
 
 pub fn set_active(home: impl AsRef<Path>, active: bool) -> Result<Option<CloudProfile>, String> {
@@ -272,7 +310,8 @@ pub fn set_active(home: impl AsRef<Path>, active: bool) -> Result<Option<CloudPr
         return Ok(None);
     };
     profile.active = active;
-    profile.url = canonical_cloud_url(&profile.url);
+    profile.url = profile.settled_url();
+    move_worker(home, &profile.url)?;
     write(home, &profile)?;
     Ok(Some(profile))
 }
@@ -280,7 +319,10 @@ pub fn set_active(home: impl AsRef<Path>, active: bool) -> Result<Option<CloudPr
 pub fn save(home: impl AsRef<Path>, profile: &CloudProfile) -> Result<PathBuf, String> {
     let home = home.as_ref();
     let _guard = lock(home)?;
-    write(home, profile)
+    let mut profile = profile.cleaned()?;
+    profile.url = profile.settled_url();
+    move_worker(home, &profile.url)?;
+    write(home, &profile)
 }
 
 pub fn remove(home: impl AsRef<Path>) -> Result<bool, String> {
@@ -556,7 +598,6 @@ async fn refresh(
     };
     match renewed {
         Ok(set) => {
-            profile.url = auth_url;
             profile.token = set.access;
             profile.refresh_token = set.refresh.or(profile.refresh_token);
             profile.expires_at = set.expires_at;
@@ -979,6 +1020,115 @@ mod tests {
             Some("sa_pat_legacy")
         );
 
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    fn temp_home(tag: &str) -> PathBuf {
+        let home = std::env::temp_dir().join(format!("aclp-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        home
+    }
+
+    fn signed_in(url: &str, token: &str) -> CloudProfile {
+        CloudProfile {
+            url: url.to_owned(),
+            token: token.to_owned(),
+            refresh_token: Some("refresh".to_owned()),
+            expires_at: Some(now_secs() + 3000),
+            client_id: Some(CLIENT_ID.to_owned()),
+            user_email: Some("alice@example.com".to_owned()),
+            user_name: Some("Alice".to_owned()),
+            graph: Some("work".to_owned()),
+            active: true,
+        }
+    }
+
+    #[test]
+    fn a_desktop_sign_in_keeps_its_address_and_other_sign_ins_move() {
+        for (token, kept) in [
+            ("sa_desktop_one", LEGACY_CLOUD_URL),
+            ("sa_pat_one", DEFAULT_CLOUD_URL),
+            ("oauth-access", DEFAULT_CLOUD_URL),
+        ] {
+            let home = temp_home("settled");
+            let old = signed_in(LEGACY_CLOUD_URL, token);
+            let mut want = signed_in(kept, token);
+            want.expires_at = old.expires_at;
+
+            save(&home, &old).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(load(&home).map(|p| p.url).as_deref(), Some(kept), "{token}");
+            assert!(load(&home).as_ref() == Some(&want), "{token}");
+
+            for active in [false, true] {
+                write(&home, &old).unwrap_or_else(|e| panic!("{e}"));
+                want.active = active;
+                let set = set_active(&home, active).unwrap_or_else(|e| panic!("{e}"));
+                assert!(set.as_ref() == Some(&want), "{token} {active}");
+                assert!(load(&home).as_ref() == Some(&want), "{token} {active}");
+            }
+            let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+
+    #[test]
+    fn a_renewed_sign_in_keeps_its_address_until_the_next_save() {
+        let home = temp_home("renewed");
+        let renewed = signed_in(LEGACY_CLOUD_URL, "access-1");
+        write(&home, &renewed).unwrap_or_else(|e| panic!("{e}"));
+        let saved = load(&home).unwrap_or_default();
+        assert_eq!(saved.url, LEGACY_CLOUD_URL);
+        assert!(saved == renewed);
+
+        save(&home, &saved).unwrap_or_else(|e| panic!("{e}"));
+        let moved = load(&home).unwrap_or_default();
+        assert_eq!(moved.url, DEFAULT_CLOUD_URL);
+        assert_eq!(moved.refresh_token, renewed.refresh_token);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn worker_toml_names_the_saved_cloud_address_and_keeps_every_other_one() {
+        let home = temp_home("worker-address");
+        let path = home.join(".superaligned").join("worker.toml");
+        let toml = |url: &str| {
+            format!(
+                "# mine\nserver_url = \"{url}\" # cloud\naclp_port = 8788\n\n[learning]\nprovider = \"cloud\"\n"
+            )
+        };
+        let read = || std::fs::read_to_string(&path).unwrap_or_default();
+
+        save(&home, &signed_in(LEGACY_CLOUD_URL, "access")).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!path.exists());
+
+        let (old, new) = (LEGACY_CLOUD_URL, DEFAULT_CLOUD_URL);
+        let local = "http://127.0.0.1:8787";
+        let staging = "https://staging.superaligned.to";
+        let own = "https://memory.example";
+        for (token, saved, before, after) in [
+            ("access", old, old, new),
+            ("access", new, old, new),
+            ("access", new, new, new),
+            ("sa_desktop_one", old, new, old),
+            ("sa_desktop_one", old, old, old),
+            ("access", own, old, old),
+            ("access", old, own, own),
+            ("access", old, local, local),
+            ("access", old, staging, staging),
+        ] {
+            let profile = signed_in(saved, token);
+            std::fs::write(&path, toml(before)).unwrap_or_else(|e| panic!("{e}"));
+            save(&home, &profile).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(read(), toml(after), "save {token} {saved} {before}");
+
+            write(&home, &profile).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(&path, toml(before)).unwrap_or_else(|e| panic!("{e}"));
+            set_active(&home, true).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(read(), toml(after), "set_active {token} {saved} {before}");
+        }
+
+        std::fs::write(&path, "not valid [ toml\n").unwrap_or_else(|e| panic!("{e}"));
+        save(&home, &signed_in(LEGACY_CLOUD_URL, "access")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(read(), "not valid [ toml\n");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

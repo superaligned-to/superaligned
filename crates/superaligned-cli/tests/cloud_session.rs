@@ -13,7 +13,7 @@ use aclp_hooks::process::tokio_command;
 use aclp_hooks::{HarnessScope, HookEnv, ServerAuth, ServerEntry, add_server};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
-use tokio::process::{Child, ChildStderr, ChildStdout};
+use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use url::Url;
 
 use test_cloud::{FakeCloud, bearer, field, sign_in, token_requests};
@@ -67,9 +67,15 @@ impl Home {
     }
 
     fn spawn_bin(&self, bin: &str, args: &[&str]) -> Child {
+        self.command(bin, args)
+            .spawn()
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn command(&self, bin: &str, args: &[&str]) -> Command {
         let system = std::env::var_os("SystemRoot").map(|dir| ("SystemRoot", dir));
-        tokio_command(bin)
-            .args(args)
+        let mut cmd = tokio_command(bin);
+        cmd.args(args)
             .current_dir(&self.0)
             .env_clear()
             .envs(system)
@@ -80,9 +86,8 @@ impl Home {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap_or_else(|e| panic!("{e}"))
+            .kill_on_drop(true);
+        cmd
     }
 }
 
@@ -412,4 +417,42 @@ async fn a_refresh_slower_than_the_hook_deadline_still_stores_the_new_pair() {
     assert_eq!(doc["server"]["healthy"], true, "{doc}");
     assert_eq!(token_requests(&stub).len(), 1);
     assert_eq!(home.profile().refresh_token.as_deref(), Some("refresh-1"));
+}
+
+#[tokio::test]
+async fn a_token_sign_in_asks_the_address_that_belongs_to_the_token() {
+    for (token, host) in [
+        ("sa_desktop_one", "app.superaligned.to"),
+        ("sa_pat_one", "platform.superaligned.to"),
+    ] {
+        let proxy = test_http::serve(|_| (502, "{}".to_owned())).await;
+        let home = Home::new("token-address");
+        let args = [
+            "use",
+            "cloud",
+            "--url",
+            "https://app.superaligned.to",
+            "--token-stdin",
+        ];
+        let mut child = home
+            .command(env!("CARGO_BIN_EXE_superaligned"), &args)
+            .env("HTTPS_PROXY", &proxy.url)
+            .spawn()
+            .unwrap_or_else(|e| panic!("{e}"));
+        if let Some(mut pipe) = child.stdin.take() {
+            let _ = pipe.write_all(token.as_bytes()).await;
+        }
+        let out = child
+            .wait_with_output()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(!out.status.success());
+        assert!(load(&home.0).is_none());
+        let asked: Vec<String> = proxy
+            .requests()
+            .iter()
+            .filter_map(|r| r.lines().next().map(str::to_owned))
+            .collect();
+        assert_eq!(asked, [format!("CONNECT {host}:443 HTTP/1.1")], "{token}");
+    }
 }

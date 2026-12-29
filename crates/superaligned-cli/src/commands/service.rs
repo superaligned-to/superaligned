@@ -1504,7 +1504,7 @@ pub async fn run_cloud_worker_service(argv: &[String], sys: &Sys) -> CommandResu
                 .to_owned(),
         ]);
     };
-    let cloud_url = crate::cloud::canonical_cloud_url(&profile.url);
+    let cloud_url = profile.url;
     let sub = argv.first().map(String::as_str);
     let mut done = if cfg!(target_os = "macos") {
         run_cloud_worker_service_with(argv, &cloud_url, &real_ctx(sys)).await
@@ -2781,6 +2781,33 @@ mod tests {
         let done = launchctl(&["print".to_owned(), format!("gui/0/{WORKER_LABEL}")]);
         assert_eq!(done.status, None);
         assert_eq!(done.stderr, DISABLED_IN_TESTS);
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+    #[tokio::test]
+    async fn status_names_the_address_in_cloud_json() {
+        for url in [
+            crate::cloud::LEGACY_CLOUD_URL,
+            crate::cloud::DEFAULT_CLOUD_URL,
+        ] {
+            let h = temp();
+            let path = crate::cloud::cloud_config_path(&h);
+            std::fs::create_dir_all(path.parent().unwrap_or(Path::new(&h)))
+                .unwrap_or_else(|e| panic!("{e}"));
+            let saved = serde_json::json!({"url": url, "token": "sa_pat_test"});
+            std::fs::write(&path, saved.to_string()).unwrap_or_else(|e| panic!("{e}"));
+            let sys = Sys {
+                home: h.clone(),
+                cwd: h.clone(),
+                env: Env::new(),
+            };
+            let done = run_cloud_worker_service(&["status".to_owned()], &sys).await;
+            assert_eq!(
+                done.out.first().map(String::as_str),
+                Some(format!("memory: in Superaligned Cloud ({url})").as_str())
+            );
+            let _ = std::fs::remove_dir_all(&h);
+        }
     }
 
     #[cfg(unix)]

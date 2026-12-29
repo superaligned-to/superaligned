@@ -295,7 +295,7 @@ fn resolve_cloud_target(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .or_else(|| saved.as_ref().map(|p| cloud::canonical_cloud_url(&p.url)))
+        .or_else(|| saved.as_ref().map(cloud::CloudProfile::settled_url))
         .ok_or_else(|| MigrateError::InvalidArgument {
             message: "not signed in to Superaligned Cloud; run `superaligned login` or pass --url <cloud-url>".to_owned(),
         })?;
@@ -1113,6 +1113,32 @@ mod tests {
         assert_eq!(sent.iter().filter(created).count(), 1);
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_migration_goes_to_the_address_of_the_sign_in() {
+        for (token, url) in [
+            ("sa_desktop_one", cloud::LEGACY_CLOUD_URL),
+            ("sa_pat_one", cloud::DEFAULT_CLOUD_URL),
+        ] {
+            let home = std::env::temp_dir().join(format!("sa-migrate-{}", uuid::Uuid::new_v4()));
+            let sys = Sys {
+                home: home.to_string_lossy().into_owned(),
+                cwd: home.to_string_lossy().into_owned(),
+                env: Env::new(),
+            };
+            let path = cloud::cloud_config_path(&home);
+            std::fs::create_dir_all(path.parent().unwrap_or(&home))
+                .unwrap_or_else(|e| panic!("{e}"));
+            let saved = json!({"url": cloud::LEGACY_CLOUD_URL, "token": token});
+            std::fs::write(&path, saved.to_string()).unwrap_or_else(|e| panic!("{e}"));
+
+            let (target, bearer) =
+                resolve_cloud_target(None, None, &sys).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(target, url, "{token}");
+            assert_eq!(bearer.stored().as_deref(), Some(token));
+            let _ = std::fs::remove_dir_all(&home);
+        }
     }
 
     #[tokio::test]

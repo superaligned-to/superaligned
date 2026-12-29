@@ -631,7 +631,7 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                             .to_owned(),
                     ]);
                 };
-                let target_url = cloud::canonical_cloud_url(&profile_for_mig.url);
+                let target_url = profile_for_mig.settled_url();
                 let mig_report = match crate::commands::migrate::migrate_local_to_cloud_for_use(
                     &target_url,
                     explicit_config,
@@ -1379,6 +1379,73 @@ mod tests {
             );
 
             let _ = std::fs::remove_dir_all(&sys.home);
+        }
+    }
+
+    #[tokio::test]
+    async fn switching_modes_keeps_the_saved_cloud_address_everywhere() {
+        for url in [cloud::LEGACY_CLOUD_URL, cloud::DEFAULT_CLOUD_URL] {
+            for active in [false, true] {
+                let sys = temp_sys(&format!("saved-address-{}-{active}", url.len()));
+                write_local_config(&sys.home, 18787);
+                let mut profile = CloudProfile {
+                    url: url.to_owned(),
+                    token: "sa_desktop_switch".to_owned(),
+                    user_email: Some("alice@example.com".to_owned()),
+                    graph: Some("work".to_owned()),
+                    active,
+                    ..CloudProfile::default()
+                };
+                cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
+                let worker_path = worker_config_path(&sys.home);
+                std::fs::write(
+                    &worker_path,
+                    format!("server_url = \"{url}\"\nprovider = \"passthrough\"\n"),
+                )
+                .unwrap_or_else(|e| panic!("{e}"));
+                let mcp_url = format!("{url}/mcp?tools=core");
+                let claude_path = mcp_config_path_in("claude-code", &sys.home, &sys.env);
+                std::fs::write(
+                    &claude_path,
+                    json!({ "mcpServers": { "superaligned": { "type": "http", "url": mcp_url } } })
+                        .to_string(),
+                )
+                .unwrap_or_else(|e| panic!("{e}"));
+                let codex_path = mcp_config_path_in("codex", &sys.home, &sys.env);
+                if let Some(parent) = Path::new(&codex_path).parent() {
+                    std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+                }
+                std::fs::write(
+                    &codex_path,
+                    format!("[mcp_servers.superaligned]\nurl = \"{mcp_url}\"\n"),
+                )
+                .unwrap_or_else(|e| panic!("{e}"));
+
+                for mode in ["cloud", "local", "cloud"] {
+                    let res = run_use(&strs(&[mode]), None, &sys).await;
+                    assert_eq!(res.exit_code, 0, "{:?}", res.err);
+                    profile.active = mode == "cloud";
+                    assert!(
+                        cloud::load(&sys.home).as_ref() == Some(&profile),
+                        "{mode} {url}"
+                    );
+                    if mode == "local" {
+                        continue;
+                    }
+                    let line = format!("mode: cloud  {url}");
+                    assert!(res.out.contains(&line), "{:?}", res.out);
+                    let worker = std::fs::read_to_string(&worker_path).unwrap_or_default();
+                    assert!(
+                        worker.contains(&format!("server_url = \"{url}\"")),
+                        "{worker}"
+                    );
+                    for path in [&claude_path, &codex_path] {
+                        let raw = std::fs::read_to_string(path).unwrap_or_default();
+                        assert!(raw.contains(&format!("\"{mcp_url}\"")), "{raw}");
+                    }
+                }
+                let _ = std::fs::remove_dir_all(&sys.home);
+            }
         }
     }
 }

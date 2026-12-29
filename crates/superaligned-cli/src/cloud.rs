@@ -1,20 +1,13 @@
 pub use aclp_hooks::cloud::{
-    Bearer, CloudProfile, DEFAULT_CLOUD_URL, LEARNING_NEEDS_CLOUD, LEARNING_OFF, LEARNING_OFF_FIX,
-    LEGACY_CLOUD_URL, SESSION_ENDED, active, canonical_cloud_url, cloud_config_path,
-    is_cloud_target, is_loopback_host, is_personal_cloud_origin, learning, learning_off,
-    learning_settings_url, load, origin_of, remove, same_cloud_origin, same_origin, save,
-    set_active,
+    Bearer, CloudProfile, DEFAULT_CLOUD_URL, DESKTOP_TOKEN_PREFIX, LEARNING_NEEDS_CLOUD,
+    LEARNING_OFF, LEARNING_OFF_FIX, LEGACY_CLOUD_URL, SESSION_ENDED, active, canonical_cloud_url,
+    cloud_config_path, is_cloud_target, is_desktop_token, is_loopback_host,
+    is_personal_cloud_origin, learning, learning_off, learning_settings_url, load, origin_of,
+    remove, same_cloud_origin, same_origin, save, set_active,
 };
 use superaligned_engine::core::compat::Env;
 
 use crate::harness::settings::read_settings;
-
-pub const DESKTOP_TOKEN_PREFIX: &str = "sa_desktop_";
-
-#[must_use]
-pub fn is_desktop_token(token: &str) -> bool {
-    token.trim().starts_with(DESKTOP_TOKEN_PREFIX)
-}
 
 #[must_use]
 pub fn bearer_for_url(home: &str, env: &Env, url: &str) -> Bearer {
