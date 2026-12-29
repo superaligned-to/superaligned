@@ -1,6 +1,7 @@
 use serde_json::{Map, Value};
 
 use crate::core::access::{Read, Write};
+use crate::core::temporal::parse_instant;
 use crate::service::fault::Fault;
 use crate::service::service::{EmitEventRequest, ListEventsQuery};
 
@@ -81,6 +82,15 @@ fn parse_i64_min(raw: Option<&str>, name: &str, min: i64) -> Result<Option<i64>,
     Ok(Some(val))
 }
 
+fn parse_since(raw: Option<&str>) -> Result<Option<f64>, Fail> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    parse_instant(raw)
+        .map(Some)
+        .ok_or_else(|| Fail::range(format!("invalid since ISO-8601 timestamp: {raw}")))
+}
+
 fn parse_usize_range(
     raw: Option<&str>,
     name: &str,
@@ -136,6 +146,7 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                     .unwrap_or_default();
                 let query = ListEventsQuery {
                     after: parse_i64_min(c.url.get("after"), "after", 0)?,
+                    since: parse_since(c.url.get("since"))?,
                     kinds,
                     workspace: c
                         .url

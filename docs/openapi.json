@@ -1531,6 +1531,14 @@
             "description": "Return events with id strictly greater than this cursor (default 0)."
           },
           {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Return only events from this ISO-8601 time on."
+          },
+          {
             "name": "kind",
             "in": "query",
             "schema": {
