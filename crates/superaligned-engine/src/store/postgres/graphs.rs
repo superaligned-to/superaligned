@@ -129,7 +129,7 @@ async fn open_with_pool(
         let identity = schema::migrate(&migration.client_arc(), &schema).await?;
         let upkeep_is_due = schema::upkeep_is_due(migration.client()).await?;
         if let Some(vs) = schema::detect_pgvector(migration.client()).await? {
-            schema::add_vector_column(migration.client(), &vs).await?;
+            schema::add_vector_columns(migration.client(), &vs).await?;
             let _ = pool
                 .vectors
                 .set(super::vectors::VectorBackend::pgvector(vs));
