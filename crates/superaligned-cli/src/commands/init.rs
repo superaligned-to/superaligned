@@ -1523,12 +1523,8 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
     }
     match url {
         Ok(_) => out.push(
-            if cfg!(unix) {
-                "next: edit config.toml if needed, then run `superaligned start` or `superaligned start --here`"
-            } else {
-                "next: edit config.toml if needed, then run `superaligned start --here` and `superaligned-worker`"
-            }
-            .to_owned(),
+            "next: edit config.toml if needed, then run `superaligned start` or `superaligned start --here`"
+                .to_owned(),
         ),
         Err(e) => {
             out.push(format!("no local database: {e}"));

@@ -46,11 +46,7 @@ const DEFAULT_IDLE_FLUSH_MS: u64 = 30_000;
 const DEFAULT_LOG_LINES: usize = 50;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const RETRY_TIMEOUT: Duration = Duration::from_secs(5);
-const RESTART_WORKER: &str = if cfg!(unix) {
-    "run `superaligned start --again`"
-} else {
-    "restart `superaligned-worker`"
-};
+const RESTART_WORKER: &str = "run `superaligned start --again`";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 const CLOUD_SINCE: &str = "0.6.32";
 
@@ -583,10 +579,8 @@ async fn probe_server_healthz(server_url: &str, token: &Bearer) -> Result<(), St
 fn start_hint(cfg: &WorkerConfigSummary, home: &str) -> &'static str {
     if is_cloud_target(Some(Path::new(home)), &cfg.server_url, &cfg.token) {
         "start the worker with `superaligned start`, or open the Superaligned desktop app"
-    } else if cfg!(unix) {
-        "start the worker with `superaligned start` or `superaligned-worker`"
     } else {
-        "start the worker with `superaligned-worker`"
+        "start the worker with `superaligned start` or `superaligned-worker`"
     }
 }
 
@@ -1298,14 +1292,7 @@ pub(crate) async fn run_setup(
     if let Some(ms) = args.curator_timeout_ms {
         out.push(format!("curator.timeout_ms: {ms}"));
     }
-    out.push(
-        if cfg!(unix) {
-            "next: run `superaligned start --again` to apply changes"
-        } else {
-            "next: restart `superaligned-worker` to apply changes"
-        }
-        .to_owned(),
-    );
+    out.push("next: run `superaligned start --again` to apply changes".to_owned());
     CommandResult::ok(out)
 }
 

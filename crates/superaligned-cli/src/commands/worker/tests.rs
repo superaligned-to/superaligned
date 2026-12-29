@@ -165,11 +165,7 @@ async fn setup_preserves_existing_routing_tables_and_tokens() {
     .await;
     assert_eq!(res.exit_code, 0, "{:?}", res.err);
     assert!(!res.out.join("\n").contains("sk-or-123"));
-    if cfg!(unix) {
-        assert!(res.out.join("\n").contains("superaligned start --again"));
-    } else {
-        assert!(res.out.join("\n").contains("restart `superaligned-worker`"));
-    }
+    assert!(res.out.join("\n").contains("superaligned start --again"));
 
     let raw = std::fs::read_to_string(&wpath).unwrap_or_default();
     assert!(

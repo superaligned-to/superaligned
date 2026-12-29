@@ -1263,14 +1263,7 @@ async fn finish_mutation(
             },
         }
     } else {
-        out.push(
-            if cfg!(unix) {
-                "next: run superaligned start --again to apply changes"
-            } else {
-                "next: restart superaligned-worker to apply changes"
-            }
-            .to_owned(),
-        );
+        out.push("next: run superaligned start --again to apply changes".to_owned());
         CommandResult::ok(out)
     }
 }
