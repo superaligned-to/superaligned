@@ -969,6 +969,30 @@ next("four");
 await call();
 assert.deepEqual(seen.splice(0), ["Bearer three"]);
 while (refreshes().length < 3) await new Promise((resolve) => setTimeout(resolve, 10));
+
+const app = "https://app.superaligned.to";
+const platform = "https://platform.superaligned.to";
+const sentFor = async (saved, url) => {
+  let make;
+  plugin.register({
+    pluginConfig: { url, aclpUrl: "http://127.0.0.1:9788/aclp" },
+    on() {},
+    registerTool: (f) => { make = f; },
+    logger: { warn() {}, info() {}, error() {}, debug() {} },
+  });
+  writeFileSync(`${home}/.superaligned/cloud.json`, JSON.stringify({ url: saved, token: "five" }));
+  const tool = make({ sessionKey: "s" }).find((t) => t.name === "superaligned_search");
+  await tool.execute("id", { text: "x" });
+  return seen.splice(0);
+};
+accepted = "five";
+for (const saved of [app, platform]) {
+  assert.deepEqual(await sentFor(saved, app), ["Bearer five"]);
+  assert.deepEqual(await sentFor(saved, platform), ["Bearer five"]);
+  for (const other of [`${app}.evil.example`, `${app}:8443`, "http://app.superaligned.to", "https://staging.superaligned.to"]) {
+    assert.deepEqual(await sentFor(saved, other), [undefined], other);
+  }
+}
 "#;
     let smoke_path = tmp.0.join("smoke.mjs");
     fs::write(&smoke_path, smoke).unwrap_or_else(|e| panic!("{e}"));

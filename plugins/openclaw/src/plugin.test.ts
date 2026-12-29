@@ -2130,4 +2130,35 @@ describe("@superaligned/openclaw cloud session", () => {
       await new Promise((done) => setTimeout(done, 10));
     }
   });
+
+  it("sends a session to both production addresses and to no other", {
+    skip: process.platform === "win32",
+  }, async (t) => {
+    const home = mkdtempSync(join(tmpdir(), "superaligned-openclaw-"));
+    const previous = process.env.HOME;
+    process.env.HOME = home;
+    t.after(() => {
+      process.env.HOME = previous;
+      rmSync(home, { recursive: true });
+    });
+    mkdirSync(join(home, ".superaligned"));
+    const send = withCloudToken(async (_input, init) => new Response(new Headers(init?.headers).get("authorization")));
+    const app = "https://app.superaligned.to";
+    const platform = "https://platform.superaligned.to";
+
+    for (const url of [app, platform]) {
+      writeFileSync(join(home, ".superaligned", "cloud.json"), JSON.stringify({ url, token: "one" }));
+      for (const [target, sent] of [
+        [app, "Bearer one"],
+        [platform, "Bearer one"],
+        [`${app}.evil.example`, ""],
+        [`${app}:8443`, ""],
+        ["http://app.superaligned.to", ""],
+        ["https://staging.superaligned.to", ""],
+      ]) {
+        const res = await send(`${target}/v1/health`);
+        assert.equal(await res.text(), sent, `${url} ${target}`);
+      }
+    }
+  });
 });
