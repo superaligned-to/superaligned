@@ -2,6 +2,17 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [Unreleased]
+
+### Changes
+
+- **worker:** The curator, the helper model that rewrites found memories, stays off until you turn it on with `superaligned config enable curator`. Before, it started by itself when a base URL and a model were set, also when it took both from the settings of the learning model. A `mode` in your `worker.toml` keeps its meaning
+
+### Removed
+
+- **worker:** The worker no longer exports metrics and traces. `[telemetry]` and `metrics_address` in `worker.toml`, `--metrics-listen` and `SUPERALIGNED_WORKER_METRICS_ADDRESS` are ignored with one line in the log. The metrics and traces of the engine stay as they are
+- **openclaw:** `superaligned connect openclaw` and `superaligned-worker install openclaw` no longer write their own `aclp` plugin. The npm plugin `@superaligned/openclaw` is the only one. When the `openclaw` program is not found and the plugin is not installed, both name the command that installs it. An `aclp` plugin that is already there keeps working, and connecting the npm plugin or disconnecting removes it
+
 ## [0.6.44] - 2026-12-29
 
 ### Features
