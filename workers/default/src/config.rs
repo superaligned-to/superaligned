@@ -1292,14 +1292,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
             }
             CuratorMode::Async
         }
-        Some(CuratorMode::Off) => CuratorMode::Off,
-        None => {
-            if resolved_curator_base.is_some() && resolved_curator_model.is_some() {
-                CuratorMode::Async
-            } else {
-                CuratorMode::Off
-            }
-        }
+        Some(CuratorMode::Off) | None => CuratorMode::Off,
     };
     let curator = CuratorConfig {
         mode: resolved_curator_mode,
@@ -2423,7 +2416,7 @@ llm_api_key = "sk-top"
         let Ok(ParseOutcome::Run(openai_cfg)) = parse_args(&args_openai, &empty) else {
             panic!("expected Run");
         };
-        assert_eq!(openai_cfg.curator.mode, CuratorMode::Async);
+        assert_eq!(openai_cfg.curator.mode, CuratorMode::Off);
         assert_eq!(
             openai_cfg.curator.base_url.as_deref(),
             Some("http://127.0.0.1:8080/v1")
@@ -2656,7 +2649,7 @@ model = "local-curator"
         let Ok(ParseOutcome::Run(iso_cfg)) = parse_args(&args_iso, &empty) else {
             panic!("expected Run");
         };
-        assert_eq!(iso_cfg.curator.mode, CuratorMode::Async);
+        assert_eq!(iso_cfg.curator.mode, CuratorMode::Off);
         assert_eq!(iso_cfg.curator.api_key, None);
         let _ = std::fs::remove_dir_all(&dir_iso);
 

@@ -475,6 +475,7 @@ async fn config_url_credentials_never_leak_in_errors_or_show_outputs() {
     assert!(!show_json_text.contains(llm_url_secret), "{show_json_text}");
     let doc: Value = serde_json::from_str(&show_json_text).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(doc["curator"]["base_url"], "https://api.example.com/v1");
+    assert_eq!(doc["curator"]["mode"], "off");
 
     let wk_status = run_worker(&strs(&["status", "--json"]), None, &sys).await;
     assert_eq!(wk_status.exit_code, 0, "{:?}", wk_status.err);
