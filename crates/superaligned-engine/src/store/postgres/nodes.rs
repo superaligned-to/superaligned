@@ -22,7 +22,8 @@ union all select 'edge', type, count(*) from edges where revision_to is null gro
 union all select 'agent', properties->>'agent', count(*) from nodes \
 where revision_to is null and properties ? 'agent' and btrim(coalesce(properties->>'agent', '')) <> '' group by 2 \
 union all select 'status', lower(btrim(properties->>'status')), count(*) from nodes \
-where revision_to is null and btrim(coalesce(properties->>'status', '')) <> '' group by 2";
+where revision_to is null and btrim(coalesce(properties->>'status', '')) <> '' \
+and (btrim(coalesce(properties->>'supersessionCause', '')) = '' or btrim(coalesce(properties->>'supersededBy', '')) <> '') group by 2";
 
 const SELECT_REVISION: &str = "select revision from schema_version where singleton";
 
