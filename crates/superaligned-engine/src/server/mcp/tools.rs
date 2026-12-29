@@ -468,4 +468,50 @@ mod tests {
             }
         }
     }
+
+    fn rows<'a>(doc: &'a str, head: &str) -> Vec<Vec<&'a str>> {
+        doc.lines()
+            .skip_while(|l| !l.starts_with(head))
+            .skip(2)
+            .take_while(|l| l.starts_with('|'))
+            .map(|l| l.split(" | ").map(|c| c.trim_matches(['|', ' '])).collect())
+            .collect()
+    }
+
+    fn code(cell: &str) -> Vec<&str> {
+        cell.split(", ").map(|c| c.trim_matches('`')).collect()
+    }
+
+    fn sorted(mut names: Vec<&str>) -> Vec<&str> {
+        names.sort_unstable();
+        names
+    }
+
+    fn listed(tools: &[Value]) -> Vec<&str> {
+        sorted(tools.iter().filter_map(|t| t["name"].as_str()).collect())
+    }
+
+    #[test]
+    fn the_docs_name_the_tools_that_exist() {
+        let doc = include_str!("../../../../../docs/tools.md");
+        let sheet = include_str!("../../../../../docs/cheatsheet.md");
+        for (doc, head) in [(doc, "| MCP tool "), (sheet, "| Tool ")] {
+            let named = rows(doc, head)
+                .iter()
+                .map(|r| r[0])
+                .flat_map(code)
+                .collect();
+            assert_eq!(sorted(named), listed(tools()), "{head}");
+        }
+        let short = rows(doc, "| Tool ");
+        let named = short.iter().map(|r| r[0]).flat_map(code).collect();
+        assert_eq!(sorted(named), listed(core_tools()));
+        for row in short {
+            let tool = core_tools()
+                .iter()
+                .find(|t| t["name"] == code(row[0])[0])
+                .unwrap();
+            assert_eq!(sorted(code(row[1])), sorted(known_args(tool)), "{}", row[0]);
+        }
+    }
 }

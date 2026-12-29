@@ -241,15 +241,15 @@
         "outcome": {
           "type": "string",
           "enum": ["succeeded", "failed", "recovered", "stale"],
-          "description": "recovered: a step failed and you found a fix. stale: the steps no longer apply."
+          "description": "recovered: a step failed and you found a fix. stale: the steps no longer apply. failed and stale mark the playbook as out of date."
         },
         "failed_step_id": {
           "type": "string",
-          "description": "Id of the step that failed."
+          "description": "Id of the step that failed. get with the playbook id shows the first step, and get with a step id the next one."
         },
         "recovery": {
           "type": "string",
-          "description": "What made the failed step work."
+          "description": "What made the failed step work. Needs failed_step_id."
         },
         "note": {
           "type": "string",

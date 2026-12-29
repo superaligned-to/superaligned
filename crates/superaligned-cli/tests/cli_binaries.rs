@@ -151,7 +151,10 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
         assert!(raw.contains("extensions:\n"), "{raw}");
         assert!(raw.contains("  superaligned:\n"), "{raw}");
         assert!(raw.contains("type: streamable_http"), "{raw}");
-        assert!(raw.contains("uri: \"http://127.0.0.1:8787/mcp?tools=core\""), "{raw}");
+        assert!(
+            raw.contains("uri: \"http://127.0.0.1:8787/mcp?tools=core\""),
+            "{raw}"
+        );
         assert_eq!(raw.matches("  superaligned:").count(), 1, "{raw}");
         return;
     }
