@@ -392,6 +392,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn new_names_answer_like_the_old_ones() {
+        let sys = temp_sys("same");
+        let dir = Path::new(&sys.home).join(".superaligned");
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            dir.join("worker.toml"),
+            "server_url = \"http://127.0.0.1:1\"\naclp_port = 1\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let url = ["--url", "http://127.0.0.1:1"];
+        for (new, old, url) in [
+            ("doctor --retry", "worker retry", &[][..]),
+            ("status --logs", "worker logs", &[]),
+            (
+                "config embeddings status --json",
+                "embeddings status --json",
+                &url,
+            ),
+            ("list --replaced", "memory replaced", &url),
+            ("show m1 --related", "memory neighbors m1", &url),
+            ("search word", "memory search word", &url),
+            ("graph show", "graph stats", &url),
+            ("graph schema use base", "graph schema bind base", &url),
+            ("playbook stats", "playbooks reuse", &url),
+            ("playbook worked p1", "playbooks verify p1", &url),
+            (
+                "config learning --provider passthrough",
+                "worker setup --provider passthrough",
+                &[],
+            ),
+        ] {
+            let mut said = Vec::new();
+            for line in [new, old] {
+                let args: Vec<&str> = line.split(' ').chain(url.iter().copied()).collect();
+                let res = main_fn(&strs(&args), &sys).await;
+                let text = [res.out, res.err].concat().join("\n");
+                assert!(!text.contains("unknown"), "{line}: {text}");
+                said.push((res.exit_code, text));
+            }
+            assert_eq!(said[0], said[1], "{new}");
+        }
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
     async fn unified_config_flag_works_before_or_after_command_and_help_needs_no_config() {
         let sys = temp_sys("cfg");
         let target = format!("{}/custom.toml", sys.home);
