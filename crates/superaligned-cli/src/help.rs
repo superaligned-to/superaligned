@@ -620,7 +620,7 @@ pub fn page(topic: &str) -> Option<Page> {
                         ("claude-md", "CLAUDE.md files of this project and your home"),
                         ("agents-md", "AGENTS.md files of this project and your home"),
                         ("cursor-rules", "Cursor rules of this project"),
-                        ("skill-md", "SKILL.md files of this project and your home"),
+                        ("skill-md", "SKILL.md files in skills or .agents/skills"),
                         ("<file>...", "Markdown or text files"),
                         ("<file>.sapack.json", "Pack file"),
                     ],
