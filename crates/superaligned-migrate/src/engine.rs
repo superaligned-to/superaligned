@@ -688,8 +688,34 @@ where
     opts.run_id = Some(checkpoint.run_id.clone());
     opts.retry_policy = retry_policy;
 
-    let rebuilt = plan(&opts, &mut on_event).await?;
+    let mut rebuilt = plan(&opts, &mut on_event).await?;
+    for g in &mut checkpoint.graphs {
+        if let Some(snap) = rebuilt
+            .graphs
+            .iter_mut()
+            .find(|s| s.summary.local_graph == g.local_graph)
+        {
+            skip_sent_rows(g, &mut snap.data);
+        }
+    }
     execute_with_checkpoint(&rebuilt, checkpoint, cancel, on_event).await
+}
+
+fn skip_sent_rows(cp: &mut GraphCheckpoint, data: &mut PreparedGraphData) {
+    let is_left = |id: &str| !cp.id_map.contains_key(id);
+    data.entities.sort_by_key(|n| is_left(&n.local_id));
+    data.memories.sort_by_key(|m| is_left(&m.local_id));
+    cp.nodes_cursor = data.entities.partition_point(|n| !is_left(&n.local_id));
+    cp.memories_cursor = data.memories.partition_point(|m| !is_left(&m.local_id));
+    if !cp.links_done {
+        cp.links_cursor = 0;
+        cp.stats.links_added = 0;
+    }
+    if !cp.edges_done {
+        cp.edges_cursor = 0;
+        cp.stats.edges_created = 0;
+        cp.stats.edges_deduplicated = 0;
+    }
 }
 
 async fn execute_with_checkpoint<F>(
