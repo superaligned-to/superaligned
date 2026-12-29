@@ -948,7 +948,7 @@ mod learning {
         let reason = health["learning"]["off_reason"]
             .as_str()
             .unwrap_or_default();
-        assert!(reason.contains("superaligned worker setup"), "{health}");
+        assert!(reason.contains("superaligned config learning"), "{health}");
         worker.stop().await;
 
         assert_eq!(s.read(SPOOL), queued);
@@ -1054,9 +1054,9 @@ mod learning {
 
         let paths = [doc.to_string_lossy().into_owned()];
         let refused = superaligned_worker::import(&cfg, "default", &paths).await;
-        assert!(refused.is_err_and(|e| e.contains("superaligned worker setup")));
+        assert!(refused.is_err_and(|e| e.contains("superaligned config learning")));
         let checked = superaligned_worker::check::probe(&cfg).await;
-        assert!(checked.is_err_and(|e| e.contains("superaligned worker setup")));
+        assert!(checked.is_err_and(|e| e.contains("superaligned config learning")));
         assert!(local.seen().is_empty());
         let _ = std::fs::remove_dir_all(&home);
     }
