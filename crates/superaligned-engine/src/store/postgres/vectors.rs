@@ -12,7 +12,8 @@ use crate::store::schema;
 
 const SYNC_BATCH_MAX: usize = 256;
 const UNSYNCED: &str = "select node_id, model_id, dims, vec, (extract(epoch from updated_at) * 1000000)::bigint \
-from memory_embeddings where emb is null or emb_at is distinct from updated_at limit $1";
+from memory_embeddings where (emb is null or emb_at is distinct from updated_at) \
+and (cardinality($2::text[]) = 0 or node_id = any($2)) limit $1";
 
 pub(super) trait VectorSearch {
     async fn nearest(
@@ -40,7 +41,13 @@ pub(super) trait VectorSearch {
         limit: usize,
     ) -> Result<Vec<EntityVectorHit>, StoreError>;
 
-    async fn sync(&self, client: &Client, schema: &str, limit: usize) -> Result<usize, StoreError>;
+    async fn sync(
+        &self,
+        client: &Client,
+        schema: &str,
+        limit: usize,
+        ids: &[&str],
+    ) -> Result<usize, StoreError>;
 }
 
 pub(super) struct Scan;
@@ -107,10 +114,16 @@ impl VectorSearch for VectorBackend {
         }
     }
 
-    async fn sync(&self, client: &Client, schema: &str, limit: usize) -> Result<usize, StoreError> {
+    async fn sync(
+        &self,
+        client: &Client,
+        schema: &str,
+        limit: usize,
+        ids: &[&str],
+    ) -> Result<usize, StoreError> {
         match self {
-            Self::Scan(s) => s.sync(client, schema, limit).await,
-            Self::Pgvector(p) => p.sync(client, schema, limit).await,
+            Self::Scan(s) => s.sync(client, schema, limit, ids).await,
+            Self::Pgvector(p) => p.sync(client, schema, limit, ids).await,
         }
     }
 }
@@ -294,6 +307,7 @@ impl VectorSearch for Scan {
         _client: &Client,
         _schema: &str,
         _limit: usize,
+        _ids: &[&str],
     ) -> Result<usize, StoreError> {
         Ok(0)
     }
@@ -426,9 +440,18 @@ impl VectorSearch for Pgvector {
             .collect())
     }
 
-    async fn sync(&self, client: &Client, schema: &str, limit: usize) -> Result<usize, StoreError> {
+    async fn sync(
+        &self,
+        client: &Client,
+        schema: &str,
+        limit: usize,
+        ids: &[&str],
+    ) -> Result<usize, StoreError> {
         let lim = i64::try_from(limit.clamp(1, SYNC_BATCH_MAX)).unwrap_or(1);
-        let rows = client.query(UNSYNCED, &[&lim]).await.map_err(store_error)?;
+        let rows = client
+            .query(UNSYNCED, &[&lim, &ids])
+            .await
+            .map_err(store_error)?;
         let mut ids: Vec<String> = Vec::with_capacity(rows.len());
         let mut texts: Vec<String> = Vec::with_capacity(rows.len());
         let mut ats: Vec<i64> = Vec::with_capacity(rows.len());
