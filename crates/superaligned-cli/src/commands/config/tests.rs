@@ -940,16 +940,14 @@ async fn config_restart_flag_invokes_restart_helper_and_surfaces_failures() {
     .await;
     assert_eq!(no_restart.exit_code, 0, "{:?}", no_restart.err);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    if cfg!(unix) {
-        assert!(
-            no_restart
-                .out
-                .join("\n")
-                .contains("next: run superaligned start --again to apply changes"),
-            "{:?}",
-            no_restart.out
-        );
-    }
+    assert!(
+        no_restart
+            .out
+            .join("\n")
+            .contains("next: run superaligned start --again to apply changes"),
+        "{:?}",
+        no_restart.out
+    );
 
     let with_restart = run_config_with_restart(
         &with_worker_cfg(&cfg_str, &["enable", "mid-turn", "--restart"]),
