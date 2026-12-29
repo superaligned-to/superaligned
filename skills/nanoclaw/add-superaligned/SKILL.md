@@ -18,7 +18,7 @@ NanoClaw executes each group's agent (Claude Agent SDK, Codex, or Cursor) inside
 - HTTP API and Streamable HTTP MCP on `:8787` (`/v1/...`, `/mcp`)
 - Optional ACLP lifecycle receiver (`superaligned-worker`) on `:8788` (`/aclp`)
 
-Containers reach the host services through forwarded host URLs and scoped bearer tokens rather than mounting PostgreSQL sockets directly into containers.
+Containers reach the host services through forwarded host URLs and scoped bearer tokens rather than mounting database sockets directly into containers.
 
 ## Step 1: Prepare Superaligned on the Host
 
