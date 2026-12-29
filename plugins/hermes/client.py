@@ -13,6 +13,10 @@ class SuperalignedError(Exception):
     pass
 
 
+class ConflictError(SuperalignedError):
+    pass
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args: Any, **kwargs: Any) -> None:
         return None
@@ -71,6 +75,8 @@ class Client:
             error.close()
             if error.code in (401, 403):
                 raise SuperalignedError("Superaligned refused the token") from None
+            if error.code == 409:
+                raise ConflictError("Superaligned answered with HTTP 409") from None
             raise SuperalignedError(f"Superaligned answered with HTTP {error.code}") from None
         except OSError:
             raise SuperalignedError("Superaligned is not reachable") from None

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -15,7 +16,7 @@ from agent.memory_provider import (
 )
 from agent.secret_scope import get_secret
 
-from .client import Client, SuperalignedError, valid_url
+from .client import Client, ConflictError, SuperalignedError, valid_url
 
 logger = logging.getLogger(__name__)
 
@@ -254,7 +255,11 @@ class SuperalignedMemoryProvider(MemoryProvider):
             }
             operations = [write, {"op": "add_edge", "type": "corrects", "from": "c1", "to": old}]
         result = self._apply(operations)
-        return {"result": result.get("kind"), "id": result.get("id")}
+        kept = result.get("kept_id")
+        if tool_name == "superaligned_correct" and kept and kept != old:
+            with contextlib.suppress(ConflictError):
+                self._apply([{"op": "retract", "target_id": old, "cause": "correction"}])
+        return {"result": result.get("kind"), "id": result.get("id") or kept}
 
     def _apply(self, operations: list[dict[str, Any]]) -> dict[str, Any]:
         answer = self._tool_client.apply(operations, self._session_id)
