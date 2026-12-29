@@ -29,7 +29,10 @@ pub async fn run(argv: &[String]) -> i32 {
     let res = dispatch::main_fn(argv, &sys).await;
     emit(&res);
     if let Some(notice) =
-        commands::update::finish_passive_check(check, env!("CARGO_PKG_VERSION")).await
+        commands::update::finish_passive_check(check, env!("CARGO_PKG_VERSION"), || {
+            commands::update::current_provenance(&sys.home)
+        })
+        .await
     {
         let mut err = std::io::stderr().lock();
         let _ = writeln!(err, "{notice}");

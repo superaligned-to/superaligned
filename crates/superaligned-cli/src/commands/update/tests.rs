@@ -417,11 +417,29 @@ fn help_text_and_passive_cache_rules_behave_as_specified() {
     assert!(!cache_is_fresh(&cache, 1_000_000 + CACHE_TTL_SECS));
 
     assert_eq!(
-        notice_for_versions("0.2.1", "0.3.0"),
+        notice_for_versions("0.2.1", "0.3.0", || Provenance::Standalone),
         Some("Update available: superaligned 0.2.1 -> 0.3.0 (run: superaligned update)".to_owned())
     );
-    assert_eq!(notice_for_versions("0.3.0", "0.3.0"), None);
-    assert_eq!(notice_for_versions("0.4.0", "0.3.0"), None);
+    let unused = || panic!("no notice is shown");
+    assert_eq!(notice_for_versions("0.3.0", "0.3.0", unused), None);
+    assert_eq!(notice_for_versions("0.4.0", "0.3.0", unused), None);
+}
+
+#[test]
+fn update_notice_names_the_command_that_works_for_the_install() {
+    for (provenance, how) in [
+        (Provenance::Standalone, "run: superaligned update"),
+        (Provenance::Homebrew, "run: brew upgrade superaligned"),
+        (Provenance::Desktop, "managed by Superaligned Desktop"),
+        (Provenance::Cargo, "installed via Cargo"),
+    ] {
+        assert_eq!(
+            notice_for_versions("0.2.1", "0.3.0", || provenance),
+            Some(format!(
+                "Update available: superaligned 0.2.1 -> 0.3.0 ({how})"
+            ))
+        );
+    }
 }
 
 #[test]
@@ -818,7 +836,7 @@ async fn passive_check_refreshes_cache_and_emits_notice() {
     let sys = sys_for(&home, Some(&base_url));
 
     let check = start_passive_check(&strs(&["doctor"]), &sys, true);
-    let notice = finish_passive_check(check, "0.2.1").await;
+    let notice = finish_passive_check(check, "0.2.1", || Provenance::Standalone).await;
     assert_eq!(
         notice,
         Some("Update available: superaligned 0.2.1 -> 9.9.9 (run: superaligned update)".to_owned())

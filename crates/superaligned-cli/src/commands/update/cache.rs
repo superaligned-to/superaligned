@@ -5,6 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use superaligned_engine::core::compat::{Env, state_dir};
 
+use super::provenance::Provenance;
 use super::semver::SemVer;
 use super::{
     GITHUB_API_LATEST, build_http_client, fetch_latest_release, release_base_url,
@@ -59,11 +60,18 @@ pub fn cache_is_fresh(cache: &UpdateCache, now_secs: u64) -> bool {
 }
 
 #[must_use]
-pub fn notice_for_versions(current: &str, latest: &str) -> Option<String> {
+pub fn notice_for_versions(
+    current: &str,
+    latest: &str,
+    provenance: impl FnOnce() -> Provenance,
+) -> Option<String> {
     let cur = SemVer::parse(current).ok()?;
     let next = SemVer::parse(latest).ok()?;
     (next > cur).then(|| {
-        format!("Update available: superaligned {cur} -> {next} (run: superaligned update)")
+        format!(
+            "Update available: superaligned {cur} -> {next} ({})",
+            provenance().update_hint()
+        )
     })
 }
 
@@ -161,10 +169,14 @@ pub fn start_passive_check(argv: &[String], sys: &Sys, stderr_is_tty: bool) -> P
     }
 }
 
-pub async fn finish_passive_check(check: PassiveCheck, current: &str) -> Option<String> {
+pub async fn finish_passive_check(
+    check: PassiveCheck,
+    current: &str,
+    provenance: impl FnOnce() -> Provenance,
+) -> Option<String> {
     match check {
         PassiveCheck::Skipped => None,
-        PassiveCheck::Cached(latest) => notice_for_versions(current, &latest),
+        PassiveCheck::Cached(latest) => notice_for_versions(current, &latest, provenance),
         PassiveCheck::Pending {
             fallback,
             started,
@@ -181,7 +193,7 @@ pub async fn finish_passive_check(check: PassiveCheck, current: &str) -> Option<
                     .flatten()
             };
             let latest = fetched.or(fallback)?;
-            notice_for_versions(current, &latest)
+            notice_for_versions(current, &latest, provenance)
         }
     }
 }

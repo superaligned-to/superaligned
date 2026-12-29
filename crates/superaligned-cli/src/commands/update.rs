@@ -430,6 +430,11 @@ impl UpdateRuntime {
     }
 }
 
+#[must_use]
+pub fn current_provenance(home: &str) -> Provenance {
+    detect_provenance(&UpdateRuntime::process().exe, home).provenance
+}
+
 fn refresh_hook_binary(installed_path: &Path, sys: &Sys, exe_suffix: &str) -> Option<String> {
     let staged = installed_path.with_file_name(format!("aclp-hook{exe_suffix}"));
     if !staged.is_file() {
@@ -457,22 +462,10 @@ fn format_check_result(
         return CommandResult::ok(vec![doc.to_string()]);
     }
     let line = if update_available {
-        match provenance {
-            Provenance::Standalone => format!(
-                "superaligned {current} -> {latest} (update available; run: superaligned update)"
-            ),
-            Provenance::Desktop => format!(
-                "superaligned {current} -> {latest} (update available; managed by Superaligned Desktop)"
-            ),
-            Provenance::Homebrew => format!(
-                "superaligned {current} -> {latest} (update available; run: brew upgrade superaligned)"
-            ),
-            Provenance::Cargo => {
-                format!(
-                    "superaligned {current} -> {latest} (update available; installed via Cargo)"
-                )
-            }
-        }
+        format!(
+            "superaligned {current} -> {latest} (update available; {})",
+            provenance.update_hint()
+        )
     } else {
         format!("superaligned {current} is up to date")
     };

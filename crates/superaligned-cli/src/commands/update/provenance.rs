@@ -24,6 +24,16 @@ impl Provenance {
     }
 
     #[must_use]
+    pub const fn update_hint(self) -> &'static str {
+        match self {
+            Self::Desktop => "managed by Superaligned Desktop",
+            Self::Homebrew => "run: brew upgrade superaligned",
+            Self::Cargo => "installed via Cargo",
+            Self::Standalone => "run: superaligned update",
+        }
+    }
+
+    #[must_use]
     pub const fn refusal_message(self) -> Option<&'static str> {
         match self {
             Self::Desktop => Some(
