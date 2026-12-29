@@ -36,6 +36,7 @@ pub const CHECK: &str = "Call schema_get (ontology_get on older servers) once fo
 pub const MAX_CHARS: usize = 24_000;
 pub const MAX_ROUNDS: usize = 24;
 pub const WRITE_NOW: &str = "You are almost out of tool rounds. Write what you found worth keeping with batch now, passing the session_key and agent you were given, then reply with one short line. If nothing is worth keeping, reply without calling tools.";
+const OWN_SERVER: &str = "superaligned_worker";
 const TIMEOUT: Duration = Duration::from_secs(600);
 const TOKEN_ENV: &str = "SUPERALIGNED_MCP_TOKEN";
 const MAX_ERROR_CHARS: usize = 500;
@@ -227,13 +228,17 @@ fn plasma_config_toml(url: &str, authenticated: bool) -> String {
 }
 
 fn matches_named_tool_event(out: &str, tool: &str) -> bool {
-    let prefixes = [
-        format!("mcp__{SERVER}__{tool}"),
-        format!("{SERVER}__{tool}"),
-        format!("{SERVER}_{tool}"),
-        tool.to_owned(),
-    ];
-    for name in &prefixes {
+    let names = [SERVER, OWN_SERVER]
+        .into_iter()
+        .flat_map(|server| {
+            [
+                format!("mcp__{server}__{tool}"),
+                format!("{server}__{tool}"),
+                format!("{server}_{tool}"),
+            ]
+        })
+        .chain([tool.to_owned()]);
+    for name in names {
         for key in ["name", "tool_name", "toolName", "tool"] {
             if out.contains(&format!("\"{key}\":\"{name}\""))
                 || out.contains(&format!("\"{key}\": \"{name}\""))
@@ -570,7 +575,7 @@ pub fn command(
                 server["headers"] = json!({"Authorization": format!("Bearer {t}")});
             }
             let p = dir.join(".agents").join("mcp_config.json");
-            write_private_file(&p, &json!({"mcpServers": {SERVER: server}}).to_string())?;
+            write_private_file(&p, &json!({"mcpServers": {OWN_SERVER: server}}).to_string())?;
             cmd.args([
                 "--input-format",
                 "stream-json",
@@ -614,7 +619,7 @@ pub fn command(
                 server["headers"] = json!({"Authorization": format!("Bearer {t}")});
             }
             let p = dir.join(".cursor").join("mcp.json");
-            write_private_file(&p, &json!({"mcpServers": {SERVER: server}}).to_string())?;
+            write_private_file(&p, &json!({"mcpServers": {OWN_SERVER: server}}).to_string())?;
             cmd.args(["-p", "--output-format", "stream-json", "--force"]);
         }
         HarnessKind::Amp => {
@@ -2455,7 +2460,7 @@ mod tests {
         .unwrap_or_default();
         assert_eq!(
             agy_cfg,
-            json!({"mcpServers": {"superaligned": {"serverUrl": "http://127.0.0.1:8787/mcp", "headers": {"Authorization": "Bearer tok"}}}})
+            json!({"mcpServers": {"superaligned_worker": {"serverUrl": "http://127.0.0.1:8787/mcp", "headers": {"Authorization": "Bearer tok"}}}})
         );
         assert_eq!(env(&envs, "SUPERALIGNED_TOKEN"), Some(&None));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2505,7 +2510,14 @@ mod tests {
         let (args, _envs, dir) = built(HarnessKind::Cursor, Some("tok"));
         assert_eq!(args[0], "agent");
         assert_eq!(after(&args, "--output-format"), "stream-json");
-        assert!(dir.join(".cursor/mcp.json").is_file());
+        let cursor_cfg: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join(".cursor/mcp.json")).unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        assert_eq!(
+            cursor_cfg,
+            json!({"mcpServers": {"superaligned_worker": {"url": "http://127.0.0.1:8787/mcp", "headers": {"Authorization": "Bearer tok"}}}})
+        );
         let _ = std::fs::remove_dir_all(&dir);
 
         let (args, _envs, dir) = built(HarnessKind::Amp, None);
@@ -2590,6 +2602,11 @@ mod tests {
         assert!(called(
             &h(HarnessKind::Cursor),
             r#"{"type":"tool_use","tool_name":"superaligned_schema_get"}"#,
+            t
+        ));
+        assert!(called(
+            &h(HarnessKind::Cursor),
+            r#"{"type":"tool_use","name":"mcp__superaligned_worker__schema_get"}"#,
             t
         ));
         assert!(!called(
