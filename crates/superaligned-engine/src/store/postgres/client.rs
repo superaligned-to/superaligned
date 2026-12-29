@@ -1,5 +1,11 @@
+use std::future::Future;
+use std::pin::pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use futures_util::TryStreamExt;
 use tokio_postgres::types::{ToSql, Type};
-use tokio_postgres::{Error, Row, RowStream};
+use tokio_postgres::{Error, NoTls, Row};
+use tokio_postgres_rustls::MakeRustlsConnect;
 
 pub(crate) trait Scalar {
     const TYPE: Type;
@@ -71,19 +77,50 @@ fn typed<'a>(params: &[&'a dyn Param]) -> Vec<(&'a (dyn ToSql + Sync), Type)> {
         .collect()
 }
 
-pub(crate) struct Client(tokio_postgres::Client);
+pub(crate) struct Client {
+    raw: tokio_postgres::Client,
+    tls: Option<MakeRustlsConnect>,
+    open: AtomicUsize,
+}
 
 impl Client {
-    pub(crate) fn new(raw: tokio_postgres::Client) -> Self {
-        Self(raw)
+    pub(crate) fn new(raw: tokio_postgres::Client, tls: Option<MakeRustlsConnect>) -> Self {
+        Self {
+            raw,
+            tls,
+            open: AtomicUsize::new(0),
+        }
+    }
+
+    async fn run<T>(&self, statement: impl Future<Output = Result<T, Error>>) -> Result<T, Error> {
+        self.open.fetch_add(1, Ordering::SeqCst);
+        let out = statement.await;
+        self.open.fetch_sub(1, Ordering::SeqCst);
+        out
+    }
+
+    pub(crate) fn is_busy(&self) -> bool {
+        self.open.load(Ordering::SeqCst) > 0
+    }
+
+    pub(crate) fn cancel(&self) -> impl Future<Output = ()> + use<> {
+        let token = self.raw.cancel_token();
+        let tls = self.tls.clone();
+        async move {
+            let _ = match tls {
+                Some(tls) => token.cancel_query(tls).await,
+                None => token.cancel_query(NoTls).await,
+            };
+        }
     }
 
     pub(crate) async fn query(&self, sql: &str, params: &[&dyn Param]) -> Result<Vec<Row>, Error> {
-        self.0.query_typed(sql, &typed(params)).await
+        self.run(self.raw.query_typed(sql, &typed(params))).await
     }
 
     pub(crate) async fn query_one(&self, sql: &str, params: &[&dyn Param]) -> Result<Row, Error> {
-        self.0.query_typed_one(sql, &typed(params)).await
+        self.run(self.raw.query_typed_one(sql, &typed(params)))
+            .await
     }
 
     pub(crate) async fn query_opt(
@@ -91,27 +128,36 @@ impl Client {
         sql: &str,
         params: &[&dyn Param],
     ) -> Result<Option<Row>, Error> {
-        self.0.query_typed_opt(sql, &typed(params)).await
+        self.run(self.raw.query_typed_opt(sql, &typed(params)))
+            .await
     }
 
-    pub(crate) async fn query_raw(
+    pub(crate) async fn each(
         &self,
         sql: &str,
         params: &[&dyn Param],
-    ) -> Result<RowStream, Error> {
-        self.0.query_typed_raw(sql, typed(params)).await
+        mut visit: impl FnMut(&Row),
+    ) -> Result<(), Error> {
+        self.run(async {
+            let mut rows = pin!(self.raw.query_typed_raw(sql, typed(params)).await?);
+            while let Some(row) = rows.try_next().await? {
+                visit(&row);
+            }
+            Ok(())
+        })
+        .await
     }
 
     pub(crate) async fn execute(&self, sql: &str, params: &[&dyn Param]) -> Result<u64, Error> {
-        self.0.execute_typed(sql, &typed(params)).await
+        self.run(self.raw.execute_typed(sql, &typed(params))).await
     }
 
     pub(crate) async fn batch_execute(&self, sql: &str) -> Result<(), Error> {
-        self.0.batch_execute(sql).await
+        self.run(self.raw.batch_execute(sql)).await
     }
 
     pub(crate) fn is_closed(&self) -> bool {
-        self.0.is_closed()
+        self.raw.is_closed()
     }
 }
 
@@ -126,7 +172,7 @@ mod tests {
             return;
         };
         let (raw, driver) = crate::store::tests_support::connect(&url).await;
-        let client = Client::new(raw);
+        let client = Client::new(raw, None);
         let (text, none, bytes) = ("a".to_owned(), None::<&str>, [1_u8, 2].as_slice());
         let (texts, options) = (vec!["a", "b"], vec![Some("a".to_owned()), None]);
         let (empty, ints): (&[String], &Vec<i64>) = (&[], &vec![1]);

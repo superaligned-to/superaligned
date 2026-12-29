@@ -772,3 +772,63 @@ async fn a_rolled_back_transaction_leaves_its_connection_in_the_right_graph() {
     assert_eq!(graphs.drop_graph("there").await.ok(), Some(true));
     finish(&url, &schema, here).await;
 }
+
+#[tokio::test]
+async fn a_statement_that_was_given_up_does_not_hold_up_the_next_one() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let backend = store.backend();
+    let limit = std::time::Duration::from_millis(200);
+    let sql = format!(
+        "select repeat('x', 100000), pg_sleep(n * 20)::text \
+from generate_series(0, 1) n where '{schema}' <> ''"
+    );
+    let client = async || {
+        backend
+            .work_client()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let one = async || {
+        let work = client().await;
+        work.client()
+            .query("select 1", &[])
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    };
+    one().await;
+    let live = backend.pool.live_connections();
+    one().await;
+    assert_eq!(backend.pool.live_connections(), live);
+
+    let work = client().await;
+    let query = async {
+        let work = work;
+        work.client().query(&sql, &[]).await.map(|_| ())
+    };
+    assert!(tokio::time::timeout(limit, query).await.is_err());
+    let mut seen = 0;
+    let work = client().await;
+    let stream = async {
+        let work = work;
+        super::vectors::Scan::stream(work.client(), &sql, &[], |_| seen += 1).await
+    };
+    assert!(tokio::time::timeout(limit, stream).await.is_err());
+    assert_eq!(seen, 1);
+    tokio::time::timeout(std::time::Duration::from_secs(1), one())
+        .await
+        .unwrap_or_else(|_| panic!("the next statement waited"));
+
+    let running = "select count(*) from pg_stat_activity where state = 'active' \
+and pid <> pg_backend_pid() and query like '%pg_sleep(n * 20)%' and strpos(query, $1) > 0";
+    for _ in 0..25 {
+        if count(&store, running, &schema).await == 0 {
+            break;
+        }
+        tokio::time::sleep(limit).await;
+    }
+    assert_eq!(count(&store, running, &schema).await, 0);
+    finish(&url, &schema, store).await;
+}
