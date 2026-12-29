@@ -1,6 +1,6 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use tokio_postgres::error::SqlState;
@@ -191,9 +191,11 @@ pub struct Standing {
     pub identity: String,
 }
 
+type Slot = Arc<tokio::sync::Mutex<Option<PostgresStore>>>;
+
 pub struct Graphs {
     default: PostgresStore,
-    open: tokio::sync::Mutex<HashMap<String, PostgresStore>>,
+    open: std::sync::Mutex<HashMap<String, Slot>>,
 }
 
 impl Graphs {
@@ -201,8 +203,19 @@ impl Graphs {
     pub fn new(default: PostgresStore) -> Self {
         Self {
             default,
-            open: tokio::sync::Mutex::new(HashMap::new()),
+            open: std::sync::Mutex::default(),
         }
+    }
+
+    fn slot(&self, name: &str) -> Slot {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(slot) = open.get(name) {
+            return Arc::clone(slot);
+        }
+        open.retain(|_, slot| {
+            Arc::strong_count(slot) > 1 || slot.try_lock().is_ok_and(|store| store.is_some())
+        });
+        Arc::clone(open.entry(name.to_owned()).or_default())
     }
 
     fn effective_schema(
@@ -338,7 +351,8 @@ impl Graphs {
         let _ = graph_schema(self.default.schema(), name)?;
         let (onto_graph, onto_rev, schemaless) = encode_binding(binding);
         let onto_graph = onto_graph.map(str::to_owned);
-        let mut open = self.open.lock().await;
+        let slot = self.slot(name);
+        let mut open = slot.lock().await;
         let backend = self.default.backend();
         let lock_key = catalog_lock_key(self.default.schema());
         let schema = backend
@@ -375,15 +389,16 @@ impl Graphs {
             })
             .await?;
         let store = self.sibling(name, schema).await?;
-        open.insert(name.to_owned(), store.clone());
+        *open = Some(store.clone());
         Ok(store)
     }
 
     pub async fn open_graph(&self, name: &str) -> Result<Option<PostgresStore>, StoreError> {
         let _ = graph_schema(self.default.schema(), name)?;
-        let mut open = self.open.lock().await;
-        if let Some(store) = open.get(name) {
-            return Ok(Some(store.clone()));
+        let slot = self.slot(name);
+        let mut open = slot.lock().await;
+        if open.is_some() {
+            return Ok(open.clone());
         }
         let Some(row) = self
             .default
@@ -400,12 +415,12 @@ impl Graphs {
         let stored_schema: Option<String> = row.get(5);
         let schema = self.effective_schema(name, stored_schema.as_deref())?;
         let store = self.sibling(name, schema).await?;
-        open.insert(name.to_owned(), store.clone());
+        *open = Some(store.clone());
         Ok(Some(store))
     }
 
     pub async fn forget(&self, name: &str) {
-        self.open.lock().await.remove(name);
+        self.slot(name).lock().await.take();
     }
 
     pub async fn update_graph(
@@ -418,7 +433,13 @@ impl Graphs {
         if let Some(target) = new_name {
             let _ = graph_schema(self.default.schema(), target)?;
         }
-        let mut open = self.open.lock().await;
+        let target = new_name.filter(|target| *target != name);
+        let mut names: Vec<&str> = std::iter::once(name).chain(target).collect();
+        names.sort_unstable();
+        let mut open = Vec::new();
+        for name in names {
+            open.push(self.slot(name).lock_owned().await);
+        }
         let backend = self.default.backend();
         let lock_key = catalog_lock_key(self.default.schema());
         let updated = backend
@@ -448,9 +469,7 @@ impl Graphs {
                     ));
                 }
                 let mut active_name = name.to_owned();
-                if let Some(target) = new_name
-                    && target != name
-                {
+                if let Some(target) = target {
                     if client
                         .query_opt(SELECT_GRAPH, &[&target])
                         .await
@@ -523,17 +542,13 @@ impl Graphs {
                 Ok(after.as_ref().map(graph_of))
             })
             .await?;
-        if updated.is_some() && new_name.is_some_and(|target| target != name) {
-            if let Some(old_store) = open.remove(name)
-                && !old_store.backend().owns_pool
-            {
-                old_store.close().await?;
-            }
-            if let Some(target) = new_name
-                && let Some(stale) = open.remove(target)
-                && !stale.backend().owns_pool
-            {
-                stale.close().await?;
+        if updated.is_some() && target.is_some() {
+            for mut store in open {
+                if let Some(store) = store.take()
+                    && !store.backend().owns_pool
+                {
+                    store.close().await?;
+                }
             }
         }
         Ok(updated)
@@ -541,7 +556,8 @@ impl Graphs {
 
     pub async fn drop_graph(&self, name: &str) -> Result<bool, StoreError> {
         let _ = graph_schema(self.default.schema(), name)?;
-        let mut open = self.open.lock().await;
+        let slot = self.slot(name);
+        let mut open = slot.lock().await;
         let backend = self.default.backend();
         let lock_key = catalog_lock_key(self.default.schema());
         let dropped_schema = backend
@@ -595,7 +611,7 @@ impl Graphs {
             })
             .await?;
         if dropped_schema.is_some() {
-            if let Some(store) = open.remove(name)
+            if let Some(store) = open.take()
                 && !store.backend().owns_pool
             {
                 store.close().await?;

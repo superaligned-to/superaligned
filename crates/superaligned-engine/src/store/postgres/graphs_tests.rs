@@ -832,3 +832,77 @@ and pid <> pg_backend_pid() and query like '%pg_sleep(n * 20)%' and strpos(query
     assert_eq!(count(&store, running, &schema).await, 0);
     finish(&url, &schema, store).await;
 }
+
+#[tokio::test]
+async fn opening_a_graph_does_not_hold_up_the_others() {
+    let Some((url, schema)) = target() else {
+        return;
+    };
+    let store = open(&url, &schema).await;
+    let graphs = std::sync::Arc::new(Graphs::new(store.clone()));
+    for name in ["slow", "ready"] {
+        graphs
+            .create_graph(name)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    graphs.forget("slow").await;
+
+    let (raw, driver) = crate::store::tests_support::connect(&url).await;
+    raw.batch_execute(&format!(
+        "begin; lock table {schema}_g_slow.schema_version in access exclusive mode"
+    ))
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    let start = || {
+        let graphs = std::sync::Arc::clone(&graphs);
+        tokio::spawn(async move { graphs.open_graph("slow").await })
+    };
+    let openers = [start(), start()];
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let ready = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        graphs.open_graph("ready"),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("the open graph waited for the other one"))
+    .unwrap_or_else(|e| panic!("{e}"));
+    assert!(ready.is_some());
+    assert!(openers.iter().all(|opener| !opener.is_finished()));
+
+    let forgetting = std::sync::Arc::clone(&graphs);
+    let forgetting = tokio::spawn(async move { forgetting.forget("slow").await });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    raw.batch_execute("rollback")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut opened = Vec::new();
+    for opener in openers {
+        let found = opener
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        opened.push(found.unwrap_or_else(|| panic!("the graph exists")));
+    }
+    assert!(std::sync::Arc::ptr_eq(
+        &opened[0].storage.backend,
+        &opened[1].storage.backend
+    ));
+    forgetting.await.unwrap_or_else(|e| panic!("{e}"));
+    let again = graphs
+        .open_graph("slow")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("the graph exists"));
+    assert!(!std::sync::Arc::ptr_eq(
+        &opened[0].storage.backend,
+        &again.storage.backend
+    ));
+
+    drop(raw);
+    let _ = driver.await;
+    for name in ["slow", "ready"] {
+        assert_eq!(graphs.drop_graph(name).await.ok(), Some(true));
+    }
+    finish(&url, &schema, store).await;
+}

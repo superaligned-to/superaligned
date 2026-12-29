@@ -144,17 +144,18 @@ impl GraphServicesInner {
         let key = (ontology_graph.to_owned(), revision);
         let not_found =
             || Fault::not_found(format!("schema graph {ontology_graph} does not exist"));
-        let standing = self
-            .graphs
-            .standing(ontology_graph)
-            .await?
-            .ok_or_else(not_found)?;
-        let store = self
-            .graphs
-            .open_graph(ontology_graph)
-            .await?
-            .ok_or_else(not_found)?;
-        let current_rev = store.storage().revision().await?;
+        let current = async {
+            let store = self
+                .graphs
+                .open_graph(ontology_graph)
+                .await?
+                .ok_or_else(not_found)?;
+            let revision = store.storage().revision().await?;
+            Ok::<_, Fault>((store, revision))
+        };
+        let (standing, current) = tokio::join!(self.graphs.standing(ontology_graph), current);
+        let standing = standing?.ok_or_else(not_found)?;
+        let (store, current_rev) = current?;
         if let Some(hit) = self
             .ontology_cache
             .read()
@@ -203,16 +204,19 @@ impl GraphServicesInner {
         let Some((svc, standing)) = self.held(name) else {
             return Ok(None);
         };
-        let now = self.graphs.standing(name).await?;
-        if now.as_ref() == Some(&standing) {
-            let fresh = match &standing.graph.ontology_ref {
+        let compiled = async {
+            match &standing.graph.ontology_ref {
                 GraphOntology::Pinned(r) => {
-                    let compiled = self.compiled_ontology(&r.graph, r.revision).await?;
-                    Arc::ptr_eq(&compiled, &svc.ontology)
+                    Some(self.compiled_ontology(&r.graph, r.revision).await)
                 }
-                _ => true,
-            };
-            if fresh {
+                _ => None,
+            }
+        };
+        let (now, compiled) = tokio::join!(self.graphs.standing(name), compiled);
+        let now = now?;
+        if now.as_ref() == Some(&standing) {
+            let compiled = compiled.transpose()?;
+            if compiled.is_none_or(|compiled| Arc::ptr_eq(&compiled, &svc.ontology)) {
                 return Ok(Some(svc));
             }
         }
@@ -1244,6 +1248,42 @@ mod tests {
             Some(Fault::not_found(format!("graph {name} does not exist")))
         );
         assert!(b.held_names().iter().all(|held| held != &name));
+    }
+
+    async fn new_pinned_graph(services: &GraphServices) -> (String, String) {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let (name, schema) = (format!("g{}", &id[..12]), format!("s{}", &id[..12]));
+        services
+            .create_ontology_graph(&schema)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let pin = CreateGraphOntology::Ref {
+            graph: schema.clone(),
+            revision: None,
+        };
+        services
+            .create_graph(&name, pin)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        (name, schema)
+    }
+
+    #[tokio::test]
+    async fn a_graph_that_was_dropped_with_its_schema_is_the_one_reported_missing() {
+        let dir = temp_dir("memory-graph-pinned-drop-");
+        let (_graphs_a, a) = open_limited(&dir, OpenLimits::default()).await;
+        let (_graphs_b, b) = open_limited(&dir, OpenLimits::default()).await;
+        let (name, schema) = new_pinned_graph(&a).await;
+        let held = service(&b, &name).await;
+        assert!(Arc::ptr_eq(&held, &service(&b, &name).await));
+
+        for graph in [&name, &schema] {
+            assert!(a.drop_graph(graph).await.unwrap_or_else(|e| panic!("{e}")));
+        }
+        assert_eq!(
+            b.get(&name).await.err(),
+            Some(Fault::not_found(format!("graph {name} does not exist")))
+        );
     }
 
     #[tokio::test]
