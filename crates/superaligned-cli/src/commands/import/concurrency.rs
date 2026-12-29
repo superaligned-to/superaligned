@@ -7,7 +7,7 @@ use tokio::task::JoinSet;
 
 use super::{
     Applied, CheckpointEntry, CheckpointMap, ExecutionMode, ImportItem, ItemKind, apply_item,
-    retract_dropped, save_checkpoint,
+    checkpoint_key, imported_entry, retract_dropped, save_checkpoint,
 };
 use crate::http::client;
 
@@ -132,12 +132,11 @@ struct Dropped {
 fn record_import(
     checkpoint: &mut CheckpointMap,
     item: &ImportItem,
+    server: &str,
     graph: &str,
     applied: Option<Applied>,
 ) -> Vec<String> {
-    let previous = checkpoint
-        .get(&item.source_key)
-        .filter(|e| e.graph == graph)
+    let previous = imported_entry(checkpoint, item, server, graph)
         .map(|e| (e.written.clone(), e.shared.clone()))
         .unwrap_or_default();
     let mut dropped = Vec::new();
@@ -160,8 +159,9 @@ fn record_import(
             (written, shared)
         }
     };
+    checkpoint.remove(&item.source_key);
     checkpoint.insert(
-        item.source_key.clone(),
+        checkpoint_key(item, server),
         CheckpointEntry {
             sha256: if dropped.is_empty() {
                 item.sha256.clone()
@@ -189,11 +189,13 @@ async fn retract_all_dropped(
         return Vec::new();
     };
     let mut failures = Vec::new();
+    let server = mode.server();
     for Dropped { idx, item, ids } in dropped {
+        let own_key = checkpoint_key(&item, &server);
         let mut failed = None;
         for id in &ids {
             let used_elsewhere = checkpoint.iter().any(|(key, e)| {
-                *key != item.source_key
+                *key != own_key
                     && e.graph == graph
                     && (e.written.contains(id) || e.shared.contains(id))
             });
@@ -204,7 +206,7 @@ async fn retract_all_dropped(
                 failed = Some(e);
                 break;
             }
-            if let Some(entry) = checkpoint.get_mut(&item.source_key) {
+            if let Some(entry) = checkpoint.get_mut(&own_key) {
                 entry.written.retain(|w| w != id);
             }
         }
@@ -217,7 +219,7 @@ async fn retract_all_dropped(
                 ),
             )),
             None => {
-                if let Some(entry) = checkpoint.get_mut(&item.source_key) {
+                if let Some(entry) = checkpoint.get_mut(&own_key) {
                     entry.sha256.clone_from(&item.sha256);
                 }
             }
@@ -255,6 +257,7 @@ pub(super) async fn execute_pending_items(
     };
     let shared_mode = Arc::new(mode.clone());
     let shared_graph: Arc<str> = Arc::from(target_graph);
+    let server = mode.server();
 
     let mut window = AdaptiveWindow::new(effective);
     let mut join_set: JoinSet<Joined> = JoinSet::new();
@@ -271,9 +274,7 @@ pub(super) async fn execute_pending_items(
             let task_mode = Arc::clone(&shared_mode);
             let task_graph = Arc::clone(&shared_graph);
             let task_http = shared_http.clone();
-            let previous = checkpoint
-                .get(&item.source_key)
-                .filter(|e| e.graph == target_graph)
+            let previous = imported_entry(checkpoint, &item, &server, target_graph)
                 .map(|e| e.written.clone())
                 .unwrap_or_default();
             join_set.spawn(async move {
@@ -299,7 +300,7 @@ pub(super) async fn execute_pending_items(
                     ItemKind::Doc => imported_docs += 1,
                     ItemKind::Session => imported_sessions += 1,
                 }
-                let ids = record_import(checkpoint, &item, target_graph, applied);
+                let ids = record_import(checkpoint, &item, &server, target_graph, applied);
                 if let Err(e) = save_checkpoint(ckpt_path, checkpoint) {
                     indexed_failures.push((
                         idx,
@@ -407,12 +408,14 @@ mod tests {
             bin: "superaligned-worker".to_owned(),
             worker_config: PathBuf::from("/tmp/worker.toml"),
             provider: "openai".to_owned(),
+            server_url: "http://127.0.0.1:8787".to_owned(),
             server_override: None,
         };
         let harness = ExecutionMode::Worker {
             bin: "superaligned-worker".to_owned(),
             worker_config: PathBuf::from("/tmp/worker.toml"),
             provider: "claude-code".to_owned(),
+            server_url: "http://127.0.0.1:8787".to_owned(),
             server_override: None,
         };
 
