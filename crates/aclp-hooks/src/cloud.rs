@@ -311,8 +311,8 @@ pub fn set_active(home: impl AsRef<Path>, active: bool) -> Result<Option<CloudPr
     };
     profile.active = active;
     profile.url = profile.settled_url();
-    move_worker(home, &profile.url)?;
     write(home, &profile)?;
+    let _ = move_worker(home, &profile.url);
     Ok(Some(profile))
 }
 
@@ -321,8 +321,9 @@ pub fn save(home: impl AsRef<Path>, profile: &CloudProfile) -> Result<PathBuf, S
     let _guard = lock(home)?;
     let mut profile = profile.cleaned()?;
     profile.url = profile.settled_url();
-    move_worker(home, &profile.url)?;
-    write(home, &profile)
+    let path = write(home, &profile)?;
+    let _ = move_worker(home, &profile.url);
+    Ok(path)
 }
 
 pub fn remove(home: impl AsRef<Path>) -> Result<bool, String> {
@@ -1129,6 +1130,39 @@ mod tests {
         std::fs::write(&path, "not valid [ toml\n").unwrap_or_else(|e| panic!("{e}"));
         save(&home, &signed_in(LEGACY_CLOUD_URL, "access")).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(read(), "not valid [ toml\n");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_worker_toml_that_cannot_be_written_never_loses_the_sign_in() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let home = temp_home("worker-locked");
+        let (dir, locked) = (home.join(".superaligned"), home.join("locked"));
+        let mode = |bits: u32| {
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(bits))
+                .unwrap_or_else(|e| panic!("{e}"));
+        };
+        for path in [&dir, &locked] {
+            std::fs::create_dir_all(path).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let toml = format!("server_url = \"{LEGACY_CLOUD_URL}\"\n");
+        std::fs::write(locked.join("worker.toml"), toml).unwrap_or_else(|e| panic!("{e}"));
+        std::os::unix::fs::symlink(locked.join("worker.toml"), dir.join("worker.toml"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        mode(0o500);
+
+        let saved = save(&home, &signed_in(LEGACY_CLOUD_URL, "access"));
+        let kept = load(&home).map(|p| (p.url, p.token));
+        let set = set_active(&home, false);
+        mode(0o700);
+
+        assert!(saved.is_ok());
+        assert_eq!(
+            kept,
+            Some((DEFAULT_CLOUD_URL.to_owned(), "access".to_owned()))
+        );
+        assert!(set.is_ok_and(|p| p.is_some_and(|p| !p.active)));
         let _ = std::fs::remove_dir_all(&home);
     }
 }

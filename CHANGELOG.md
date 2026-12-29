@@ -17,9 +17,9 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 ### Changes
 
 - **cloud:** Superaligned Cloud is now at `https://platform.superaligned.to`. `superaligned login`, `superaligned use cloud` and `superaligned use local` change a saved `https://app.superaligned.to` to it, for the worker too. You stay signed in, and the old address keeps working. A sign-in of the desktop app keeps its address until the app changes it
-- **worker:** A worker of an older version that still runs after `superaligned login` needs a restart. `superaligned update` and `superaligned use cloud` restart the background worker
+- **worker:** A worker of an older version that still runs after `superaligned login` needs a restart. `superaligned update` and `superaligned use cloud` restart the background worker. If OpenClaw is connected, run `superaligned use cloud` after `superaligned login`
 - **cloud:** Both addresses count as the same cloud. Files you already imported are not imported again, and `superaligned migrate cloud --resume` accepts either address
-- **connect:** Agents with their own sign-in, such as Claude Code and Codex, may ask you to sign in again at the new address. When `superaligned use cloud` changes the address, it shows how
+- **connect:** Agents with their own sign-in, such as Claude Code and Codex, may ask you to sign in again at the new address
 
 ## [0.6.45] - 2026-12-29
 
