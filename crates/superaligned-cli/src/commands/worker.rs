@@ -1151,7 +1151,7 @@ pub(crate) async fn run_setup(
     let provider_choice = if args.is_empty() {
         if !is_interactive(&sys.env) {
             let mut err = vec![
-                "worker setup requires an interactive TTY or explicit flags (e.g. --provider openai --llm-base-url <url> --llm-model <model>)"
+                "config learning needs a terminal or explicit flags (e.g. --provider openai --llm-base-url <url> --llm-model <model>)"
                     .to_owned(),
             ];
             err.extend(worker_setup_usage());

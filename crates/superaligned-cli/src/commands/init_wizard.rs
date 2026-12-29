@@ -666,7 +666,7 @@ fn prompt_failure(err: PromptError) -> CommandResult {
         PromptError::Cancelled => CommandResult {
             exit_code: 130,
             out: Vec::new(),
-            err: vec!["worker setup cancelled".to_owned()],
+            err: vec!["config learning cancelled".to_owned()],
         },
         PromptError::Io(e) => CommandResult::fail(vec![e.to_string()]),
     }
@@ -696,7 +696,7 @@ pub(crate) async fn choose_worker_provider(
     _sys: &Sys,
 ) -> Result<WorkerProviderChoice, CommandResult> {
     Err(CommandResult::fail(vec![
-        "interactive worker setup requires a Unix TTY; pass --provider".to_owned(),
+        "config learning asks questions only on macOS and Linux; pass --provider".to_owned(),
     ]))
 }
 
