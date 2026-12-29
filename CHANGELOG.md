@@ -12,6 +12,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 ### Fixes
 
 - **worker:** Sessions of OpenCode 2 are learned. Superaligned got the prompts but never the answers, and it took the project from the wrong folder. After the update, restart OpenCode once
+- **server:** The log names the tool that an agent called, so that a slow one can be found. It never holds what the agent sent
 
 ## [0.6.45] - 2026-12-29
 

@@ -339,6 +339,7 @@ impl<G: Auth> Server<G> {
                 _ => "other",
             }
         };
+        log::set_tool(metric_tool);
         if let Some(tool) = known_tool {
             let need = match need_of(tool) {
                 Some(need) => need,

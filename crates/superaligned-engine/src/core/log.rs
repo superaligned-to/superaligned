@@ -39,6 +39,7 @@ pub struct Scope {
     pub id: String,
     pub trace_id: Option<String>,
     pub span_id: Option<String>,
+    pub tool: Option<String>,
 }
 
 impl Scope {
@@ -48,6 +49,7 @@ impl Scope {
             id,
             trace_id: None,
             span_id: None,
+            tool: None,
         }
     }
 
@@ -57,6 +59,7 @@ impl Scope {
             id,
             trace_id: Some(trace_id),
             span_id: Some(span_id),
+            tool: None,
         }
     }
 }
@@ -80,6 +83,14 @@ pub fn scoped<T>(slot: &mut Option<Scope>, f: impl FnOnce() -> T) -> T {
 #[must_use]
 pub fn request_id() -> Option<String> {
     SCOPE.with(|c| c.borrow().as_ref().map(|sc| sc.id.clone()))
+}
+
+pub fn set_tool(name: &str) {
+    SCOPE.with(|c| {
+        if let Some(scope) = c.borrow_mut().as_mut() {
+            scope.tool = Some(name.to_owned());
+        }
+    });
 }
 
 static LEVEL: AtomicU8 = AtomicU8::new(Level::Info as u8);
@@ -114,20 +125,19 @@ fn emit(level: Level, component: &str, msg: &str, fields: &[(&str, Value)]) {
         };
         entries.insert((*k).to_owned(), v);
     }
-    let scoped_ids = SCOPE.with(|c| {
-        c.borrow()
-            .as_ref()
-            .map(|sc| (sc.id.clone(), sc.trace_id.clone(), sc.span_id.clone()))
+    SCOPE.with(|c| {
+        let scope = c.borrow();
+        let Some(sc) = scope.as_ref() else { return };
+        let mut put = |key: &str, val: Option<&String>| {
+            if let Some(val) = val {
+                entries.insert(key.to_owned(), Value::String(val.clone()));
+            }
+        };
+        put("request_id", Some(&sc.id));
+        put("trace_id", sc.trace_id.as_ref());
+        put("span_id", sc.span_id.as_ref());
+        put("tool", sc.tool.as_ref());
     });
-    if let Some((id, trace_id, span_id)) = scoped_ids {
-        entries.insert("request_id".to_owned(), Value::String(id));
-        if let Some(tid) = trace_id {
-            entries.insert("trace_id".to_owned(), Value::String(tid));
-        }
-        if let Some(sid) = span_id {
-            entries.insert("span_id".to_owned(), Value::String(sid));
-        }
-    }
     let line = Value::Object(entries).to_string();
     let sink = match SINK.lock() {
         Ok(g) => *g,
@@ -233,9 +243,13 @@ mod tests {
         set_level(Level::Info);
         scoped(&mut slot, || {
             info("core", "traced", &[]);
+            set_tool("search");
         });
+        scoped(&mut slot, || info("core", "later", &[]));
         let lines = take();
-        assert_eq!(lines.len(), 1);
+        assert_eq!(lines.len(), 2);
+        assert!(!lines[0].contains("\"tool\""), "{}", lines[0]);
+        assert!(lines[1].contains("\"tool\":\"search\""), "{}", lines[1]);
         assert!(lines[0].contains("\"request_id\":\"r1\""), "{}", lines[0]);
         assert!(
             lines[0].contains("\"trace_id\":\"4bf92f3577b34da6a3ce929d0e0e4736\""),
