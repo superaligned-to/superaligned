@@ -10,11 +10,12 @@ use superaligned_engine::core::compat::{env_value, state_dir};
 use superaligned_migrate::operations_hash;
 
 use crate::args::has;
-use crate::cloud::{Bearer, same_origin, send_failure};
+use crate::cloud::{Bearer, origin_of, same_origin, send_failure};
 use crate::commands::service::find_worker_binary;
 use crate::commands::tool::{base_of, token_of};
 use crate::commands::worker::{WorkerConfigSummary, load_worker_config_summary};
 use crate::graph_state::{active_graph, parse_graph_name};
+use crate::harness::settings::read_settings;
 use crate::http::client;
 use crate::install_paths::hook_binary_path;
 use crate::private_file::write_private;
@@ -29,6 +30,8 @@ pub use concurrency::{effective_concurrency, is_throttle_error};
 const MAX_CHUNK_CHARS: usize = 16_000;
 const MAX_OPS_PER_BATCH: usize = 25;
 const APPLY_TIMEOUT: Duration = Duration::from_secs(60);
+const IMPORT_AGAIN_HINT: &str =
+    "nothing new to import; add --reset-checkpoint to import these items again";
 
 pub fn import_usage() -> Vec<String> {
     crate::help::for_topic("import")
@@ -1123,6 +1126,7 @@ enum ExecutionMode {
         bin: String,
         worker_config: PathBuf,
         provider: String,
+        server_url: String,
         server_override: Option<String>,
     },
     Passthrough {
@@ -1139,6 +1143,11 @@ impl ExecutionMode {
                 format!("passthrough direct apply ({server_url})")
             }
         }
+    }
+
+    fn server(&self) -> String {
+        let (Self::Worker { server_url, .. } | Self::Passthrough { server_url, .. }) = self;
+        origin_of(server_url).unwrap_or_else(|_| server_url.clone())
     }
 }
 
@@ -1161,6 +1170,11 @@ fn select_execution_mode(
                 bin,
                 worker_config: cfg.path.clone(),
                 provider: cfg.provider.clone(),
+                server_url: args
+                    .url
+                    .clone()
+                    .or_else(|| read_settings(&sys.env).url)
+                    .unwrap_or_else(|| cfg.server_url.clone()),
                 server_override: args.url.clone(),
             });
         }
@@ -1420,10 +1434,20 @@ async fn apply_item(
     }
 }
 
-fn is_already_imported(checkpoint: &CheckpointMap, item: &ImportItem, graph: &str) -> bool {
+fn checkpoint_key(item: &ImportItem, server: &str) -> String {
+    format!("{server} {}", item.source_key)
+}
+
+fn imported_entry<'a>(
+    checkpoint: &'a CheckpointMap,
+    item: &ImportItem,
+    server: &str,
+    graph: &str,
+) -> Option<&'a CheckpointEntry> {
     checkpoint
-        .get(&item.source_key)
-        .is_some_and(|e| e.sha256 == item.sha256 && e.graph == graph)
+        .get(&checkpoint_key(item, server))
+        .or_else(|| checkpoint.get(&item.source_key))
+        .filter(|e| e.graph == graph)
 }
 
 pub async fn run_import(
@@ -1552,6 +1576,12 @@ pub async fn run_import_with_progress(
     };
     let worker_max_concurrency = worker_cfg.as_ref().and_then(|c| c.max_concurrency);
     let cap = concurrency::resolve_max_concurrency(args.concurrency, worker_max_concurrency, &mode);
+    let server = mode.server();
+    let is_imported = |checkpoint: &CheckpointMap, item: &ImportItem| {
+        !args.reset_checkpoint
+            && imported_entry(checkpoint, item, &server, &target_graph)
+                .is_some_and(|e| e.sha256 == item.sha256)
+    };
 
     let source_tag = args.source.tag();
 
@@ -1561,8 +1591,7 @@ pub async fn run_import_with_progress(
         let mut skipped_cached = 0usize;
         let mut by_workspace: BTreeMap<Option<String>, usize> = BTreeMap::new();
         for item in &discovery.items {
-            let cached =
-                !args.reset_checkpoint && is_already_imported(&checkpoint, item, &target_graph);
+            let cached = is_imported(&checkpoint, item);
             if cached {
                 skipped_cached += 1;
             }
@@ -1615,6 +1644,9 @@ pub async fn run_import_with_progress(
         out.push(format!("sessions: {}", session_lines.len()));
         out.extend(session_lines);
         out.push(format!("skipped (already imported): {skipped_cached}"));
+        if pending_count == 0 && skipped_cached > 0 {
+            out.push(IMPORT_AGAIN_HINT.to_owned());
+        }
         out.push(format!(
             "skipped (group chats): {}",
             discovery.skipped_groups
@@ -1635,7 +1667,7 @@ pub async fn run_import_with_progress(
     let mut skipped_cached = 0usize;
     let mut pending: VecDeque<(usize, ImportItem)> = VecDeque::new();
     for (idx, item) in discovery.items.into_iter().enumerate() {
-        if !args.reset_checkpoint && is_already_imported(&checkpoint, &item, &target_graph) {
+        if is_imported(&checkpoint, &item) {
             skipped_cached += 1;
         } else {
             pending.push_back((idx, item));
@@ -1698,6 +1730,9 @@ pub async fn run_import_with_progress(
     out.push(format!("imported docs: {}", exec.imported_docs));
     out.push(format!("imported sessions: {}", exec.imported_sessions));
     out.push(format!("skipped (already imported): {skipped_cached}"));
+    if pending_total == 0 && skipped_cached > 0 {
+        out.push(IMPORT_AGAIN_HINT.to_owned());
+    }
     out.push(format!(
         "skipped (group chats): {}",
         discovery.skipped_groups

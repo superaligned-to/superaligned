@@ -1957,3 +1957,94 @@ async fn importing_a_changed_document_retracts_only_the_text_it_no_longer_has() 
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[tokio::test]
+async fn each_server_gets_its_own_import_and_keeps_its_own_ids() {
+    let sys = temp_sys("two-servers");
+    let server = async |name: &'static str| {
+        test_http::serve(move |req| {
+            let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+            let body: Value = serde_json::from_str(body).unwrap_or_default();
+            let text = body["operations"][0]["content"].as_str();
+            let id = format!("{name}: {}", text.unwrap_or_default());
+            (
+                200,
+                json!({ "results": [{ "kind": "written", "id": id }] }).to_string(),
+            )
+        })
+        .await
+    };
+    let first = server("first").await;
+    let second = server("second").await;
+    let note = Path::new(&sys.home).join("note.md");
+    let import = async |url: &str, text: &str| {
+        std::fs::write(&note, text).unwrap_or_else(|e| panic!("{e}"));
+        let argv = strs(&[&note.display().to_string(), "--url", url, "--passthrough"]);
+        let res = run_import(&argv, None, &sys).await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        res.out.join("\n")
+    };
+
+    import(&first.url, "Deploy on Tuesdays.").await;
+    let out = import(&second.url, "Deploy on Tuesdays.").await;
+    assert!(out.contains("imported docs: 1"), "{out}");
+    assert_eq!(second.requests().len(), 1);
+
+    let out = import(&first.url, "Deploy on Tuesdays.").await;
+    assert!(out.contains("skipped (already imported): 1"), "{out}");
+    assert!(out.contains("--reset-checkpoint"), "{out}");
+    assert_eq!(first.requests().len(), 1);
+
+    import(&first.url, "Deploy on Mondays.").await;
+    let sent = first.requests();
+    assert_eq!(sent.len(), 3);
+    assert!(
+        sent[2].contains(r#""target_id":"first: Deploy on Tuesdays.""#),
+        "{}",
+        sent[2]
+    );
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn a_checkpoint_without_a_server_still_counts_as_imported() {
+    let sys = temp_sys("old-checkpoint");
+    let srv = test_http::serve(|_| (200, r#"{"results":[{"id":"new-id"}]}"#.to_owned())).await;
+    let note = Path::new(&sys.home).join("note.md");
+    std::fs::write(&note, "Deploy on Tuesdays.").unwrap_or_else(|e| panic!("{e}"));
+    let entry = CheckpointEntry {
+        sha256: sha256_hex("Deploy on Tuesdays."),
+        graph: "default".to_owned(),
+        imported_at: "2026-12-01T00:00:00Z".to_owned(),
+        written: vec!["old-id".to_owned()],
+        shared: Vec::new(),
+    };
+    let key = format!("file:{}", canonical_string(&note));
+    let path = checkpoint_path(&sys.home);
+    save_checkpoint(&path, &CheckpointMap::from([(key, entry)])).unwrap_or_else(|e| panic!("{e}"));
+    let import = async |extra: &[&str]| {
+        let note = note.display().to_string();
+        let mut argv = strs(&[&note, "--url", &srv.url, "--passthrough"]);
+        argv.extend(strs(extra));
+        let res = run_import(&argv, None, &sys).await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        res.out.join("\n")
+    };
+
+    let out = import(&["--dry-run"]).await;
+    assert!(out.contains("--reset-checkpoint"), "{out}");
+    let out = import(&[]).await;
+    assert!(out.contains("skipped (already imported): 1"), "{out}");
+    assert!(srv.requests().is_empty());
+
+    let out = import(&["--reset-checkpoint"]).await;
+    assert!(out.contains("imported docs: 1"), "{out}");
+    let sent = srv.requests();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[1].contains("old-id"), "{}", sent[1]);
+    let saved = load_checkpoint(&path).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(saved.len(), 1);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
