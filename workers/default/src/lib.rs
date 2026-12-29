@@ -34,8 +34,8 @@ use tokio::task::JoinSet;
 
 use crate::agent::{Agent, MAX_CHARS, transcript};
 use crate::buffer::{Buffer, Turn};
-use crate::cloud::{Cloud, Part, SessionError};
-use crate::concurrency::{AdaptiveConcurrency, effective_concurrency};
+use crate::cloud::{Cloud, Hold, Part, SessionError};
+use crate::concurrency::{AdaptiveConcurrency, effective_concurrency, is_usage_limit};
 use crate::config::{GraphRouter, InferenceProvider, WorkerConfig};
 use crate::mcp::Mcp;
 
@@ -140,8 +140,22 @@ impl Worker {
 
     async fn learn(&self, graph: &str, part: Part<'_>) -> Result<bool, SessionError> {
         let Some(cloud) = &self.cloud else {
-            self.agent.run(graph, part.source, part.text).await?;
-            return Ok(true);
+            return match self.agent.run(graph, part.source, part.text).await {
+                Ok(_) => Ok(true),
+                Err(e) if is_usage_limit(&e) => {
+                    eprintln!("{}", format_session_error(part.session, &e));
+                    Err(SessionError::Held(Hold {
+                        code: "usage_limit",
+                        message: format!(
+                            "{} reached its usage limit; the worker tries again every {} minutes",
+                            self.provider_label(),
+                            USAGE_LIMIT_WAIT.as_secs() / 60
+                        ),
+                        retry_after: Some(USAGE_LIMIT_WAIT),
+                    }))
+                }
+                Err(e) => Err(e.into()),
+            };
         };
         let instructions = self.agent.instructions.get(graph).map(String::as_str);
         cloud
@@ -642,7 +656,7 @@ fn finish_flushed_session(
             Err(e) => e,
         },
         Err(SessionError::Held(hold)) => {
-            if buf.hold(&hold)? {
+            if buf.hold(provider, &hold)? {
                 eprintln!("superaligned-worker: learning waits: {}", hold.message);
             }
             return Ok(());
@@ -835,6 +849,7 @@ pub async fn run(cfg: WorkerConfig, shutdown: impl Future<Output = ()>) -> Resul
     serve(cfg, listener, shutdown).await
 }
 
+const USAGE_LIMIT_WAIT: Duration = Duration::from_secs(30 * 60);
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 const MAX_ERROR_DETAIL_CHARS: usize = 240;
 

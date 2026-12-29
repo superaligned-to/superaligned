@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{Value, json};
-use superaligned_worker::buffer::{Buffer, FAILED, SPOOL, Turn};
+use superaligned_worker::buffer::{Buffer, FAILED, PROGRESS, SPOOL, Turn};
 use superaligned_worker::check::{describe, probe};
 use superaligned_worker::concurrency::effective_concurrency;
 use superaligned_worker::config::{
@@ -329,6 +329,57 @@ async fn a_failing_session_stays_spooled_then_parks_after_three_tries() {
     assert_eq!(buf.pending(), 0);
     let parked = std::fs::read_to_string(dir.join(FAILED)).unwrap_or_default();
     assert!(parked.contains("We deploy on Fridays."), "{parked}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_session_waits_while_the_agent_is_at_its_usage_limit() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let url = spawn(&Mock::default(), Vec::new()).await;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let bin = dir.join("claude");
+    let runs = dir.join("runs");
+    std::fs::write(
+        &bin,
+        format!(
+            "#!/bin/sh\necho run >> '{}'\ncat > /dev/null\necho \"You've hit your weekly limit · resets 11am\" >&2\nexit 1\n",
+            runs.display()
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let provider = InferenceProvider::Harness {
+        kind: HarnessKind::ClaudeCode,
+        model: None,
+        bin: Some(bin.to_string_lossy().into_owned()),
+    };
+    let buf = Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}"));
+    buf.push("s1", turn("t1", "user", "We deploy on Fridays."))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let w = Worker::new(&cfg(&url, provider, dir.clone())).unwrap_or_else(|e| panic!("{e}"));
+    for _ in 0..4 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        flush(&w, &buf, Duration::from_millis(1)).await;
+    }
+
+    assert!(buf.on_hold());
+    assert_eq!((buf.pending(), buf.stats().failed_turns), (1, 0));
+    assert!(!dir.join(FAILED).exists());
+    let count = std::fs::read_to_string(&runs).unwrap_or_default();
+    assert_eq!(count.lines().count(), 1);
+    let progress = std::fs::read_to_string(dir.join(PROGRESS)).unwrap_or_default();
+    assert!(
+        progress.contains("claude-code reached its usage limit"),
+        "{progress}"
+    );
+    assert!(
+        progress.contains(r#""provider":"claude-code""#),
+        "{progress}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

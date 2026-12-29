@@ -64,7 +64,12 @@ pub fn is_throttle_error(err: &str) -> bool {
 #[must_use]
 pub fn is_quota_error(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
-    lower.contains("usage limit") || lower.contains("usage_limit") || lower.contains("quota")
+    lower.contains("usage limit")
+        || lower.contains("usage_limit")
+        || lower.contains("weekly limit")
+        || lower.contains("hit your limit")
+        || lower.contains("limit reached")
+        || lower.contains("quota")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -448,6 +453,9 @@ mod tests {
     fn quota_error_detection_matches_usage_limits() {
         assert!(is_quota_error(
             "codex exited with exit status: 1: You've hit your usage limit. Try again at 7:10 PM."
+        ));
+        assert!(is_quota_error(
+            "claude-code exited with exit status: 1: You've hit your weekly limit · resets 11am (Europe/Berlin)"
         ));
         assert!(is_quota_error("insufficient_quota"));
         assert!(!is_quota_error("HTTP 429: Too Many Requests"));
