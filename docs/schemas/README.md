@@ -23,7 +23,7 @@ superaligned graph schema list --json
 ### 2. Inspect or export the default schema
 
 ```sh
-superaligned graph schema get --graph default > custom.yaml
+superaligned graph schema show --graph default > custom.yaml
 ```
 
 Edit `custom.yaml` to add or adjust `node_types`, `edge_types`, properties, `domain`, `range`, or `extends`. Pass `--json` to print JSON instead of YAML.
@@ -75,15 +75,15 @@ superaligned graph schema import --graph coding_profile --file updated_coding.ya
 Then advance or switch an existing graph's binding:
 
 ```sh
-superaligned graph schema bind eng coding_profile@2
-superaligned graph schema bind --schema coding_profile
-superaligned graph schema bind eng --schema none
+superaligned graph schema use eng coding_profile@2
+superaligned graph schema use --schema coding_profile
+superaligned graph schema use eng --schema none
 ```
 
 `bind` also takes a schema file. It imports the file into the paired profile (`<graph>_schema`) and binds the graph to the new revision:
 
 ```sh
-superaligned graph schema bind crm docs/schemas/team.yaml
+superaligned graph schema use crm docs/schemas/team.yaml
 ```
 
 Before updating the binding, the engine validates all current live nodes and edges in the graph against the target schema revision and rejects the change if any live record violates it.
