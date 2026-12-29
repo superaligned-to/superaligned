@@ -4,6 +4,18 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [Unreleased]
 
+### Features
+
+- **mcp:** Agents see 8 tools instead of 26: `recall`, `search`, `remember`, `correct`, `forget`, `list`, `get` and `playbook_report`. Their descriptions are short and take about 1,800 tokens instead of 10,700. The list is at `/mcp?tools=core`. `/mcp` still lists all tools, and every tool can be called by name at both addresses
+- **mcp:** The arguments are now called `query`, `text` and `project`. The names from before, `prompt`, `content` and `workspace`, keep working on every tool
+- **mcp:** `correct` keeps the type of the old memory, unless you give another one. In the short list, `get` also shows what a memory is linked to, and `list` shows only memories, newest first
+- **mcp:** `search` looks only for the words you give it. Pass `task_context: true` to also use the current task, as before
+- **connect:** `connect`, `init`, `use`, the plugins and `superaligned mcp` give agents the short list. Agents that are already connected get it when you run `superaligned connect <agent>` again
+
+### Fixes
+
+- **worker:** An agent that learns keeps all its tools when Cursor or Antigravity has its own `superaligned` entry in its settings
+
 ### Changes
 
 - **worker:** The curator, the helper model that rewrites found memories, stays off until you turn it on with `superaligned config enable curator`. Before, it started by itself when a base URL and a model were set, also when it took both from the settings of the learning model. A `mode` in your `worker.toml` keeps its meaning

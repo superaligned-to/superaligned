@@ -89,7 +89,7 @@ superaligned connect --all
 superaligned doctor
 ```
 
-To target one harness specifically, run `superaligned connect <harness>` (for example, `superaligned connect claude-code`). Supported harnesses and MCP details are in [agents.md](agents.md). The MCP tool schemas live in `crates/superaligned-engine/src/server/mcp/tools.json`.
+To target one harness specifically, run `superaligned connect <harness>` (for example, `superaligned connect claude-code`). Supported harnesses and MCP details are in [agents.md](agents.md). The schemas of the tools that agents see live in `crates/superaligned-engine/src/server/mcp/core.json`, and those of all tools in `tools.json` beside it.
 
 ## Run in the background
 

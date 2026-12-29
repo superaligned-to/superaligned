@@ -83,7 +83,7 @@ const mcpServers: Record<string, unknown> = {
     ? {
         superaligned: {
           type: "http",
-          url: `${superalignedUrl}/mcp`,
+          url: `${superalignedUrl}/mcp?tools=core`,
           ...(superalignedToken ? { headers: { Authorization: `Bearer ${superalignedToken}` } } : {}),
         },
       }
@@ -96,18 +96,12 @@ Allow the Superaligned MCP tools in the container runner's tool allowlist:
 - `mcp__superaligned__recall`
 - `mcp__superaligned__search`
 - `mcp__superaligned__remember`
-- `mcp__superaligned__get`
-- `mcp__superaligned__list`
-- `mcp__superaligned__update`
 - `mcp__superaligned__correct`
-- `mcp__superaligned__link`
-- `mcp__superaligned__neighbors`
-- `mcp__superaligned__entity_create`
-- `mcp__superaligned__entity_close`
-- `mcp__superaligned__batch`
-- `mcp__superaligned__schema_get`
+- `mcp__superaligned__list`
+- `mcp__superaligned__get`
+- `mcp__superaligned__playbook_report`
 
-Keep destructive/admin tools (`graph_delete`, `forget`, `graph_gc`) excluded from untrusted group containers unless explicitly required.
+Keep tools that erase (`forget`, `graph_delete`, `graph_gc`) excluded from untrusted group containers unless explicitly required.
 
 ## Step 4: Integrate Claude Agent SDK Hooks Inside NanoClaw Containers
 
@@ -129,8 +123,8 @@ Append a short memory section to the NanoClaw group `CLAUDE.md` (keeping `CLAUDE
 ## Persistent Memory (Superaligned)
 
 - Call `recall` before answering questions about earlier group decisions, preferences, or project state.
-- Call `search` and `neighbors` to inspect connected entities before making changes.
-- Call `remember` and `correct` (or `batch` for multi-operation writes) to record durable decisions, preferences, and corrections. Search first and supersede outdated facts instead of creating duplicates.
+- Call `search` when you know the words, and `get` to open a memory with what it is linked to.
+- Call `remember` to record durable decisions and preferences, and `correct` with the id when a memory is wrong or out of date.
 - Never write secrets, credentials, or raw tokens to the graph.
 ```
 

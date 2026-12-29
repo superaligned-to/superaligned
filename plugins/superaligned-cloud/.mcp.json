@@ -2,7 +2,7 @@
   "mcpServers": {
     "superaligned": {
       "type": "http",
-      "url": "https://app.superaligned.to/mcp"
+      "url": "https://app.superaligned.to/mcp?tools=core"
     }
   }
 }

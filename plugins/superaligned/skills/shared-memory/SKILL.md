@@ -10,8 +10,8 @@ The `superaligned` tools give you a memory that lasts between sessions. The user
 
 ## Use it
 
-- **Before you answer** about a past decision, a preference or how something is done here, call `recall` with the question. Pass the repository name as `workspace`.
-- **When the user states something that will matter later**, call `remember` with one clear sentence that makes sense on its own. Set `workspace` to the repository name only if it matters just there.
+- **Before you answer** about a past decision, a preference or how something is done here, call `recall` with the question. If it is about one project or repository, pass its name.
+- **When the user states something that will matter later**, call `remember` with one clear sentence that makes sense on its own. Add the project or repository name only if it matters just there.
 - **When a memory is wrong or out of date**, call `correct` with its id and what is true now. Don't save a second memory that disagrees with the first.
 - Never save passwords, keys or other secrets, and don't save things that only matter for the current task.
 
