@@ -141,16 +141,6 @@ where
     ACTIVE.scope(ActiveContext { telemetry, trace }, fut).await
 }
 
-#[must_use]
-pub fn current_trace() -> Option<TraceContext> {
-    ACTIVE.try_with(|ctx| ctx.trace.clone()).ok()
-}
-
-#[must_use]
-pub fn current_telemetry() -> Option<Arc<Telemetry>> {
-    ACTIVE.try_with(|ctx| Arc::clone(&ctx.telemetry)).ok()
-}
-
 pub fn record_mcp_call(tool: &str, outcome: &'static str, duration_secs: f64) {
     let _ = ACTIVE.try_with(|ctx| {
         ctx.telemetry
@@ -179,45 +169,6 @@ pub fn record_store_query(op: &'static str, outcome: &'static str, duration_secs
             .metrics()
             .record_store_query(op, outcome, duration_secs);
     });
-}
-
-pub async fn in_span<F, T>(
-    name: &'static str,
-    kind: SpanKind,
-    attrs: Vec<(String, AttrValue)>,
-    fut: F,
-) -> T
-where
-    F: Future<Output = T>,
-{
-    let active = ACTIVE.try_with(Clone::clone).ok();
-    let Some(parent) = active else {
-        return fut.await;
-    };
-    if !parent.trace.sampled || !parent.telemetry.has_exporter() {
-        return fut.await;
-    }
-    let child = parent.trace.child();
-    let start_ns = now_unix_nanos();
-    let next = ActiveContext {
-        telemetry: Arc::clone(&parent.telemetry),
-        trace: child.clone(),
-    };
-    let out = ACTIVE.scope(next, fut).await;
-    let end_ns = now_unix_nanos();
-    parent.telemetry.emit_span(SpanRecord {
-        trace_id: child.trace_id,
-        span_id: child.span_id,
-        parent_span_id: child.parent_span_id,
-        name: name.to_owned(),
-        kind,
-        start_ns,
-        end_ns,
-        attributes: attrs,
-        status: SpanStatus::Ok,
-        status_message: None,
-    });
-    out
 }
 
 pub async fn in_span_with_outcome<F, T, E, A>(

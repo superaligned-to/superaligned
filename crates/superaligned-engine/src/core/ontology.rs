@@ -195,11 +195,6 @@ impl CompositeSchema {
     }
 
     #[must_use]
-    pub fn is_item_type(&self, kind: &str) -> bool {
-        self.item_types.iter().any(|k| k == kind)
-    }
-
-    #[must_use]
     pub fn is_entry_edge(&self, kind: &str) -> bool {
         self.entry_edges.iter().any(|k| k == kind)
     }
