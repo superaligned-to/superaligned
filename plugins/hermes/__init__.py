@@ -254,8 +254,6 @@ class SuperalignedMemoryProvider(MemoryProvider):
             }
             operations = [write, {"op": "add_edge", "type": "corrects", "from": "c1", "to": old}]
         result = self._apply(operations)
-        if tool_name == "superaligned_correct" and result.get("kind") == "deduplicated":
-            self._apply([{"op": "retract", "target_id": old, "cause": "correction"}])
         return {"result": result.get("kind"), "id": result.get("id")}
 
     def _apply(self, operations: list[dict[str, Any]]) -> dict[str, Any]:

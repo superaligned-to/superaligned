@@ -233,7 +233,10 @@ async fn writing_the_same_content_twice_answers_with_the_first_memory() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         again.results,
-        vec![BatchOpResult::Deduplicated { kept_id: first_id }]
+        vec![BatchOpResult::Deduplicated {
+            kept_id: first_id,
+            superseded_ids: Vec::new(),
+        }]
     );
 }
 
