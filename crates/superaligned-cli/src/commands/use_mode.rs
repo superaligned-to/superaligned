@@ -956,7 +956,7 @@ mod tests {
 
         let claude_local = std::fs::read_to_string(&claude_path).unwrap_or_default();
         assert!(
-            claude_local.contains("http://127.0.0.1:18787/mcp"),
+            claude_local.contains("http://127.0.0.1:18787/mcp?tools=core"),
             "{claude_local}"
         );
         assert!(!claude_local.contains("Bearer"), "{claude_local}");
@@ -968,13 +968,13 @@ mod tests {
 
         let codex_local = std::fs::read_to_string(&codex_path).unwrap_or_default();
         assert!(
-            codex_local.contains("http://127.0.0.1:18787/mcp"),
+            codex_local.contains("http://127.0.0.1:18787/mcp?tools=core"),
             "{codex_local}"
         );
         assert!(!codex_local.contains("Bearer"), "{codex_local}");
         assert!(!codex_local.contains("sa_pat_once"), "{codex_local}");
 
-        assert_eq!(roo_entry()["url"], "http://127.0.0.1:18787/mcp");
+        assert_eq!(roo_entry()["url"], "http://127.0.0.1:18787/mcp?tools=core");
         assert!(roo_entry().get("command").is_none(), "{}", roo_entry());
 
         let use_local_json = run_use(&strs(&["--json"]), None, &sys).await;
@@ -1206,7 +1206,7 @@ mod tests {
         );
         let claude_after = std::fs::read_to_string(&claude_path).unwrap_or_default();
         assert!(
-            claude_after.contains("http://127.0.0.1:18789/mcp"),
+            claude_after.contains("http://127.0.0.1:18789/mcp?tools=core"),
             "{claude_after}"
         );
         assert!(!claude_after.contains("Bearer"), "{claude_after}");

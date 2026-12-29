@@ -151,7 +151,7 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
         assert!(raw.contains("extensions:\n"), "{raw}");
         assert!(raw.contains("  superaligned:\n"), "{raw}");
         assert!(raw.contains("type: streamable_http"), "{raw}");
-        assert!(raw.contains("uri: \"http://127.0.0.1:8787/mcp\""), "{raw}");
+        assert!(raw.contains("uri: \"http://127.0.0.1:8787/mcp?tools=core\""), "{raw}");
         assert_eq!(raw.matches("  superaligned:").count(), 1, "{raw}");
         return;
     }
@@ -159,7 +159,10 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
     if harness == "hermes" {
         assert!(raw.contains("mcp_servers:\n"), "{raw}");
         assert!(raw.contains("  superaligned:\n"), "{raw}");
-        assert!(raw.contains("url: \"http://127.0.0.1:8787/mcp\""), "{raw}");
+        assert!(
+            raw.contains("url: \"http://127.0.0.1:8787/mcp?tools=core\""),
+            "{raw}"
+        );
         assert_eq!(raw.matches("  superaligned:").count(), 1, "{raw}");
         return;
     }
@@ -175,7 +178,7 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
         .unwrap_or_else(|| panic!("{harness} missing MCP table in {raw}"));
         assert_eq!(servers.len(), 1, "{harness} servers: {servers:?}");
         let entry = &servers["superaligned"];
-        assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+        assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
         assert!(entry.get("command").is_none(), "{entry}");
         return;
     }
@@ -212,42 +215,42 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
     match harness {
         "claude-code" | "droid" | "omp" => {
             assert_eq!(entry["type"], "http");
-            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
         }
         "copilot-cli" => {
             assert_eq!(entry["type"], "http");
-            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
             assert_eq!(entry["tools"], serde_json::json!(["*"]));
         }
         "opencode" => {
             assert_eq!(entry["type"], "remote");
-            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
             assert_eq!(entry["oauth"], false);
         }
         "openclaw" | "openhands" => {
             assert_eq!(entry["transport"], "streamable-http");
-            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
         }
         "cline-cli" => {
             assert_eq!(entry["type"], "streamableHttp");
-            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
         }
         "roo-code" | "continue" => {
             assert_eq!(entry["type"], "streamable-http");
-            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
         }
         "qwen-code" => {
-            assert_eq!(entry["httpUrl"], "http://127.0.0.1:8787/mcp");
+            assert_eq!(entry["httpUrl"], "http://127.0.0.1:8787/mcp?tools=core");
         }
         "antigravity" => {
             assert_eq!(entry["disabled"], false);
-            assert_eq!(entry["serverUrl"], "http://127.0.0.1:8787/mcp");
+            assert_eq!(entry["serverUrl"], "http://127.0.0.1:8787/mcp?tools=core");
         }
         "windsurf" => {
-            assert_eq!(entry["serverUrl"], "http://127.0.0.1:8787/mcp");
+            assert_eq!(entry["serverUrl"], "http://127.0.0.1:8787/mcp?tools=core");
         }
         _ => {
-            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp");
+            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
         }
     }
 }

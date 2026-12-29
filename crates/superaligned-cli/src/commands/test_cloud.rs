@@ -198,7 +198,7 @@ impl FakeCloud {
             }
             return (200, json!({"results": results}).to_string());
         }
-        if target.starts_with("POST /mcp ") || target.starts_with("POST /aclp ") {
+        if target.starts_with("POST /mcp?tools=core ") || target.starts_with("POST /aclp ") {
             let id = sent["id"].clone();
             let result = json!({"context": [{"content": "memory from the cloud"}]});
             let doc = json!({"jsonrpc": "2.0", "id": id, "result": result});

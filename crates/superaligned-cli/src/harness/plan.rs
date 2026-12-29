@@ -245,7 +245,7 @@ pub fn mcp_endpoint_url(base_url: &str) -> Result<String, InstallError> {
         Ok(_) => return err(format!("url must be http or https: {base_url}")),
         Err(_) => return err(format!("url is not a valid URL: {base_url}")),
     };
-    u.set_query(None);
+    u.set_query(Some("tools=core"));
     u.set_fragment(None);
     while u.path().ends_with('/') {
         let before = u.path().len();
@@ -634,19 +634,19 @@ mod tests {
     fn mcp_endpoint_url_normalizes_trailing_slashes_and_avoids_double_mcp() {
         assert_eq!(
             mcp_endpoint_url("http://127.0.0.1:8787").unwrap_or_default(),
-            "http://127.0.0.1:8787/mcp"
+            "http://127.0.0.1:8787/mcp?tools=core"
         );
         assert_eq!(
             mcp_endpoint_url("http://127.0.0.1:8787/").unwrap_or_default(),
-            "http://127.0.0.1:8787/mcp"
+            "http://127.0.0.1:8787/mcp?tools=core"
         );
         assert_eq!(
-            mcp_endpoint_url("http://127.0.0.1:8787/mcp").unwrap_or_default(),
-            "http://127.0.0.1:8787/mcp"
+            mcp_endpoint_url("http://127.0.0.1:8787/mcp?old=1").unwrap_or_default(),
+            "http://127.0.0.1:8787/mcp?tools=core"
         );
         assert_eq!(
             mcp_endpoint_url("https://example.com/api/").unwrap_or_default(),
-            "https://example.com/api/mcp"
+            "https://example.com/api/mcp?tools=core"
         );
         assert!(mcp_endpoint_url("ftp://127.0.0.1:8787").is_err());
     }
@@ -657,17 +657,17 @@ mod tests {
             (
                 "claude-code",
                 "/home/test/.claude.json",
-                serde_json::json!({"mcpServers": {"superaligned": {"type": "http", "url": "http://127.0.0.1:8787/mcp"}}}),
+                serde_json::json!({"mcpServers": {"superaligned": {"type": "http", "url": "http://127.0.0.1:8787/mcp?tools=core"}}}),
             ),
             (
                 "cursor",
                 "/home/test/.cursor/mcp.json",
-                serde_json::json!({"mcpServers": {"superaligned": {"url": "http://127.0.0.1:8787/mcp"}}}),
+                serde_json::json!({"mcpServers": {"superaligned": {"url": "http://127.0.0.1:8787/mcp?tools=core"}}}),
             ),
             (
                 "antigravity",
                 "/home/test/.gemini/config/mcp_config.json",
-                serde_json::json!({"mcpServers": {"superaligned": {"disabled": false, "serverUrl": "http://127.0.0.1:8787/mcp"}}}),
+                serde_json::json!({"mcpServers": {"superaligned": {"disabled": false, "serverUrl": "http://127.0.0.1:8787/mcp?tools=core"}}}),
             ),
         ] {
             let plan = plan_of(h);
@@ -694,7 +694,7 @@ mod tests {
             serde_json::json!({
                 "mcp_servers": {
                     "superaligned": {
-                        "url": "http://127.0.0.1:8787/mcp",
+                        "url": "http://127.0.0.1:8787/mcp?tools=core",
                         "http_headers": {"Authorization": "Bearer tok_1"}
                     }
                 }
@@ -713,7 +713,7 @@ mod tests {
             serde_json::json!({
                 "mcp": {
                     "superaligned": {
-                        "url": "http://127.0.0.1:8787/mcp",
+                        "url": "http://127.0.0.1:8787/mcp?tools=core",
                         "headers": {"Authorization": "Bearer tok_2"}
                     }
                 }
@@ -731,7 +731,7 @@ mod tests {
         let doc: Value = serde_json::from_str(&t.contents).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             doc,
-            serde_json::json!({"mcp": {"servers": {"superaligned": {"type": "remote", "url": "http://127.0.0.1:8787/mcp", "oauth": false}}}})
+            serde_json::json!({"mcp": {"servers": {"superaligned": {"type": "remote", "url": "http://127.0.0.1:8787/mcp?tools=core", "oauth": false}}}})
         );
 
         let claw = plan_of("openclaw");
@@ -742,7 +742,7 @@ mod tests {
         let doc: Value = serde_json::from_str(&ct.contents).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             doc,
-            serde_json::json!({"mcp": {"servers": {"superaligned": {"transport": "streamable-http", "url": "http://127.0.0.1:8787/mcp"}}}})
+            serde_json::json!({"mcp": {"servers": {"superaligned": {"transport": "streamable-http", "url": "http://127.0.0.1:8787/mcp?tools=core"}}}})
         );
     }
 
@@ -926,7 +926,7 @@ mod tests {
         assert!(
             hermes.targets[0]
                 .contents
-                .contains("url: \"http://127.0.0.1:8787/mcp\"")
+                .contains("url: \"http://127.0.0.1:8787/mcp?tools=core\"")
         );
         assert!(
             hermes.targets[0]
@@ -938,14 +938,14 @@ mod tests {
             serde_json::from_str(&plan_of("amp").targets[0].contents).unwrap_or_default();
         assert_eq!(
             amp["amp.mcpServers"]["superaligned"]["url"],
-            "http://127.0.0.1:8787/mcp"
+            "http://127.0.0.1:8787/mcp?tools=core"
         );
 
         let qwen: Value =
             serde_json::from_str(&plan_of("qwen-code").targets[0].contents).unwrap_or_default();
         assert_eq!(
             qwen["mcpServers"]["superaligned"]["httpUrl"],
-            "http://127.0.0.1:8787/mcp"
+            "http://127.0.0.1:8787/mcp?tools=core"
         );
 
         let omp: Value =
@@ -953,7 +953,7 @@ mod tests {
         assert_eq!(omp["mcpServers"]["superaligned"]["type"], "http");
         assert_eq!(
             omp["mcpServers"]["superaligned"]["url"],
-            "http://127.0.0.1:8787/mcp"
+            "http://127.0.0.1:8787/mcp?tools=core"
         );
 
         let oh: Value =
@@ -975,7 +975,7 @@ mod tests {
         assert!(
             goose.targets[0]
                 .contents
-                .contains("uri: \"http://127.0.0.1:8787/mcp\"")
+                .contains("uri: \"http://127.0.0.1:8787/mcp?tools=core\"")
         );
         assert!(
             goose.targets[0]
@@ -987,7 +987,7 @@ mod tests {
             serde_json::from_str(&plan_of("picoclaw").targets[0].contents).unwrap_or_default();
         assert_eq!(
             pico["tools"]["mcp"]["servers"]["superaligned"]["url"],
-            "http://127.0.0.1:8787/mcp"
+            "http://127.0.0.1:8787/mcp?tools=core"
         );
     }
 
@@ -1034,7 +1034,7 @@ mod tests {
                     "servers": {
                         "superaligned": {
                             "type": "remote",
-                            "url": "http://127.0.0.1:8787/mcp",
+                            "url": "http://127.0.0.1:8787/mcp?tools=core",
                             "headers": {"Authorization": "Bearer tok_oc"},
                             "oauth": false
                         }
