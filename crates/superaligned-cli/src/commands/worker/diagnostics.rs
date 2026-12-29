@@ -360,7 +360,7 @@ pub fn version_mismatch_warning(worker: &str, server: &str) -> Option<String> {
     );
     (w != s).then(|| {
         format!(
-            "worker: warning: superaligned-worker v{w} does not match superaligned v{s}; run `superaligned update` or `superaligned service install`"
+            "worker: warning: superaligned-worker v{w} does not match superaligned v{s}; run `superaligned update` or `superaligned start`"
         )
     })
 }

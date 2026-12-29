@@ -42,7 +42,7 @@ use crate::result::CommandResult;
 use crate::sys::Sys;
 
 #[cfg(unix)]
-const COPY_LATER: &str = "superaligned migrate cloud";
+const COPY_LATER: &str = "superaligned use cloud --copy";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -334,7 +334,7 @@ pub(crate) async fn run(profile: &CloudProfile, setup: &CloudSetup, sys: &Sys) -
     for id in &plan.harnesses {
         let mut args = vec![(*id).to_owned()];
         if setup.no_instructions {
-            args.push("--no-instructions".to_owned());
+            args.push("--no-rules".to_owned());
         }
         let res = install::run_install(None, &args, sys);
         let name = display_name(id).unwrap_or(id);

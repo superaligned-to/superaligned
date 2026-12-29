@@ -6,6 +6,10 @@ pub fn has(argv: &[String], name: &str) -> bool {
     index_of(argv, name).is_some()
 }
 
+pub(crate) fn without(argv: &[String], name: &str) -> Vec<String> {
+    argv.iter().filter(|a| *a != name).cloned().collect()
+}
+
 pub fn strs(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
 }

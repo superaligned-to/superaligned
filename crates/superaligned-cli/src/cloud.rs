@@ -44,7 +44,7 @@ pub fn send_failure(base: &str, err: &str) -> String {
     if err == SESSION_ENDED {
         return err.to_owned();
     }
-    format!("{base}: {err}; is `superaligned serve` running there?")
+    format!("{base}: {err}; is Superaligned running there?")
 }
 
 #[cfg(test)]

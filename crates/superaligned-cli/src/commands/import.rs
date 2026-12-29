@@ -11,6 +11,7 @@ use superaligned_migrate::operations_hash;
 
 use crate::args::has;
 use crate::cloud::{Bearer, origin_of, same_origin, send_failure};
+use crate::commands::export::{is_pack, run_pack_import};
 use crate::commands::service::find_worker_binary;
 use crate::commands::tool::{base_of, token_of};
 use crate::commands::worker::{WorkerConfigSummary, load_worker_config_summary};
@@ -108,7 +109,7 @@ fn parse_import_args(argv: &[String]) -> Result<ImportArgs, String> {
         let name = eq.map_or(tok, |idx| &tok[..idx]);
         let is_bare = matches!(
             name,
-            "--include-groups" | "--dry-run" | "--reset-checkpoint" | "--passthrough" | "--json"
+            "--include-groups" | "--dry-run" | "--reset-checkpoint" | "--no-model" | "--json"
         );
         let is_valued = matches!(
             name,
@@ -125,7 +126,7 @@ fn parse_import_args(argv: &[String]) -> Result<ImportArgs, String> {
                 "--include-groups" => include_groups = true,
                 "--dry-run" => dry_run = true,
                 "--reset-checkpoint" => reset_checkpoint = true,
-                "--passthrough" => passthrough = true,
+                "--no-model" => passthrough = true,
                 "--json" => json = true,
                 _ => {}
             }
@@ -164,7 +165,8 @@ fn parse_import_args(argv: &[String]) -> Result<ImportArgs, String> {
 
     if positionals.is_empty() {
         return Err(
-            "missing import source (expected `openclaw` or one or more file paths)".to_owned(),
+            "missing import source: name a source from the list below or one or more files"
+                .to_owned(),
         );
     }
     let source = match positionals[0].as_str() {
@@ -1140,7 +1142,7 @@ impl ExecutionMode {
         match self {
             Self::Worker { provider, .. } => format!("worker LLM extraction ({provider})"),
             Self::Passthrough { server_url, .. } => {
-                format!("passthrough direct apply ({server_url})")
+                format!("store the text as it is ({server_url})")
             }
         }
     }
@@ -1180,7 +1182,7 @@ fn select_execution_mode(
         }
         if cfg.provider == "cloud" {
             return Err(
-                "could not find superaligned-worker on PATH, and Superaligned Cloud needs it to learn from these files; pass --passthrough to store them as written"
+                "could not find superaligned-worker on PATH, and Superaligned Cloud needs it to learn from these files; pass --no-model to store them as written"
                     .to_owned(),
             );
         }
@@ -1474,6 +1476,12 @@ pub async fn run_import_with_progress(
     }
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(import_usage());
+    }
+    if argv
+        .iter()
+        .any(|a| !a.starts_with("--") && is_pack(a, &sys.cwd))
+    {
+        return run_pack_import(argv, explicit_config, sys).await;
     }
     let args = match parse_import_args(argv) {
         Ok(a) => a,

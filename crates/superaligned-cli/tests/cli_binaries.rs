@@ -139,7 +139,7 @@ fn superaligned_binary_exposes_version_and_help() {
             stderr_str(&hook_help)
         );
         assert!(
-            stdout_str(&hook_help).contains("superaligned hook <harness> <event>"),
+            stdout_str(&hook_help).contains("superaligned hook <agent> <event>"),
             "{}",
             stdout_str(&hook_help)
         );
@@ -368,7 +368,7 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
         }
     }
 
-    let off_one = t.run(sa, &["uninstall", "claude-code"]);
+    let off_one = t.run(sa, &["disconnect", "claude-code"]);
     assert!(off_one.status.success(), "{}", stderr_str(&off_one));
     let off_all = t.run(sa, &["disconnect", "--all"]);
     assert!(off_all.status.success(), "{}", stderr_str(&off_all));
@@ -565,7 +565,7 @@ fn legacy_bfm_and_memory_entries_are_recognized_migrated_and_foreign_collisions_
     assert!(!cursor_servers.contains_key("bfm"));
 
     for h in ["claude-code", "codex", "cursor"] {
-        let off = t.run(sa, &["uninstall", h]);
+        let off = t.run(sa, &["disconnect", h]);
         assert!(off.status.success(), "{h}: {}", stderr_str(&off));
     }
 

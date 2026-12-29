@@ -39,14 +39,14 @@ pub(crate) fn format_gc(body: &str, fallback_graph: &str) -> Vec<String> {
     let mode = if dry_run { "dry-run" } else { "applied" };
     let mut out = vec![
         format!("graph: {graph} (rev {rev}, {mode})"),
-        format!("  orphan turns pruned:        {orphan_turns}"),
-        format!("  co_occurs edges removed:    {co_occurs}"),
-        format!("  duplicate nodes merged:     {merged}"),
-        format!("  prefixed nodes normalized:  {normalized}"),
-        format!("  edges rewired:              {rewired}"),
-        format!("  edges deduplicated:         {deduped}"),
-        format!("  memories promoted:          {promoted}"),
-        format!("  empty memories closed:      {closed_empty}"),
+        format!("  unused session parts erased: {orphan_turns}"),
+        format!("  automatic links removed:     {co_occurs}"),
+        format!("  repeated entities joined:    {merged}"),
+        format!("  entity names repaired:       {normalized}"),
+        format!("  links moved:                 {rewired}"),
+        format!("  repeated links joined:       {deduped}"),
+        format!("  memories repaired:           {promoted}"),
+        format!("  empty memories closed:       {closed_empty}"),
     ];
     if orphan_turns + co_occurs + merged + normalized + promoted + closed_empty == 0 {
         out.push("graph is already clean".to_owned());
@@ -62,7 +62,7 @@ pub(crate) async fn run(
     let (pos, flags) = match parse_mixed(rest, &["--graph", "--url"], &[DRY_RUN, JSON_OUT, HELP]) {
         Ok(v) => v,
         Err(e) => {
-            return CommandResult::fail(vec![e, "see superaligned graph gc --help".to_owned()]);
+            return CommandResult::fail(vec![e, "see superaligned tidy --help".to_owned()]);
         }
     };
     if flags.iter().any(|(k, _)| k == HELP) {
@@ -84,7 +84,7 @@ pub(crate) async fn run(
         _ => {
             return CommandResult::fail(vec![
                 "superaligned graph gc takes at most [graph]".to_owned(),
-                "see superaligned graph gc --help".to_owned(),
+                "see superaligned tidy --help".to_owned(),
             ]);
         }
     };
@@ -236,12 +236,7 @@ mod tests {
 
         let helped = run(&strs(&["--help"]), None, &s).await;
         assert_eq!(helped.exit_code, 0);
-        assert!(
-            helped
-                .out
-                .join("\n")
-                .contains("superaligned graph gc [graph]")
-        );
+        assert!(helped.out.join("\n").contains("superaligned tidy"));
 
         let active = run(&strs(&["--url", &stub.url]), None, &s).await;
         assert_eq!(active.exit_code, 0, "{:?}", active.err);

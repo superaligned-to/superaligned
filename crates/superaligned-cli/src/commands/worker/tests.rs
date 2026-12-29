@@ -34,7 +34,7 @@ async fn status_handles_missing_config_and_live_healthz_with_spool_counts() {
     let text = missing.out.join("\n");
     assert!(text.contains("(missing)"), "{text}");
     assert!(
-        text.contains(PASSTHROUGH_WARNING) || text.contains("daemon: running"),
+        text.contains(PASSTHROUGH_WARNING) || text.contains("worker: running"),
         "{text}"
     );
 
@@ -97,20 +97,14 @@ async fn status_handles_missing_config_and_live_healthz_with_spool_counts() {
     let status = run_worker(&strs(&["status"]), None, &sys).await;
     assert_eq!(status.exit_code, 0, "{:?}", status.err);
     let out = status.out.join("\n");
-    assert!(out.contains("daemon: running (version 0.2.1)"), "{out}");
+    assert!(out.contains("worker: running (version 0.2.1)"), "{out}");
     assert!(
         out.contains("provider: openai (model: openai/gpt-4.1-mini)"),
         "{out}"
     );
     assert!(out.contains("default graph: work"), "{out}");
-    assert!(
-        out.contains("routing: 1 workspace route(s), 2 agent route(s)"),
-        "{out}"
-    );
-    assert!(
-        out.contains("spool: 1 session(s), 2 pending turn(s)"),
-        "{out}"
-    );
+    assert!(out.contains("graphs by project: 1, by agent: 2"), "{out}");
+    assert!(out.contains("waiting: 1 session(s), 2 turn(s)"), "{out}");
     assert!(
         out.contains("failed: 1 failed turn(s) across 1 session(s)"),
         "{out}"
@@ -172,7 +166,7 @@ async fn setup_preserves_existing_routing_tables_and_tokens() {
     assert_eq!(res.exit_code, 0, "{:?}", res.err);
     assert!(!res.out.join("\n").contains("sk-or-123"));
     if cfg!(unix) {
-        assert!(res.out.join("\n").contains("superaligned service restart"));
+        assert!(res.out.join("\n").contains("superaligned start --again"));
     } else {
         assert!(res.out.join("\n").contains("restart `superaligned-worker`"));
     }
@@ -449,7 +443,7 @@ async fn retry_leaves_files_alone_when_a_running_worker_refuses_or_is_slow() {
         let worker = test_http::serve(move |_| (status, "{}".to_owned())).await;
         let err = retry(port_of(&worker.url)).await;
         assert!(err.contains(&format!("HTTP {status}")), "{err}");
-        assert!(err.contains("restart"), "{err}");
+        assert!(err.contains("start --again"), "{err}");
         assert!(err.contains("stop the worker"), "{err}");
     }
 
@@ -531,9 +525,9 @@ async fn doctor_report_surfaces_health_passthrough_and_failed_spool_warnings() {
         )),
         "{joined}"
     );
-    assert!(joined.contains("superaligned worker setup"), "{joined}");
+    assert!(joined.contains("superaligned config learning"), "{joined}");
     assert!(joined.contains("failed: 1 session(s)"), "{joined}");
-    assert!(joined.contains("superaligned worker retry"), "{joined}");
+    assert!(joined.contains("superaligned doctor --retry"), "{joined}");
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
@@ -693,7 +687,7 @@ async fn status_and_doctor_flag_routed_graphs_worker_log_errors_and_missing_hook
     );
     assert!(
         human.contains(
-            "warning: mcp server (antigravity) has no aclp hook installed (run: superaligned connect antigravity)"
+            "warning: antigravity has the tools but no hooks (run: superaligned connect antigravity)"
         ),
         "{human}"
     );
@@ -944,13 +938,13 @@ async fn status_displays_live_features_and_curator_metrics_and_redacts_api_keys(
     let human = status.out.join("\n");
     assert!(
         human.contains(
-            "injection: max 5 items, max 750 tokens, dedup: on, mid-turn: on, session-instructions: on, strict-workspace: off, min-relevance: 0.5"
+            "added to sessions: max 5 memories, max 750 tokens, no-repeats: on, during-work: on, session-instructions: on, this-project-only: off, match-strength: 0.5"
         ),
         "{human}"
     );
     assert!(
         human.contains(
-            "curator: async (model: gpt-4.1-nano) - runs: 14, queued: 9, delivered: 7, dropped_ungrounded: 2, errors: 1"
+            "helper model: async (model: gpt-4.1-nano) - runs: 14, queued: 9, delivered: 7, dropped as unproven: 2, errors: 1"
         ),
         "{human}"
     );

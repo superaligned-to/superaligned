@@ -129,13 +129,19 @@ pub async fn run_cloud_doctor(sys: &Sys) -> CommandResult {
     }
     res.out
         .extend(super::worker::doctor_report_in(&sys.home, &sys.env).await);
+    let (out, err) = super::worker::provider_report(sys).await;
+    res.out.extend(out);
+    if !err.is_empty() {
+        res.err.extend(err);
+        res.exit_code = 1;
+    }
     res
 }
 
 pub(crate) async fn server_report_at(base_url: &str) -> String {
     let base = base_url.trim_end_matches('/');
     let health_url = format!("{base}/v1/health");
-    let start_hint = "start with `superaligned service install` or `superaligned serve`";
+    let start_hint = "start with `superaligned start` or `superaligned start --here`";
     match crate::http::client() {
         Ok(http) => match http
             .get(&health_url)
@@ -190,6 +196,12 @@ pub async fn run_doctor_cli(cfg: &Config, argv: &[String], sys: &Sys) -> Command
     }
     res.out
         .extend(super::worker::doctor_report_in(&sys.home, &sys.env).await);
+    let (out, err) = super::worker::provider_report(sys).await;
+    res.out.extend(out);
+    if !err.is_empty() {
+        res.err.extend(err);
+        res.exit_code = 1;
+    }
     res.out
         .extend(super::embeddings::doctor_report_in(cfg, sys).await);
     res

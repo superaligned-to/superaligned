@@ -19,9 +19,9 @@ pub const CLIENT_ID: &str = "superaligned-cli";
 pub const SESSION_ENDED: &str =
     "your Superaligned Cloud session ended; run `superaligned login` again";
 pub const REFRESH_SESSION: &str = "refresh-session";
-pub const LEARNING_NEEDS_CLOUD: &str = "provider cloud works only with Superaligned Cloud; run `superaligned login` and `superaligned use cloud`, or choose another provider with `superaligned worker setup`";
+pub const LEARNING_NEEDS_CLOUD: &str = "provider cloud works only with Superaligned Cloud; run `superaligned login` and `superaligned use cloud`, or choose another provider with `superaligned config learning`";
 pub const LEARNING_OFF: &str = "Superaligned Cloud does not learn from sessions in local memory";
-pub const LEARNING_OFF_FIX: &str = "choose a model on this computer with `superaligned worker setup`, or run `superaligned use cloud`";
+pub const LEARNING_OFF_FIX: &str = "choose a model on this computer with `superaligned config learning`, or run `superaligned use cloud`";
 const REFRESH_LEEWAY_SECS: u64 = 300;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
 const LEARNING_TIMEOUT: Duration = Duration::from_secs(5);

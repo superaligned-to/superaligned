@@ -62,7 +62,7 @@ pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandR
     }
     if !is_supported_harness(first) {
         let mut e = vec![format!(
-            "unknown harness: {first} (expected one of {}, or --all)",
+            "unknown agent: {first} (expected one of {}, or --all)",
             all_connectable_harnesses().join(", ")
         )];
         e.extend(install_usage());
@@ -94,7 +94,7 @@ fn resolve_connect_args(
     let parsed = parse_long(
         rest,
         &["--url", "--aclp-url", "--server-name"],
-        &["--dry-run", "--mcp-only", "--no-instructions"],
+        &["--dry-run", "--tools-only", "--no-rules"],
     )?;
     let env_settings = read_settings(&sys.env);
     let stored = crate::cloud::load(&sys.home);
@@ -131,8 +131,8 @@ fn resolve_connect_args(
         last_of(&parsed, "--server-name").unwrap_or(DEFAULT_ACLP_SERVER_NAME),
     )?;
     let dry = parsed.iter().any(|(k, _)| k == "--dry-run");
-    let mcp_only = parsed.iter().any(|(k, _)| k == "--mcp-only");
-    let no_instructions = parsed.iter().any(|(k, _)| k == "--no-instructions");
+    let mcp_only = parsed.iter().any(|(k, _)| k == "--tools-only");
+    let no_instructions = parsed.iter().any(|(k, _)| k == "--no-rules");
     Ok(ConnectArgs {
         server,
         token,
@@ -394,7 +394,7 @@ fn install_all_with(
             .and_then(|s| mcp_endpoint_url(s).ok())
             .unwrap_or_else(|| "http://127.0.0.1:8787/mcp?tools=core".to_owned());
         return Ok(ok(vec![
-            "no supported agent harnesses detected".to_owned(),
+            "no supported agents found".to_owned(),
             format!("configure your MCP client manually with Streamable HTTP URL: {mcp_url}"),
         ]));
     }
@@ -472,7 +472,7 @@ fn install_inner(
     let has_aclp = HarnessId::parse(harness).is_some();
     if args.mcp_only && !has_mcp {
         return Ok(fail(vec![format!(
-            "{harness} has no MCP config target; omit --mcp-only to install ACLP hooks"
+            "{harness} has no MCP config target; omit --tools-only to install ACLP hooks"
         )]));
     }
     let mcp_plan = if install_mcp {
@@ -628,7 +628,7 @@ mod tests {
         let sys = home("flags");
         let mcp_only = run_install(
             None,
-            &args(&["cursor", "--url", "http://127.0.0.1:8787", "--mcp-only"]),
+            &args(&["cursor", "--url", "http://127.0.0.1:8787", "--tools-only"]),
             &sys,
         );
         assert_eq!(mcp_only.exit_code, 0, "{:?}", mcp_only.err);
@@ -662,14 +662,14 @@ mod tests {
 
         let hermes_mcp_only = run_install(
             None,
-            &args(&["hermes", "--url", "http://127.0.0.1:8787", "--mcp-only"]),
+            &args(&["hermes", "--url", "http://127.0.0.1:8787", "--tools-only"]),
             &sys,
         );
         assert_eq!(hermes_mcp_only.exit_code, 0, "{:?}", hermes_mcp_only.err);
         assert!(Path::new(&format!("{}/.hermes/config.yaml", sys.home)).exists());
         assert!(!Path::new(&format!("{}/.hermes/plugins/aclp/__init__.py", sys.home)).exists());
 
-        let pi_mcp_only = run_install(None, &args(&["pi", "--mcp-only"]), &sys);
+        let pi_mcp_only = run_install(None, &args(&["pi", "--tools-only"]), &sys);
         assert_eq!(pi_mcp_only.exit_code, 1);
         assert!(pi_mcp_only.err[0].contains("has no MCP config target"));
 
@@ -783,7 +783,7 @@ mod tests {
         let sys = home("unknown");
         let r = run_install(None, &args(&["nope"]), &sys);
         assert_eq!(r.exit_code, 1);
-        assert!(r.err[0].starts_with("unknown harness: nope"), "{:?}", r.err);
+        assert!(r.err[0].starts_with("unknown agent: nope"), "{:?}", r.err);
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 
@@ -982,7 +982,7 @@ mod tests {
                 "antigravity",
                 "--url",
                 "http://127.0.0.1:8787",
-                "--mcp-only",
+                "--tools-only",
             ]),
             &sys,
         );
@@ -1226,7 +1226,7 @@ mod tests {
                 "claude-code",
                 "--url",
                 "http://127.0.0.1:8787",
-                "--no-instructions",
+                "--no-rules",
             ]),
             &sys,
         );
@@ -1377,7 +1377,7 @@ mod tests {
         let mcp_sys = home("openclaw-mcp-only");
         let mcp_res = run_install(
             None,
-            &args(&["openclaw", "--url", "http://127.0.0.1:8787", "--mcp-only"]),
+            &args(&["openclaw", "--url", "http://127.0.0.1:8787", "--tools-only"]),
             &mcp_sys,
         );
         assert_eq!(mcp_res.exit_code, 0, "{:?}", mcp_res.err);
@@ -2003,7 +2003,12 @@ mod tests {
             );
             assert_eq!(own.exit_code, 0, "{harness}: {:?}", own.err);
             if harness == "openclaw" {
-                let opts = ["openclaw", "--url", "https://memory.example", "--mcp-only"];
+                let opts = [
+                    "openclaw",
+                    "--url",
+                    "https://memory.example",
+                    "--tools-only",
+                ];
                 let mcp = run_install(None, &args(&opts), &sys);
                 assert_eq!(mcp.exit_code, 0, "{:?}", mcp.err);
             }

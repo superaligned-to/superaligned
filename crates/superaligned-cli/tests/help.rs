@@ -3,26 +3,49 @@ use std::process::Output;
 
 type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-const SECTIONS: [&str; 6] = [
-    "Usage:", "Setup:", "Run:", "Memory:", "Inspect:", "Options:",
-];
+const SECTIONS: [&str; 5] = ["Usage:", "Memory:", "Set up:", "Look after:", "More:"];
 
 const COMMANDS: &[&str] = &[
+    "recall",
+    "search",
+    "remember",
+    "correct",
+    "forget",
+    "list",
+    "show",
     "init",
+    "login",
+    "logout",
+    "use",
     "connect",
     "disconnect",
     "import",
-    "serve",
-    "service",
-    "worker",
-    "mcp",
-    "recall",
-    "graph",
+    "export",
+    "status",
     "doctor",
     "update",
+    "start",
+    "stop",
+    "tidy",
+    "config",
+    "graph",
+    "playbook",
 ];
 
 const SUBCOMMANDS: &[&[&str]] = &[
+    &["config", "learning"],
+    &["config", "embeddings"],
+    &["graph", "show"],
+    &["graph", "rename"],
+    &["graph", "schema", "show"],
+    &["graph", "schema", "use"],
+    &["playbook", "worked"],
+    &["serve"],
+    &["service"],
+    &["worker"],
+    &["mcp"],
+    &["memory", "list"],
+    &["playbooks", "stale"],
     &["worker", "status"],
     &["worker", "setup"],
     &["worker", "check"],

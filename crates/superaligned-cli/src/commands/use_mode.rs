@@ -254,10 +254,10 @@ fn reconnect_harnesses(
             target_url.to_owned(),
         ];
         if mcp_only {
-            args.push("--mcp-only".to_owned());
+            args.push("--tools-only".to_owned());
         }
         if no_instructions {
-            args.push("--no-instructions".to_owned());
+            args.push("--no-rules".to_owned());
         }
         let res = run_install(cfg, &args, sys);
         if res.exit_code == 0 {
@@ -282,11 +282,11 @@ fn reconnect_harnesses(
         let mut args = vec![id.to_owned(), "--url".to_owned(), target_url.to_owned()];
         let has_hook = HarnessId::parse(id).is_some_and(|hid| is_hook_installed(hid, sys));
         if mcp_only || (id != "openclaw" && !has_hook) {
-            args.push("--mcp-only".to_owned());
+            args.push("--tools-only".to_owned());
         }
         let has_instr = installed_instr.iter().any(|(h, _)| *h == id);
         if no_instructions || !has_instr {
-            args.push("--no-instructions".to_owned());
+            args.push("--no-rules".to_owned());
         }
         let res = run_install(cfg, &args, sys);
         if res.exit_code == 0 {
@@ -484,7 +484,7 @@ pub(crate) async fn switch_to_local(
 ) -> Result<LocalSwitchOutcome, CommandResult> {
     let Some((local_url, cfg)) = local_target_for(explicit_config, sys) else {
         return Err(CommandResult::fail(vec![
-            "there is no local server yet; run `superaligned init`, then `superaligned use local` and `superaligned service install`".to_owned(),
+            "there is no local server yet; run `superaligned init`, then `superaligned use local` and `superaligned start`".to_owned(),
         ]));
     };
 
@@ -505,7 +505,7 @@ pub(crate) async fn switch_to_local(
     }
     if !is_loopback_url_reachable(&local_url) {
         let fix = if cfg.is_some() {
-            "run `superaligned service install`"
+            "run `superaligned start`"
         } else {
             "open the Superaligned desktop app"
         };
@@ -556,13 +556,7 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
     let parsed = match parse_long(
         &flag_tokens,
         &["--url", "--token"],
-        &[
-            "--token-stdin",
-            "--no-browser",
-            "--all",
-            "--migrate",
-            "--json",
-        ],
+        &["--token-stdin", "--no-browser", "--all", "--copy", "--json"],
     ) {
         Ok(v) => v,
         Err(e) => {
@@ -574,7 +568,7 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
 
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
     let connect_all = parsed.iter().any(|(k, _)| k == "--all");
-    let do_migrate = parsed.iter().any(|(k, _)| k == "--migrate");
+    let do_migrate = parsed.iter().any(|(k, _)| k == "--copy");
     let url = last_of(&parsed, "--url").map(str::to_owned);
     let token = last_of(&parsed, "--token").map(str::to_owned);
     let token_stdin = parsed.iter().any(|(k, _)| k == "--token-stdin");
@@ -746,7 +740,7 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
         Some("local") => {
             if has_cloud_auth_flags {
                 return CommandResult::fail(vec![
-                    "--url, --token, --token-stdin, --no-browser, and --migrate apply only to `use cloud`"
+                    "--url, --token, --token-stdin, --no-browser, and --copy apply only to `use cloud`"
                         .to_owned(),
                 ]);
             }
@@ -1043,7 +1037,7 @@ mod tests {
                 assert_eq!(res.exit_code, 0, "{:?}", res.err);
                 let shown = res.out.join("\n");
                 assert_eq!(shown.contains("restart skipped"), has_worker, "{shown}");
-                let start = "to start it, run `superaligned service install`";
+                let start = "to start it, run `superaligned start`";
                 assert_eq!(shown.contains(start), mode == "local", "{shown}");
             }
         }
@@ -1059,7 +1053,7 @@ mod tests {
         assert!(
             res.err
                 .iter()
-                .any(|l| l.contains("run `superaligned init`") && l.contains("service install")),
+                .any(|l| l.contains("run `superaligned init`") && l.contains("superaligned start")),
             "{:?}",
             res.err
         );

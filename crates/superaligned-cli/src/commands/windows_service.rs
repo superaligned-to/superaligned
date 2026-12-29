@@ -843,7 +843,7 @@ async fn start_or_restart<O: Ops>(
             1,
             Vec::new(),
             vec![format!(
-                "{SERVER_NAME} is not installed. Run `superaligned service install` first."
+                "{SERVER_NAME} is not installed. Run `superaligned start` first."
             )],
         );
     };
@@ -971,7 +971,7 @@ async fn stop<O: Ops>(c: &WinCtx<'_, O>) -> CommandResult {
             1,
             Vec::new(),
             vec![format!(
-                "{SERVER_NAME} is not installed. Run `superaligned service install` first."
+                "{SERVER_NAME} is not installed. Run `superaligned start` first."
             )],
         );
     }
@@ -1116,7 +1116,7 @@ pub async fn doctor_report<O: Ops>(cfg: &Config, c: &WinCtx<'_, O>) -> (Vec<Stri
         return (
             Vec::new(),
             vec![format!(
-                "service: {SERVER_NAME} is installed but not running, so agents get no memory; run `superaligned service start` and check {}",
+                "service: {SERVER_NAME} is installed but not running, so agents get no memory; run `superaligned start` and check {}",
                 server_log_path(&c.home)
             )],
         );
@@ -1137,7 +1137,7 @@ pub async fn doctor_report<O: Ops>(cfg: &Config, c: &WinCtx<'_, O>) -> (Vec<Stri
         ));
     } else {
         err.push(format!(
-            "service: {SERVER_NAME} is running (pid {pid}) but nothing listens for agents on {}:{port}; run `superaligned service restart` and check {}",
+            "service: {SERVER_NAME} is running (pid {pid}) but nothing listens for agents on {}:{port}; run `superaligned start --again` and check {}",
             cfg.listen_address,
             server_log_path(&c.home)
         ));
@@ -1159,7 +1159,7 @@ async fn restart_component_only<O: Ops>(
 ) -> Result<(), String> {
     if needs_migration {
         return Err(format!(
-            "legacy {kind} service requires migration; run `superaligned service install`"
+            "legacy {kind} service requires migration; run `superaligned start`"
         ));
     }
     let Some(manifest) = read_manifest(&spec.manifest_path) else {
@@ -1304,7 +1304,7 @@ async fn start_or_restart_cloud_worker<O: Ops>(
             1,
             Vec::new(),
             vec![format!(
-                "{WORKER_NAME} is not installed. Run `superaligned service install` first."
+                "{WORKER_NAME} is not installed. Run `superaligned start` first."
             )],
         );
     };
@@ -1361,7 +1361,7 @@ pub async fn run_cloud_worker<O: Ops>(
                     1,
                     Vec::new(),
                     vec![format!(
-                        "{WORKER_NAME} is not installed. Run `superaligned service install` first."
+                        "{WORKER_NAME} is not installed. Run `superaligned start` first."
                     )],
                 );
             }
@@ -1372,7 +1372,7 @@ pub async fn run_cloud_worker<O: Ops>(
             let mut out = Vec::new();
             let worker_ok = append_worker_status(c, &mut out).await.unwrap_or_else(|| {
                 out.push(format!(
-                    "worker: {WORKER_NAME} is not installed (run `superaligned service install`)"
+                    "worker: {WORKER_NAME} is not installed (run `superaligned start`)"
                 ));
                 false
             });
@@ -2187,7 +2187,7 @@ mod tests {
         ops.set_up(false);
         let missing = run_cloud_worker(Some("status"), "https://app.superaligned.to", &c).await;
         assert_eq!(missing.exit_code, 1);
-        assert!(missing.out[0].contains("superaligned service install"));
+        assert!(missing.out[0].contains("superaligned start"));
         let inst = run_cloud_worker(Some("install"), "https://app.superaligned.to", &c).await;
         assert_eq!(inst.exit_code, 0, "{:?}", inst.err);
         ops.set_up(true);

@@ -271,7 +271,7 @@ pub fn mcp_endpoint_url(base_url: &str) -> Result<String, InstallError> {
 fn validate(opts: &InstallOpts) -> Result<String, InstallError> {
     if !is_harness_id(&opts.harness) {
         return err(format!(
-            "unknown harness: {} (expected one of {})",
+            "unknown agent: {} (expected one of {})",
             opts.harness,
             HARNESS_IDS.join(", ")
         ));

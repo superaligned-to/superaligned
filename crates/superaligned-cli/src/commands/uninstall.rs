@@ -75,7 +75,7 @@ fn disconnect_all(rest: &[String], sys: &Sys) -> CommandResult {
         }
     }
     if out.is_empty() {
-        return ok(vec!["no connected agent harnesses found".to_owned()]);
+        return ok(vec!["no connected agents found".to_owned()]);
     }
     ok(out)
 }
@@ -101,7 +101,7 @@ pub fn run_uninstall(argv: &[String], sys: &Sys) -> CommandResult {
     }
     if !is_supported_harness(first) {
         let mut e = vec![format!(
-            "unknown harness: {first} (expected one of {}, or --all)",
+            "unknown agent: {first} (expected one of {}, or --all)",
             all_connectable_harnesses().join(", ")
         )];
         e.extend(uninstall_usage());
@@ -272,7 +272,7 @@ mod tests {
         let sys = temp_sys("all");
         let none = run_uninstall(&strs(&["--all"]), &sys);
         assert_eq!(none.exit_code, 0, "{:?}", none.err);
-        assert_eq!(none.out, ["no connected agent harnesses found"]);
+        assert_eq!(none.out, ["no connected agents found"]);
 
         for h in ["claude-code", "cursor", "codex", "goose", "hermes"] {
             let r = run_install(None, &strs(&[h, "--url", "http://127.0.0.1:8787"]), &sys);
@@ -312,7 +312,7 @@ mod tests {
 
         let after = run_uninstall(&strs(&["--all"]), &sys);
         assert_eq!(after.exit_code, 0);
-        assert_eq!(after.out, ["no connected agent harnesses found"]);
+        assert_eq!(after.out, ["no connected agents found"]);
 
         let bad = run_uninstall(&strs(&["--all", "--bogus"]), &sys);
         assert_eq!(bad.exit_code, 1);

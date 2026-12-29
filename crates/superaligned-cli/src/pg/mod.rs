@@ -492,7 +492,7 @@ pub async fn install_with_progress(
             write_install(l, &Install::of(pin))?;
             if let Some(p) = prev.filter(|p| p.pg != pin.version) {
                 out.push(format!(
-                    "switched from PostgreSQL {}; a running `superaligned serve` picks it up on its next start",
+                    "switched from PostgreSQL {}; a running Superaligned picks it up on its next start",
                     p.pg
                 ));
             }

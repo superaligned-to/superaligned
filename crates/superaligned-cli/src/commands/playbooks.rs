@@ -145,6 +145,15 @@ fn format_custom_properties(props: &Map<String, Value>) -> Vec<String> {
         .collect()
 }
 
+fn shown_lifecycle(lifecycle: &str) -> &str {
+    match lifecycle {
+        "stale" => "outdated",
+        "dormant" => "paused",
+        "superseded" => "replaced",
+        other => other,
+    }
+}
+
 fn format_playbook_list(graph: &str, doc: &Value) -> Vec<String> {
     let enabled = doc.get("enabled").and_then(Value::as_bool).unwrap_or(true);
     if !enabled {
@@ -167,14 +176,14 @@ fn format_playbook_list(graph: &str, doc: &Value) -> Vec<String> {
     }
 
     let mut lines = vec![format!(
-        "Playbooks in {graph} (total: {total}, active: {active}, stale: {stale}, dormant: {dormant}, runs: {total_runs}):"
+        "Playbooks in {graph} (total: {total}, active: {active}, outdated: {stale}, paused: {dormant}, runs: {total_runs}):"
     )];
     for pb in &playbooks {
         let id = str_field(pb, "id").unwrap_or("unknown");
         let node_type = str_field(pb, "nodeType").unwrap_or("playbook");
         let name = str_field(pb, "name").unwrap_or("(unnamed)");
         let lifecycle = str_field(pb, "lifecycle").unwrap_or("active");
-        let lc_badge = lifecycle.to_ascii_uppercase();
+        let lc_badge = shown_lifecycle(lifecycle);
         let type_badge = if node_type == "playbook" {
             String::new()
         } else {
@@ -200,9 +209,9 @@ fn format_playbook_list(graph: &str, doc: &Value) -> Vec<String> {
 
         let mut meta = Vec::new();
         if let Some(w) = ws {
-            meta.push(format!("workspace: {w}"));
+            meta.push(format!("project: {w}"));
         }
-        meta.push(format!("verified {success_count}×"));
+        meta.push(format!("worked {success_count}×"));
         if failure_count > 0 {
             meta.push(format!("failed {failure_count}×"));
         }
@@ -218,7 +227,7 @@ fn format_playbook_list(graph: &str, doc: &Value) -> Vec<String> {
         if lifecycle == "stale"
             && let Some(reason) = str_field(pb, "staleReason")
         {
-            lines.push(format!("    stale: {reason}"));
+            lines.push(format!("    outdated: {reason}"));
         }
     }
     lines
@@ -298,18 +307,18 @@ fn format_playbook_detail(pb: &Value) -> Vec<String> {
         format!("id:               {id}"),
         format!("type:             {node_type}"),
         format!("name:             {name}"),
-        format!("lifecycle:        {lifecycle}"),
+        format!("state:            {}", shown_lifecycle(lifecycle)),
     ];
     if let Some(reason) = str_field(pb, "staleReason") {
-        lines.push(format!("stale_reason:     {reason}"));
+        lines.push(format!("outdated because: {reason}"));
     }
     if let Some(intent) = str_field(pb, "intent") {
         lines.push(format!("intent:           {intent}"));
     }
     if let Some(ws) = str_field(pb, "workspace") {
-        lines.push(format!("workspace:        {ws}"));
+        lines.push(format!("project:          {ws}"));
     }
-    lines.push(format!("verified:         {success_count}×"));
+    lines.push(format!("worked:           {success_count}×"));
     if failure_count > 0 {
         lines.push(format!("failures:         {failure_count}"));
     }
@@ -474,10 +483,10 @@ fn format_reuse(graph: &str, doc: &Value) -> Vec<String> {
         ));
     }
     lines.extend([
-        format!("  cross-harness reuses:    {cross_harness}"),
+        format!("  used by other agents:    {cross_harness}"),
         format!("  playbook recalls:        {playbook_recalls}"),
         format!("  playbooks injected:      {playbooks_injected}"),
-        format!("  playbooks:               {active_playbooks} active, {stale_playbooks} stale"),
+        format!("  playbooks:               {active_playbooks} active, {stale_playbooks} outdated"),
     ]);
 
     if let Some(by_agent) = doc.get("byAgent").and_then(Value::as_array)
@@ -498,7 +507,7 @@ fn format_reuse(graph: &str, doc: &Value) -> Vec<String> {
     if let Some(flows) = doc.get("crossHarnessFlows").and_then(Value::as_array)
         && !flows.is_empty()
     {
-        lines.push("cross-harness flows:".to_owned());
+        lines.push("from one agent to another:".to_owned());
         for flow in flows {
             let from = str_field(flow, "fromAgent").unwrap_or("unknown");
             let to = str_field(flow, "toAgent").unwrap_or("unknown");
@@ -520,7 +529,7 @@ fn format_reuse(graph: &str, doc: &Value) -> Vec<String> {
             let from = str_field(tr, "fromAgent").unwrap_or("unknown");
             let to = str_field(tr, "toAgent").unwrap_or("unknown");
             let ws_suffix = str_field(tr, "workspace")
-                .map(|w| format!(" [workspace: {w}]"))
+                .map(|w| format!(" [project: {w}]"))
                 .unwrap_or_default();
             lines.push(format!(
                 "  - {at} [{kind}] {label} ({from} -> {to}){ws_suffix}"
@@ -576,7 +585,7 @@ fn format_reuse(graph: &str, doc: &Value) -> Vec<String> {
             let used = i64_field(cand, "used");
             let misleading = i64_field(cand, "misleading");
             let ws_suffix = str_field(cand, "workspace")
-                .map(|w| format!(" [workspace: {w}]"))
+                .map(|w| format!(" [project: {w}]"))
                 .unwrap_or_default();
             lines.push(format!(
                 "  - {id} (misleading {misleading}, used {used}, delivered {delivered}){ws_suffix}: {preview}"
@@ -642,13 +651,13 @@ fn format_quality(q: &Value) -> String {
 }
 
 async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned playbooks list --help".to_owned();
+    let hint = || "see superaligned playbook list --help".to_owned();
     let expanded = expand_list_short_flags(rest);
     let (pos, flags) = match parse_mixed(
         &expanded,
         &[
             "--graph",
-            "--workspace",
+            "--project",
             "--lifecycle",
             "--search",
             "--limit",
@@ -660,28 +669,33 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("playbooks list"));
+        return CommandResult::ok(crate::help::for_topic("playbook list"));
     }
     if !pos.is_empty() {
         return CommandResult::fail(vec![
-            "superaligned playbooks list takes no positional arguments".to_owned(),
+            "superaligned playbook list takes no positional arguments".to_owned(),
             hint(),
         ]);
     }
-    let workspace = match non_empty_flag(&flags, "--workspace") {
+    let workspace = match non_empty_flag(&flags, "--project") {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     let lifecycle = match non_empty_flag(&flags, "--lifecycle") {
         Ok(Some(raw)) => {
-            let lower = raw.to_ascii_lowercase();
-            if !matches!(lower.as_str(), "active" | "stale" | "dormant" | "all") {
-                return CommandResult::fail(vec![
-                    "--lifecycle must be one of active, stale, dormant, or all".to_owned(),
-                    hint(),
-                ]);
-            }
-            Some(lower)
+            let state = match raw.to_ascii_lowercase().as_str() {
+                "active" => "active",
+                "outdated" | "stale" => "stale",
+                "paused" | "dormant" => "dormant",
+                "all" => "all",
+                _ => {
+                    return CommandResult::fail(vec![
+                        "--lifecycle must be one of active, outdated, paused, or all".to_owned(),
+                        hint(),
+                    ]);
+                }
+            };
+            Some(state.to_owned())
         }
         Ok(None) => None,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
@@ -741,7 +755,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
 }
 
 async fn run_show(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned playbooks show --help".to_owned();
+    let hint = || "see superaligned playbook show --help".to_owned();
     let (pos, flags) = match parse_mixed(
         rest,
         &["--graph", "--url"],
@@ -751,18 +765,18 @@ async fn run_show(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("playbooks show"));
+        return CommandResult::ok(crate::help::for_topic("playbook show"));
     }
     let [id] = pos.as_slice() else {
         return CommandResult::fail(vec![
-            "superaligned playbooks show requires <id>".to_owned(),
+            "superaligned playbook show requires <id>".to_owned(),
             hint(),
         ]);
     };
     let id = id.trim();
     if id.is_empty() {
         return CommandResult::fail(vec![
-            "superaligned playbooks show requires a non-empty <id>".to_owned(),
+            "superaligned playbook show requires a non-empty <id>".to_owned(),
             hint(),
         ]);
     }
@@ -814,7 +828,7 @@ async fn run_show(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
 }
 
 async fn run_verify(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned playbooks verify --help".to_owned();
+    let hint = || "see superaligned playbook worked --help".to_owned();
     let (pos, flags) = match parse_mixed(
         rest,
         &["--agent", "--note", "--graph", "--url"],
@@ -824,18 +838,18 @@ async fn run_verify(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("playbooks verify"));
+        return CommandResult::ok(crate::help::for_topic("playbook worked"));
     }
     let [id] = pos.as_slice() else {
         return CommandResult::fail(vec![
-            "superaligned playbooks verify requires <id>".to_owned(),
+            "superaligned playbook worked requires <id>".to_owned(),
             hint(),
         ]);
     };
     let id = id.trim();
     if id.is_empty() {
         return CommandResult::fail(vec![
-            "superaligned playbooks verify requires a non-empty <id>".to_owned(),
+            "superaligned playbook worked requires a non-empty <id>".to_owned(),
             hint(),
         ]);
     }
@@ -904,12 +918,13 @@ async fn run_verify(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
     let lifecycle = str_field(pb, "lifecycle").unwrap_or("active");
     let verified = i64_field(pb, "successCount");
     CommandResult::ok(vec![format!(
-        "verified {node_type} \"{name}\" ({id}) -> lifecycle={lifecycle}, verified {verified}×"
+        "{node_type} \"{name}\" ({id}) worked {verified}×, state: {}",
+        shown_lifecycle(lifecycle)
     )])
 }
 
 async fn run_stale(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned playbooks stale --help".to_owned();
+    let hint = || "see superaligned playbook outdated --help".to_owned();
     let (pos, flags) = match parse_mixed(
         rest,
         &["--agent", "--reason", "--graph", "--url"],
@@ -919,18 +934,18 @@ async fn run_stale(rest: &[String], explicit_config: Option<&str>, sys: &Sys) ->
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("playbooks stale"));
+        return CommandResult::ok(crate::help::for_topic("playbook outdated"));
     }
     let Some(raw_id) = pos.first() else {
         return CommandResult::fail(vec![
-            "superaligned playbooks stale requires <id> [reason]".to_owned(),
+            "superaligned playbook outdated requires <id> [reason]".to_owned(),
             hint(),
         ]);
     };
     let id = raw_id.trim();
     if id.is_empty() {
         return CommandResult::fail(vec![
-            "superaligned playbooks stale requires a non-empty <id>".to_owned(),
+            "superaligned playbook outdated requires a non-empty <id>".to_owned(),
             hint(),
         ]);
     }
@@ -1012,31 +1027,33 @@ async fn run_stale(rest: &[String], explicit_config: Option<&str>, sys: &Sys) ->
     let stale_reason = str_field(pb, "staleReason").or(reason.as_deref());
     match stale_reason {
         Some(r) => CommandResult::ok(vec![format!(
-            "marked {node_type} \"{name}\" ({id}) stale: {r}"
+            "marked {node_type} \"{name}\" ({id}) outdated: {r}"
         )]),
-        None => CommandResult::ok(vec![format!("marked {node_type} \"{name}\" ({id}) stale")]),
+        None => CommandResult::ok(vec![format!(
+            "marked {node_type} \"{name}\" ({id}) outdated"
+        )]),
     }
 }
 
 async fn run_remove(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned playbooks remove --help".to_owned();
+    let hint = || "see superaligned playbook delete --help".to_owned();
     let (pos, flags) = match parse_mixed(rest, &["--graph", "--url"], &[JSON_OUT, HELP]) {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("playbooks remove"));
+        return CommandResult::ok(crate::help::for_topic("playbook delete"));
     }
     let [id] = pos.as_slice() else {
         return CommandResult::fail(vec![
-            "superaligned playbooks remove requires <id>".to_owned(),
+            "superaligned playbook delete requires <id>".to_owned(),
             hint(),
         ]);
     };
     let id = id.trim();
     if id.is_empty() {
         return CommandResult::fail(vec![
-            "superaligned playbooks remove requires a non-empty <id>".to_owned(),
+            "superaligned playbook delete requires a non-empty <id>".to_owned(),
             hint(),
         ]);
     }
@@ -1070,7 +1087,7 @@ async fn run_remove(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
     CommandResult::ok(vec![format!("removed playbook {id} from graph {graph}")])
 }
 
-fn format_duplicates(graph: &str, doc: &Value) -> Vec<String> {
+pub(crate) fn format_duplicates(graph: &str, doc: &Value) -> Vec<String> {
     if !doc.get("enabled").and_then(Value::as_bool).unwrap_or(true) {
         return vec![disabled_message(graph)];
     }
@@ -1102,7 +1119,7 @@ fn format_duplicates(graph: &str, doc: &Value) -> Vec<String> {
             let name = str_field(pb, "name").unwrap_or("(unnamed)");
             let ws = str_field(pb, "workspace").unwrap_or("-");
             lines.push(format!(
-                "    {id}  {name}  [workspace: {ws}, verified {}×, {} steps]",
+                "    {id}  {name}  [project: {ws}, worked {}×, {} steps]",
                 i64_field(pb, "successCount"),
                 u64_field(pb, "stepCount")
             ));
@@ -1112,21 +1129,19 @@ fn format_duplicates(graph: &str, doc: &Value) -> Vec<String> {
             .filter(|pb| str_field(pb, "id") != Some(keep))
         {
             if let Some(id) = str_field(pb, "id") {
-                lines.push(format!(
-                    "    merge: superaligned playbooks merge {keep} {id}"
-                ));
+                lines.push(format!("    merge: superaligned tidy --merge {keep} {id}"));
             }
         }
     }
     lines
 }
 
-async fn run_duplicates(
+pub(crate) async fn run_duplicates(
     rest: &[String],
     explicit_config: Option<&str>,
     sys: &Sys,
 ) -> CommandResult {
-    let hint = || "see superaligned playbooks duplicates --help".to_owned();
+    let hint = || "see superaligned tidy --help".to_owned();
     let (pos, flags) = match parse_mixed(
         rest,
         &["--threshold", "--graph", "--url"],
@@ -1136,11 +1151,11 @@ async fn run_duplicates(
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("playbooks duplicates"));
+        return CommandResult::ok(crate::help::for_topic("tidy"));
     }
     if !pos.is_empty() {
         return CommandResult::fail(vec![
-            "superaligned playbooks duplicates takes no positional arguments".to_owned(),
+            "superaligned tidy takes no positional arguments".to_owned(),
             hint(),
         ]);
     }
@@ -1191,25 +1206,29 @@ async fn run_duplicates(
     CommandResult::ok(format_duplicates(&graph, &doc))
 }
 
-async fn run_merge(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned playbooks merge --help".to_owned();
+pub(crate) async fn run_merge(
+    rest: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> CommandResult {
+    let hint = || "see superaligned tidy --merge --help".to_owned();
     let (pos, flags) = match parse_mixed(rest, &["--graph", "--url"], &[JSON_OUT, HELP]) {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("playbooks merge"));
+        return CommandResult::ok(crate::help::for_topic("tidy"));
     }
     let [keep, dup] = pos.as_slice() else {
         return CommandResult::fail(vec![
-            "superaligned playbooks merge requires <keep-id> <dup-id>".to_owned(),
+            "superaligned tidy --merge requires <keep-id> <dup-id>".to_owned(),
             hint(),
         ]);
     };
     let (keep, dup) = (keep.trim(), dup.trim());
     if keep.is_empty() || dup.is_empty() || keep == dup {
         return CommandResult::fail(vec![
-            "superaligned playbooks merge requires two distinct non-empty ids".to_owned(),
+            "superaligned tidy --merge requires two distinct non-empty ids".to_owned(),
             hint(),
         ]);
     }
@@ -1255,28 +1274,28 @@ async fn run_merge(rest: &[String], explicit_config: Option<&str>, sys: &Sys) ->
     }
     let pb = doc.get("playbook").cloned().unwrap_or(Value::Null);
     CommandResult::ok(vec![format!(
-        "merged playbook {dup} into {keep} in graph {graph} (verified {}×, {} failures)",
+        "merged playbook {dup} into {keep} in graph {graph} (worked {}×, {} failures)",
         i64_field(&pb, "successCount"),
         i64_field(&pb, "failureCount")
     )])
 }
 
 async fn run_reuse(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned playbooks reuse --help".to_owned();
+    let hint = || "see superaligned playbook stats --help".to_owned();
     let (pos, flags) = match parse_mixed(
         rest,
-        &["--days", "--workspace", "--limit", "--graph", "--url"],
+        &["--days", "--project", "--limit", "--graph", "--url"],
         &[JSON_OUT, HELP],
     ) {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("playbooks reuse"));
+        return CommandResult::ok(crate::help::for_topic("playbook stats"));
     }
     if !pos.is_empty() {
         return CommandResult::fail(vec![
-            "superaligned playbooks reuse takes no positional arguments".to_owned(),
+            "superaligned playbook stats takes no positional arguments".to_owned(),
             hint(),
         ]);
     }
@@ -1294,7 +1313,7 @@ async fn run_reuse(rest: &[String], explicit_config: Option<&str>, sys: &Sys) ->
         },
         None => None,
     };
-    let workspace = match non_empty_flag(&flags, "--workspace") {
+    let workspace = match non_empty_flag(&flags, "--project") {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
@@ -1472,21 +1491,21 @@ async fn run_export_skills(
     explicit_config: Option<&str>,
     sys: &Sys,
 ) -> CommandResult {
-    let hint = || "see superaligned playbooks export-skills --help".to_owned();
+    let hint = || "see superaligned playbook export --help".to_owned();
     let (pos, flags) = match parse_mixed(
         rest,
-        &["--min-verified", "--out", "--workspace", "--graph", "--url"],
+        &["--min-verified", "--out", "--project", "--graph", "--url"],
         &[JSON_OUT, HELP],
     ) {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("playbooks export-skills"));
+        return CommandResult::ok(crate::help::for_topic("playbook export"));
     }
     if !pos.is_empty() {
         return CommandResult::fail(vec![
-            "superaligned playbooks export-skills takes no positional arguments".to_owned(),
+            "superaligned playbook export takes no positional arguments".to_owned(),
             hint(),
         ]);
     }
@@ -1502,7 +1521,7 @@ async fn run_export_skills(
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     let dir = std::path::Path::new(&sys.cwd).join(out);
-    let workspace = match non_empty_flag(&flags, "--workspace") {
+    let workspace = match non_empty_flag(&flags, "--project") {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
@@ -1559,7 +1578,7 @@ async fn run_export_skills(
     }
     if lines.is_empty() {
         lines.push(format!(
-            "no active playbooks verified at least {min_verified} times in graph {graph}"
+            "no active playbook in graph {graph} worked at least {min_verified} times"
         ));
     }
     CommandResult::ok(lines)
@@ -1570,11 +1589,11 @@ pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
         return run_list(&[], explicit_config, sys).await;
     };
     if first == "--help" || first == "-h" {
-        return CommandResult::ok(crate::help::for_topic("playbooks"));
+        return CommandResult::ok(crate::help::for_topic("playbook"));
     }
     if first.starts_with('-') {
         if has(rest, "--help") || has(rest, "-h") {
-            return CommandResult::ok(crate::help::for_topic("playbooks"));
+            return CommandResult::ok(crate::help::for_topic("playbook"));
         }
         return run_list(rest, explicit_config, sys).await;
     }
@@ -1582,16 +1601,16 @@ pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
     match first {
         "list" => run_list(tail, explicit_config, sys).await,
         "show" => run_show(tail, explicit_config, sys).await,
-        "verify" => run_verify(tail, explicit_config, sys).await,
-        "stale" => run_stale(tail, explicit_config, sys).await,
-        "remove" => run_remove(tail, explicit_config, sys).await,
+        "worked" | "verify" => run_verify(tail, explicit_config, sys).await,
+        "outdated" | "stale" => run_stale(tail, explicit_config, sys).await,
+        "delete" | "remove" => run_remove(tail, explicit_config, sys).await,
         "duplicates" => run_duplicates(tail, explicit_config, sys).await,
         "merge" => run_merge(tail, explicit_config, sys).await,
-        "reuse" => run_reuse(tail, explicit_config, sys).await,
-        "export-skills" => run_export_skills(tail, explicit_config, sys).await,
+        "stats" | "reuse" => run_reuse(tail, explicit_config, sys).await,
+        "export" | "export-skills" => run_export_skills(tail, explicit_config, sys).await,
         other => {
-            let mut err = vec![format!("unknown playbooks action: {other}")];
-            err.extend(crate::help::for_topic("playbooks"));
+            let mut err = vec![format!("unknown playbook action: {other}")];
+            err.extend(crate::help::for_topic("playbook"));
             CommandResult::fail(err)
         }
     }
@@ -1906,7 +1925,7 @@ mod tests {
         let listed = main_fn(
             &strs(&[
                 "playbooks",
-                "--workspace",
+                "--project",
                 "billing",
                 "--lifecycle",
                 "all",
@@ -1924,26 +1943,26 @@ mod tests {
         let list_out = listed.out.join("\n");
         assert!(
             list_out.contains(
-                "Playbooks in default (total: 2, active: 1, stale: 1, dormant: 0, runs: 5):"
+                "Playbooks in default (total: 2, active: 1, outdated: 1, paused: 0, runs: 5):"
             ),
             "{list_out}"
         );
         assert!(
-            list_out.contains("[ACTIVE] Deploy Billing Migration (id: pb_deploy_1)"),
+            list_out.contains("[active] Deploy Billing Migration (id: pb_deploy_1)"),
             "{list_out}"
         );
-        assert!(list_out.contains("verified 3×"), "{list_out}");
+        assert!(list_out.contains("worked 3×"), "{list_out}");
         assert!(list_out.contains("2 steps"), "{list_out}");
         assert!(
             list_out.contains("agents: claude-code, cursor"),
             "{list_out}"
         );
         assert!(
-            list_out.contains("[STALE] (runbook) Failover Redis Primary (id: rb_failover_1)"),
+            list_out.contains("[outdated] (runbook) Failover Redis Primary (id: rb_failover_1)"),
             "{list_out}"
         );
         assert!(
-            list_out.contains("stale: Dependency changed: Redis Primary"),
+            list_out.contains("outdated: Dependency changed: Redis Primary"),
             "{list_out}"
         );
 
@@ -2092,7 +2111,9 @@ mod tests {
         .await;
         assert_eq!(verified.exit_code, 0, "{:?}", verified.err);
         assert!(
-            verified.out.join("\n").contains("verified playbook \"Deploy Billing Migration\" (pb_deploy_1) -> lifecycle=active, verified 4×"),
+            verified.out.join("\n").contains(
+                "playbook \"Deploy Billing Migration\" (pb_deploy_1) worked 4×, state: active"
+            ),
             "{:?}",
             verified.out
         );
@@ -2114,7 +2135,7 @@ mod tests {
         .await;
         assert_eq!(staled.exit_code, 0, "{:?}", staled.err);
         assert!(
-            staled.out.join("\n").contains("marked playbook \"Deploy Billing Migration\" (pb_deploy_1) stale: Migrated to PG 19"),
+            staled.out.join("\n").contains("marked playbook \"Deploy Billing Migration\" (pb_deploy_1) outdated: Migrated to PG 19"),
             "{:?}",
             staled.out
         );
@@ -2136,7 +2157,7 @@ mod tests {
                 "reuse",
                 "--days",
                 "14",
-                "--workspace",
+                "--project",
                 "billing",
                 "--limit",
                 "10",
@@ -2153,7 +2174,7 @@ mod tests {
             "{reuse_out}"
         );
         assert!(
-            reuse_out.contains("cross-harness reuses:    4"),
+            reuse_out.contains("used by other agents:    4"),
             "{reuse_out}"
         );
         assert!(
@@ -2196,7 +2217,7 @@ mod tests {
         );
         assert!(
             reuse_out
-                .contains("Deploy Billing Migration (claude-code -> cursor) [workspace: billing]"),
+                .contains("Deploy Billing Migration (claude-code -> cursor) [project: billing]"),
             "{reuse_out}"
         );
         assert!(
@@ -2205,7 +2226,7 @@ mod tests {
         );
         assert!(
             reuse_out.contains(
-                "  - mem-stale-1 (misleading 3, used 0, delivered 6) [workspace: billing]: Use port 5432 on legacy staging"
+                "  - mem-stale-1 (misleading 3, used 0, delivered 6) [project: billing]: Use port 5432 on legacy staging"
             ),
             "{reuse_out}"
         );
@@ -2442,11 +2463,11 @@ mod tests {
         let out = dups.out.join("\n");
         assert!(out.contains("similarity 0.67, keep pb_keep"), "{out}");
         assert!(
-            out.contains("pb_dup  Desktop release  [workspace: rhighs"),
+            out.contains("pb_dup  Desktop release  [project: rhighs"),
             "{out}"
         );
         assert!(
-            out.contains("merge: superaligned playbooks merge pb_keep pb_dup"),
+            out.contains("merge: superaligned tidy --merge pb_keep pb_dup"),
             "{out}"
         );
 
@@ -2465,7 +2486,7 @@ mod tests {
         assert_eq!(merged.exit_code, 0, "{:?}", merged.err);
         assert_eq!(
             merged.out,
-            vec!["merged playbook pb_dup into pb_keep in graph default (verified 2×, 1 failures)"]
+            vec!["merged playbook pb_dup into pb_keep in graph default (worked 2×, 1 failures)"]
         );
 
         let reqs = stub.requests();

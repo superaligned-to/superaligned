@@ -424,7 +424,7 @@ pub async fn ensure_db(dist: &Path, addr: &Addr) -> Result<(Names, Option<String
         Err(e) => (
             MIGRATING,
             Some(format!(
-                "database {} keeps its name while it is in use; `superaligned serve` tries again on its next start ({})",
+                "database {} keeps its name while it is in use; Superaligned tries again on its next start ({})",
                 LEGACY.db,
                 e.trim()
             )),

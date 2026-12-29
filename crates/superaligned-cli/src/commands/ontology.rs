@@ -546,7 +546,7 @@ async fn run_bind(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Err(e) => {
             return CommandResult::fail(vec![
                 e,
-                "see superaligned graph schema bind --help".to_owned(),
+                "see superaligned graph schema use --help".to_owned(),
             ]);
         }
     };
@@ -563,8 +563,8 @@ async fn run_bind(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
     let (graph_raw, schema_raw) = match (pos.as_slice(), flag_graph, flag_schema.or(flag_old)) {
         ([], _, None) => {
             return CommandResult::fail(vec![
-                "superaligned graph schema bind requires a schema".to_owned(),
-                "see superaligned graph schema bind --help".to_owned(),
+                "superaligned graph schema use requires a schema".to_owned(),
+                "see superaligned graph schema use --help".to_owned(),
             ]);
         }
         ([], Some(g), Some(o)) => (g.to_owned(), o.to_owned()),
@@ -591,8 +591,8 @@ async fn run_bind(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         }
         _ => {
             return CommandResult::fail(vec![
-                "superaligned graph schema bind takes at most [graph] <schema>".to_owned(),
-                "see superaligned graph schema bind --help".to_owned(),
+                "superaligned graph schema use takes at most [graph] <schema>".to_owned(),
+                "see superaligned graph schema use --help".to_owned(),
             ]);
         }
     };
@@ -667,7 +667,7 @@ async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
             Err(e) => {
                 return CommandResult::fail(vec![
                     e,
-                    "see superaligned graph schema get --help".to_owned(),
+                    "see superaligned graph schema show --help".to_owned(),
                 ]);
             }
         };
@@ -689,8 +689,8 @@ async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
         }
         _ => {
             return CommandResult::fail(vec![
-                "superaligned graph schema get takes at most [graph]".to_owned(),
-                "see superaligned graph schema get --help".to_owned(),
+                "superaligned graph schema show takes at most [graph]".to_owned(),
+                "see superaligned graph schema show --help".to_owned(),
             ]);
         }
     };
@@ -846,8 +846,8 @@ pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
         Some("--help" | "-h") => CommandResult::ok(ontology_help()),
         Some("list") => run_list(&rest[1..], explicit_config, sys).await,
         Some("create") => run_create(&rest[1..], explicit_config, sys).await,
-        Some("bind") => run_bind(&rest[1..], explicit_config, sys).await,
-        Some("get") => run_get(&rest[1..], explicit_config, sys).await,
+        Some("use" | "bind") => run_bind(&rest[1..], explicit_config, sys).await,
+        Some("show" | "get") => run_get(&rest[1..], explicit_config, sys).await,
         Some("import") => run_import(&rest[1..], explicit_config, sys).await,
         Some(other) => {
             let mut err = vec![format!("unknown graph schema command: {other}")];

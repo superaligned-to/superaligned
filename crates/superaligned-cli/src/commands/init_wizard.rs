@@ -4,12 +4,12 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-#[cfg(unix)]
-use rprompts::{LiveTerminal, cancel, intro, outro, spinner};
 use rprompts::{
-    LogOptions, OptionItem, PromptError, Style, TerminalIo, confirm, log, multiselect, password,
-    select, text,
+    LiveTerminal, LogOptions, OptionItem, PromptError, Style, TerminalIo, confirm, log,
+    multiselect, password, select, text,
 };
+#[cfg(unix)]
+use rprompts::{cancel, intro, outro, spinner};
 use serde_json::{Value, json};
 use superaligned_engine::core::compat::{Env, env_value};
 #[cfg(unix)]
@@ -148,6 +148,16 @@ pub fn is_interactive(env: &Env) -> bool {
     {
         false
     }
+}
+
+pub(crate) fn confirmed(question: &str) -> bool {
+    LiveTerminal::enter()
+        .and_then(|mut io| {
+            confirm(question)
+                .initial_value(false)
+                .interact_with(&mut io)
+        })
+        .unwrap_or(false)
 }
 
 fn validate_pg_url(raw: &str) -> Result<(), String> {
@@ -1081,9 +1091,7 @@ pub fn prompt_embeddings<IO: TerminalIo + ?Sized>(
     env: &Env,
 ) -> Result<EmbeddingsChoice, PromptError> {
     let choice = select("Enable optional semantic embeddings? (hybrid recall)")
-        .option(
-            OptionItem::new(0u8, "Off (recommended default)").hint("BM25 lexical retrieval only"),
-        )
+        .option(OptionItem::new(0u8, "Off (recommended default)").hint("search by words only"))
         .option(
             OptionItem::new(1u8, "Ollama (local)")
                 .hint("qwen3-embedding:0.6b via http://127.0.0.1:11434/v1"),
@@ -1341,7 +1349,7 @@ pub(crate) fn warn_worker_down(sys: &Sys) {
         let _ = log::warn(format!("Last lines of {wk_log}:\n{}", wk_tail.join("\n")));
     }
     let _ = log::warn(format!(
-        "Worker is not running (log: {wk_log}). Run: superaligned service restart"
+        "Worker is not running (log: {wk_log}). Run: superaligned start --again"
     ));
 }
 
@@ -1623,13 +1631,13 @@ async fn run_on_this_computer(target: &str, sys: &Sys) -> CommandResult {
                     let _ = log::warn(format!("Last lines of {wk_log}:\n{}", wk_tail.join("\n")));
                 }
             }
-            let _ = log::error("Next: superaligned service install  or  superaligned serve");
+            let _ = log::error("Next: superaligned start  or  superaligned start --here");
             let _ = cancel("Setup failed: server is not reachable.");
             return silent_exit(1);
         }
         if !verified.worker_ok {
             warn_worker_down(sys);
-            let _ = outro("Server ready; worker needs attention: superaligned service restart");
+            let _ = outro("Server ready; worker needs attention: superaligned start --again");
             return CommandResult::ok(Vec::new());
         }
         let _ = outro("Ready. Try: superaligned recall \"what are we working on?\"");
@@ -1650,8 +1658,7 @@ async fn run_on_this_computer(target: &str, sys: &Sys) -> CommandResult {
 #[cfg(any(unix, test))]
 pub(crate) const WORKER_OFF: &str = "Worker is not running; automatic memory extraction is paused.";
 #[cfg(any(unix, test))]
-pub(crate) const START_WORKER: &str =
-    "Start: superaligned service install  or  superaligned-worker";
+pub(crate) const START_WORKER: &str = "Start: superaligned start  or  superaligned-worker";
 
 #[cfg(any(unix, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1670,14 +1677,14 @@ fn no_service_outcome(verified: &LiveVerification) -> NoServiceOutcome {
             } else {
                 "Agents will fail to connect until Superaligned is running."
             }),
-            step: Some("Start: superaligned service install  or  superaligned serve"),
-            outro: "Configured. Start: superaligned service install  or  superaligned serve",
+            step: Some("Start: superaligned start  or  superaligned start --here"),
+            outro: "Configured. Start: superaligned start  or  superaligned start --here",
         }
     } else if !verified.worker_ok {
         NoServiceOutcome {
             warn: Some(WORKER_OFF),
             step: Some(START_WORKER),
-            outro: "Configured; worker not running. Start: superaligned service install  or  superaligned-worker",
+            outro: "Configured; worker not running. Start: superaligned start  or  superaligned-worker",
         }
     } else {
         NoServiceOutcome {
@@ -2485,7 +2492,7 @@ mod tests {
             ..Default::default()
         });
         assert!(!down.outro.starts_with("Ready"), "{down:?}");
-        assert!(down.outro.contains("superaligned serve"), "{down:?}");
+        assert!(down.outro.contains("superaligned start --here"), "{down:?}");
 
         let bad_mcp = no_service_outcome(&LiveVerification {
             server_ok: true,

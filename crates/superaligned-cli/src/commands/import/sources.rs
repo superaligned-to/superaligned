@@ -261,11 +261,14 @@ fn workspace_for_claude_project(project_dir: &Path) -> String {
     encoded.replace('-', "/")
 }
 
+const IN_ACCOUNT: &str =
+    "Claude Code may keep its memory in your Claude account, where this import cannot read it";
+
 pub fn discover_claude_memory(home: &str) -> Result<DiscoveryOutcome, String> {
     let projects_dir = Path::new(home).join(".claude").join("projects");
     if !projects_dir.is_dir() {
         return Err(format!(
-            "Claude Code projects directory not found: {}",
+            "Claude Code projects directory not found: {}; {IN_ACCOUNT}",
             projects_dir.display()
         ));
     }
@@ -323,7 +326,7 @@ pub fn discover_claude_memory(home: &str) -> Result<DiscoveryOutcome, String> {
     }
 
     if out.items.is_empty() {
-        return Err("no claude-memory files found".to_owned());
+        return Err(format!("no Claude Code memory files found; {IN_ACCOUNT}"));
     }
 
     Ok(out)

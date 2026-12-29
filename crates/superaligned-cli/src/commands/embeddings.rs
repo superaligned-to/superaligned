@@ -619,6 +619,13 @@ fn format_status_lines(val: &Value) -> Vec<String> {
     lines
 }
 
+pub(crate) async fn server_lines(base_url: &str, sys: &Sys) -> Vec<String> {
+    match api_get_status(base_url, None, &token_of(base_url, sys)).await {
+        Ok(val) => format_status_lines(&val),
+        Err(_) => Vec::new(),
+    }
+}
+
 async fn run_status(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(embeddings_sub_usage("status"));
@@ -846,7 +853,7 @@ async fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) ->
     };
     let mut out = vec![format!("wrote {written}")];
     match &choice {
-        EmbeddingsChoice::Off => out.push("embeddings: off (BM25-only)".to_owned()),
+        EmbeddingsChoice::Off => out.push("embeddings: off (recall uses words only)".to_owned()),
         EmbeddingsChoice::Ollama {
             base_url, model, ..
         } => {
@@ -875,9 +882,7 @@ async fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) ->
             }
         }
     } else {
-        out.push(
-            "next: run `superaligned service restart` to start background backfill".to_owned(),
-        );
+        out.push("next: run `superaligned start --again` to start background backfill".to_owned());
     }
     CommandResult::ok(out)
 }
@@ -922,7 +927,7 @@ pub async fn doctor_report(cfg: &Config) -> Vec<String> {
 
 pub async fn doctor_report_in(cfg: &Config, sys: &Sys) -> Vec<String> {
     if !cfg.embeddings.enabled || cfg.embeddings.mode == EmbeddingMode::Off {
-        return vec!["embeddings: off (BM25-only)".to_owned()];
+        return vec!["embeddings: off (recall uses words only)".to_owned()];
     }
     let mut lines = Vec::new();
     let base = cfg
@@ -935,10 +940,10 @@ pub async fn doctor_report_in(cfg: &Config, sys: &Sys) -> Vec<String> {
         lines.push(match ollama_state(&base, &model_name).await {
             OllamaState::Ready => format!("embeddings: ok (ollama {model} at {base})"),
             OllamaState::ModelMissing => format!(
-                "embeddings: warning - ollama reachable at {base}, but model {model_name:?} is not pulled (run `ollama pull {model_name}`; recall fails open to BM25)"
+                "embeddings: warning - ollama reachable at {base}, but model {model_name:?} is not pulled (run `ollama pull {model_name}`; until then recall uses words only)"
             ),
             OllamaState::Unreachable => format!(
-                "embeddings: warning - ollama unreachable at {base} (recall fails open to BM25)"
+                "embeddings: warning - ollama unreachable at {base} (until then recall uses words only)"
             ),
         });
     } else {
