@@ -5,12 +5,6 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
       OTEL_SERVICE_NAME: superaligned-server
 
-  worker:
-    environment:
-      SUPERALIGNED_WORKER_METRICS_ADDRESS: 0.0.0.0:9465
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
-      OTEL_SERVICE_NAME: superaligned-worker
-
   jaeger:
     image: jaegertracing/jaeger:2.4.0
     ports:
@@ -24,4 +18,3 @@ services:
       - 127.0.0.1:${PROMETHEUS_PORT:-9090}:9090
     depends_on:
       - server
-      - worker

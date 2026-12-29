@@ -7,8 +7,3 @@ scrape_configs:
     static_configs:
       - targets:
           - server:9464
-
-  - job_name: superaligned-worker
-    static_configs:
-      - targets:
-          - worker:9465

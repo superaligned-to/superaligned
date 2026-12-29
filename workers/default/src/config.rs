@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use aclp_hooks::cloud::{self, Bearer};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 pub const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:8787";
 pub const DEFAULT_LISTEN_ADDRESS: &str = "127.0.0.1";
@@ -262,7 +263,6 @@ pub struct WorkerConfig {
     pub usefulness_signal: bool,
     pub curator: CuratorConfig,
     pub learning: LearningConfig,
-    pub telemetry: crate::telemetry::WorkerTelemetryConfig,
 }
 
 impl WorkerConfig {
@@ -347,15 +347,6 @@ struct LearningFileConfig {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-struct TelemetryFileConfig {
-    metrics_address: Option<String>,
-    otlp_endpoint: Option<String>,
-    service_name: Option<String>,
-    sample_ratio: Option<f64>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
 struct WorkerFileConfig {
     server_url: Option<String>,
     token: Option<String>,
@@ -389,8 +380,8 @@ struct WorkerFileConfig {
     usefulness_signal: Option<bool>,
     curator: CuratorFileConfig,
     learning: LearningFileConfig,
-    telemetry: TelemetryFileConfig,
-    metrics_address: Option<String>,
+    telemetry: Option<IgnoredAny>,
+    metrics_address: Option<IgnoredAny>,
     default_graph: Option<String>,
     workspaces: BTreeMap<String, String>,
     workspace_graphs: BTreeMap<String, String>,
@@ -966,34 +957,17 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         .curator
         .candidate_limit
         .unwrap_or(DEFAULT_CURATOR_CANDIDATE_LIMIT);
-    let mut metrics_address = env_first(env, &["SUPERALIGNED_WORKER_METRICS_ADDRESS"])
-        .or_else(|| non_empty(file_cfg.telemetry.metrics_address))
-        .or_else(|| non_empty(file_cfg.metrics_address));
-    let otlp_endpoint = env_first(env, &["OTEL_EXPORTER_OTLP_ENDPOINT"])
-        .or_else(|| non_empty(file_cfg.telemetry.otlp_endpoint));
-    let otlp_traces_endpoint = env_first(env, &["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"]);
-    let otlp_headers = env_first(env, &["OTEL_EXPORTER_OTLP_HEADERS"])
-        .map(|raw| crate::telemetry::parse_key_value_pairs(&raw))
-        .unwrap_or_default();
-    let telemetry_service_name = env_first(env, &["OTEL_SERVICE_NAME"])
-        .or_else(|| non_empty(file_cfg.telemetry.service_name))
-        .unwrap_or_else(|| crate::telemetry::DEFAULT_WORKER_SERVICE_NAME.to_owned());
-    let resource_attributes = env_first(env, &["OTEL_RESOURCE_ATTRIBUTES"])
-        .map(|raw| crate::telemetry::parse_key_value_pairs(&raw))
-        .unwrap_or_default();
-    let mut telemetry_sample_ratio = file_cfg.telemetry.sample_ratio.unwrap_or(1.0);
-    if !telemetry_sample_ratio.is_finite() || !(0.0..=1.0).contains(&telemetry_sample_ratio) {
-        return Err(format!(
-            "telemetry.sample_ratio must be between 0.0 and 1.0, got {telemetry_sample_ratio}"
-        ));
-    }
-    if let Some(raw) = env_first(env, &["OTEL_TRACES_SAMPLER_ARG"]) {
-        telemetry_sample_ratio = parse_min_relevance("OTEL_TRACES_SAMPLER_ARG", &raw)?;
-    }
-    let telemetry_sdk_disabled = match env_first(env, &["OTEL_SDK_DISABLED"]) {
-        Some(raw) => parse_bool_flag("OTEL_SDK_DISABLED", &raw)?,
-        None => false,
-    };
+    let mut removed: Vec<&str> = [
+        ("telemetry", file_cfg.telemetry.is_some()),
+        ("metrics_address", file_cfg.metrics_address.is_some()),
+        (
+            "SUPERALIGNED_WORKER_METRICS_ADDRESS",
+            env_first(env, &["SUPERALIGNED_WORKER_METRICS_ADDRESS"]).is_some(),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(name, set)| set.then_some(name))
+    .collect();
     let mut check = false;
     let mut dry = false;
 
@@ -1067,7 +1041,8 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
             }
             "--port" | "--aclp-port" => aclp_port = positive(arg, &next_val(&mut i, arg)?)?,
             "--metrics-listen" => {
-                metrics_address = non_empty(Some(next_val(&mut i, "--metrics-listen")?));
+                let _ = next_val(&mut i, "--metrics-listen")?;
+                removed.push("--metrics-listen");
             }
             "--aclp-token" => aclp_token = non_empty(Some(next_val(&mut i, "--aclp-token")?)),
             "--state-dir" => state_dir = next_val(&mut i, "--state-dir")?,
@@ -1249,6 +1224,13 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         i += 1;
     }
 
+    if !removed.is_empty() {
+        eprintln!(
+            "superaligned-worker: ignored {}: the worker no longer exports metrics or traces",
+            removed.join(", ")
+        );
+    }
+
     if install {
         let [harness] = paths.as_slice() else {
             return Err("install takes one harness, such as claude-code".to_owned());
@@ -1372,33 +1354,6 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if !graph_name_is_valid(&default_graph) {
         return Err(format!("invalid default_graph: {default_graph}"));
     }
-    let resolved_metrics_address = match metrics_address {
-        Some(raw) => {
-            let sock = crate::telemetry::parse_metrics_address(
-                &raw,
-                crate::telemetry::DEFAULT_WORKER_METRICS_PORT,
-            )
-            .map_err(|e| format!("metrics address \"{raw}\": {e}"))?;
-            Some(sock.to_string())
-        }
-        None => None,
-    };
-    if let Some(ref raw) = otlp_endpoint {
-        crate::telemetry::validate_otlp_url(raw, "OTEL_EXPORTER_OTLP_ENDPOINT")?;
-    }
-    if let Some(ref raw) = otlp_traces_endpoint {
-        crate::telemetry::validate_otlp_url(raw, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")?;
-    }
-    let telemetry = crate::telemetry::WorkerTelemetryConfig {
-        metrics_address: resolved_metrics_address,
-        otlp_endpoint,
-        otlp_traces_endpoint,
-        otlp_headers,
-        service_name: telemetry_service_name,
-        resource_attributes,
-        sample_ratio: telemetry_sample_ratio,
-        sdk_disabled: telemetry_sdk_disabled,
-    };
     let token = match (token, home) {
         (Some(key), _) => Bearer::Key(key),
         (None, Some(home)) => Bearer::Cloud {
@@ -1440,7 +1395,6 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         usefulness_signal,
         curator,
         learning,
-        telemetry,
     });
     if check {
         return Ok(ParseOutcome::Check(cfg));
@@ -1539,7 +1493,6 @@ pub fn usage() -> &'static str {
        --token <TOKEN>                  Bearer token for the engine (env: SUPERALIGNED_TOKEN)\n  \
        --listen <ADDR>                  ACLP listener address (alias: --aclp-listen-address, default: 127.0.0.1)\n  \
        --port <PORT>                    ACLP listener port (alias: --aclp-port, default: 8788)\n  \
-       --metrics-listen <ADDR>          Optional dedicated Prometheus scrape listener (env: SUPERALIGNED_WORKER_METRICS_ADDRESS, default port: 9465)\n  \
        --aclp-token <TOKEN>             Optional bearer token required on /aclp and /aclp/hooks/* (env: SUPERALIGNED_WORKER_TOKEN)\n  \
        --allow-dm-in-groups             Allow DM memories to be recalled in group chats (default: false)\n  \
        --state-dir <DIR>                Session spool directory (default: ~/.superaligned/worker)\n  \
@@ -1735,6 +1688,26 @@ instructions = "Extract incidents and affected services."
             assert!(e.contains("unknown field"), "{e}");
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn removed_metrics_and_tracing_keys_change_nothing() {
+        let env = BTreeMap::new();
+        let (dir, args) = write_cfg("default_graph = \"eng\"\n");
+        let kept = parse_args(&args, &env);
+        for removed in [
+            "metrics_address = \"not an address\"\n",
+            "[telemetry]\notlp_endpoint = \"http://127.0.0.1:4318\"\nsample_ratio = 0.5\nother = true\n",
+        ] {
+            std::fs::write(
+                dir.join("worker.toml"),
+                format!("default_graph = \"eng\"\n{removed}"),
+            )
+            .unwrap_or_else(|e| panic!("write cfg: {e}"));
+            assert_eq!(parse_args(&args, &env), kept, "{removed}");
+        }
+        assert!(kept.is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

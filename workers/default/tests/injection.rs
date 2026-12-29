@@ -15,7 +15,6 @@ use superaligned_worker::config::{
 };
 use superaligned_worker::hook::ContextItem;
 use superaligned_worker::injection::{DropReason, Injection, ItemKind, in_holdout, pack_tracked};
-use superaligned_worker::telemetry::WorkerTelemetryConfig;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
@@ -58,7 +57,6 @@ fn worker_cfg(eng_addr: std::net::SocketAddr, dir: &std::path::Path) -> WorkerCo
         usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
-        telemetry: WorkerTelemetryConfig::default(),
     }
 }
 
@@ -440,7 +438,6 @@ async fn routed_session_also_reads_user_level_kinds_from_the_default_graph() {
         usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
-        telemetry: WorkerTelemetryConfig::default(),
     };
     let aclp_listener = TcpListener::bind("127.0.0.1:0")
         .await
