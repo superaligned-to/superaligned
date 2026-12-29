@@ -36,7 +36,7 @@ pub use http_hooks::MAX_HOOK_BODY_BYTES;
 pub use superaligned::aclp::{ContextItem, ContextReply};
 
 pub const MAX_BYTES: usize = DEFAULT_MAX_BYTES;
-const EMBEDDINGS_DEGRADED_WARNING: &str = "embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned embeddings status`";
+const EMBEDDINGS_DEGRADED_WARNING: &str = "embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned status`";
 
 const MUTATING: &[&str] = &[
     "write",

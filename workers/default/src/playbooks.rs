@@ -1114,7 +1114,7 @@ pub fn compact_playbook(id: &str, context: &str) -> String {
         }
     }
     lines.push(format!(
-        "Steps abbreviated: before running, read actions, verify checks and guards with `get` id `{id}` or `superaligned playbooks show {id}`."
+        "Steps abbreviated: before running, read actions, verify checks and guards with `get` id `{id}` or `superaligned playbook show {id}`."
     ));
     lines.join("\n")
 }

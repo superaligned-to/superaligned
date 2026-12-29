@@ -1403,7 +1403,7 @@ async fn own_playbook_budget_delivers_five_step_guarded_playbook_compacts_oversi
         assert!(huge.contains(title), "missing {title}:\n{huge}");
     }
     assert!(
-        huge.contains("`superaligned playbooks show pb-huge`"),
+        huge.contains("`superaligned playbook show pb-huge`"),
         "{huge}"
     );
     assert!(!huge.contains("migrate-step-1.sh"), "{huge}");

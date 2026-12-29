@@ -223,7 +223,7 @@ impl Cloud {
             (404, _) => (
                 "unsupported",
                 format!(
-                    "{} does not offer cloud learning; choose another provider with `superaligned worker setup`",
+                    "{} does not offer cloud learning; choose another provider with `superaligned config learning`",
                     self.server_url
                 ),
             ),

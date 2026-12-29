@@ -2032,7 +2032,7 @@ async fn vector_degraded_recall_emits_bm25_warning_on_prompt_and_session_start()
         ss_reply
             .warnings
             .iter()
-            .any(|w| w.contains("BM25") && w.contains("superaligned embeddings status")),
+            .any(|w| w.contains("BM25") && w.contains("superaligned status")),
         "{:?}",
         ss_reply.warnings
     );
@@ -2052,7 +2052,7 @@ async fn vector_degraded_recall_emits_bm25_warning_on_prompt_and_session_start()
         in_reply
             .warnings
             .iter()
-            .any(|w| w.contains("BM25") && w.contains("superaligned embeddings status")),
+            .any(|w| w.contains("BM25") && w.contains("superaligned status")),
         "{:?}",
         in_reply.warnings
     );
