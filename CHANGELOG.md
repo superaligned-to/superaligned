@@ -11,7 +11,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 - **mcp:** `correct` keeps the type of the old memory, unless you give another one. In the short list, `get` also shows what a memory is linked to, and `list` shows only memories, newest first
 - **mcp:** `search` looks only for the words you give it. Pass `task_context: true` to also use the current task, as before
 - **connect:** `connect`, `init`, `use`, the plugins and `superaligned mcp` give agents the short list. Agents that are already connected get it when you run `superaligned connect <agent>` again
-- **cli:** The commands have plain names. `superaligned --help` shows 24 of them in four groups: Memory (`recall`, `search`, `remember`, `correct`, `forget`, `list`, `show`), Set up, Look after and More. Every old command and option still works. In a terminal it prints one line that names the new one
+- **cli:** The commands have plain names. `superaligned --help` shows 24 of them in four groups: Memory (`recall`, `search`, `remember`, `correct`, `forget`, `list`, `show`), Set up, Look after and More. The old commands and options still work, except the two named below. In a terminal it prints one line that names the new one
 - **cli:** `superaligned start` runs Superaligned in the background, `superaligned stop` stops it, and `superaligned start --here` runs the server in the terminal
 - **cli:** `superaligned status` also shows the background service, the worker and whether search by meaning is on. `superaligned status --logs` prints the log, and `superaligned doctor --retry` tries conversations again that could not be saved
 - **cli:** `superaligned doctor` also checks the model that learns from your conversations
