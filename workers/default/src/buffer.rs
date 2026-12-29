@@ -120,6 +120,17 @@ fn append(path: &Path) -> Result<File, String> {
         .map_err(|e| format!("open spool {}: {e}", path.display()))
 }
 
+fn append_all(path: &Path, body: &str) -> Result<(), String> {
+    let mut f = append(path)?;
+    let len = f.metadata().map(|m| m.len());
+    f.write_all(body.as_bytes()).map_err(|e| {
+        if let Ok(len) = len {
+            let _ = f.set_len(len);
+        }
+        format!("append {}: {e}", path.display())
+    })
+}
+
 fn encode(session: &str, turn: &Turn) -> Result<String, String> {
     serde_json::to_string(&Line {
         session: session.to_owned(),
@@ -462,19 +473,18 @@ impl Buffer {
         if p.fails < MAX_TRIES {
             return Ok(false);
         }
-        p.fails = 0;
         let pick = next_batch(&p.turns, self.cloud.is_some());
-        let dead = take(&mut p.turns, n, pick);
+        let mut body = String::new();
+        for t in take(&mut p.turns.clone(), n, &pick) {
+            body.push_str(&encode(session, &t)?);
+            body.push('\n');
+        }
+        append_all(&self.path.with_file_name(FAILED), &body)?;
+        take(&mut p.turns, n, pick);
+        p.fails = 0;
         if p.turns.is_empty() {
             st.sessions.remove(session);
         }
-        let path = self.path.with_file_name(FAILED);
-        let mut f = append(&path)?;
-        for t in &dead {
-            writeln!(f, "{}", encode(session, t)?)
-                .map_err(|e| format!("append {}: {e}", path.display()))?;
-        }
-        drop(f);
         self.rewrite(&mut st)?;
         Ok(true)
     }
@@ -792,6 +802,30 @@ mod tests {
         assert!(kept.contains("\"turn 1\""), "{kept}");
         drop(b);
         assert_eq!(Buffer::open(&d).map(|b| b.pending()), Ok(0));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn turns_stay_pending_while_the_failed_file_cannot_be_written() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir(d.join(FAILED)).unwrap_or_else(|e| panic!("{e}"));
+        b.push("s", turn("1")).unwrap_or_else(|e| panic!("{e}"));
+        b.push("other", turn("2")).unwrap_or_else(|e| panic!("{e}"));
+        for _ in 1..MAX_TRIES {
+            assert_eq!(b.failed("s", 1), Ok(false));
+        }
+        assert!(b.failed("s", 1).is_err());
+        assert_eq!(b.pending(), 2);
+        b.done("other", 1).unwrap_or_else(|e| panic!("{e}"));
+        let spool = std::fs::read_to_string(d.join(SPOOL)).unwrap_or_default();
+        assert!(spool.contains("\"turn 1\""), "{spool}");
+
+        std::fs::remove_dir(d.join(FAILED)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(b.failed("s", 1), Ok(true));
+        assert_eq!(b.pending(), 0);
+        let kept = std::fs::read_to_string(d.join(FAILED)).unwrap_or_default();
+        assert!(kept.contains("\"turn 1\""), "{kept}");
         let _ = std::fs::remove_dir_all(&d);
     }
 
