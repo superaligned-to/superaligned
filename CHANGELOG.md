@@ -2,6 +2,16 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.43] - 2026-12-29
+
+### Fixes
+
+- **hooks:** `superaligned connect` replaces the entries that an old version of the desktop app left in the settings of an agent
+
+### Performance
+
+- **recall:** The first question after a break is as fast as the others. The engine keeps a graph open for 24 hours without use. Before, it closed a graph after 15 minutes and had to load it again, which took about 3 seconds with 40,000 memories. The limits for memory use stay the same
+
 ## [0.6.42] - 2026-12-28
 
 ### Performance
