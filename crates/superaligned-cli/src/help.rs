@@ -323,7 +323,7 @@ pub fn page(topic: &str) -> Option<Page> {
                 &[
                     (
                         "--type <type>",
-                        "Kind of the new memory (default: correction)",
+                        "Kind of the new memory (default: as before)",
                     ),
                     (
                         "--about <entity>",
