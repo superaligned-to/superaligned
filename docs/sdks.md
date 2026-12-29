@@ -14,7 +14,7 @@ For Rust applications that want to embed the graph engine in-process without run
 - **Elemental memory verbs**: `remember`, `recall`, `search`, `get` / `get_edge`, `list` / `list_edges`, `update`, `correct`, `retract`, `forget`, `link`, `neighbors`, `create_entity` / `close_entity`, `batch`, and `health`.
 - **Graph scoping**: configure a default graph on the client (defaults to `"default"`), scope a lightweight handle via `with_graph("work")` / `client.graph("work")`, or override `graph` per call.
 - **Graph catalog & schemas**: `graphs.list`, `create`, `get`, `delete`, `stats`, `gc`, and schema `export` / `bind` / `import`.
-- **ACLP integration**: optional [ACLP](https://github.com/superaligned-to/aclp) lifecycle helpers (`superaligned::aclp`, `@superaligned/sdk/aclp`, `superaligned.aclp`) to pair with [aclp-sdk](https://github.com/superaligned-to/aclp-sdk).
+- **ACLP integration**: optional [ACLP](https://github.com/superaligned-to/aclp) lifecycle helpers (`superaligned::aclp`, `@superaligned/sdk/aclp`) to pair with [aclp-sdk](https://github.com/superaligned-to/aclp-sdk).
 
 ## TypeScript
 

@@ -49,7 +49,7 @@ For authenticated servers (`auth_mode = "tokens"`), export `SUPERALIGNED_TOKEN` 
 
 ## Streamable HTTP MCP Configuration
 
-Superaligned exposes 23 elemental memory, entity, graph, and schema tools over Streamable HTTP MCP at `http://127.0.0.1:8787/mcp`.
+Connect agents over Streamable HTTP MCP to `http://127.0.0.1:8787/mcp?tools=core`. That address lists eight tools: `recall`, `search`, `remember`, `correct`, `forget`, `list`, `get` and `playbook_report`. `http://127.0.0.1:8787/mcp` lists all tools, also those for entities, links, batches, graphs and schemas. Every tool can be called by name at both addresses.
 
 Generic JSON MCP client configuration:
 
@@ -58,7 +58,7 @@ Generic JSON MCP client configuration:
   "mcpServers": {
     "superaligned": {
       "type": "http",
-      "url": "http://127.0.0.1:8787/mcp"
+      "url": "http://127.0.0.1:8787/mcp?tools=core"
     }
   }
 }
@@ -99,7 +99,7 @@ enabled = true
 [[mcp.servers]]
 name = "superaligned"
 transport = "http"
-url = "http://127.0.0.1:8787/mcp"
+url = "http://127.0.0.1:8787/mcp?tools=core"
 deferred_loading = true
 ```
 
@@ -108,7 +108,7 @@ deferred_loading = true
 Register the Streamable HTTP MCP server using `picoclaw mcp add` or under `tools.mcp.servers` in PicoClaw's configuration:
 
 ```bash
-picoclaw mcp add superaligned --transport http --url http://127.0.0.1:8787/mcp
+picoclaw mcp add superaligned --transport http --url 'http://127.0.0.1:8787/mcp?tools=core'
 ```
 
 ### IronClaw
@@ -118,7 +118,7 @@ Register Superaligned as a native HTTP MCP server in IronClaw's MCP client confi
 ```toml
 [mcp.servers.superaligned]
 transport = "http"
-url = "http://127.0.0.1:8787/mcp"
+url = "http://127.0.0.1:8787/mcp?tools=core"
 ```
 
 ### Nanobot
@@ -130,7 +130,7 @@ Add Superaligned under `tools.mcpServers` in Nanobot's JSON configuration:
   "tools": {
     "mcpServers": {
       "superaligned": {
-        "url": "http://127.0.0.1:8787/mcp"
+        "url": "http://127.0.0.1:8787/mcp?tools=core"
       }
     }
   }
@@ -204,18 +204,18 @@ Inspect, bind, or update a graph's schema at runtime:
 ### When to Recall
 
 1. Call `recall` (or `superaligned recall "<question>"`) before answering questions about past architectural decisions, user preferences, deployment details, project history, or prior commitments.
-2. Scope recall with `workspace` (`--workspace <ws>`). By default `strictWorkspace` is `true` (excluding memories scoped to other workspaces while keeping global memories); pass `strictWorkspace: false` (`--strict-workspace=false`) to fall back to a soft same-workspace ranking boost when searching across projects.
+2. Name the project with `project` (`--workspace <ws>`, `workspace` in the full list). By default `strictWorkspace` is `true`: facts and decisions of other projects are left out, while global memories, preferences, principles and corrections of every project stay in. Pass `strictWorkspace: false` (`--strict-workspace=false`) to fall back to a soft same-workspace ranking boost when searching across projects.
 3. Tune the minimum relevance threshold with `minRelevance` (`--min-relevance <0..1>`, default `0.42`; pass `0` to disable threshold filtering when you want broader recall), and pass `includeArchived: true` (`--include-archived`) only when inspecting retired or archived memories.
 4. Call `graph_stats` (or `superaligned graph stats`) for an overview of live node and edge counts grouped by type.
-5. Call `search` when you have exact entity names, identifiers, repository names, or error strings.
-6. Call `list` (with `about`, `workspace`, `type`, `where`, or `kind: "edges"`) for structured filtering and `get` to inspect a single node or edge by id.
-7. Call `neighbors` from a node id or seed list returned by recall or search to inspect connected entities and `supports`, `contradicts`, or `corrects` edges.
+5. Call `search` when you know the words: names, identifiers, repository names, or error strings.
+6. Call `list` (with `about`, `project`, `type`, or `updated_after`) for the newest memories, and `get` to open one memory by id together with what it is linked to.
+7. Call `neighbors` from a node id or seed list to walk further than one link, and `list` with `kind: "edges"` or `where` for other queries.
 8. Pass `as_of` or `revision` when auditing what was believed at an earlier point in time.
 
 ### When and How to Write
 
 1. Persist durable knowledge with `remember` (or from the CLI via `superaligned remember`, `superaligned memory`, `superaligned entity`): architectural decisions, explicit user preferences, recurring procedures, factual corrections, and project commitments.
-2. Always search (`search` or `recall`) before writing so you link to existing nodes or update outdated facts instead of creating duplicates.
+2. Look first (`recall` or `search`), so you correct an outdated memory instead of adding a second one. `remember` skips an exact repeat by itself.
 3. Use `update`, `link`, `retract`, `entity_create`, and `entity_close` for single-step mutations, or `batch` for atomic multi-operation writes with `if_absent_by_hash`, `supersede_by_key`, `$ref_id` cross-references, and `idempotency_key` for safe retries. Use `supersede_by_key` only for attributes that hold one current value: it retires every older memory with the same entity, workspace, and exact attribute keys, whatever its value. For attributes that hold several values, add one with a plain write and replace or remove one by memory id with `correct` or `retract`.
-4. Use `correct` (or `superaligned memory correct <old_id> <new_content>`) when superseding previously stored facts so the replacement memory, `corrects` edge, and retraction happen atomically and bitemporal history stays auditable.
+4. Use `correct` (or `superaligned memory correct <old_id> <new_content>`) when superseding previously stored facts so the replacement memory, `corrects` edge, and retraction happen atomically and bitemporal history stays auditable. The new memory keeps the type, project and topic of the old one.
 5. Never write secrets, API keys, bearer tokens, passwords, raw stack dumps, or transient small talk to any graph.
