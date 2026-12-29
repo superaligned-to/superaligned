@@ -32,7 +32,7 @@ fn check_hook_args(argv: &[String]) -> Result<(&str, &str), CommandResult> {
         });
     }
     if argv.len() != 2 || argv[0].starts_with('-') || argv[1].starts_with('-') {
-        let mut err = vec!["expected <harness> <event>".to_owned()];
+        let mut err = vec!["expected <agent> <event>".to_owned()];
         err.extend(hook_usage());
         return Err(CommandResult::fail(err));
     }
@@ -179,7 +179,7 @@ mod tests {
         assert!(
             help.out
                 .join("\n")
-                .contains("superaligned hook <harness> <event>")
+                .contains("superaligned hook <agent> <event>")
         );
         assert!(help.err.is_empty());
 
@@ -189,12 +189,12 @@ mod tests {
             missing
                 .out
                 .join("\n")
-                .contains("superaligned hook <harness> <event>")
+                .contains("superaligned hook <agent> <event>")
         );
 
         let bad = run_hook(&strs(&["claude-code"]), &sys).await;
         assert_eq!(bad.exit_code, 1);
-        assert!(bad.err[0].contains("expected <harness> <event>"));
+        assert!(bad.err[0].contains("expected <agent> <event>"));
 
         let entries: Vec<_> = std::fs::read_dir(&sys.home)
             .unwrap_or_else(|e| panic!("{e}"))

@@ -135,11 +135,11 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
     assert_eq!(empty.exit_code, 0, "{:?}", empty.err);
     let empty_text = empty.out.join("\n");
     assert!(empty_text.contains("(missing)"), "{empty_text}");
-    assert!(empty_text.contains("curator"), "{empty_text}");
+    assert!(empty_text.contains("helper-model"), "{empty_text}");
     assert!(empty_text.contains("default (0.42)"), "{empty_text}");
     assert!(empty_text.contains("inject-max-items"), "{empty_text}");
-    assert!(empty_text.contains("inject-max-tokens"), "{empty_text}");
-    assert!(empty_text.contains("inject-min-score"), "{empty_text}");
+    assert!(!empty_text.contains("inject-max-tokens"), "{empty_text}");
+    assert!(empty_text.contains("config show --all"), "{empty_text}");
 
     let worker_srv = test_http::serve(|req| {
         if req.starts_with("GET /healthz ") {
@@ -195,7 +195,7 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
     .unwrap_or_else(|e| panic!("{e}"));
 
     let show = run_config_with_restart(
-        &with_worker_cfg(&custom_str, &["show"]),
+        &with_worker_cfg(&custom_str, &["show", "--all"]),
         None,
         &sys,
         &noop_restart,
@@ -203,10 +203,14 @@ async fn config_show_handles_defaults_env_overrides_live_healthz_and_redacts_sec
     .await;
     assert_eq!(show.exit_code, 0, "{:?}", show.err);
     let human = show.out.join("\n");
-    assert!(human.contains("daemon: running (version 0.3.2)"), "{human}");
+    assert!(human.contains("worker: running (version 0.3.2)"), "{human}");
+    assert!(human.contains("inject-min-score"), "{human}");
     assert!(human.contains("off (0.0)"), "{human}");
     assert!(human.contains("configured"), "{human}");
-    assert!(human.contains("live worker settings differ"), "{human}");
+    assert!(
+        human.contains("the running worker uses other settings"),
+        "{human}"
+    );
     assert!(!human.contains(llm_secret), "{human}");
     assert!(!human.contains(curator_secret), "{human}");
 
@@ -459,7 +463,7 @@ async fn config_url_credentials_never_leak_in_errors_or_show_outputs() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
 
-    let show = run_config_with_restart(&strs(&["show"]), None, &sys, &noop_restart).await;
+    let show = run_config_with_restart(&strs(&["show", "--all"]), None, &sys, &noop_restart).await;
     assert_eq!(show.exit_code, 0, "{:?}", show.err);
     let show_text = show.out.join("\n");
     assert!(!show_text.contains(llm_url_secret), "{show_text}");
@@ -941,7 +945,7 @@ async fn config_restart_flag_invokes_restart_helper_and_surfaces_failures() {
             no_restart
                 .out
                 .join("\n")
-                .contains("next: run superaligned service restart to apply changes"),
+                .contains("next: run superaligned start --again to apply changes"),
             "{:?}",
             no_restart.out
         );
@@ -1129,5 +1133,55 @@ async fn config_toggles_embeddings_and_async_learning_across_server_and_worker_c
         parse_strict_worker_toml(&std::fs::read_to_string(&worker_cfg).unwrap_or_default());
     assert_eq!(parsed_orient.session_instructions, Some(false));
 
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn show_lists_ten_settings_and_every_name_works_old_and_new() {
+    let sys = temp_sys("names");
+    let dir = std::path::Path::new(&sys.home).join(".superaligned");
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(dir.join("config.toml"), "").unwrap_or_else(|e| panic!("{e}"));
+    let show = run_config_with_restart(&[], None, &sys, &noop_restart).await;
+    let settings: Vec<&str> = show
+        .out
+        .iter()
+        .filter_map(|l| l.strip_prefix("  ")?.split_whitespace().next())
+        .collect();
+    assert_eq!(
+        settings,
+        [
+            "helper-model",
+            "during-work",
+            "session-instructions",
+            "no-repeats",
+            "this-project-only",
+            "match-strength",
+            "inject-max-items",
+            "default-graph",
+            "embeddings",
+            "learning"
+        ]
+    );
+    for (new, old) in [
+        ("during-work", "mid-turn"),
+        ("no-repeats", "dedup"),
+        ("this-project-only", "strict-workspace"),
+        ("match-strength", "relevance-threshold"),
+        ("learning-confirm", "learning-corroboration"),
+        ("learning-tidy", "learning-consolidation"),
+        ("learning-fade", "learning-decay"),
+        ("helper-model", "curator"),
+    ] {
+        let mut said = Vec::new();
+        for name in [new, old] {
+            let args = strs(&["disable", name]);
+            let res = run_config_with_restart(&args, None, &sys, &noop_restart).await;
+            assert_eq!(res.exit_code, 0, "{name}: {:?}", res.err);
+            said.push(res.out);
+        }
+        assert_eq!(said[0], said[1], "{new}");
+        assert!(said[0].join("\n").contains(new), "{:?}", said[0]);
+    }
     let _ = std::fs::remove_dir_all(&sys.home);
 }

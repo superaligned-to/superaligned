@@ -131,7 +131,7 @@ fn format_events_list(graph: &str, doc: &Value) -> Vec<String> {
             meta.push(format!("agent: {agent}"));
         }
         if let Some(ws) = str_field(ev, "workspace") {
-            meta.push(format!("workspace: {ws}"));
+            meta.push(format!("project: {ws}"));
         }
         if let Some(targets) = ev.get("targets").and_then(Value::as_array) {
             let names: Vec<&str> = targets.iter().filter_map(Value::as_str).collect();
@@ -153,7 +153,7 @@ async fn run_emit(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
             "--item",
             "--agent",
             "--session-key",
-            "--workspace",
+            "--project",
             "--payload",
             "--graph",
             "--url",
@@ -203,7 +203,7 @@ async fn run_emit(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
-    let workspace = match non_empty_flag(&flags, "--workspace") {
+    let workspace = match non_empty_flag(&flags, "--project") {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
@@ -295,7 +295,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         &[
             "--after",
             "--kind",
-            "--workspace",
+            "--project",
             "--target",
             "--limit",
             "--graph",
@@ -327,7 +327,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
-    let workspace = match non_empty_flag(&flags, "--workspace") {
+    let workspace = match non_empty_flag(&flags, "--project") {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
@@ -992,7 +992,7 @@ mod tests {
                 "step_1",
                 "--agent",
                 "codex",
-                "--workspace",
+                "--project",
                 "ui",
                 "--payload",
                 r#"{"note":"clean"}"#,
@@ -1013,7 +1013,7 @@ mod tests {
                 "0",
                 "--kind",
                 "style.approved",
-                "--workspace",
+                "--project",
                 "ui",
                 "--limit",
                 "10",

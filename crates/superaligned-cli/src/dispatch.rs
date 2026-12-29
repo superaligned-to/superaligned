@@ -4,12 +4,13 @@ use superaligned_engine::service::config::{
     Config, expand_tilde_in, load_config_file, read_config_path,
 };
 
-use crate::args::{has, strip_config};
+use crate::args::{has, strip_config, without};
 use crate::commands::{
     auth, config, consolidate, doctor, embeddings, entity, events, export, hook, import, init,
-    install, mcp, memory, migrate, playbooks, serve, service, tool, uninstall, update, use_mode,
-    worker,
+    install, mcp, memory, migrate, playbooks, serve, service, tidy, tool, uninstall, update,
+    use_mode, worker,
 };
+use crate::renamed;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
@@ -17,13 +18,14 @@ pub fn usage() -> Vec<String> {
     crate::help::top(env!("CARGO_PKG_VERSION"))
 }
 
-const BOUND: [&str; 7] = [
+const BOUND: [&str; 8] = [
     "connect",
     "disconnect",
     "install",
-    "uninstall",
     "serve",
     "service",
+    "start",
+    "stop",
     "doctor",
 ];
 
@@ -40,9 +42,18 @@ fn config_file(cwd: &str, home: &str, target: &str) -> std::path::PathBuf {
     resolved(cwd, &expand_tilde_in(target, home))
 }
 
+fn start_here(argv: Vec<String>) -> Vec<String> {
+    if argv.first().is_none_or(|c| c != "start") || !has(&argv, "--here") {
+        return argv;
+    }
+    let mut out = without(&argv, "--here");
+    out[0] = "serve".to_owned();
+    out
+}
+
 pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     let (explicit_config, stripped) = match strip_config(argv) {
-        Ok(v) => v,
+        Ok((path, rest)) => (path, start_here(renamed::flags(rest))),
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let Some(command) = stripped.first().map(String::as_str) else {
@@ -73,11 +84,19 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         return CommandResult::ok(vec![format!("superaligned {}", env!("CARGO_PKG_VERSION"))]);
     }
     let rest = &stripped[1..];
+    if command == "uninstall" {
+        return CommandResult::fail(vec![
+            "`superaligned uninstall` is gone; use `superaligned disconnect <agent>`".to_owned(),
+        ]);
+    }
     if command == "login" {
         return auth::run_login(rest, sys).await;
     }
     if command == "logout" {
         return auth::run_logout(rest, sys).await;
+    }
+    if command == "status" && has(rest, "--logs") {
+        return worker::run_logs(&without(rest, "--logs"), sys);
     }
     if command == "status" {
         return auth::run_status(rest, explicit_config.as_deref(), sys).await;
@@ -96,6 +115,9 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     }
     if command == "embeddings" {
         return embeddings::run_embeddings(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "tidy" {
+        return tidy::run(rest, explicit_config.as_deref(), sys).await;
     }
     if command == "consolidate" {
         return consolidate::run_consolidate(rest, explicit_config.as_deref(), sys).await;
@@ -134,10 +156,33 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     if command == "memory" {
         return memory::run(rest, explicit_config.as_deref(), sys).await;
     }
+    if command == "search" {
+        return memory::run_search(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "correct" {
+        return memory::run_correct(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "forget" {
+        return memory::run_forget(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "list" && has(rest, "--replaced") {
+        let rest = without(rest, "--replaced");
+        return memory::run_replaced(&rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "list" {
+        return memory::run_list(rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "show" && has(rest, "--related") {
+        let rest = without(rest, "--related");
+        return memory::run_neighbors(&rest, explicit_config.as_deref(), sys).await;
+    }
+    if command == "show" {
+        return memory::run_get(rest, explicit_config.as_deref(), sys).await;
+    }
     if command == "entity" {
         return entity::run(rest, explicit_config.as_deref(), sys).await;
     }
-    if command == "playbooks" {
+    if command == "playbook" || command == "playbooks" {
         return playbooks::run(rest, explicit_config.as_deref(), sys).await;
     }
     if command == "events" {
@@ -148,8 +193,11 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     {
         return res;
     }
-    if command == "disconnect" || command == "uninstall" {
+    if command == "disconnect" {
         return uninstall::run_uninstall(rest, sys);
+    }
+    if command == "doctor" && has(rest, "--retry") {
+        return worker::run_retry(&without(rest, "--retry"), sys).await;
     }
     if (command == "connect" || command == "install")
         && (rest.is_empty() || has(rest, "--help") || has(rest, "-h"))
@@ -163,6 +211,11 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     }
     if command == "service"
         && let Some(early) = service::check_args(rest)
+    {
+        return early;
+    }
+    if matches!(command, "start" | "stop")
+        && let Some(early) = service::check_start_args(command, rest)
     {
         return early;
     }
@@ -181,6 +234,12 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     };
     let has_config = explicit || resolved(&sys.cwd, &config_path).exists();
     let is_cloud = !explicit && crate::cloud::active(&sys.home).is_some();
+    let action = matches!(command, "start" | "stop")
+        .then(|| [service::action_of(command, rest, is_cloud, sys).to_owned()]);
+    let (command, rest) = match &action {
+        Some(words) => ("service", &words[..]),
+        None => (command, rest),
+    };
     if command == "service" && is_cloud {
         return service::run_cloud_worker_service(rest, sys).await;
     }
@@ -217,7 +276,6 @@ async fn run_bound(
 ) -> CommandResult {
     match command {
         "connect" | "install" => install::run_install(Some(cfg), rest, sys),
-        "disconnect" | "uninstall" => uninstall::run_uninstall(rest, sys),
         "serve" => {
             let path = config_file(&sys.cwd, &sys.home, config_path);
             serve::run_serve(cfg, rest, &path, &sys.home).await
@@ -271,44 +329,66 @@ mod tests {
     }
 
     #[test]
-    fn usage_shows_public_commands_and_hides_internal_plumbing() {
-        let text = crate::help::top_with(crate::paint::Paint::plain(), env!("CARGO_PKG_VERSION"))
-            .join("\n");
-        for section in [
-            "Usage:", "Setup:", "Run:", "Memory:", "Inspect:", "Options:",
-        ] {
-            assert!(
-                text.lines().any(|l| l == section),
-                "missing section {section}:\n{text}"
-            );
+    fn the_main_help_lists_the_plain_commands_in_order() {
+        let text = crate::help::top_with(crate::paint::Paint::plain(), "1.0.0").join("\n");
+        let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+        for line in text.lines() {
+            if let Some(title) = line.strip_suffix(':') {
+                groups.push((title, Vec::new()));
+            } else if let (Some(row), Some((_, commands))) =
+                (line.strip_prefix("  "), groups.last_mut())
+                && !row.starts_with(' ')
+            {
+                commands.extend(row.split_whitespace().next());
+            }
         }
-        for cmd in [
-            "init",
-            "use [local|cloud]",
-            "migrate <target>",
-            "config [action]",
-            "connect <harness>",
-            "disconnect <harness>",
-            "import <source>",
-            "serve",
-            "service <action>",
-            "worker <action>",
-            "mcp [harness]",
-            "recall <prompt>",
-            "remember <content>",
-            "memory <action>",
-            "entity <action>",
-            "graph <action>",
-            "doctor",
-            "update",
+        assert_eq!(
+            groups[1..],
+            [
+                (
+                    "Memory",
+                    vec![
+                        "recall", "search", "remember", "correct", "forget", "list", "show"
+                    ]
+                ),
+                (
+                    "Set up",
+                    vec![
+                        "init",
+                        "login",
+                        "logout",
+                        "use",
+                        "connect",
+                        "disconnect",
+                        "import",
+                        "export"
+                    ]
+                ),
+                (
+                    "Look after",
+                    vec![
+                        "status", "doctor", "update", "start", "stop", "tidy", "config"
+                    ]
+                ),
+                ("More", vec!["graph", "playbook"]),
+            ],
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn removed_commands_name_the_new_one_and_fail() {
+        let sys = temp_sys("removed");
+        for (old, new) in [
+            (&["uninstall", "cursor"][..], "superaligned disconnect"),
+            (&["memory", "briefs"], "superaligned list"),
         ] {
-            assert!(
-                text.lines().any(|l| l.trim_start().starts_with(cmd)),
-                "missing command {cmd}:\n{text}"
-            );
+            let res = main_fn(&strs(old), &sys).await;
+            assert_eq!(res.exit_code, 1, "{old:?}");
+            assert_eq!(res.err.len(), 1, "{:?}", res.err);
+            assert!(res.err[0].contains(new), "{:?}", res.err);
         }
-        assert!(!text.contains("mcp-bridge"), "{text}");
-        assert!(!text.contains("  tools "), "{text}");
+        let _ = std::fs::remove_dir_all(&sys.home);
     }
 
     #[tokio::test]
@@ -379,6 +459,25 @@ mod tests {
             &["memory", "forget", "--help"],
             &["memory", "link", "--help"],
             &["memory", "neighbors", "--help"],
+            &["search", "--help"],
+            &["correct", "--help"],
+            &["forget", "--help"],
+            &["list", "--help"],
+            &["list", "--replaced", "--help"],
+            &["show", "--help"],
+            &["show", "--related", "--help"],
+            &["export", "--help"],
+            &["export", "--pack", "--help"],
+            &["start", "--help"],
+            &["start", "--here", "--help"],
+            &["stop", "--help"],
+            &["tidy", "--help"],
+            &["status", "--logs", "--help"],
+            &["doctor", "--retry", "--help"],
+            &["config", "learning", "--help"],
+            &["config", "embeddings", "--help"],
+            &["graph", "schema", "use", "--help"],
+            &["playbook", "worked", "--help"],
             &["entity", "--help"],
             &["entity", "add", "--help"],
             &["entity", "get", "--help"],
@@ -417,6 +516,14 @@ mod tests {
             &["mcp", "--bogus"],
             &["remember", "fact", "--bogus"],
             &["memory", "list", "--bogus"],
+            &["search", "word", "--bogus"],
+            &["forget", "mem-1", "--bogus"],
+            &["list", "--bogus"],
+            &["show", "mem-1", "--bogus"],
+            &["start", "--bogus"],
+            &["stop", "--bogus"],
+            &["tidy", "--bogus"],
+            &["export", "--bogus"],
             &["entity", "list", "--bogus"],
             &["playbooks", "list", "--bogus"],
             &["playbooks", "show", "pb-1", "--bogus"],
@@ -526,7 +633,12 @@ mod tests {
 
         let help_mem = main_fn(&strs(&["help", "memory", "correct"]), &sys).await;
         assert_eq!(help_mem.exit_code, 0);
-        assert!(help_mem.out.join("\n").contains("memory correct <old_id>"));
+        assert!(
+            help_mem
+                .out
+                .join("\n")
+                .contains("superaligned correct <id>")
+        );
 
         let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
         assert_eq!(calls.len(), 4);
@@ -584,6 +696,7 @@ mod tests {
             assert!(!shown.contains("local server"), "{sub}: {shown}");
         }
         assert_eq!(service::services_installed(&sys), (false, false));
+        assert_eq!(service::action_of("start", &[], true, &sys), "install");
         let shown = run(&["doctor"]).await;
         assert!(shown.contains("cloud health: ok"), "{shown}");
         assert!(!shown.contains("storage"), "{shown}");
@@ -604,6 +717,16 @@ mod tests {
         };
         write(Path::new(&server), "");
         write(Path::new(&worker), "");
+        for (command, flags, action) in [
+            ("start", &[][..], "start"),
+            ("start", &["--again"], "restart"),
+            ("stop", &[], "stop"),
+            ("stop", &["--remove"], "uninstall"),
+        ] {
+            let flags = strs(flags);
+            assert_eq!(service::action_of(command, &flags, true, &sys), action);
+            assert_eq!(service::action_of(command, &flags, false, &sys), action);
+        }
         for sub in ["install", "status", "restart", "stop"] {
             let shown = run(&["service", sub]).await;
             assert!(shown.contains("superaligned use cloud"), "{sub}: {shown}");

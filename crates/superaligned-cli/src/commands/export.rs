@@ -8,29 +8,18 @@ use superaligned_migrate::{
 
 const MAX_PACK_BYTES: u64 = 128 * 1024 * 1024;
 
-use crate::args::has;
+use crate::args::{has, without};
 use crate::commands::migrate::with_token;
 use crate::commands::tool::{base_of, token_of};
 use crate::graph_state::{active_graph, parse_graph_name};
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
-fn export_usage() -> Vec<String> {
-    vec![
-        "Usage: superaligned export [--format markdown|jsonl] [--out <path>] [--graph <name>] [--url <url>]".to_owned(),
-        "".to_owned(),
-        "Exports memories from the active local or hosted graph in a lossless portable format.".to_owned(),
-    ]
-}
-
-fn pack_usage() -> Vec<String> {
-    vec![
-        "Usage:".to_owned(),
-        "  superaligned pack export --out <file.sapack.json> [--name <label>] [--graph <name>] [--include-candidates] [--include-history] [--url <url>]".to_owned(),
-        "  superaligned pack import <file.sapack.json> [--graph <name>] [--dry-run] [--scrub-pii] [--url <url>]".to_owned(),
-        "".to_owned(),
-        "Create or import portable, lossless, checksum-verified Superaligned Context Packs.".to_owned(),
-    ]
+pub(crate) fn is_pack(raw: &str, cwd: &str) -> bool {
+    raw.ends_with(".sapack.json")
+        || (raw.ends_with(".json")
+            && read_bounded_file(&Path::new(cwd).join(raw), MAX_PACK_BYTES, "context pack")
+                .is_ok_and(|text| serde_json::from_str::<ContextPack>(&text).is_ok()))
 }
 
 pub fn render_jsonl(nodes: &[ExportNode]) -> Result<String, String> {
@@ -85,7 +74,10 @@ pub async fn run_export(
     sys: &Sys,
 ) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
-        return CommandResult::ok(export_usage());
+        return CommandResult::ok(crate::help::for_topic("export"));
+    }
+    if has(argv, "--pack") {
+        return run_pack_export(&without(argv, "--pack"), explicit_config, sys).await;
     }
     let mut format = "markdown".to_owned();
     let mut out_path: Option<String> = None;
@@ -167,10 +159,11 @@ pub async fn run_export(
 }
 
 pub async fn run_pack(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+    let sub = argv.first().map_or("export", String::as_str);
     if argv.is_empty() || has(argv, "--help") || has(argv, "-h") {
-        return CommandResult::ok(pack_usage());
+        let topic = if sub == "import" { "import" } else { "export" };
+        return CommandResult::ok(crate::help::for_topic(topic));
     }
-    let sub = argv[0].as_str();
     let rest = &argv[1..];
     match sub {
         "export" => run_pack_export(rest, explicit_config, sys).await,
@@ -289,7 +282,7 @@ async fn run_pack_export(
     write_or_return(out_path.as_deref(), &sys.cwd, rendered, summary)
 }
 
-async fn run_pack_import(
+pub(crate) async fn run_pack_import(
     argv: &[String],
     explicit_config: Option<&str>,
     sys: &Sys,
@@ -317,7 +310,7 @@ async fn run_pack_import(
             dry_run = true;
             continue;
         }
-        if name == "--scrub-pii" {
+        if name == "--remove-personal-data" {
             scrub_pii = true;
             continue;
         }
@@ -551,9 +544,9 @@ mod tests {
         assert!(jl.out[0].contains("\"category\":\"decision\""));
 
         let pack_file = format!("{}/team.sapack.json", sys.cwd);
-        let pk_exp = run_pack(
+        let pk_exp = run_export(
             &strs(&[
-                "export",
+                "--pack",
                 "--out",
                 &pack_file,
                 "--name",
@@ -580,6 +573,19 @@ mod tests {
         .await;
         assert_eq!(pk_imp.exit_code, 0, "{:?}", pk_imp.err);
         assert_eq!(applied.lock().unwrap_or_else(|e| panic!("{e}")).len(), 1);
+
+        let renamed = format!("{}/team.json", sys.cwd);
+        std::fs::copy(&pack_file, &renamed).unwrap_or_else(|e| panic!("{e}"));
+        for file in [&pack_file, &renamed] {
+            let args = strs(&[file, "--dry-run"]);
+            let dry = crate::commands::import::run_import(&args, None, &sys).await;
+            assert_eq!(dry.exit_code, 0, "{:?}", dry.err);
+            assert!(dry.out.join("\n").contains("verified sha256:"));
+        }
+        let other = format!("{}/other.json", sys.cwd);
+        std::fs::write(&other, "{\"version\": 1}").unwrap_or_else(|e| panic!("{e}"));
+        assert!(!is_pack(&other, &sys.cwd));
+        assert!(!is_pack("team.md", &sys.cwd));
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

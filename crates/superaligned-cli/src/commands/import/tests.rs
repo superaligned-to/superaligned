@@ -204,7 +204,7 @@ async fn dry_run_and_checkpoint_resume_and_reset_work_against_mock_server() {
             "personal",
             "--url",
             &srv.url,
-            "--passthrough",
+            "--no-model",
         ]),
         None,
         &sys,
@@ -245,7 +245,7 @@ async fn dry_run_and_checkpoint_resume_and_reset_work_against_mock_server() {
             "personal",
             "--url",
             &srv.url,
-            "--passthrough",
+            "--no-model",
         ]),
         None,
         &sys,
@@ -278,7 +278,7 @@ async fn dry_run_and_checkpoint_resume_and_reset_work_against_mock_server() {
             "personal",
             "--url",
             &srv.url,
-            "--passthrough",
+            "--no-model",
         ]),
         None,
         &sys,
@@ -302,7 +302,7 @@ async fn dry_run_and_checkpoint_resume_and_reset_work_against_mock_server() {
             "personal",
             "--url",
             &srv.url,
-            "--passthrough",
+            "--no-model",
             "--reset-checkpoint",
         ]),
         None,
@@ -858,7 +858,7 @@ async fn passthrough_import_runs_bounded_parallel_requests_and_checkpoints_clean
             .unwrap_or_else(|e| panic!("{e}"));
         argv.push(p.display().to_string());
     }
-    argv.extend(strs(&["--url", &url, "--passthrough"]));
+    argv.extend(strs(&["--url", &url, "--no-model"]));
 
     let res = run_import(&argv, None, &sys).await;
     server_task.abort();
@@ -905,7 +905,7 @@ async fn parallel_import_handles_throttle_error_and_records_partial_checkpoint()
         }
     })
     .await;
-    argv.extend(strs(&["--url", &srv.url, "--passthrough"]));
+    argv.extend(strs(&["--url", &srv.url, "--no-model"]));
 
     let res = run_import(&argv, None, &sys).await;
     assert_eq!(res.exit_code, 1);
@@ -1119,7 +1119,7 @@ async fn openclaw_sqlite_sessions_import_hot_compressed_and_cold_events() {
     assert!(groups_text.contains("sessions: 3"), "{groups_text}");
     assert!(srv.requests().is_empty());
 
-    let first = run_import(&run(&["--passthrough"]), None, &sys).await;
+    let first = run_import(&run(&["--no-model"]), None, &sys).await;
     assert_eq!(first.exit_code, 0, "{:?}", first.err);
     let sent = srv.requests().join("\n");
     assert!(sent.contains("PostgreSQL 18."), "{sent}");
@@ -1129,7 +1129,7 @@ async fn openclaw_sqlite_sessions_import_hot_compressed_and_cold_events() {
         "{:?}",
         first.out
     );
-    let second = run_import(&run(&["--passthrough"]), None, &sys).await;
+    let second = run_import(&run(&["--no-model"]), None, &sys).await;
     let second_text = second.out.join("\n");
     assert!(
         second_text.contains("imported sessions: 0"),
@@ -1537,7 +1537,7 @@ async fn claude_memory_import_maps_workspace_category_skips_index_and_checkpoint
     assert!(srv.requests().is_empty());
 
     let first = run_import(
-        &strs(&["claude-memory", "--passthrough", "--url", &srv.url]),
+        &strs(&["claude-memory", "--no-model", "--url", &srv.url]),
         None,
         &sys,
     )
@@ -1594,7 +1594,7 @@ async fn claude_memory_import_maps_workspace_category_skips_index_and_checkpoint
     }));
 
     let second = run_import(
-        &strs(&["claude-memory", "--passthrough", "--url", &srv.url]),
+        &strs(&["claude-memory", "--no-model", "--url", &srv.url]),
         None,
         &sys,
     )
@@ -1733,13 +1733,7 @@ async fn dry_run_json_counts_by_workspace_and_live_json_streams_monotonic_ndjson
 
     let mut progress_buf: Vec<u8> = Vec::new();
     let live = run_import_with_progress(
-        &strs(&[
-            "claude-memory",
-            "--passthrough",
-            "--json",
-            "--url",
-            &srv.url,
-        ]),
+        &strs(&["claude-memory", "--no-model", "--json", "--url", &srv.url]),
         None,
         &sys,
         &mut progress_buf,
@@ -1808,7 +1802,7 @@ fn a_cloud_choice_without_the_worker_binary_never_stores_files_as_written() {
         select_execution_mode(&args, None, Some(&cfg), &sys).map(|m| m.label())
     };
     assert!(mode("cloud").is_err_and(|e| e.contains("superaligned-worker")));
-    assert!(mode("passthrough").is_ok_and(|label| label.contains("passthrough")));
+    assert!(mode("passthrough").is_ok_and(|label| label.contains("as it is")));
     let _ = std::fs::remove_dir_all(&sys.home);
 }
 
@@ -1884,12 +1878,7 @@ async fn importing_a_changed_document_retracts_only_the_text_it_no_longer_has() 
     let import = async |path: &Path, text: &str| {
         std::fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
         run_import(
-            &strs(&[
-                &path.display().to_string(),
-                "--url",
-                &srv.url,
-                "--passthrough",
-            ]),
+            &strs(&[&path.display().to_string(), "--url", &srv.url, "--no-model"]),
             None,
             &sys,
         )
@@ -1979,7 +1968,7 @@ async fn each_server_gets_its_own_import_and_keeps_its_own_ids() {
     let note = Path::new(&sys.home).join("note.md");
     let import = async |url: &str, text: &str| {
         std::fs::write(&note, text).unwrap_or_else(|e| panic!("{e}"));
-        let argv = strs(&[&note.display().to_string(), "--url", url, "--passthrough"]);
+        let argv = strs(&[&note.display().to_string(), "--url", url, "--no-model"]);
         let res = run_import(&argv, None, &sys).await;
         assert_eq!(res.exit_code, 0, "{:?}", res.err);
         res.out.join("\n")
@@ -2025,7 +2014,7 @@ async fn a_checkpoint_without_a_server_still_counts_as_imported() {
     save_checkpoint(&path, &CheckpointMap::from([(key, entry)])).unwrap_or_else(|e| panic!("{e}"));
     let import = async |extra: &[&str]| {
         let note = note.display().to_string();
-        let mut argv = strs(&[&note, "--url", &srv.url, "--passthrough"]);
+        let mut argv = strs(&[&note, "--url", &srv.url, "--no-model"]);
         argv.extend(strs(extra));
         let res = run_import(&argv, None, &sys).await;
         assert_eq!(res.exit_code, 0, "{:?}", res.err);

@@ -1,7 +1,6 @@
 use std::io::Read as _;
 
 use serde_json::{Map, Value, json};
-use superaligned_engine::core::brief::is_task_brief;
 use superaligned_engine::core::entity_alias::normalize_entity;
 use superaligned_engine::core::temporal::iso_instant;
 
@@ -11,6 +10,7 @@ use crate::graph_state::{active_graph, parse_graph_name};
 use crate::result::CommandResult;
 use crate::sys::{Sys, now_ms};
 
+use super::init_wizard::{confirmed, is_interactive};
 use super::tool::{
     ALL_FLAG, ALL_PAGE_SIZE, HELP, JSON_OUT, base_of, call_mcp_raw, pagination_hint,
     parse_limit_flag, parse_offset_flag, pretty_body, token_of,
@@ -22,7 +22,6 @@ const SNIPPET_LIMIT: usize = 140;
 const DEFAULT_REPLACED_DAYS: u32 = 7;
 const DAY_MS: f64 = 86_400_000.0;
 const DEFAULT_CORRECTION_REASON: &str = "corrected by newer memory";
-const BRIEF_KINDS: [&str; 4] = ["principle", "preference", "correction", "constraint"];
 
 pub(crate) fn resolve_graph(flags: &[(String, String)], sys: &Sys) -> Result<String, String> {
     let raw = match last_of(flags, "--graph") {
@@ -423,7 +422,7 @@ fn format_remember_result(
         meta.push(format!("about {entity}"));
     }
     if let Some(ws) = workspace {
-        meta.push(format!("workspace {ws}"));
+        meta.push(format!("project {ws}"));
     }
     let superseded: Vec<&str> = first
         .and_then(|r| r.get("superseded_ids"))
@@ -437,7 +436,7 @@ fn format_remember_result(
         parens.push(rev);
     }
     if !superseded.is_empty() {
-        parens.push(format!("superseded {}", superseded.join(", ")));
+        parens.push(format!("replaced {}", superseded.join(", ")));
     }
     if replay {
         parens.push("replayed".to_owned());
@@ -458,21 +457,12 @@ pub async fn run_remember(
     explicit_config: Option<&str>,
     sys: &Sys,
 ) -> CommandResult {
-    run_remember_with_topic(rest, explicit_config, sys, "remember").await
-}
-
-async fn run_remember_with_topic(
-    rest: &[String],
-    explicit_config: Option<&str>,
-    sys: &Sys,
-    topic: &str,
-) -> CommandResult {
     let valued = [
         "--type",
         "--category",
         "--about",
         "--entity",
-        "--workspace",
+        "--project",
         "--tag",
         "--tags",
         "--valid-at",
@@ -486,14 +476,14 @@ async fn run_remember_with_topic(
         "--graph",
         "--url",
     ];
-    let bare = ["--supersede-by-key", "--if-absent", JSON_OUT, HELP];
-    let hint = || format!("see superaligned {topic} --help");
+    let bare = ["--replace-same", "--if-absent", JSON_OUT, HELP];
+    let hint = || "see superaligned remember --help".to_owned();
     let (pos, flags) = match parse_mixed(rest, &valued, &bare) {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic(topic));
+        return CommandResult::ok(crate::help::for_topic("remember"));
     }
     let content = match read_content_with(&pos, read_stdin_text) {
         Ok(c) => c,
@@ -508,7 +498,7 @@ async fn run_remember_with_topic(
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
-    let workspace = match non_empty_flag(&flags, "--workspace") {
+    let workspace = match non_empty_flag(&flags, "--project") {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
@@ -559,17 +549,17 @@ async fn run_remember_with_topic(
             _ => {}
         }
     }
-    let supersede = flags.iter().any(|(k, _)| k == "--supersede-by-key");
+    let supersede = flags.iter().any(|(k, _)| k == "--replace-same");
     let if_absent = flags.iter().any(|(k, _)| k == "--if-absent");
     if supersede && if_absent {
         return CommandResult::fail(vec![
-            "--supersede-by-key cannot be combined with --if-absent".to_owned(),
+            "--replace-same cannot be combined with --if-absent".to_owned(),
             hint(),
         ]);
     }
     if supersede && (about.is_none() || attrs.is_empty()) {
         return CommandResult::fail(vec![
-            "--supersede-by-key requires --about <entity> and at least one --attr <key>=<value>"
+            "--replace-same requires --about <entity> and at least one --attr <key>=<value>"
                 .to_owned(),
             hint(),
         ]);
@@ -681,7 +671,7 @@ fn format_memory_card(body: &str) -> Vec<String> {
         lines.push(format!("about:      {about}"));
     }
     if let Some(ws) = prop_str("workspace") {
-        lines.push(format!("workspace:  {ws}"));
+        lines.push(format!("project:    {ws}"));
     }
     let valid_at = node
         .get("valid_at")
@@ -705,15 +695,18 @@ fn format_memory_card(body: &str) -> Vec<String> {
             && invalid_at.is_some()
             && superseded_by.is_none()
             && cause != Some("dependency");
-        let mut status_text = if is_retracted {
-            "retracted".to_owned()
-        } else {
-            status.to_owned()
-        };
+        let mut status_text = match status {
+            _ if is_retracted => "hidden",
+            _ if superseded_by.is_some() => "replaced",
+            "superseded" => "replaced",
+            "dormant" => "paused",
+            other => other,
+        }
+        .to_owned();
         if let Some(reason) = reason {
             status_text.push_str(&format!(" ({reason})"));
         } else if let Some(by) = superseded_by {
-            status_text.push_str(&format!(" (superseded by {by})"));
+            status_text.push_str(&format!(" by {by}"));
         }
         lines.push(format!("status:     {status_text}"));
     }
@@ -816,20 +809,21 @@ fn format_memory_card(body: &str) -> Vec<String> {
     lines
 }
 
-async fn run_get(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned memory get --help".to_owned();
+pub(crate) async fn run_get(
+    rest: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> CommandResult {
+    let hint = || "see superaligned show --help".to_owned();
     let (pos, flags) = match parse_mixed(rest, &["--graph", "--url"], &[JSON_OUT, HELP]) {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("memory get"));
+        return CommandResult::ok(crate::help::for_topic("show"));
     }
     let [id] = pos.as_slice() else {
-        return CommandResult::fail(vec![
-            "superaligned memory get requires <id>".to_owned(),
-            hint(),
-        ]);
+        return CommandResult::fail(vec!["superaligned show requires <id>".to_owned(), hint()]);
     };
     let graph = match resolve_graph(&flags, sys) {
         Ok(g) => g,
@@ -885,7 +879,7 @@ fn format_memory_list_lines(doc: &Value) -> Vec<String> {
             meta.push(format!("about {e}"));
         }
         if let Some(w) = ws {
-            meta.push(format!("ws:{w}"));
+            meta.push(format!("project {w}"));
         }
         let body = node
             .get("content")
@@ -898,15 +892,19 @@ fn format_memory_list_lines(doc: &Value) -> Vec<String> {
     lines
 }
 
-async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned memory list --help".to_owned();
+pub(crate) async fn run_list(
+    rest: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> CommandResult {
+    let hint = || "see superaligned list --help".to_owned();
     let valued = [
         "--graph",
         "--type",
         "--category",
         "--about",
         "--entity",
-        "--workspace",
+        "--project",
         "--limit",
         "--offset",
         "--url",
@@ -917,11 +915,11 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("memory list"));
+        return CommandResult::ok(crate::help::for_topic("list"));
     }
     if !pos.is_empty() {
         return CommandResult::fail(vec![
-            "superaligned memory list takes no positional arguments".to_owned(),
+            "superaligned list takes no positional arguments".to_owned(),
             hint(),
         ]);
     }
@@ -944,7 +942,7 @@ async fn run_list(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> 
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
-    let workspace = match non_empty_flag(&flags, "--workspace") {
+    let workspace = match non_empty_flag(&flags, "--project") {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
@@ -1058,19 +1056,23 @@ async fn fetch_node(base: &str, token: &Bearer, graph: &str, id: &str) -> Result
     serde_json::from_str(&body).map_err(|e| format!("the server sent no valid JSON: {e}"))
 }
 
-async fn run_replaced(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned memory replaced --help".to_owned();
+pub(crate) async fn run_replaced(
+    rest: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> CommandResult {
+    let hint = || "see superaligned list --help".to_owned();
     let valued = ["--days", "--graph", "--limit", "--offset", "--url"];
     let (pos, flags) = match parse_mixed(rest, &valued, &[ALL_FLAG, JSON_OUT, HELP]) {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("memory replaced"));
+        return CommandResult::ok(crate::help::for_topic("list"));
     }
     if !pos.is_empty() {
         return CommandResult::fail(vec![
-            "superaligned memory replaced takes no positional arguments".to_owned(),
+            "superaligned list --replaced takes no positional arguments".to_owned(),
             hint(),
         ]);
     }
@@ -1271,8 +1273,12 @@ fn format_search_hits(doc: &Value) -> Vec<String> {
     lines
 }
 
-async fn run_search(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned memory search --help".to_owned();
+pub(crate) async fn run_search(
+    rest: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> CommandResult {
+    let hint = || "see superaligned search --help".to_owned();
     let (pos, flags) = match parse_mixed(
         rest,
         &["--graph", "--limit", "--offset", "--url"],
@@ -1282,12 +1288,12 @@ async fn run_search(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("memory search"));
+        return CommandResult::ok(crate::help::for_topic("search"));
     }
     let query = pos.join(" ").trim().to_owned();
     if query.is_empty() {
         return CommandResult::fail(vec![
-            "superaligned memory search requires <query>".to_owned(),
+            "superaligned search requires <query>".to_owned(),
             hint(),
         ]);
     }
@@ -1442,14 +1448,18 @@ async fn run_update(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
     }
 }
 
-async fn run_correct(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned memory correct --help".to_owned();
+pub(crate) async fn run_correct(
+    rest: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> CommandResult {
+    let hint = || "see superaligned correct --help".to_owned();
     let valued = [
         "--type",
         "--category",
         "--about",
         "--entity",
-        "--workspace",
+        "--project",
         "--reason",
         "--graph",
         "--url",
@@ -1460,11 +1470,11 @@ async fn run_correct(rest: &[String], explicit_config: Option<&str>, sys: &Sys) 
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("memory correct"));
+        return CommandResult::ok(crate::help::for_topic("correct"));
     }
     if pos.len() < 2 {
         return CommandResult::fail(vec![
-            "superaligned memory correct requires <old_id> <new_content>".to_owned(),
+            "superaligned correct requires <old_id> <new_content>".to_owned(),
             hint(),
         ]);
     }
@@ -1477,15 +1487,14 @@ async fn run_correct(rest: &[String], explicit_config: Option<&str>, sys: &Sys) 
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     let category = match non_empty_flag_any(&flags, &["--type", "--category"]) {
-        Ok(Some(v)) => v,
-        Ok(None) => "correction".to_owned(),
+        Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     let about = match non_empty_flag_any(&flags, &["--about", "--entity"]) {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
-    let workspace = match non_empty_flag(&flags, "--workspace") {
+    let workspace = match non_empty_flag(&flags, "--project") {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
@@ -1511,7 +1520,9 @@ async fn run_correct(rest: &[String], explicit_config: Option<&str>, sys: &Sys) 
     args.insert("graph".to_owned(), json!(graph));
     args.insert("id".to_owned(), json!(old_id));
     args.insert("content".to_owned(), json!(new_content));
-    args.insert("type".to_owned(), json!(category));
+    if let Some(kind) = category {
+        args.insert("type".to_owned(), json!(kind));
+    }
     if let Some(entity) = about {
         args.insert("about".to_owned(), json!(entity));
     }
@@ -1551,11 +1562,7 @@ async fn run_correct(rest: &[String], explicit_config: Option<&str>, sys: &Sys) 
         .and_then(Value::as_str)
         .or_else(|| doc.pointer("/results/0/kept_id").and_then(Value::as_str))
         .unwrap_or("unknown");
-    let state = if keep_old {
-        "kept old"
-    } else {
-        "retracted old"
-    };
+    let state = if keep_old { "kept old" } else { "replaced old" };
     let rev = revision_suffix(&doc);
     if rev.is_empty() {
         CommandResult::ok(vec![format!("corrected {old_id} -> {new_id} ({state})")])
@@ -1631,20 +1638,21 @@ async fn run_retract(rest: &[String], explicit_config: Option<&str>, sys: &Sys) 
     }
 }
 
-async fn run_forget(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned memory forget --help".to_owned();
-    let (pos, flags) = match parse_mixed(rest, &["--graph", "--url"], &[JSON_OUT, HELP]) {
+pub(crate) async fn run_forget(
+    rest: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> CommandResult {
+    let hint = || "see superaligned forget --help".to_owned();
+    let (pos, flags) = match parse_mixed(rest, &["--graph", "--url"], &["--yes", JSON_OUT, HELP]) {
         Ok(v) => v,
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("memory forget"));
+        return CommandResult::ok(crate::help::for_topic("forget"));
     }
     let [id] = pos.as_slice() else {
-        return CommandResult::fail(vec![
-            "superaligned memory forget requires <id>".to_owned(),
-            hint(),
-        ]);
+        return CommandResult::fail(vec!["superaligned forget requires <id>".to_owned(), hint()]);
     };
     let graph = match resolve_graph(&flags, sys) {
         Ok(g) => g,
@@ -1657,6 +1665,11 @@ async fn run_forget(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
     let token = token_of(&base, sys);
     let want_json = flags.iter().any(|(k, _)| k == JSON_OUT);
 
+    let asks = !want_json && !flags.iter().any(|(k, _)| k == "--yes") && is_interactive(&sys.env);
+    if asks && !confirmed(&format!("Erase {id} for good?")) {
+        return CommandResult::fail(vec!["nothing was erased".to_owned()]);
+    }
+
     let mut args = Map::new();
     args.insert("graph".to_owned(), json!(graph));
     args.insert("id".to_owned(), json!(id));
@@ -1668,7 +1681,7 @@ async fn run_forget(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -
     if want_json {
         return CommandResult::ok(vec![pretty_body(&body)]);
     }
-    CommandResult::ok(vec![format!("forgotten {id}")])
+    CommandResult::ok(vec![format!("erased {id}")])
 }
 
 pub(crate) async fn run_link_edge(
@@ -1765,7 +1778,7 @@ fn format_neighbors(doc: &Value, seed_id: &str) -> Vec<String> {
         })
         .collect();
     if neighbors.is_empty() {
-        return vec![format!("No neighbors found for {seed_id}.")];
+        return vec![format!("Nothing is linked to {seed_id}.")];
     }
     let mut lines = Vec::with_capacity(neighbors.len());
     for h in neighbors {
@@ -1785,8 +1798,12 @@ fn format_neighbors(doc: &Value, seed_id: &str) -> Vec<String> {
     lines
 }
 
-async fn run_neighbors(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned memory neighbors --help".to_owned();
+pub(crate) async fn run_neighbors(
+    rest: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> CommandResult {
+    let hint = || "see superaligned show --help".to_owned();
     let (pos, flags) = match parse_mixed(
         rest,
         &["--hops", "--limit", "--direction", "--graph", "--url"],
@@ -1796,11 +1813,11 @@ async fn run_neighbors(rest: &[String], explicit_config: Option<&str>, sys: &Sys
         Err(e) => return CommandResult::fail(vec![e, hint()]),
     };
     if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("memory neighbors"));
+        return CommandResult::ok(crate::help::for_topic("show"));
     }
     let [id] = pos.as_slice() else {
         return CommandResult::fail(vec![
-            "superaligned memory neighbors requires <id>".to_owned(),
+            "superaligned show --related requires <id>".to_owned(),
             hint(),
         ]);
     };
@@ -1870,149 +1887,6 @@ async fn run_neighbors(rest: &[String], explicit_config: Option<&str>, sys: &Sys
     CommandResult::ok(format_neighbors(&doc, id))
 }
 
-fn is_brief_node(node: &Value) -> bool {
-    let props = node.get("properties");
-    let prop = |k: &str| props.and_then(|p| p.get(k));
-    let live = prop("status")
-        .and_then(Value::as_str)
-        .is_none_or(|s| matches!(s, "active" | "candidate"))
-        && node.get("invalid_at").is_none_or(Value::is_null);
-    let role = prop("tags")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .any(|t| t.trim().to_ascii_lowercase().starts_with("role:"));
-    let content = node
-        .get("content")
-        .or_else(|| prop("content"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    live && !role && is_task_brief(content)
-}
-
-async fn run_briefs(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
-    let hint = || "see superaligned memory briefs --help".to_owned();
-    let (pos, flags) = match parse_mixed(rest, &["--graph", "--limit", "--url"], &[JSON_OUT, HELP])
-    {
-        Ok(v) => v,
-        Err(e) => return CommandResult::fail(vec![e, hint()]),
-    };
-    if flags.iter().any(|(k, _)| k == HELP) {
-        return CommandResult::ok(crate::help::for_topic("memory briefs"));
-    }
-    if !pos.is_empty() {
-        return CommandResult::fail(vec![
-            "superaligned memory briefs takes no positional arguments".to_owned(),
-            hint(),
-        ]);
-    }
-    let limit = match last_of(&flags, "--limit").map(parse_limit_flag).transpose() {
-        Ok(v) => v.unwrap_or(DEFAULT_LIST_LIMIT),
-        Err(e) => return CommandResult::fail(vec![e, hint()]),
-    };
-    let graph = match resolve_graph(&flags, sys) {
-        Ok(g) => g,
-        Err(e) => return CommandResult::fail(vec![e]),
-    };
-    let base = match base_of(explicit_config, last_of(&flags, "--url"), sys) {
-        Ok(b) => b,
-        Err(e) => return CommandResult::fail(vec![e]),
-    };
-    let token = token_of(&base, sys);
-    let max_briefs = usize::try_from(limit).unwrap_or(usize::MAX);
-
-    let mut briefs: Vec<Value> = Vec::new();
-    for kind in BRIEF_KINDS {
-        if briefs.len() >= max_briefs {
-            break;
-        }
-        let mut offset = 0u64;
-        loop {
-            let mut args = Map::new();
-            args.insert("graph".to_owned(), json!(graph));
-            args.insert("type".to_owned(), json!(kind));
-            args.insert(
-                "where".to_owned(),
-                json!({ "contentHash": { "$exists": true } }),
-            );
-            args.insert("order_by".to_owned(), json!("created"));
-            args.insert("order".to_owned(), json!("desc"));
-            args.insert("limit".to_owned(), Value::from(ALL_PAGE_SIZE));
-            args.insert("offset".to_owned(), Value::from(offset));
-            let body = match call_mcp_raw(&base, &token, "list", args).await {
-                Ok(b) => b,
-                Err(e) => return CommandResult::fail(vec![e.into_message()]),
-            };
-            let doc: Value = match serde_json::from_str(&body) {
-                Ok(v) => v,
-                Err(e) => {
-                    return CommandResult::fail(vec![format!("invalid server response: {e}")]);
-                }
-            };
-            let page = doc
-                .get("nodes")
-                .and_then(Value::as_array)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            for node in page {
-                if !is_brief_node(node) {
-                    continue;
-                }
-                let content = node
-                    .get("content")
-                    .or_else(|| node.pointer("/properties/content"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let first = content.lines().map(str::trim).find(|l| !l.is_empty());
-                briefs.push(json!({
-                    "id": node.get("id").and_then(Value::as_str).unwrap_or("unknown"),
-                    "type": kind,
-                    "first_line": truncate_snippet(first.unwrap_or_default(), SNIPPET_LIMIT),
-                }));
-                if briefs.len() >= max_briefs {
-                    break;
-                }
-            }
-            if briefs.len() >= max_briefs {
-                break;
-            }
-            let has_more = doc.get("has_more").and_then(Value::as_bool) == Some(true);
-            let next_offset = doc
-                .get("next_offset")
-                .and_then(Value::as_u64)
-                .unwrap_or_else(|| offset.saturating_add(page.len() as u64));
-            if !has_more || page.is_empty() || next_offset <= offset {
-                break;
-            }
-            offset = next_offset;
-        }
-    }
-
-    if flags.iter().any(|(k, _)| k == JSON_OUT) {
-        let doc = json!({ "graph": graph, "dry_run": true, "briefs": briefs });
-        return CommandResult::ok(vec![
-            serde_json::to_string_pretty(&doc).unwrap_or_else(|_| doc.to_string()),
-        ]);
-    }
-    if briefs.is_empty() {
-        return CommandResult::ok(vec!["No task-brief memories found.".to_owned()]);
-    }
-    CommandResult::ok(
-        briefs
-            .iter()
-            .map(|b| {
-                format!(
-                    "{} [{}] {}",
-                    b["id"].as_str().unwrap_or_default(),
-                    b["type"].as_str().unwrap_or_default(),
-                    b["first_line"].as_str().unwrap_or_default()
-                )
-            })
-            .collect(),
-    )
-}
-
 pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
     let Some(sub) = rest.first().map(String::as_str) else {
         return CommandResult {
@@ -2026,7 +1900,7 @@ pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
     }
     let tail = &rest[1..];
     match sub {
-        "add" => run_remember_with_topic(tail, explicit_config, sys, "memory add").await,
+        "add" => run_remember(tail, explicit_config, sys).await,
         "get" => run_get(tail, explicit_config, sys).await,
         "list" => run_list(tail, explicit_config, sys).await,
         "replaced" => run_replaced(tail, explicit_config, sys).await,
@@ -2036,7 +1910,9 @@ pub async fn run(rest: &[String], explicit_config: Option<&str>, sys: &Sys) -> C
         "correct" => run_correct(tail, explicit_config, sys).await,
         "retract" => run_retract(tail, explicit_config, sys).await,
         "forget" => run_forget(tail, explicit_config, sys).await,
-        "briefs" => run_briefs(tail, explicit_config, sys).await,
+        "briefs" => CommandResult::fail(vec![
+            "`superaligned memory briefs` is gone; use `superaligned list`".to_owned(),
+        ]),
         "link" => {
             run_link_edge(
                 tail,
@@ -2284,7 +2160,7 @@ mod tests {
                 "decision",
                 "--about",
                 "tool:postgres",
-                "--workspace",
+                "--project",
                 "superaligned",
                 "--tag",
                 "db",
@@ -2306,7 +2182,7 @@ mod tests {
                 "port=5432",
                 "--attr",
                 "primary=true",
-                "--supersede-by-key",
+                "--replace-same",
                 "--idempotency-key",
                 "idem-1",
                 "--url",
@@ -2319,9 +2195,7 @@ mod tests {
         assert_eq!(r1.exit_code, 0, "{:?}", r1.err);
         assert_eq!(
             r1.out,
-            [
-                "remembered mem-001 [decision | about tool:postgres | workspace superaligned] (rev 11)"
-            ]
+            ["remembered mem-001 [decision | about tool:postgres | project superaligned] (rev 11)"]
         );
 
         let r2 = run(
@@ -2358,7 +2232,7 @@ mod tests {
         assert_eq!(parsed["results"][0]["id"], "mem-001");
 
         let bad_combo = run_remember(
-            &strs(&["x", "--supersede-by-key", "--if-absent", "--url", &stub.url]),
+            &strs(&["x", "--replace-same", "--if-absent", "--url", &stub.url]),
             None,
             &s,
         )
@@ -2367,7 +2241,7 @@ mod tests {
         assert!(bad_combo.err[0].contains("cannot be combined"));
 
         let bad_sup = run_remember(
-            &strs(&["x", "--supersede-by-key", "--url", &stub.url]),
+            &strs(&["x", "--replace-same", "--url", &stub.url]),
             None,
             &s,
         )
@@ -2651,7 +2525,7 @@ mod tests {
         })
         .await;
 
-        let s = temp_sys("ops");
+        let mut s = temp_sys("ops");
 
         let got = run(&strs(&["get", "mem-100", "--url", &stub.url]), None, &s).await;
         assert_eq!(got.exit_code, 0, "{:?}", got.err);
@@ -2672,7 +2546,7 @@ mod tests {
                 "list",
                 "--about",
                 "Project:Orbit",
-                "--workspace",
+                "--project",
                 "superaligned",
                 "--url",
                 &stub.url,
@@ -2685,7 +2559,7 @@ mod tests {
         assert_eq!(
             listed.out,
             [
-                "- [decision | id:mem-100 | about project:orbit | ws:superaligned] Orbit deploys via Coolify."
+                "- [decision | id:mem-100 | about project:orbit | project superaligned] Orbit deploys via Coolify."
             ]
         );
         assert_eq!(listed.err.len(), 1);
@@ -2776,7 +2650,7 @@ mod tests {
                 "Fly.io",
                 "--about",
                 "project:orbit",
-                "--workspace",
+                "--project",
                 "superaligned",
                 "--reason",
                 "migrated hosts",
@@ -2790,7 +2664,7 @@ mod tests {
         assert_eq!(corrected.exit_code, 0, "{:?}", corrected.err);
         assert_eq!(
             corrected.out,
-            ["corrected mem-100 -> mem-200 (retracted old, rev 7)"]
+            ["corrected mem-100 -> mem-200 (replaced old, rev 7)"]
         );
 
         let corrected_keep = run(
@@ -2823,9 +2697,20 @@ mod tests {
         assert_eq!(retracted.exit_code, 0, "{:?}", retracted.err);
         assert_eq!(retracted.out, ["retracted mem-100 (rev 8)"]);
 
-        let forgotten = run(&strs(&["forget", "mem-100", "--url", &stub.url]), None, &s).await;
+        let forgotten = run(
+            &strs(&["forget", "mem-100", "--yes", "--url", &stub.url]),
+            None,
+            &s,
+        )
+        .await;
         assert_eq!(forgotten.exit_code, 0, "{:?}", forgotten.err);
-        assert_eq!(forgotten.out, ["forgotten mem-100"]);
+        assert_eq!(forgotten.out, ["erased mem-100"]);
+
+        s.env
+            .insert("SUPERALIGNED_NO_PROMPT".to_owned(), "1".to_owned());
+        let erased = run(&strs(&["forget", "mem-100", "--url", &stub.url]), None, &s).await;
+        assert_eq!(erased.exit_code, 0, "{:?}", erased.err);
+        assert_eq!(erased.out, ["erased mem-100"]);
 
         let linked = run(
             &strs(&["link", "mem-100", "supports", "mem-200", "--url", &stub.url]),
@@ -2938,7 +2823,6 @@ mod tests {
                     "graph": "default",
                     "id": "mem-100",
                     "content": "Orbit now uses Fly.io",
-                    "type": "correction",
                     "about": "project:orbit",
                     "workspace": "superaligned",
                     "reason": "migrated hosts"
@@ -2966,7 +2850,7 @@ mod tests {
             )
         );
         assert_eq!(
-            calls[12],
+            calls[13],
             (
                 "link".to_owned(),
                 json!({
@@ -2978,7 +2862,7 @@ mod tests {
             )
         );
         assert_eq!(
-            calls[13],
+            calls[14],
             (
                 "neighbors".to_owned(),
                 json!({
@@ -3084,7 +2968,7 @@ mod tests {
         )
         .await;
         assert_eq!(nbr_empty.exit_code, 0);
-        assert_eq!(nbr_empty.out, ["No neighbors found for mem-solo."]);
+        assert_eq!(nbr_empty.out, ["Nothing is linked to mem-solo."]);
 
         let bad_dir = run(
             &strs(&["neighbors", "mem-1", "--direction", "sideways"]),
@@ -3135,10 +3019,10 @@ mod tests {
         for bad in [
             &["list", "--type", "   "][..],
             &["list", "--about", "   "],
-            &["list", "--workspace", "   "],
+            &["list", "--project", "   "],
             &["retract", "mem-1", "--reason", "   "],
             &["correct", "mem-1", "fixed", "--reason", "   "],
-            &["correct", "mem-1", "fixed", "--workspace", "   "],
+            &["correct", "mem-1", "fixed", "--project", "   "],
         ] {
             let res = run(&strs(bad), None, &s).await;
             assert_eq!(res.exit_code, 1, "{bad:?}");
@@ -3170,7 +3054,7 @@ mod tests {
         )
         .join("\n");
         assert!(
-            retracted_with_reason.contains("status:     retracted (outdated)"),
+            retracted_with_reason.contains("status:     hidden (outdated)"),
             "{retracted_with_reason}"
         );
 
@@ -3189,7 +3073,7 @@ mod tests {
         )
         .join("\n");
         assert!(
-            retracted_plain.contains("status:     retracted\n"),
+            retracted_plain.contains("status:     hidden\n"),
             "{retracted_plain}"
         );
 
@@ -3224,95 +3108,9 @@ mod tests {
         )
         .join("\n");
         assert!(
-            superseded.contains("status:     active (superseded by mem-r5)"),
+            superseded.contains("status:     replaced by mem-r5"),
             "{superseded}"
         );
-    }
-
-    #[tokio::test]
-    async fn memory_briefs_lists_matching_memories_without_writing() {
-        let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
-        let seen_srv = Arc::clone(&seen);
-        let stub = super::super::test_http::serve(move |req| {
-            let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
-            let rpc: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-            let name = rpc
-                .pointer("/params/name")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            let args = rpc
-                .pointer("/params/arguments")
-                .cloned()
-                .unwrap_or(Value::Null);
-            if let Ok(mut g) = seen_srv.lock() {
-                g.push((name, args.clone()));
-            }
-            let nodes = match args["type"].as_str() {
-                Some("principle") => json!([
-                    {"id": "mem-b1", "type": "principle", "content": "For Orbit repository tasks, do not modify files.\nSecond line.", "properties": {"status": "active"}},
-                    {"id": "mem-k1", "type": "principle", "content": "Always use yarn workspaces for Acme packages.", "properties": {"status": "active"}},
-                    {"id": "mem-r1", "type": "principle", "content": "Reviewer role: do not edit files.", "properties": {"status": "active", "tags": ["role:reviewer"]}}
-                ]),
-                Some("preference") => json!([
-                    {"id": "mem-b2", "type": "preference", "content": "You are the builder of zephyr#88.", "properties": {}},
-                    {"id": "mem-x1", "type": "preference", "content": "In this session, only read files.", "properties": {"status": "superseded"}}
-                ]),
-                _ => json!([]),
-            };
-            let has_more = args["type"].as_str() == Some("principle")
-                && args["offset"].as_u64().unwrap_or(0) == 0;
-            ok_rpc(json!({
-                "graph": "g",
-                "revision": 1,
-                "nodes": if args["offset"].as_u64().unwrap_or(0) == 0 { nodes } else { json!([]) },
-                "has_more": has_more,
-                "next_offset": 3
-            }))
-        })
-        .await;
-
-        let s = temp_sys("briefs");
-        let r = run(
-            &strs(&["briefs", "--graph", "g", "--url", &stub.url]),
-            None,
-            &s,
-        )
-        .await;
-        assert_eq!(r.exit_code, 0, "{:?}", r.err);
-        assert_eq!(
-            r.out,
-            [
-                "mem-b1 [principle] For Orbit repository tasks, do not modify files.",
-                "mem-b2 [preference] You are the builder of zephyr#88.",
-            ]
-        );
-
-        if let Ok(mut g) = seen.lock() {
-            g.clear();
-        }
-        let j = run(
-            &strs(&[
-                "briefs", "--graph", "g", "--limit", "1", "--json", "--url", &stub.url,
-            ]),
-            None,
-            &s,
-        )
-        .await;
-        assert_eq!(j.exit_code, 0, "{:?}", j.err);
-        let doc: Value = serde_json::from_str(&j.out[0]).unwrap_or(Value::Null);
-        assert_eq!(doc["dry_run"], true);
-        assert_eq!(doc["briefs"].as_array().map(Vec::len), Some(1));
-        assert_eq!(doc["briefs"][0]["id"], "mem-b1");
-
-        let calls = seen.lock().map(|g| g.clone()).unwrap_or_default();
-        assert_eq!(calls.len(), 1);
-        assert!(
-            calls
-                .iter()
-                .all(|(name, args)| name == "list" && args["graph"] == "g")
-        );
-        let _ = std::fs::remove_dir_all(&s.home);
     }
 
     #[tokio::test]

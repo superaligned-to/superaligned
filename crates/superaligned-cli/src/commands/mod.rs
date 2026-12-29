@@ -29,6 +29,7 @@ pub mod systemd;
 pub mod test_cloud;
 #[cfg(test)]
 pub mod test_http;
+pub mod tidy;
 pub mod tool;
 pub mod uninstall;
 pub mod update;

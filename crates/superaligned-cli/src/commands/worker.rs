@@ -47,7 +47,7 @@ const DEFAULT_LOG_LINES: usize = 50;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 const RETRY_TIMEOUT: Duration = Duration::from_secs(5);
 const RESTART_WORKER: &str = if cfg!(unix) {
-    "run `superaligned service restart`"
+    "run `superaligned start --again`"
 } else {
     "restart `superaligned-worker`"
 };
@@ -67,23 +67,23 @@ pub fn worker_usage() -> Vec<String> {
 }
 
 pub fn worker_status_usage() -> Vec<String> {
-    crate::help::for_topic("worker status")
+    crate::help::for_topic("status")
 }
 
 pub fn worker_setup_usage() -> Vec<String> {
-    crate::help::for_topic("worker setup")
+    crate::help::for_topic("config learning")
 }
 
 pub fn worker_check_usage() -> Vec<String> {
-    crate::help::for_topic("worker check")
+    crate::help::for_topic("doctor")
 }
 
 pub fn worker_logs_usage() -> Vec<String> {
-    crate::help::for_topic("worker logs")
+    crate::help::for_topic("status")
 }
 
 pub fn worker_retry_usage() -> Vec<String> {
-    crate::help::for_topic("worker retry")
+    crate::help::for_topic("doctor")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -582,9 +582,9 @@ async fn probe_server_healthz(server_url: &str, token: &Bearer) -> Result<(), St
 
 fn start_hint(cfg: &WorkerConfigSummary, home: &str) -> &'static str {
     if is_cloud_target(Some(Path::new(home)), &cfg.server_url, &cfg.token) {
-        "start the worker with `superaligned service install`, or open the Superaligned desktop app"
+        "start the worker with `superaligned start`, or open the Superaligned desktop app"
     } else if cfg!(unix) {
-        "start the worker with `superaligned service install` or `superaligned-worker`"
+        "start the worker with `superaligned start` or `superaligned-worker`"
     } else {
         "start the worker with `superaligned-worker`"
     }
@@ -616,7 +616,7 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
     };
     if !cfg.exists {
         return vec![format!(
-            "worker: no config at {} (run `superaligned worker setup` to configure LLM extraction)",
+            "worker: no config at {} (run `superaligned config learning` to configure LLM extraction)",
             cfg.path.display()
         )];
     }
@@ -857,10 +857,10 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
                 .as_deref()
                 .map(|v| format!(" (version {v})"))
                 .unwrap_or_default();
-            out.push(format!("daemon: running{ver}"));
+            out.push(format!("worker: running{ver}"));
         }
         Err(_) => {
-            out.push(format!("daemon: not reachable ({endpoint}/healthz)"));
+            out.push(format!("worker: not reachable ({endpoint}/healthz)"));
         }
     }
     let provider_line = match &effective_model {
@@ -872,10 +872,10 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
         out.push(PASSTHROUGH_WARNING.to_owned());
     }
     out.push(format!("server: {}", cfg.server_url));
-    out.push(format!("aclp: {endpoint}"));
+    out.push(format!("listens for agents on: {endpoint}"));
     out.push(format!("default graph: {}", cfg.default_graph));
     out.push(format!(
-        "injection: max {inject_max_items} items, max {inject_max_tokens} tokens, dedup: {}, mid-turn: {}, session-instructions: {}, strict-workspace: {}, min-relevance: {}",
+        "added to sessions: max {inject_max_items} memories, max {inject_max_tokens} tokens, no-repeats: {}, during-work: {}, session-instructions: {}, this-project-only: {}, match-strength: {}",
         on_off(session_dedup),
         on_off(mid_turn_injection),
         on_off(session_instructions),
@@ -896,7 +896,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
     let curator_line = match live_curator {
         Some(m) if curator_mode == "async" || m.runs > 0 => {
             let mut line = format!(
-                "curator: {curator_mode}{curator_model_suffix} - runs: {}, queued: {}, delivered: {}, dropped_ungrounded: {}, errors: {}",
+                "helper model: {curator_mode}{curator_model_suffix} - runs: {}, queued: {}, delivered: {}, dropped as unproven: {}, errors: {}",
                 m.runs, m.queued, m.delivered, m.dropped_ungrounded, m.errors
             );
             if m.timeouts > 0 {
@@ -904,15 +904,15 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
             }
             line
         }
-        _ => format!("curator: {curator_mode}{curator_model_suffix}"),
+        _ => format!("helper model: {curator_mode}{curator_model_suffix}"),
     };
     out.push(curator_line);
     out.push(format!(
-        "routing: {} workspace route(s), {} agent route(s)",
+        "graphs by project: {}, by agent: {}",
         cfg.workspace_routes, cfg.agent_routes
     ));
     out.push(format!(
-        "spool: {} session(s), {} pending turn(s)",
+        "waiting: {} session(s), {} turn(s)",
         spool.spool_sessions, spool.spool_turns
     ));
     let mut failed_line = format!(
@@ -920,7 +920,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
         spool.failed_turns, spool.failed_sessions
     );
     if spool.failed_turns > 0 {
-        failed_line.push_str(" (run `superaligned worker retry`)");
+        failed_line.push_str(" (run `superaligned doctor --retry`)");
     }
     out.push(failed_line);
     if let Some(ref statuses) = routed_graphs {
@@ -948,7 +948,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
     }
     for h in &missing_hooks {
         out.push(format!(
-            "warning: mcp server ({h}) has no aclp hook installed (run: superaligned connect {h})"
+            "warning: {h} has the tools but no hooks (run: superaligned connect {h})"
         ));
     }
     CommandResult::ok(out)
@@ -1132,7 +1132,11 @@ fn resolved_listen_port(explicit_config: Option<&str>, sys: &Sys) -> u16 {
         .unwrap_or(DEFAULT_LISTEN_PORT)
 }
 
-async fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) -> CommandResult {
+pub(crate) async fn run_setup(
+    argv: &[String],
+    explicit_config: Option<&str>,
+    sys: &Sys,
+) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(worker_setup_usage());
     }
@@ -1296,7 +1300,7 @@ async fn run_setup(argv: &[String], explicit_config: Option<&str>, sys: &Sys) ->
     }
     out.push(
         if cfg!(unix) {
-            "next: run `superaligned service restart` (or `superaligned service install`) to apply changes"
+            "next: run `superaligned start --again` to apply changes"
         } else {
             "next: restart `superaligned-worker` to apply changes"
         }
@@ -1573,6 +1577,61 @@ fn validate_worker_summary_config(cfg: &WorkerConfigSummary, err: &mut Vec<Strin
     cfg_ok
 }
 
+fn is_configured(cfg: &WorkerConfigSummary, sys: &Sys) -> bool {
+    cfg.exists
+        || env_trimmed(&sys.env, "SUPERALIGNED_PROVIDER").is_some()
+        || (cfg.llm_base_url.is_some() && cfg.llm_model.is_some())
+}
+
+async fn check_provider(
+    cfg: &WorkerConfigSummary,
+    sys: &Sys,
+    out: &mut Vec<String>,
+    err: &mut Vec<String>,
+) {
+    let search_path = platform::cli_search_path(&sys.home, &sys.env);
+    let worker_bin = find_worker_binary(&hook_binary_path(), &search_path);
+    if let Some(bin) = worker_bin
+        && is_configured(cfg, sys)
+    {
+        let mut cmd = platform::tokio_command(&bin);
+        if cfg.exists {
+            cmd.args(["--check", "--config", &cfg.path.to_string_lossy()]);
+        } else {
+            cmd.arg("--check");
+        }
+        cmd.envs(&sys.env);
+        match cmd.output().await {
+            Ok(output) if output.status.success() => {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                    out.push(format!("superaligned-worker check: {line}"));
+                }
+            }
+            Ok(output) => {
+                err.push(format_worker_check_failure(
+                    output.status,
+                    &output.stderr,
+                    &output.stdout,
+                ));
+            }
+            Err(e) => err.push(format!("failed to run {bin}: {e}")),
+        }
+    } else {
+        check_provider_directly(cfg, sys, out, err).await;
+    }
+}
+
+pub(crate) async fn provider_report(sys: &Sys) -> (Vec<String>, Vec<String>) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    if let Ok(cfg) = load_worker_config_summary_for(sys)
+        && is_configured(&cfg, sys)
+    {
+        check_provider(&cfg, sys, &mut out, &mut err).await;
+    }
+    (out, err)
+}
+
 async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(worker_check_usage());
@@ -1590,12 +1649,9 @@ async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
         Err(e) => return CommandResult::fail(vec![e]),
     };
 
-    let env_configured = env_trimmed(&sys.env, "SUPERALIGNED_PROVIDER").is_some()
-        || (cfg.llm_base_url.is_some() && cfg.llm_model.is_some());
-
-    if !cfg.exists && !env_configured {
+    if !is_configured(&cfg, sys) {
         err.push(format!(
-            "config: missing {}; run `superaligned worker setup`",
+            "config: missing {}; run `superaligned config learning`",
             cfg.path.display()
         ));
     } else if validate_worker_summary_config(&cfg, &mut err) {
@@ -1653,37 +1709,7 @@ async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
         Err(e) => err.push(format!("worker readyz: not ready ({endpoint}): {e}")),
     }
 
-    let search_path = platform::cli_search_path(&sys.home, &sys.env);
-    let worker_bin = find_worker_binary(&hook_binary_path(), &search_path);
-    if let Some(bin) = worker_bin
-        && (cfg.exists || env_configured)
-    {
-        let mut cmd = platform::tokio_command(&bin);
-        if cfg.exists {
-            cmd.args(["--check", "--config", &cfg.path.to_string_lossy()]);
-        } else {
-            cmd.arg("--check");
-        }
-        cmd.envs(&sys.env);
-        match cmd.output().await {
-            Ok(output) if output.status.success() => {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                for line in stdout.lines().map(str::trim).filter(|l| !l.is_empty()) {
-                    out.push(format!("superaligned-worker check: {line}"));
-                }
-            }
-            Ok(output) => {
-                err.push(format_worker_check_failure(
-                    output.status,
-                    &output.stderr,
-                    &output.stdout,
-                ));
-            }
-            Err(e) => err.push(format!("failed to run {bin}: {e}")),
-        }
-    } else {
-        check_provider_directly(&cfg, sys, &mut out, &mut err).await;
-    }
+    check_provider(&cfg, sys, &mut out, &mut err).await;
 
     CommandResult {
         exit_code: u32::from(!err.is_empty()),
@@ -1692,7 +1718,7 @@ async fn run_check(argv: &[String], sys: &Sys) -> CommandResult {
     }
 }
 
-fn run_logs(argv: &[String], sys: &Sys) -> CommandResult {
+pub(crate) fn run_logs(argv: &[String], sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(worker_logs_usage());
     }
@@ -1767,7 +1793,7 @@ async fn request_worker_retry(
         Err(e) if e.is_connect() => return Ok(None),
         Err(e) if e.is_timeout() => {
             return Err(
-                "the running worker did not answer in time and may still finish the retry; check `superaligned worker status` before you try again"
+                "the running worker did not answer in time and may still finish the retry; check `superaligned status` before you try again"
                     .to_owned(),
             );
         }
@@ -1776,7 +1802,7 @@ async fn request_worker_retry(
     let status = res.status().as_u16();
     if status != 200 {
         return Err(format!(
-            "the running worker answered HTTP {status}; {RESTART_WORKER} and try again, or stop the worker, run `superaligned worker retry` and start it again"
+            "the running worker answered HTTP {status}; {RESTART_WORKER} and try again, or stop the worker, run `superaligned doctor --retry` and start it again"
         ));
     }
     let body = res.text().await.map_err(|e| failure_text(&e))?;
@@ -1785,7 +1811,7 @@ async fn request_worker_retry(
         .map_err(|e| format!("invalid /retry JSON: {e}"))
 }
 
-async fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
+pub(crate) async fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(worker_retry_usage());
     }
@@ -1936,7 +1962,7 @@ async fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
         out.push(format!("skipped {skipped_dups} duplicate turn(s)"));
     }
     out.push(format!(
-        "hint: {RESTART_WORKER} if the worker daemon is already running so it reloads the spool"
+        "hint: {RESTART_WORKER} if the worker is running, so that it tries them again"
     ));
     CommandResult::ok(out)
 }

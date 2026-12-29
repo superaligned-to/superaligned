@@ -16,8 +16,8 @@ use crate::cloud::{
 use crate::commands::init_wizard::login_needed;
 use crate::sys::Sys;
 
-const RETRY: &str = "run `superaligned worker retry` to send the failed sessions again";
-const CHECK: &str = "run `superaligned worker check` to test the provider";
+const RETRY: &str = "run `superaligned doctor --retry` to send the failed sessions again";
+const CHECK: &str = "run `superaligned doctor` to test the provider";
 
 #[derive(Deserialize)]
 struct Problem {
@@ -81,7 +81,7 @@ fn local_fix(provider: &str, sys: &Sys) -> Option<String> {
     match provider {
         "cloud" => None,
         "openai" | "anthropic" => Some(format!(
-            "{CHECK}, or `superaligned worker setup` to change the key or the model"
+            "{CHECK}, or `superaligned config learning` to change the key or the model"
         )),
         _ => Some(CHECK.to_owned()),
     }
@@ -104,7 +104,7 @@ pub async fn cloud_state(
         }
         Ok(None) => {
             let msg = format!("{server_url} does not offer cloud learning");
-            let fix = "choose another provider with `superaligned worker setup`".to_owned();
+            let fix = "choose another provider with `superaligned config learning`".to_owned();
             (None, Some((msg, fix)))
         }
         Ok(Some(l)) if l.state == "ready" => (Some(l), None),
@@ -165,7 +165,7 @@ pub async fn learning_report(
             Some(start_hint(cfg, &sys.home).to_owned()),
         ),
         _ if provider == "passthrough" => {
-            let fix = "run `superaligned worker setup` to choose a provider";
+            let fix = "run `superaligned config learning` to choose a provider";
             (LearningState::Off, None, Some(fix.to_owned()))
         }
         Some((msg, fix)) => (LearningState::Problem, Some(msg), fix),
@@ -236,7 +236,7 @@ impl LearningReport {
         }
         if self.kept_sessions > 0 {
             out.push(format!(
-                "  not sent: {} session(s) from before Superaligned Cloud was chosen stay on this computer; choose a model on this computer with `superaligned worker setup` to learn from them",
+                "  not sent: {} session(s) from before Superaligned Cloud was chosen stay on this computer; choose a model on this computer with `superaligned config learning` to learn from them",
                 self.kept_sessions
             ));
         }

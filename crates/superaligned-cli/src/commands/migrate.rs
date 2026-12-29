@@ -81,9 +81,9 @@ fn parse_migrate_cloud_args(argv: &[String]) -> Result<MigrateCloudArgs, String>
                 }
                 args.include_history = true;
             }
-            "--scrub-pii" => {
+            "--remove-personal-data" => {
                 if eq.is_some() {
-                    return Err("--scrub-pii takes no value".to_owned());
+                    return Err("--remove-personal-data takes no value".to_owned());
                 }
                 args.scrub_pii = true;
             }
@@ -1265,7 +1265,7 @@ mod tests {
             "default,work",
             "--include-candidates",
             "--include-history",
-            "--scrub-pii",
+            "--remove-personal-data",
             "--switch",
             "--keep-local",
             "--ndjson",

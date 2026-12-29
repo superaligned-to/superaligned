@@ -15,6 +15,7 @@ pub mod paint;
 pub mod pg;
 pub mod platform;
 pub mod private_file;
+pub mod renamed;
 pub mod result;
 pub mod sys;
 
@@ -25,9 +26,13 @@ use result::CommandResult;
 pub async fn run(argv: &[String]) -> i32 {
     superaligned_engine::service::tls::install_crypto_provider();
     let sys = sys::Sys::process();
-    let check = commands::update::start_passive_check(argv, &sys, std::io::stderr().is_terminal());
+    let has_terminal = std::io::stderr().is_terminal();
+    let check = commands::update::start_passive_check(argv, &sys, has_terminal);
     let res = dispatch::main_fn(argv, &sys).await;
     emit(&res);
+    if has_terminal && let Some(line) = renamed::notice(argv) {
+        eprintln!("{line}");
+    }
     if let Some(notice) =
         commands::update::finish_passive_check(check, env!("CARGO_PKG_VERSION"), || {
             commands::update::current_provenance(&sys.home)

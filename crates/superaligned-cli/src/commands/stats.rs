@@ -16,7 +16,7 @@ const ALL_GRAPHS: &str = "--all";
 fn usage_err(msg: &str) -> CommandResult {
     CommandResult::fail(vec![
         msg.to_owned(),
-        "see superaligned graph stats --help".to_owned(),
+        "see superaligned graph show --help".to_owned(),
     ])
 }
 
@@ -341,7 +341,7 @@ pub(crate) async fn run(
                 "graph specified both positionally and with --graph".to_owned(),
             ]);
         }
-        _ => return usage_err("superaligned graph stats takes at most [graph]"),
+        _ => return usage_err("superaligned graph show takes at most [graph]"),
     };
     let graph = match parse_graph_name(&graph_raw) {
         Ok(g) => g.as_str().to_owned(),
@@ -479,7 +479,7 @@ mod tests {
             helped
                 .out
                 .join("\n")
-                .contains("superaligned graph stats [graph]")
+                .contains("superaligned graph show [graph]")
         );
 
         let active = run(&strs(&["--url", &stub.url]), None, &s).await;

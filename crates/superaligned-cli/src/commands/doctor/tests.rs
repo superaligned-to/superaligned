@@ -105,7 +105,7 @@ fn no_mcp_registration_names_the_fix() {
     assert_eq!(
         r.err,
         [
-            "mcp server: superaligned is not registered with any harness. Run: superaligned connect claude-code"
+            "mcp server: superaligned is not registered with any agent. Run: superaligned connect claude-code"
         ]
     );
 }
@@ -528,7 +528,7 @@ async fn server_report_checks_local_health_endpoint() {
     let down = server_report_at("http://127.0.0.1:1").await;
     assert!(
         down.contains("server: not reachable at http://127.0.0.1:1/v1/health")
-            && down.contains("superaligned serve"),
+            && down.contains("superaligned start --here"),
         "{down}"
     );
 }

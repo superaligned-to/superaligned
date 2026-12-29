@@ -12,9 +12,10 @@ use superaligned_engine::service::config::{
 use toml_edit::{DocumentMut, Item, Table};
 
 use crate::args::{has, parse_long, parse_mixed};
+use crate::commands::embeddings::run_embeddings;
 use crate::commands::init::{DEFAULT_LISTEN_PORT, listen_port_from_config};
 use crate::commands::service;
-use crate::commands::worker::{WorkerHealth, probe_worker_healthz_timeout};
+use crate::commands::worker::{WorkerHealth, probe_worker_healthz_timeout, run_setup};
 use crate::harness::aclp::{DEFAULT_ACLP_PORT, aclp_endpoint, worker_config_path};
 use crate::harness::settings::{env_trimmed, read_worker_token};
 use crate::private_file::write_private;
@@ -161,40 +162,46 @@ impl Feature {
     fn parse(raw: &str) -> Option<Self> {
         let norm = normalize_ident(raw);
         match norm.as_str() {
-            "curator" | "async-curator" => Some(Self::Curator),
-            "mid-turn" | "mid-turn-injection" => Some(Self::MidTurn),
+            "helper-model" | "curator" | "async-curator" => Some(Self::Curator),
+            "during-work" | "mid-turn" | "mid-turn-injection" => Some(Self::MidTurn),
             "session-instructions" | "session-orientation" => Some(Self::SessionInstructions),
-            "dedup" | "session-dedup" => Some(Self::Dedup),
-            "strict-workspace" | "workspace-scoping" => Some(Self::StrictWorkspace),
-            "relevance-threshold" | "min-relevance" => Some(Self::RelevanceThreshold),
+            "no-repeats" | "dedup" | "session-dedup" => Some(Self::Dedup),
+            "this-project-only" | "strict-workspace" | "workspace-scoping" => {
+                Some(Self::StrictWorkspace)
+            }
+            "match-strength" | "relevance-threshold" | "min-relevance" => {
+                Some(Self::RelevanceThreshold)
+            }
             "dm-in-groups" | "allow-dm-in-groups" => Some(Self::DmInGroups),
             "embeddings" | "semantic-embeddings" => Some(Self::Embeddings),
             "learning" | "async-learning" => Some(Self::Learning),
             "learning-corrections" | "correction-detection" => Some(Self::LearningCorrections),
-            "learning-corroboration" | "inferred-corroboration" => {
+            "learning-confirm" | "learning-corroboration" | "inferred-corroboration" => {
                 Some(Self::LearningCorroboration)
             }
-            "learning-consolidation" | "consolidation" => Some(Self::LearningConsolidation),
-            "learning-decay" | "type-decay" => Some(Self::LearningDecay),
+            "learning-tidy" | "learning-consolidation" | "consolidation" => {
+                Some(Self::LearningConsolidation)
+            }
+            "learning-fade" | "learning-decay" | "type-decay" => Some(Self::LearningDecay),
             _ => None,
         }
     }
 
     const fn display_name(self) -> &'static str {
         match self {
-            Self::Curator => "curator",
-            Self::MidTurn => "mid-turn",
+            Self::Curator => "helper-model",
+            Self::MidTurn => "during-work",
             Self::SessionInstructions => "session-instructions",
-            Self::Dedup => "dedup",
-            Self::StrictWorkspace => "strict-workspace",
-            Self::RelevanceThreshold => "relevance-threshold",
+            Self::Dedup => "no-repeats",
+            Self::StrictWorkspace => "this-project-only",
+            Self::RelevanceThreshold => "match-strength",
             Self::DmInGroups => "dm-in-groups",
             Self::Embeddings => "embeddings",
             Self::Learning => "learning",
             Self::LearningCorrections => "learning-corrections",
-            Self::LearningCorroboration => "learning-corroboration",
-            Self::LearningConsolidation => "learning-consolidation",
-            Self::LearningDecay => "learning-decay",
+            Self::LearningCorroboration => "learning-confirm",
+            Self::LearningConsolidation => "learning-tidy",
+            Self::LearningDecay => "learning-fade",
         }
     }
 }
@@ -247,17 +254,19 @@ impl ConfigKey {
     fn parse(raw: &str) -> Option<Self> {
         let norm = normalize_ident(raw);
         match norm.as_str() {
-            "min-relevance" | "relevance-threshold" => Some(Self::MinRelevance),
+            "match-strength" | "min-relevance" | "relevance-threshold" => Some(Self::MinRelevance),
             "inject-max-items" => Some(Self::InjectMaxItems),
             "inject-max-tokens" => Some(Self::InjectMaxTokens),
             "inject-min-score" => Some(Self::InjectMinScore),
-            "strict-workspace" | "workspace-scoping" => Some(Self::StrictWorkspace),
-            "mid-turn-injection" | "mid-turn" => Some(Self::MidTurnInjection),
+            "this-project-only" | "strict-workspace" | "workspace-scoping" => {
+                Some(Self::StrictWorkspace)
+            }
+            "during-work" | "mid-turn-injection" | "mid-turn" => Some(Self::MidTurnInjection),
             "session-instructions" | "session-orientation" => Some(Self::SessionInstructions),
-            "session-dedup" | "dedup" => Some(Self::SessionDedup),
+            "no-repeats" | "session-dedup" | "dedup" => Some(Self::SessionDedup),
             "allow-dm-in-groups" | "dm-in-groups" => Some(Self::AllowDmInGroups),
             "default-graph" => Some(Self::DefaultGraph),
-            "curator.mode" => Some(Self::CuratorMode),
+            "helper-model" | "curator.mode" => Some(Self::CuratorMode),
             "curator.base-url" => Some(Self::CuratorBaseUrl),
             "curator.model" => Some(Self::CuratorModel),
             "curator.api-key" => Some(Self::CuratorApiKey),
@@ -507,21 +516,22 @@ pub(crate) fn parse_positive_u32(label: &str, raw: &str) -> Result<u32, String> 
 
 pub(crate) fn validate_curator_base_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
-    let parsed = url::Url::parse(trimmed).map_err(|e| format!("invalid curator base_url: {e}"))?;
+    let parsed =
+        url::Url::parse(trimmed).map_err(|e| format!("invalid helper model base_url: {e}"))?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("curator base_url must not include embedded credentials".to_owned());
+        return Err("helper model base_url must not include embedded credentials".to_owned());
     }
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(format!(
-            "curator base_url must use http or https scheme, got {:?}",
+            "helper model base_url must use http or https scheme, got {:?}",
             parsed.scheme()
         ));
     }
     if parsed.host().is_none() {
-        return Err("curator base_url must include a host".to_owned());
+        return Err("helper model base_url must include a host".to_owned());
     }
     if parsed.fragment().is_some() {
-        return Err("curator base_url must not include a URL fragment".to_owned());
+        return Err("helper model base_url must not include a URL fragment".to_owned());
     }
     Ok(trimmed.to_owned())
 }
@@ -1108,15 +1118,15 @@ pub(crate) fn validate_curator_enable_prereqs(doc: &DocumentMut) -> Result<(), S
 
     match (base_url, model) {
         (None, None) => Err(
-            "cannot enable curator: curator.base_url and curator.model are not configured; run: superaligned config set curator.base-url <url> && superaligned config set curator.model <model>"
+            "cannot turn on the helper model: curator.base_url and curator.model are not configured; run: superaligned config set curator.base-url <url> && superaligned config set curator.model <model>"
                 .to_owned(),
         ),
         (None, Some(_)) => Err(
-            "cannot enable curator: curator.base_url is not configured; run: superaligned config set curator.base-url <url>"
+            "cannot turn on the helper model: curator.base_url is not configured; run: superaligned config set curator.base-url <url>"
                 .to_owned(),
         ),
         (Some(_), None) => Err(
-            "cannot enable curator: curator.model is not configured; run: superaligned config set curator.model <model>"
+            "cannot turn on the helper model: curator.model is not configured; run: superaligned config set curator.model <model>"
                 .to_owned(),
         ),
         (Some(u), Some(_)) => {
@@ -1248,15 +1258,14 @@ async fn finish_mutation(
                 out,
                 err: vec![
                     format!("restart failed: {e}"),
-                    "hint: run `superaligned service install` or `superaligned service restart`"
-                        .to_owned(),
+                    "hint: run `superaligned start --again`".to_owned(),
                 ],
             },
         }
     } else {
         out.push(
             if cfg!(unix) {
-                "next: run superaligned service restart to apply changes"
+                "next: run superaligned start --again to apply changes"
             } else {
                 "next: restart superaligned-worker to apply changes"
             }
@@ -1327,7 +1336,7 @@ async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(config_sub_usage("show"));
     }
-    let parsed = match parse_long(argv, &[], &["--json"]) {
+    let parsed = match parse_long(argv, &[], &["--all", "--json"]) {
         Ok(p) => p,
         Err(e) => {
             let mut err = vec![e];
@@ -1430,10 +1439,10 @@ async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -
                 .as_deref()
                 .map(|v| format!(" (version {v})"))
                 .unwrap_or_default();
-            out.push(format!("daemon: running{ver}"));
+            out.push(format!("worker: running{ver}"));
         }
         None => {
-            out.push(format!("daemon: not reachable ({endpoint}/healthz)"));
+            out.push(format!("worker: not reachable ({endpoint}/healthz)"));
         }
     }
 
@@ -1445,18 +1454,29 @@ async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -
         }
     };
 
+    let restart_note = health
+        .as_ref()
+        .filter(|h| live_differs_from_config(&cfg, h))
+        .map(|_| {
+            "\nnote: the running worker uses other settings; run superaligned start --again to apply these"
+                .to_owned()
+        });
+    let learning_on = tag_env(
+        on_off(cfg.learning.enabled && engine_learning.enabled).to_owned(),
+        &["SUPERALIGNED_LEARNING_ENABLED"],
+    );
     out.push(String::new());
-    out.push("Features:".to_owned());
+    out.push("Settings:".to_owned());
     let rows = [
         (
-            "curator",
+            "helper-model",
             tag_env(
-                cfg.curator.mode.as_str().to_owned(),
+                on_off(!matches!(cfg.curator.mode, CuratorMode::Off)).to_owned(),
                 &["SUPERALIGNED_CURATOR_MODE"],
             ),
         ),
         (
-            "mid-turn",
+            "during-work",
             tag_env(
                 on_off(cfg.mid_turn_injection).to_owned(),
                 &["SUPERALIGNED_MID_TURN_INJECTION"],
@@ -1470,21 +1490,21 @@ async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -
             ),
         ),
         (
-            "dedup",
+            "no-repeats",
             tag_env(
                 on_off(cfg.session_dedup).to_owned(),
                 &["SUPERALIGNED_SESSION_DEDUP"],
             ),
         ),
         (
-            "strict-workspace",
+            "this-project-only",
             tag_env(
                 on_off(cfg.strict_workspace).to_owned(),
                 &["SUPERALIGNED_STRICT_WORKSPACE"],
             ),
         ),
         (
-            "relevance-threshold",
+            "match-strength",
             tag_env(
                 format_min_relevance(cfg.min_relevance),
                 &["SUPERALIGNED_MIN_RELEVANCE"],
@@ -1521,12 +1541,31 @@ async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -
             tag_env(cfg.default_graph.clone(), &["SUPERALIGNED_GRAPH"]),
         ),
     ];
+    if !parsed.iter().any(|(k, _)| k == "--all") {
+        let main_rows = rows
+            .into_iter()
+            .filter(|(label, _)| {
+                !matches!(
+                    *label,
+                    "dm-in-groups" | "inject-max-tokens" | "inject-min-score"
+                )
+            })
+            .chain([
+                ("embeddings", on_off(emb_cfg.enabled).to_owned()),
+                ("learning", learning_on),
+            ]);
+        out.extend(main_rows.map(|(label, value)| format!("  {label:<22}{value}")));
+        out.extend(restart_note);
+        out.push(String::new());
+        out.push("All settings: superaligned config show --all".to_owned());
+        return CommandResult::ok(out);
+    }
     for (label, value) in rows {
         out.push(format!("  {label:<22}{value}"));
     }
 
     out.push(String::new());
-    out.push("Curator:".to_owned());
+    out.push("Helper model:".to_owned());
     let base_url_display = match &cfg.curator.base_url {
         Some(u) if cfg.curator.base_url_inherited => format!("{u} (inherited)"),
         Some(u) => tag_env(u.clone(), &["SUPERALIGNED_CURATOR_BASE_URL"]),
@@ -1614,28 +1653,22 @@ async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -
     out.push(String::new());
     out.push("Learning:".to_owned());
     let learning_rows = [
-        (
-            "learning",
-            tag_env(
-                on_off(cfg.learning.enabled && engine_learning.enabled).to_owned(),
-                &["SUPERALIGNED_LEARNING_ENABLED"],
-            ),
-        ),
+        ("learning", learning_on),
         (
             "learning-corrections",
             on_off(cfg.learning.correction_detection).to_owned(),
         ),
         (
-            "learning-corroboration",
+            "learning-confirm",
             on_off(cfg.learning.inferred_corroboration && engine_learning.candidate_filtering)
                 .to_owned(),
         ),
         (
-            "learning-consolidation",
+            "learning-tidy",
             on_off(cfg.learning.consolidation).to_owned(),
         ),
         (
-            "learning-decay",
+            "learning-fade",
             on_off(engine_learning.type_decay).to_owned(),
         ),
         (
@@ -1655,15 +1688,7 @@ async fn run_show(argv: &[String], path: &Path, server_path: &Path, sys: &Sys) -
         out.push(format!("  {label:<37}{value}"));
     }
 
-    if let Some(ref h) = health
-        && live_differs_from_config(&cfg, h)
-    {
-        out.push(String::new());
-        out.push(
-            "note: live worker settings differ from config; run superaligned service restart to apply"
-                .to_owned(),
-        );
-    }
+    out.extend(restart_note);
 
     CommandResult::ok(out)
 }
@@ -1695,14 +1720,14 @@ async fn run_toggle(
     let restart = flags.iter().any(|(k, _)| k == "--restart");
     let [raw_feature] = pos.as_slice() else {
         let mut err = vec![format!(
-            "config {sub} takes exactly one feature name (curator, mid-turn, session-instructions, dedup, strict-workspace, relevance-threshold, dm-in-groups, embeddings, learning, learning-corrections, learning-corroboration, learning-consolidation, learning-decay)"
+            "config {sub} takes one setting (learning, helper-model, during-work, session-instructions, no-repeats, this-project-only, match-strength, dm-in-groups, embeddings, learning-corrections, learning-confirm, learning-tidy, learning-fade)"
         )];
         err.extend(config_sub_usage(sub));
         return CommandResult::fail(err);
     };
     let Some(feature) = Feature::parse(raw_feature) else {
         return CommandResult::fail(vec![format!(
-            "unknown feature {raw_feature:?}; supported features: curator, mid-turn, session-instructions, dedup, strict-workspace, relevance-threshold, dm-in-groups, embeddings, learning, learning-corrections, learning-corroboration, learning-consolidation, learning-decay"
+            "unknown setting {raw_feature:?}; choose one of: learning, helper-model, during-work, session-instructions, no-repeats, this-project-only, match-strength, dm-in-groups, embeddings, learning-corrections, learning-confirm, learning-tidy, learning-fade"
         )]);
     };
 
@@ -1772,7 +1797,7 @@ async fn run_toggle(
                     Err(e) => return CommandResult::fail(vec![e]),
                 };
                 tbl.insert("type_decay", toml_edit::value(enable));
-                format!("learning-decay: {}", on_off(enable))
+                format!("learning-fade: {}", on_off(enable))
             }
             _ => String::new(),
         };
@@ -1800,7 +1825,7 @@ async fn run_toggle(
                 Err(e) => return CommandResult::fail(vec![e]),
             };
             tbl.insert("mode", toml_edit::value("async"));
-            "curator: async".to_owned()
+            "helper-model: on".to_owned()
         }
         (Feature::Curator, false) => {
             let tbl = match curator_table_mut(&mut doc) {
@@ -1808,7 +1833,7 @@ async fn run_toggle(
                 Err(e) => return CommandResult::fail(vec![e]),
             };
             tbl.insert("mode", toml_edit::value("off"));
-            "curator: off".to_owned()
+            "helper-model: off".to_owned()
         }
         (Feature::MidTurn, on) => {
             doc["mid_turn_injection"] = toml_edit::value(on);
@@ -1832,21 +1857,21 @@ async fn run_toggle(
         }
         (Feature::RelevanceThreshold, true) => {
             if doc.get("min_relevance").is_none() {
-                format!("relevance-threshold: on (default {DEFAULT_MIN_RELEVANCE})")
+                format!("match-strength: on (default {DEFAULT_MIN_RELEVANCE})")
             } else if let Some(v) = doc_float(&doc, "min_relevance")
                 && v.is_finite()
                 && v > 0.0
                 && v <= 1.0
             {
-                format!("relevance-threshold: on (keeping min_relevance = {v})")
+                format!("match-strength: on (keeping min_relevance = {v})")
             } else {
                 doc.remove("min_relevance");
-                format!("relevance-threshold: on (restored default {DEFAULT_MIN_RELEVANCE})")
+                format!("match-strength: on (restored default {DEFAULT_MIN_RELEVANCE})")
             }
         }
         (Feature::RelevanceThreshold, false) => {
             doc["min_relevance"] = toml_edit::value(0.0_f64);
-            "relevance-threshold: off (min_relevance = 0.0)".to_owned()
+            "match-strength: off (min_relevance = 0.0)".to_owned()
         }
         (Feature::Learning, on) => {
             let tbl = match named_table_mut(&mut doc, "learning", "worker.toml") {
@@ -1888,7 +1913,7 @@ async fn run_toggle(
                     mirrored_server_out = Some(wrote_line(&sp));
                 }
             }
-            format!("learning-corroboration: {}", on_off(on))
+            format!("learning-confirm: {}", on_off(on))
         }
         (Feature::LearningConsolidation, on) => {
             let tbl = match named_table_mut(&mut doc, "learning", "worker.toml") {
@@ -1896,7 +1921,7 @@ async fn run_toggle(
                 Err(e) => return CommandResult::fail(vec![e]),
             };
             tbl.insert("consolidation", toml_edit::value(on));
-            format!("learning-consolidation: {}", on_off(on))
+            format!("learning-tidy: {}", on_off(on))
         }
         (Feature::Embeddings | Feature::LearningDecay, _) => unreachable!(),
     };
@@ -1948,7 +1973,7 @@ async fn run_set(
     };
     let Some(key) = ConfigKey::parse(raw_key) else {
         return CommandResult::fail(vec![format!(
-            "unknown config key {raw_key:?}; run `superaligned config set --help` to see supported keys"
+            "unknown setting {raw_key:?}; run `superaligned config set --help` to see them all"
         )]);
     };
 
@@ -2487,7 +2512,7 @@ async fn run_reset(
     };
     let Some(key) = ConfigKey::parse(raw_key) else {
         return CommandResult::fail(vec![format!(
-            "unknown config key {raw_key:?}; run `superaligned config reset --help` to see supported keys"
+            "unknown setting {raw_key:?}; run `superaligned config reset --help` to see them all"
         )]);
     };
 
@@ -2630,6 +2655,11 @@ async fn run_config_with_restart(
 }
 
 pub async fn run_config(argv: &[String], server_config: Option<&str>, sys: &Sys) -> CommandResult {
+    match argv.first().map(String::as_str) {
+        Some("learning") => return run_setup(&argv[1..], server_config, sys).await,
+        Some("embeddings") => return run_embeddings(&argv[1..], server_config, sys).await,
+        _ => {}
+    }
     run_config_inner(
         argv,
         server_config,

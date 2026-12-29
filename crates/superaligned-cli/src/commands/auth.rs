@@ -20,8 +20,9 @@ use crate::cloud::{self, CloudProfile, DEFAULT_CLOUD_URL};
 use crate::commands::auth_page::{Outcome, response};
 use crate::commands::tool::{base_of, token_of};
 use crate::commands::worker::{
-    learning_report, load_worker_config_summary_for, probe_worker_healthz_timeout,
+    self, learning_report, load_worker_config_summary_for, probe_worker_healthz_timeout,
 };
+use crate::commands::{embeddings, service};
 use crate::daemon::{server_log_path, worker_log_path};
 use crate::graph_state::{active_graph, write_saved_graph};
 use crate::harness::aclp::{
@@ -1066,27 +1067,48 @@ pub async fn run_status(
     if let Some(report) = &learning {
         out.extend(report.lines());
     }
+    if healthy {
+        out.extend(embeddings::server_lines(&base_url, sys).await);
+    }
     if let Some(src) = override_source {
         out.push(format!("override: {src}"));
     }
+    let service = service::status_lines(explicit_config, sys).await;
+    let details = match &learning {
+        Some(_) => {
+            worker::run_worker(&["status".to_owned()], None, sys)
+                .await
+                .out
+        }
+        None => Vec::new(),
+    };
+    for (title, lines) in [
+        ("background service:", service),
+        ("worker details:", details),
+    ] {
+        if !lines.is_empty() {
+            out.push(title.to_owned());
+            out.extend(lines.iter().map(|l| format!("  {l}")));
+        }
+    }
     if mode == "local" && !has_local_config && !healthy {
         out.push(
-            "Run `superaligned use cloud` for Personal Cloud or `superaligned init` for local mode."
+            "Run `superaligned use cloud` for Superaligned Cloud or `superaligned init` for this computer."
                 .to_owned(),
         );
     }
     if healthy && !worker_healthy {
         out.push(
             if mode == "cloud" {
-                "Start: superaligned service install  (or: open the Superaligned desktop app)"
+                "Start: superaligned start  (or: open the Superaligned desktop app)"
             } else {
-                "Start: superaligned service install  (or: superaligned-worker)"
+                "Start: superaligned start  (or: superaligned-worker)"
             }
             .to_owned(),
         );
         out.push(format!("Logs:  {}", worker_log_path(&sys.home)));
     } else if !healthy && mode == "local" && has_local_config {
-        out.push("Start: superaligned service install  (or: superaligned serve)".to_owned());
+        out.push("Start: superaligned start  (or: superaligned start --here)".to_owned());
         if worker_healthy {
             out.push(format!("Logs:  {}", server_log_path(&sys.home)));
         } else {
@@ -1615,7 +1637,7 @@ mod tests {
             let (doc, text) = status_at(provider, 1, "local").await;
             assert_eq!(doc["state"], "stopped");
             assert!(!text.contains("learning: on") && !text.contains("stored as written"));
-            assert_eq!(text.contains("service install"), cfg!(unix), "{text}");
+            assert!(text.contains("superaligned start"), "{text}");
         }
         let (doc, text) = status_at("passthrough", port.unwrap_or_default(), "flagged").await;
         assert_eq!(
@@ -1636,7 +1658,7 @@ mod tests {
         assert_eq!(doc["problem"], "anthropic returned HTTP 401");
         assert_eq!(doc["spool"]["spool_sessions"], 1);
         assert_eq!(doc["spool"]["failed_sessions"], 2);
-        assert!(text.contains("superaligned worker retry"), "{text}");
+        assert!(text.contains("superaligned doctor --retry"), "{text}");
         let (doc, _) = status("openai").await;
         assert_eq!(
             (&doc["state"], &doc["problem"]),
@@ -1679,7 +1701,7 @@ mod tests {
             assert_eq!(doc["spool"]["spool_sessions"], 1);
             assert_eq!(doc["spool"]["failed_sessions"], 0);
             assert_eq!(doc["kept_sessions"], 3);
-            assert_eq!(text.matches("superaligned worker setup").count(), 1);
+            assert_eq!(text.matches("superaligned config learning").count(), 1);
             assert!(!text.contains("worker retry"), "{text}");
             assert_eq!(doc["last_learned_at"], "2026-12-26T09:30:00.000Z");
             let settings = format!("{}/settings/inference", stub.url);
@@ -1698,7 +1720,7 @@ mod tests {
         assert_eq!(doc["last_learned_at"], "2026-12-26T08:30:00.000Z");
         let (doc, text) = status_at("cloud", 1, "local").await;
         assert_eq!(doc["state"], "stopped");
-        assert!(text.contains("service install"), "{text}");
+        assert!(text.contains("superaligned start"), "{text}");
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 
@@ -1782,7 +1804,7 @@ mod tests {
             "{up_joined}"
         );
         assert!(
-            !up_joined.contains("Start: superaligned service install"),
+            !up_joined.contains("Start: superaligned start"),
             "{up_joined}"
         );
 
@@ -1808,7 +1830,7 @@ mod tests {
         assert_eq!(srv_up_wk_down.exit_code, 0);
         let text2 = srv_up_wk_down.out.join("\n");
         assert!(
-            text2.contains("Start: superaligned service install  (or: superaligned-worker)"),
+            text2.contains("Start: superaligned start  (or: superaligned-worker)"),
             "{text2}"
         );
         assert!(text2.contains(&worker_log_path(&sys.home)), "{text2}");
@@ -1830,7 +1852,7 @@ mod tests {
         assert_eq!(srv_down_wk_up.exit_code, 1);
         let text3 = srv_down_wk_up.out.join("\n");
         assert!(
-            text3.contains("Start: superaligned service install  (or: superaligned serve)"),
+            text3.contains("Start: superaligned start  (or: superaligned start --here)"),
             "{text3}"
         );
         assert!(text3.contains(&server_log_path(&sys.home)), "{text3}");
@@ -1847,7 +1869,7 @@ mod tests {
         assert_eq!(both_down.exit_code, 1);
         let text4 = both_down.out.join("\n");
         assert!(
-            text4.contains("Start: superaligned service install  (or: superaligned serve)"),
+            text4.contains("Start: superaligned start  (or: superaligned start --here)"),
             "{text4}"
         );
         assert!(text4.contains(&server_log_path(&sys.home)), "{text4}");
@@ -1868,9 +1890,7 @@ mod tests {
         assert_eq!(cloud_wk_down.exit_code, 0);
         let text5 = cloud_wk_down.out.join("\n");
         assert!(
-            text5.contains(
-                "Start: superaligned service install  (or: open the Superaligned desktop app)"
-            ),
+            text5.contains("Start: superaligned start  (or: open the Superaligned desktop app)"),
             "{text5}"
         );
         assert!(text5.contains(&worker_log_path(&sys.home)), "{text5}");

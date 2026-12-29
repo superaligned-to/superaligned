@@ -84,25 +84,30 @@ pub async fn run_consolidate(
         return CommandResult::ok(vec![text]);
     }
 
-    let get_u64 = |k: &str| val.get(k).and_then(Value::as_u64).unwrap_or(0);
-    let mode = if dry_run { " (dry run)" } else { "" };
-    CommandResult::ok(vec![
-        format!("consolidation on graph {graph}{mode}:"),
+    CommandResult::ok(format_consolidate(&val, graph))
+}
+
+pub(crate) fn format_consolidate(val: &Value, graph: &str) -> Vec<String> {
+    let count = |k: &str| val.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let is_dry = val.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
+    let mode = if is_dry { " (dry run)" } else { "" };
+    vec![
+        format!("memories in graph {graph}{mode}:"),
         format!(
-            "  candidates promoted:   {} ({} merged)",
-            get_u64("candidatesPromoted"),
-            get_u64("candidatesMerged")
+            "  confirmed by repeats:    {} ({} joined)",
+            count("candidatesPromoted"),
+            count("candidatesMerged")
         ),
         format!(
-            "  duplicates merged:     {} clusters ({} superseded)",
-            get_u64("duplicateClustersMerged"),
-            get_u64("duplicatesSuperseded")
+            "  groups of repeats:       {} ({} memories replaced)",
+            count("duplicateClustersMerged"),
+            count("duplicatesSuperseded")
         ),
         format!(
-            "  contradictions linked: {}",
-            get_u64("contradictionsLinked")
+            "  contradictions linked:   {}",
+            count("contradictionsLinked")
         ),
-        format!("  ephemeral dormant:     {}", get_u64("dormantMarked")),
-        format!("  operations applied:    {}", get_u64("opsApplied")),
-    ])
+        format!("  expired and paused:      {}", count("dormantMarked")),
+        format!("  changes in total:        {}", count("opsApplied")),
+    ]
 }

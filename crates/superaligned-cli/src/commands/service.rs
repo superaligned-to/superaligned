@@ -54,6 +54,52 @@ pub fn check_args(argv: &[String]) -> Option<CommandResult> {
     None
 }
 
+pub(crate) async fn status_lines(explicit_config: Option<&str>, sys: &Sys) -> Vec<String> {
+    if services_installed(sys) == (false, false) {
+        return Vec::new();
+    }
+    let argv = ["status".to_owned()];
+    if explicit_config.is_none() && crate::cloud::active(&sys.home).is_some() {
+        return run_cloud_worker_service(&argv, sys).await.out;
+    }
+    match load_server_cfg(explicit_config, sys) {
+        Ok((path, cfg)) => run_service(&cfg, &argv, &path, sys).await.out,
+        Err(e) => vec![e],
+    }
+}
+
+pub(crate) fn check_start_args(command: &str, argv: &[String]) -> Option<CommandResult> {
+    let usage = || crate::help::for_topic(command);
+    if crate::args::has(argv, "--help") || crate::args::has(argv, "-h") {
+        return Some(CommandResult::ok(usage()));
+    }
+    let flag = if command == "start" {
+        "--again"
+    } else {
+        "--remove"
+    };
+    let e = crate::args::parse_long(argv, &[], &[flag]).err()?;
+    let mut err = vec![e];
+    err.extend(usage());
+    Some(CommandResult::fail(err))
+}
+
+pub(crate) fn action_of(command: &str, argv: &[String], is_cloud: bool, sys: &Sys) -> &'static str {
+    match (command, argv.is_empty()) {
+        ("start", true) if is_installed(is_cloud, sys) => "start",
+        ("start", true) => "install",
+        ("start", false) => "restart",
+        (_, true) => "stop",
+        (_, false) => "uninstall",
+    }
+}
+
+fn is_installed(is_cloud: bool, sys: &Sys) -> bool {
+    let (server, worker) = services_installed(sys);
+    let (old_server, old_worker) = migration_state(sys);
+    worker && !old_worker && (is_cloud || (server && !old_server))
+}
+
 pub struct Exec {
     pub status: Option<i32>,
     pub stdout: String,
@@ -724,7 +770,7 @@ async fn start_or_restart<O: Ops>(
                 1,
                 Vec::new(),
                 vec![format!(
-                    "{LABEL} is not installed. Run `superaligned service install` first."
+                    "{LABEL} is not installed. Run `superaligned start` first."
                 )],
             );
         }
@@ -802,7 +848,7 @@ async fn stop<O: Ops>(c: &SvcCtx<'_, O>) -> CommandResult {
             1,
             Vec::new(),
             vec![format!(
-                "{LABEL} is not installed. Run `superaligned service install` first."
+                "{LABEL} is not installed. Run `superaligned start` first."
             )],
         );
     }
@@ -886,7 +932,7 @@ fn missing_gui_session_lines(uid: &str) -> [String; 2] {
             "no macOS GUI login session for uid {uid} (gui/{uid} is unavailable, e.g. only SSH/tmux is left after logout); LaunchAgents stopped with it"
         ),
         format!(
-            "run `superaligned service install` to load them into user/{uid} now ({BOOT_NOTE}), or log in at the desktop and run `superaligned service start`"
+            "run `superaligned start` to load them into user/{uid} now ({BOOT_NOTE}), or log in at the desktop and run it there"
         ),
     ]
 }
@@ -905,7 +951,7 @@ async fn status<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> CommandResult {
                 out.extend(missing_gui_session_lines(&c.uid));
                 gui_hint_printed = true;
             } else {
-                out.push("it is installed; run `superaligned service install`".to_owned());
+                out.push("it is installed; run `superaligned start`".to_owned());
             }
         }
         let worker_ok = append_worker_status(c, &mut out).await;
@@ -967,9 +1013,7 @@ fn print_plist_path(stdout: &str) -> Option<String> {
 
 fn doctor_unloaded_error<O: Ops>(c: &SvcCtx<'_, O>, detail: &str) -> Vec<String> {
     if has_gui_session(c) {
-        vec![format!(
-            "service: {detail}; run `superaligned service install`"
-        )]
+        vec![format!("service: {detail}; run `superaligned start`")]
     } else {
         let [why, how] = missing_gui_session_lines(&c.uid);
         vec![
@@ -1039,7 +1083,7 @@ pub async fn doctor_report<O: Ops>(cfg: &Config, c: &SvcCtx<'_, O>) -> (Vec<Stri
         ));
     } else {
         err.push(format!(
-            "service: {label} is loaded in {domain} but nothing listens for agents on {}:{port}; run `superaligned service restart` and check {}",
+            "service: {label} is loaded in {domain} but nothing listens for agents on {}:{port}; run `superaligned start --again` and check {}",
             cfg.listen_address,
             server_log_path(&c.home)
         ));
@@ -1083,8 +1127,7 @@ pub async fn run_service_with<O: Ops>(
 pub fn restart_worker_only<O: Ops>(c: &SvcCtx<'_, O>) -> Result<(), String> {
     if needs_worker_migration(c) {
         return Err(
-            "legacy worker service requires migration; run `superaligned service install`"
-                .to_owned(),
+            "legacy worker service requires migration; run `superaligned start`".to_owned(),
         );
     }
     let Some((w_domain, w_label)) = locate_worker(&c.uid, c.run) else {
@@ -1108,8 +1151,7 @@ pub fn restart_worker_only<O: Ops>(c: &SvcCtx<'_, O>) -> Result<(), String> {
 pub fn restart_server_only<O: Ops>(c: &SvcCtx<'_, O>) -> Result<(), String> {
     if needs_server_migration(c) {
         return Err(
-            "legacy server service requires migration; run `superaligned service install`"
-                .to_owned(),
+            "legacy server service requires migration; run `superaligned start`".to_owned(),
         );
     }
     let Some((domain, label)) = locate(&c.uid, c.run) else {
@@ -1163,7 +1205,7 @@ pub(crate) async fn port_conflict<O: Ops>(
             format!(
                 "another program already answers on {addr}:{port}, so the worker was not installed"
             ),
-            "if it is the Superaligned desktop app, its worker already saves your sessions; if not, stop it and run `superaligned service install` again"
+            "if it is the Superaligned desktop app, its worker already saves your sessions; if not, stop it and run `superaligned start` again"
                 .to_owned(),
         ],
     ))
@@ -1310,7 +1352,7 @@ async fn start_or_restart_cloud_worker<O: Ops>(
         1,
         Vec::new(),
         vec![format!(
-            "{WORKER_LABEL} is not installed. Run `superaligned service install` first."
+            "{WORKER_LABEL} is not installed. Run `superaligned start` first."
         )],
     )
 }
@@ -1362,7 +1404,7 @@ pub async fn run_cloud_worker_service_with<O: Ops>(
                     1,
                     Vec::new(),
                     vec![format!(
-                        "{WORKER_LABEL} is not installed. Run `superaligned service install` first."
+                        "{WORKER_LABEL} is not installed. Run `superaligned start` first."
                     )],
                 );
             }
@@ -1383,7 +1425,7 @@ pub async fn run_cloud_worker_service_with<O: Ops>(
             let mut out = Vec::new();
             let worker_ok = append_worker_status(c, &mut out).await.unwrap_or_else(|| {
                 out.push(format!(
-                    "worker: {WORKER_LABEL} is not installed (run `superaligned service install`)"
+                    "worker: {WORKER_LABEL} is not installed (run `superaligned start`)"
                 ));
                 false
             });
@@ -1529,7 +1571,7 @@ pub async fn run_service_as(
         };
     }
     CommandResult::fail(vec![
-        "background service management is only supported on macOS (launchd), Linux (systemd), and Windows (Task Scheduler); run `superaligned serve` and `superaligned-worker` directly"
+        "background service management is only supported on macOS (launchd), Linux (systemd), and Windows (Task Scheduler); run `superaligned start --here` and `superaligned-worker` directly"
             .to_owned(),
     ])
 }
@@ -1592,7 +1634,7 @@ pub async fn restart_server_or_migrate(
         super::windows_service::restart_server_only(&super::windows_service::real_ctx(sys)).await
     } else {
         Err(
-            "background service management is not supported on this platform; restart `superaligned serve` manually"
+            "background service management is not supported on this platform; restart `superaligned start --here` by hand"
                 .to_owned(),
         )
     }
@@ -1873,7 +1915,7 @@ mod tests {
         let run = |a: &[String]| up.call(a);
         let (_, err) = doctor_report(&cfg(), &ctx(&h, &run, &quiet)).await;
         assert!(err[0].contains("nothing listens for agents"), "{err:?}");
-        assert!(err[0].contains("superaligned service restart"), "{err:?}");
+        assert!(err[0].contains("superaligned start --again"), "{err:?}");
         let live = NoOps {
             listening: true,
             ..NoOps::default()
@@ -2141,7 +2183,7 @@ mod tests {
         assert!(!Path::new(&worker_plist_path(&h)).exists());
         let missing = run_cloud_worker_service_with(&argv(&["status"]), URL, &on(&quiet)).await;
         assert_eq!(missing.exit_code, 1);
-        assert!(missing.out[0].contains("superaligned service install"));
+        assert!(missing.out[0].contains("superaligned start"));
 
         for (sub, ops) in [
             ("install", &quiet),
@@ -2205,7 +2247,7 @@ mod tests {
                 .err()
                 .unwrap_or_default();
             assert!(err.contains("no systemd user session here"), "{err}");
-            assert_eq!(err.contains("superaligned serve"), !active, "{err}");
+            assert_eq!(err.contains("superaligned start --here"), !active, "{err}");
         }
 
         let _ = std::fs::remove_dir_all(&h);
@@ -2614,10 +2656,6 @@ mod tests {
         let help_text = help.out.join("\n");
         assert!(help_text.contains("start"), "{help_text}");
         assert!(help_text.contains("stop"), "{help_text}");
-        assert!(
-            help_text.contains("Task Scheduler on Windows"),
-            "{help_text}"
-        );
 
         let inst = run_service_with(&config, &argv(&["install"]), "/x.toml", &c).await;
         assert_eq!(inst.exit_code, 0, "{:?}", inst.err);
@@ -2861,12 +2899,9 @@ mod tests {
         assert!(st_text.contains("GUI"), "{st_text}");
         assert!(st_text.contains("gui/501"), "{st_text}");
         assert!(st_text.contains("SSH/tmux"), "{st_text}");
-        assert!(
-            st_text.contains("superaligned service install"),
-            "{st_text}"
-        );
+        assert!(st_text.contains("superaligned start"), "{st_text}");
         assert!(st_text.contains("user/501"), "{st_text}");
-        assert!(st_text.contains("superaligned service start"), "{st_text}");
+        assert!(st_text.contains("superaligned start"), "{st_text}");
         assert_eq!(
             st.out
                 .iter()
@@ -2882,15 +2917,9 @@ mod tests {
         assert!(doc_text.contains("installed but not loaded"), "{doc_text}");
         assert!(doc_text.contains("GUI"), "{doc_text}");
         assert!(doc_text.contains("gui/501"), "{doc_text}");
-        assert!(
-            doc_text.contains("superaligned service install"),
-            "{doc_text}"
-        );
+        assert!(doc_text.contains("superaligned start"), "{doc_text}");
         assert!(doc_text.contains("user/501"), "{doc_text}");
-        assert!(
-            doc_text.contains("superaligned service start"),
-            "{doc_text}"
-        );
+        assert!(doc_text.contains("superaligned start"), "{doc_text}");
 
         let cloud_st = run_cloud_worker_service_with(
             &argv(&["status"]),
@@ -2901,10 +2930,7 @@ mod tests {
         assert_eq!(cloud_st.exit_code, 1, "{:?}", cloud_st.out);
         let cloud_text = cloud_st.out.join("\n");
         assert!(cloud_text.contains("GUI"), "{cloud_text}");
-        assert!(
-            cloud_text.contains("superaligned service install"),
-            "{cloud_text}"
-        );
+        assert!(cloud_text.contains("superaligned start"), "{cloud_text}");
 
         let srv_only_user = Fake::new(false, &[format!("user/501/{LABEL}")]);
         let run_srv_only = |a: &[String]| srv_only_user.call(a);
@@ -2914,7 +2940,7 @@ mod tests {
         assert!(worker_doc_text.contains(WORKER_LABEL), "{worker_doc_text}");
         assert!(worker_doc_text.contains("GUI"), "{worker_doc_text}");
         assert!(
-            worker_doc_text.contains("superaligned service install"),
+            worker_doc_text.contains("superaligned start"),
             "{worker_doc_text}"
         );
 
@@ -2925,7 +2951,7 @@ mod tests {
         assert_eq!(st_gui.exit_code, 1, "{:?}", st_gui.out);
         let st_gui_text = st_gui.out.join("\n");
         assert!(
-            st_gui_text.contains("it is installed; run `superaligned service install`"),
+            st_gui_text.contains("it is installed; run `superaligned start`"),
             "{st_gui_text}"
         );
         assert!(

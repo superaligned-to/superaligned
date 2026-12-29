@@ -120,7 +120,7 @@ fn hook_specific_context(
             HookOutput::stdout(format!("{body}\n"))
         }
         (true, Some(reason)) => {
-            let notice = format!("memory offline: {reason}; run `superaligned service status`");
+            let notice = format!("memory offline: {reason}; run `superaligned status`");
             let body = json!({
                 "systemMessage": notice,
                 "hookSpecificOutput": {
@@ -418,7 +418,7 @@ mod tests {
             let sys = parsed["systemMessage"].as_str().unwrap_or_default();
             assert_eq!(
                 sys,
-                "memory offline: superaligned: connection refused line two; run `superaligned service status`",
+                "memory offline: superaligned: connection refused line two; run `superaligned status`",
                 "{event}"
             );
             let ctx = parsed["hookSpecificOutput"]["additionalContext"]
@@ -427,10 +427,7 @@ mod tests {
             assert_eq!(parsed["hookSpecificOutput"]["hookEventName"], event);
             assert!(!ctx.contains('\n'), "{event}: {ctx}");
             assert!(ctx.contains("memory offline"), "{event}: {ctx}");
-            assert!(
-                ctx.contains("superaligned service status"),
-                "{event}: {ctx}"
-            );
+            assert!(ctx.contains("superaligned status"), "{event}: {ctx}");
         }
 
         for unchanged in [
@@ -457,7 +454,7 @@ mod tests {
             context: vec!["Use Postgres 18.".to_owned()],
             blocked: None,
             failed: Some(
-                "superaligned: embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned embeddings status`"
+                "superaligned: embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned status`"
                     .to_owned(),
             ),
         };
@@ -479,7 +476,7 @@ mod tests {
             assert_eq!(
                 parsed,
                 json!({
-                    "systemMessage": "memory degraded: superaligned: embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned embeddings status`",
+                    "systemMessage": "memory degraded: superaligned: embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned status`",
                     "hookSpecificOutput": {
                         "hookEventName": event,
                         "additionalContext": expected_context,

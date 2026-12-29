@@ -190,16 +190,16 @@ fn has_file_credential(
 
 fn format_scope(val: Option<&Value>) -> String {
     match val {
-        Some(Value::String(s)) if s == "all" => "all harnesses".to_owned(),
+        Some(Value::String(s)) if s == "all" => "all agents".to_owned(),
         Some(Value::Array(items)) => {
             let names: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
             if names.is_empty() {
-                "no harnesses".to_owned()
+                "no agents".to_owned()
             } else {
                 names.join(", ")
             }
         }
-        _ => "no harnesses".to_owned(),
+        _ => "no agents".to_owned(),
     }
 }
 
@@ -252,7 +252,7 @@ fn check_aclp_registry(
     let Some(raw) = read(&reg_path) else {
         if has_aclp_hooks {
             err.push(format!(
-                "aclp registry: missing {reg_path} (run: superaligned connect <harness>)"
+                "aclp registry: missing {reg_path} (run: superaligned connect <agent>)"
             ));
             return true;
         }
@@ -275,7 +275,7 @@ fn check_aclp_registry(
     if servers.is_empty() {
         if has_aclp_hooks {
             err.push(format!(
-                "aclp registry: no servers registered in {reg_path} (run: superaligned connect <harness>)"
+                "aclp registry: no servers registered in {reg_path} (run: superaligned connect <agent>)"
             ));
             return true;
         }
@@ -382,7 +382,7 @@ pub fn check_mcp(
     let reg_failed = check_aclp_registry(&hook_env, &aclp_harnesses, read, out, err);
     if found.is_empty() && aclp_found.is_empty() {
         err.push(format!(
-            "mcp server: {MCP_NAME} is not registered with any harness. Run: superaligned connect claude-code"
+            "mcp server: {MCP_NAME} is not registered with any agent. Run: superaligned connect claude-code"
         ));
         return true;
     }
@@ -473,7 +473,7 @@ pub fn check_hook_binary(
         }
         None if only_native_openclaw(home, env, read) => {}
         None => out.push(format!(
-            "warning: aclp hook binary not found or not runnable at {stable} (run: superaligned connect <harness>)"
+            "warning: aclp hook binary not found or not runnable at {stable} (run: superaligned connect <agent>)"
         )),
     }
     let runtime = hook_env

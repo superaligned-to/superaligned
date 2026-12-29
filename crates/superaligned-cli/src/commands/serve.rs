@@ -83,7 +83,7 @@ pub async fn run_serve(
     match ops.probe(&cfg.listen_address, port).await {
         Health::Answering => {
             return CommandResult::fail(vec![format!(
-                "Superaligned is already running on {}:{} (only one local daemon is needed)",
+                "Superaligned is already running on {}:{} (one is enough)",
                 cfg.listen_address, cfg.listen_port
             )]);
         }
@@ -205,7 +205,7 @@ mod tests {
         assert!(check_args(&[]).is_none());
         let help = check_args(&strs(&["--help"])).unwrap_or_else(|| panic!("expected help"));
         assert_eq!(help.exit_code, 0);
-        assert!(help.out.join("\n").contains("superaligned serve"));
+        assert!(help.out.join("\n").contains("superaligned start --here"));
 
         let short = check_args(&strs(&["-h"])).unwrap_or_else(|| panic!("expected -h"));
         assert_eq!(short.exit_code, 0);

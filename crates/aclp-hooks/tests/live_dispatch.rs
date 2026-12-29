@@ -1225,10 +1225,7 @@ async fn live_offline_prompt_emits_system_message_and_reply_warnings_preserve_he
             .unwrap_or_else(|e| panic!("{event} invalid stdout JSON: {e}"));
         let sys = parsed["systemMessage"].as_str().unwrap_or_default();
         assert!(sys.contains("memory offline"), "{event}: {parsed}");
-        assert!(
-            sys.contains("superaligned service status"),
-            "{event}: {parsed}"
-        );
+        assert!(sys.contains("superaligned status"), "{event}: {parsed}");
         let ctx = parsed["hookSpecificOutput"]["additionalContext"]
             .as_str()
             .unwrap_or_default();
@@ -1239,7 +1236,8 @@ async fn live_offline_prompt_emits_system_message_and_reply_warnings_preserve_he
 
     let degraded_env = TempEnv::new("degraded-warning");
     let schema = context_result_schema().unwrap_or_else(|e| panic!("{e}"));
-    let warning = "embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned embeddings status`";
+    let warning =
+        "embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned status`";
     let srv = RunningServer::start(
         Callbacks::new().request(&schema, move |_: InputSubmittedParams| async move {
             Ok::<_, Infallible>(ContextReply {
@@ -1284,7 +1282,7 @@ async fn live_offline_prompt_emits_system_message_and_reply_warnings_preserve_he
     assert!(sys.starts_with("memory degraded: "), "{parsed}");
     assert!(sys.contains("superaligned:"), "{parsed}");
     assert!(sys.contains("BM25"), "{parsed}");
-    assert!(sys.contains("superaligned embeddings status"), "{parsed}");
+    assert!(sys.contains("superaligned status"), "{parsed}");
     let ctx = parsed["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap_or_default();

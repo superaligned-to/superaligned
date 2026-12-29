@@ -207,7 +207,7 @@ async fn install_writes_all_harnesses_uses_env_token_and_disconnects() {
         assert!(doc_out.contains(&expected), "{h}: {doc_out}");
     }
 
-    let off_one = cli(&["uninstall", "cursor"], ws.home.path(), cwd.path()).await;
+    let off_one = cli(&["disconnect", "cursor"], ws.home.path(), cwd.path()).await;
     assert_eq!(off_one.exit_code, 0, "{:?}", off_one.err);
 
     let off_all = cli(&["disconnect", "--all"], ws.home.path(), cwd.path()).await;

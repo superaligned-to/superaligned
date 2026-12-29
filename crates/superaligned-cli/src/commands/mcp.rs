@@ -686,17 +686,9 @@ mod tests {
         assert_eq!(help.exit_code, 0);
         let text = help.out.join("\n");
         assert!(
-            text.contains("superaligned mcp [harness] [options]"),
+            text.contains("superaligned mcp [agent] [options]"),
             "{text}"
         );
-        assert!(
-            help.out
-                .iter()
-                .any(|l| l.contains("[harness]") && l.contains("Optional compatibility label")),
-            "{:?}",
-            help.out
-        );
-
         let empty = parse_mcp_args(&[]).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(empty.harness, None);
         assert_eq!(empty.url, None);

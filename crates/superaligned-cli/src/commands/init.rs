@@ -16,7 +16,7 @@ use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
-pub const PASSTHROUGH_WARNING: &str = "warning: superaligned-worker is in passthrough mode (raw capture only, no LLM entity extraction); run `superaligned worker setup` to configure an LLM provider";
+pub const PASSTHROUGH_WARNING: &str = "warning: no model is chosen, so conversations are stored as they are and nothing is learned from them; run `superaligned config learning` to choose one";
 
 pub(crate) const STILL_CLOUD: &str =
     "memory is still in Superaligned Cloud; run `superaligned use local` to use the local server";
@@ -402,7 +402,7 @@ async fn migrate_container(container: &str, out: &mut Vec<String>) -> Result<&'s
         }
         Err(e) => {
             out.push(format!(
-                "database {LEGACY_NAME} in container {container} keeps its name while it is in use; `superaligned serve` tries again on its next start ({})",
+                "database {LEGACY_NAME} in container {container} keeps its name while it is in use; Superaligned tries again on its next start ({})",
                 e.trim()
             ));
             Ok(LEGACY_NAME)
@@ -1093,7 +1093,7 @@ async fn local_graph_migration_hint(sys: &Sys) -> Option<String> {
         return None;
     }
     Some(format!(
-        "this computer has {nodes} memories; to copy them to the cloud, run `superaligned migrate cloud`"
+        "this computer has {nodes} memories; to copy them to the cloud, run `superaligned use cloud --copy`"
     ))
 }
 
@@ -1146,7 +1146,7 @@ impl CloudSetup {
             no_browser: on("--no-browser"),
             no_service: on("--no-service"),
             no_connect: on("--no-connect"),
-            no_instructions: on("--no-instructions"),
+            no_instructions: on("--no-rules"),
             provider,
             harness_model,
             force: on("--force"),
@@ -1211,16 +1211,16 @@ async fn run_cloud_init(setup: &CloudSetup, worker_service: bool, sys: &Sys) -> 
     if !setup.no_connect {
         let mut conn_args = vec!["--all".to_owned()];
         if mcp_only_connect {
-            conn_args.push("--mcp-only".to_owned());
+            conn_args.push("--tools-only".to_owned());
         }
         if setup.no_instructions {
-            conn_args.push("--no-instructions".to_owned());
+            conn_args.push("--no-rules".to_owned());
         }
         let conn = crate::commands::install::run_install(None, &conn_args, sys);
         if conn.exit_code == 0 {
             out.extend(conn.out);
         } else {
-            out.push(format!("harness connect skipped: {}", conn.err.join("; ")));
+            out.push(format!("agents not connected: {}", conn.err.join("; ")));
         }
     }
 
@@ -1239,13 +1239,13 @@ fn connect_local_harnesses(port: u16, no_instructions: bool, sys: &Sys, out: &mu
         format!("http://127.0.0.1:{port}"),
     ];
     if no_instructions {
-        conn_args.push("--no-instructions".to_owned());
+        conn_args.push("--no-rules".to_owned());
     }
     let conn = crate::commands::install::run_install(None, &conn_args, sys);
     if conn.exit_code == 0 {
         out.extend(conn.out);
     } else {
-        out.push(format!("harness connect skipped: {}", conn.err.join("; ")));
+        out.push(format!("agents not connected: {}", conn.err.join("; ")));
     }
 }
 
@@ -1296,7 +1296,7 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             "--no-service",
             "--connect",
             "--no-connect",
-            "--no-instructions",
+            "--no-rules",
             "--force",
             "--docker",
             "--yes",
@@ -1315,7 +1315,7 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
     let use_docker = parsed.iter().any(|(k, _)| k == "--docker");
     let connect = parsed.iter().any(|(k, _)| k == "--connect");
     let no_connect = parsed.iter().any(|(k, _)| k == "--no-connect");
-    let no_instructions = parsed.iter().any(|(k, _)| k == "--no-instructions");
+    let no_instructions = parsed.iter().any(|(k, _)| k == "--no-rules");
     let given = last_of(&parsed, "--database-url").map(str::to_owned);
     if connect && no_connect {
         let mut err = vec!["--connect and --no-connect cannot be used together".to_owned()];
@@ -1524,9 +1524,9 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
     match url {
         Ok(_) => out.push(
             if cfg!(unix) {
-                "next: edit config.toml if needed, then run `superaligned service install` or `superaligned serve`"
+                "next: edit config.toml if needed, then run `superaligned start` or `superaligned start --here`"
             } else {
-                "next: edit config.toml if needed, then run `superaligned serve` and `superaligned-worker`"
+                "next: edit config.toml if needed, then run `superaligned start --here` and `superaligned-worker`"
             }
             .to_owned(),
         ),
@@ -2007,7 +2007,7 @@ mod tests {
 
         let to_local = run_use(&strs(&["local"]), None, &sys).await;
         assert_eq!(to_local.exit_code, 0, "{:?}", to_local.err);
-        let about = |l: &&String| l.contains("superaligned worker setup");
+        let about = |l: &&String| l.contains("superaligned config learning");
         assert_eq!(to_local.out.iter().filter(about).count(), 1);
         assert_eq!(cfg().provider, "cloud");
         assert_eq!(cfg().server_url, "http://127.0.0.1:18790");
@@ -2016,7 +2016,7 @@ mod tests {
         };
         let again = json_of(&run_use(&strs(&["local", "--json"]), None, &sys).await);
         let off = again["learning_off"].as_str().unwrap_or_default();
-        assert!(off.contains("superaligned worker setup"), "{again}");
+        assert!(off.contains("superaligned config learning"), "{again}");
         let status = json_of(&run_status(&strs(&["--json"]), None, &sys).await);
         assert_eq!(status["learning"]["state"], "off");
         assert!(off.contains(status["learning"]["problem"].as_str().unwrap_or("none")));
@@ -2217,7 +2217,8 @@ mod tests {
 
             let joined = res.out.join("\n");
             assert_eq!(
-                joined.contains("12 memories") && joined.contains("`superaligned migrate cloud`"),
+                joined.contains("12 memories")
+                    && joined.contains("`superaligned use cloud --copy`"),
                 expect_hint,
                 "{joined}"
             );

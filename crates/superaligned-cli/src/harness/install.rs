@@ -601,7 +601,7 @@ pub fn disconnect(
     remove_if_empty: bool,
 ) -> Result<Option<(String, Option<String>)>, InstallError> {
     if !is_harness_id(harness) {
-        return fail(format!("unknown harness: {harness}"));
+        return fail(format!("unknown agent: {harness}"));
     }
     let path = mcp_config_path_in(harness, home, env);
     let key = mcp_key(harness);

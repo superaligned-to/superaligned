@@ -6,10 +6,11 @@ use super::*;
 use crate::args::strs;
 use crate::graph_state::{graph_file_path, read_saved_graph};
 
-fn spec_and_tool(cmd: &str) -> (&'static CliCommand, &'static Value) {
-    let spec = find_cli_command(cmd).unwrap_or_else(|| panic!("no cli command {cmd}"));
-    let tool = find_tool(spec.tool).unwrap_or_else(|| panic!("no tool {}", spec.tool));
-    (spec, tool)
+fn spec_of(cmd: &str) -> &'static CliCommand {
+    CLI_COMMANDS
+        .iter()
+        .find(|c| c.cmd == cmd)
+        .unwrap_or_else(|| panic!("no cli command {cmd}"))
 }
 
 fn build(cmd: &str, pos: &[&str], flags: &[(&str, &str)]) -> Result<Value, String> {
@@ -21,8 +22,7 @@ fn build_with(cmd: &str, pos: &[&str], flags: &[(&str, &str)], s: &Sys) -> Resul
         .iter()
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
-    let (spec, tool) = spec_and_tool(cmd);
-    args_of(spec, tool, &strs(pos), &parsed, s).map(Value::Object)
+    args_of(spec_of(cmd), &strs(pos), &parsed, s).map(Value::Object)
 }
 
 fn sys() -> Sys {
@@ -65,7 +65,7 @@ fn ok_rpc(payload: Value) -> (u16, String) {
 
 #[test]
 fn words_resolve_to_the_longest_cli_command_and_leave_positionals() {
-    let at = |w: &[&str]| resolve(&strs(w)).map(|(spec, _, n)| (spec.tool, n));
+    let at = |w: &[&str]| resolve(&strs(w)).map(|(spec, n)| (spec.tool, n));
     assert_eq!(at(&["recall", "how do we ship"]), Some(("recall", 1)));
     assert_eq!(
         at(&["graph", "search", "lexical", "orbit"]),
@@ -79,12 +79,11 @@ fn words_resolve_to_the_longest_cli_command_and_leave_positionals() {
 }
 
 #[test]
-fn every_cli_command_resolves_to_a_live_mcp_tool_with_collision_free_flags() {
-    for spec in &CLI_COMMANDS {
-        let t = find_tool(spec.tool).unwrap_or_else(|| panic!("missing tool {}", spec.tool));
+fn every_cli_command_resolves_and_has_flags_that_do_not_collide() {
+    for spec in CLI_COMMANDS {
         let words: Vec<String> = spec.cmd.split(' ').map(str::to_owned).collect();
         assert_eq!(
-            resolve(&words).map(|(r, _, n)| (r.cmd, n)),
+            resolve(&words).map(|(r, n)| (r.cmd, n)),
             Some((spec.cmd, words.len())),
             "{}",
             spec.cmd
@@ -104,7 +103,7 @@ fn every_cli_command_resolves_to_a_live_mcp_tool_with_collision_free_flags() {
                 seen.push("--offset".to_owned());
             }
         }
-        for (key, _) in props_for(spec, t) {
+        for (key, _, _) in spec.flags {
             let f = flag(key);
             assert!(!seen.contains(&f), "{}: {f}", spec.cmd);
             seen.push(f);
@@ -233,7 +232,7 @@ fn active_graph_is_injected_for_recall_and_graph_commands_and_overridden_by_flag
 #[test]
 fn bad_input_is_refused_before_any_request() {
     let err = |r: Result<Value, String>| r.err().unwrap_or_default();
-    assert!(err(build("recall", &[], &[])).contains("needs a prompt"));
+    assert!(err(build("recall", &[], &[])).contains("needs a question"));
     assert!(
         err(build("recall", &["p"], &[("--limit", "many")])).contains("--limit takes an integer")
     );
@@ -247,11 +246,10 @@ fn bad_input_is_refused_before_any_request() {
 }
 
 #[test]
-fn help_and_graph_listing_come_from_the_tool_table() {
-    let (recall_spec, recall_tool) = spec_and_tool("recall");
-    let text = help(recall_spec, recall_tool).join("\n");
+fn help_lists_the_flags_of_a_command() {
+    let text = help(spec_of("recall")).join("\n");
     assert!(
-        text.contains("Usage:\n  superaligned recall <prompt> [options]"),
+        text.contains("Usage:\n  superaligned recall <question> [options]"),
         "{text}"
     );
     assert!(text.contains("--json"), "{text}");
@@ -260,8 +258,7 @@ fn help_and_graph_listing_come_from_the_tool_table() {
     assert!(!text.contains("--token"), "{text}");
     assert!(!text.contains("harness.toml"), "{text}");
 
-    let (create_spec, create_tool) = spec_and_tool("graph create");
-    let create_help = help(create_spec, create_tool).join("\n");
+    let create_help = help(spec_of("graph create")).join("\n");
     assert!(create_help.contains("--use"), "{create_help}");
     assert!(!create_help.contains("--json"), "{create_help}");
 
@@ -272,8 +269,7 @@ fn help_and_graph_listing_come_from_the_tool_table() {
         "graph search lexical",
         "graph list",
     ] {
-        let (s, t) = spec_and_tool(cmd);
-        let lines = help(s, t);
+        let lines = help(spec_of(cmd));
         let rendered = lines.join("\n");
         assert!(rendered.contains("--all"), "{cmd}:\n{rendered}");
         assert!(rendered.contains("--limit <integer>"), "{cmd}:\n{rendered}");
@@ -295,26 +291,6 @@ fn help_and_graph_listing_come_from_the_tool_table() {
             );
         }
     }
-
-    let listed = graph_help().join("\n");
-    for section in ["Graphs:", "Schema:", "Nodes & Edges:", "Query:", "Options:"] {
-        assert!(
-            listed.lines().any(|l| l == section),
-            "missing section {section}:\n{listed}"
-        );
-    }
-    assert!(listed.contains("  use [name]"), "{listed}");
-    assert!(listed.contains("  current"), "{listed}");
-    for spec in &CLI_COMMANDS {
-        if let Some(sub) = spec.cmd.strip_prefix("graph ") {
-            assert!(
-                listed.contains(&format!("  {sub}")),
-                "{}:\n{listed}",
-                spec.cmd
-            );
-        }
-    }
-    assert!(!listed.contains("  recall"));
 }
 
 #[test]
@@ -1091,7 +1067,7 @@ async fn recall_boolean_flags_support_equals_no_prefix_and_bare_values() {
             "--min-relevance",
             "0.2",
             "--include-archived",
-            "--workspace",
+            "--project",
             "superaligned",
             "--url",
             &stub.url,
