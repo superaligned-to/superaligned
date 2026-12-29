@@ -291,7 +291,7 @@ mod tests {
             created_at: "2026-01-01T00:00:00Z".to_owned(),
             updated_at: "2026-01-01T00:05:00Z".to_owned(),
             source_url: "http://127.0.0.1:8787".to_owned(),
-            target_url: "https://app.superaligned.to".to_owned(),
+            target_url: "https://platform.superaligned.to".to_owned(),
             include_candidates: false,
             include_history: false,
             scrub_pii: false,
@@ -348,7 +348,7 @@ mod tests {
                 "created_at": "2026-01-01T00:00:00Z",
                 "updated_at": "2026-01-01T00:00:00Z",
                 "source_url": "http://127.0.0.1:8787",
-                "target_url": "https://app.superaligned.to"
+                "target_url": "https://platform.superaligned.to"
             })
             .to_string(),
         )

@@ -12,7 +12,7 @@
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://app.superaligned.to/mcp?tools=core"
+      "url": "https://platform.superaligned.to/mcp?tools=core"
     }
   ]
 }

@@ -1,13 +1,14 @@
 pub use aclp_hooks::cloud::{
-    Bearer, CloudProfile, LEARNING_NEEDS_CLOUD, LEARNING_OFF, LEARNING_OFF_FIX, SESSION_ENDED,
-    active, cloud_config_path, is_cloud_target, is_loopback_host, learning, learning_off,
-    learning_settings_url, load, origin_of, remove, same_origin, save, set_active,
+    Bearer, CloudProfile, DEFAULT_CLOUD_URL, LEARNING_NEEDS_CLOUD, LEARNING_OFF, LEARNING_OFF_FIX,
+    LEGACY_CLOUD_URL, SESSION_ENDED, active, canonical_cloud_url, cloud_config_path,
+    is_cloud_target, is_loopback_host, is_personal_cloud_origin, learning, learning_off,
+    learning_settings_url, load, origin_of, remove, same_cloud_origin, same_origin, save,
+    set_active,
 };
 use superaligned_engine::core::compat::Env;
 
 use crate::harness::settings::read_settings;
 
-pub const DEFAULT_CLOUD_URL: &str = "https://app.superaligned.to";
 pub const DESKTOP_TOKEN_PREFIX: &str = "sa_desktop_";
 
 #[must_use]
@@ -25,17 +26,17 @@ pub fn bearer_for_url(home: &str, env: &Env, url: &str) -> Bearer {
 
 #[must_use]
 pub fn is_cloud_url(home: &str, url: &str) -> bool {
-    same_origin(url, DEFAULT_CLOUD_URL)
+    is_personal_cloud_origin(url)
         || active(home).is_some_and(|p| {
             let has_account = p.client_id.is_some() || p.user_email.is_some();
-            has_account && same_origin(&p.url, url)
+            has_account && same_cloud_origin(&p.url, url)
         })
 }
 
 #[must_use]
 pub fn stored_key(home: &str, url: &str) -> Option<String> {
     load(home)
-        .filter(|p| p.client_id.is_none() && same_origin(&p.url, url))
+        .filter(|p| p.client_id.is_none() && same_cloud_origin(&p.url, url))
         .map(|p| p.token)
 }
 
@@ -86,7 +87,7 @@ mod tests {
         assert!(load(&home).is_none());
 
         let profile = CloudProfile {
-            url: "https://app.superaligned.to/".to_owned(),
+            url: "https://platform.superaligned.to/".to_owned(),
             token: "sa_pat_secret_123".to_owned(),
             user_email: Some("alice@example.com".to_owned()),
             user_name: Some("Alice".to_owned()),
@@ -109,11 +110,17 @@ mod tests {
         }
 
         let loaded = load(&home).unwrap_or_else(|| panic!("expected cloud profile"));
-        assert_eq!(loaded.url, "https://app.superaligned.to");
+        assert_eq!(loaded.url, "https://platform.superaligned.to");
         assert_eq!(loaded.token, "sa_pat_secret_123");
         assert_eq!(loaded.user_email.as_deref(), Some("alice@example.com"));
 
         let env = Env::new();
+        assert_eq!(
+            bearer_for_url(&home, &env, "https://platform.superaligned.to")
+                .stored()
+                .as_deref(),
+            Some("sa_pat_secret_123")
+        );
         assert_eq!(
             bearer_for_url(&home, &env, "https://app.superaligned.to")
                 .stored()
@@ -148,7 +155,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
         std::fs::write(
             &path,
-            r#"{"url":"https://app.superaligned.to","token":"tok"}"#,
+            r#"{"url":"https://platform.superaligned.to","token":"tok"}"#,
         )
         .unwrap_or_else(|e| panic!("{e}"));
         assert!(load(&home).is_some_and(|p| p.active));
@@ -160,10 +167,79 @@ mod tests {
         assert!(load(&home).is_some_and(|p| !p.active));
         assert!(active(&home).is_none());
         assert_eq!(
-            bearer_for_url(&home, &Env::new(), "https://app.superaligned.to")
+            bearer_for_url(&home, &Env::new(), "https://platform.superaligned.to")
                 .stored()
                 .as_deref(),
             Some("tok")
+        );
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn legacy_app_cloud_json_matches_platform_origin_and_canonicalizes_on_write() {
+        let home = temp_home("legacy-app");
+        let path = cloud_config_path(&home);
+        std::fs::create_dir_all(path.parent().unwrap_or_else(|| panic!("no parent")))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            &path,
+            r#"{"url":"https://app.superaligned.to","token":"sa_pat_legacy","user_email":"alice@example.com"}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let env = Env::new();
+        assert_eq!(DEFAULT_CLOUD_URL, "https://platform.superaligned.to");
+        assert!(is_cloud_url(&home, "https://platform.superaligned.to"));
+        assert!(is_cloud_url(&home, "https://app.superaligned.to"));
+        assert!(!is_cloud_url(&home, "http://app.superaligned.to"));
+        assert!(!is_cloud_url(&home, "https://staging.superaligned.to"));
+        assert_eq!(
+            bearer_for_url(&home, &env, "https://platform.superaligned.to")
+                .stored()
+                .as_deref(),
+            Some("sa_pat_legacy")
+        );
+        assert_eq!(
+            bearer_for_url(&home, &env, "https://app.superaligned.to")
+                .stored()
+                .as_deref(),
+            Some("sa_pat_legacy")
+        );
+        assert_eq!(
+            stored_key(&home, "https://platform.superaligned.to").as_deref(),
+            Some("sa_pat_legacy")
+        );
+        assert_eq!(
+            bearer_for_url(&home, &env, "https://staging.superaligned.to").stored(),
+            None
+        );
+
+        let switched = set_active(&home, true)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("expected profile"));
+        assert_eq!(switched.url, "https://platform.superaligned.to");
+        assert_eq!(
+            load(&home).map(|p| p.url).as_deref(),
+            Some("https://platform.superaligned.to")
+        );
+        assert_eq!(
+            bearer_for_url(&home, &env, "https://app.superaligned.to")
+                .stored()
+                .as_deref(),
+            Some("sa_pat_legacy")
+        );
+
+        let legacy_profile = CloudProfile {
+            url: "https://app.superaligned.to/".to_owned(),
+            token: "sa_pat_saved".to_owned(),
+            active: true,
+            ..CloudProfile::default()
+        };
+        save(&home, &legacy_profile).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            load(&home).map(|p| p.url).as_deref(),
+            Some("https://platform.superaligned.to")
         );
 
         let _ = std::fs::remove_dir_all(&home);

@@ -789,7 +789,7 @@ mod tests {
         crate::cloud::save(
             &sys.home,
             &crate::cloud::CloudProfile {
-                url: "https://app.superaligned.to".to_owned(),
+                url: "https://platform.superaligned.to".to_owned(),
                 token: "tok".to_owned(),
                 user_email: Some("alice@example.com".to_owned()),
                 active: false,
@@ -801,7 +801,7 @@ mod tests {
         let doc = main_fn(&strs(&["doctor"]), &sys).await;
         let doc_text = [doc.out.clone(), doc.err.clone()].concat().join("\n");
         assert!(!doc_text.contains("cloud:"), "{doc_text}");
-        assert!(!doc_text.contains("app.superaligned.to"), "{doc_text}");
+        assert!(!doc_text.contains("platform.superaligned.to"), "{doc_text}");
 
         let svc = main_fn(&strs(&["service", "status"]), &sys).await;
         assert_eq!(svc.exit_code, 1);

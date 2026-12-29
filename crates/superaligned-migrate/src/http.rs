@@ -803,8 +803,8 @@ mod tests {
     #[test]
     fn validates_endpoint_urls_and_redacts_tokens_in_debug_and_serde() {
         assert_eq!(
-            validate_endpoint_url("https://app.superaligned.to/").ok(),
-            Some("https://app.superaligned.to".to_owned())
+            validate_endpoint_url("https://platform.superaligned.to/").ok(),
+            Some("https://platform.superaligned.to".to_owned())
         );
         assert_eq!(
             validate_endpoint_url("http://127.0.0.1:8787").ok(),
@@ -828,7 +828,7 @@ mod tests {
         }
 
         let ep = EndpointConfig::new(
-            "https://app.superaligned.to",
+            "https://platform.superaligned.to",
             Some("sa_pat_secret".to_owned()),
         );
         let dbg = format!("{ep:?}");

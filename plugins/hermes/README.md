@@ -18,7 +18,7 @@ hermes plugins install superaligned-to/superaligned/plugins/hermes --enable
 hermes memory setup
 ```
 
-Pick `superaligned` in the setup. The defaults work for a local install. With [Personal Cloud](https://superaligned.to), use `https://app.superaligned.to` as the url and add your token.
+Pick `superaligned` in the setup. The defaults work for a local install. With [Personal Cloud](https://superaligned.to), use `https://platform.superaligned.to` as the url and add your token.
 
 If you ran `superaligned connect hermes` before, run `superaligned disconnect hermes` first. Otherwise Hermes gets every memory twice.
 

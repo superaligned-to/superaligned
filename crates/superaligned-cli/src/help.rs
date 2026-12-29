@@ -492,7 +492,7 @@ pub fn page(topic: &str) -> Option<Page> {
                 &[
                     (
                         "--url <url>",
-                        "Server URL (default: https://app.superaligned.to)",
+                        "Server URL (default: https://platform.superaligned.to)",
                     ),
                     ("--token <token>", "Sign in with an API token"),
                     ("--token-stdin", "Read the API token from stdin"),

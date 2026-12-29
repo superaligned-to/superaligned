@@ -1504,22 +1504,23 @@ pub async fn run_cloud_worker_service(argv: &[String], sys: &Sys) -> CommandResu
                 .to_owned(),
         ]);
     };
+    let cloud_url = crate::cloud::canonical_cloud_url(&profile.url);
     let sub = argv.first().map(String::as_str);
     let mut done = if cfg!(target_os = "macos") {
-        run_cloud_worker_service_with(argv, &profile.url, &real_ctx(sys)).await
+        run_cloud_worker_service_with(argv, &cloud_url, &real_ctx(sys)).await
     } else if cfg!(target_os = "linux") {
         let linux = super::systemd::real_ctx(sys);
-        super::systemd::run_cloud_worker(sub, &profile.url, &linux).await
+        super::systemd::run_cloud_worker(sub, &cloud_url, &linux).await
     } else if cfg!(target_os = "windows") {
         let win = super::windows_service::real_ctx(sys);
-        super::windows_service::run_cloud_worker(sub, &profile.url, &win).await
+        super::windows_service::run_cloud_worker(sub, &cloud_url, &win).await
     } else {
         return CommandResult::fail(vec![
             "background service management is only supported on macOS (launchd), Linux (systemd), and Windows (Task Scheduler); run `superaligned-worker` directly"
                 .to_owned(),
         ]);
     };
-    done.out.splice(0..0, cloud_lines(&profile.url, sys));
+    done.out.splice(0..0, cloud_lines(&cloud_url, sys));
     done
 }
 
@@ -2116,31 +2117,43 @@ mod tests {
             ops: &ops,
         };
 
-        let inst =
-            run_cloud_worker_service_with(&argv(&["install"]), "https://app.superaligned.to", &c)
-                .await;
+        let inst = run_cloud_worker_service_with(
+            &argv(&["install"]),
+            "https://platform.superaligned.to",
+            &c,
+        )
+        .await;
         assert_eq!(inst.exit_code, 0, "{:?}", inst.err);
         assert!(!Path::new(&plist_path(&h)).exists());
         assert!(Path::new(&worker_plist_path(&h)).exists());
         let wcfg = std::fs::read_to_string(worker_config_path(&h)).unwrap_or_default();
-        assert!(wcfg.contains("https://app.superaligned.to"), "{wcfg}");
+        assert!(wcfg.contains("https://platform.superaligned.to"), "{wcfg}");
         assert!(fake.has(&format!("gui/501/{WORKER_LABEL}")));
         assert!(!fake.has(&format!("gui/501/{LABEL}")));
 
-        let st =
-            run_cloud_worker_service_with(&argv(&["status"]), "https://app.superaligned.to", &c)
-                .await;
+        let st = run_cloud_worker_service_with(
+            &argv(&["status"]),
+            "https://platform.superaligned.to",
+            &c,
+        )
+        .await;
         assert_eq!(st.exit_code, 0, "{:?}", st.out);
 
-        let rst =
-            run_cloud_worker_service_with(&argv(&["restart"]), "https://app.superaligned.to", &c)
-                .await;
+        let rst = run_cloud_worker_service_with(
+            &argv(&["restart"]),
+            "https://platform.superaligned.to",
+            &c,
+        )
+        .await;
         assert_eq!(rst.exit_code, 0, "{:?}", rst.err);
         assert!(fake.saw(&format!("kickstart -k gui/501/{WORKER_LABEL}")));
 
-        let un =
-            run_cloud_worker_service_with(&argv(&["uninstall"]), "https://app.superaligned.to", &c)
-                .await;
+        let un = run_cloud_worker_service_with(
+            &argv(&["uninstall"]),
+            "https://platform.superaligned.to",
+            &c,
+        )
+        .await;
         assert_eq!(un.exit_code, 0, "{:?}", un.err);
         assert!(!Path::new(&worker_plist_path(&h)).exists());
         assert!(!fake.has(&format!("gui/501/{WORKER_LABEL}")));
@@ -2150,7 +2163,7 @@ mod tests {
 
     #[tokio::test]
     async fn cloud_worker_leaves_the_local_server_alone_and_never_fights_for_the_port() {
-        const URL: &str = "https://app.superaligned.to";
+        const URL: &str = "https://platform.superaligned.to";
         let h = temp();
         let name = if cfg!(windows) {
             "superaligned-worker.exe"
@@ -2229,7 +2242,7 @@ mod tests {
         )
         .unwrap_or_else(|e| panic!("{e}"));
         let mut profile = crate::cloud::CloudProfile {
-            url: "https://app.superaligned.to".to_owned(),
+            url: "https://platform.superaligned.to".to_owned(),
             token: "sa_pat_test".to_owned(),
             active: true,
             ..crate::cloud::CloudProfile::default()
@@ -2386,9 +2399,12 @@ mod tests {
         };
         assert_eq!(detect_loaded(&c), (false, true, true));
 
-        let rst =
-            run_cloud_worker_service_with(&argv(&["restart"]), "https://app.superaligned.to", &c)
-                .await;
+        let rst = run_cloud_worker_service_with(
+            &argv(&["restart"]),
+            "https://platform.superaligned.to",
+            &c,
+        )
+        .await;
         assert_eq!(rst.exit_code, 0, "{:?}", rst.err);
         assert!(!Path::new(&legacy_worker_plist).exists());
         assert!(!fake.has(&format!("gui/501/{LEGACY_WORKER_LABEL}")));
@@ -2403,9 +2419,12 @@ mod tests {
             .loaded
             .lock()
             .map(|mut l| l.push(format!("gui/501/{LEGACY_WORKER_LABEL}")));
-        let inst =
-            run_cloud_worker_service_with(&argv(&["install"]), "https://app.superaligned.to", &c)
-                .await;
+        let inst = run_cloud_worker_service_with(
+            &argv(&["install"]),
+            "https://platform.superaligned.to",
+            &c,
+        )
+        .await;
         assert_eq!(inst.exit_code, 0, "{:?}", inst.err);
         assert!(!Path::new(&legacy_worker_plist).exists());
         assert!(!fake.has(&format!("gui/501/{LEGACY_WORKER_LABEL}")));
@@ -2417,9 +2436,12 @@ mod tests {
             .loaded
             .lock()
             .map(|mut l| l.push(format!("gui/501/{LEGACY_WORKER_LABEL}")));
-        let un =
-            run_cloud_worker_service_with(&argv(&["uninstall"]), "https://app.superaligned.to", &c)
-                .await;
+        let un = run_cloud_worker_service_with(
+            &argv(&["uninstall"]),
+            "https://platform.superaligned.to",
+            &c,
+        )
+        .await;
         assert_eq!(un.exit_code, 0, "{:?}", un.err);
         assert!(!Path::new(&legacy_worker_plist).exists());
         assert!(!Path::new(&worker_plist_path(&h)).exists());
@@ -2727,21 +2749,27 @@ mod tests {
             env_path: c.env_path,
             ..ctx(&h, &run, &quiet)
         };
-        let cw_inst =
-            run_cloud_worker_service_with(&argv(&["install"]), "https://app.superaligned.to", &c)
-                .await;
+        let cw_inst = run_cloud_worker_service_with(
+            &argv(&["install"]),
+            "https://platform.superaligned.to",
+            &c,
+        )
+        .await;
         assert_eq!(cw_inst.exit_code, 0, "{:?}", cw_inst.err);
 
         let cw_stop =
-            run_cloud_worker_service_with(&argv(&["stop"]), "https://app.superaligned.to", &c)
+            run_cloud_worker_service_with(&argv(&["stop"]), "https://platform.superaligned.to", &c)
                 .await;
         assert_eq!(cw_stop.exit_code, 0, "{:?}", cw_stop.err);
         assert!(!fake.has(&format!("gui/501/{WORKER_LABEL}")));
         assert!(Path::new(&worker_plist_path(&h)).exists());
 
-        let cw_start =
-            run_cloud_worker_service_with(&argv(&["start"]), "https://app.superaligned.to", &c)
-                .await;
+        let cw_start = run_cloud_worker_service_with(
+            &argv(&["start"]),
+            "https://platform.superaligned.to",
+            &c,
+        )
+        .await;
         assert_eq!(cw_start.exit_code, 0, "{:?}", cw_start.err);
         assert!(fake.has(&format!("gui/501/{WORKER_LABEL}")));
 
@@ -2923,7 +2951,7 @@ mod tests {
 
         let cloud_st = run_cloud_worker_service_with(
             &argv(&["status"]),
-            "https://app.superaligned.to",
+            "https://platform.superaligned.to",
             &c_no_gui,
         )
         .await;

@@ -6,7 +6,7 @@ Install with `pnpm add @superaligned/sdk` (or `npm install @superaligned/sdk`). 
 
 ## Quickstart
 
-Start a local server (`superaligned start --here`) or pass your Personal Cloud URL (`https://app.superaligned.to`) and `bearer` API key:
+Start a local server (`superaligned start --here`) or pass your Personal Cloud URL (`https://platform.superaligned.to`) and `bearer` API key:
 
 ```ts
 import { createClient } from '@superaligned/sdk'

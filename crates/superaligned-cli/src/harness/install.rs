@@ -4,7 +4,7 @@ use std::path::Path;
 use serde_json::{Map, Value};
 use superaligned_engine::core::compat::Env;
 
-use crate::cloud::same_origin;
+use crate::cloud::same_cloud_origin;
 
 use super::plan::{
     InstallError, InstallOpts, InstallPlan, InstallTarget, Merge, is_harness_id, is_toml_harness,
@@ -292,7 +292,8 @@ pub(crate) fn registered_keys_in_raw(harness: &str, raw: &str) -> Vec<String> {
 
 pub(crate) fn reaches_cloud_in_raw(harness: &str, raw: &str, cloud_url: &str) -> bool {
     registered_in_raw(harness, raw).iter().any(|(k, v)| {
-        is_bridge_entry(k, v) || http_mcp_url(v).is_some_and(|u| same_origin(u.as_str(), cloud_url))
+        is_bridge_entry(k, v)
+            || http_mcp_url(v).is_some_and(|u| same_cloud_origin(u.as_str(), cloud_url))
     })
 }
 

@@ -16,11 +16,11 @@ Add the plugin, then sign in to Superaligned when asked. Try: "Remember that we 
 
 ## What it sends
 
-What Claude looks up and saves goes to your Personal Cloud at `app.superaligned.to`. You can see, correct, export and erase everything. The plugin has no hooks, no scripts and no telemetry. See the [privacy policy](https://superaligned.to/privacy).
+What Claude looks up and saves goes to your Personal Cloud at `platform.superaligned.to`. You can see, correct, export and erase everything. The plugin has no hooks, no scripts and no telemetry. See the [privacy policy](https://superaligned.to/privacy).
 
 ## ChatGPT and Codex
 
-`plugin.json` and `mcp.json` are the same plugin for ChatGPT and Codex, with the listing text and the review examples. It connects to `https://app.superaligned.to/mcp/chat`, which has five tools: `recall`, `list`, `remember`, `correct` and `forget`. To build the ZIP for <https://platform.openai.com/plugins>, run this here:
+`plugin.json` and `mcp.json` are the same plugin for ChatGPT and Codex, with the listing text and the review examples. It connects to `https://platform.superaligned.to/mcp/chat`, which has five tools: `recall`, `list`, `remember`, `correct` and `forget`. To build the ZIP for <https://platform.openai.com/plugins>, run this here:
 
 ```bash
 zip -r superaligned-cloud.zip plugin.json mcp.json assets skills

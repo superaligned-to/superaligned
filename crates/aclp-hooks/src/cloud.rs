@@ -15,6 +15,8 @@ use crate::hook_binary::is_hook_binary;
 use crate::http::{client_without_redirects, failure_text};
 use crate::process::{configure_background_process, tokio_command};
 
+pub const DEFAULT_CLOUD_URL: &str = "https://platform.superaligned.to";
+pub const LEGACY_CLOUD_URL: &str = "https://app.superaligned.to";
 pub const CLIENT_ID: &str = "superaligned-cli";
 pub const SESSION_ENDED: &str =
     "your Superaligned Cloud session ended; run `superaligned login` again";
@@ -158,6 +160,33 @@ pub fn same_origin(left: &str, right: &str) -> bool {
     a.origin() == b.origin()
 }
 
+#[must_use]
+pub fn is_personal_cloud_origin(url: &str) -> bool {
+    same_origin(url, DEFAULT_CLOUD_URL) || same_origin(url, LEGACY_CLOUD_URL)
+}
+
+#[must_use]
+pub fn same_cloud_origin(left: &str, right: &str) -> bool {
+    same_origin(left, right) || (is_personal_cloud_origin(left) && is_personal_cloud_origin(right))
+}
+
+#[must_use]
+pub fn canonical_cloud_url(url: &str) -> String {
+    let trimmed = url.trim();
+    let Ok(normalized) = normalize_server_url(trimmed) else {
+        return trimmed.to_owned();
+    };
+    if same_origin(&normalized, LEGACY_CLOUD_URL)
+        && let Ok(mut parsed) = Url::parse(&normalized)
+        && parsed.set_host(Some("platform.superaligned.to")).is_ok()
+    {
+        let origin = parsed.origin().ascii_serialization();
+        let path = parsed.path().trim_end_matches('/');
+        return format!("{origin}{path}");
+    }
+    normalized
+}
+
 pub fn origin_of(url: &str) -> Result<String, String> {
     Url::parse(url)
         .map(|u| u.origin().ascii_serialization())
@@ -224,7 +253,9 @@ fn lock_within(home: &Path, limit: Duration) -> Result<File, String> {
 
 fn write(home: &Path, profile: &CloudProfile) -> Result<PathBuf, String> {
     let path = cloud_config_path(home);
-    let body = serde_json::to_string_pretty(&profile.cleaned()?)
+    let mut cleaned = profile.cleaned()?;
+    cleaned.url = canonical_cloud_url(&cleaned.url);
+    let body = serde_json::to_string_pretty(&cleaned)
         .map_err(|e| format!("serialize cloud profile: {e}"))?;
     write_atomic(&path, &format!("{body}\n"), 0o600)
         .map_err(|e| format!("write {}: {e}", path.display()))?;
@@ -241,6 +272,7 @@ pub fn set_active(home: impl AsRef<Path>, active: bool) -> Result<Option<CloudPr
         return Ok(None);
     };
     profile.active = active;
+    profile.url = canonical_cloud_url(&profile.url);
     write(home, &profile)?;
     Ok(Some(profile))
 }
@@ -268,7 +300,7 @@ pub fn remove(home: impl AsRef<Path>) -> Result<bool, String> {
 #[must_use]
 pub fn is_cloud_target(home: Option<&Path>, url: &str, token: &Bearer) -> bool {
     match home.and_then(load) {
-        Some(p) => p.active && same_origin(&p.url, url),
+        Some(p) => p.active && same_cloud_origin(&p.url, url),
         None => {
             matches!(token, Bearer::Key(_)) && Url::parse(url).is_ok_and(|u| u.scheme() == "https")
         }
@@ -473,10 +505,11 @@ pub async fn revoke_refresh_token(home: impl AsRef<Path>) -> Result<bool, String
     let Some(token) = &profile.refresh_token else {
         return Ok(false);
     };
-    let endpoint = discover(&profile.url)
+    let url = canonical_cloud_url(&profile.url);
+    let endpoint = discover(&url)
         .await?
         .and_then(|s| s.revocation)
-        .ok_or_else(|| format!("{} does not offer token revocation", profile.url))?;
+        .ok_or_else(|| format!("{url} does not offer token revocation"))?;
     let client_id = profile.client_id.as_deref().unwrap_or(CLIENT_ID);
     post_form(
         &endpoint,
@@ -498,7 +531,7 @@ async fn refresh(
     leeway: u64,
 ) -> Result<Option<String>, String> {
     let _guard = lock_async(&home).await?;
-    let Some(mut profile) = load(&home).filter(|p| same_origin(&p.url, &url)) else {
+    let Some(mut profile) = load(&home).filter(|p| same_cloud_origin(&p.url, &url)) else {
         return Ok(None);
     };
     if let Some(done) = profile.usable_token(rejected.as_deref(), leeway) {
@@ -506,7 +539,8 @@ async fn refresh(
     }
     let old = profile.refresh_token.clone().unwrap_or_default();
     let client_id = profile.client_id.clone().unwrap_or(CLIENT_ID.to_owned());
-    let renewed = match discover(&profile.url).await {
+    let auth_url = canonical_cloud_url(&profile.url);
+    let renewed = match discover(&auth_url).await {
         Ok(Some(server)) => {
             request_tokens(
                 &server,
@@ -516,13 +550,13 @@ async fn refresh(
             .await
         }
         Ok(None) => Err(OauthError::Failed(format!(
-            "{} does not describe its sign-in service",
-            profile.url
+            "{auth_url} does not describe its sign-in service",
         ))),
         Err(e) => Err(OauthError::Failed(e)),
     };
     match renewed {
         Ok(set) => {
+            profile.url = auth_url;
             profile.token = set.access;
             profile.refresh_token = set.refresh.or(profile.refresh_token);
             profile.expires_at = set.expires_at;
@@ -605,7 +639,7 @@ impl Bearer {
     pub fn for_url(home: impl AsRef<Path>, url: &str) -> Self {
         let home = home.as_ref();
         match load(home) {
-            Some(p) if same_origin(&p.url, url) => Self::following(home, url),
+            Some(p) if same_cloud_origin(&p.url, url) => Self::following(home, url),
             _ => Self::None,
         }
     }
@@ -630,7 +664,7 @@ impl Bearer {
             Self::None => None,
             Self::Key(key) => Some(key.clone()),
             Self::Cloud { home, url, .. } => load(home)
-                .filter(|p| same_origin(&p.url, url))
+                .filter(|p| same_cloud_origin(&p.url, url))
                 .map(|p| p.token),
         }
     }
@@ -644,7 +678,7 @@ impl Bearer {
         else {
             return None;
         };
-        load(home).filter(|p| same_origin(&p.url, url) && (p.active || !active_only))
+        load(home).filter(|p| same_cloud_origin(&p.url, url) && (p.active || !active_only))
     }
 
     #[must_use]
@@ -653,7 +687,7 @@ impl Bearer {
             return true;
         };
         load(home)
-            .filter(|p| same_origin(&p.url, url))
+            .filter(|p| same_cloud_origin(&p.url, url))
             .map_or(token.is_none(), |p| {
                 token == Some(p.token.as_str()) && p.expires_at.is_none_or(|at| at > now_secs())
             })
@@ -738,7 +772,7 @@ impl Bearer {
 
     async fn token_at(&self, at: &Url) -> Result<Option<String>, String> {
         match self {
-            Self::Cloud { url, .. } if !same_origin(url, at.as_str()) => Ok(None),
+            Self::Cloud { url, .. } if !same_cloud_origin(url, at.as_str()) => Ok(None),
             _ => self.token(None).await,
         }
     }
@@ -844,5 +878,107 @@ mod tests {
     async fn oauth_discovery_refuses_plain_http_to_another_host() {
         let refused = discover("http://192.0.2.1:8787").await;
         assert!(refused.is_err_and(|e| e.contains("must use https://")));
+    }
+
+    #[test]
+    fn canonical_cloud_origins_match_legacy_app_domain_and_rewrite_on_save() {
+        assert_eq!(DEFAULT_CLOUD_URL, "https://platform.superaligned.to");
+        assert_eq!(LEGACY_CLOUD_URL, "https://app.superaligned.to");
+        assert!(is_personal_cloud_origin("https://platform.superaligned.to"));
+        assert!(is_personal_cloud_origin("https://app.superaligned.to/mcp"));
+        assert!(same_cloud_origin(
+            "https://app.superaligned.to",
+            "https://platform.superaligned.to/v1/health"
+        ));
+        assert!(same_cloud_origin(
+            "https://platform.superaligned.to",
+            "https://APP.superaligned.to:443/"
+        ));
+        assert!(!same_cloud_origin(
+            "http://app.superaligned.to",
+            "https://platform.superaligned.to"
+        ));
+        assert!(!same_cloud_origin(
+            "https://app.superaligned.to:8443",
+            "https://platform.superaligned.to"
+        ));
+        assert!(!same_cloud_origin(
+            "https://app.superaligned.to.evil.example",
+            "https://platform.superaligned.to"
+        ));
+        assert!(!same_cloud_origin(
+            "https://staging.superaligned.to",
+            "https://platform.superaligned.to"
+        ));
+
+        assert_eq!(
+            canonical_cloud_url("https://app.superaligned.to/"),
+            "https://platform.superaligned.to"
+        );
+        assert_eq!(
+            canonical_cloud_url("https://APP.superaligned.to:443/mcp/"),
+            "https://platform.superaligned.to/mcp"
+        );
+        assert_eq!(
+            canonical_cloud_url("https://staging.superaligned.to/"),
+            "https://staging.superaligned.to"
+        );
+        assert_eq!(
+            canonical_cloud_url("http://app.superaligned.to"),
+            "http://app.superaligned.to"
+        );
+        assert_eq!(
+            canonical_cloud_url("https://user:pass@app.superaligned.to"),
+            "https://user:pass@app.superaligned.to"
+        );
+
+        let home = std::env::temp_dir().join(format!(
+            "aclp-legacy-cloud-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let path = cloud_config_path(&home);
+        std::fs::create_dir_all(path.parent().unwrap_or_else(|| panic!("no parent")))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            &path,
+            r#"{"url":"https://app.superaligned.to","token":"sa_pat_legacy","active":true}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(
+            Bearer::for_url(&home, "https://platform.superaligned.to")
+                .stored()
+                .as_deref(),
+            Some("sa_pat_legacy")
+        );
+        assert!(is_cloud_target(
+            Some(&home),
+            "https://platform.superaligned.to",
+            &Bearer::None
+        ));
+        let active_bearer = Bearer::Cloud {
+            home: home.clone(),
+            url: "https://platform.superaligned.to".to_owned(),
+            active_only: true,
+        };
+        assert!(active_bearer.is_current(Some("sa_pat_legacy")));
+
+        let activated = set_active(&home, true)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("profile missing"));
+        assert_eq!(activated.url, "https://platform.superaligned.to");
+        let reloaded = load(&home).unwrap_or_else(|| panic!("reloaded profile missing"));
+        assert_eq!(reloaded.url, "https://platform.superaligned.to");
+        assert_eq!(
+            Bearer::for_url(&home, "https://app.superaligned.to")
+                .stored()
+                .as_deref(),
+            Some("sa_pat_legacy")
+        );
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

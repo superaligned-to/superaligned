@@ -3,13 +3,13 @@
   "mcpServers": {
     "superaligned": {
       "type": "streamable-http",
-      "url": "https://app.superaligned.to/mcp/chat",
+      "url": "https://platform.superaligned.to/mcp/chat",
       "extensions": {
         "com.openai": {
           "auth": {
             "type": "oauth",
-            "authorizationUrl": "https://app.superaligned.to/oauth/authorize",
-            "tokenUrl": "https://app.superaligned.to/oauth/token",
+            "authorizationUrl": "https://platform.superaligned.to/oauth/authorize",
+            "tokenUrl": "https://platform.superaligned.to/oauth/token",
             "client": {
               "mode": "cimd"
             }

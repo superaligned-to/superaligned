@@ -295,7 +295,7 @@ fn resolve_cloud_target(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .or_else(|| saved.as_ref().map(|p| p.url.clone()))
+        .or_else(|| saved.as_ref().map(|p| cloud::canonical_cloud_url(&p.url)))
         .ok_or_else(|| MigrateError::InvalidArgument {
             message: "not signed in to Superaligned Cloud; run `superaligned login` or pass --url <cloud-url>".to_owned(),
         })?;

@@ -631,8 +631,9 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                             .to_owned(),
                     ]);
                 };
+                let target_url = cloud::canonical_cloud_url(&profile_for_mig.url);
                 let mig_report = match crate::commands::migrate::migrate_local_to_cloud_for_use(
-                    &profile_for_mig.url,
+                    &target_url,
                     explicit_config,
                     sys,
                     |_| {},
@@ -1081,7 +1082,7 @@ mod tests {
         cloud::save(
             &sys.home,
             &CloudProfile {
-                url: "https://app.superaligned.to".to_owned(),
+                url: "https://platform.superaligned.to".to_owned(),
                 token: "sa_pat_saved".to_owned(),
                 user_email: Some("bob@example.com".to_owned()),
                 user_name: Some("Bob".to_owned()),
@@ -1245,7 +1246,7 @@ mod tests {
         cloud::save(
             &sys.home,
             &CloudProfile {
-                url: "https://app.superaligned.to".to_owned(),
+                url: "https://platform.superaligned.to".to_owned(),
                 token: "sa_pat_shared".to_owned(),
                 user_email: Some("dev@example.com".to_owned()),
                 active: true,
@@ -1280,5 +1281,104 @@ mod tests {
         assert_eq!(local_base_url(None, &sys), "http://127.0.0.1:8787");
 
         let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn use_cloud_rewrites_legacy_app_profile_worker_and_harnesses_to_platform() {
+        for initial_active in [false, true] {
+            let sys = temp_sys(&format!("legacy-app-{initial_active}"));
+            let sa_dir = Path::new(&sys.home).join(".superaligned");
+            std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(
+                cloud::cloud_config_path(&sys.home),
+                json!({
+                    "url": "https://app.superaligned.to",
+                    "token": "sa_pat_legacy_switch",
+                    "user_email": "alice@example.com",
+                    "active": initial_active,
+                })
+                .to_string(),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+
+            let worker_path = worker_config_path(&sys.home);
+            std::fs::write(
+                &worker_path,
+                "server_url = \"https://app.superaligned.to\"\naclp_port = 8788\ndefault_graph = \"default\"\nprovider = \"passthrough\"\n",
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+
+            let claude_path = mcp_config_path_in("claude-code", &sys.home, &sys.env);
+            let codex_path = mcp_config_path_in("codex", &sys.home, &sys.env);
+            if let Some(parent) = Path::new(&claude_path).parent() {
+                std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+            }
+            if let Some(parent) = Path::new(&codex_path).parent() {
+                std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+            }
+            std::fs::write(
+                &claude_path,
+                json!({
+                    "mcpServers": {
+                        "superaligned": { "type": "http", "url": "https://app.superaligned.to/mcp" }
+                    }
+                })
+                .to_string(),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(
+                &codex_path,
+                "[mcp_servers.superaligned]\nurl = \"https://app.superaligned.to/mcp\"\n",
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+
+            let res = run_use(&strs(&["cloud"]), None, &sys).await;
+            assert_eq!(res.exit_code, 0, "{:?}", res.err);
+            assert!(
+                res.out
+                    .iter()
+                    .any(|l| l == "mode: cloud  https://platform.superaligned.to"),
+                "{:?}",
+                res.out
+            );
+
+            let stored = cloud::load(&sys.home).unwrap_or_else(|| panic!("cloud.json missing"));
+            assert!(stored.active);
+            assert_eq!(stored.url, "https://platform.superaligned.to");
+            assert_eq!(stored.token, "sa_pat_legacy_switch");
+            assert_eq!(stored.user_email.as_deref(), Some("alice@example.com"));
+
+            let worker_after = std::fs::read_to_string(&worker_path).unwrap_or_default();
+            assert!(
+                worker_after.contains("server_url = \"https://platform.superaligned.to\""),
+                "{worker_after}"
+            );
+            assert!(
+                !worker_after.contains("app.superaligned.to"),
+                "{worker_after}"
+            );
+
+            let claude_after = std::fs::read_to_string(&claude_path).unwrap_or_default();
+            assert!(
+                claude_after.contains("https://platform.superaligned.to/mcp"),
+                "{claude_after}"
+            );
+            assert!(
+                !claude_after.contains("app.superaligned.to"),
+                "{claude_after}"
+            );
+
+            let codex_after = std::fs::read_to_string(&codex_path).unwrap_or_default();
+            assert!(
+                codex_after.contains("https://platform.superaligned.to/mcp"),
+                "{codex_after}"
+            );
+            assert!(
+                !codex_after.contains("app.superaligned.to"),
+                "{codex_after}"
+            );
+
+            let _ = std::fs::remove_dir_all(&sys.home);
+        }
     }
 }

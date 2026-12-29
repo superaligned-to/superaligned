@@ -398,7 +398,7 @@ pub async fn run_login(argv: &[String], sys: &Sys) -> CommandResult {
         .or_else(|| cloud::load(&sys.home).map(|c| c.url))
         .unwrap_or_else(|| DEFAULT_CLOUD_URL.to_owned());
     let base_url = match normalize_server_url(&raw_url) {
-        Ok(u) => u,
+        Ok(u) => cloud::canonical_cloud_url(&u),
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let graph = match last_of(&parsed, "--graph") {
@@ -810,16 +810,17 @@ pub async fn run_logout(argv: &[String], sys: &Sys) -> CommandResult {
         };
     }
 
+    let revoke_url = cloud::canonical_cloud_url(&profile.url);
     let revoked = if profile.client_id.is_some() {
         revoke_refresh_token(&sys.home).await
     } else {
-        revoke_token(&profile.url, &profile.token)
+        revoke_token(&revoke_url, &profile.token)
             .await
             .map(|()| true)
     };
     match revoked {
         Ok(false) => {}
-        Ok(true) => out.push(format!("Revoked token on {}", profile.url)),
+        Ok(true) => out.push(format!("Revoked token on {revoke_url}")),
         Err(e) => err.push(format!("warning: could not revoke token on server: {e}")),
     }
 
@@ -964,7 +965,7 @@ pub async fn run_status(
 
     let account = stored_cloud
         .as_ref()
-        .filter(|p| cloud::same_origin(&p.url, &base_url))
+        .filter(|p| cloud::same_cloud_origin(&p.url, &base_url))
         .and_then(|p| p.user_email.clone());
     let learning = match worker_cfg.as_ref().filter(|c| c.exists) {
         Some(cfg) => Some(learning_report(cfg, worker_health.as_ref(), sys).await),
@@ -1367,7 +1368,7 @@ mod tests {
         cloud::save(
             &sys.home,
             &CloudProfile {
-                url: "https://app.superaligned.to".to_owned(),
+                url: "https://platform.superaligned.to".to_owned(),
                 token: "sa_desktop_fail_case".to_owned(),
                 user_email: Some("ada@example.com".to_owned()),
                 active: true,
