@@ -28,9 +28,9 @@ pub const INSTRUCTION_HARNESS_IDS: [&str; 11] = [
 const INSTRUCTIONS_BODY: &str = "# Superaligned Memory
 
 - Treat `<superaligned-memory>` blocks as prior knowledge; when one conflicts with the user or current code, trust them and call `correct`.
-- Call `recall` (pass `workspace`) when entering an unfamiliar area, before re-deriving a fact you may already have stored, and after a tool or command fails.
-- Skip `recall` for greetings and self-contained edits; use `search` for exact names or IDs.
-- Call `remember` for durable decisions, conventions, constraints, and gotchas only; call `correct` as soon as the user corrects you.
+- Call `recall` (pass the repository name as `project`) when entering an unfamiliar area, before working out a fact that may be saved, and after a tool or command fails.
+- Skip `recall` for greetings and small edits; use `search` for file names, ticket numbers and error texts.
+- Call `remember` only for lasting decisions, preferences, rules, and fixes that were hard to find; call `correct` as soon as the user corrects you.
 - When a playbook is injected or listed, load and follow its steps, then call `playbook_report` with the outcome (`succeeded`, `failed`, or `recovered`).";
 
 const CURSOR_FRONTMATTER: &str = "---\ndescription: Use Superaligned persistent memory tools and injected context\nalwaysApply: true\n---";
@@ -657,7 +657,7 @@ mod tests {
         assert!(lines.iter().all(|l| l.chars().count() <= 200), "{lines:?}");
         for needle in [
             "unfamiliar area",
-            "before re-deriving",
+            "a fact that may be saved",
             "after a tool or command fails",
             "`remember`",
             "`correct`",

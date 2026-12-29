@@ -883,7 +883,7 @@ mod tests {
         assert!(doc["mcp"].get("bfm").is_none(), "{connected}");
         assert_eq!(
             doc["mcp"]["superaligned"],
-            serde_json::json!({"url": "http://127.0.0.1:8787/mcp"})
+            serde_json::json!({"url": "http://127.0.0.1:8787/mcp?tools=core"})
         );
 
         let removed = disconnect("plasma", &h.s(), &env, true).unwrap_or_else(|e| panic!("{e}"));
@@ -937,7 +937,7 @@ mod tests {
             claw_body["mcp"]["servers"]["superaligned"],
             serde_json::json!({
                 "transport": "streamable-http",
-                "url": "http://127.0.0.1:8787/mcp",
+                "url": "http://127.0.0.1:8787/mcp?tools=core",
                 "headers": {"Authorization": "Bearer tok_1"}
             })
         );
@@ -998,7 +998,7 @@ mod tests {
         assert_eq!(doc2["mcp_servers"]["other"]["command"], "/usr/bin/true");
         assert_eq!(
             doc2["mcp_servers"]["superaligned"]["url"],
-            "http://127.0.0.1:8787/mcp"
+            "http://127.0.0.1:8787/mcp?tools=core"
         );
 
         let removed2 = disconnect("codex", &h.s(), &env, true).unwrap_or_else(|e| panic!("{e}"));

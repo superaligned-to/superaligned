@@ -392,7 +392,7 @@ fn install_all_with(
             .server
             .as_deref()
             .and_then(|s| mcp_endpoint_url(s).ok())
-            .unwrap_or_else(|| "http://127.0.0.1:8787/mcp".to_owned());
+            .unwrap_or_else(|| "http://127.0.0.1:8787/mcp?tools=core".to_owned());
         return Ok(ok(vec![
             "no supported agent harnesses detected".to_owned(),
             format!("configure your MCP client manually with Streamable HTTP URL: {mcp_url}"),
@@ -586,7 +586,10 @@ mod tests {
         );
         let mcp =
             std::fs::read_to_string(format!("{}/.cursor/mcp.json", sys.home)).unwrap_or_default();
-        assert!(mcp.contains("http://127.0.0.1:8787/mcp"), "{mcp}");
+        assert!(
+            mcp.contains("http://127.0.0.1:8787/mcp?tools=core"),
+            "{mcp}"
+        );
         assert!(!mcp.contains("mcp-bridge"), "{mcp}");
 
         let hooks =
@@ -831,7 +834,10 @@ mod tests {
             install_all_with(None, &[], &sys, &[empty_apps], "").unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
         let text = r.out.join("\n");
-        assert!(text.contains("http://127.0.0.1:8787/mcp"), "{text}");
+        assert!(
+            text.contains("http://127.0.0.1:8787/mcp?tools=core"),
+            "{text}"
+        );
         assert!(!Path::new(&format!("{}/.superaligned/harness.toml", sys.home)).exists());
         let _ = std::fs::remove_dir_all(&sys.home);
     }
@@ -1020,7 +1026,7 @@ mod tests {
         );
         assert_eq!(
             mcp_doc["mcpServers"]["superaligned"]["serverUrl"],
-            "http://127.0.0.1:8787/mcp"
+            "http://127.0.0.1:8787/mcp?tools=core"
         );
         let hooks_doc: serde_json::Value =
             serde_json::from_str(&hooks_after_first).unwrap_or_else(|e| panic!("{e}"));
@@ -1383,7 +1389,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             mcp_doc["mcp"]["servers"]["superaligned"]["url"],
-            serde_json::json!("http://127.0.0.1:8787/mcp")
+            serde_json::json!("http://127.0.0.1:8787/mcp?tools=core")
         );
         assert!(mcp_doc.get("plugins").is_none(), "{mcp_doc}");
         assert!(
@@ -2049,7 +2055,7 @@ mod tests {
                 let path = mcp_config_path_in(harness, &sys.home, &sys.env);
                 let raw = std::fs::read_to_string(&path).unwrap_or_default();
                 let bridge = bridged.contains(&harness);
-                let url = "https://app.superaligned.to/mcp";
+                let url = "https://app.superaligned.to/mcp?tools=core";
                 assert_eq!(raw.contains(url), !bridge, "{harness}: {raw}");
                 assert!(!raw.contains("memory.example"), "{harness}: {raw}");
                 let doctor = run_harness_doctor(&sys);
@@ -2171,7 +2177,7 @@ mod tests {
         assert_eq!(local_doc["mcp"]["servers"]["superaligned"]["oauth"], false);
         assert_eq!(
             local_doc["mcp"]["servers"]["superaligned"]["url"],
-            "http://127.0.0.1:8787/mcp"
+            "http://127.0.0.1:8787/mcp?tools=core"
         );
         assert!(
             local_doc["mcp"]["servers"]["superaligned"]
@@ -2194,7 +2200,7 @@ mod tests {
         assert_eq!(remote_doc["mcp"]["servers"]["superaligned"]["oauth"], false);
         assert_eq!(
             remote_doc["mcp"]["servers"]["superaligned"]["url"],
-            "https://memory.example/mcp"
+            "https://memory.example/mcp?tools=core"
         );
         assert_eq!(
             remote_doc["mcp"]["servers"]["superaligned"]["headers"]["Authorization"],
@@ -2213,7 +2219,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             cloud_doc["mcp"]["servers"]["superaligned"],
-            serde_json::json!({"type": "remote", "url": "https://app.superaligned.to/mcp"})
+            serde_json::json!({"type": "remote", "url": "https://app.superaligned.to/mcp?tools=core"})
         );
         assert!(cloud_doc["mcp"]["servers"].get("sibling").is_some());
 
