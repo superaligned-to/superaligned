@@ -74,6 +74,28 @@ jobs:
           mv "$tmp/bin/ast-grep" "$HOME/.local/bin/ast-grep"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      - name: Cache the pinned local database
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/local-pg
+          key: local-pg-${{ runner.os }}-${{ hashFiles('crates/superaligned-cli/src/pg/pins.rs') }}
+
+      - name: Install the pinned local database
+        run: |
+          set -euo pipefail
+          target=x86_64-unknown-linux-gnu
+          pins=crates/superaligned-cli/src/pg/pins.rs
+          version="$(sed -n 's/^pub const PG: &str = "\(.*\)";/\1/p' "$pins")"
+          sha256="$(grep -A1 "target: \"$target\"" "$pins" | sed -n 's/.*sha256: "\(.*\)".*/\1/p')"
+          file="postgresql-$version-$target.tar.gz"
+          prefix="$RUNNER_TEMP/local-pg"
+          mkdir -p "$HOME/.cache/local-pg" "$prefix"
+          cd "$HOME/.cache/local-pg"
+          [ -f "$file" ] || curl -fsSL "https://github.com/theseus-rs/postgresql-binaries/releases/download/$version/$file" -o "$file"
+          printf '%s  %s\n' "$sha256" "$file" | sha256sum -c -
+          tar -xzf "$file" -C "$prefix" --strip-components=1
+          echo "SUPERALIGNED_TEST_PG_PREFIX=$prefix" >> "$GITHUB_ENV"
+
       - name: Cache Cargo downloads and build artifacts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

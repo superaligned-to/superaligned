@@ -41,6 +41,13 @@ It runs formatting and lint, builds, Rust docs, structural guards, advisories
 and the Rust tests against that database. Run it as a normal user.
 `pnpm format` applies the formatters; `pnpm check:format` never writes.
 
+Three tests start the built-in local database and rename an old one. They need
+the PostgreSQL 18 programs in a folder on your machine and are skipped without
+it. Set `SUPERALIGNED_TEST_PG_PREFIX` to the folder that holds `bin/`. CI uses
+the build pinned in `crates/superaligned-cli/src/pg/pins.rs`, and
+`superaligned init` puts the same one in `~/.superaligned/postgres/dist/`. On a
+Mac, Homebrew's `postgresql@18` is found without the variable.
+
 ## SDKs
 
 `sdks/typescript` and `sdks/rust` are independent projects, not

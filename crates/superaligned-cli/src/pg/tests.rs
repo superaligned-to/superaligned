@@ -444,15 +444,29 @@ async fn start_returns_while_the_server_still_holds_the_output_of_pg_ctl() {
 }
 
 #[cfg(unix)]
+fn pg_prefix() -> Option<PathBuf> {
+    let Some(p) = std::env::var_os("SUPERALIGNED_TEST_PG_PREFIX").map(PathBuf::from) else {
+        let brew = PathBuf::from("/opt/homebrew/opt/postgresql@18");
+        if dist::installed(&brew) {
+            return Some(brew);
+        }
+        eprintln!("local database test skipped: SUPERALIGNED_TEST_PG_PREFIX is unset");
+        return None;
+    };
+    assert!(
+        dist::installed(&p),
+        "SUPERALIGNED_TEST_PG_PREFIX: no postgres, initdb, pg_ctl and psql in {}/bin",
+        p.display()
+    );
+    Some(p)
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn local_pg18_cluster_starts_serves_attached_dsn_and_stops_cleanly() {
-    let prefix = std::env::var_os("SUPERALIGNED_TEST_PG_PREFIX").map_or_else(
-        || PathBuf::from("/opt/homebrew/opt/postgresql@18"),
-        PathBuf::from,
-    );
-    if !dist::installed(&prefix) {
+    let Some(prefix) = pg_prefix() else {
         return;
-    }
+    };
     let h = home();
     let l = Layout::local(&h.to_string_lossy());
     let pin = host_pin().unwrap_or_else(|e| panic!("{e}"));
@@ -497,13 +511,7 @@ struct Legacy {
 #[cfg(unix)]
 impl Legacy {
     async fn start() -> Option<Self> {
-        let prefix = std::env::var_os("SUPERALIGNED_TEST_PG_PREFIX").map_or_else(
-            || PathBuf::from("/opt/homebrew/opt/postgresql@18"),
-            PathBuf::from,
-        );
-        if !dist::installed(&prefix) {
-            return None;
-        }
+        let prefix = pg_prefix()?;
         let h = home();
         let l = Layout::local(&h.to_string_lossy());
         let pin = host_pin().unwrap_or_else(|e| panic!("{e}"));
