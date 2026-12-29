@@ -827,6 +827,38 @@ mod tests {
         assert_eq!(steps[1].1, "codex mcp login superaligned");
     }
 
+    #[test]
+    fn switching_warns_about_openclaw_without_its_plugin_and_connects_the_others() {
+        let sys = temp_sys("openclaw");
+        let home = Path::new(&sys.home);
+        std::fs::create_dir_all(home.join(".hermes")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(home.join(".openclaw")).unwrap_or_else(|e| panic!("{e}"));
+        for (all, skipped) in [
+            (true, "skipped openclaw: "),
+            (false, "reconnect openclaw skipped: "),
+        ] {
+            let (done, warnings) =
+                reconnect_harnesses("http://127.0.0.1:8787", all, false, true, None, &sys);
+            assert!(done.iter().any(|id| id == "hermes"), "{done:?}");
+            assert!(done.iter().all(|id| id != "openclaw"), "{done:?}");
+            assert!(
+                warnings.iter().any(|w| w.starts_with(skipped)
+                    && w.contains("openclaw plugins install npm:@superaligned/openclaw")),
+                "{warnings:?}"
+            );
+            let ext = home.join(".openclaw").join("extensions").join("aclp");
+            std::fs::create_dir_all(&ext).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(
+                home.join(".openclaw").join("openclaw.json"),
+                r#"{"plugins":{"entries":{"aclp":{"enabled":true}}}}"#,
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(ext.join("index.js"), aclp_hooks::MANAGED)
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
     #[tokio::test]
     async fn cloud_local_cloud_roundtrip_logs_in_once_and_clears_bearer_and_worker_url_in_local() {
         let me_hits = Arc::new(AtomicUsize::new(0));
