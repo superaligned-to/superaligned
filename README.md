@@ -105,7 +105,7 @@ With Superaligned installed, you can also add it from inside your tool:
 }
 ```
 
-If it takes a URL and your memory is on this computer, use `http://127.0.0.1:8787/mcp` (Streamable HTTP). See [docs/agents.md](docs/agents.md) for more.
+If it takes a URL and your memory is on this computer, use `http://127.0.0.1:8787/mcp?tools=core` (Streamable HTTP). See [docs/agents.md](docs/agents.md) for more.
 
 ### From a script or in a container
 
