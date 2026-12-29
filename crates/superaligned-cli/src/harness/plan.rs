@@ -232,70 +232,6 @@ pub fn path_join(parts: &[&str]) -> String {
     if abs { format!("/{res}") } else { res }
 }
 
-#[must_use]
-pub fn path_dirname(p: &str) -> String {
-    if is_windows_unc(p) {
-        let Some((root, tail)) = split_unc_root(p) else {
-            return r"\\".to_owned();
-        };
-        let trimmed = tail.trim_end_matches(['\\', '/']);
-        if trimmed.is_empty() {
-            return root;
-        }
-        return match trimmed.rfind(['\\', '/']) {
-            None => root,
-            Some(i) => {
-                let d = trimmed[..i].trim_end_matches(['\\', '/']);
-                if d.is_empty() {
-                    root
-                } else {
-                    format!(r"{root}\{d}")
-                }
-            }
-        };
-    }
-
-    if is_windows_drive_abs(p) {
-        let drive = &p[..2];
-        let sep = p.as_bytes()[2] as char;
-        let trimmed = p[3..].trim_end_matches(['\\', '/']);
-        if trimmed.is_empty() {
-            return format!("{drive}{sep}");
-        }
-        return match trimmed.rfind(['\\', '/']) {
-            None => format!("{drive}{sep}"),
-            Some(i) => {
-                let d = trimmed[..i].trim_end_matches(['\\', '/']);
-                if d.is_empty() {
-                    format!("{drive}{sep}")
-                } else {
-                    format!("{drive}{sep}{d}")
-                }
-            }
-        };
-    }
-
-    let trimmed = p.trim_end_matches(['/', '\\']);
-    if trimmed.is_empty() {
-        return if p.starts_with('/') {
-            "/".to_owned()
-        } else {
-            ".".to_owned()
-        };
-    }
-    match trimmed.rfind(['/', '\\']) {
-        None => ".".to_owned(),
-        Some(i) => {
-            let d = trimmed[..i].trim_end_matches(['/', '\\']);
-            if d.is_empty() {
-                "/".to_owned()
-            } else {
-                d.to_owned()
-            }
-        }
-    }
-}
-
 fn require_absolute(what: &str, val: &str) -> Result<(), InstallError> {
     if is_absolute(val) {
         return Ok(());
@@ -827,7 +763,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_drive_and_unc_paths_are_absolute_joined_and_dirname_safe() {
+    fn windows_drive_and_unc_paths_are_absolute_and_joined() {
         assert!(is_absolute("/home/alice"));
         assert!(is_absolute(r"C:\Users\alice"));
         assert!(is_absolute("C:/Users/alice"));
@@ -858,20 +794,6 @@ mod tests {
             path_join(&[r"\\server\share", "..", "x"]),
             r"\\server\share\x"
         );
-
-        assert_eq!(
-            path_dirname(r"C:\Users\alice\.cursor\mcp.json"),
-            r"C:\Users\alice\.cursor"
-        );
-        assert_eq!(path_dirname("C:/Users/alice/mcp.json"), "C:/Users/alice");
-        assert_eq!(path_dirname(r"C:\mcp.json"), r"C:\");
-        assert_eq!(path_dirname(r"C:\"), r"C:\");
-        assert_eq!(
-            path_dirname(r"\\server\share\alice\mcp.json"),
-            r"\\server\share\alice"
-        );
-        assert_eq!(path_dirname(r"\\server\share\mcp.json"), r"\\server\share");
-        assert_eq!(path_dirname(r"\\server\share"), r"\\server\share");
 
         let win_plan = plan_for_env(
             &InstallOpts {
