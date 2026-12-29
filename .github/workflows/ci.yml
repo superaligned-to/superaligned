@@ -230,6 +230,9 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm run build
 
+      - name: Test Hermes plugin
+        run: python3 -m unittest discover plugins/hermes/tests
+
       - name: Check OpenClaw plugin
         working-directory: plugins/openclaw
         run: |

@@ -49,6 +49,9 @@ the build pinned in `crates/superaligned-cli/src/pg/pins.rs`, and
 `superaligned init` puts the same one in `~/.superaligned/postgres/dist/`. On a
 Mac, Homebrew's `postgresql@18` is found without the variable.
 
+The Hermes plugin has its own tests, which need only Python:
+`python3 -m unittest discover plugins/hermes/tests`.
+
 ## SDKs
 
 `sdks/typescript` and `sdks/rust` are independent projects, not
