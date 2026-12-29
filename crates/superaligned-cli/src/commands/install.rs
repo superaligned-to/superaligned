@@ -553,7 +553,7 @@ mod tests {
         let sys = home("remote-hint");
         let r = run_install(
             None,
-            &args(&["cursor", "--url", "https://app.superaligned.to"]),
+            &args(&["cursor", "--url", "https://platform.superaligned.to"]),
             &sys,
         );
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
@@ -1435,13 +1435,13 @@ mod tests {
         std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
         std::fs::write(
             sa_dir.join("worker.toml"),
-            "server_url = \"https://app.superaligned.to\"\n",
+            "server_url = \"https://platform.superaligned.to\"\n",
         )
         .unwrap_or_else(|e| panic!("{e}"));
         crate::cloud::save(
             &sys.home,
             &crate::cloud::CloudProfile {
-                url: "https://app.superaligned.to".to_owned(),
+                url: "https://platform.superaligned.to".to_owned(),
                 token: "tok".to_owned(),
                 active: false,
                 ..crate::cloud::CloudProfile::default()
@@ -1455,13 +1455,30 @@ mod tests {
         assert!(!local.cloud);
         assert!(!local.has_credentials);
 
-        let cloud =
-            resolve_connect_args(None, &args(&["--url", "https://app.superaligned.to"]), &sys)
-                .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(cloud.server.as_deref(), Some("https://app.superaligned.to"));
+        let cloud = resolve_connect_args(
+            None,
+            &args(&["--url", "https://platform.superaligned.to"]),
+            &sys,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            cloud.server.as_deref(),
+            Some("https://platform.superaligned.to")
+        );
         assert_eq!(cloud.token, None);
         assert!(cloud.cloud);
         assert!(cloud.has_credentials);
+
+        let legacy_cloud =
+            resolve_connect_args(None, &args(&["--url", "https://app.superaligned.to"]), &sys)
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            legacy_cloud.server.as_deref(),
+            Some("https://app.superaligned.to")
+        );
+        assert_eq!(legacy_cloud.token, None);
+        assert!(legacy_cloud.cloud);
+        assert!(legacy_cloud.has_credentials);
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }
@@ -2031,7 +2048,7 @@ mod tests {
             crate::cloud::save(
                 &sys.home,
                 &crate::cloud::CloudProfile {
-                    url: "https://app.superaligned.to".to_owned(),
+                    url: "https://platform.superaligned.to".to_owned(),
                     token: ACCESS.to_owned(),
                     refresh_token: Some(REFRESH.to_owned()),
                     active: true,
@@ -2060,7 +2077,7 @@ mod tests {
                 let path = mcp_config_path_in(harness, &sys.home, &sys.env);
                 let raw = std::fs::read_to_string(&path).unwrap_or_default();
                 let bridge = bridged.contains(&harness);
-                let url = "https://app.superaligned.to/mcp?tools=core";
+                let url = "https://platform.superaligned.to/mcp?tools=core";
                 assert_eq!(raw.contains(url), !bridge, "{harness}: {raw}");
                 assert!(!raw.contains("memory.example"), "{harness}: {raw}");
                 let doctor = run_harness_doctor(&sys);
@@ -2127,7 +2144,7 @@ mod tests {
             let doc: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
             doc["mcpServers"]["superaligned"]["args"].clone()
         };
-        let url = "https://app.superaligned.to";
+        let url = "https://platform.superaligned.to";
         let res = run_install(None, &args(&["roo-code", "--url", url]), &sys);
         assert_eq!(res.exit_code, 0, "{:?}", res.err);
         assert_eq!(
@@ -2215,7 +2232,7 @@ mod tests {
 
         let cloud = run_install(
             None,
-            &args(&["opencode", "--url", "https://app.superaligned.to"]),
+            &args(&["opencode", "--url", "https://platform.superaligned.to"]),
             &sys,
         );
         assert_eq!(cloud.exit_code, 0, "{:?}", cloud.err);
@@ -2224,7 +2241,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             cloud_doc["mcp"]["servers"]["superaligned"],
-            serde_json::json!({"type": "remote", "url": "https://app.superaligned.to/mcp?tools=core"})
+            serde_json::json!({"type": "remote", "url": "https://platform.superaligned.to/mcp?tools=core"})
         );
         assert!(cloud_doc["mcp"]["servers"].get("sibling").is_some());
 

@@ -16,7 +16,7 @@
     "url": {
       "type": "string",
       "title": "Superaligned address",
-      "description": "Keep the default for your own machine. For Personal Cloud use https://app.superaligned.to/mcp?tools=core",
+      "description": "Keep the default for your own machine. For Personal Cloud use https://platform.superaligned.to/mcp?tools=core",
       "default": "http://127.0.0.1:8787/mcp?tools=core"
     }
   }

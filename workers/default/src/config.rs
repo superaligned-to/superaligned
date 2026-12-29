@@ -2704,7 +2704,7 @@ model = "local-curator"
         std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
         std::fs::write(
             sa_dir.join("cloud.json"),
-            r#"{"url":"https://app.superaligned.to","token":"sa_pat_worker_123"}"#,
+            r#"{"url":"https://platform.superaligned.to","token":"sa_pat_worker_123"}"#,
         )
         .unwrap_or_else(|e| panic!("{e}"));
 
@@ -2713,8 +2713,26 @@ model = "local-curator"
         else {
             panic!("expected Run");
         };
-        assert_eq!(cfg.server_url, "https://app.superaligned.to");
+        assert_eq!(cfg.server_url, "https://platform.superaligned.to");
         assert_eq!(cfg.token.stored().as_deref(), Some("sa_pat_worker_123"));
+
+        let legacy_url_env = BTreeMap::from([
+            ("HOME".to_owned(), dir.to_string_lossy().into_owned()),
+            (
+                "SUPERALIGNED_URL".to_owned(),
+                "https://app.superaligned.to".to_owned(),
+            ),
+        ]);
+        let ParseOutcome::Run(legacy_url_cfg) =
+            parse_args(&[], &legacy_url_env).unwrap_or_else(|e| panic!("{e}"))
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(legacy_url_cfg.server_url, "https://app.superaligned.to");
+        assert_eq!(
+            legacy_url_cfg.token.stored().as_deref(),
+            Some("sa_pat_worker_123")
+        );
 
         let other_host_env = BTreeMap::from([
             ("HOME".to_owned(), dir.to_string_lossy().into_owned()),
@@ -2745,7 +2763,7 @@ model = "local-curator"
         std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
         std::fs::write(
             sa_dir.join("cloud.json"),
-            r#"{"url":"https://app.superaligned.to","token":"sa_pat_worker_123","active":false}"#,
+            r#"{"url":"https://platform.superaligned.to","token":"sa_pat_worker_123","active":false}"#,
         )
         .unwrap_or_else(|e| panic!("{e}"));
 
@@ -2754,8 +2772,39 @@ model = "local-curator"
         else {
             panic!("expected Run");
         };
-        assert_ne!(cfg.server_url, "https://app.superaligned.to");
+        assert_ne!(cfg.server_url, "https://platform.superaligned.to");
         assert_eq!(cfg.token.stored(), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_app_cloud_json_matches_platform_server_url() {
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-cloud-legacy-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let sa_dir = dir.join(".superaligned");
+        std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            sa_dir.join("cloud.json"),
+            r#"{"url":"https://app.superaligned.to","token":"sa_pat_worker_legacy"}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let env = BTreeMap::from([
+            ("HOME".to_owned(), dir.to_string_lossy().into_owned()),
+            (
+                "SUPERALIGNED_URL".to_owned(),
+                "https://platform.superaligned.to".to_owned(),
+            ),
+        ]);
+        let ParseOutcome::Run(cfg) = parse_args(&[], &env).unwrap_or_else(|e| panic!("{e}")) else {
+            panic!("expected Run");
+        };
+        assert_eq!(cfg.server_url, "https://platform.superaligned.to");
+        assert_eq!(cfg.token.stored().as_deref(), Some("sa_pat_worker_legacy"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

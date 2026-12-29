@@ -10,7 +10,7 @@ use superaligned_engine::core::compat::{env_value, state_dir};
 use superaligned_migrate::operations_hash;
 
 use crate::args::has;
-use crate::cloud::{Bearer, origin_of, same_origin, send_failure};
+use crate::cloud::{Bearer, origin_of, same_cloud_origin, send_failure};
 use crate::commands::export::{is_pack, run_pack_import};
 use crate::commands::service::find_worker_binary;
 use crate::commands::tool::{base_of, token_of};
@@ -1190,7 +1190,7 @@ fn select_execution_mode(
     let server_url = base_of(explicit_config, args.url.as_deref(), sys)?;
     let token = match token_of(&server_url, sys) {
         Bearer::None => worker_cfg
-            .filter(|c| same_origin(&c.server_url, &server_url))
+            .filter(|c| same_cloud_origin(&c.server_url, &server_url))
             .map(|c| c.token.clone())
             .unwrap_or_default(),
         token => token,

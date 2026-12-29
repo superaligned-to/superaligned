@@ -405,7 +405,7 @@ mod tests {
                 } } },
                 "mcp": { "servers": {
                     "superaligned": {
-                        "url": "https://app.superaligned.to/mcp",
+                        "url": "https://platform.superaligned.to/mcp",
                         "headers": { "Authorization": "Bearer sa_pat_old" }
                     },
                     "other": { "url": "https://other.example/mcp" }
@@ -414,7 +414,7 @@ mod tests {
         );
         let r = run_install(
             None,
-            &strs(&["openclaw", "--url", "https://app.superaligned.to"]),
+            &strs(&["openclaw", "--url", "https://platform.superaligned.to"]),
             &f.sys,
         );
         assert_eq!(r.exit_code, 0, "{:?}", r.err);
@@ -430,7 +430,7 @@ mod tests {
         let patch = patch_of(&lines);
         assert_eq!(patch["mcp"], json!({ "servers": { "superaligned": null } }));
         let config = &patch["plugins"]["entries"]["superaligned"]["config"];
-        assert_eq!(config["url"], "https://app.superaligned.to");
+        assert_eq!(config["url"], "https://platform.superaligned.to");
         assert_eq!(config.get("token"), Some(&Value::Null));
         let _ = fs::remove_dir_all(&f.sys.home);
     }
@@ -452,7 +452,7 @@ mod tests {
         let before = fs::read_to_string(&f.cfg).unwrap_or_default();
         let r = run_install(
             None,
-            &strs(&["openclaw", "--url", "https://app.superaligned.to"]),
+            &strs(&["openclaw", "--url", "https://platform.superaligned.to"]),
             &f.sys,
         );
         assert_ne!(r.exit_code, 0);

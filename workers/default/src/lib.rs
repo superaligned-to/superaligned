@@ -1556,7 +1556,7 @@ mod workspace_hint_tests {
         );
         assert!(!warnings[2].contains("superaligned login"), "{warnings:?}");
 
-        cfg.server_url = "https://app.superaligned.to".to_owned();
+        cfg.server_url = "https://platform.superaligned.to".to_owned();
         let cloud_401 = super::format_consolidation_failure(
             "default",
             &cfg.server_url,

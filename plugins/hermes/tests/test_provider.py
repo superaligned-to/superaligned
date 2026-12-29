@@ -211,7 +211,7 @@ class ProviderTest(unittest.TestCase):
 
     def test_a_token_in_the_url_is_refused(self) -> None:
         with self.assertRaisesRegex(ValueError, "SUPERALIGNED_TOKEN"):
-            plugin.valid_url("https://user:secret@app.superaligned.to")
+            plugin.valid_url("https://user:secret@platform.superaligned.to")
 
 
 if __name__ == "__main__":

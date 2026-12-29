@@ -5,6 +5,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const REFRESH_LEEWAY_MS = 300_000;
+const CLOUD_ORIGINS = new Set(["https://platform.superaligned.to", "https://app.superaligned.to"]);
+
+const sameCloudOrigin = (left: string, right: string): boolean => {
+  const a = new URL(left).origin;
+  const b = new URL(right).origin;
+  return a === b || (CLOUD_ORIGINS.has(a) && CLOUD_ORIGINS.has(b));
+};
 
 interface CloudSession {
   readonly url: string;
@@ -19,7 +26,7 @@ const readCloud = async (url: string): Promise<CloudSession | undefined> => {
   try {
     const raw = await readFile(join(homedir(), ".superaligned", "cloud.json"), "utf8");
     const cloud = JSON.parse(raw) as CloudSession;
-    return new URL(cloud.url).origin === new URL(url).origin ? cloud : undefined;
+    return sameCloudOrigin(cloud.url, url) ? cloud : undefined;
   } catch {
     return undefined;
   }

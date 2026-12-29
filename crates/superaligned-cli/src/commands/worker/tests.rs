@@ -1346,14 +1346,14 @@ async fn check_honors_worker_config_env_empty_path_and_404_models() {
 fn worker_summary_ignores_inactive_cloud_profile() {
     let sys = temp_sys("summary-inactive");
     let mut profile = crate::cloud::CloudProfile {
-        url: "https://app.superaligned.to".to_owned(),
+        url: "https://platform.superaligned.to".to_owned(),
         token: "tok".to_owned(),
         active: true,
         ..crate::cloud::CloudProfile::default()
     };
     crate::cloud::save(&sys.home, &profile).unwrap_or_else(|e| panic!("{e}"));
     let cloud = load_worker_config_summary_for(&sys).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(cloud.server_url, "https://app.superaligned.to");
+    assert_eq!(cloud.server_url, "https://platform.superaligned.to");
     assert_eq!(cloud.token.stored().as_deref(), Some("tok"));
 
     profile.active = false;

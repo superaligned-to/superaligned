@@ -6,7 +6,7 @@ use superaligned_engine::core::compat::Env;
 use superaligned_migrate::MigrateEvent;
 
 #[cfg(unix)]
-use crate::cloud::{self, Bearer, CloudProfile, SESSION_ENDED, same_origin};
+use crate::cloud::{self, Bearer, CloudProfile, SESSION_ENDED, same_cloud_origin};
 #[cfg(unix)]
 use crate::commands::auth::run_login;
 use crate::commands::init::WorkerProviderChoice;
@@ -176,14 +176,15 @@ pub(crate) async fn sign_in(setup: &CloudSetup, sys: &Sys) -> Result<CloudProfil
             && setup
                 .url
                 .as_deref()
-                .is_none_or(|url| same_origin(url, &p.url))
+                .is_none_or(|url| same_cloud_origin(url, &p.url))
     });
     if let Some(profile) = known {
-        let token = Bearer::for_url(&sys.home, &profile.url);
-        match cloud::learning(&profile.url, &token).await {
+        let check_url = cloud::canonical_cloud_url(&profile.url);
+        let token = Bearer::for_url(&sys.home, &check_url);
+        match cloud::learning(&check_url, &token).await {
             Ok(_) => return Ok(profile),
             Err(e) if e != SESSION_ENDED => {
-                return Err(format!("{} did not answer: {e}", profile.url));
+                return Err(format!("{check_url} did not answer: {e}"));
             }
             Err(_) => {}
         }
