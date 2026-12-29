@@ -550,7 +550,7 @@ impl Buffer {
         self.save_progress(&st)
     }
 
-    pub fn hold(&self, hold: &Hold) -> Result<bool, String> {
+    pub fn hold(&self, provider: &str, hold: &Hold) -> Result<bool, String> {
         let mut st = self.lock();
         let prev = st.held.as_ref().filter(|h| h.code == hold.code);
         let changed = prev.is_none();
@@ -569,7 +569,7 @@ impl Buffer {
             st.progress.last_problem = Some(Problem {
                 at: now(),
                 message: hold.message.clone(),
-                provider: "cloud".to_owned(),
+                provider: provider.to_owned(),
             });
             self.save_progress(&st)?;
         }

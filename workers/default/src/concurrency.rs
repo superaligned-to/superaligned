@@ -26,6 +26,25 @@ pub fn is_throttle_error(err: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
+#[must_use]
+pub fn is_usage_limit(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    [
+        "usage limit",
+        "usage_limit",
+        "limit reached",
+        "insufficient_quota",
+        "out of quota",
+        "quota exceeded",
+        "exceeded your current quota",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+        || lower
+            .split_once("hit your ")
+            .is_some_and(|(_, rest)| rest.split_whitespace().take(3).any(|w| w == "limit"))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdaptiveConcurrency {
     current_limit: usize,
@@ -68,6 +87,27 @@ impl AdaptiveConcurrency {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reached_usage_limit_is_told_apart_from_other_errors() {
+        for msg in [
+            "claude-code exited with exit status: 1: You've hit your weekly limit · resets 11am (Europe/Berlin)",
+            "claude-code exited with exit status: 1: You've hit your limit · resets 3pm",
+            "claude-code exited with exit status: 1: 5-hour limit reached",
+            "codex exited with exit status: 1: You've hit your usage limit. Try again at 7:10 PM.",
+            "openai: HTTP 429: You exceeded your current quota (insufficient_quota)",
+        ] {
+            assert!(is_usage_limit(msg), "{msg}");
+        }
+        for msg in [
+            "HTTP 429: Too Many Requests",
+            "claude-code exited with exit status: 1: not signed in",
+            "codex timed out after 300s",
+            "a disk quota is set for this folder",
+        ] {
+            assert!(!is_usage_limit(msg), "{msg}");
+        }
+    }
 
     #[test]
     fn effective_concurrency_scales_with_queue_len_and_respects_cap() {
