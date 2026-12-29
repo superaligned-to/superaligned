@@ -1,0 +1,265 @@
+[
+  {
+    "name": "recall",
+    "title": "Look up memories",
+    "scope": "read",
+    "description": "Look up saved memories that help with a question or task: decisions, preferences, facts and playbooks. Returns the best matches, each with its id. Use it before unfamiliar work, when the answer may depend on something decided earlier, after a command fails, or to load the steps of a playbook by name. Skip it for greetings, small edits and memories already in this prompt. For a file name, ticket number or error text use search. Example: {\"query\": \"how do we run billing migrations\", \"project\": \"billing\"}",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "required": ["query"],
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "The question or task, in normal words."
+        },
+        "project": {
+          "type": "string",
+          "description": "Repository or project name. Leaves out facts and decisions of other projects; preferences, principles and corrections still come from all of them."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Most memories to return."
+        },
+        "graph": {
+          "type": "string",
+          "description": "Leave out for the default graph."
+        }
+      }
+    }
+  },
+  {
+    "name": "search",
+    "title": "Search by words",
+    "scope": "read",
+    "description": "Find memories by the words in them, such as a file name, ticket number or error text. Any of the words can match, also in another form (port, ports). Returns the best matches, each with its id. For a question in normal words use recall. Example: {\"query\": \"ERR_CONN_RESET\"}",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "required": ["query"],
+      "properties": {
+        "query": { "type": "string", "description": "The words to find." },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Most results to return (default 10)."
+        },
+        "graph": {
+          "type": "string",
+          "description": "Leave out for the default graph."
+        }
+      }
+    }
+  },
+  {
+    "name": "remember",
+    "title": "Save a memory",
+    "scope": "write",
+    "description": "Save one thing that will still matter in later sessions: a decision, preference, rule, fact, or a fix that was hard to find. An exact repeat is not saved twice. Do not save progress notes, routine commands, passwords or keys. If it changes something already saved, use correct. Example: {\"text\": \"Billing migrations run with sqlx, never raw psql\", \"type\": \"decision\", \"project\": \"billing\"}",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "required": ["text"],
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "One clear sentence that makes sense on its own."
+        },
+        "type": {
+          "type": "string",
+          "description": "fact (default), decision, preference, principle (also rules), procedure, commitment, moment, skill or relationship. A graph with its own schema can have other types."
+        },
+        "project": {
+          "type": "string",
+          "description": "Repository or project it belongs to. Leave out if it is true everywhere."
+        },
+        "about": {
+          "type": "string",
+          "description": "Who or what it is about, such as person:alice or tool:postgres."
+        },
+        "graph": {
+          "type": "string",
+          "description": "Leave out for the default graph."
+        }
+      }
+    }
+  },
+  {
+    "name": "correct",
+    "title": "Replace a memory",
+    "scope": "write",
+    "description": "Replace a memory that is wrong or out of date. The new text keeps the type, project and topic of the old memory, which stays in the history. Use it as soon as the user corrects you, or when a memory does not match the current code. For something new use remember. Example: {\"id\": \"mem-123\", \"text\": \"The API listens on port 8787\"}",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "required": ["id", "text"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id of the old memory, from recall, search or list."
+        },
+        "text": {
+          "type": "string",
+          "description": "What is true now, as one clear sentence."
+        },
+        "graph": {
+          "type": "string",
+          "description": "Leave out for the default graph."
+        }
+      }
+    }
+  },
+  {
+    "name": "forget",
+    "title": "Erase a memory",
+    "scope": "erase",
+    "description": "Erase a memory and its history for good. It cannot be brought back, so do it only when the user asks. If something else is true now, use correct. Example: {\"id\": \"mem-123\"}",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string", "description": "Id of the memory." },
+        "graph": {
+          "type": "string",
+          "description": "Leave out for the default graph."
+        }
+      }
+    }
+  },
+  {
+    "name": "list",
+    "title": "List memories",
+    "scope": "read",
+    "description": "List memories, newest first, without a question: what is saved about a person, what a project decided, or what changed since a date. To answer a question use recall. Example: {\"about\": \"person:alice\", \"type\": \"preference\"}",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "about": {
+          "type": "string",
+          "description": "Only memories about this person or thing, such as person:alice."
+        },
+        "type": {
+          "type": "string",
+          "description": "Only this type, such as decision."
+        },
+        "project": {
+          "type": "string",
+          "description": "Only memories saved with this project name."
+        },
+        "updated_after": {
+          "type": "string",
+          "description": "Only memories changed after this ISO 8601 date."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "Most memories to return (default 20)."
+        },
+        "graph": {
+          "type": "string",
+          "description": "Leave out for the default graph."
+        }
+      }
+    }
+  },
+  {
+    "name": "get",
+    "title": "Open one memory",
+    "scope": "read",
+    "description": "Open one memory by its id: full text, source, dates, and the memories, people and projects linked to it. Example: {\"id\": \"mem-123\"}",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Id of the memory, or of something linked to it."
+        },
+        "graph": {
+          "type": "string",
+          "description": "Leave out for the default graph."
+        }
+      }
+    }
+  },
+  {
+    "name": "playbook_report",
+    "title": "Say how a playbook went",
+    "scope": "write",
+    "description": "Say how a playbook went, once, after you followed its steps. Not for work done without a playbook. Example: {\"id\": \"pb-1\", \"outcome\": \"recovered\", \"failed_step_id\": \"step-2\", \"recovery\": \"Sign the binary, then retry\"}",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "required": ["id", "outcome"],
+      "properties": {
+        "id": { "type": "string", "description": "Id of the playbook." },
+        "outcome": {
+          "type": "string",
+          "enum": ["succeeded", "failed", "recovered", "stale"],
+          "description": "recovered: a step failed and you found a fix. stale: the steps no longer apply."
+        },
+        "failed_step_id": {
+          "type": "string",
+          "description": "Id of the step that failed."
+        },
+        "recovery": {
+          "type": "string",
+          "description": "What made the failed step work."
+        },
+        "note": {
+          "type": "string",
+          "description": "Why it failed or no longer applies."
+        },
+        "graph": {
+          "type": "string",
+          "description": "Leave out for the default graph."
+        }
+      }
+    }
+  }
+]

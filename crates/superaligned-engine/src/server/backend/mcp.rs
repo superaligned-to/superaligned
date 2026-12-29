@@ -156,6 +156,7 @@ pub(super) async fn dispatch<P: Send + Sync + 'static>(
     let ctx = Ctx {
         access: call.access,
         graph: call.graph,
+        core: call.core,
     };
     Ok(dispatch_mcp_with_read_only(
         &adapter,
