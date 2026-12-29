@@ -2640,8 +2640,9 @@ pub fn is_noisy_shell_command_with_context(command: &str, preserve_build_test: b
     }
 }
 
+#[cfg(test)]
 #[must_use]
-pub fn is_noisy_shell_command(command: &str) -> bool {
+fn is_noisy_shell_command(command: &str) -> bool {
     is_noisy_shell_command_with_context(command, false)
 }
 
@@ -2675,8 +2676,9 @@ fn tool_text(params: &ToolFinishedParams) -> Option<String> {
     tool_text_with(params, &[])
 }
 
+#[cfg(test)]
 #[must_use]
-pub fn tool_text_with(params: &ToolFinishedParams, extra_tools: &[String]) -> Option<String> {
+fn tool_text_with(params: &ToolFinishedParams, extra_tools: &[String]) -> Option<String> {
     tool_text_in_context(params, extra_tools, false)
 }
 
@@ -2759,8 +2761,9 @@ fn delivered_marks(
         .collect()
 }
 
+#[cfg(test)]
 #[must_use]
-pub fn pack_context_items(
+fn pack_context_items(
     memories: Vec<ContextItem>,
     max_items: usize,
     max_tokens: usize,

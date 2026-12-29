@@ -388,8 +388,9 @@ pub fn stale_reason(
         .map(|s| format!("stale: {s} not found"))
 }
 
+#[cfg(test)]
 #[must_use]
-pub fn stale_repo_reason(cwd: &Path, root: &Path, refs: &RepoRefs) -> Option<String> {
+fn stale_repo_reason(cwd: &Path, root: &Path, refs: &RepoRefs) -> Option<String> {
     let ctx = RepoContext::new(cwd, root, None);
     ctx.stale_reason(refs)
 }
