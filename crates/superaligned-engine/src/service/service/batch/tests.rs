@@ -23,6 +23,13 @@ fn open_service(dir: &TempDir) -> MemoryService<PostgresStorage> {
     MemoryService::open(deps).unwrap_or_else(|e| panic!("{e}"))
 }
 
+fn kept(id: &str) -> BatchOpResult {
+    BatchOpResult::Deduplicated {
+        kept_id: id.to_owned(),
+        superseded_ids: Vec::new(),
+    }
+}
+
 fn write_permit<'a>(access: &'a Access, graph: &'a GraphName) -> Permit<'a, Write> {
     access.permit(graph).unwrap_or_else(|e| panic!("{e}"))
 }
@@ -176,12 +183,7 @@ async fn batch_conditions_if_absent_by_hash_supersede_by_key_and_idempotency_key
         )
         .await
         .unwrap();
-    assert_eq!(
-        out_dup.results,
-        vec![BatchOpResult::Deduplicated {
-            kept_id: id1.clone()
-        }]
-    );
+    assert_eq!(out_dup.results, vec![kept(&id1)]);
 
     let mut w2 = BatchWriteOp::new("Alice now prefers coffee", "preference");
     w2.entity_ref = Some("user:alice".to_owned());
@@ -265,12 +267,7 @@ async fn batch_runs_deterministic_dedup_and_supersession_within_one_batch() {
         BatchOpResult::Written { id, .. } => id.clone(),
         other => panic!("expected Written, got {other:?}"),
     };
-    assert_eq!(
-        out.results[1],
-        BatchOpResult::Deduplicated {
-            kept_id: id1.clone()
-        }
-    );
+    assert_eq!(out.results[1], kept(&id1));
     match &out.results[2] {
         BatchOpResult::Written { superseded_ids, .. } => {
             assert_eq!(superseded_ids, &vec![id1]);
@@ -321,7 +318,7 @@ async fn a_batch_without_dates_acts_like_one_write_after_another_at_any_speed() 
             .map(|res| match res {
                 BatchOpResult::Written { id, .. }
                 | BatchOpResult::Retracted { id, .. }
-                | BatchOpResult::Deduplicated { kept_id: id } => id.as_str(),
+                | BatchOpResult::Deduplicated { kept_id: id, .. } => id.as_str(),
                 other => panic!("unexpected {other:?}"),
             })
             .collect();
@@ -329,9 +326,7 @@ async fn a_batch_without_dates_acts_like_one_write_after_another_at_any_speed() 
             id: ids[i].to_owned(),
             superseded_ids: superseded.iter().map(|i| ids[*i].to_owned()).collect(),
         };
-        let kept = || BatchOpResult::Deduplicated {
-            kept_id: ids[2].to_owned(),
-        };
+        let kept = || kept(ids[2]);
         assert_eq!(
             outcome.results,
             [
@@ -395,11 +390,7 @@ async fn a_copy_that_a_batch_closes_again_does_not_hide_the_open_one() {
             ],
         )
         .await;
-        assert_eq!(
-            outcome.results[2],
-            BatchOpResult::Deduplicated { kept_id: open },
-            "{text}"
-        );
+        assert_eq!(outcome.results[2], kept(&open), "{text}");
     }
 }
 
@@ -422,12 +413,7 @@ async fn a_batch_ends_after_the_time_of_its_last_memory() {
         "{created:?} at {now}"
     );
     let again = BatchOp::Write(BatchWriteOp::new("note 299", "fact"));
-    assert_eq!(
-        apply_ops(&svc, vec![again]).await.results,
-        [BatchOpResult::Deduplicated {
-            kept_id: last.clone()
-        }]
-    );
+    assert_eq!(apply_ops(&svc, vec![again]).await.results, [kept(last)]);
 }
 
 #[tokio::test]
@@ -791,7 +777,7 @@ async fn a_single_memory_apply_reads_only_the_memories_it_matches() {
     .unwrap_or_else(|e| panic!("{e}"));
     let second = match &out.results[..] {
         [
-            BatchOpResult::Deduplicated { kept_id },
+            BatchOpResult::Deduplicated { kept_id, .. },
             BatchOpResult::Written { id, superseded_ids },
         ] if *kept_id == first && *superseded_ids == [first.clone()] => id.clone(),
         other => panic!("unexpected results {other:?}"),
@@ -2407,7 +2393,7 @@ async fn set_status(svc: &MemoryService<PostgresStorage>, id: &str, status: Memo
 async fn assert_kept(svc: &MemoryService<PostgresStorage>, op: BatchWriteOp, id: &str) {
     let out = apply_ops(svc, vec![BatchOp::Write(op)]).await;
     assert!(
-        matches!(&out.results[0], BatchOpResult::Deduplicated { kept_id } if kept_id == id),
+        matches!(&out.results[0], BatchOpResult::Deduplicated { kept_id, .. } if kept_id == id),
         "{:?}",
         out.results
     );
@@ -2459,4 +2445,62 @@ async fn a_memory_said_again_has_its_new_standing_in_the_rest_of_the_batch() {
         panic!("expected Written, got {:?}", out.results[0]);
     };
     assert_open(&svc, id).await;
+}
+
+#[tokio::test]
+async fn correcting_a_memory_to_a_text_that_is_already_known_retires_it() {
+    let dir = temp_dir("superaligned-correct-known-");
+    let svc = open_service(&dir);
+    let texts = [
+        "API listens on 8080",
+        "API listens on 8787",
+        "API listens on 9000",
+    ];
+    let known = async |text| {
+        write_ids(&svc, vec![BatchWriteOp::new(text, "fact")])
+            .await
+            .remove(0)
+            .0
+    };
+    let (x, y, z) = (
+        &known(texts[0]).await,
+        &known(texts[1]).await,
+        &known(texts[2]).await,
+    );
+    let run = async |op: BatchWriteOp| {
+        let mut out = apply_ops(&svc, vec![BatchOp::Write(op)]).await;
+        serde_json::to_value(out.results.remove(0)).unwrap_or_else(|e| panic!("{e}"))
+    };
+
+    let explicit = MemoryOrigin::Explicit;
+    assert_eq!(
+        run(correction(texts[1], x, explicit)).await,
+        serde_json::json!({"kind": "deduplicated", "kept_id": y, "superseded_ids": [x]})
+    );
+    let old = stored(&svc, x).await.frontmatter;
+    assert_eq!(old.superseded_by(), Some(y.as_str()));
+    assert_eq!(
+        old.supersession_cause(),
+        Some(SupersessionCause::Correction)
+    );
+    assert!(old.invalid_at().is_some());
+    assert_open(&svc, y).await;
+
+    for (text, old, kept) in [(texts[1], y, y), (texts[1], x, y)] {
+        assert_eq!(
+            run(correction(text, old, explicit)).await,
+            serde_json::json!({"kind": "deduplicated", "kept_id": kept})
+        );
+    }
+    assert_eq!(
+        run(correction(texts[2], x, MemoryOrigin::Inferred)).await,
+        serde_json::json!({"kind": "deduplicated", "kept_id": z})
+    );
+    for id in [y, z] {
+        assert_open(&svc, id).await;
+    }
+    assert_eq!(
+        run(correction(texts[2], x, explicit)).await,
+        serde_json::json!({"kind": "deduplicated", "kept_id": z, "superseded_ids": [y]})
+    );
 }

@@ -313,6 +313,8 @@ pub enum BatchOpResult {
     },
     Deduplicated {
         kept_id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        superseded_ids: Vec<String>,
     },
     Retracted {
         id: String,
@@ -641,24 +643,27 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         )
                         .await?;
                     any_changed |= changed;
+                    if has_rules
+                        && let BatchOpResult::Written { superseded_ids, .. }
+                        | BatchOpResult::Deduplicated { superseded_ids, .. } = &res
+                    {
+                        for sup_id in superseded_ids {
+                            captured_mutations.push(CapturedMutation {
+                                trigger: MutationTrigger::NodeSuperseded,
+                                node_id: sup_id.clone(),
+                                label: None,
+                            });
+                        }
+                    }
                     let id = match &res {
-                        BatchOpResult::Written { id, superseded_ids } => {
+                        BatchOpResult::Written { id, .. } => {
                             live_nodes.insert(id.clone(), write_op.category.clone());
                             if write_op.links.is_some() {
                                 cache.invalidate_edges_from(id);
                             }
-                            if has_rules {
-                                for sup_id in superseded_ids {
-                                    captured_mutations.push(CapturedMutation {
-                                        trigger: MutationTrigger::NodeSuperseded,
-                                        node_id: sup_id.clone(),
-                                        label: None,
-                                    });
-                                }
-                            }
                             Some(id)
                         }
-                        BatchOpResult::Deduplicated { kept_id } => {
+                        BatchOpResult::Deduplicated { kept_id, .. } => {
                             if let Some(cat) = corpus.category_of(kept_id) {
                                 live_nodes.insert(kept_id.clone(), cat.to_owned());
                             }
@@ -892,7 +897,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                                 ref_map.insert(bare.to_owned(), kept_id.clone());
                             }
                         }
-                        results.push(BatchOpResult::Deduplicated { kept_id });
+                        results.push(BatchOpResult::Deduplicated {
+                            kept_id,
+                            superseded_ids: Vec::new(),
+                        });
                         continue;
                     }
                     let mut provenance = node_op.provenance.clone();
@@ -1156,7 +1164,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                             .min_by(|a, b| a.id.cmp(&b.id))
                             .map(|e| e.id.clone());
                         if let Some(kept_id) = existing {
-                            results.push(BatchOpResult::Deduplicated { kept_id });
+                            results.push(BatchOpResult::Deduplicated {
+                                kept_id,
+                                superseded_ids: Vec::new(),
+                            });
                             continue;
                         }
                     }
@@ -1412,6 +1423,17 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 && op.category.trim().eq_ignore_ascii_case("procedure"))
             .then_some(MemoryOrigin::Inferred)
         });
+        let named: Vec<String> = op
+            .supersedes
+            .iter()
+            .filter(|raw| !is_rejected_ref(rejected_refs, raw))
+            .map(|raw| resolve_ref(ref_map, raw.trim()))
+            .collect();
+        let retraction_reason = op
+            .retraction_reason
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
 
         corpus.load_hash(&*self.storage, &hash).await?;
         let merges_duplicates = op.consolidated && !op.supersedes.is_empty();
@@ -1434,11 +1456,50 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             };
             if let Some(kept_id) = found {
                 self.storage.record_recurrence(&kept_id, &at).await?;
-                let lasts_as_stated = origin != Some(MemoryOrigin::Inferred)
-                    && op.status.is_none_or(|s| s == MemoryStatus::Active)
+                let mut said = MemoryFrontmatter::new(
+                    kept_id.clone(),
+                    &op.category,
+                    at.clone(),
+                    at.clone(),
+                    "write",
+                    namespace,
+                );
+                if origin == Some(MemoryOrigin::Inferred) {
+                    said.set("origin", MemoryOrigin::Inferred.as_str());
+                    said.set("status", MemoryStatus::Candidate.as_str());
+                }
+                if let Some(status) = op.status {
+                    said.set("status", status.as_str());
+                }
+                let lasts_as_stated = said.origin() != Some(MemoryOrigin::Inferred)
+                    && said.status().is_none_or(|s| s == MemoryStatus::Active)
                     && effective_invalid_at.is_none();
                 let confirmed = lasts_as_stated && self.confirm_kept(&kept_id, &at, corpus).await?;
-                return Ok((BatchOpResult::Deduplicated { kept_id }, confirmed));
+                let mut superseded_ids = Vec::new();
+                self.retire_named(
+                    &named,
+                    &Replacement {
+                        by: &said,
+                        cause: named_cause(op),
+                        reason: retraction_reason,
+                        invalid_at: canonical_valid_at.as_deref().unwrap_or(&at),
+                        at: &at,
+                        now_ms,
+                        exact: false,
+                    },
+                    namespace,
+                    corpus,
+                    &mut superseded_ids,
+                )
+                .await?;
+                let changed = confirmed || !superseded_ids.is_empty();
+                return Ok((
+                    BatchOpResult::Deduplicated {
+                        kept_id,
+                        superseded_ids,
+                    },
+                    changed,
+                ));
             }
         }
 
@@ -1665,15 +1726,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 }
                 cause.unwrap_or(SupersessionCause::Direct)
             }
-            WriteCondition::Always | WriteCondition::IfAbsentByHash => {
-                op.supersession_cause.unwrap_or_else(|| {
-                    if op.category == "correction" {
-                        SupersessionCause::Correction
-                    } else {
-                        SupersessionCause::Direct
-                    }
-                })
-            }
+            WriteCondition::Always | WriteCondition::IfAbsentByHash => named_cause(op),
         };
 
         let path = self
@@ -1696,21 +1749,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 plan_supersession(&envelope.frontmatter, &corpus.files)
             }
         };
-        let mut superseded_ids = Vec::with_capacity(plans.len() + op.supersedes.len());
-        let mut already_superseded: std::collections::HashSet<String> =
-            std::collections::HashSet::new();
-
-        let retraction_reason = op
-            .retraction_reason
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let mut superseded_ids = Vec::with_capacity(plans.len() + named.len());
 
         for plan in plans {
             let Some(predecessor_id) = plan.predecessor.frontmatter.id().map(str::to_owned) else {
                 continue;
             };
-            if !already_superseded.insert(predecessor_id.clone()) {
+            if superseded_ids.contains(&predecessor_id) {
                 continue;
             }
             let sp = supersession_patch(&new_id, &plan.invalid_at, sup_cause);
@@ -1729,57 +1774,22 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             superseded_ids.push(predecessor_id);
         }
 
-        let explicit_invalid_at = canonical_valid_at.unwrap_or_else(|| at.clone());
-        for raw_target in &op.supersedes {
-            if is_rejected_ref(rejected_refs, raw_target) {
-                continue;
-            }
-            let resolved_target = resolve_ref(ref_map, raw_target.trim());
-            let target_id = resolved_target.as_str();
-            if target_id.is_empty()
-                || target_id == new_id
-                || !already_superseded.insert(target_id.to_owned())
-            {
-                continue;
-            }
-            let Some(named) = self
-                .storage
-                .get_memory_for_update(target_id, Some(namespace))
-                .await?
-            else {
-                return Err(Fault::not_found(format!("no such memory: {target_id}")));
-            };
-            if named.frontmatter.get("namespace").and_then(Value::as_str) != Some(namespace) {
-                return Err(Fault::not_found(format!("no such memory: {target_id}")));
-            }
-            let target = if merges_duplicates {
-                named
-            } else {
-                self.newest_replacement(named, namespace, now_ms).await?
-            };
-            let target_id = target.frontmatter.id().unwrap_or(target_id).to_owned();
-            if !is_indexable(&target.frontmatter)
-                || target_id == new_id
-                || (target_id != resolved_target
-                    && (!is_current(&target.frontmatter, now_ms)
-                        || !has_standing_to_replace(&envelope.frontmatter, &target.frontmatter)
-                        || !already_superseded.insert(target_id.clone())))
-            {
-                continue;
-            }
-            let sp = supersession_patch(&new_id, &explicit_invalid_at, sup_cause);
-            let mut patch = MemoryPatch::new();
-            for (k, v) in sp.fields() {
-                patch.set(k, v);
-            }
-            if let Some(reason) = retraction_reason {
-                patch.set("retractionReason", reason.to_owned());
-            }
-            patch.set("updated", at.clone());
-            self.storage.update_memory(&target_id, &patch, &[]).await?;
-            corpus.supersede(&*self.storage, &target).await?;
-            superseded_ids.push(target_id);
-        }
+        self.retire_named(
+            &named,
+            &Replacement {
+                by: &envelope.frontmatter,
+                cause: sup_cause,
+                reason: retraction_reason,
+                invalid_at: canonical_valid_at.as_deref().unwrap_or(&at),
+                at: &at,
+                now_ms,
+                exact: merges_duplicates,
+            },
+            namespace,
+            corpus,
+            &mut superseded_ids,
+        )
+        .await?;
 
         corpus.wrote(hash, file);
 
@@ -1813,6 +1823,60 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         self.storage.update_memory(id, &patch, &[]).await?;
         corpus.patch(id, &patch);
         Ok(true)
+    }
+
+    async fn retire_named(
+        &self,
+        named: &[String],
+        new: &Replacement<'_>,
+        namespace: &str,
+        corpus: &mut Corpus<'_>,
+        superseded_ids: &mut Vec<String>,
+    ) -> Result<(), Fault> {
+        let new_id = new.by.id().unwrap_or_default();
+        for named_id in named {
+            if named_id.is_empty() || named_id == new_id || superseded_ids.contains(named_id) {
+                continue;
+            }
+            let Some(file) = self
+                .storage
+                .get_memory_for_update(named_id, Some(namespace))
+                .await?
+            else {
+                return Err(Fault::not_found(format!("no such memory: {named_id}")));
+            };
+            if file.frontmatter.get("namespace").and_then(Value::as_str) != Some(namespace) {
+                return Err(Fault::not_found(format!("no such memory: {named_id}")));
+            }
+            let target = if new.exact {
+                file
+            } else {
+                self.newest_replacement(file, namespace, new.now_ms).await?
+            };
+            let target_id = target.frontmatter.id().unwrap_or(named_id).to_owned();
+            if !is_indexable(&target.frontmatter)
+                || target_id == new_id
+                || (target_id != *named_id
+                    && (!is_current(&target.frontmatter, new.now_ms)
+                        || !has_standing_to_replace(new.by, &target.frontmatter)
+                        || superseded_ids.contains(&target_id)))
+            {
+                continue;
+            }
+            let sp = supersession_patch(new_id, new.invalid_at, new.cause);
+            let mut patch = MemoryPatch::new();
+            for (k, v) in sp.fields() {
+                patch.set(k, v);
+            }
+            if let Some(reason) = new.reason {
+                patch.set("retractionReason", reason);
+            }
+            patch.set("updated", new.at);
+            self.storage.update_memory(&target_id, &patch, &[]).await?;
+            corpus.supersede(&*self.storage, &target).await?;
+            superseded_ids.push(target_id);
+        }
+        Ok(())
     }
 
     async fn newest_replacement(
@@ -2224,6 +2288,16 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .min_by(|a, b| a.id.cmp(&b.id))
             .cloned())
     }
+}
+
+struct Replacement<'a> {
+    by: &'a MemoryFrontmatter,
+    cause: SupersessionCause,
+    reason: Option<&'a str>,
+    invalid_at: &'a str,
+    at: &'a str,
+    now_ms: f64,
+    exact: bool,
 }
 
 #[derive(Default)]
@@ -3098,6 +3172,16 @@ fn task_brief_rejected() -> BatchOpResult {
     BatchOpResult::Rejected {
         reason: TASK_BRIEF_REASON.to_owned(),
     }
+}
+
+fn named_cause(op: &BatchWriteOp) -> SupersessionCause {
+    op.supersession_cause.unwrap_or_else(|| {
+        if op.category == "correction" {
+            SupersessionCause::Correction
+        } else {
+            SupersessionCause::Direct
+        }
+    })
 }
 
 fn confirm(fm: &MemoryFrontmatter, at: &str, patch: &mut MemoryPatch) {

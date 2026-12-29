@@ -324,7 +324,7 @@ impl Side {
             let res = outcome.results.remove(0);
             if let (
                 Some(ref_id),
-                BatchOpResult::Written { id, .. } | BatchOpResult::Deduplicated { kept_id: id },
+                BatchOpResult::Written { id, .. } | BatchOpResult::Deduplicated { kept_id: id, .. },
             ) = (ref_id, &res)
             {
                 refs.insert(ref_id, id.clone());
