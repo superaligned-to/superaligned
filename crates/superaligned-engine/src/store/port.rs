@@ -715,14 +715,17 @@ pub trait StorageLike: Send + Sync {
                 if node.kind.is_empty() {
                     stats.untyped_nodes = stats.untyped_nodes.saturating_add(1);
                 }
-                if let Some(status) = node
-                    .properties
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .map(|s| s.trim().to_lowercase())
-                    .filter(|s| !s.is_empty())
-                {
-                    *stats.node_statuses.entry(status).or_insert(0) += 1;
+                let text = |key: &str| {
+                    let val = node.properties.get(key).and_then(Value::as_str);
+                    val.map(str::trim).filter(|s| !s.is_empty())
+                };
+                let retracted =
+                    text("supersessionCause").is_some() && text("supersededBy").is_none();
+                if let Some(status) = text("status").filter(|_| !retracted) {
+                    *stats
+                        .node_statuses
+                        .entry(status.to_lowercase())
+                        .or_insert(0) += 1;
                 }
                 *stats.node_types.entry(node.kind).or_insert(0) += 1;
             }
