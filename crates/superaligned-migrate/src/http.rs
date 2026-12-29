@@ -137,10 +137,6 @@ impl MigrateHttpClient {
         Ok(Self { http, retry })
     }
 
-    pub fn with_defaults() -> Result<Self, MigrateError> {
-        Self::new(RetryPolicy::default())
-    }
-
     pub async fn list_graphs(
         &self,
         ep: &EndpointConfig,

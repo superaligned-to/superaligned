@@ -366,10 +366,6 @@ impl Buffer {
         Ok(())
     }
 
-    pub fn record_playbooks(&self, session: &str, ids: &[String]) -> Result<(), String> {
-        self.record_playbooks_with_summaries(session, ids, &[])
-    }
-
     pub fn record_playbooks_with_summaries(
         &self,
         session: &str,
