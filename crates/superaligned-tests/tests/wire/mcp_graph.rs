@@ -916,3 +916,55 @@ async fn mcp_graph_rename_renames_graph_moves_default_and_enforces_admin() {
 
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_correction_stays_in_the_project_and_topic_of_the_old_memory() {
+    let (live, _dir) = start(auth_extra()).await;
+    let port = live.addr.port();
+    let place = async |id: &str| {
+        let node = call_ok(port, ADMIN_TOK, "get", json!({ "id": id })).await;
+        ["workspace", "entityRef", "scope"].map(|k| node["properties"][k].clone())
+    };
+    let correct = async |args: Value| {
+        let out = call_ok(port, ADMIN_TOK, "correct", args).await;
+        out["results"][0]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{out}"))
+            .to_owned()
+    };
+    let old = call_ok(
+        port,
+        ADMIN_TOK,
+        "remember",
+        json!({"content": "The billing API listens on 8080", "workspace": "billing", "about": "service:billing-api"}),
+    )
+    .await;
+    let old = old["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{old}"))
+        .to_owned();
+    let kept = [json!("billing"), json!("service:billing-api"), Value::Null];
+
+    let new = correct(json!({"id": old, "content": "The billing API listens on port 8787"})).await;
+    assert_eq!(place(&new).await, kept);
+    let newer =
+        correct(json!({"id": old, "content": "The billing API listens on port 9000"})).await;
+    assert_eq!(place(&newer).await, kept);
+
+    let moved = correct(
+        json!({"id": newer, "content": "The shop API listens on port 9000", "workspace": "shop"}),
+    )
+    .await;
+    assert_eq!(
+        place(&moved).await,
+        [json!("shop"), Value::Null, Value::Null]
+    );
+    let wide =
+        correct(json!({"id": moved, "content": "Every API listens on port 9000", "scope": "user"}))
+            .await;
+    assert_eq!(
+        place(&wide).await,
+        [Value::Null, Value::Null, json!("user")]
+    );
+    live.stop().await;
+}
