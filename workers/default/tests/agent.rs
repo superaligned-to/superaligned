@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{Value, json};
-use superaligned_worker::buffer::{Buffer, FAILED, PROGRESS, SPOOL, Turn};
+use superaligned_worker::buffer::{Buffer, FAILED, SPOOL, Turn};
 use superaligned_worker::check::{describe, probe};
 use superaligned_worker::concurrency::effective_concurrency;
 use superaligned_worker::config::{
@@ -336,6 +336,8 @@ async fn a_failing_session_stays_spooled_then_parks_after_three_tries() {
 #[tokio::test]
 async fn a_session_waits_while_the_agent_is_at_its_usage_limit() {
     use std::os::unix::fs::PermissionsExt as _;
+
+    use superaligned_worker::buffer::PROGRESS;
 
     let url = spawn(&Mock::default(), Vec::new()).await;
     let dir = tmp();
