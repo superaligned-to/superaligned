@@ -90,6 +90,23 @@ With Superaligned installed, you can also add it from inside your tool:
 - **Claude Code:** `/plugin marketplace add superaligned-to/superaligned`, then `/plugin install superaligned@superaligned`
 - **Gemini CLI:** `gemini extensions install https://github.com/superaligned-to/superaligned`
 
+### Any other MCP client
+
+`superaligned connect --all` sets up the tools it knows. For any other client, add the MCP server by hand. If it starts servers with a command:
+
+```json
+{
+  "mcpServers": {
+    "superaligned": {
+      "command": "superaligned",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+If it takes a URL and your memory is on this computer, use `http://127.0.0.1:8787/mcp` (Streamable HTTP). See [docs/agents.md](docs/agents.md) for more.
+
 ### From a script or in a container
 
 ```sh
