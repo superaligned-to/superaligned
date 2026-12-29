@@ -29,7 +29,6 @@ use superaligned_worker::playbooks::{
     parse_composite_ontology, render_composite_prompt_section, render_playbook_block_from_view,
     render_playbook_index,
 };
-use superaligned_worker::telemetry::WorkerTelemetryConfig;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
@@ -379,7 +378,6 @@ async fn worker_session_fetches_graph_ontology_caches_and_passes_delivered_playb
         usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
-        telemetry: WorkerTelemetryConfig::default(),
     };
 
     let worker = Worker::new(&config).unwrap_or_else(|e| panic!("{e}"));
@@ -596,7 +594,6 @@ async fn live_hooks_stamp_agent_harness_capture_playbook_ids_and_honor_toggle() 
         usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
-        telemetry: WorkerTelemetryConfig::default(),
     };
 
     let aclp_listener = TcpListener::bind("127.0.0.1:0")
@@ -791,7 +788,6 @@ async fn live_hooks_stamp_agent_harness_capture_playbook_ids_and_honor_toggle() 
         usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
-        telemetry: WorkerTelemetryConfig::default(),
     };
     let l2 = TcpListener::bind("127.0.0.1:0")
         .await
@@ -926,7 +922,6 @@ async fn live_hooks_consume_inline_recalled_playbooks_without_extra_http_call() 
         usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
-        telemetry: WorkerTelemetryConfig::default(),
     };
 
     let aclp_listener = TcpListener::bind("127.0.0.1:0")
@@ -1097,7 +1092,6 @@ async fn default_600_token_budget_injects_complete_four_step_playbook_first_acro
         usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
-        telemetry: WorkerTelemetryConfig::default(),
     };
     assert_eq!(worker_cfg.inject_max_tokens, 300);
     assert_eq!(worker_cfg.inject_playbook_max_tokens, 600);
@@ -1332,7 +1326,6 @@ async fn own_playbook_budget_delivers_five_step_guarded_playbook_compacts_oversi
         usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
-        telemetry: WorkerTelemetryConfig::default(),
     };
     let aclp_listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -1864,7 +1857,6 @@ async fn hooks_preserve_post_tool_failure_errors_and_workflow_build_test_command
         usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
-        telemetry: WorkerTelemetryConfig::default(),
     };
 
     let aclp_listener = TcpListener::bind("127.0.0.1:0")
@@ -2107,7 +2099,6 @@ async fn document_with_passes_explicit_agent_and_session_surfaces_delivered_play
         usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
-        telemetry: WorkerTelemetryConfig::default(),
     };
 
     let worker = Worker::new(&config).unwrap_or_else(|e| panic!("{e}"));
@@ -2281,7 +2272,6 @@ async fn antigravity_probe_uses_stream_json_stdin_without_bare_p_flag_and_surfac
         usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
-        telemetry: WorkerTelemetryConfig::default(),
     };
     let ok_msg = superaligned_worker::check::probe(&cfg_ok)
         .await
@@ -2439,7 +2429,6 @@ fn index_cfg(url: String, dir: PathBuf) -> WorkerConfig {
         usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: LearningConfig::default(),
-        telemetry: WorkerTelemetryConfig::default(),
     }
 }
 

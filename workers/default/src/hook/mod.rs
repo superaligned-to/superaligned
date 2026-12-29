@@ -225,7 +225,6 @@ pub struct ServeMeta {
     pub usefulness_signal: bool,
     pub curator: CuratorConfig,
     pub learning: crate::config::LearningConfig,
-    pub telemetry: Arc<crate::telemetry::WorkerTelemetry>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -3319,7 +3318,7 @@ impl Hooks {
         if let Some(ws) = scope.workspace {
             ev = ev.workspace(ws);
         }
-        let client = crate::telemetry::attach_traceparent(&self.client);
+        let client = self.client.clone();
         handle.spawn(async move {
             if let Err(e) = client.graphs().emit_event(&scope.graph, &ev).await {
                 eprintln!("superaligned-worker: injection event: {e}");
@@ -3349,7 +3348,7 @@ impl Hooks {
         if let Some(ws) = scope.workspace {
             ev = ev.workspace(ws);
         }
-        let client = crate::telemetry::attach_traceparent(&self.client);
+        let client = self.client.clone();
         handle.spawn(async move {
             if let Err(e) = client.graphs().emit_event(&scope.graph, &ev).await {
                 eprintln!("superaligned-worker: usefulness event: {e}");
@@ -3483,10 +3482,7 @@ impl Hooks {
             url.query_pairs_mut().append_pair("workspace", ws);
         }
         let limit = std::time::Duration::from_secs(2);
-        let mut req = http.get(url).timeout(limit);
-        if let Some(tp) = crate::telemetry::current_traceparent() {
-            req = req.header("traceparent", tp);
-        }
+        let req = http.get(url).timeout(limit);
         let sent = tokio::time::timeout(limit, self.meta.token.send(req)).await;
         let Ok(Ok(resp)) = sent else {
             return Vec::new();
@@ -3572,7 +3568,7 @@ impl Hooks {
             allow_group_dm,
             self.meta.strict_workspace,
         );
-        let client = crate::telemetry::attach_traceparent(&self.client);
+        let client = self.client.clone();
         let default_graph = self.routes.default_graph.as_str();
         let user_req = (!scope.is_group && scope.graph != default_graph)
             .then(|| req.clone().include_playbooks(false));
@@ -3810,7 +3806,7 @@ impl Hooks {
         memories.retain(|m| !stale_ids.contains(m.id.as_str()));
         inj.drop_ids(ItemKind::Memory, DropReason::Stale, dropped_ids);
         if !code_stale.is_empty() {
-            let client = crate::telemetry::attach_traceparent(&self.client);
+            let client = self.client.clone();
             let graph = scope.graph.clone();
             tokio::spawn(async move { mark_stale(&client, &graph, code_stale).await });
         }
@@ -3940,7 +3936,7 @@ impl Hooks {
         graph: &str,
         req: &Recall,
     ) -> (Vec<superaligned::RecalledMemory>, bool) {
-        let client = crate::telemetry::attach_traceparent(&self.client);
+        let client = self.client.clone();
         let graphs = client.graphs();
         match tokio::time::timeout(SESSION_INDEX_TIMEOUT, graphs.recall(graph, req)).await {
             Ok(Ok(res)) => {
@@ -4794,13 +4790,8 @@ fn callbacks(
         })
 }
 
-pub struct ServeListeners {
-    pub aclp: TcpListener,
-    pub metrics: Option<TcpListener>,
-}
-
 pub async fn serve(
-    listeners: ServeListeners,
+    listener: TcpListener,
     client: Client,
     routes: GraphRouter,
     buf: Arc<Buffer>,
@@ -4808,10 +4799,6 @@ pub async fn serve(
     meta: ServeMeta,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
-    let ServeListeners {
-        aclp: listener,
-        metrics: metrics_listener,
-    } = listeners;
     let public_addr = listener.local_addr().ok();
     let internal_listener = TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -4866,7 +4853,7 @@ pub async fn serve(
             .await;
     });
 
-    http_hooks::serve_front(listener, internal_addr, hooks, metrics_listener, shutdown).await;
+    http_hooks::serve_front(listener, internal_addr, hooks, shutdown).await;
 
     let _ = internal_stop.send(());
     let _ = internal_task.await;
@@ -5622,7 +5609,6 @@ mod tests {
                 usefulness_signal: true,
                 curator: CuratorConfig::default(),
                 learning: crate::config::LearningConfig::default(),
-                telemetry: crate::telemetry::WorkerTelemetry::disabled(),
             },
             anchors: Arc::default(),
         };

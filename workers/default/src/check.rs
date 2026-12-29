@@ -194,7 +194,6 @@ mod tests {
             usefulness_signal: true,
             curator: crate::config::CuratorConfig::default(),
             learning: crate::config::LearningConfig::default(),
-            telemetry: crate::telemetry::WorkerTelemetryConfig::default(),
         }
     }
 

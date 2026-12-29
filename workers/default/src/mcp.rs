@@ -70,10 +70,7 @@ impl Mcp {
 
     async fn rpc(&self, method: &str, params: Value) -> Result<Result<Value, RpcError>, String> {
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-        let mut req = self.http.post(&self.url).json(&body);
-        if let Some(tp) = crate::telemetry::current_traceparent() {
-            req = req.header("traceparent", tp);
-        }
+        let req = self.http.post(&self.url).json(&body);
         let sent = self.token.send(req).await;
         let token = self.token.stored();
         let res = sent.map_err(|e| {
@@ -172,10 +169,7 @@ impl Mcp {
     pub async fn fetch_ontology(&self, graph: &str) -> Result<Value, String> {
         let base = self.url.strip_suffix("/mcp").unwrap_or(&self.url);
         let url = format!("{base}/v1/graphs/{graph}/ontology");
-        let mut req = self.http.get(&url).timeout(Duration::from_secs(5));
-        if let Some(tp) = crate::telemetry::current_traceparent() {
-            req = req.header("traceparent", tp);
-        }
+        let req = self.http.get(&url).timeout(Duration::from_secs(5));
         let sent = self.token.send(req).await;
         let token = self.token.stored();
         let res = sent.map_err(|e| {

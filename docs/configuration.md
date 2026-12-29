@@ -213,7 +213,7 @@ sample_ratio = 1.0
 - `service_name`: OpenTelemetry `service.name` resource attribute (default `"superaligned-server"`).
 - `sample_ratio`: parent-based root trace sampling ratio in `[0.0, 1.0]` (default `1.0` when an OTLP endpoint is configured).
 
-Worker telemetry uses `[telemetry]` in `worker.toml` (`metrics_address`, `otlp_endpoint`, `service_name`, `sample_ratio`), `--metrics-listen <addr>`, or `SUPERALIGNED_WORKER_METRICS_ADDRESS` (default port `9465`) alongside standard `OTEL_*` variables. See [self-hosting.md](self-hosting.md#observability) for Docker Compose and Prometheus/Jaeger setup.
+See [self-hosting.md](self-hosting.md#observability) for Docker Compose and Prometheus/Jaeger setup.
 
 ## Authentication
 

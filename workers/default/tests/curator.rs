@@ -238,7 +238,6 @@ fn base_cfg(engine_url: &str, dir: &std::path::Path) -> WorkerConfig {
         usefulness_signal: true,
         curator: CuratorConfig::default(),
         learning: superaligned_worker::config::LearningConfig::default(),
-        telemetry: superaligned_worker::telemetry::WorkerTelemetryConfig::default(),
     }
 }
 

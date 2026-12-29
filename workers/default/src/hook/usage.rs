@@ -380,7 +380,7 @@ impl Hooks {
         if let Some(agent) = self.sessions.agent_id(session) {
             ev = ev.agent(agent);
         }
-        let client = crate::telemetry::attach_traceparent(&self.client);
+        let client = self.client.clone();
         handle.spawn(async move {
             if let Err(e) = client.graphs().emit_event(&scope.graph, &ev).await {
                 eprintln!("superaligned-worker: session usage: {e}");
