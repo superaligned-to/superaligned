@@ -632,6 +632,11 @@
         "description": "Return events with id strictly greater than this cursor (default 0)."
       },
       {
+        "name": "since",
+        "type": "string",
+        "description": "Return only events from this ISO-8601 time on."
+      },
+      {
         "name": "kind",
         "type": "string",
         "description": "Optional comma-separated event kind filter."

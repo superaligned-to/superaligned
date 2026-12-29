@@ -172,10 +172,11 @@ pub struct GraphEventRecord {
     pub payload: Value,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GraphEventQuery {
     pub reader: String,
     pub after_id: i64,
+    pub since: Option<f64>,
     pub kinds: Vec<String>,
     pub workspace: Option<String>,
     pub target_id: Option<String>,

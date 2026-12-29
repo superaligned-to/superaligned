@@ -1029,6 +1029,13 @@ impl Backend {
              from graph_events where id > $1 and (kind <> $2 or actor = $3)",
         );
         let mut params: Vec<&dyn Param> = vec![&query.after_id, &OWNER_ONLY_EVENT, &query.reader];
+        if let Some(since) = &query.since {
+            params.push(since);
+            sql.push_str(&format!(
+                " and at >= to_timestamp(${} / 1000)",
+                params.len()
+            ));
+        }
         let kinds = &query.kinds;
         if !kinds.is_empty() {
             params.push(kinds);

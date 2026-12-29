@@ -195,9 +195,10 @@ pub struct EmitEventResponse {
     pub updated_nodes: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListEventsQuery {
     pub after: Option<i64>,
+    pub since: Option<f64>,
     pub kinds: Vec<String>,
     pub workspace: Option<String>,
     pub target: Option<String>,
@@ -996,6 +997,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .list_graph_events(&GraphEventQuery {
                 reader: permit.actor().origin().principal,
                 after_id,
+                since: query.since,
                 kinds,
                 workspace,
                 target_id,

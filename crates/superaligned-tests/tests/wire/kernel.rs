@@ -701,6 +701,38 @@ async fn resumable_event_stream_cursor_and_per_graph_auth() {
 }
 
 #[tokio::test]
+async fn events_can_be_read_from_a_moment_on() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let mut sent = Vec::new();
+    for _ in 0..3 {
+        let body = json!({"kind": "session.usage"});
+        let resp = json_ok(port, None, "POST", "/v1/graphs/default/events", Some(body)).await;
+        sent.push(resp["event"].clone());
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let read = async |query: &str| {
+        let path = format!("/v1/graphs/default/events?kind=session.usage&{query}");
+        let page = json_ok(port, None, "GET", &path, None).await;
+        page["events"].as_array().cloned().unwrap_or_default()
+    };
+    let at = sent[1]["at"].as_str().unwrap_or_default();
+    assert_eq!(read(&format!("since={at}")).await, sent[1..]);
+    assert_eq!(
+        read(&format!("since={at}&after={}", sent[1]["id"])).await,
+        sent[2..]
+    );
+    assert_eq!(read("since=2020-01-01").await, sent);
+    assert!(read("since=9999-12-31T23:59:59-01:00").await.is_empty());
+
+    let path = "/v1/graphs/default/events?since=yesterday";
+    let bad = req(port, None, "GET", path, None).await;
+    assert_eq!(bad.status, 400);
+
+    live.stop().await;
+}
+
+#[tokio::test]
 async fn ontology_mechanisms_import_export_round_trip() {
     let (live, _dir) = start(json!({})).await;
     let port = live.port();
