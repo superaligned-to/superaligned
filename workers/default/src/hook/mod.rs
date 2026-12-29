@@ -3568,11 +3568,10 @@ impl Hooks {
             allow_group_dm,
             self.meta.strict_workspace,
         );
-        let client = self.client.clone();
         let default_graph = self.routes.default_graph.as_str();
         let user_req = (!scope.is_group && scope.graph != default_graph)
             .then(|| req.clone().include_playbooks(false));
-        let graphs = client.graphs();
+        let graphs = self.client.graphs();
         let recall_started = std::time::Instant::now();
         let (res, user_res) = tokio::join!(graphs.recall(&scope.graph, &req), async {
             match &user_req {
@@ -3936,8 +3935,7 @@ impl Hooks {
         graph: &str,
         req: &Recall,
     ) -> (Vec<superaligned::RecalledMemory>, bool) {
-        let client = self.client.clone();
-        let graphs = client.graphs();
+        let graphs = self.client.graphs();
         match tokio::time::timeout(SESSION_INDEX_TIMEOUT, graphs.recall(graph, req)).await {
             Ok(Ok(res)) => {
                 let degraded = res.telemetry.is_some_and(|t| t.vector_degraded);

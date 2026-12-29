@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use std::process::Command;
+use aclp_hooks::process::command;
 
 #[test]
 fn removed_metrics_settings_are_named_in_one_line_and_do_not_stop_the_worker() {
@@ -13,7 +13,7 @@ fn removed_metrics_settings_are_named_in_one_line_and_do_not_stop_the_worker() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
 
-    let out = Command::new(env!("CARGO_BIN_EXE_superaligned-worker"))
+    let out = command(env!("CARGO_BIN_EXE_superaligned-worker"))
         .args(["install", "claude-code", "--dry-run"])
         .args(["--metrics-listen", "127.0.0.1:9465", "--config"])
         .arg(&cfg)
