@@ -121,7 +121,7 @@ Use `supersede_by_key` only for attributes with one current value, such as `job_
 
 A `write` whose text already is a current memory stores nothing new and returns `deduplicated` with its `kept_id`. Memories named in `supersedes` are then replaced by that memory, and `superseded_ids` lists them.
 
-A correction of one memory (`supersedes` with one id and `supersession_cause: "correction"`) that has neither `entity_ref` nor `workspace` takes both from the memory it replaces, unless its `scope` is `user` or `org`.
+A correction of one memory (`supersedes` with one id and `supersession_cause: "correction"`) that has neither `entity_ref` nor `workspace` takes both from the memory it replaces, unless its `scope` is `user` or `org`. Without a `scope` of its own it also keeps a `user` or `org` scope of that memory.
 
 ```bash
 curl -fsS -X POST http://127.0.0.1:8787/v1/graphs/backend/apply \

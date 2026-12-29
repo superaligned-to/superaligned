@@ -1586,6 +1586,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let kept = |k: &str| old.as_ref()?.frontmatter.get(k)?.as_str();
         let entity_ref = op.entity_ref.as_deref().or_else(|| kept("entityRef"));
         let workspace = op.workspace.as_deref().or_else(|| kept("workspace"));
+        let scope = op
+            .scope
+            .as_deref()
+            .or_else(|| kept("scope").filter(|s| ["user", "org"].contains(s)));
 
         let mut envelope = compose_memory_envelope_in(
             &MemoryWriteInput {
@@ -1617,7 +1621,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 actor: Some(actor.clone()),
                 origin,
                 status: op.status,
-                scope: op.scope.clone(),
+                scope: scope.map(str::to_owned),
                 corroborations: op.corroborations.clone(),
                 consolidated: op.consolidated,
                 ..MemoryWriteInput::default()
