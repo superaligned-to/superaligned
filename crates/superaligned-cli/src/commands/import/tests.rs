@@ -2037,3 +2037,41 @@ async fn a_checkpoint_without_a_server_still_counts_as_imported() {
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[tokio::test]
+async fn a_file_imported_under_one_cloud_address_counts_for_the_other() {
+    let sys = temp_sys("cloud-addresses");
+    let note = Path::new(&sys.home).join("note.md");
+    std::fs::write(&note, "Deploy on Tuesdays.").unwrap_or_else(|e| panic!("{e}"));
+    let entry = CheckpointEntry {
+        sha256: sha256_hex("Deploy on Tuesdays."),
+        graph: "default".to_owned(),
+        imported_at: "2026-12-01T00:00:00Z".to_owned(),
+        written: vec!["old-id".to_owned()],
+        shared: Vec::new(),
+    };
+    let key = format!(
+        "https://app.superaligned.to file:{}",
+        canonical_string(&note)
+    );
+    save_checkpoint(
+        &checkpoint_path(&sys.home),
+        &CheckpointMap::from([(key, entry)]),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    for (url, skipped) in [
+        ("https://app.superaligned.to", 1),
+        ("https://platform.superaligned.to", 1),
+        ("https://staging.superaligned.to", 0),
+    ] {
+        let note = note.display().to_string();
+        let argv = strs(&[&note, "--url", url, "--no-model", "--dry-run"]);
+        let res = run_import(&argv, None, &sys).await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        let line = format!("skipped (already imported): {skipped}");
+        assert!(res.out.contains(&line), "{url}: {:?}", res.out);
+    }
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}

@@ -4,7 +4,7 @@ use std::path::Path;
 use serde_json::Value;
 use superaligned_engine::core::compat::{Env, env_value_for};
 
-use crate::cloud::{active, is_cloud_url, same_origin};
+use crate::cloud::{active, is_cloud_url, same_cloud_origin};
 use crate::install_paths::mcp_binary_path;
 
 pub const HARNESS_IDS: [&str; 24] = [
@@ -341,7 +341,7 @@ fn bridge_entry(harness: &str, url: Option<&str>) -> Value {
 fn cloud_entry(opts: &InstallOpts, mcp_url: &str) -> Value {
     let harness = opts.harness.as_str();
     if BRIDGED.contains(&harness) {
-        let in_use = active(&opts.home).is_some_and(|p| same_origin(&p.url, &opts.url));
+        let in_use = active(&opts.home).is_some_and(|p| same_cloud_origin(&p.url, &opts.url));
         return bridge_entry(harness, (!in_use).then_some(opts.url.as_str()));
     }
     let mut entry = mcp_entry(harness, mcp_url, None);

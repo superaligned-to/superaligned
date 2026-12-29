@@ -10,7 +10,9 @@ use superaligned_engine::core::compat::{env_value, state_dir};
 use superaligned_migrate::operations_hash;
 
 use crate::args::has;
-use crate::cloud::{Bearer, origin_of, same_cloud_origin, send_failure};
+use crate::cloud::{
+    Bearer, LEGACY_CLOUD_URL, is_personal_cloud_origin, origin_of, same_cloud_origin, send_failure,
+};
 use crate::commands::export::{is_pack, run_pack_import};
 use crate::commands::service::find_worker_binary;
 use crate::commands::tool::{base_of, token_of};
@@ -1149,6 +1151,9 @@ impl ExecutionMode {
 
     fn server(&self) -> String {
         let (Self::Worker { server_url, .. } | Self::Passthrough { server_url, .. }) = self;
+        if is_personal_cloud_origin(server_url) {
+            return LEGACY_CLOUD_URL.to_owned();
+        }
         origin_of(server_url).unwrap_or_else(|_| server_url.clone())
     }
 }

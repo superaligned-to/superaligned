@@ -2166,6 +2166,24 @@ mod tests {
         assert_eq!(res.exit_code, 0, "{:?}", res.err);
         assert_eq!(entry(), serde_json::json!(["mcp", "roo-code"]));
 
+        std::fs::write(
+            crate::cloud::cloud_config_path(&sys.home),
+            serde_json::json!({
+                "url": crate::cloud::LEGACY_CLOUD_URL,
+                "token": "sa_desktop_bridge",
+            })
+            .to_string(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        for url in [
+            crate::cloud::LEGACY_CLOUD_URL,
+            crate::cloud::DEFAULT_CLOUD_URL,
+        ] {
+            let res = run_install(None, &args(&["roo-code", "--url", url]), &sys);
+            assert_eq!(res.exit_code, 0, "{:?}", res.err);
+            assert_eq!(entry(), serde_json::json!(["mcp", "roo-code"]), "{url}");
+        }
+
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 

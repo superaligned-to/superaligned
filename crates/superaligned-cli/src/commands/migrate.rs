@@ -554,7 +554,8 @@ async fn run_migrate_cloud(
                     return fail_migrate(&e, Some(&cp.run_id), parsed.ndjson_out, ndjson_lines);
                 }
             };
-            if valid_flag != cp_target_url {
+            if cloud::canonical_cloud_url(&valid_flag) != cloud::canonical_cloud_url(&cp_target_url)
+            {
                 let err = MigrateError::InvalidArgument {
                     message: format!(
                         "--url {valid_flag} does not match checkpoint target {cp_target_url}"
@@ -944,6 +945,7 @@ mod tests {
     use aclp_hooks::cloud::now_secs;
     use serde_json::Value;
     use superaligned_engine::core::compat::Env;
+    use superaligned_migrate::{CHECKPOINT_VERSION, MigrationCheckpoint, save_checkpoint};
 
     use super::*;
     use crate::args::strs;
@@ -1112,6 +1114,45 @@ mod tests {
         let created = |r: &&String| r.starts_with("POST /v1/graphs ");
         assert_eq!(sent.iter().filter(created).count(), 1);
 
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn a_resume_accepts_both_production_addresses_and_no_other() {
+        let home = std::env::temp_dir().join(format!("sa-migrate-{}", uuid::Uuid::new_v4()));
+        let sys = Sys {
+            home: home.to_string_lossy().into_owned(),
+            cwd: home.to_string_lossy().into_owned(),
+            env: Env::new(),
+        };
+        let dir = default_checkpoint_dir(&sys.home);
+        for saved in [cloud::LEGACY_CLOUD_URL, cloud::DEFAULT_CLOUD_URL] {
+            let checkpoint = MigrationCheckpoint {
+                version: CHECKPOINT_VERSION,
+                run_id: "mig_address".to_owned(),
+                created_at: "2026-12-01T00:00:00Z".to_owned(),
+                updated_at: "2026-12-01T00:00:00Z".to_owned(),
+                source_url: "http://127.0.0.1:8787".to_owned(),
+                target_url: saved.to_owned(),
+                include_candidates: false,
+                include_history: false,
+                scrub_pii: false,
+                batch_size: 100,
+                completed: false,
+                graphs: Vec::new(),
+            };
+            save_checkpoint(&dir, &checkpoint).unwrap_or_else(|e| panic!("{e}"));
+            for (url, exit_code) in [
+                (cloud::LEGACY_CLOUD_URL, 0),
+                (cloud::DEFAULT_CLOUD_URL, 0),
+                ("https://staging.superaligned.to", 1),
+                ("https://memory.example", 1),
+            ] {
+                let argv = strs(&["--resume", "--dry-run", "--url", url]);
+                let res = run_migrate_cloud(&argv, None, &sys).await;
+                assert_eq!(res.exit_code, exit_code, "{saved} {url}: {:?}", res.err);
+            }
+        }
         let _ = std::fs::remove_dir_all(&home);
     }
 
