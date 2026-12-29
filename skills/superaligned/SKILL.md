@@ -15,10 +15,10 @@ Superaligned gives you a memory that lasts between sessions and is shared with t
 
 Setup downloads a program, starts a background service, and can change the config of the user's other AI tools. Tell the user what will happen and wait for a yes before you run any of it.
 
-- **Tools only:** the agent can look up and save memories when it decides to. Nothing reads the conversation in the background. This is the default choice, use `--mcp-only`.
+- **Tools only:** the agent can look up and save memories when it decides to. Nothing reads the conversation in the background. This is the default choice, use `--tools-only`.
 - **Tools and hooks:** prompts, replies and tool results also go to the local worker, which saves memories from them, and matching memories are added to prompts. This skill doesn't turn it on. If the user wants it, explain this to them and point them to the [setup docs](https://github.com/superaligned-to/superaligned/tree/main/docs).
 
-Memories are stored on the user's machine unless they choose Personal Cloud. If a model provider is set for the worker, session text is sent to that provider so it can pick out memories. With `passthrough` no model is called. `superaligned worker status` shows which one is set.
+Memories are stored on the user's machine unless they choose Personal Cloud. If a model provider is set for the worker, session text is sent to that provider so it can pick out memories. With `passthrough` no model is called. `superaligned status` shows which one is set.
 
 ## Quick Install
 
@@ -28,21 +28,20 @@ Install the `superaligned` CLI, provision local PostgreSQL 18 (Docker-free and i
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
 export PATH="$HOME/.local/bin:$PATH"
 superaligned init --yes
-superaligned service install
-superaligned connect --all --mcp-only
+superaligned start
+superaligned connect --all --tools-only
 ```
 
-Preview the config changes first with `superaligned connect --all --mcp-only --dry-run`.
+Preview the config changes first with `superaligned connect --all --tools-only --dry-run`.
 
-Verify the engine, worker, and effective feature toggles (`~/.superaligned/worker.toml`):
+Verify that it runs:
 
 ```bash
 curl -fsS http://127.0.0.1:8787/healthz
 curl -fsS http://127.0.0.1:8787/readyz
 superaligned graph list
-superaligned graph stats
-superaligned worker status
-superaligned config show
+superaligned graph show
+superaligned status
 ```
 
 For authenticated servers (`auth_mode = "tokens"`), export `SUPERALIGNED_TOKEN` before running `superaligned connect` or CLI commands.
@@ -73,7 +72,7 @@ When token authentication is enabled, include `"headers": { "Authorization": "Be
 Connect the memory tools. This reads no conversations and changes no prompts:
 
 ```bash
-superaligned connect openclaw --mcp-only
+superaligned connect openclaw --tools-only
 ```
 
 There is also a native plugin, `@superaligned/openclaw`, for automatic memory. It sends tool results to the local worker and, with the user's permission in the OpenClaw config, reads prompts and replies and adds matching memories to prompts. The user installs it and sets those permissions themselves: see the [plugin README](https://github.com/superaligned-to/superaligned/tree/main/plugins/openclaw).
@@ -85,7 +84,7 @@ To bring existing OpenClaw markdown files and sessions into Superaligned, ask th
 Connect the memory tools over Streamable HTTP MCP:
 
 ```bash
-superaligned connect hermes --mcp-only
+superaligned connect hermes --tools-only
 ```
 
 ### ZeroClaw
@@ -143,25 +142,23 @@ Add Superaligned to OpenHands `settings.json` MCP configuration.
 
 ### Generic CLI Agents
 
-Any agent with shell access can call the `superaligned` CLI directly without MCP: use `remember`, `memory`, `entity`, and `config` for structured operations without hand-crafting raw JSON, or `graph` for low-level graph batches:
+Any agent with shell access can call the `superaligned` CLI directly without MCP: `recall`, `search`, `remember`, `correct`, `forget`, `list` and `show` need no JSON, and `graph apply` takes a batch of changes:
 
 ```bash
-superaligned recall "How do we deploy services?" --workspace backend
-superaligned remember "Deploy services with zero-downtime rolling updates." --type procedure --about service:api --workspace backend
-superaligned memory list --about service:api --limit 10
-superaligned memory correct mem-1 "Deploy services with blue-green cutovers."
+superaligned recall "How do we deploy services?" --project backend
+superaligned remember "Deploy services with zero-downtime rolling updates." --type procedure --about service:api --project backend
+superaligned list --about service:api --limit 10
+superaligned correct mem-1 "Deploy services with blue-green cutovers."
 superaligned entity add project backend --attr owner=platform
-superaligned config show
-superaligned config enable curator --restart
-superaligned graph stats
-superaligned graph search lexical "rolling updates" --limit 5
-superaligned graph traverse node-1 --max-hops 2
+superaligned graph show
+superaligned search "rolling updates" --limit 5
+superaligned show mem-1 --related
 superaligned graph apply '[{"op":"write","content":"Deploy services with rolling updates.","category":"procedure","origin":"explicit"}]'
-superaligned worker status
+superaligned status
 superaligned import openclaw
 ```
 
-Worker retrieval, injection, and async curator settings live in `~/.superaligned/worker.toml` and can be toggled with `superaligned config show|enable|disable|set|reset`.
+The user can change settings with `superaligned config`. Do not change them on your own.
 
 ## Multi-Graph Workflow
 
@@ -180,8 +177,8 @@ Common multi-graph commands:
 superaligned graph list
 superaligned graph create ops --use
 superaligned graph use ops
-superaligned graph current
-superaligned graph stats
+superaligned graph use
+superaligned graph show
 ```
 
 ## Schema Profiles
@@ -195,8 +192,8 @@ When creating a graph (`graph_create` or `superaligned graph create`), select a 
 
 Inspect, bind, or update a graph's schema at runtime:
 
-- `schema_get` / `superaligned graph schema get`
-- `schema_bind` / `superaligned graph schema bind`
+- `schema_get` / `superaligned graph schema show`
+- `schema_bind` / `superaligned graph schema use`
 - `schema_import` / `superaligned graph schema import`
 
 ## Concrete Recall and Write Rules
@@ -204,9 +201,9 @@ Inspect, bind, or update a graph's schema at runtime:
 ### When to Recall
 
 1. Call `recall` (or `superaligned recall "<question>"`) before answering questions about past architectural decisions, user preferences, deployment details, project history, or prior commitments.
-2. Name the project with `project` (`--workspace <ws>`, `workspace` in the full list). By default `strictWorkspace` is `true`: facts and decisions of other projects are left out, while global memories, preferences, principles and corrections of every project stay in. Pass `strictWorkspace: false` (`--strict-workspace=false`) to fall back to a soft same-workspace ranking boost when searching across projects.
+2. Name the project with `project` (`--project <name>`, `workspace` in the full list). By default `strictWorkspace` is `true`: facts and decisions of other projects are left out, while global memories, preferences, principles and corrections of every project stay in. Pass `strictWorkspace: false` (`--strict-workspace=false`) to fall back to a soft same-workspace ranking boost when searching across projects.
 3. Tune the minimum relevance threshold with `minRelevance` (`--min-relevance <0..1>`, default `0.42`; pass `0` to disable threshold filtering when you want broader recall), and pass `includeArchived: true` (`--include-archived`) only when inspecting retired or archived memories.
-4. Call `graph_stats` (or `superaligned graph stats`) for an overview of live node and edge counts grouped by type.
+4. Call `graph_stats` (or `superaligned graph show`) for an overview of live node and edge counts grouped by type.
 5. Call `search` when you know the words: names, identifiers, repository names, or error strings.
 6. Call `list` (with `about`, `project`, `type`, or `updated_after`) for the newest memories, and `get` to open one memory by id together with what it is linked to.
 7. Call `neighbors` from a node id or seed list to walk further than one link, and `list` with `kind: "edges"` or `where` for other queries.
@@ -214,8 +211,8 @@ Inspect, bind, or update a graph's schema at runtime:
 
 ### When and How to Write
 
-1. Persist durable knowledge with `remember` (or from the CLI via `superaligned remember`, `superaligned memory`, `superaligned entity`): architectural decisions, explicit user preferences, recurring procedures, factual corrections, and project commitments.
+1. Persist durable knowledge with `remember` (or from the CLI via `superaligned remember`): architectural decisions, explicit user preferences, recurring procedures, factual corrections, and project commitments.
 2. Look first (`recall` or `search`), so you correct an outdated memory instead of adding a second one. `remember` skips an exact repeat by itself.
 3. Use `update`, `link`, `retract`, `entity_create`, and `entity_close` for single-step mutations, or `batch` for atomic multi-operation writes with `if_absent_by_hash`, `supersede_by_key`, `$ref_id` cross-references, and `idempotency_key` for safe retries. Use `supersede_by_key` only for attributes that hold one current value: it retires every older memory with the same entity, workspace, and exact attribute keys, whatever its value. For attributes that hold several values, add one with a plain write and replace or remove one by memory id with `correct` or `retract`.
-4. Use `correct` (or `superaligned memory correct <old_id> <new_content>`) when superseding previously stored facts so the replacement memory, `corrects` edge, and retraction happen atomically and bitemporal history stays auditable. The new memory keeps the type, project and topic of the old one.
+4. Use `correct` (or `superaligned correct <old_id> <new_content>`) when superseding previously stored facts so the replacement memory, `corrects` edge, and retraction happen atomically and bitemporal history stays auditable. The new memory keeps the type, project and topic of the old one.
 5. Never write secrets, API keys, bearer tokens, passwords, raw stack dumps, or transient small talk to any graph.

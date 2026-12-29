@@ -28,7 +28,7 @@ Install and start Superaligned on the NanoClaw host:
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
 export PATH="$HOME/.local/bin:$PATH"
 superaligned init --yes
-superaligned service install
+superaligned start
 ```
 
 Verify host health:
