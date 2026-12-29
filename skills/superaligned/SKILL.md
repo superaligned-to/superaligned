@@ -22,7 +22,7 @@ Memories are stored on the user's machine unless they choose Personal Cloud. If 
 
 ## Quick Install
 
-Install the `superaligned` CLI, provision local PostgreSQL 18 (Docker-free and idempotent), start the background service on `127.0.0.1:8787`, and auto-connect detected harnesses:
+Install the `superaligned` CLI, set up a local database (no Docker needed, safe to run again), start the background service on `127.0.0.1:8787`, and auto-connect detected harnesses:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
@@ -162,7 +162,7 @@ The user can change settings with `superaligned config`. Do not change them on y
 
 ## Multi-Graph Workflow
 
-Isolate projects, teams, or environments in separate named graphs. Each graph has its own schema of node and edge types, revision counter, and token scopes, stored in its own PostgreSQL schema.
+Isolate projects, teams, or environments in separate named graphs. Each graph has its own schema of node and edge types, revision counter, and token scopes, stored in its own database schema.
 
 Graph selection precedence:
 
