@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +29,10 @@ pub struct GraphPlanSummary {
     pub local_edges: usize,
     pub already_on_cloud_edges: usize,
     pub new_edges: usize,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unknown_node_types: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unknown_edge_types: BTreeMap<String, usize>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

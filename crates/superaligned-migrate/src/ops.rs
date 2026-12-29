@@ -770,6 +770,45 @@ pub fn diff_graph_data(
     }
 }
 
+fn count_kinds<'a>(kinds: impl Iterator<Item = &'a String>) -> BTreeMap<String, usize> {
+    let mut out = BTreeMap::new();
+    for kind in kinds {
+        *out.entry(kind.clone()).or_default() += 1;
+    }
+    out
+}
+
+#[must_use]
+pub fn types_missing_in(
+    schema: &Value,
+    data: &PreparedGraphData,
+) -> (BTreeMap<String, usize>, BTreeMap<String, usize>) {
+    let names = |key: &str, kind: Option<&str>| -> HashSet<&str> {
+        schema[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| kind.is_none() || t["kind"].as_str() == kind)
+            .filter_map(|t| t["name"].as_str())
+            .collect()
+    };
+    let nodes = names("node_types", None);
+    let categories = names("node_types", Some("category"));
+    let edges = names("edge_types", None);
+    if nodes.is_empty() && edges.is_empty() {
+        return Default::default();
+    }
+    let entities = data.entities.iter().map(|n| &n.kind);
+    let memories = data.memories.iter().map(|m| &m.kind);
+    let links = data.edges.iter().map(|e| &e.kind);
+    (
+        count_kinds(entities.filter(|k| !nodes.contains(k.as_str())).chain(
+            memories.filter(|k| !categories.is_empty() && !categories.contains(k.as_str())),
+        )),
+        count_kinds(links.filter(|k| !edges.contains(k.as_str()))),
+    )
+}
+
 #[must_use]
 pub fn next_byte_bounded_batch_end(
     ops: &[Value],

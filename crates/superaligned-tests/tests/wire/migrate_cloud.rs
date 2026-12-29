@@ -641,6 +641,13 @@ async fn migrate_cloud_full_lossless_dry_run_and_idempotent() {
     assert_eq!(second_dry_json["total_new_entities"], json!(0));
     assert_eq!(second_dry_json["total_new_memories"], json!(0));
     assert_eq!(second_dry_json["total_new_edges"], json!(0));
+    let planned = second_dry_json["graphs"].as_array();
+    assert!(
+        planned.into_iter().flatten().all(|g| {
+            g.get("unknown_node_types").is_none() && g.get("unknown_edge_types").is_none()
+        }),
+        "{second_dry_json}"
+    );
 
     let second_run = main_fn(
         &strs(&[
