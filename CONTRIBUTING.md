@@ -38,7 +38,8 @@ pnpm check:all
 ```
 
 It runs formatting and lint, builds, Rust docs, structural guards, advisories
-and the Rust tests against that database. Run it as a normal user.
+for the workspace and the worker, and the Rust tests against that database. Run
+it as a normal user.
 `pnpm format` applies the formatters; `pnpm check:format` never writes.
 
 Three tests start the built-in local database and rename an old one. They need

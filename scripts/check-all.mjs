@@ -30,6 +30,22 @@ function checkSteps() {
     },
     { name: "structural-guards", command: ["pnpm", "check:guards"] },
     { name: "advisories-and-licenses", command: ["cargo", "deny", "check"] },
+    {
+      name: "worker-advisories-and-licenses",
+      command: [
+        "cargo",
+        "deny",
+        "--manifest-path",
+        "workers/default/Cargo.toml",
+        "--config",
+        "deny.toml",
+        "--locked",
+        "check",
+        "advisories",
+        "licenses",
+        "sources",
+      ],
+    },
     { name: "guard-tests", command: ["pnpm", "test:guards"] },
     { name: "rust-test", command: ["cargo", "test", "--workspace", "--locked"] },
   ];
