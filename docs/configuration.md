@@ -12,26 +12,22 @@ listen_port = 8787
 ```bash
 superaligned init
 superaligned config show
-superaligned embeddings status
-superaligned consolidate
-superaligned playbooks list
-superaligned events list
-superaligned serve
+superaligned start
+superaligned status
 superaligned doctor
+superaligned tidy
 ```
 
 - `superaligned init`: interactive setup on this computer or in Superaligned Cloud, writing `~/.superaligned/config.toml` and `worker.toml` (pass `--yes` for local defaults).
-- `superaligned config show`: inspect effective engine and worker feature toggles.
-- `superaligned embeddings status`: check optional semantic embeddings coverage.
-- `superaligned consolidate`: run an idempotent memory consolidation and dormancy pass.
-- `superaligned playbooks [list|show|verify|stale|remove|duplicates|merge|reuse|export-skills]`: inspect, verify, stale, remove, find and merge likely duplicates, measure cross-harness reuse for, and export structured playbooks.
-- `superaligned events [emit|list]`: emit durable graph events that fold schema signals, or stream the resumable event log.
-- `superaligned serve`: run the local server.
+- `superaligned config show`: the settings a person changes most; `--all` shows every setting.
+- `superaligned start`: run Superaligned in the background; `superaligned start --here` runs the server in this terminal.
+- `superaligned status`: where memories are kept, what runs, and whether embeddings are on.
 - `superaligned doctor`: check the local setup.
+- `superaligned tidy`: confirm what was learned more than once, join repeats, pause what is out of date, and offer to erase leftovers and join playbooks that are the same.
 
 Every config file of a local install is TOML:
 
-- Engine config: `config.toml` (default `./config.toml` or `~/.superaligned/config.toml`, override with `--config <path>` on any command). A `~/.superaligned/bfm.toml` left by a release before 0.6 is renamed to `~/.superaligned/config.toml` when that file is absent, and a background service still pointing at it is reinstalled with the new path on the next `superaligned update` or `superaligned service restart`; a `./bfm.toml` in the working directory is no longer read, so rename it to `config.toml` or pass `--config`.
+- Engine config: `config.toml` (default `./config.toml` or `~/.superaligned/config.toml`, override with `--config <path>` on any command). A `~/.superaligned/bfm.toml` left by a release before 0.6 is renamed to `~/.superaligned/config.toml` when that file is absent, and a background service still pointing at it is reinstalled with the new path on the next `superaligned update` or `superaligned start --again`; a `./bfm.toml` in the working directory is no longer read, so rename it to `config.toml` or pass `--config`.
 - Worker config: `~/.superaligned/worker.toml` (override with `--worker-config <path>` or `SUPERALIGNED_WORKER_CONFIG`). Set `holdout_rate` (off by default, at most `0.5`) to withhold injected context from that share of sessions and compare them with treated sessions in `superaligned events usage`, and set `usefulness_signal = false` (`SUPERALIGNED_USEFULNESS_SIGNAL=false`) to disable per-session `memory.usefulness` verdicts. Manage retrieval, mid-turn injection, deduplication, and async curator settings with `superaligned config show|enable|disable|set|reset`; see [worker.md](worker.md#configuration) for every key. Graph routing and workspace scoping follow the [memory scope model](memory-scope.md).
 
 The CLI also stores the selected active graph name in `~/.superaligned/graph` (set via `superaligned graph use <name>` or `superaligned graph create <name> --use`, overridden by `SUPERALIGNED_GRAPH` or `--graph <name>`). Client CLI calls also read `SUPERALIGNED_URL` and `SUPERALIGNED_TOKEN` from the environment. Settings live in `config.toml`, `worker.toml`, and the environment only.
@@ -42,7 +38,7 @@ The CLI also stores the selected active graph name in `~/.superaligned/graph` (s
 
 ## Schemas
 
-Each named graph in Superaligned is isolated in its own PostgreSQL schema and has its own versioned schema of node and edge types. When a graph is created via `POST /v1/graphs`, you bind its schema to `"default"`, `"none"` (schema-free), `"metamodel"`, or another graph (`{"graph": "<name>", "revision": <n>}`). After creation, inspect or replace any graph's schema via `superaligned graph schema get|import` (YAML) or `GET /v1/graphs/{graph}/schema` and `POST /v1/graphs/{graph}/schema/import` (HTTP JSON); see [schemas/README.md](schemas/README.md) and [api.md](api.md#schemas).
+Each named graph in Superaligned is isolated in its own PostgreSQL schema and has its own versioned schema of node and edge types. When a graph is created via `POST /v1/graphs`, you bind its schema to `"default"`, `"none"` (schema-free), `"metamodel"`, or another graph (`{"graph": "<name>", "revision": <n>}`). After creation, inspect or replace any graph's schema via `superaligned graph schema show|import` (YAML) or `GET /v1/graphs/{graph}/schema` and `POST /v1/graphs/{graph}/schema/import` (HTTP JSON); see [schemas/README.md](schemas/README.md) and [api.md](api.md#schemas).
 
 At startup Superaligned imports the bundled `default` schema into a graph stored as `ontology_default`, if it is absent, and binds the `default` graph to it. It defines:
 
@@ -66,12 +62,12 @@ The composite shorthand (`role: composite`, `role: composite_item`, and composit
 
 Superaligned tells agents when to use memory in four places. Each one is short and can be switched off:
 
-| Nudge                                                                                                                                                                                                                                      | Default | Flag                                                                                                              |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- | ----------------------------------------------------------------------------------------------------------------- |
-| Rules block written by `superaligned connect <harness>` (for example `~/.claude/rules/superaligned.md`): five lines on when to call `recall`, `search`, `remember`, `correct`, and `playbook_report`                                       | on      | `superaligned connect <harness> --no-instructions` skips it; `superaligned disconnect <harness>` removes it       |
-| Session-start orientation block from the worker, with the same triggers                                                                                                                                                                    | on      | `session_instructions` in `worker.toml` (`--session-instructions`, `SUPERALIGNED_SESSION_INSTRUCTIONS`)           |
-| Session-start memory index: names of active playbooks for the workspace and global ones plus up to 3 workspace decisions, from the routed graph and `default_graph`, at most 150 estimated tokens, steps loaded on demand through `recall` | on      | `playbook_index` in `worker.toml` (`--playbook-index`, `SUPERALIGNED_PLAYBOOK_INDEX`)                             |
-| Claude Code skills from verified playbooks                                                                                                                                                                                                 | off     | Run `superaligned playbooks export-skills [--min-verified 1] [--out .claude/skills] [--workspace <name>]` by hand |
+| Nudge                                                                                                                                                                                                                                      | Default | Flag                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------- | ------------------------------------------------------------------------------------------------------- |
+| Rules block written by `superaligned connect <agent>` (for example `~/.claude/rules/superaligned.md`): five lines on when to call `recall`, `search`, `remember`, `correct`, and `playbook_report`                                       | on      | `superaligned connect <agent> --no-rules` skips it; `superaligned disconnect <harness>` removes it    |
+| Session-start orientation block from the worker, with the same triggers                                                                                                                                                                    | on      | `session_instructions` in `worker.toml` (`--session-instructions`, `SUPERALIGNED_SESSION_INSTRUCTIONS`) |
+| Session-start memory index: names of active playbooks for the workspace and global ones plus up to 3 workspace decisions, from the routed graph and `default_graph`, at most 150 estimated tokens, steps loaded on demand through `recall` | on      | `playbook_index` in `worker.toml` (`--playbook-index`, `SUPERALIGNED_PLAYBOOK_INDEX`)                   |
+| Claude Code skills from verified playbooks                                                                                                                                                                                                 | off     | Run `superaligned playbook export [--min-verified 1] [--out .claude/skills] [--project <name>]` by hand |
 
 The MCP descriptions of the tools say what each one is for and when to use it. They are part of `tools/list` and have no switch.
 
@@ -87,12 +83,12 @@ Superaligned stores everything in the PostgreSQL database named by `database_url
 
 Locally, `superaligned init` provisions plain PostgreSQL 18 under `~/.superaligned/` by default (Docker-free), or pass `--docker` to run PostgreSQL in Docker (container `superaligned-postgres`, volume `superaligned-pg`, `127.0.0.1:54329`; a `bfm-postgres` container from a release before 0.6 is renamed and keeps its `bfm-pg` volume, while a leftover `bfm-pg` volume without its container is not reused) and writes `database_url`. Everywhere else, pass `--database-url <url>` or set `database_url` to your server's URL.
 
-Both local setups use role `memory` and database `superaligned`. A local cluster or container left by a release before 0.6 has role `bfm` renamed to `memory` and database `bfm` renamed to `superaligned`; Superaligned Desktop's `superaligned` role is never renamed, but its `superaligned` schema lives in the same database and moves with it. Desktop releases that fall back to the fixed role `bfm` and database `bfm` cannot use that fallback once the names change, so update Superaligned Desktop to a release that accepts role `memory` and database `superaligned` before or together with this upgrade. PostgreSQL renames a database only while no other session uses it, so when another client such as Superaligned Desktop is connected, `superaligned serve` keeps using `bfm` and tries again on its next start, for both the managed cluster and the container. Once the role or database is renamed, `superaligned serve` rewrites only `database_url` in `config.toml` to the new names and keeps the rest of the file.
+Both local setups use role `memory` and database `superaligned`. A local cluster or container left by a release before 0.6 has role `bfm` renamed to `memory` and database `bfm` renamed to `superaligned`; Superaligned Desktop's `superaligned` role is never renamed, but its `superaligned` schema lives in the same database and moves with it. Desktop releases that fall back to the fixed role `bfm` and database `bfm` cannot use that fallback once the names change, so update Superaligned Desktop to a release that accepts role `memory` and database `superaligned` before or together with this upgrade. PostgreSQL renames a database only while no other session uses it, so when another client such as Superaligned Desktop is connected, `superaligned start --here` keeps using `bfm` and tries again on its next start, for both the managed cluster and the container. Once the role or database is renamed, `superaligned start --here` rewrites only `database_url` in `config.toml` to the new names and keeps the rest of the file.
 
-| Key                    | Default | Meaning                                                                   |
-| ---------------------- | ------- | ------------------------------------------------------------------------- |
-| `pg_pool_max`          | `10`    | Largest PostgreSQL connection pool, 4 to 1000; read-only                  |
-| `http_max_connections` | `64`    | Open HTTP connections `superaligned serve` accepts, 1 to 65535; read-only |
+| Key                    | Default | Meaning                                                                          |
+| ---------------------- | ------- | -------------------------------------------------------------------------------- |
+| `pg_pool_max`          | `10`    | Largest PostgreSQL connection pool, 4 to 1000; read-only                         |
+| `http_max_connections` | `64`    | Open HTTP connections `superaligned start --here` accepts, 1 to 65535; read-only |
 
 `superaligned-server` (the Docker image binary) reads environment variables instead of a config file. Secrets are `SUPERALIGNED_DATABASE_URL` and `SUPERALIGNED_ADMIN_TOKEN`. See [self-hosting.md](self-hosting.md) for the container deployment guide.
 
@@ -141,7 +137,7 @@ When total estimated projection memory exceeds the budget, the least recently us
 
 Semantic embeddings are strictly optional and disabled by default (`enabled = false`). Vectors are stored as packed `f16` `BYTEA` rows in PostgreSQL. When the database offers the `vector` extension, the server installs it, mirrors each vector into a `halfvec` column and searches a per-model HNSW index. Otherwise, including the bundled PostgreSQL used by the CLI and Desktop, the server keeps the vectors of recently searched graphs in memory, reloads what changed and scores them exactly, so plain PostgreSQL 18 is enough. Nothing needs configuring either way. Vector hits are fused with BM25 under a semantic cosine similarity floor. Memories and named entities are both embedded in the background: after a save the server looks for missing vectors among the changed memories, and it checks the whole graph at start and every 10 minutes. Any timeout or unreachable endpoint fails open to pure BM25. The provider embeds the query while the server searches by keyword. Each open graph also keeps the vectors of its last 128 query texts in memory for up to an hour, so a repeated text needs no provider call. The texts themselves are not kept, only a hash of each.
 
-Configure via `superaligned init --embeddings ollama|openai`, `superaligned embeddings setup`, or `[embeddings]` in `config.toml`:
+Configure via `superaligned init --embeddings ollama|openai`, `superaligned config embeddings setup`, or `[embeddings]` in `config.toml`:
 
 ```toml
 [embeddings]
@@ -164,7 +160,7 @@ superaligned doctor
 
 - The model is a 639 MB download. While loaded it uses about 1.1 GB of memory, and Ollama unloads it after 5 idle minutes.
 - `superaligned init --embeddings ollama` checks both. In a terminal it offers to download a missing model. With `--yes` or without a terminal it prints the `ollama pull` command and downloads nothing.
-- If `config.toml` already exists, use `superaligned embeddings setup --mode ollama --restart` instead of `init`. It checks both too and never downloads.
+- If `config.toml` already exists, use `superaligned config embeddings setup --mode ollama --restart` instead of `init`. It checks both too and never downloads.
 
 Settings:
 
@@ -175,7 +171,7 @@ Settings:
 - `timeout_ms`: optional interactive query budget (`20000` ms default, with bounded retries on transient failures).
 - `min_cosine`: semantic similarity floor in `[0.0, 1.0]` (`0.48` default for `qwen3-embedding`, `0.38` for other models).
 
-Set `SUPERALIGNED_EMBEDDINGS_API_KEY` (or `embeddings.api_key` in mode-600 `config.toml`) when using a remote authenticated endpoint. `superaligned-server` turns embeddings on when `SUPERALIGNED_EMBEDDINGS_MODE` is set to anything but `off`. Manage toggles and background backfill with `superaligned config enable|disable embeddings` and `superaligned embeddings status|setup|backfill|rebuild|clear`.
+Set `SUPERALIGNED_EMBEDDINGS_API_KEY` (or `embeddings.api_key` in mode-600 `config.toml`) when using a remote authenticated endpoint. `superaligned-server` turns embeddings on when `SUPERALIGNED_EMBEDDINGS_MODE` is set to anything but `off`. Manage toggles and background backfill with `superaligned config enable|disable embeddings` and `superaligned config embeddings status|setup|backfill|rebuild|clear`.
 
 ## Asynchronous learning
 
@@ -194,7 +190,7 @@ dormancy_days_code = 28.0
 
 - `dormancy_days_code`: days before an unused memory that names repository files goes dormant (`28.0` default, `0` turns it off). Recall, `get`, or confirming the memory (`update` with `confirm: true`, the Keep action) resets the clock. The worker also hides a memory whose named file or symbol is gone from the session's repository and marks it dormant with a `dormantReason`.
 
-Toggle the full subsystem with `superaligned config disable learning --restart` / `superaligned config enable learning --restart` (or set `SUPERALIGNED_LEARNING_ENABLED=false`), or toggle individual pieces (`learning-corrections`, `learning-corroboration`, `learning-consolidation`, `learning-decay`). Run consolidation on demand with `superaligned consolidate [--dry-run]`.
+Toggle the full subsystem with `superaligned config disable learning --restart` / `superaligned config enable learning --restart` (or set `SUPERALIGNED_LEARNING_ENABLED=false`), or toggle individual pieces (`learning-corrections`, `learning-confirm`, `learning-tidy`, `learning-fade`). Run the clean-up yourself with `superaligned tidy [--dry-run]`.
 
 ## Observability (`[telemetry]`)
 

@@ -51,7 +51,7 @@ $ superaligned recall "should I use npm or pnpm?"
 - [preference | id:mem-fc3fd35341181768c5dfff69] We use pnpm here, not npm.
 ```
 
-You don't have to type these commands. Once connected, your tools save and look up memories on their own. If something changes, correct it with `superaligned memory correct <id> "new text"`: the new version is used from then on, and the old one stays in the history.
+You don't have to type these commands. Once connected, your tools save and look up memories on their own. If something changes, correct it with `superaligned correct <id> "new text"`: the new version is used from then on, and the old one stays in the history.
 
 - **Yours.** Memories are stored on your machine. You don't need a Superaligned account or an API key.
 - **Fast.** Looking something up never calls an LLM.
@@ -73,7 +73,7 @@ irm https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.
 
 This installs the `superaligned` command and connects the AI tools you already have. Setup first asks where they keep their memory: on this computer, in a local database in `~/.superaligned`, or in Superaligned Cloud. Enter picks the recommended answer. Run `superaligned init` again to change your mind: your connected tools move along, and local memories can be copied to the cloud.
 
-When it's done, restart your tools and run `superaligned doctor`. If it says the worker is not reachable, run `superaligned service install`.
+When it's done, restart your tools and run `superaligned doctor`. If it says the worker is not reachable, run `superaligned start`.
 
 Codex asks you to trust new hooks before it runs them. Open `/hooks` in Codex and accept them, or memories won't come up on their own.
 
@@ -113,11 +113,11 @@ If it takes a URL and your memory is on this computer, use `http://127.0.0.1:878
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh
 export PATH="$HOME/.local/bin:$PATH"
 superaligned init --yes
-superaligned service install
+superaligned start
 superaligned connect --all
 ```
 
-No systemd, for example in a container or on some WSL setups? Keep `superaligned serve` and `superaligned-worker` running instead of `superaligned service install`. Without the worker, your tools don't save or look up memories on their own. With Personal Cloud, `superaligned service install` runs only the worker. Local storage needs a normal user. As root, install with `SUPERALIGNED_NO_PROMPT=1` as above, then run `superaligned init --cloud`, `superaligned init --docker` or `superaligned init --database-url <url>` instead of `superaligned init --yes`.
+No systemd, for example in a container or on some WSL setups? Keep `superaligned start --here` (the server) and `superaligned-worker` running in two terminals instead of `superaligned start`. Without the worker, your tools don't save or look up memories on their own. With Personal Cloud, `superaligned start` runs only the worker. Local storage needs a normal user. As root, install with `SUPERALIGNED_NO_PROMPT=1` as above, then run `superaligned init --cloud`, `superaligned init --docker` or `superaligned init --database-url <url>` instead of `superaligned init --yes`.
 
 ## Agent setup prompt
 
@@ -127,8 +127,8 @@ Paste this into any agent with a shell (Claude Code, Codex, OpenClaw, Cursor, He
 Install and set up Superaligned as my local persistent memory graph:
 
 1. Run `curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh` and make sure `~/.local/bin` is on `PATH`.
-2. Use `superaligned --help` (and subcommand `--help`) to initialize local storage, start the background service, configure background LLM extraction (`superaligned worker setup`; optional, ask me before picking a paid API key), connect my installed agent harnesses (`superaligned connect --all`), and offer to backfill existing memories (such as `superaligned import openclaw`) or bind a YAML schema preset if relevant.
-3. Verify with `superaligned doctor`, `superaligned worker status`, and `superaligned graph stats`, then report what was configured and whether any harness needs a restart.
+2. Use `superaligned --help` (and subcommand `--help`) to initialize local storage, run it in the background (`superaligned start`), choose the model that learns from my sessions (`superaligned config learning`; optional, prefer an agent program I already have, and ask me before picking a paid API key), connect my agents (`superaligned connect --all`), and offer to import what I already have (`superaligned import --help` lists the sources).
+3. Verify with `superaligned doctor`, `superaligned status`, and `superaligned graph show`, then report what was configured and whether any agent needs a restart.
 ```
 
 ## FAQ
@@ -143,7 +143,7 @@ Recall runs BM25 search and graph traversal on your machine, with no LLM call on
 No. It's free and runs on your machine. Saving and looking up memories doesn't call a model. Superaligned can also learn from your sessions. That part is optional and uses the model you pick during setup, so your session text goes to that provider. Pick Ollama to keep it on your machine, or turn it off. [Personal Cloud](https://superaligned.to/pricing) adds sync across devices.
 
 **What does it change on my machine, and how do I remove it?**
-It adds an MCP server, hooks and a short instructions file to the tools you choose. `superaligned disconnect --all` takes them out again, and `superaligned service uninstall` removes the background service. Your memories stay in `~/.superaligned` until you delete that folder.
+It adds an MCP server, hooks and a short instructions file to the tools you choose. `superaligned disconnect --all` takes them out again, and `superaligned stop --remove` removes the background service. Your memories stay in `~/.superaligned` until you delete that folder.
 
 **Is this related to superalignment research?**
 No. Superaligned is an agent memory product by Superaligned S.r.l. The name is about keeping people and agents aligned on one shared memory.
@@ -153,7 +153,7 @@ No. Superaligned is an agent memory product by Superaligned S.r.l. The name is a
 - **Named graphs & YAML schemas:** Each graph is stored in its own isolated namespace and bound to a versioned [YAML schema profile](docs/schemas/README.md) (`default`, `none`, or your own).
 - **Bitemporal graph engine:** Atomic apply batches, conditional writes, hard erasure, and time-travel reads by `revision` and `as_of` with no LLM calls on the serving path.
 - **Deterministic retrieval:** BM25 lexical search, structured property queries, graph traversal, and token-budgeted recall with strict workspace scoping, minimum relevance threshold (`minRelevance`), and archive filtering over HTTP (`/v1/*`) and Streamable HTTP MCP (`/mcp`).
-- **Automatic capture & injection via [ACLP](https://github.com/superaligned-to/aclp):** [ACLP (Agent Context Lifecycle Protocol)](https://github.com/superaligned-to/aclp) is the open lifecycle hook protocol Superaligned uses to inject relevant context before prompts and tool calls, observe session turns, and trigger memory extraction on compaction or session end without per-harness glue code. [`superaligned-worker`](docs/worker.md) serves `/aclp` and `/aclp/hooks/*`, deduplicates injected memories per session, runs an optional async context curator (`tool.requested` / `PreToolUse`), and extracts memories with your configured LLM (`superaligned worker setup`, `superaligned config`). Build custom lifecycle integrations with [aclp-sdk](https://github.com/superaligned-to/aclp-sdk).
+- **Automatic capture & injection via [ACLP](https://github.com/superaligned-to/aclp):** [ACLP (Agent Context Lifecycle Protocol)](https://github.com/superaligned-to/aclp) is the open lifecycle hook protocol Superaligned uses to inject relevant context before prompts and tool calls, observe session turns, and trigger memory extraction on compaction or session end without per-harness glue code. [`superaligned-worker`](docs/worker.md) serves `/aclp` and `/aclp/hooks/*`, deduplicates injected memories per session, runs an optional async context curator (`tool.requested` / `PreToolUse`), and extracts memories with your configured LLM (`superaligned config learning`). Build custom lifecycle integrations with [aclp-sdk](https://github.com/superaligned-to/aclp-sdk).
 - **Harnesses, MCP clients & native plugins:** Zero-Node [ACLP](https://github.com/superaligned-to/aclp) hooks, Streamable HTTP MCP clients (`superaligned connect --all`), native [OpenClaw](plugins/openclaw/README.md) (`@superaligned/openclaw`) and [Hermes](plugins/hermes/README.md) plugins, OpenClaw backfill (`superaligned import openclaw`), and portable skills in [skills/superaligned/SKILL.md](skills/superaligned/SKILL.md).
 - **Official SDKs:** Idiomatic [TypeScript](sdks/typescript/README.md) (`@superaligned/sdk`) and [Rust](sdks/rust/README.md) (`superaligned`) clients for custom and production agents.
 - **Local, Personal Cloud, or self-hosted:** Runs locally without Docker (`superaligned init`), keeps memories in Personal Cloud (`superaligned init --cloud`), or runs in Docker Compose (`db` + `server` + `worker`) for VPS deployments. See [docs/self-hosting.md](docs/self-hosting.md).

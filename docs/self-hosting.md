@@ -123,11 +123,11 @@ services:
 
 The engine image sets `SUPERALIGNED_AUTH_MODE=tokens`. Requests to `/v1` or `/mcp` without a valid bearer token return `401` (`unauthenticated`); `/healthz` and `/readyz` need no token.
 
-`SUPERALIGNED_ADMIN_TOKEN` declares one account, `admin`, with full catalog (`admin`, `graph-create`) and per-graph (`*`) scopes. It must be at least 32 characters (`openssl rand -hex 32`). To rotate it, set a new value and restart. For multiple accounts, per-graph token grants, or delegating service tokens (`delegate = true`), run `superaligned serve` with a `config.toml` config file; see [configuration.md](configuration.md#authentication).
+`SUPERALIGNED_ADMIN_TOKEN` declares one account, `admin`, with full catalog (`admin`, `graph-create`) and per-graph (`*`) scopes. It must be at least 32 characters (`openssl rand -hex 32`). To rotate it, set a new value and restart. For multiple accounts, per-graph token grants, or delegating service tokens (`delegate = true`), run `superaligned start --here` with a `config.toml` config file; see [configuration.md](configuration.md#authentication).
 
 `SUPERALIGNED_AUTH_MODE=none` admits every caller as an administrator and is accepted on loopback `SUPERALIGNED_LISTEN_ADDRESS` only (refused while `SUPERALIGNED_ADMIN_TOKEN` is set).
 
-For `superaligned-worker`, set `SUPERALIGNED_WORKER_TOKEN` to require `Authorization: Bearer <token>` on `/aclp`, `/aclp/hooks/*` and `/retry`. `/retry` also accepts only loopback clients; `superaligned worker retry` calls it so a running worker re-queues `failed.jsonl` without a restart. Unauthorized requests return `401` (`{"error":"unauthorized"}`), while `/healthz` and `/readyz` remain unauthenticated for container probes.
+For `superaligned-worker`, set `SUPERALIGNED_WORKER_TOKEN` to require `Authorization: Bearer <token>` on `/aclp`, `/aclp/hooks/*` and `/retry`. `/retry` also accepts only loopback clients; `superaligned doctor --retry` calls it so a running worker re-queues `failed.jsonl` without a restart. Unauthorized requests return `401` (`{"error":"unauthorized"}`), while `/healthz` and `/readyz` remain unauthenticated for container probes.
 
 ## Environment reference
 
@@ -299,7 +299,7 @@ Two `superaligned-server` replicas can serve the same database at once. Every pr
 | Schema cache                         | Safe            | An entry is used only while the schema graph identity and its current revision match Postgres.                                                                                                                                                                          |
 | Embeddings                           | Safe            | Vectors live in Postgres. Vectors held in memory are used only while the graph revision and the embedding revision match Postgres. A database trigger raises the embedding revision with every change of a vector.                                                      |
 
-Each open graph also keeps the vectors of its last 128 query texts in memory for up to an hour, keyed by the model settings and a hash of the text. `superaligned embeddings rebuild` empties that list only on the replica that runs it. If the weights behind the same model name change, run `superaligned embeddings rebuild` on one replica and then restart the others. Until then they can search the new vectors with query vectors of the old weights for up to an hour.
+Each open graph also keeps the vectors of its last 128 query texts in memory for up to an hour, keyed by the model settings and a hash of the text. `superaligned config embeddings rebuild` empties that list only on the replica that runs it. If the weights behind the same model name change, run `superaligned config embeddings rebuild` on one replica and then restart the others. Until then they can search the new vectors with query vectors of the old weights for up to an hour.
 
 Both replicas run the embedding backfill. During an overlap they can embed the same pending rows, which costs duplicate provider calls. The stored result is the same because writes are upserts.
 

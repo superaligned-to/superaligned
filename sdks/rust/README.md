@@ -7,7 +7,7 @@ cargo add superaligned
 cargo add tokio --features macros,rt-multi-thread
 ```
 
-Start a local server with `superaligned serve`, or point at Personal Cloud (`https://app.superaligned.to`) with a bearer API key.
+Start a local server with `superaligned start --here`, or point at Personal Cloud (`https://app.superaligned.to`) with a bearer API key.
 
 ## Quickstart
 
