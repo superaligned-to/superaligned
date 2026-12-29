@@ -80,7 +80,7 @@ impl QueryVectors {
             .clear();
     }
 
-    pub(super) fn forget_old(&self) {
+    pub(crate) fn forget_old(&self) {
         let now = Instant::now();
         self.queries
             .lock()

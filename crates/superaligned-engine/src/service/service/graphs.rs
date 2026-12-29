@@ -985,6 +985,14 @@ impl GraphServices {
     pub async fn evict(&self) -> Vec<String> {
         self.inner.evict_locked().await
     }
+
+    pub async fn tidy(&self, now: Instant) {
+        self.evict().await;
+        for (_, svc) in self.held_services() {
+            svc.queries.forget_old();
+            svc.node_bm25.forget_old(now);
+        }
+    }
 }
 
 fn default_ontology_needs_sync(current: &CompiledOntology, expected: &CompiledOntology) -> bool {
@@ -1065,6 +1073,7 @@ mod tests {
 
     use super::*;
     use crate::service::config::parse_config;
+    use crate::service::service::NodeView;
     use crate::service::service::projection::Projection;
     use crate::store::testing::temp_dir;
 
@@ -1307,6 +1316,36 @@ mod tests {
             .drop_graph(&a)
             .await
             .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    #[tokio::test]
+    async fn the_index_of_a_search_is_dropped_when_unused_while_its_graph_stays_open() {
+        let dir = temp_dir("memory-graph-index-");
+        let (_graphs, services) = open_limited(&dir, OpenLimits::default()).await;
+        let svc = service(&services, DEFAULT_GRAPH).await;
+        svc.storage()
+            .write_memory(mem("mem-0000009c", "amber renderer"))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let access = Access::full("tester");
+        let graph = GraphName::default();
+        let found = async || {
+            let permit = access.permit(&graph).unwrap_or_else(|e| panic!("{e}"));
+            svc.search_lexical(permit, NodeView::default(), "amber", 5, None)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .hits
+                .len()
+        };
+        let minutes = |n: u64| Instant::now() + Duration::from_secs(n * 60);
+        assert_eq!(found().await, 1);
+        services.tidy(minutes(10)).await;
+        assert!(svc.node_bm25.is_held());
+        services.tidy(minutes(20)).await;
+        assert!(!svc.node_bm25.is_held());
+        assert_eq!(services.held_names(), [DEFAULT_GRAPH.to_owned()]);
+        assert_eq!(found().await, 1);
+        assert!(svc.node_bm25.is_held());
     }
 
     #[test]
