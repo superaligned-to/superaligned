@@ -725,15 +725,14 @@ pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
 ) -> Result<WorkerProviderChoice, PromptError> {
     let entries = cli_entries_for(probes);
     let any_cli_found = entries.iter().any(|c| c.found);
-    let connected = cloud.and_then(|c| c.provider.as_deref());
-    let default_choice = if connected.is_some() {
+    let default_choice = if cloud.is_some() {
         1
     } else {
         default_worker_provider_choice(probes, any_cli_found)
     };
     let color = io.color();
     let detected_names: Vec<&str> = entries.iter().filter(|c| c.found).map(|c| c.id).collect();
-    let cli_label = if any_cli_found && connected.is_none() {
+    let cli_label = if any_cli_found && cloud.is_none() {
         "Local agent CLI (recommended)"
     } else {
         "Local agent CLI"
@@ -744,19 +743,19 @@ pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
         detected_names.join(", ")
     };
 
-    let mut first = vec![OptionItem::new(0u8, cli_label).hint(cli_hint)];
+    let mut first = Vec::new();
     if let Some(offer) = cloud {
         log::info_to(io, CLOUD_LEARNING, &LogOptions::new())?;
-        let hint = connected.map_or_else(
+        let hint = offer.provider.as_ref().map_or_else(
             || {
                 let settings = cloud::learning_settings_url(&offer.server_url);
-                format!("connect an AI provider first at {settings}")
+                format!("nothing is learned until you connect an AI provider at {settings}")
             },
             |p| format!("{p} is connected"),
         );
-        let item = OptionItem::new(1u8, "Superaligned Cloud").hint(hint);
-        first.insert(usize::from(connected.is_none()), item);
+        first.push(OptionItem::new(1u8, "Superaligned Cloud (recommended)").hint(hint));
     }
+    first.push(OptionItem::new(0u8, cli_label).hint(cli_hint));
 
     let choice = select("Memory extraction")
         .initial_value(default_choice)
@@ -2065,7 +2064,7 @@ mod tests {
     }
 
     #[test]
-    fn cloud_learning_comes_first_only_when_the_account_has_a_provider() {
+    fn cloud_learning_comes_first_when_memory_is_in_the_cloud() {
         let offer = |provider: Option<&str>| CloudOffer {
             server_url: "https://cloud.example".to_owned(),
             provider: provider.map(str::to_owned),
@@ -2078,21 +2077,17 @@ mod tests {
         };
         let claude = WorkerProviderChoice::Harness("claude-code".to_owned());
 
-        let (choice, shown) = pick(b"\r", Some(&offer(Some("anthropic"))));
-        assert_eq!(choice, WorkerProviderChoice::Cloud);
-        assert!(shown.find("Superaligned Cloud") < shown.find("Local agent CLI"));
+        let settings = "https://cloud.example/settings/inference";
+        for (provider, asks_to_connect) in [(Some("anthropic"), false), (None, true)] {
+            let (choice, shown) = pick(b"\r", Some(&offer(provider)));
+            assert_eq!(choice, WorkerProviderChoice::Cloud);
+            assert_eq!(shown.contains(settings), asks_to_connect, "{shown}");
+            let (choice, _) = pick(b"\x1b[B\r\r", Some(&offer(provider)));
+            assert_eq!(choice, claude);
+        }
 
-        let (choice, _) = pick(b"\x1b[B\r\r", Some(&offer(Some("anthropic"))));
+        let (choice, shown) = pick(b"\r\r", None);
         assert_eq!(choice, claude);
-
-        let (choice, _) = pick(b"\r\r", Some(&offer(None)));
-        assert_eq!(choice, claude);
-
-        let (choice, shown) = pick(b"\x1b[B\r", Some(&offer(None)));
-        assert_eq!(choice, WorkerProviderChoice::Cloud);
-        assert!(shown.contains("https://cloud.example/settings/inference"));
-
-        let (_, shown) = pick(b"\r\r", None);
         assert!(!shown.contains("Superaligned Cloud"));
     }
 

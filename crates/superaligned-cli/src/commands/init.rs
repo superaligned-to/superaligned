@@ -11,7 +11,7 @@ use crate::args::{has, last_of, parse_long};
 use crate::commands::init_wizard::{
     CLOUD_LEARNING, detect_worker_cli_harnesses_in, is_interactive, signed_out_hint,
 };
-use crate::commands::worker::{cloud_state, load_worker_config_summary_for};
+use crate::commands::worker::{cloud_not_ready, load_worker_config_summary_for};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
@@ -1182,10 +1182,7 @@ async fn run_cloud_init(setup: &CloudSetup, worker_service: bool, sys: &Sys) -> 
         && cfg.provider == "cloud"
     {
         out.push(CLOUD_LEARNING.to_owned());
-        if let Some((problem, fix)) = cloud_state(&cfg, sys).await.1 {
-            out.push(format!("learning: not ready, {problem}"));
-            out.push(format!("  fix: {fix}"));
-        }
+        out.extend(cloud_not_ready(sys).await);
     }
 
     let mut mcp_only_connect = false;
@@ -1914,7 +1911,7 @@ mod tests {
 
         use crate::commands::auth::{run_logout, run_status};
         use crate::commands::use_mode::run_use;
-        use crate::commands::worker::{load_worker_config_summary_for, run_worker};
+        use crate::commands::worker::{UNTIL_FIXED, load_worker_config_summary_for, run_worker};
 
         let dir = std::env::temp_dir().join(format!("sa-cloud-learn-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join(".superaligned")).unwrap_or_else(|e| panic!("{e}"));
@@ -1996,6 +1993,9 @@ mod tests {
         assert_eq!(cfg().server_url, stub.url);
         let accepted = run_worker(&setup, None, &sys).await;
         assert_eq!(accepted.exit_code, 0, "{:?}", accepted.err);
+        for shown in [shown, accepted.out.join("\n")] {
+            assert!(shown.contains(UNTIL_FIXED), "{shown}");
+        }
         set_version("0.6.31");
         let old = run_worker(&setup, None, &sys).await;
         assert_eq!(old.exit_code, 1);

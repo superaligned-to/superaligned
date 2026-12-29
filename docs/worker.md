@@ -31,7 +31,7 @@ superaligned status --logs --lines 100
 superaligned doctor --retry
 ```
 
-- `superaligned config learning`: choose the model that learns from conversations, with questions in a terminal or with options. An agent program on this computer (`claude-code`, `codex`, and so on) is the recommended choice.
+- `superaligned config learning`: choose the model that learns from conversations, with questions in a terminal or with options. With memory in Superaligned Cloud, `cloud` is the recommended choice and comes first. With memory on this computer, it is an agent program (`claude-code`, `codex`, and so on).
 - `superaligned config show`: print the settings a person changes most; `--all` prints every setting.
 - `superaligned status --logs --lines 100`: print recent worker log lines.
 - `superaligned doctor --retry`: try conversations again that could not be saved. A running worker does this itself. When it answers with an error or not in time, the command fails and leaves the files as they are. The command also works while the worker is stopped.
@@ -321,7 +321,7 @@ A harness CLI runs headless, one process per run, in an empty temporary director
 
 With `provider = "cloud"` the worker still handles the hooks and the capture on this computer. It sends the text of a finished session to Superaligned Cloud. Secrets that Superaligned recognizes are removed on this computer first. Superaligned Cloud learns from it with the AI provider connected at `<server_url>/settings/inference`. No agent CLI sign-in and no API key is needed on this computer.
 
-- Choose it in `superaligned init`, with `superaligned init --cloud --provider cloud`, or with `superaligned config learning` while Personal Cloud is active. It needs a worker of version 0.6.32 or later: setup refuses it while an older one runs. It learns only in cloud mode. `superaligned use local`, `superaligned use cloud`, and `superaligned logout` never change the choice.
+- It is the first choice in `superaligned init` when memory is in Superaligned Cloud, also before an AI provider is connected there. A setup without questions (`--yes`) never chooses it by itself, because session text leaves this computer. Choose it there, with `superaligned init --cloud --provider cloud`, or with `superaligned config learning` while Personal Cloud is active. It needs a worker of version 0.6.32 or later: setup refuses it while an older one runs. It learns only in cloud mode. `superaligned use local`, `superaligned use cloud`, and `superaligned logout` never change the choice.
 - In local memory the worker runs but does not learn: it takes the hook calls and stores no new turns, so text from local memory never goes to the cloud later. Turns that already wait stay in the spool and are sent after `superaligned use cloud`. Documents are refused. `superaligned use local`, `superaligned status`, `superaligned doctor`, and `learning.off_reason` in `/healthz` say so. To learn in local memory, choose a model on this computer with `superaligned config learning`.
 - Each part has a stable id, so a restart never makes the cloud learn the same part twice.
 - Only turns that were stored while Superaligned Cloud was the chosen provider in cloud mode are sent. Turns from another provider, from local memory, or from a worker before 0.6.32 stay in the spool, and `superaligned status` and `superaligned doctor` count them as `not sent`. A model on this computer learns from them after `superaligned config learning`.

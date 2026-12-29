@@ -55,6 +55,9 @@ pub struct LearningReport {
     pub cloud: Option<Learning>,
 }
 
+pub const UNTIL_FIXED: &str =
+    "until then: nothing is learned in the cloud, and finished sessions wait";
+
 fn read_progress(state_dir: &Path) -> Progress {
     std::fs::read_to_string(state_dir.join("learning.json"))
         .ok()
@@ -247,6 +250,11 @@ impl LearningReport {
         }
         if let Some(fix) = &self.fix {
             out.push(format!("  fix: {fix}"));
+        }
+        if self.state == LearningState::Problem
+            && self.cloud.as_ref().is_some_and(|c| c.state != "ready")
+        {
+            out.push(format!("  {UNTIL_FIXED}"));
         }
         out
     }

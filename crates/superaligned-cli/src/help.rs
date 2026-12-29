@@ -1071,7 +1071,7 @@ pub fn page(topic: &str) -> Option<Page> {
         },
         "config learning" | "worker setup" => Page {
             usage: &["config learning [options]"],
-            about: "Choose the model that learns from conversations. An agent program on this computer, for example claude-code or codex, is the recommended choice.",
+            about: "Choose the model that learns from conversations. With memory in Superaligned Cloud, cloud is the recommended choice: finished sessions are sent there and learned with the AI provider connected in your account. With memory on this computer, choose an agent program, for example claude-code or codex.",
             sections: &[(
                 "Options",
                 &[

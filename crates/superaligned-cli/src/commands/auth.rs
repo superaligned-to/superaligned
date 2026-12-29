@@ -1707,6 +1707,11 @@ mod tests {
             assert_eq!(doc["last_learned_at"], "2026-12-26T09:30:00.000Z");
             let settings = format!("{}/settings/inference", stub.url);
             assert_eq!(text.contains(&settings), token != "ready", "{text}");
+            assert_eq!(
+                text.contains(worker::UNTIL_FIXED),
+                token == "paused",
+                "{text}"
+            );
         }
 
         let profile = CloudProfile {

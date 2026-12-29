@@ -56,7 +56,7 @@ pub use diagnostics::{
     RoutedGraphState, RoutedGraphStatus, WorkerLogSummary, inspect_routed_graphs,
     inspect_worker_log,
 };
-pub use learning::{LearningReport, LearningState, cloud_state, learning_report};
+pub use learning::{LearningReport, LearningState, UNTIL_FIXED, cloud_state, learning_report};
 
 pub fn worker_usage() -> Vec<String> {
     crate::help::for_topic("worker")
@@ -1243,6 +1243,7 @@ pub(crate) async fn run_setup(
                 if !args.is_empty() {
                     out.push(CLOUD_LEARNING.to_owned());
                 }
+                out.extend(cloud_not_ready(sys).await);
             }
             WorkerProviderChoice::Passthrough => {
                 out.push("provider: passthrough".to_owned());
@@ -1294,6 +1295,25 @@ pub(crate) async fn run_setup(
     }
     out.push("next: run `superaligned start --again` to apply changes".to_owned());
     CommandResult::ok(out)
+}
+
+pub(crate) async fn cloud_not_ready(sys: &Sys) -> Vec<String> {
+    let Ok(cfg) = load_worker_config_summary_for(sys) else {
+        return Vec::new();
+    };
+    if cfg.provider != "cloud" {
+        return Vec::new();
+    }
+    cloud_state(&cfg, sys)
+        .await
+        .1
+        .map_or_else(Vec::new, |(problem, fix)| {
+            vec![
+                format!("learning: not ready, {problem}"),
+                format!("  fix: {fix}"),
+                format!("  {UNTIL_FIXED}"),
+            ]
+        })
 }
 
 async fn check_provider_directly(

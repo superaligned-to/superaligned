@@ -4,6 +4,11 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ## [0.6.46]
 
+### Features
+
+- **init:** With memory in Superaligned Cloud, learning in the cloud is the first choice, also before an AI provider is connected in the account. A choice that you made before stays. A setup without questions still learns on this computer
+- **cli:** When the cloud cannot learn yet, `init`, `config learning` and `status` say what is missing, and that finished sessions wait until then
+
 ### Fixes
 
 - **worker:** Sessions of OpenCode 2 are learned. Superaligned got the prompts but never the answers, and it took the project from the wrong folder. After the update, restart OpenCode once

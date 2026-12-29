@@ -26,7 +26,7 @@ use crate::commands::use_mode::{
     sign_in_steps, switch_to_cloud,
 };
 #[cfg(unix)]
-use crate::commands::worker::{cloud_state, load_worker_config_summary_for};
+use crate::commands::worker::{cloud_not_ready, load_worker_config_summary_for};
 #[cfg(unix)]
 use crate::commands::{install, migrate, service};
 #[cfg(unix)]
@@ -353,10 +353,9 @@ pub(crate) async fn run(profile: &CloudProfile, setup: &CloudSetup, sys: &Sys) -
     }
 
     let worker_cfg = load_worker_config_summary_for(sys).ok();
-    if let Some(cfg) = worker_cfg.as_ref().filter(|c| c.provider == "cloud")
-        && let Some((problem, fix)) = cloud_state(cfg, sys).await.1
-    {
-        let _ = log::warn(format!("Learning is not ready: {problem}\n{fix}"));
+    let not_ready = cloud_not_ready(sys).await;
+    if !not_ready.is_empty() {
+        let _ = log::warn(not_ready.join("\n"));
     }
     let endpoint = aclp_endpoint(
         &read_worker_aclp_listen_address(&sys.home),
