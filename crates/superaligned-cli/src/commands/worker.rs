@@ -1776,7 +1776,7 @@ async fn request_worker_retry(
     let status = res.status().as_u16();
     if status != 200 {
         return Err(format!(
-            "the running worker answered HTTP {status}; {RESTART_WORKER} so it uses the current version and settings, then try again"
+            "the running worker answered HTTP {status}; {RESTART_WORKER} and try again, or stop the worker, run `superaligned worker retry` and start it again"
         ));
     }
     let body = res.text().await.map_err(|e| failure_text(&e))?;

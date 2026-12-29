@@ -445,11 +445,12 @@ async fn retry_leaves_files_alone_when_a_running_worker_refuses_or_is_slow() {
         res.err.join("\n")
     };
 
-    for status in [401, 404, 500] {
+    for status in [401, 403, 404, 500] {
         let worker = test_http::serve(move |_| (status, "{}".to_owned())).await;
         let err = retry(port_of(&worker.url)).await;
         assert!(err.contains(&format!("HTTP {status}")), "{err}");
         assert!(err.contains("restart"), "{err}");
+        assert!(err.contains("stop the worker"), "{err}");
     }
 
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
