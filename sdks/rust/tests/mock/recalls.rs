@@ -349,3 +349,38 @@ async fn elemental_verbs_emit_expected_graph_operations() {
     assert_eq!(seen[10].path, "/v1/graphs/default/traverse");
     assert_eq!(seen[10].json()["seeds"], json!(["mem-1"]));
 }
+
+#[tokio::test]
+async fn remember_states_a_procedure_and_keeps_an_origin_or_status_that_is_given() {
+    let mock = Mock::start(vec![
+        Reply::json(200, &apply_ok()),
+        Reply::json(200, &apply_ok()),
+        Reply::json(200, &apply_ok()),
+        Reply::json(200, &apply_ok()),
+    ])
+    .await;
+    let c = client(&mock);
+    let procedure = || Remember::new("Deploy with blue-green.").kind("procedure");
+    for req in [
+        procedure(),
+        procedure().origin("inferred"),
+        procedure().status("candidate"),
+        Remember::new("Use PostgreSQL 18."),
+    ] {
+        c.remember(req).await.unwrap_or_else(|e| panic!("{e}"));
+    }
+    let sent: Vec<_> = mock
+        .seen()
+        .iter()
+        .map(|req| req.json()["operations"][0]["origin"].clone())
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            json!("explicit"),
+            json!("inferred"),
+            json!(null),
+            json!(null)
+        ]
+    );
+}

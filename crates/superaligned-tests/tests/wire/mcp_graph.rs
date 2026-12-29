@@ -968,3 +968,26 @@ async fn a_correction_stays_in_the_project_and_topic_of_the_old_memory() {
     );
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remembered_procedure_is_recalled_at_once() {
+    let (live, _dir) = start(auth_extra()).await;
+    let port = live.addr.port();
+    for (content, origin) in [
+        ("Rotate the signing key with keyctl rotate", None),
+        (
+            "Restart the billing queue with queuectl kick",
+            Some("inferred"),
+        ),
+    ] {
+        let mut args = json!({"content": content, "type": "procedure"});
+        if let Some(origin) = origin {
+            args["origin"] = json!(origin);
+        }
+        call_ok(port, ADMIN_TOK, "remember", args).await;
+        let found = call_ok(port, ADMIN_TOK, "recall", json!({ "prompt": content })).await;
+        let text = found["context"].as_str().unwrap_or_default();
+        assert_eq!(text.contains(content), origin.is_none(), "{found}");
+    }
+    live.stop().await;
+}

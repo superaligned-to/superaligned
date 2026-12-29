@@ -204,4 +204,17 @@ describe('requests', () => {
     expect(m.calls[11]?.url.pathname).toBe('/v1/graphs/work/traverse')
     expect(m.calls[11]?.body).toEqual({ seeds: ['mem-1'] })
   })
+
+  it('remember states a procedure and keeps an origin or status that is given', async () => {
+    const m = mockFetch(() => json(applyPayload))
+    const c = createClient({ baseUrl: 'http://127.0.0.1:9/', fetch: m.fetch })
+    await c.remember({ content: 'Deploy with blue-green.', type: 'procedure' })
+    await c.remember({ content: 'Retry twice.', type: 'procedure', origin: 'inferred' })
+    await c.remember({ content: 'Retry thrice.', type: 'procedure', status: 'candidate' })
+    await c.remember('Use PostgreSQL 18.')
+    const sent = m.calls.map(
+      (call) => (call.body as { operations: { origin?: string }[] }).operations[0]?.origin,
+    )
+    expect(sent).toEqual(['explicit', 'inferred', undefined, undefined])
+  })
 })

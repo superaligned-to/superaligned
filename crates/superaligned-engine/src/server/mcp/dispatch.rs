@@ -655,6 +655,7 @@ async fn run_remember<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<
         op.insert("ref_id".to_owned(), text("m1"));
     }
     op.insert("content".to_owned(), Value::String(content));
+    let procedure = category.eq_ignore_ascii_case("procedure");
     op.insert("category".to_owned(), Value::String(category));
     if let Some(entity) = about {
         op.insert("entity_ref".to_owned(), Value::String(entity));
@@ -701,6 +702,9 @@ async fn run_remember<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<
             "supersedes",
         ],
     );
+    if procedure && !op.contains_key("origin") && !op.contains_key("status") {
+        op.insert("origin".to_owned(), text("explicit"));
+    }
     if supersede {
         op.insert("condition".to_owned(), text("supersede_by_key"));
     } else if if_absent {

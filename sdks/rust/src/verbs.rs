@@ -281,7 +281,11 @@ impl Remember {
         if let Some(chunk_hash) = self.chunk_hash {
             op.insert("chunk_hash".to_owned(), Value::String(chunk_hash));
         }
-        if let Some(origin) = self.origin {
+        let stated = self.status.is_none()
+            && op["category"]
+                .as_str()
+                .is_some_and(|c| c.trim().eq_ignore_ascii_case("procedure"));
+        if let Some(origin) = self.origin.or(stated.then(|| "explicit".to_owned())) {
             op.insert("origin".to_owned(), Value::String(origin));
         }
         if let Some(status) = self.status {
