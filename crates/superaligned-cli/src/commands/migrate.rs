@@ -918,6 +918,7 @@ pub(crate) async fn migrate_local_to_cloud_for_use(
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
 
     use aclp_hooks::cloud::now_secs;
     use serde_json::Value;
@@ -1091,6 +1092,79 @@ mod tests {
         assert_eq!(sent.iter().filter(created).count(), 1);
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn a_resume_sends_all_that_is_left_after_a_row_disappears_from_the_source() {
+        for (batches_before, gone, left) in [
+            (
+                1,
+                "a1",
+                &["Bob", "memory 1", "memory 2", "memory 3", "first", "second"][..],
+            ),
+            (3, "m1", &["memory 2", "memory 3", "second"]),
+            (6, "e1", &["second"]),
+        ] {
+            let missing = Arc::new(Mutex::new(""));
+            let hidden = Arc::clone(&missing);
+            let local = serve(move |req| {
+                let person = |id: &str, name: &str| json!({"id": id, "type": "person", "properties": {"name": name}});
+                let memory = |n: u8| json!({"id": format!("m{n}"), "type": "fact", "content": format!("memory {n}")});
+                let edge = |id: &str, kind: &str, from: &str, to: &str| json!({"id": id, "type": kind, "from": from, "to": to});
+                let mut nodes = vec![person("a1", "Ada"), person("a2", "Bob"), memory(1), memory(2), memory(3)];
+                let mut edges = vec![edge("e1", "first", "m1", "m2"), edge("e2", "second", "m2", "m3")];
+                let hidden = *hidden.lock().unwrap_or_else(|e| panic!("{e}"));
+                nodes.retain(|n| n["id"] != hidden);
+                edges.retain(|e| e["id"] != hidden);
+                let doc = if req.starts_with("GET /v1/graphs ") {
+                    json!({"graphs": [{"name": "default"}]})
+                } else if req.starts_with("GET /v1/graphs/default/nodes") {
+                    json!({ "nodes": nodes })
+                } else {
+                    json!({ "edges": edges })
+                };
+                (200, doc.to_string())
+            })
+            .await;
+            let (cloud, stub) = FakeCloud::start().await;
+            let (home, session, dir) = signed_in(&stub.url);
+            let mut planned = plan(&one_by_one(&local, &stub, &dir), |_| {})
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+
+            let mut batches = 0;
+            execute_with_token(&mut planned, &session, &dir, None, |ev| {
+                if matches!(ev, MigrateEvent::BatchProgress { .. }) {
+                    batches += 1;
+                    if batches == batches_before {
+                        *missing.lock().unwrap_or_else(|e| panic!("{e}")) = gone;
+                        cloud.accept_only("revoked");
+                    }
+                }
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+
+            let sent: Vec<String> = stub
+                .requests()
+                .iter()
+                .filter(|r| r.starts_with("POST /v1/graphs/default/apply "))
+                .filter(|r| bearer(r) == "access-1")
+                .map(|r| {
+                    let body = r.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+                    let doc: Value = serde_json::from_str(body).unwrap_or_default();
+                    let op = &doc["operations"][0];
+                    [&op["content"], &op["properties"]["name"], &op["type"]]
+                        .iter()
+                        .find_map(|v| v.as_str())
+                        .unwrap_or_default()
+                        .to_owned()
+                })
+                .collect();
+            assert_eq!(sent, left, "{gone} disappears after {batches_before}");
+
+            let _ = std::fs::remove_dir_all(&home);
+        }
     }
 
     #[test]
