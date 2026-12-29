@@ -11,6 +11,16 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 - **mcp:** `correct` keeps the type of the old memory, unless you give another one. In the short list, `get` also shows what a memory is linked to, and `list` shows only memories, newest first
 - **mcp:** `search` looks only for the words you give it. Pass `task_context: true` to also use the current task, as before
 - **connect:** `connect`, `init`, `use`, the plugins and `superaligned mcp` give agents the short list. Agents that are already connected get it when you run `superaligned connect <agent>` again
+- **cli:** The commands have plain names. `superaligned --help` shows 24 of them in four groups: Memory (`recall`, `search`, `remember`, `correct`, `forget`, `list`, `show`), Set up, Look after and More. Every old command and option still works. In a terminal it prints one line that names the new one
+- **cli:** `superaligned start` runs Superaligned in the background, `superaligned stop` stops it, and `superaligned start --here` runs the server in the terminal
+- **cli:** `superaligned status` also shows the background service, the worker and whether search by meaning is on. `superaligned status --logs` prints the log, and `superaligned doctor --retry` tries conversations again that could not be saved
+- **cli:** `superaligned doctor` also checks the model that learns from your conversations
+- **cli:** `superaligned forget <id>` erases a memory for good and asks first in a terminal. `--yes` skips the question
+- **cli:** `superaligned tidy` cleans up memories, leftovers and playbooks that are the same in one go. It erases and joins only after a yes, with `--yes` or with `--merge`, and `--dry-run` shows what would change
+- **cli:** `superaligned export --pack` writes a pack file, and `superaligned import <file>` recognises one. The help of `import` lists every source, among them ChatGPT, Claude and Obsidian
+- **cli:** `superaligned import claude-memory` says that Claude Code may keep its memory in your account when it finds none on this computer
+- **cli:** `superaligned config` shows the ten settings a person changes most, and `superaligned config show --all` shows all of them. `config learning` chooses the model that learns, and `config embeddings` sets up search by meaning
+- **cli:** `superaligned graph rename <graph> <name>` renames a graph
 
 ### Fixes
 
@@ -18,11 +28,12 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ### Changes
 
-- **worker:** The curator, the helper model that rewrites found memories, stays off until you turn it on with `superaligned config enable curator`. Before, it started by itself when a base URL and a model were set, also when it took both from the settings of the learning model. A `mode` in your `worker.toml` keeps its meaning
+- **worker:** The helper model that rewrites found memories stays off until you turn it on with `superaligned config enable helper-model`. Before, it started by itself when a base URL and a model were set, also when it took both from the settings of the learning model. A `mode` in your `worker.toml` keeps its meaning
 
 ### Removed
 
 - **worker:** The worker no longer exports metrics and traces. `[telemetry]` and `metrics_address` in `worker.toml`, `--metrics-listen` and `SUPERALIGNED_WORKER_METRICS_ADDRESS` are ignored with one line in the log. The metrics and traces of the engine stay as they are
+- **cli:** `superaligned uninstall` and `superaligned memory briefs` are gone. Use `superaligned disconnect <agent>` and `superaligned list`
 
 ## [0.6.44] - 2026-12-29
 
