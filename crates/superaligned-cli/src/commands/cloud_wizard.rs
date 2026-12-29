@@ -328,7 +328,7 @@ pub(crate) async fn run(profile: &CloudProfile, setup: &CloudSetup, sys: &Sys) -
         .iter()
         .map(|id| display_name(id).unwrap_or(id))
         .collect();
-    let mut signing_in = if profile.active { Vec::new() } else { kept };
+    let mut signing_in = if moved.was_active { Vec::new() } else { kept };
     if !profile.active && !agents.is_empty() {
         let _ = log::success(format!("Moved to the cloud: {}", agents.join(", ")));
     }

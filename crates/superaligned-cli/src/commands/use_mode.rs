@@ -386,9 +386,10 @@ pub(crate) async fn switch_to_cloud(
         Err(e) => return Err(CommandResult::fail(vec![e])),
     };
 
-    let was_active = existing.is_some_and(|p| p.active);
+    let active_before = existing.as_ref().is_some_and(|p| p.active);
+    let was_active = existing.is_some_and(|p| p.active && cloud::same_origin(&p.url, &profile.url));
     let undo = |mut res: CommandResult| {
-        if let Err(e) = cloud::set_active(&sys.home, was_active) {
+        if let Err(e) = cloud::set_active(&sys.home, active_before) {
             res.err.push(e);
         }
         res
@@ -1447,5 +1448,45 @@ mod tests {
                 let _ = std::fs::remove_dir_all(&sys.home);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn use_cloud_asks_for_a_sign_in_again_when_the_address_of_agents_moves() {
+        let sys = temp_sys("moved-address");
+        let codex_path = mcp_config_path_in("codex", &sys.home, &sys.env);
+        for path in [
+            cloud::cloud_config_path(&sys.home),
+            PathBuf::from(&codex_path),
+        ] {
+            let dir = path.parent().unwrap_or_else(|| panic!("no parent"));
+            std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{e}"));
+        }
+        std::fs::write(
+            cloud::cloud_config_path(&sys.home),
+            json!({ "url": cloud::LEGACY_CLOUD_URL, "token": "sa_pat_moved", "active": true })
+                .to_string(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            worker_config_path(&sys.home),
+            "server_url = \"https://app.superaligned.to\"\nprovider = \"passthrough\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            &codex_path,
+            "[mcp_servers.superaligned]\nurl = \"https://app.superaligned.to/mcp?tools=core\"\n",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        for moved in [true, false] {
+            let res = run_use(&strs(&["cloud"]), None, &sys).await;
+            assert_eq!(res.exit_code, 0, "{:?}", res.err);
+            let asked = res.out.iter().any(|l| {
+                l.starts_with("sign in once in each agent")
+                    && l.contains("codex mcp login superaligned")
+            });
+            assert_eq!(asked, moved, "{:?}", res.out);
+        }
+        let _ = std::fs::remove_dir_all(&sys.home);
     }
 }
