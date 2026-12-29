@@ -223,4 +223,6 @@ async fn main() -> Result<(), superaligned::Error> {
 
 Website: [superaligned.to](https://superaligned.to) · Agent-readable docs: [superaligned.to/llms.txt](https://superaligned.to/llms.txt)
 
+<a href="https://www.opensourcealternatives.to"><img alt="As seen on Open Source Alternatives" src="https://www.opensourcealternatives.to/badge-osa.svg" height="40"></a>
+
 Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md). MIT licensed; see [LICENSE](LICENSE).
