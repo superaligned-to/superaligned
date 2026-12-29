@@ -714,11 +714,11 @@
         },
         "about": {
           "type": "string",
-          "description": "optional typed entity reference"
+          "description": "typed entity reference (defaults to the one of the old memory)"
         },
         "workspace": {
           "type": "string",
-          "description": "optional repository or project workspace scope"
+          "description": "repository or project workspace scope (defaults to the one of the old memory)"
         },
         "scope": {
           "type": "string",

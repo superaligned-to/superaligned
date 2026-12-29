@@ -1582,6 +1582,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             op.tags.as_deref().unwrap_or(&[]),
         );
 
+        let old = self.corrected(op, &named, namespace, now_ms).await?;
+        let kept = |k: &str| old.as_ref()?.frontmatter.get(k)?.as_str();
+        let entity_ref = op.entity_ref.as_deref().or_else(|| kept("entityRef"));
+        let workspace = op.workspace.as_deref().or_else(|| kept("workspace"));
+
         let mut envelope = compose_memory_envelope_in(
             &MemoryWriteInput {
                 id: Some(memory_id),
@@ -1595,14 +1600,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 valid_at: canonical_valid_at.clone(),
                 invalid_at: explicit_invalid_at,
                 observed_at: canonical_observed_at,
-                entity_ref: op
-                    .entity_ref
-                    .as_deref()
-                    .map(normalize_entity)
-                    .filter(|s| !s.is_empty()),
+                entity_ref: entity_ref.map(normalize_entity).filter(|s| !s.is_empty()),
                 document_ref: op.document_ref.clone(),
                 chunk_hash: op.chunk_hash.clone(),
-                workspace: op.workspace.clone(),
+                workspace: workspace.map(str::to_owned),
                 structured_attributes: op.structured_attributes.clone(),
                 importance: Some(importance),
                 sources,
@@ -1877,6 +1878,41 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             superseded_ids.push(target_id);
         }
         Ok(())
+    }
+
+    async fn corrected(
+        &self,
+        op: &BatchWriteOp,
+        named: &[String],
+        namespace: &str,
+        now_ms: f64,
+    ) -> Result<Option<MemoryFile>, Fault> {
+        let wide = op.scope.as_deref().is_some_and(|s| {
+            ["user", "org"]
+                .iter()
+                .any(|w| s.trim().eq_ignore_ascii_case(w))
+        });
+        let [old] = named else {
+            return Ok(None);
+        };
+        if op.consolidated
+            || wide
+            || named_cause(op) != SupersessionCause::Correction
+            || op.workspace.is_some()
+            || op.entity_ref.is_some()
+        {
+            return Ok(None);
+        }
+        let Some(file) = self
+            .storage
+            .get_memory_for_update(old, Some(namespace))
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(
+            self.newest_replacement(file, namespace, now_ms).await?,
+        ))
     }
 
     async fn newest_replacement(
