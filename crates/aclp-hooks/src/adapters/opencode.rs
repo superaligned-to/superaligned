@@ -13,10 +13,13 @@ use crate::adapters::command::{
     output_payload, plugin_render,
 };
 use crate::adapters::plugins::opencode_plugin_file;
+use crate::edits::MANAGED;
+use crate::error::HookError;
+use crate::files::write_atomic;
 use crate::paths::HookEnv;
 use crate::types::{
-    AclpEvent, Edit, FileEdit, HarnessId, HookMessage, HookOutput, Outcome, Plan, PlanOptions,
-    Scope, Support,
+    AclpEvent, Edit, FileEdit, HarnessId, HookMessage, HookOutput, HookRuntime, Outcome, Plan,
+    PlanOptions, Scope, Support,
 };
 
 const OPENCODE_EVENTS: &[&str] = &[
@@ -36,6 +39,36 @@ pub static OPENCODE: OpencodeAdapter = OpencodeAdapter;
 
 fn opencode_config_dir(env: &HookEnv) -> PathBuf {
     env.env_path("OPENCODE_CONFIG_DIR", env.xdg_config_dir().join("opencode"))
+}
+
+fn user_plugin_path(env: &HookEnv) -> PathBuf {
+    opencode_config_dir(env).join("plugins").join("aclp.js")
+}
+
+pub fn refresh_opencode_plugin(env: &HookEnv) -> Result<Option<PathBuf>, HookError> {
+    let path = user_plugin_path(env);
+    let Ok(old) = std::fs::read_to_string(&path) else {
+        return Ok(None);
+    };
+    if !old.lines().next().is_some_and(|l| l.contains(MANAGED)) {
+        return Ok(None);
+    }
+    let Some(hook_argv) = old
+        .lines()
+        .find_map(|l| l.strip_prefix("const HOOK_ARGV = ")?.strip_suffix(';'))
+        .and_then(|argv| serde_json::from_str(argv).ok())
+    else {
+        return Ok(None);
+    };
+    let new = opencode_plugin_file(&HookRuntime {
+        hook_argv,
+        ..HookRuntime::superaligned("superaligned")
+    });
+    if new == old {
+        return Ok(None);
+    }
+    write_atomic(&path, &new, 0o644)?;
+    Ok(Some(path))
 }
 
 impl Adapter for OpencodeAdapter {
@@ -62,7 +95,7 @@ impl Adapter for OpencodeAdapter {
     fn plan(&self, env: &HookEnv, opts: &PlanOptions) -> Plan {
         let path = match opts.scope {
             Scope::Project => env.cwd.join(".opencode").join("plugins").join("aclp.js"),
-            Scope::User => opencode_config_dir(env).join("plugins").join("aclp.js"),
+            Scope::User => user_plugin_path(env),
         };
         Plan {
             harness: HarnessId::Opencode,
@@ -273,6 +306,38 @@ mod tests {
             },
         );
         assert_eq!(p.edits[0].path(), custom.join("plugins").join("aclp.js"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_outdated_plugin_file_is_replaced_and_any_other_file_is_left_alone() {
+        let root = std::env::temp_dir().join(format!("aclp-oc-refresh-{}", std::process::id()));
+        let env = HookEnv::with_paths(&root, &root)
+            .with_var("OPENCODE_CONFIG_DIR", root.join("oc").to_string_lossy());
+        let refresh = || refresh_opencode_plugin(&env).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(refresh(), None);
+
+        let path = root.join("oc").join("plugins").join("aclp.js");
+        let write = |text: &str| write_atomic(&path, text, 0o644).unwrap_or_else(|e| panic!("{e}"));
+        let read = || std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{e}"));
+        let cur = opencode_plugin_file(&HookRuntime::stable("/opt/own path/aclp-hook", "aclp-mcp"));
+        let (head, _) = cur
+            .split_once("export default")
+            .unwrap_or_else(|| panic!("no export"));
+
+        write(&format!("{head}export default {{}};\n"));
+        assert_eq!(refresh(), Some(path.clone()));
+        assert_eq!(read(), cur);
+        assert_eq!(refresh(), None);
+
+        for other in [
+            "export default {};\n",
+            "const HOOK_ARGV = [\"/x\"];\nexport default {};\n",
+        ] {
+            write(other);
+            assert_eq!(refresh(), None);
+            assert_eq!(read(), other);
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }

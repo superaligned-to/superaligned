@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.46]
+
+### Fixes
+
+- **worker:** Sessions of OpenCode 2 are learned. Superaligned got the prompts but never the answers, and it took the project from the wrong folder. After the update, restart OpenCode once
+
 ## [0.6.45] - 2026-12-29
 
 ### Features

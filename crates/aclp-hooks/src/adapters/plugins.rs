@@ -24,13 +24,116 @@ fn js_invoke_helper(runtime: &HookRuntime, harness: HarnessId) -> String {
     )
 }
 
+const OPENCODE_PLUGIN_BODY: &str = r#"export default {
+  id: "aclp",
+  async setup(ctx) {
+    const started = new Set();
+    const context = new Map();
+    const answers = new Map();
+    const delivered = new Set();
+    const cwd = ctx?.location?.directory ?? ctx?.directory ?? process.cwd();
+    const start = async (sessionID) => {
+      if (started.has(sessionID)) return;
+      started.add(sessionID);
+      await invokeHook("session.started", { sessionID, cwd });
+    };
+    await ctx?.session?.hook?.("prompt", async (input) => {
+      const sessionID = input?.sessionID;
+      if (typeof sessionID !== "string" || sessionID === "") return;
+      await start(sessionID);
+      const reply = await invokeHook("prompt", { sessionID, text: input?.prompt?.text, cwd });
+      if (reply?.blocked) throw new Error(`ACLP blocked this prompt: ${reply.blocked}`);
+      if (reply?.context) context.set(sessionID, reply.context);
+    });
+    await ctx?.session?.hook?.("context", async (input) => {
+      const sessionID = input?.sessionID;
+      const text = typeof sessionID === "string" ? context.get(sessionID) : undefined;
+      if (!text || !Array.isArray(input?.system)) return;
+      context.delete(sessionID);
+      input.system.push({ type: "text", text });
+    });
+    const onTool = (event) => async (input, output) => {
+      const sessionID = input?.sessionID;
+      if (typeof sessionID !== "string" || sessionID === "") return;
+      await start(sessionID);
+      const text = input?.result?.content?.map((part) => part?.text ?? "").join("\n");
+      const reply = await invokeHook(event, {
+        sessionID,
+        id: input?.id ?? input?.callID,
+        tool: input?.tool,
+        input: input?.input ?? input?.args,
+        status: input?.status ?? output?.status,
+        output: output?.output ?? input?.output ?? text,
+        cwd,
+      });
+      if (event === "tool.before" && reply?.blocked) throw new Error(`ACLP blocked this tool: ${reply.blocked}`);
+    };
+    await ctx?.tool?.hook?.("execute.before", onTool("tool.before"));
+    await ctx?.tool?.hook?.("execute.after", onTool("tool.after"));
+    const lastAnswer = async (sessionID) => {
+      const messages = await ctx.session.context({ sessionID });
+      const parts = messages.findLast((message) => message.type === "assistant")?.content ?? [];
+      return parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+    };
+    await ctx?.session?.hook?.("experimental.idle", async (input) => {
+      const sessionID = input?.sessionID;
+      if (!started.has(sessionID)) return;
+      const response = await lastAnswer(sessionID).catch(() => undefined);
+      if (response === undefined) return;
+      delivered.add(sessionID);
+      await invokeHook("session.idle", { sessionID, response, cwd });
+    });
+    const onEvent = {
+      "session.text.ended": async ({ sessionID, text }) => {
+        if (text?.trim()) answers.set(sessionID, text);
+      },
+      "session.execution.succeeded": async ({ sessionID }) => {
+        const response = answers.get(sessionID);
+        answers.delete(sessionID);
+        if (delivered.delete(sessionID)) return;
+        await invokeHook("session.idle", { sessionID, response, cwd });
+      },
+      "session.execution.failed": async ({ sessionID }) => {
+        answers.delete(sessionID);
+      },
+      "session.execution.interrupted": async ({ sessionID }) => {
+        answers.delete(sessionID);
+      },
+      "session.compaction.started": async ({ sessionID, reason }) => {
+        await invokeHook("session.compacting", { sessionID, reason, cwd });
+      },
+      "session.deleted": async ({ sessionID }) => {
+        started.delete(sessionID);
+        context.delete(sessionID);
+        answers.delete(sessionID);
+        delivered.delete(sessionID);
+        await invokeHook("session.deleted", { sessionID, cwd });
+      },
+    };
+    const stop = new AbortController();
+    const listen = async () => {
+      const events = ctx?.event?.subscribe?.({ types: Object.keys(onEvent), signal: stop.signal });
+      for await (const event of events ?? []) {
+        if (started.has(event?.data?.sessionID)) await onEvent[event.type]?.(event.data);
+      }
+    };
+    const listening = listen().catch(() => {});
+    return async () => {
+      stop.abort();
+      await listening;
+      const ids = [...started];
+      started.clear();
+      await Promise.all(ids.map((sessionID) => invokeHook("session.deleted", { sessionID, cwd })));
+    };
+  },
+};
+"#;
+
 #[must_use]
 pub fn opencode_plugin_file(runtime: &HookRuntime) -> String {
     let header = js_header(HarnessId::Opencode);
     let helper = js_invoke_helper(runtime, HarnessId::Opencode);
-    format!(
-        "{header}\n{helper}\nexport default {{\n  id: \"aclp\",\n  \"experimental.session.compacting\": async (input) => {{\n    const sessionID = input?.sessionID;\n    if (typeof sessionID === \"string\" && sessionID !== \"\") {{\n      await invokeHook(\"session.compacting\", {{ sessionID, reason: input?.reason ?? input?.trigger, cwd: input?.directory ?? process.cwd() }});\n    }}\n  }},\n  async setup(ctx) {{\n    const started = new Set();\n    const context = new Map();\n    const cwd = () => ctx?.directory ?? process.cwd();\n    const start = async (sessionID) => {{\n      if (started.has(sessionID)) return;\n      started.add(sessionID);\n      await invokeHook(\"session.started\", {{ sessionID, cwd: cwd() }});\n    }};\n    await ctx?.session?.hook?.(\"prompt\", async (input) => {{\n      const sessionID = input?.sessionID;\n      if (typeof sessionID !== \"string\" || sessionID === \"\") return;\n      await start(sessionID);\n      const reply = await invokeHook(\"prompt\", {{ sessionID, text: input?.prompt?.text, cwd: cwd() }});\n      if (reply?.blocked) throw new Error(`ACLP blocked this prompt: ${{reply.blocked}}`);\n      if (reply?.context) context.set(sessionID, reply.context);\n    }});\n    await ctx?.session?.hook?.(\"context\", async (input) => {{\n      const sessionID = input?.sessionID;\n      const text = typeof sessionID === \"string\" ? context.get(sessionID) : undefined;\n      if (!text || !Array.isArray(input?.system)) return;\n      context.delete(sessionID);\n      input.system.push({{ type: \"text\", text }});\n    }});\n    await ctx?.session?.hook?.(\"message.updated\", async (input) => {{\n      const sessionID = input?.sessionID ?? input?.info?.sessionID;\n      if (typeof sessionID !== \"string\" || sessionID === \"\") return;\n      await start(sessionID);\n      await invokeHook(\"message.updated\", {{\n        sessionID,\n        role: input?.role ?? input?.info?.role ?? input?.message?.role,\n        text: input?.text,\n        response: input?.response,\n        message: input?.message,\n        parts: input?.parts,\n        cwd: cwd(),\n      }});\n    }});\n    await ctx?.session?.hook?.(\"session.idle\", async (input) => {{\n      const sessionID = input?.sessionID;\n      if (typeof sessionID !== \"string\" || sessionID === \"\") return;\n      await invokeHook(\"session.idle\", {{\n        sessionID,\n        response: input?.response ?? input?.text,\n        messages: input?.messages,\n        cwd: cwd(),\n      }});\n    }});\n    await ctx?.session?.hook?.(\"session.deleted\", async (input) => {{\n      const sessionID = input?.sessionID;\n      if (typeof sessionID !== \"string\" || sessionID === \"\") return;\n      started.delete(sessionID);\n      context.delete(sessionID);\n      await invokeHook(\"session.deleted\", {{ sessionID, cwd: cwd() }});\n    }});\n    const onTool = (event) => async (input, output) => {{\n      const sessionID = input?.sessionID;\n      if (typeof sessionID !== \"string\" || sessionID === \"\") return;\n      await start(sessionID);\n      const reply = await invokeHook(event, {{\n        sessionID,\n        id: input?.id ?? input?.callID,\n        tool: input?.tool,\n        input: input?.input ?? input?.args,\n        status: input?.status ?? output?.status,\n        output: output?.output ?? input?.output,\n        cwd: cwd(),\n      }});\n      if (event === \"tool.before\" && reply?.blocked) throw new Error(`ACLP blocked this tool: ${{reply.blocked}}`);\n    }};\n    await ctx?.tool?.hook?.(\"execute.before\", onTool(\"tool.before\"));\n    await ctx?.tool?.hook?.(\"execute.after\", onTool(\"tool.after\"));\n    const cleanup = async () => {{\n      const ids = [...started];\n      started.clear();\n      context.clear();\n      await Promise.all(ids.map((sessionID) => invokeHook(\"session.deleted\", {{ sessionID, cwd: cwd() }})));\n    }};\n    ctx?.onDispose?.(cleanup);\n    return cleanup;\n  }},\n}};\n"
-    )
+    format!("{header}\n{helper}\n{OPENCODE_PLUGIN_BODY}")
 }
 
 #[must_use]

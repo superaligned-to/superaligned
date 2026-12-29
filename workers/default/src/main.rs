@@ -146,7 +146,17 @@ async fn main() {
         })
         .collect();
     let code = match parse_args(&args, &env) {
-        Ok(ParseOutcome::Run(cfg)) => run_with_reload(*cfg, &args, &env).await,
+        Ok(ParseOutcome::Run(cfg)) => {
+            match aclp_hooks::refresh_opencode_plugin(&aclp_hooks::HookEnv::current()) {
+                Ok(Some(path)) => eprintln!(
+                    "superaligned-worker: updated the OpenCode plugin at {}; restart OpenCode to use it",
+                    path.display()
+                ),
+                Ok(None) => {}
+                Err(e) => eprintln!("superaligned-worker: could not update the OpenCode plugin: {e}"),
+            }
+            run_with_reload(*cfg, &args, &env).await
+        }
         Ok(ParseOutcome::Import {
             cfg,
             graph,

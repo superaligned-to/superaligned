@@ -744,9 +744,9 @@ fn harness_specific_fixes_jsonc_and_hermes_yaml_edge_cases_work() {
     assert!(pi_js.contains("reply?.blocked"));
 
     let oc_js = opencode_plugin_file(&rt);
-    assert!(oc_js.contains("message.updated"));
+    assert!(oc_js.contains("session.execution.succeeded"));
     assert!(oc_js.contains("session.deleted"));
-    assert!(oc_js.contains("ctx?.directory ?? process.cwd()"));
+    assert!(oc_js.contains("ctx?.location?.directory"));
 
     let amp_js = amp_plugin_file(&rt);
     assert!(amp_js.contains("process.cwd()"));

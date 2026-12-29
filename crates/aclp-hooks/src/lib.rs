@@ -19,6 +19,7 @@ pub mod transcript;
 pub mod types;
 pub mod yaml_ops;
 
+pub use adapters::opencode::refresh_opencode_plugin;
 pub use adapters::{Adapter, adapter_for, all_adapters, detect, detect_all};
 pub use credentials::{
     Credential, delete_file_credential, read_file_credential, save_file_credential,
