@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "superaligned-cloud",
   "version": "0.1.0",
-  "description": "One memory for ChatGPT, Codex and your other AI tools. What you tell one of them, the others know too.",
+  "description": "One memory for all your AI tools. What you tell one of them, the others know too.",
   "author": {
     "name": "Superaligned",
     "email": "support@superaligned.to",
@@ -17,7 +17,7 @@
       "interface": {
         "displayName": "Superaligned",
         "shortDescription": "One memory for all your AI",
-        "longDescription": "Superaligned keeps what you tell your AI tools in one memory. Tell ChatGPT a decision or a preference once, and Codex, Claude or Cursor can use it too.\n\nIt looks up your past decisions, preferences and ways of working when they matter for your question. It saves what will still matter later, and replaces a memory when something changes. You can see, correct, export and erase everything.\n\nYou need a Superaligned account with hosted memory.",
+        "longDescription": "Superaligned keeps what you tell your AI tools in one shared memory. Share a decision, preference or rule once, and your other connected tools and editors can use it too.\n\nIt looks up your past decisions, preferences and ways of working when they matter for your question. It saves what will still matter later, and replaces a memory when something changes. You can see, correct, export and erase everything.\n\nYou need a Superaligned account with hosted memory.",
         "developerName": "Superaligned",
         "category": "Productivity",
         "websiteURL": "https://superaligned.to",
