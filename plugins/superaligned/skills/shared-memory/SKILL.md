@@ -22,7 +22,7 @@ Superaligned is probably not installed or not running. Check with `superaligned 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | sh
 superaligned init
-superaligned service install
+superaligned start
 ```
 
 Then ask the user to reconnect the MCP server or restart this tool.

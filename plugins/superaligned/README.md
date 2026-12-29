@@ -8,7 +8,7 @@ Install Superaligned on your machine:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | sh
-superaligned init && superaligned service install
+superaligned init && superaligned start
 ```
 
 Then, in Claude Code:

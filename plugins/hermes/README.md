@@ -8,7 +8,7 @@ You need Hermes 0.23.1 or newer, and Superaligned on your machine:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | sh
-superaligned init && superaligned service install
+superaligned init && superaligned start
 ```
 
 Then add the plugin:
