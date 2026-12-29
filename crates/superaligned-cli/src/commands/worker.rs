@@ -45,6 +45,7 @@ const DEFAULT_GRAPH: &str = "default";
 const DEFAULT_IDLE_FLUSH_MS: u64 = 30_000;
 const DEFAULT_LOG_LINES: usize = 50;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
+const RETRY_TIMEOUT: Duration = Duration::from_secs(5);
 const RESTART_WORKER: &str = if cfg!(unix) {
     "run `superaligned service restart`"
 } else {
@@ -1757,7 +1758,7 @@ async fn request_worker_retry(
 ) -> Result<Option<Value>, String> {
     let http = client()?;
     let url = format!("{}/retry", endpoint.trim_end_matches('/'));
-    let mut req = http.post(&url).timeout(HEALTH_TIMEOUT);
+    let mut req = http.post(&url).timeout(RETRY_TIMEOUT);
     if let Some(tok) = aclp_token.filter(|t| !t.trim().is_empty()) {
         req = req.bearer_auth(tok);
     }
