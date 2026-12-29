@@ -35,6 +35,8 @@ const COMMANDS: &[&str] = &[
 const SUBCOMMANDS: &[&[&str]] = &[
     &["config", "learning"],
     &["config", "embeddings"],
+    &["config", "provider"],
+    &["config", "provider", "add"],
     &["graph", "show"],
     &["graph", "rename"],
     &["graph", "schema", "show"],

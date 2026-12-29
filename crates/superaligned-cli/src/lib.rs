@@ -5,6 +5,7 @@ pub mod args;
 pub mod cloud;
 pub mod commands;
 pub mod daemon;
+pub mod desktop;
 pub mod dispatch;
 pub mod graph_state;
 pub mod harness;

@@ -810,6 +810,7 @@ pub fn page(topic: &str) -> Option<Page> {
                 "config reset <setting> [--restart]",
                 "config learning [options]",
                 "config embeddings [status|setup|backfill|rebuild|clear]",
+                "config provider [list|show|add|update|test|set-default]",
             ],
             about: "Show and change settings.",
             sections: &[
@@ -854,6 +855,7 @@ pub fn page(topic: &str) -> Option<Page> {
                             "Choose the model that learns from conversations",
                         ),
                         ("embeddings", "Set up search by meaning"),
+                        ("provider", "Set up models for Superaligned Desktop"),
                     ],
                 ),
                 (
@@ -1251,6 +1253,83 @@ pub fn page(topic: &str) -> Option<Page> {
             )],
             note: None,
             example: Some("superaligned config embeddings clear"),
+            footer: None,
+        },
+        "config provider"
+        | "config provider list"
+        | "config provider show"
+        | "config provider add"
+        | "config provider update"
+        | "config provider test"
+        | "config provider set-default" => Page {
+            usage: &[
+                "config provider [list] [options]",
+                "config provider show|set-default <id or name> [options]",
+                "config provider add <name> --base-url <url> --model <model>",
+                "config provider update <id or name> [options]",
+                "config provider test [<id or name>] [options]",
+            ],
+            about: "Set up the model providers that chats in Superaligned Desktop can use. Needs Superaligned Desktop 0.2.20 or newer on this computer.",
+            sections: &[
+                (
+                    "Commands",
+                    &[
+                        ("list", "Print all providers"),
+                        ("show", "Print one provider"),
+                        ("add", "Test a new provider and save it if it works"),
+                        (
+                            "update",
+                            "Change a provider, with a test if the address, model, protocol or key changes",
+                        ),
+                        (
+                            "test",
+                            "Test a provider without saving. For a new one, give --base-url and --model",
+                        ),
+                        ("set-default", "Start new chats with this provider"),
+                    ],
+                ),
+                (
+                    "Options",
+                    &[
+                        ("--base-url <url>", "Address of the API"),
+                        ("--model <model>", "Model name"),
+                        (
+                            "--protocol <protocol>",
+                            "chat-completions (default for a new one), responses or messages",
+                        ),
+                        ("--name <name>", "New name (update)"),
+                        ("--key-stdin", "Read the API key from stdin"),
+                        (
+                            "--key-env <name>",
+                            "Read the API key from this environment variable",
+                        ),
+                        ("--no-key", "Use no API key and remove a saved one"),
+                        ("--no-test", "Save without a test (add, update)"),
+                        (
+                            "--app <path>",
+                            "Superaligned Desktop, if it is not in the usual place",
+                        ),
+                        JSON_ROW,
+                        HELP_ROW,
+                    ],
+                ),
+                (
+                    "Exit codes",
+                    &[
+                        ("0", "Done"),
+                        ("1", "Refused, test failed, time limit reached or stopped"),
+                        ("2", "Wrong use"),
+                        (
+                            "3",
+                            "Superaligned Desktop not found, too old, or an AppImage that is closed",
+                        ),
+                    ],
+                ),
+            ],
+            note: Some(
+                "There is no option that takes the API key itself, because other programs can read the options of a command. In a terminal on macOS and Linux, `add` asks for it. The key is saved on this computer only and is never printed.",
+            ),
+            example: Some("superaligned config provider update Work --key-env WORK_API_KEY"),
             footer: None,
         },
         "serve" => Page {
@@ -2117,6 +2196,13 @@ mod tests {
         "embeddings backfill",
         "embeddings rebuild",
         "embeddings clear",
+        "config provider",
+        "config provider list",
+        "config provider show",
+        "config provider add",
+        "config provider update",
+        "config provider test",
+        "config provider set-default",
         "serve",
         "service",
         "worker",

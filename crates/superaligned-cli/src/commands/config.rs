@@ -22,6 +22,8 @@ use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
+mod provider;
+
 pub const DEFAULT_INJECT_MAX_ITEMS: usize = 3;
 pub const DEFAULT_INJECT_MAX_TOKENS: usize = 300;
 pub const DEFAULT_INJECT_MIN_SCORE: f64 = 0.85;
@@ -2651,6 +2653,7 @@ pub async fn run_config(argv: &[String], server_config: Option<&str>, sys: &Sys)
     match argv.first().map(String::as_str) {
         Some("learning") => return run_setup(&argv[1..], server_config, sys).await,
         Some("embeddings") => return run_embeddings(&argv[1..], server_config, sys).await,
+        Some("provider") => return provider::run_provider(&argv[1..], sys).await,
         _ => {}
     }
     run_config_inner(

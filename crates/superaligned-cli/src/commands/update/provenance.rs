@@ -59,8 +59,18 @@ pub struct ProvenanceInfo {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ManagedMarker {
+pub(crate) struct ManagedMarker {
     target: Option<String>,
+    pub(crate) app_path: Option<String>,
+}
+
+fn marker_file(home: &str) -> PathBuf {
+    Path::new(&state_dir(home)).join("cli-managed.json")
+}
+
+pub(crate) fn managed_marker(home: &str) -> Option<ManagedMarker> {
+    let raw = fs::read_to_string(marker_file(home)).ok()?;
+    serde_json::from_str(&raw).ok()
 }
 
 fn slash_path(p: &Path) -> String {
@@ -82,9 +92,7 @@ fn paths_match(a: &Path, b: &Path) -> bool {
 #[must_use]
 pub fn detect_provenance(exe: &Path, home: &str) -> ProvenanceInfo {
     let canonical = fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
-    let marker_file = Path::new(&state_dir(home)).join("cli-managed.json");
-    if let Ok(raw) = fs::read_to_string(&marker_file)
-        && let Ok(marker) = serde_json::from_str::<ManagedMarker>(&raw)
+    if let Some(marker) = managed_marker(home)
         && let Some(target) = marker.target.as_deref().filter(|t| !t.is_empty())
     {
         let target_path = Path::new(target);
@@ -92,7 +100,7 @@ pub fn detect_provenance(exe: &Path, home: &str) -> ProvenanceInfo {
             return ProvenanceInfo {
                 provenance: Provenance::Desktop,
                 install_target: target_path.to_path_buf(),
-                marker_path: Some(marker_file),
+                marker_path: Some(marker_file(home)),
             };
         }
     }

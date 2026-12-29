@@ -25,6 +25,7 @@ pub use cache::{
     write_cache,
 };
 pub use install::{cleanup_stale_backups, swap_binary};
+pub(crate) use provenance::managed_marker;
 pub use provenance::{Provenance, detect_provenance};
 pub use semver::SemVer;
 
