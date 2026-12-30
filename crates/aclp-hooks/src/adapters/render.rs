@@ -108,21 +108,34 @@ fn hook_specific_context(
         .flatten()
         .filter(|s| !s.is_empty());
 
+    let notices = outcome.notices.join("\n");
+    let with_notices = |message: String| match notices.as_str() {
+        "" => message,
+        _ => format!("{message}\n{notices}"),
+    };
+
     match (context.is_empty(), failure) {
-        (true, None) => HookOutput::ok(),
+        (true, None) if notices.is_empty() => HookOutput::ok(),
+        (true, None) => {
+            let body = json!({ "systemMessage": notices });
+            HookOutput::stdout(format!("{body}\n"))
+        }
         (false, None) => {
-            let body = json!({
+            let mut body = json!({
                 "hookSpecificOutput": {
                     "hookEventName": hook_event_name,
                     "additionalContext": context,
                 }
             });
+            if !notices.is_empty() {
+                body["systemMessage"] = json!(notices);
+            }
             HookOutput::stdout(format!("{body}\n"))
         }
         (true, Some(reason)) => {
             let notice = format!("memory offline: {reason}; run `superaligned status`");
             let body = json!({
-                "systemMessage": notice,
+                "systemMessage": with_notices(notice.clone()),
                 "hookSpecificOutput": {
                     "hookEventName": hook_event_name,
                     "additionalContext": notice,
@@ -132,7 +145,7 @@ fn hook_specific_context(
         }
         (false, Some(reason)) => {
             let body = json!({
-                "systemMessage": format!("memory degraded: {reason}"),
+                "systemMessage": with_notices(format!("memory degraded: {reason}")),
                 "hookSpecificOutput": {
                     "hookEventName": hook_event_name,
                     "additionalContext": context,
@@ -212,7 +225,7 @@ mod tests {
             format_context(&Outcome {
                 context: vec!["".to_owned(), "   \n\t  ".to_owned()],
                 blocked: None,
-                failed: None,
+                ..Outcome::default()
             }),
             ""
         );
@@ -220,7 +233,7 @@ mod tests {
         let single = format_context(&Outcome {
             context: vec!["  Use Postgres 18.  ".to_owned()],
             blocked: None,
-            failed: None,
+            ..Outcome::default()
         });
         assert_eq!(
             single,
@@ -237,7 +250,7 @@ mod tests {
                 "* Already star bulleted.".to_owned(),
             ],
             blocked: None,
-            failed: None,
+            ..Outcome::default()
         });
         assert_eq!(
             multi,
@@ -252,7 +265,7 @@ mod tests {
             format_context(&Outcome {
                 context: vec![format!("  {preframed}  ")],
                 blocked: None,
-                failed: None,
+                ..Outcome::default()
             }),
             preframed
         );
@@ -260,7 +273,7 @@ mod tests {
         let mixed = format_context(&Outcome {
             context: vec![preframed.to_owned(), "Bare follow-up.".to_owned()],
             blocked: None,
-            failed: None,
+            ..Outcome::default()
         });
         assert_eq!(
             mixed,
@@ -275,7 +288,7 @@ mod tests {
         let whitespace = Outcome {
             context: vec!["   ".to_owned(), "\n".to_owned()],
             blocked: None,
-            failed: None,
+            ..Outcome::default()
         };
         assert_eq!(
             context_hook(
@@ -294,11 +307,31 @@ mod tests {
     }
 
     #[test]
+    fn a_notice_goes_to_the_user_and_not_to_the_model() {
+        let render = |context: &[&str]| -> serde_json::Value {
+            let outcome = Outcome {
+                context: context.iter().map(|c| (*c).to_owned()).collect(),
+                notices: vec!["First.".to_owned(), "Second.".to_owned()],
+                ..Outcome::default()
+            };
+            let event = "UserPromptSubmit";
+            let out = context_hook(event, event, event, None, &outcome);
+            serde_json::from_str(out.stdout.as_deref().unwrap_or_default())
+                .unwrap_or_else(|err| panic!("{err}"))
+        };
+        assert_eq!(render(&[]), json!({ "systemMessage": "First.\nSecond." }));
+        let both = render(&["Run migrations first."]);
+        assert_eq!(both["systemMessage"], "First.\nSecond.");
+        let context = both["hookSpecificOutput"]["additionalContext"].to_string();
+        assert!(context.contains("migrations") && !context.contains("Second."));
+    }
+
+    #[test]
     fn context_hook_renders_mid_turn_events_and_suppresses_teardown_events() {
         let with_ctx = Outcome {
             context: vec!["Curated hint: run migrations first.".to_owned()],
             blocked: None,
-            failed: None,
+            ..Outcome::default()
         };
         let expected = format_context(&with_ctx);
 
@@ -335,7 +368,7 @@ mod tests {
         let blocked_tool = Outcome {
             context: vec!["Should not appear when blocked.".to_owned()],
             blocked: Some("policy denied".to_owned()),
-            failed: None,
+            ..Outcome::default()
         };
         assert_eq!(
             context_hook(
@@ -378,7 +411,7 @@ mod tests {
                     .to_owned(),
             ],
             blocked: None,
-            failed: None,
+            ..Outcome::default()
         };
         let rendered = format_context(&injected);
         assert_eq!(
@@ -400,6 +433,7 @@ mod tests {
             context: Vec::new(),
             blocked: None,
             failed: Some("superaligned: connection refused\nline two".to_owned()),
+            ..Outcome::default()
         };
 
         for event in ["UserPromptSubmit", "SessionStart"] {
@@ -457,6 +491,7 @@ mod tests {
                 "superaligned: embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned status`"
                     .to_owned(),
             ),
+            ..Outcome::default()
         };
         let expected_context = format_context(&degraded);
 
@@ -490,6 +525,7 @@ mod tests {
             context: Vec::new(),
             blocked: Some("superaligned: refused".to_owned()),
             failed: Some("superaligned: refused".to_owned()),
+            ..Outcome::default()
         };
         assert_eq!(
             context_hook(

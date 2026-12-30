@@ -60,6 +60,8 @@ pub struct ContextReply {
     pub context: Vec<ContextItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +94,10 @@ pub fn context_result_schema() -> Result<ResultSchema<ContextReply>, HookError> 
                 }
             },
             "warnings": {
+                "type": "array",
+                "items": { "type": "string" }
+            },
+            "notices": {
                 "type": "array",
                 "items": { "type": "string" }
             }
@@ -225,6 +231,7 @@ struct ServerRunResult {
     name: String,
     failure: Option<String>,
     warnings: Vec<String>,
+    notices: Vec<String>,
     context: Vec<String>,
     blocked: Option<String>,
     denied: bool,
@@ -266,6 +273,7 @@ fn setup_failure(server: ServerEntry, wanted: &[&HookMessage], reason: String) -
         name: server.name,
         failure: Some(reason),
         warnings: Vec::new(),
+        notices: Vec::new(),
         context: Vec::new(),
         blocked,
         denied: false,
@@ -346,6 +354,7 @@ async fn send_to_server(
 
     let mut context = Vec::new();
     let mut warnings = Vec::new();
+    let mut notices = Vec::new();
     let mut blocked: Option<String> = None;
     let mut denied = false;
 
@@ -385,6 +394,7 @@ async fn send_to_server(
                             .map(|w| w.trim().to_owned())
                             .filter(|w| !w.is_empty()),
                     );
+                    notices.extend(reply.notices);
                 }
                 Err(err) => {
                     record_request_failure(&server, err.to_string(), &mut blocked, &failures)
@@ -404,6 +414,7 @@ async fn send_to_server(
         name: server.name,
         failure: first_failure,
         warnings,
+        notices,
         context,
         blocked,
         denied,
@@ -473,6 +484,7 @@ pub async fn dispatch(
 
     let mut health_results: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut context = Vec::new();
+    let mut notices = Vec::new();
     let mut blocked: Option<String> = None;
     let mut failed: Vec<String> = Vec::new();
 
@@ -509,6 +521,7 @@ pub async fn dispatch(
                 blocked = Some(reason);
             }
             context.extend(res.context);
+            notices.extend(res.notices);
         }
     }
 
@@ -521,11 +534,13 @@ pub async fn dispatch(
             context: Vec::new(),
             blocked: Some(reason),
             failed,
+            notices,
         }),
         None => Ok(Outcome {
             context: cap_context(context),
             blocked: None,
             failed,
+            notices,
         }),
     }
 }

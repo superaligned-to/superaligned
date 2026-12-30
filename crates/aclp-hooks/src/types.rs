@@ -256,6 +256,7 @@ pub struct Outcome {
     pub context: Vec<String>,
     pub blocked: Option<String>,
     pub failed: Option<String>,
+    pub notices: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

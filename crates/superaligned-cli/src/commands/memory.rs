@@ -1,6 +1,7 @@
 use std::io::Read as _;
 
 use serde_json::{Map, Value, json};
+use superaligned_engine::core::compat::Env;
 use superaligned_engine::core::entity_alias::normalize_entity;
 use superaligned_engine::core::temporal::iso_instant;
 
@@ -21,6 +22,8 @@ const DEFAULT_SEARCH_LIMIT: u64 = 10;
 const SNIPPET_LIMIT: usize = 140;
 const DEFAULT_REPLACED_DAYS: u32 = 7;
 const DAY_MS: f64 = 86_400_000.0;
+const TERMINAL_SESSION: &str = "terminal";
+const AGENT_SHELL_VARS: [&str; 2] = ["CLAUDECODE", "CODEX_CI"];
 const DEFAULT_CORRECTION_REASON: &str = "corrected by newer memory";
 
 pub(crate) fn resolve_graph(flags: &[(String, String)], sys: &Sys) -> Result<String, String> {
@@ -452,6 +455,16 @@ fn format_remember_result(
     }
 }
 
+fn is_agent_shell(env: &Env) -> bool {
+    AGENT_SHELL_VARS
+        .iter()
+        .any(|name| env.get(*name).is_some_and(|v| !v.is_empty()))
+}
+
+fn terminal_session(sys: &Sys) -> Option<&'static str> {
+    (is_interactive(&sys.env) && !is_agent_shell(&sys.env)).then_some(TERMINAL_SESSION)
+}
+
 pub async fn run_remember(
     rest: &[String],
     explicit_config: Option<&str>,
@@ -595,7 +608,7 @@ pub async fn run_remember(
     if let Some(v) = &observed_at {
         args.insert("observed_at".to_owned(), json!(v));
     }
-    if let Some(v) = &session {
+    if let Some(v) = session.as_deref().or(terminal_session(sys)) {
         args.insert("session_key".to_owned(), json!(v));
     }
     if !sources.is_empty() {
@@ -1529,6 +1542,9 @@ pub(crate) async fn run_correct(
     if let Some(ws) = workspace {
         args.insert("workspace".to_owned(), json!(ws));
     }
+    if let Some(session) = terminal_session(sys) {
+        args.insert("session_key".to_owned(), json!(session));
+    }
     if keep_old {
         args.insert("keep_old".to_owned(), Value::Bool(true));
     } else {
@@ -2032,6 +2048,15 @@ mod tests {
             })
             .to_string(),
         )
+    }
+
+    #[test]
+    fn a_shell_that_an_agent_started_is_not_the_user() {
+        let shell = |name: &str, value: &str| {
+            is_agent_shell(&Env::from([(name.to_owned(), value.to_owned())]))
+        };
+        assert!(shell("CLAUDECODE", "1") && shell("CODEX_CI", "1"));
+        assert!(!shell("CLAUDECODE", "") && !shell("TERM", "xterm"));
     }
 
     #[test]
