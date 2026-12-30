@@ -651,6 +651,8 @@ impl Bm25Index {
             is_scored[i] = true;
         }
         let idf_rare = (1.0 + (n - 0.5) / 1.5).ln();
+        let idf_pair = (1.0 + (n - 1.5) / 2.5).ln();
+        let anchor_idf = (RARE_ANCHOR_RATIO * idf_rare).min(idf_pair);
         let mut total_query_idf = 0.0_f64;
         let mut known_terms = 0;
         let mut bm25: Vec<f64> = vec![0.0; self.docs.len()];
@@ -728,9 +730,8 @@ impl Bm25Index {
                         blended
                     }
                 };
-                let anchored = terms.len() == 1
-                    || matched[i] >= anchor_terms
-                    || top_idf[i] >= RARE_ANCHOR_RATIO * idf_rare;
+                let anchored =
+                    terms.len() == 1 || matched[i] >= anchor_terms || top_idf[i] >= anchor_idf;
                 let relevance = if anchored {
                     relevance
                 } else {
@@ -1195,5 +1196,43 @@ mod tests {
                 .all(|h| h.relevance < 0.42),
             "{rare:?}"
         );
+    }
+
+    #[test]
+    fn a_second_memory_on_the_same_topic_hides_neither_in_a_small_graph() {
+        let mut entries: Vec<(String, String)> = [
+            "The launch city is Pune.",
+            "The dashboard moved from Grafana to a custom page.",
+            "Weekly sync is on Mondays at 10.",
+            "The budget for the first event is 4 lakh rupees.",
+            "The landing page copy was approved by the marketing team.",
+            "Beta users asked for a dark mode.",
+            "The payment provider is Razorpay.",
+            "Support tickets go to the shared inbox.",
+            "The API rate limit is 100 requests a minute.",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, text)| (format!("note-{i}"), (*text).to_owned()))
+        .collect();
+        let found = |entries: &[(String, String)], question: &str| {
+            let mut index = Bm25Index::new();
+            index.replace(entries);
+            let mut ids: Vec<String> = index
+                .search_scored_where(question, 10, None)
+                .into_iter()
+                .filter(|hit| hit.relevance >= 0.42)
+                .map(|hit| hit.id)
+                .collect();
+            ids.sort();
+            ids
+        };
+        let question = "where is the launch happening?";
+        assert_eq!(found(&entries, question), ["note-0"]);
+        entries.push((
+            "update".to_owned(),
+            "The launch city changed to Jaipur.".to_owned(),
+        ));
+        assert_eq!(found(&entries, question), ["note-0", "update"]);
     }
 }
