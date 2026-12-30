@@ -1,6 +1,6 @@
 {
   "name": "@superaligned/openclaw",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Native OpenClaw memory plugin backed by Superaligned knowledge graph and ACLP.",
   "keywords": [
     "openclaw",

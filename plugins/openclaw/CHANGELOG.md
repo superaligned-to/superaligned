@@ -2,6 +2,17 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [openclaw-plugin-v0.3.6] - 2026-12-30
+
+### Bug fixes
+
+- **openclaw:** Request the full trace in the recall tool so detailed trace fields remain available
+- **cloud:** Recognize both `platform.superaligned.to` and `app.superaligned.to` as the same Personal Cloud when reading and refreshing `superaligned login` sessions (#165)
+
+### Changes
+
+- **sdk:** Requires `@superaligned/sdk` 0.6.0
+
 ## [openclaw-plugin-v0.3.5] - 2026-12-24
 
 ### Changes
