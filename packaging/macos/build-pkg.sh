@@ -19,6 +19,7 @@ case "$arch" in
     ;;
 esac
 
+resources="$(cd "$(dirname "$0")" && pwd)/resources"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -40,6 +41,8 @@ cat > "$work/distribution.xml" <<EOF
 <installer-gui-script minSpecVersion="2">
   <title>Superaligned ${version}</title>
   <organization>to.superaligned</organization>
+  <background file="background.png" mime-type="image/png" alignment="bottomleft" scaling="none"/>
+  <background-darkAqua file="background.png" mime-type="image/png" alignment="bottomleft" scaling="none"/>
   <domains enable_localSystem="true" />
   <options customize="never" require-scripts="false" hostArchitectures="${arch}" />
   <choices-outline>
@@ -60,12 +63,14 @@ if [ -n "${APPLE_INSTALLER_SIGNING_IDENTITY:-}" ]; then
   productbuild \
     --distribution "$work/distribution.xml" \
     --package-path "$work" \
+    --resources "$resources" \
     --sign "$APPLE_INSTALLER_SIGNING_IDENTITY" \
     "$out_pkg"
 else
   productbuild \
     --distribution "$work/distribution.xml" \
     --package-path "$work" \
+    --resources "$resources" \
     "$out_pkg"
 fi
 

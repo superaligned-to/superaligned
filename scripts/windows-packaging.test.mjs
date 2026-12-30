@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
+import { inflateSync } from "node:zlib";
+import { ART, encode } from "../packaging/draw-art.mjs";
 
 const windowsDir = resolve(import.meta.dirname, "..", "packaging", "windows");
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const OFFICIAL_BLACK_RGB = [0x0c, 0x0f, 0x17];
 
 function parseBmp24(buf) {
   assert.ok(buf.length >= 54, "BMP buffer must be at least 54 bytes");
@@ -35,11 +36,9 @@ function parseBmp24(buf) {
   };
 }
 
-function readBmpPixelRgb(buf, header, x, y) {
-  const stride = Math.ceil((header.width * 3) / 4) * 4;
-  const row = header.height - 1 - y;
-  const offset = header.pixelOffset + row * stride + x * 3;
-  return [buf[offset + 2], buf[offset + 1], buf[offset]];
+function readPngRows(buf) {
+  const at = buf.indexOf("IDAT");
+  return inflateSync(buf.subarray(at + 4, at + 4 + buf.readUInt32BE(at - 4)));
 }
 
 function parseIcoDirectory(buf) {
@@ -71,8 +70,9 @@ for (const [filename, expectedWidth, expectedHeight] of [
   ["installer-header.bmp", 150, 57],
   ["installer-sidebar.bmp", 164, 314],
 ]) {
-  test(`${filename} has a valid 24-bit BI_RGB BITMAPINFOHEADER and Superaligned artwork`, () => {
+  test(`${filename} has a valid 24-bit BI_RGB BITMAPINFOHEADER and matches its drawing`, () => {
     const buf = readFileSync(join(windowsDir, filename));
+    assert.deepEqual(buf, encode(`windows/${filename}`));
     const header = parseBmp24(buf);
     const stride = Math.ceil((expectedWidth * 3) / 4) * 4;
     const expectedImageSize = stride * expectedHeight;
@@ -89,24 +89,6 @@ for (const [filename, expectedWidth, expectedHeight] of [
     assert.equal(header.compression, 0);
     assert.equal(header.imageSize, expectedImageSize);
     assert.equal(header.pixelOffset + expectedImageSize, buf.length);
-
-    for (const [cx, cy] of [
-      [0, 0],
-      [expectedWidth - 1, 0],
-      [0, expectedHeight - 1],
-      [expectedWidth - 1, expectedHeight - 1],
-    ]) {
-      assert.deepEqual(readBmpPixelRgb(buf, header, cx, cy), OFFICIAL_BLACK_RGB);
-    }
-
-    let brightPixels = 0;
-    for (let y = 0; y < expectedHeight; y += 1) {
-      for (let x = 0; x < expectedWidth; x += 1) {
-        const [r, g, b] = readBmpPixelRgb(buf, header, x, y);
-        if (r >= 240 && g >= 240 && b >= 240) brightPixels += 1;
-      }
-    }
-    assert.ok(brightPixels > 50, `${filename} should contain the white Superaligned wave mark`);
   });
 }
 
@@ -132,4 +114,14 @@ test("icon.ico has valid ICO directory entries with multi-resolution PNG payload
   for (const required of [16, 32, 48, 256]) {
     assert.ok(sizes.has(required), `icon.ico missing ${required}x${required} entry`);
   }
+});
+
+test("the macOS installer background matches its drawing at 144 dpi", () => {
+  const name = "macos/resources/background.png";
+  const buf = readFileSync(resolve(windowsDir, "..", name));
+  assert.deepEqual(buf.subarray(0, 8), PNG_SIGNATURE);
+  assert.deepEqual(readPngRows(buf), readPngRows(encode(name)));
+  assert.equal(buf.readUInt32BE(16), ART[name].width * 2);
+  assert.equal(buf.readUInt32BE(20), ART[name].height * 2);
+  assert.equal(buf.readUInt32BE(buf.indexOf("pHYs") + 4), 5670);
 });
