@@ -22,13 +22,13 @@ pub(crate) const STILL_CLOUD: &str =
     "memory is still in Superaligned Cloud; run `superaligned use local` to use the local server";
 
 pub const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com";
-pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-haiku-4-5";
+pub const ANTHROPIC_DEFAULT_MODEL: &str = "claude-haiku-5-5";
 pub const GEMINI_API_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
-pub const GEMINI_API_DEFAULT_MODEL: &str = "gemini-2.5-flash";
+pub const GEMINI_API_DEFAULT_MODEL: &str = "gemini-3.5-flash-lite";
 pub const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
-pub const OPENROUTER_DEFAULT_MODEL: &str = "openai/gpt-4.1-mini";
+pub const OPENROUTER_DEFAULT_MODEL: &str = "anthropic/claude-haiku-5.5";
 pub const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
-pub const OPENAI_DEFAULT_MODEL: &str = "gpt-4.1-mini";
+pub const OPENAI_DEFAULT_MODEL: &str = "gpt-6-luna";
 pub const OLLAMA_BASE_URL: &str = "http://127.0.0.1:11434/v1";
 pub const OLLAMA_DEFAULT_MODEL: &str = "qwen2.5:7b";
 pub const LM_STUDIO_BASE_URL: &str = "http://127.0.0.1:1234/v1";

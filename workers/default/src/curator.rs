@@ -1320,15 +1320,20 @@ impl CuratorInner {
             .collect();
         let user_prompt = build_user_prompt(&trigger, &candidates, self.cfg.max_items);
         let url = chat_completions_url(base_url);
-        let payload = json!({
+        let mut payload = json!({
             "model": model,
-            "temperature": 0.0,
-            "max_tokens": 512,
             "messages": [
                 {"role": "system", "content": CURATOR_SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt}
             ]
         });
+        if crate::agent::openai_reasons(base_url, model) {
+            payload["max_completion_tokens"] = json!(512);
+            payload["reasoning_effort"] = json!("none");
+        } else {
+            payload["max_tokens"] = json!(512);
+            payload["temperature"] = json!(0.0);
+        }
 
         let mut http_req = http.post(&url).json(&payload);
         if let Some(key) = self.cfg.api_key.as_deref() {

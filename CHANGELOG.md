@@ -2,6 +2,17 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.47]
+
+### Changes
+
+- **config learning:** The setup offers current models for learning on this computer: Claude Haiku 5.5 or Sonnet 5.6, GPT-6 Luna or GPT-5.6 Luna, and Gemini 3.5 Flash-Lite or 3.8 Flash. A model that you chose before stays. If you use `gpt-4.1-mini` with an OpenAI key, run `superaligned config learning` before 14 January 2027, when OpenAI shuts it down
+
+### Fixes
+
+- **worker:** Long sessions are learned to the end with newer Claude models, which can refuse a request when the list of tools changes on the way
+- **worker:** OpenAI models from GPT-5.6 on work for learning and as the helper model
+
 ## [0.6.46] - 2026-12-30
 
 ### Features

@@ -1122,7 +1122,7 @@ pub fn page(topic: &str) -> Option<Page> {
             )],
             note: None,
             example: Some(
-                "superaligned config learning --provider openai \\\n  --llm-base-url https://api.openai.com/v1 --llm-model gpt-4.1-mini",
+                "superaligned config learning --provider openai \\\n  --llm-base-url https://api.openai.com/v1 --llm-model gpt-6-luna",
             ),
             footer: None,
         },

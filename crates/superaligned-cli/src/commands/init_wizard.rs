@@ -812,8 +812,8 @@ pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
                 io,
                 "Claude model",
                 &[
-                    ("claude-haiku-4-5", "fast · recommended"),
-                    ("claude-sonnet-4-6", "higher quality"),
+                    (ANTHROPIC_DEFAULT_MODEL, "fast · recommended"),
+                    ("claude-sonnet-5-6", "higher quality"),
                 ],
                 ANTHROPIC_DEFAULT_MODEL,
             )?;
@@ -833,7 +833,7 @@ pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
             let model = prompt_model_with_presets(
                 io,
                 "OpenAI model",
-                &[("gpt-5.4-mini", "recommended"), ("gpt-4.1-mini", "")],
+                &[(OPENAI_DEFAULT_MODEL, "recommended"), ("gpt-5.6-luna", "")],
                 OPENAI_DEFAULT_MODEL,
             )?;
             let api_key = prompt_optional_api_key(
@@ -853,8 +853,8 @@ pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
                 io,
                 "Gemini model",
                 &[
-                    ("gemini-2.5-flash", "fast · recommended"),
-                    ("gemini-2.5-pro", ""),
+                    (GEMINI_API_DEFAULT_MODEL, "fast · recommended"),
+                    ("gemini-3.8-flash", "higher quality"),
                 ],
                 GEMINI_API_DEFAULT_MODEL,
             )?;
@@ -1970,7 +1970,7 @@ mod tests {
             anth,
             WorkerProviderChoice::Anthropic {
                 base_url: ANTHROPIC_BASE_URL.to_owned(),
-                model: "claude-haiku-4-5".to_owned(),
+                model: "claude-haiku-5-5".to_owned(),
                 api_key: Some("sk-ant-env".to_owned()),
             }
         );
@@ -1982,7 +1982,7 @@ mod tests {
             oai,
             WorkerProviderChoice::OpenAi {
                 base_url: OPENAI_BASE_URL.to_owned(),
-                model: "gpt-5.4-mini".to_owned(),
+                model: "gpt-6-luna".to_owned(),
                 api_key: Some("sk-openai-env".to_owned()),
             }
         );
@@ -1994,7 +1994,7 @@ mod tests {
             gem,
             WorkerProviderChoice::OpenAi {
                 base_url: GEMINI_API_BASE_URL.to_owned(),
-                model: "gemini-2.5-flash".to_owned(),
+                model: "gemini-3.5-flash-lite".to_owned(),
                 api_key: Some("gem-env".to_owned()),
             }
         );
@@ -2113,7 +2113,7 @@ mod tests {
             picked_anth,
             WorkerProviderChoice::Anthropic {
                 base_url: ANTHROPIC_BASE_URL.to_owned(),
-                model: "claude-haiku-4-5".to_owned(),
+                model: "claude-haiku-5-5".to_owned(),
                 api_key: Some("sk-ant-test".to_owned()),
             }
         );
@@ -2129,7 +2129,7 @@ mod tests {
             picked_oai,
             WorkerProviderChoice::OpenAi {
                 base_url: OPENAI_BASE_URL.to_owned(),
-                model: "gpt-5.4-mini".to_owned(),
+                model: "gpt-6-luna".to_owned(),
                 api_key: Some("sk-oai-test".to_owned()),
             }
         );
@@ -2145,7 +2145,7 @@ mod tests {
             picked_gem,
             WorkerProviderChoice::OpenAi {
                 base_url: GEMINI_API_BASE_URL.to_owned(),
-                model: "gemini-2.5-flash".to_owned(),
+                model: "gemini-3.5-flash-lite".to_owned(),
                 api_key: Some("gem-test".to_owned()),
             }
         );

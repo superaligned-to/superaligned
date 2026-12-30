@@ -151,7 +151,7 @@ harness_bin = "/opt/bin/claude"
 [curator]
 mode = "async"
 base_url = "https://api.openai.com/v1"
-model = "gpt-4.1-mini"
+model = "gpt-6-luna"
 api_key = "sk-..."
 timeout_ms = 8000
 max_items = 3

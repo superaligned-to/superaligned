@@ -46,7 +46,7 @@ const MAX_ERROR_JSON_DEPTH: usize = 4;
 const RATE_LIMIT_TRIES: u32 = 10;
 const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(300);
 const ANTHROPIC_VERSION: &str = "2023-06-01";
-const ANTHROPIC_MAX_TOKENS: u32 = 4096;
+const ANTHROPIC_MAX_TOKENS: u32 = 16_000;
 const ONTOLOGY_CACHE_TTL: Duration = Duration::from_secs(60);
 const MAX_ONTOLOGY_CACHE_ENTRIES: usize = 128;
 
@@ -1718,6 +1718,19 @@ async fn wait_pause(url: &str) {
     }
 }
 
+pub(crate) fn openai_reasons(base_url: &str, model: &str) -> bool {
+    base_url.contains("api.openai.com")
+        && (model.starts_with("gpt-5.") || model.starts_with("gpt-6"))
+}
+
+fn chat_body(base_url: &str, model: &str, msgs: &[Value], tools: &[Value]) -> Value {
+    let mut body = json!({"model": model, "messages": msgs, "tools": tools});
+    if openai_reasons(base_url, model) {
+        body["reasoning_effort"] = json!("none");
+    }
+    body
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "public chat runner takes HTTP client, endpoint config, MCP client, graph, and prompts"
@@ -1764,7 +1777,7 @@ pub async fn chat_with_prompt(
         if i == MAX_ROUNDS - 2 {
             msgs.push(json!({"role": "user", "content": WRITE_NOW}));
         }
-        let offer = if i == MAX_ROUNDS - 1 && !writes.is_empty() {
+        let offer = if i == MAX_ROUNDS - 1 && !writes.is_empty() && !model.contains("claude") {
             &writes
         } else {
             &tools
@@ -1773,9 +1786,7 @@ pub async fn chat_with_prompt(
         let mut limited = 0u32;
         let res = loop {
             wait_pause(&url).await;
-            let mut req = http
-                .post(&url)
-                .json(&json!({"model": model, "messages": msgs, "tools": offer}));
+            let mut req = http.post(&url).json(&chat_body(base, model, &msgs, offer));
             if let Some(k) = api_key {
                 req = req.bearer_auth(k);
             }
@@ -1931,11 +1942,6 @@ pub async fn anthropic_with_prompt(
             })
         })
         .collect();
-    let writes: Vec<Value> = tools
-        .iter()
-        .filter(|t| t.get("name") == Some(&json!("batch")))
-        .cloned()
-        .collect();
     let cached = json!({"type": "ephemeral"});
     let system = json!([{"type": "text", "text": system_prompt, "cache_control": cached}]);
     let mut msgs = vec![json!({"role": "user", "content": [{"type": "text", "text": task}]})];
@@ -1944,11 +1950,6 @@ pub async fn anthropic_with_prompt(
         if i == MAX_ROUNDS - 2 {
             append_anthropic_write_now(&mut msgs);
         }
-        let offer = if i == MAX_ROUNDS - 1 && !writes.is_empty() {
-            &writes
-        } else {
-            &tools
-        };
         let mut sent = msgs.clone();
         if let Some(block) = sent
             .last_mut()
@@ -1970,7 +1971,7 @@ pub async fn anthropic_with_prompt(
                     "max_tokens": ANTHROPIC_MAX_TOKENS,
                     "system": system,
                     "messages": sent,
-                    "tools": offer,
+                    "tools": tools,
                 }));
             if let Some(k) = api_key {
                 req = req.header("x-api-key", k);
@@ -2191,6 +2192,23 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_body_turns_reasoning_off_only_where_openai_needs_it() {
+        let effort =
+            |base: &str, model: &str| chat_body(base, model, &[], &[])["reasoning_effort"].clone();
+        for model in ["gpt-6-luna", "gpt-5.6-luna"] {
+            assert_eq!(effort("https://api.openai.com/v1", model), "none");
+        }
+        assert_eq!(
+            effort("https://api.openai.com/v1", "gpt-4.1-mini"),
+            Value::Null
+        );
+        assert_eq!(
+            effort("http://127.0.0.1:11434/v1", "gpt-6-luna"),
+            Value::Null
+        );
+    }
 
     #[test]
     fn retry_hints_come_from_the_error_body() {

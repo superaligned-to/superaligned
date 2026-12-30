@@ -1453,7 +1453,7 @@ async fn anthropic_multi_round_tool_loop_headers_probe_and_healthz() {
     assert!(hdrs0.contains(&("x-api-key".to_owned(), api_key.to_owned())));
     assert!(hdrs0.contains(&("anthropic-version".to_owned(), "2023-06-01".to_owned())));
     assert_eq!(body0["model"], "claude-haiku-4-5");
-    assert_eq!(body0["max_tokens"], 4096);
+    assert_eq!(body0["max_tokens"], 16_000);
     assert!(
         body0["system"][0]["text"]
             .as_str()
@@ -1648,11 +1648,9 @@ async fn anthropic_handles_401_redaction_429_backoff_500_retry_and_write_now() {
             .any(|b| b["type"] == "text" && b["text"] == superaligned_worker::agent::WRITE_NOW),
         "{last_user_blocks:?}"
     );
-    let final_tools = r_reqs[superaligned_worker::agent::MAX_ROUNDS - 1].1["tools"]
-        .as_array()
-        .unwrap_or_else(|| panic!("expected tools"));
-    assert_eq!(final_tools.len(), 1);
-    assert_eq!(final_tools[0]["name"], "batch");
+    for (_, body) in r_reqs.iter() {
+        assert_eq!(body["tools"], r_reqs[0].1["tools"]);
+    }
     let _ = std::fs::remove_dir_all(&rounds_dir);
 }
 
