@@ -1450,11 +1450,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 WriteCondition::Always | WriteCondition::IfAbsentByHash
             )
         {
+            let spaces = space_tags(tags.iter().map(String::as_str));
             let found = if incoming_is_current {
-                corpus.kept(&hash).cloned()
+                corpus.kept(&hash, &spaces).cloned()
             } else if op.condition == WriteCondition::IfAbsentByHash {
                 corpus.kept_window(
                     &hash,
+                    &spaces,
                     canonical_valid_at.as_deref(),
                     effective_invalid_at.as_deref(),
                 )

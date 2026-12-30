@@ -2698,3 +2698,132 @@ async fn a_key_or_an_equal_claim_replaces_only_inside_one_space() {
         assert_eq!(linked, expected, "{value}");
     }
 }
+
+#[tokio::test]
+async fn the_same_text_is_kept_once_for_each_space() {
+    let spaces: [&[&str]; 3] = [&["space:a", "office"], &["space:b"], &["office"]];
+    for (condition, closed) in [
+        (WriteCondition::Always, false),
+        (WriteCondition::IfAbsentByHash, false),
+        (WriteCondition::IfAbsentByHash, true),
+    ] {
+        let dir = temp_dir("superaligned-same-text-");
+        let svc = open_service(&dir);
+        let write = |tags: &[&str]| {
+            let mut op = BatchWriteOp::new("Invoices go out on the last Friday", "fact");
+            op.condition = condition.clone();
+            op.valid_at = closed.then(|| "2026-04-01T00:00:00.000Z".to_owned());
+            op.invalid_at = closed.then(|| CHANGE_AT.to_owned());
+            tagged(op, tags)
+        };
+        let mut ids = Vec::new();
+        for tags in spaces {
+            ids.push(write_ids(&svc, vec![write(tags)]).await.remove(0).0);
+        }
+        for (tags, id) in spaces.into_iter().zip(&ids) {
+            assert_kept(&svc, write(tags), id).await;
+        }
+        assert_kept(&svc, write(&["space:a", "draft"]), &ids[0]).await;
+        assert_kept(&svc, write(&[]), &ids[2]).await;
+
+        let access = Access::full("tester");
+        let graph = GraphName::default();
+        let found = crate::memory::service::recall(
+            &svc,
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            &crate::memory::service::RecallIn {
+                prompt: Some(Value::String("when do invoices go out".to_owned())),
+                workspace: None,
+                with_memories: true,
+                overrides: crate::memory::service::RecallOverrides::default(),
+                session_key: None,
+                as_of: closed.then(|| "2026-04-15T00:00:00.000Z".to_owned()),
+                principal: None,
+                agent: None,
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        let mut found: Vec<String> = found
+            .memories
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        found.sort();
+        ids.sort();
+        assert_eq!(found, ids, "closed: {closed}");
+    }
+}
+
+#[tokio::test]
+async fn a_batch_keeps_the_copies_of_each_space_apart() {
+    let dir = temp_dir("superaligned-same-text-batch-");
+    let svc = open_service(&dir);
+    let write = |tags: &[&str]| {
+        let mut op = BatchWriteOp::new("Invoices go out on the last Friday", "fact");
+        op.valid_at = Some("2026-04-01T00:00:00.000Z".to_owned());
+        BatchOp::Write(tagged(op, tags))
+    };
+    let out = apply_ops(
+        &svc,
+        vec![
+            write(&["space:a"]),
+            write(&["space:b"]),
+            write(&["space:a"]),
+            write(&["space:b"]),
+        ],
+    )
+    .await;
+    let [
+        BatchOpResult::Written { id: a, .. },
+        BatchOpResult::Written { id: b, .. },
+        BatchOpResult::Deduplicated { kept_id: again, .. },
+        BatchOpResult::Deduplicated {
+            kept_id: b_again, ..
+        },
+    ] = &out.results[..]
+    else {
+        panic!("{:?}", out.results);
+    };
+    assert_eq!([again, b_again], [a, b]);
+
+    let out = apply_ops(
+        &svc,
+        vec![
+            BatchOp::Retract(BatchRetractOp::new(a, SupersessionCause::Correction)),
+            write(&["space:b"]),
+            write(&["space:a"]),
+        ],
+    )
+    .await;
+    assert_eq!(out.results[1], kept(b));
+    assert!(
+        matches!(&out.results[2], BatchOpResult::Written { id, .. } if id != a),
+        "{:?}",
+        out.results[2]
+    );
+}
+
+#[tokio::test]
+async fn a_correction_to_a_text_of_another_space_is_written_for_its_own() {
+    let dir = temp_dir("superaligned-correct-text-");
+    let svc = open_service(&dir);
+    let known = async |text: &str, space: &str| {
+        write_ids(
+            &svc,
+            vec![tagged(BatchWriteOp::new(text, "fact"), &[space])],
+        )
+        .await
+        .remove(0)
+        .0
+    };
+    let text = "API listens on 8787";
+    let other = known(text, "space:a").await;
+    let old = known("API listens on 8080", "space:b").await;
+    let op = correction(text, &old, MemoryOrigin::Explicit);
+    let (new, replaced) = write_ids(&svc, vec![op]).await.remove(0);
+    assert_eq!(replaced, [old]);
+    assert_eq!(place(&svc, &new).await[0], serde_json::json!(["space:b"]));
+    assert_open(&svc, &other).await;
+}

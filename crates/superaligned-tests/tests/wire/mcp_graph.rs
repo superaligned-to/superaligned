@@ -1195,3 +1195,29 @@ async fn a_memory_stays_in_its_space_when_it_is_corrected_or_merged() {
     );
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_text_is_remembered_in_two_spaces() {
+    let (live, _dir) = start(auth_extra()).await;
+    let port = live.port();
+    let save = async |space: &str| {
+        let args = json!({"text": "Invoices go out on the last Friday", "tags": [space]});
+        core_call(port, "remember", args).await["results"][0].clone()
+    };
+    let (a, b) = (save("space:a").await, save("space:b").await);
+    for (first, space) in [(&a, "space:a"), (&b, "space:b")] {
+        assert_eq!(first["kind"], "written", "{first}");
+        let node = core_call(port, "get", json!({"id": first["id"]})).await;
+        assert_eq!(node["properties"]["tags"], json!([space]));
+        let again = save(space).await;
+        assert_eq!(again["kind"], "deduplicated", "{again}");
+        assert_eq!(again["kept_id"], first["id"]);
+    }
+    let found = core_call(port, "recall", json!({"query": "when do invoices go out"})).await;
+    let text = found["context"].as_str().unwrap_or_default();
+    for saved in [&a, &b] {
+        let id = saved["id"].as_str().unwrap_or_default();
+        assert!(text.contains(&format!("id:{id}")), "{found}");
+    }
+    live.stop().await;
+}

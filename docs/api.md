@@ -120,7 +120,7 @@ Recall returns the newer of two linked memories, unless only the newer one is in
 
 Use `supersede_by_key` only for attributes with one current value, such as `job_queue`. For an attribute that holds several values, such as `member`, add a value with a plain `write`, replace one by passing its memory id in `supersedes`, and remove one with `retract`.
 
-A `write` whose text already is a current memory stores nothing new and returns `deduplicated` with its `kept_id`. Memories named in `supersedes` are then replaced by that memory, and `superseded_ids` lists them.
+A `write` whose text already is a current memory with the same `space:` tags stores nothing new and returns `deduplicated` with its `kept_id`. Memories named in `supersedes` are then replaced by that memory, and `superseded_ids` lists them. The same text in another space, or in none, is a memory of its own.
 
 A correction of one memory (`supersedes` with one id and `supersession_cause: "correction"`) that has neither `entity_ref` nor `workspace` takes both from the memory it replaces, unless its `scope` is `user` or `org`. Without a `scope` of its own it also keeps a `user` or `org` scope of that memory.
 

@@ -7,6 +7,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 ### Fixes
 
 - **engine:** A memory with a `space:` tag stays in its space when memories are merged, corrected or replaced. A merged memory keeps that tag, and `correct` keeps it unless you name another space. Other tags are not taken over, as before
+- **engine:** The same text can be saved in more than one space. Before, only the first space kept it, and the second one never found it
 - **worker:** Long sessions are learned to the end with newer Claude models, which can refuse a request when the list of tools changes on the way
 - **worker:** OpenAI models from GPT-5.6 on work for learning and as the helper model
 

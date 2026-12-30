@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::core::content_hash::compute_hash;
 use crate::core::entity_alias::normalize_entity;
-use crate::core::supersession::claim_key;
+use crate::core::supersession::{claim_key, spaces_of};
 use crate::core::temporal::{is_current, is_indexable, iso_instant, parse_instant};
 use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryStatus};
 use crate::store::port::{MemoryPatch, StorageLike, StoreError};
@@ -35,6 +35,12 @@ pub(super) fn same_opt_instant(a: Option<&str>, b: Option<&str>) -> bool {
         },
         _ => false,
     }
+}
+
+fn text_key(h: &str, spaces: &BTreeSet<&str>) -> String {
+    spaces
+        .iter()
+        .fold(h.to_owned(), |key, space| key + "\u{0}" + space)
 }
 
 fn eligible_window_match(fm: &MemoryFrontmatter) -> bool {
@@ -147,15 +153,20 @@ impl<'a> Corpus<'a> {
             return Ok(());
         }
         self.fetch(st, "contentHash", h).await?;
-        let last = self
-            .files
-            .iter()
-            .filter_map(|m| m.frontmatter.id().map(|id| (id, m)))
-            .filter(|(id, m)| !self.written.contains(*id) && compute_hash(&m.content) == h)
-            .map(|(id, _)| id)
-            .max();
-        if let Some(id) = last {
-            self.by_hash.insert(h.to_owned(), id.to_owned());
+        for m in &self.files {
+            let Some(id) = m.frontmatter.id() else {
+                continue;
+            };
+            if self.written.contains(id) || compute_hash(&m.content) != h {
+                continue;
+            }
+            let last = self
+                .by_hash
+                .entry(text_key(h, &spaces_of(&m.frontmatter)))
+                .or_default();
+            if id > last.as_str() {
+                *last = id.to_owned();
+            }
         }
         Ok(())
     }
@@ -182,8 +193,8 @@ impl<'a> Corpus<'a> {
         self.fetch(st, "entityRef", &e).await
     }
 
-    pub(super) fn kept(&self, h: &str) -> Option<&String> {
-        self.by_hash.get(h)
+    pub(super) fn kept(&self, h: &str, spaces: &BTreeSet<&str>) -> Option<&String> {
+        self.by_hash.get(&text_key(h, spaces))
     }
 
     pub(super) fn current(&self, id: &str) -> Option<&MemoryFile> {
@@ -204,6 +215,7 @@ impl<'a> Corpus<'a> {
     pub(super) fn kept_window(
         &self,
         h: &str,
+        spaces: &BTreeSet<&str>,
         valid_at: Option<&str>,
         invalid_at: Option<&str>,
     ) -> Option<String> {
@@ -213,6 +225,7 @@ impl<'a> Corpus<'a> {
             .filter(|m| {
                 eligible_window_match(&m.frontmatter)
                     && compute_hash(&m.content) == h
+                    && spaces_of(&m.frontmatter) == *spaces
                     && same_opt_instant(m.frontmatter.valid_at(), valid_at)
                     && same_opt_instant(m.frontmatter.invalid_at(), invalid_at)
             })
@@ -243,7 +256,8 @@ impl<'a> Corpus<'a> {
             .or_default()
             .push(file.clone());
         if current {
-            self.by_hash.insert(h, id);
+            let key = text_key(&h, &spaces_of(&file.frontmatter));
+            self.by_hash.insert(key, id);
             self.files.push(file);
         }
     }
@@ -284,7 +298,8 @@ impl<'a> Corpus<'a> {
         if let Some(list) = self.by_hash_all.get_mut(&h) {
             list.retain(|m| m.frontmatter.id() != id);
         }
-        self.by_hash.remove(&h);
+        self.by_hash
+            .remove(&text_key(&h, &spaces_of(&f.frontmatter)));
         Ok(())
     }
 }
