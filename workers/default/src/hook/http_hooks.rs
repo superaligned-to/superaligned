@@ -776,6 +776,7 @@ fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
                 "mid_turn_injection": hooks.meta.mid_turn_injection,
                 "session_dedup": hooks.meta.session_dedup,
                 "session_instructions": hooks.meta.session_instructions,
+                "session_rules": hooks.meta.session_rules,
                 "strict_workspace": hooks.meta.strict_workspace,
                 "include_playbooks": hooks.meta.include_playbooks,
                 "playbook_index": hooks.meta.playbook_index,

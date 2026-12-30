@@ -251,6 +251,11 @@ pub fn run(bin: &Path, step: &Step) -> Result<(), String> {
     let err = String::from_utf8_lossy(&out.stderr);
     let msg = String::from_utf8_lossy(&out.stdout);
     let detail = if err.trim().is_empty() { msg } else { err };
+    if detail.contains("requires capability consent") {
+        return Err(format!(
+            "OpenClaw asks you to accept what the Superaligned plugin may do; run `{desc}` in a terminal, answer there, then connect openclaw again"
+        ));
+    }
     Err(format!("{desc} failed: {}", detail.trim()))
 }
 
@@ -316,6 +321,29 @@ mod tests {
             .position(|l| l == "ARGS config patch --stdin")
             .unwrap_or_else(|| panic!("no patch call: {lines:?}"));
         serde_json::from_str(&lines[idx + 1]).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn connect_without_a_terminal_leaves_the_consent_to_the_person() {
+        let f = fx("consent", &json!({}));
+        let script = "#!/bin/sh\necho 'Plugin \"superaligned\" requires capability consent. Re-run with --accept-capabilities' >&2\nexit 1\n";
+        fs::write(Path::new(&f.sys.home).join("bin/openclaw"), script)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let r = run_install(
+            None,
+            &strs(&["openclaw", "--url", "http://127.0.0.1:8787"]),
+            &f.sys,
+        );
+        assert_eq!(r.exit_code, 1, "{:?}", r.out);
+        let err = r.err.join("\n");
+        assert!(
+            err.contains(
+                "run `openclaw plugins install npm:@superaligned/openclaw --pin --force` in a terminal"
+            ),
+            "{err}"
+        );
+        assert!(!err.contains("--accept-capabilities"), "{err}");
+        let _ = fs::remove_dir_all(&f.sys.home);
     }
 
     #[test]

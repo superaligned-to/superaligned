@@ -13,7 +13,7 @@ use aclp_hooks::cloud::Bearer;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use superaligned::aclp::{DEFAULT_MAX_BYTES, context_result_schema, prompt_text};
-use superaligned::graphs::{ApplyBatch, BatchOp};
+use superaligned::graphs::{ApplyBatch, BatchOp, GraphNodeRecord};
 use superaligned::{Client, Recall};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, oneshot};
@@ -28,6 +28,7 @@ use crate::space::admits;
 
 pub(crate) mod http_hooks;
 mod replaced;
+mod rules;
 mod session;
 pub mod usage;
 
@@ -220,6 +221,7 @@ pub struct ServeMeta {
     pub session_dedup: bool,
     pub session_dedup_turns: u64,
     pub session_instructions: bool,
+    pub session_rules: bool,
     pub strict_workspace: bool,
     pub include_playbooks: bool,
     pub playbook_index: bool,
@@ -3315,12 +3317,16 @@ impl Hooks {
         if self.meta.usefulness_signal && !is_holdout {
             self.usefulness.record_injected(session, inj.delivered());
         }
+        self.emit_injection(session, hook, inj);
+    }
+
+    fn emit_injection(&self, session: &str, hook: &str, inj: &Injection) {
         let Ok(handle) = tokio::runtime::Handle::try_current() else {
             return;
         };
         let scope = self.resolve_recall_scope(session);
         let mut payload = inj.payload(hook);
-        if is_holdout {
+        if self.holdout(session) == Some(true) {
             payload.insert("holdout".to_owned(), Value::Bool(true));
         }
         let mut ev = superaligned::EmitEvent::new(crate::injection::EVENT_KIND)
@@ -4060,6 +4066,108 @@ impl Hooks {
         (item, degraded)
     }
 
+    async fn list_rules(&self, graphs: &[&str], workspace: Option<&str>) -> Vec<GraphNodeRecord> {
+        let mut pages = tokio::task::JoinSet::new();
+        for graph in graphs {
+            for query in rules::queries(workspace) {
+                let client = self.client.clone();
+                let graph = (*graph).to_owned();
+                pages.spawn(async move {
+                    let graphs = client.graphs();
+                    tokio::time::timeout(SESSION_INDEX_TIMEOUT, graphs.query(&graph, &query)).await
+                });
+            }
+        }
+        let mut nodes = Vec::new();
+        while let Some(page) = pages.join_next().await {
+            if let Ok(Ok(Ok(list))) = page {
+                nodes.extend(list.nodes);
+            }
+        }
+        nodes
+    }
+
+    async fn stale_rules(
+        &self,
+        session: &str,
+        workspace: Option<&str>,
+        rules: &[rules::Rule],
+    ) -> HashSet<String> {
+        let Some(cwd) = self
+            .sessions
+            .workspace_path(session)
+            .map(std::path::PathBuf::from)
+        else {
+            return HashSet::new();
+        };
+        let items: Vec<(String, String)> = rules
+            .iter()
+            .map(|rule| &rule.memory)
+            .filter(|m| {
+                crate::anchors::repo_anchor_applies(
+                    m.workspace.as_deref(),
+                    &m.content,
+                    workspace,
+                    Some(&cwd),
+                )
+            })
+            .map(|m| (m.id.clone(), m.content.clone()))
+            .collect();
+        if items.is_empty() {
+            return HashSet::new();
+        }
+        let cache = Arc::clone(&self.anchors);
+        tokio::task::spawn_blocking(move || crate::anchors::check_repo_refs(&cache, &cwd, &items))
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    async fn session_rules(&self, session: &str) -> Option<ContextItem> {
+        let scope = self.resolve_recall_scope(session);
+        if scope.is_group || self.meta.inject_max_items == 0 || self.meta.inject_max_tokens == 0 {
+            return None;
+        }
+        let workspace = scope
+            .workspace
+            .as_deref()
+            .map(str::trim)
+            .filter(|w| !w.is_empty());
+        let default_graph = self.routes.default_graph.as_str();
+        let mut graphs = vec![scope.graph.as_str(), default_graph];
+        graphs.dedup();
+        let started = std::time::Instant::now();
+        let nodes = self.list_rules(&graphs, workspace).await;
+        let mut inj = Injection::default();
+        inj.set_recall_ms(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        let agent_id = self.sessions.agent_id(session);
+        let space = self.sessions.space(session);
+        let reader = rules::Reader {
+            workspace,
+            agent_id: agent_id.as_deref(),
+            space: space.as_deref(),
+        };
+        let already = self.effective_injected_ids(session);
+        let mut chosen = rules::choose(nodes, reader);
+        let stale = self.stale_rules(session, workspace, &chosen).await;
+        chosen
+            .retain(|rule| !stale.contains(&rule.memory.id) && !already.contains(&rule.memory.id));
+        let (content, shown) = rules::render(workspace, &chosen)?;
+        let items: Vec<ContextItem> = shown
+            .into_iter()
+            .map(|(id, entry)| ContextItem::with_id(id, entry))
+            .collect();
+        inj.add(ItemKind::Memory, &items);
+        self.mark_delivered_ids(session, items.into_iter().filter_map(|item| item.id));
+        self.emit_injection(session, "SessionStart", &inj);
+        Some(ContextItem::with_id(
+            "superaligned-rules".to_owned(),
+            content,
+        ))
+    }
+
     async fn on_session_started(
         &self,
         params: &SessionStartedParams,
@@ -4077,7 +4185,9 @@ impl Hooks {
         let mut context = Vec::new();
         let mut warnings = Vec::new();
         if allow_drain
-            && (self.meta.session_instructions || self.meta.playbook_index)
+            && (self.meta.session_instructions
+                || self.meta.session_rules
+                || self.meta.playbook_index)
             && self.sessions.claim_orientation(id)
         {
             if self.meta.session_instructions {
@@ -4087,14 +4197,26 @@ impl Hooks {
                     content: render_session_orientation(ws.as_deref()),
                 });
             }
-            if self.meta.playbook_index {
-                let (item, degraded) = self.playbook_index(id).await;
-                if let Some(item) = item {
-                    context.push(item);
+            let (rules, (index, degraded)) = tokio::join!(
+                async {
+                    if self.meta.session_rules {
+                        self.session_rules(id).await
+                    } else {
+                        None
+                    }
+                },
+                async {
+                    if self.meta.playbook_index {
+                        self.playbook_index(id).await
+                    } else {
+                        (None, false)
+                    }
                 }
-                if degraded {
-                    warnings.push(EMBEDDINGS_DEGRADED_WARNING.to_owned());
-                }
+            );
+            context.extend(rules);
+            context.extend(index);
+            if degraded {
+                warnings.push(EMBEDDINGS_DEGRADED_WARNING.to_owned());
             }
         }
         if allow_drain {
@@ -5632,6 +5754,7 @@ mod tests {
                 session_dedup: true,
                 session_dedup_turns: 0,
                 session_instructions: true,
+                session_rules: true,
                 strict_workspace: true,
                 include_playbooks: true,
                 playbook_index: false,

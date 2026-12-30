@@ -186,6 +186,7 @@ mod tests {
             session_dedup: true,
             session_dedup_turns: 0,
             session_instructions: true,
+            session_rules: true,
             strict_workspace: true,
             include_playbooks: true,
             playbook_index: true,

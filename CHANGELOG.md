@@ -6,7 +6,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ### Changes
 
-- **openclaw:** `superaligned connect openclaw` now always uses the npm plugin `@superaligned/openclaw`, also for a local setup, and installs it with the `openclaw` program. Before, a local setup got a separate extension named `aclp`. Connect again to replace that extension; until then it keeps working. Without `openclaw` on the PATH, connect changes nothing and prints the command that installs the plugin
+- **openclaw:** `superaligned connect openclaw` always uses the npm plugin `@superaligned/openclaw`. Before, a local setup got a separate extension named `aclp` when `openclaw` was not on the PATH. Connect now changes nothing in that case and prints the command that installs the plugin. An extension that is already there keeps working until you connect again
 
 ### Fixes
 
