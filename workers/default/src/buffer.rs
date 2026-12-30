@@ -136,7 +136,7 @@ fn make_private(path: &Path) {
     let _ = path;
 }
 
-fn create_private(path: &Path) -> std::io::Result<File> {
+pub(crate) fn create_private(path: &Path) -> std::io::Result<File> {
     let f = private_opts().write(true).truncate(true).open(path)?;
     make_private(path);
     Ok(f)
@@ -294,6 +294,11 @@ impl Buffer {
     #[must_use]
     pub fn for_cloud(self, cloud: Option<Cloud>) -> Self {
         Self { cloud, ..self }
+    }
+
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        self.path.parent().unwrap_or(&self.path)
     }
 
     #[must_use]

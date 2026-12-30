@@ -90,6 +90,14 @@ The commands a person needs. [cheatsheet.md](cheatsheet.md#cli-commands) lists e
 | `superaligned list`                              | List memories, newest first                                                        |
 | `superaligned show <id>`                         | Print a memory, or what is linked to it                                            |
 
+When an agent or the background worker replaces a memory that was stated and not inferred, the next prompt shows it to you once, with the old text, the new text and the command that undoes it:
+
+```text
+Memory changed: "Invoices go out on Monday" is now "Invoices go out on Friday". Undo: superaligned memory restore mem-123
+```
+
+Claude Code, Codex, Droid and Qwen Code show this notice, and the model does not get it. In other agents, use `superaligned memory replaced`. There is no notice for a memory that you correct or restore yourself in a terminal, for repeats that were joined, in group chats, or for a memory that belongs to another project, space or agent role. A notice waits up to 7 days for a session that may see it.
+
 ### Set up
 
 | Command                                       | What it does                                                                                                                                                                       |

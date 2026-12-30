@@ -27,6 +27,7 @@ use crate::injection::{DropReason, Injection, ItemKind, pack_tracked};
 use crate::space::admits;
 
 pub(crate) mod http_hooks;
+mod replaced;
 mod rules;
 mod session;
 pub mod usage;
@@ -3002,6 +3003,7 @@ struct Hooks {
     wake: Arc<Notify>,
     meta: ServeMeta,
     anchors: Arc<crate::anchors::Cache>,
+    replaced: replaced::Seen,
 }
 
 pub(super) fn harness_supports_session_context(harness: aclp_hooks::HarnessId) -> bool {
@@ -4240,6 +4242,7 @@ impl Hooks {
         ContextReply {
             context: self.withhold(id, context),
             warnings,
+            notices: Vec::new(),
         }
     }
 
@@ -4252,16 +4255,18 @@ impl Hooks {
         allow_curate: bool,
     ) -> Result<ContextReply, String> {
         let mut inj = Injection::default();
-        let reply = self
-            .input_submitted_context(
+        let (reply, checked) = tokio::join!(
+            biased;
+            self.input_submitted_context(
                 params,
                 workspace,
                 scope,
                 capture_only,
                 allow_curate,
                 &mut inj,
-            )
-            .await;
+            ),
+            self.check_replaced(params, capture_only),
+        );
         let id = params.session_id.as_str();
         self.report_injection(id, "UserPromptSubmit", &inj);
         reply.map(|mut r| {
@@ -4271,6 +4276,7 @@ impl Hooks {
             ContextReply {
                 context: self.withhold(id, r.context),
                 warnings: r.warnings,
+                notices: self.replaced.claim(checked),
             }
         })
     }
@@ -4326,7 +4332,7 @@ impl Hooks {
             inj.add(ItemKind::Curator, &context);
             return Ok(ContextReply {
                 context,
-                warnings: Vec::new(),
+                ..ContextReply::default()
             });
         }
 
@@ -4347,7 +4353,7 @@ impl Hooks {
             inj.add(ItemKind::Curator, &context);
             return Ok(ContextReply {
                 context,
-                warnings: Vec::new(),
+                ..ContextReply::default()
             });
         }
         let scrubbed_prompt = crate::scrub::scrub_text(&prompt);
@@ -4367,7 +4373,7 @@ impl Hooks {
             inj.add(ItemKind::Curator, &context);
             return Ok(ContextReply {
                 context,
-                warnings: Vec::new(),
+                ..ContextReply::default()
             });
         }
 
@@ -4540,7 +4546,7 @@ impl Hooks {
         }
         Ok(ContextReply {
             context,
-            warnings: Vec::new(),
+            ..ContextReply::default()
         })
     }
 
@@ -4727,7 +4733,7 @@ impl Hooks {
         }
         ContextReply {
             context: self.withhold(id, context),
-            warnings: Vec::new(),
+            ..ContextReply::default()
         }
     }
 
@@ -4979,6 +4985,7 @@ pub async fn serve(
         client,
         playbook_http,
         routes,
+        replaced: replaced::Seen::open(buf.dir()),
         buf,
         sessions: Sessions::default(),
         usage: usage::UsageTracker::default(),
@@ -5758,6 +5765,7 @@ mod tests {
                 learning: crate::config::LearningConfig::default(),
             },
             anchors: Arc::default(),
+            replaced: replaced::Seen::open(dir),
         };
         (hooks, buf)
     }
@@ -6509,7 +6517,7 @@ mod tests {
         let outcome = aclp_hooks::Outcome {
             context: vec![marker.to_owned()],
             blocked: None,
-            failed: None,
+            ..aclp_hooks::Outcome::default()
         };
         let session_events = [
             "SessionStart",

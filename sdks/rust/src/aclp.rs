@@ -48,6 +48,8 @@ pub struct ContextReply {
     pub context: Vec<ContextItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +121,10 @@ pub fn context_result_schema() -> Result<ResultSchema<ContextReply>, SchemaError
                 }
             },
             "warnings": {
+                "type": "array",
+                "items": { "type": "string" }
+            },
+            "notices": {
                 "type": "array",
                 "items": { "type": "string" }
             }
@@ -234,6 +240,7 @@ pub async fn recall_for_input(
     Ok(ContextReply {
         context: build_context_items(items, cfg.max_items, cfg.max_bytes),
         warnings: Vec::new(),
+        notices: Vec::new(),
     })
 }
 

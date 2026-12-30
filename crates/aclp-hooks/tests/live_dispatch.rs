@@ -111,6 +111,7 @@ async fn live_input_submitted_merges_multiple_servers_and_records_health() {
                         content: "Server one memory.".to_owned(),
                     }],
                     warnings: Vec::new(),
+                    notices: Vec::new(),
                 })
             }
         }),
@@ -130,6 +131,7 @@ async fn live_input_submitted_merges_multiple_servers_and_records_health() {
                         content: "Server two memory.".to_owned(),
                     }],
                     warnings: Vec::new(),
+                    notices: Vec::new(),
                 })
             }
         }),
@@ -437,6 +439,7 @@ async fn live_compaction_session_end_and_token_auth_work_end_to_end() {
                         content: "Authenticated memory.".to_owned(),
                     }],
                     warnings: Vec::new(),
+                    notices: Vec::new(),
                 })
             })
             .notification(move |p: ContextCompactionRequestedParams| {
@@ -633,6 +636,7 @@ async fn live_context_cap_and_harness_event_filtering() {
                         },
                     ],
                     warnings: Vec::new(),
+                    notices: Vec::new(),
                 })
             }
         }),
@@ -653,6 +657,7 @@ async fn live_context_cap_and_harness_event_filtering() {
                         content: "codex only".to_owned(),
                     }],
                     warnings: Vec::new(),
+                    notices: Vec::new(),
                 })
             }
         }),
@@ -797,6 +802,7 @@ async fn live_antigravity_install_preserves_siblings_and_delivers_session_turns(
                             content: "Antigravity recalled fact.".to_owned(),
                         }],
                         warnings: Vec::new(),
+                        notices: Vec::new(),
                     })
                 }
             })
@@ -1010,6 +1016,7 @@ async fn live_mid_turn_requests_collect_context_for_session_start_pre_and_post_t
                         content: "SessionStart curated note.".to_owned(),
                     }],
                     warnings: Vec::new(),
+                    notices: Vec::new(),
                 })
             })
             .request(&tool_schema, |_: ToolRequestedParams| async {
@@ -1033,6 +1040,7 @@ async fn live_mid_turn_requests_collect_context_for_session_start_pre_and_post_t
                         content: text.to_owned(),
                     }],
                     warnings: Vec::new(),
+                    notices: Vec::new(),
                 })
             }),
         ServerOptions::new(),
@@ -1245,6 +1253,7 @@ async fn live_offline_prompt_emits_system_message_and_reply_warnings_preserve_he
                     content: "Keyword recalled fact.".to_owned(),
                 }],
                 warnings: vec![warning.to_owned()],
+                notices: vec!["Memory changed: a is now b".to_owned()],
             })
         }),
         ServerOptions::new(),
@@ -1283,10 +1292,12 @@ async fn live_offline_prompt_emits_system_message_and_reply_warnings_preserve_he
     assert!(sys.contains("superaligned:"), "{parsed}");
     assert!(sys.contains("BM25"), "{parsed}");
     assert!(sys.contains("superaligned status"), "{parsed}");
+    assert!(sys.ends_with("\nMemory changed: a is now b"), "{parsed}");
     let ctx = parsed["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap_or_default();
     assert!(ctx.contains("Keyword recalled fact."), "{parsed}");
+    assert!(!ctx.contains("Memory changed"), "{parsed}");
 
     let health = load_health(&degraded_env.env).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(health.get("superaligned").map(|e| e.ok), Some(true));

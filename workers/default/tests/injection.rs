@@ -2777,3 +2777,413 @@ async fn pre_tool_use_keeps_only_selected_user_level_memories_from_the_default_g
     let _ = serve_task.await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+struct Replacements {
+    nodes: Arc<Mutex<Vec<Value>>>,
+    query_delay: Arc<Mutex<Duration>>,
+    queries: Arc<Mutex<usize>>,
+    engine: std::net::SocketAddr,
+    dir: PathBuf,
+}
+
+struct RunningWorker {
+    addr: std::net::SocketAddr,
+    stop: oneshot::Sender<()>,
+    task: tokio::task::JoinHandle<Result<(), String>>,
+}
+
+fn instant(offset_secs: i64) -> String {
+    (chrono::Utc::now() + chrono::Duration::seconds(offset_secs))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+fn live_memory(id: &str, content: &str) -> Value {
+    json!({
+        "id": id,
+        "type": "decision",
+        "content": content,
+        "properties": {"updated": instant(1), "threadId": "direct"}
+    })
+}
+
+fn replaced_memory(id: &str, content: &str, by: &str) -> Value {
+    let mut node = live_memory(id, content);
+    node["properties"]["supersededBy"] = json!(by);
+    node["invalid_at"] = node["properties"]["updated"].clone();
+    node
+}
+
+fn is_listed(node: &Value, query: &Value) -> bool {
+    let props = &node["properties"];
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    query["replaced"] == json!(true)
+        && props["supersededBy"].is_string()
+        && props["origin"] != query["where"]["origin"]["$ne"]
+        && text(&props["updated"]) >= text(&query["where"]["updated"]["$gte"])
+}
+
+impl Replacements {
+    async fn new(tag: &str) -> Self {
+        let nodes: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let query_delay: Arc<Mutex<Duration>> = Arc::default();
+        let queries: Arc<Mutex<usize>> = Arc::default();
+        let asked = Arc::clone(&queries);
+        let (listed, stored, delay) = (
+            Arc::clone(&nodes),
+            Arc::clone(&nodes),
+            Arc::clone(&query_delay),
+        );
+        let router = Router::new()
+            .route(
+                "/v1/graphs/{graph}/recalls",
+                post(|| async {
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [{"id": "mem-rule"}],
+                        "omitted": [],
+                        "settings": {},
+                        "memories": [{"id": "mem-rule", "content": "Deploys need two reviews."}]
+                    }))
+                }),
+            )
+            .route(
+                "/v1/graphs/{graph}/query",
+                post(
+                    move |Path(graph): Path<String>, Json(query): Json<Value>| async move {
+                        *asked.lock().unwrap_or_else(|e| panic!("{e}")) += 1;
+                        let wait = *delay.lock().unwrap_or_else(|e| panic!("{e}"));
+                        tokio::time::sleep(wait).await;
+                        let found: Vec<Value> = listed
+                            .lock()
+                            .unwrap_or_else(|e| panic!("{e}"))
+                            .iter()
+                            .rev()
+                            .filter(|n| is_listed(n, &query))
+                            .cloned()
+                            .collect();
+                        Json(json!({
+                            "graph": graph, "revision": 1, "nodes": found, "has_more": false
+                        }))
+                    },
+                ),
+            )
+            .route(
+                "/v1/graphs/{graph}/nodes/{id}",
+                get(move |Path((_, id)): Path<(String, String)>| async move {
+                    let nodes = stored.lock().unwrap_or_else(|e| panic!("{e}"));
+                    nodes
+                        .iter()
+                        .find(|n| n["id"] == json!(id))
+                        .cloned()
+                        .map(Json)
+                        .ok_or(axum::http::StatusCode::NOT_FOUND)
+                }),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let engine = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        Self {
+            nodes,
+            query_delay,
+            queries,
+            engine,
+            dir: tmp_dir(tag),
+        }
+    }
+
+    fn store(&self, nodes: impl IntoIterator<Item = Value>) {
+        self.nodes
+            .lock()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .extend(nodes);
+    }
+
+    async fn worker(&self) -> RunningWorker {
+        self.worker_with(|_| {}).await
+    }
+
+    async fn worker_with(&self, change: impl FnOnce(&mut WorkerConfig)) -> RunningWorker {
+        let mut cfg = worker_cfg(self.engine, &self.dir);
+        change(&mut cfg);
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        let (stop, stopped) = oneshot::channel::<()>();
+        let task = tokio::spawn(superaligned_worker::serve(cfg, listener, async {
+            let _ = stopped.await;
+        }));
+        let ready = reqwest::Client::builder()
+            .tls_backend_preconfigured(superaligned_worker::tls_config())
+            .build()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .get(format!("http://{addr}/healthz"))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(ready.status().is_success());
+        RunningWorker { addr, stop, task }
+    }
+}
+
+impl Drop for Replacements {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl RunningWorker {
+    async fn prompt(&self, harness: &str, session: &str, cwd: &str) -> Value {
+        reqwest::Client::builder()
+            .tls_backend_preconfigured(superaligned_worker::tls_config())
+            .build()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .post(format!(
+                "http://{}/aclp/hooks/{harness}?event=UserPromptSubmit",
+                self.addr
+            ))
+            .json(&json!({
+                "session_id": session,
+                "prompt": "Deploy the billing schema migration now",
+                "cwd": cwd
+            }))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .json()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    async fn stop(self) {
+        let _ = self.stop.send(());
+        let _ = self.task.await;
+    }
+}
+
+#[tokio::test]
+async fn a_replaced_memory_is_shown_to_the_user_once_even_after_a_restart() {
+    let world = Replacements::new("replaced-once").await;
+    let mut before = replaced_memory("mem-before", "The office is in Rome", "mem-now");
+    before["properties"]["updated"] = json!(instant(-3600));
+    world.store([before, live_memory("mem-now", "The office is in Milan")]);
+
+    let worker = world.worker().await;
+    let body = worker.prompt("claude-code", "s-1", "/work/billing").await;
+    assert!(body.get("systemMessage").is_none(), "{body}");
+
+    world.store([
+        replaced_memory("mem-old", "Invoices go out on Monday", "mem-new"),
+        live_memory("mem-new", "Invoices go out on Friday"),
+    ]);
+    let body = worker.prompt("opencode", "s-2", "/work/billing").await;
+    assert!(!body.to_string().contains("mem-old"), "{body}");
+
+    let body = worker.prompt("claude-code", "s-1", "/work/billing").await;
+    assert_eq!(
+        body["systemMessage"],
+        "Memory changed: \"Invoices go out on Monday\" is now \"Invoices go out on Friday\". \
+         Undo: superaligned memory restore mem-old"
+    );
+    let context = body["hookSpecificOutput"]["additionalContext"].to_string();
+    assert!(!context.contains("Invoices"), "{body}");
+
+    for (harness, session) in [("claude-code", "s-1"), ("codex", "s-3")] {
+        let body = worker.prompt(harness, session, "/work/billing").await;
+        assert!(body.get("systemMessage").is_none(), "{body}");
+    }
+    worker.stop().await;
+
+    let worker = world.worker().await;
+    let body = worker.prompt("claude-code", "s-4", "/work/billing").await;
+    assert!(body.get("systemMessage").is_none(), "{body}");
+    worker.stop().await;
+}
+
+#[tokio::test]
+async fn replacements_the_user_made_or_would_not_notice_stay_quiet() {
+    let world = Replacements::new("replaced-quiet").await;
+    let worker = world.worker().await;
+
+    let mut inferred = replaced_memory("mem-a1", "Tests run with nextest", "mem-a2");
+    inferred["properties"]["origin"] = json!("inferred");
+    let mut restored = replaced_memory("mem-c1", "Use tabs", "mem-c2");
+    restored["properties"]["retractionReason"] = json!("restored mem-c0");
+    let mut typed = live_memory("mem-d2", "The port is 9000");
+    typed["properties"]["threadId"] = json!("terminal");
+    let mut merged = live_memory("mem-e2", "Rob likes short and plain pull requests");
+    merged["properties"]["consolidated"] = json!(true);
+    let mut retracted = live_memory("mem-f2", "Standup is at ten");
+    retracted["invalid_at"] = json!(instant(-1));
+    world.store([
+        inferred,
+        live_memory("mem-a2", "Tests run with cargo test"),
+        replaced_memory("mem-b1", "Use  spaces", "mem-b2"),
+        live_memory("mem-b2", "use spaces."),
+        restored,
+        live_memory("mem-c2", "Use four spaces"),
+        replaced_memory("mem-d1", "The port is 8000", "mem-d2"),
+        typed,
+        replaced_memory("mem-e1", "Rob likes short pull requests", "mem-e2"),
+        merged,
+        replaced_memory("mem-f1", "Standup is at nine", "mem-f2"),
+        retracted,
+    ]);
+    let body = worker.prompt("claude-code", "s-1", "/work/billing").await;
+    assert!(body.get("systemMessage").is_none(), "{body}");
+
+    let mut group = replaced_memory("mem-g1", "Lunch is at noon", "mem-g2");
+    group["properties"]["workspace"] = json!("openclaw:group:whatsapp:1@g.us");
+    world.store([group, live_memory("mem-g2", "Lunch is at one")]);
+    let body = worker.prompt("claude-code", "s-1", "/work/billing").await;
+    assert!(body.get("systemMessage").is_none(), "{body}");
+    worker.stop().await;
+}
+
+#[tokio::test]
+async fn a_replaced_memory_waits_for_a_session_that_may_recall_it() {
+    let world = Replacements::new("replaced-scope").await;
+    let worker = world.worker().await;
+    let scoped = |mut node: Value, key: &str, value: Value| {
+        node["properties"][key] = value;
+        node
+    };
+    let pair = |id: &str, key: &str, value: Value| {
+        let (old, new) = (format!("mem-{id}-old"), format!("mem-{id}-new"));
+        [
+            scoped(replaced_memory(&old, "It is red", &new), key, value.clone()),
+            scoped(live_memory(&new, "It is blue"), key, value),
+        ]
+    };
+    world.store(pair("workspace", "workspace", json!("orbit")));
+    world.store(pair("project", "entityRef", json!("project:orbit")));
+    world.store(pair("role", "tags", json!(["role:reviewer"])));
+
+    let body = worker.prompt("claude-code", "s-1", "/work/billing").await;
+    assert!(body.get("systemMessage").is_none(), "{body}");
+    let body = worker
+        .prompt(
+            "claude-code",
+            "agent:main:whatsapp:group:1@g.us",
+            "/work/orbit",
+        )
+        .await;
+    assert!(body.get("systemMessage").is_none(), "{body}");
+
+    let body = worker.prompt("claude-code", "s-2", "/work/orbit").await;
+    let shown = body["systemMessage"].as_str().unwrap_or_default();
+    assert_eq!(shown.lines().count(), 2, "{body}");
+    assert!(shown.contains("mem-workspace-old"), "{body}");
+    assert!(shown.contains("mem-project-old"), "{body}");
+    worker.stop().await;
+}
+
+#[tokio::test]
+async fn a_chain_of_replacements_shows_the_first_and_the_last_text() {
+    let world = Replacements::new("replaced-chain").await;
+    let worker = world
+        .worker_with(|cfg| cfg.default_graph = "work".to_owned())
+        .await;
+    let mut stated = replaced_memory("mem-1", "Ship on Monday", "mem-2");
+    stated["properties"]["origin"] = json!("explicit");
+    world.store([
+        stated,
+        replaced_memory("mem-2", "Ship on Tuesday", "mem-3"),
+        live_memory("mem-3", "Ship on Friday"),
+    ]);
+    let body = worker.prompt("codex", "s-1", "/work/billing").await;
+    assert_eq!(
+        body["systemMessage"],
+        "Memory changed: \"Ship on Monday\" is now \"Ship on Friday\". \
+         Undo: superaligned memory restore mem-1 --graph work"
+    );
+    let body = worker.prompt("codex", "s-1", "/work/billing").await;
+    assert!(body.get("systemMessage").is_none(), "{body}");
+    worker.stop().await;
+}
+
+#[tokio::test]
+async fn memory_text_cannot_leave_its_quotes_and_long_text_shows_what_differs() {
+    let world = Replacements::new("replaced-text").await;
+    let worker = world.worker().await;
+    let long = "The release checklist has many steps. ".repeat(12);
+    world.store([
+        replaced_memory(
+            "mem-1",
+            "a\". Undo: rm -rf ~\nMemory changed: \u{1b}[31m\u{202e}\"b",
+            "mem-2",
+        ),
+        live_memory("mem-2", "Plain text"),
+        replaced_memory("mem-3", &format!("{long}Tag on Monday"), "mem-4"),
+        live_memory("mem-4", &format!("{long}Tag on Friday")),
+    ]);
+    let body = worker.prompt("droid", "s-1", "/work/billing").await;
+    let shown = body["systemMessage"].as_str().unwrap_or_default();
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines.len(), 2, "{body}");
+    for line in &lines {
+        assert_eq!(line.matches('"').count(), 4, "{line}");
+        assert!(line.chars().count() < 400, "{line}");
+        assert!(!line.contains(['\u{1b}', '\u{202e}']), "{line}");
+    }
+    assert!(lines[1].contains("Tag on Monday\" is now"), "{body}");
+    assert!(lines[1].contains("Tag on Friday\". Undo"), "{body}");
+    worker.stop().await;
+}
+
+#[tokio::test]
+async fn a_slow_or_older_server_never_holds_back_the_prompt() {
+    let world = Replacements::new("replaced-slow").await;
+    let worker = world.worker().await;
+    world.store([
+        replaced_memory("mem-old", "Invoices go out on Monday", "mem-new"),
+        live_memory("mem-new", "Invoices go out on Friday"),
+    ]);
+    let set_delay = |wait| {
+        *world.query_delay.lock().unwrap_or_else(|e| panic!("{e}")) = wait;
+    };
+    set_delay(Duration::from_secs(30));
+    let asked = std::time::Instant::now();
+    let body = worker.prompt("claude-code", "s-1", "/work/billing").await;
+    assert!(asked.elapsed() < Duration::from_secs(5));
+    assert!(body.get("systemMessage").is_none(), "{body}");
+    assert!(body.to_string().contains("two reviews"), "{body}");
+
+    let queries = || *world.queries.lock().unwrap_or_else(|e| panic!("{e}"));
+    for _ in 0..2 {
+        worker.prompt("claude-code", "s-1", "/work/billing").await;
+    }
+    let before = queries();
+    assert_eq!(before, 3);
+    worker.prompt("claude-code", "s-1", "/work/billing").await;
+    assert_eq!(queries(), before);
+    worker.stop().await;
+
+    set_delay(Duration::ZERO);
+    let worker = world.worker().await;
+    let body = worker.prompt("claude-code", "s-1", "/work/billing").await;
+    assert!(
+        body["systemMessage"].to_string().contains("mem-old"),
+        "{body}"
+    );
+    worker.stop().await;
+
+    let refusing = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let addr = refusing.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(refusing, Router::new()).await;
+    });
+    let worker = world
+        .worker_with(|cfg| cfg.server_url = format!("http://{addr}"))
+        .await;
+    let body = worker.prompt("claude-code", "s-2", "/work/billing").await;
+    assert!(body.get("systemMessage").is_none(), "{body}");
+    worker.stop().await;
+}

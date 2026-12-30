@@ -678,6 +678,7 @@ async fn handle_native_hook(
                                 .map(|w| w.trim().to_owned())
                                 .filter(|w| !w.is_empty()),
                         );
+                        outcome.notices.extend(reply.notices);
                     }
                     Err(e) => {
                         eprintln!("superaligned-worker: http hook {harness_name}: {e}");
