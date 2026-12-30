@@ -38,7 +38,8 @@ macOS and Linux. Here is [Windows and other ways to install](#install).
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logos/works-with-dark.svg">
     <img alt="Works with Claude Code, Codex, OpenCode, OpenClaw, OMP, Cursor, Copilot CLI, Kiro CLI, Amp, Cline CLI, Devin CLI, and Claude Desktop" src="assets/logos/works-with-light.svg" width="100%">
-  </picture>
+  </picture><br>
+  <sub>and more, also Claude on the web. <a href="https://superaligned.to/integrations">All tools, with a guide for each</a></sub>
 </p>
 
 The demo is a real recording, with the waiting cut out. You can do the same from the command line:
