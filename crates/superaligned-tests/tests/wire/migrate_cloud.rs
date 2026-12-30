@@ -13,7 +13,7 @@ use superaligned_engine::service::config::parse_config;
 use superaligned_engine::store::testing::{database_url, drop_schema, url_in};
 use superaligned_migrate::{
     EndpointConfig, MigrateError, MigrateEvent, MigrateOptions, RetryPolicy, cloud_graph_alias,
-    default_checkpoint_dir, execute, load_checkpoint, plan,
+    default_checkpoint_dir, execute, load_checkpoint, plan, resume, save_checkpoint,
 };
 use superaligned_tests::http_bridge::{exchange, parse, wire};
 use superaligned_tests::temp_dir;
@@ -1468,4 +1468,56 @@ async fn graphs_of_spaces_meet_in_the_default_cloud_graph() {
         ]
     );
     assert_eq!(contents(old).await.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_move_to_an_old_space_graph_goes_on_in_default() {
+    let (local, _local_dir) = start_engine("mig-old-src-").await;
+    let (cloud, _cloud_dir) = start_engine("mig-old-dst-").await;
+    let (lp, cp) = (local.port(), cloud.port());
+    let space = "project_550e8400_e29b_41d4_a716_446655440000";
+    http_req(lp, "POST", "/v1/graphs", Some(&json!({"name": space}))).await;
+    let ops: Vec<Value> = (1..=3)
+        .map(|i| json!({"op": "write", "content": format!("Memory {i}."), "category": "fact"}))
+        .collect();
+    let path = format!("/v1/graphs/{space}/apply");
+    let (st, body) = http_req(lp, "POST", &path, Some(&json!({"operations": ops}))).await;
+    assert_eq!(st, 200, "seed: {body}");
+
+    let home = temp_dir("mig-old-home-");
+    let at = |port: u16| EndpointConfig::new(format!("http://127.0.0.1:{port}"), None);
+    let mut opts = MigrateOptions::new(at(lp), at(cp));
+    opts.graphs = vec![space.to_owned()];
+    opts.batch_size = 1;
+    opts.checkpoint_dir = Some(home.path().to_path_buf());
+    let planned = plan(&opts, |_| {}).await.expect("plan");
+    let cancel = Arc::new(AtomicBool::new(false));
+    let stop = Arc::clone(&cancel);
+    execute(&planned, Some(&cancel), move |ev| {
+        if matches!(ev, MigrateEvent::BatchProgress { .. }) {
+            stop.store(true, Ordering::SeqCst);
+        }
+    })
+    .await
+    .expect_err("stopped");
+    let mut saved = load_checkpoint(home.path(), &planned.run_id).expect("checkpoint");
+    saved.graphs[0].cloud_graph = "p_550e8400e29b41d4".to_owned();
+    save_checkpoint(home.path(), &saved).expect("save");
+
+    let run = Some(planned.run_id.as_str());
+    let done = resume(
+        home.path(),
+        run,
+        None,
+        None,
+        false,
+        RetryPolicy::default(),
+        None,
+        |_| {},
+    )
+    .await
+    .expect("resume");
+    assert_eq!(done.graphs[0].cloud_graph, "default");
+    let (_, body) = http_req(cp, "GET", "/v1/graphs/default/nodes?limit=100", None).await;
+    assert_eq!(body["nodes"].as_array().map(Vec::len), Some(3), "{body}");
 }

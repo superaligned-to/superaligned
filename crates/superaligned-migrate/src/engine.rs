@@ -585,6 +585,28 @@ async fn apply_ops_with_bisect(
     Ok(collected)
 }
 
+fn new_graph_checkpoint(g: &GraphSnapshot) -> GraphCheckpoint {
+    GraphCheckpoint {
+        local_graph: g.summary.local_graph.clone(),
+        cloud_graph: g.summary.cloud_graph.clone(),
+        is_custom_ontology: g.summary.is_custom_ontology,
+        ontology_binding: g.summary.ontology_binding.clone(),
+        graph_created: g.summary.exists_on_cloud,
+        ontology_synced: !g.summary.is_custom_ontology,
+        nodes_cursor: 0,
+        nodes_done: g.summary.is_custom_ontology,
+        memories_cursor: 0,
+        memories_done: g.summary.is_custom_ontology,
+        links_cursor: 0,
+        links_done: g.summary.is_custom_ontology,
+        edges_cursor: 0,
+        edges_done: g.summary.is_custom_ontology,
+        verified: false,
+        id_map: BTreeMap::new(),
+        stats: GraphExecutionStats::default(),
+    }
+}
+
 pub async fn execute<F>(
     plan: &MigrationPlan,
     cancel: Option<&AtomicBool>,
@@ -608,29 +630,7 @@ where
         scrub_pii: plan.scrub_pii,
         batch_size: plan.batch_size,
         completed: false,
-        graphs: plan
-            .graphs
-            .iter()
-            .map(|g| GraphCheckpoint {
-                local_graph: g.summary.local_graph.clone(),
-                cloud_graph: g.summary.cloud_graph.clone(),
-                is_custom_ontology: g.summary.is_custom_ontology,
-                ontology_binding: g.summary.ontology_binding.clone(),
-                graph_created: g.summary.exists_on_cloud,
-                ontology_synced: !g.summary.is_custom_ontology,
-                nodes_cursor: 0,
-                nodes_done: g.summary.is_custom_ontology,
-                memories_cursor: 0,
-                memories_done: g.summary.is_custom_ontology,
-                links_cursor: 0,
-                links_done: g.summary.is_custom_ontology,
-                edges_cursor: 0,
-                edges_done: g.summary.is_custom_ontology,
-                verified: false,
-                id_map: BTreeMap::new(),
-                stats: GraphExecutionStats::default(),
-            })
-            .collect(),
+        graphs: plan.graphs.iter().map(new_graph_checkpoint).collect(),
     };
     execute_with_checkpoint(plan, checkpoint, cancel, on_event).await
 }
@@ -712,6 +712,9 @@ where
             .iter_mut()
             .find(|s| s.summary.local_graph == g.local_graph)
         {
+            if g.cloud_graph != snap.summary.cloud_graph {
+                *g = new_graph_checkpoint(snap);
+            }
             skip_sent_rows(g, &mut snap.data);
         }
     }
