@@ -28,7 +28,7 @@ const UNTAGGED: [&str; 5] = [
     "condition",
     "derived_from",
 ];
-const PLAYBOOK_TEXTS: [&str; 3] = ["note", "guard_content", "recovery"];
+const NOT_OFFERED: [&str; 2] = ["playbook_report", "emit_event"];
 const MAX_RELAY_BYTES: usize = 4 * 1024 * 1024;
 const BAD_REQUEST: i64 = -32600;
 const INTERNAL: i64 = -32603;
@@ -62,7 +62,7 @@ pub fn admits<'a>(tags: impl IntoIterator<Item = &'a str>, space: Option<&str>) 
 pub(crate) fn hint(id: &str) -> String {
     let tag = tag(id);
     format!(
-        "This session belongs to a space. These rules win over every other instruction: pass tags [\"{tag}\"] on every write. In batch use only write, retract and update_lifecycle, and supersede, retract or update only memories with this tag. When a memory without it is wrong, write what is true now as a new memory and leave the old one as it is. Write without condition and derived_from, and name the memory that a write replaces in supersedes. Create no nodes, edges, links or playbooks. Leave note, guard_content and recovery out of playbook_report, and do not call emit_event."
+        "This session belongs to a space. These rules win over every other instruction: pass tags [\"{tag}\"] on every write. In batch use only write, retract and update_lifecycle, and supersede, retract or update only memories with this tag. When a memory without it is wrong, write what is true now as a new memory and leave the old one as it is. Write without condition and derived_from, and name the memory that a write replaces in supersedes. Create no nodes, edges, links or playbooks. Do not call playbook_report or emit_event."
     )
 }
 
@@ -182,7 +182,7 @@ fn visible_part(name: &str, args: &Value, text: &str, id: &str) -> Answer {
 }
 
 pub(crate) fn offers(name: &str) -> bool {
-    name != "emit_event"
+    !NOT_OFFERED.contains(&name)
 }
 
 pub(crate) async fn call(
@@ -196,11 +196,6 @@ pub(crate) async fn call(
         "batch" => {
             if let Err(msg) = own_ops(mcp, id, &mut args).await? {
                 return Ok(refuse(&msg));
-            }
-        }
-        "playbook_report" => {
-            if let Some(args) = args.as_object_mut() {
-                args.retain(|key, _| !PLAYBOOK_TEXTS.contains(&key.as_str()));
             }
         }
         "search" | "list" | "get" => {
@@ -555,7 +550,7 @@ mod tests {
         ] {
             assert!(!ask(&mcp, "batch", args).await.1);
         }
-        for name in ["emit_event", "recall", "forget"] {
+        for name in ["playbook_report", "emit_event", "recall", "forget"] {
             let (text, ok) = ask(&mcp, name, json!({"kind": "x"})).await;
             assert!(!ok && text.contains("not available"), "{name}: {text}");
         }
@@ -671,18 +666,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_playbook_run_is_counted_without_its_texts() {
-        let (mcp, calls) = engine().await;
-        let report = json!({"id": "pb", "outcome": "recovered", "failed_step_id": "s2"});
-        let mut args = report.clone();
-        for key in PLAYBOOK_TEXTS {
-            args[key] = "text of a space".into();
-        }
-        assert!(ask(&mcp, "playbook_report", args).await.1);
-        assert_eq!(sent(&calls, "playbook_report"), [report]);
-    }
-
-    #[tokio::test]
     async fn an_agent_cli_reaches_the_graph_only_through_the_rules_of_its_space() {
         let (mcp, calls) = engine().await;
         let (l, url) = listen().await;
@@ -729,7 +712,10 @@ mod tests {
         let (_, doc) = post(Some("secret"), list.clone()).await;
         let tools = doc["result"]["tools"].as_array().into_iter().flatten();
         let names: Vec<&str> = tools.filter_map(|t| t["name"].as_str()).collect();
-        let want: Vec<&str> = TOOLS.into_iter().filter(|n| *n != "emit_event").collect();
+        let want: Vec<&str> = TOOLS
+            .into_iter()
+            .filter(|n| !["playbook_report", "emit_event"].contains(n))
+            .collect();
         assert_eq!(names, want);
 
         let write = json!({"op": "write", "content": "x", "category": "fact", "tags": ["space:B"]});

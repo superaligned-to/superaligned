@@ -2,12 +2,14 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
-## [0.6.49]
+## [0.6.49] - 2026-12-30
 
 ### Fixes
 
 - **import:** Sessions of chats in Superaligned Desktop are skipped, because the app sends them for learning itself. The output and `--json` (`skipped_app_sessions`) show how many. This needs a version of the app that lists its sessions
 - **hooks:** In a chat of Superaligned Desktop, the hooks of an agent such as Cursor no longer send the chat to Superaligned a second time. A chat that you continue in a terminal is still learned
+- **worker:** Learning from a chat in a space of Superaligned Desktop can no longer change a playbook, which belongs to all spaces. It also no longer reports whether a playbook worked; the agent in the chat still can
+- **worker:** With `provider = "cloud"`, what is learned from a chat in a space now stays in that space too. Superaligned Cloud checks this itself, so versions from 0.6.47 on get it without an update
 
 ## [0.6.48] - 2026-12-30
 
