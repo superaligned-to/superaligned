@@ -5,8 +5,10 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use aclp_hooks::cloud::Bearer;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
+use tokio::net::TcpListener;
 use tokio::process::Command;
 use tokio::time::Instant;
 
@@ -720,9 +722,43 @@ async fn harness(
         uuid::Uuid::new_v4().simple()
     ));
     std::fs::create_dir_all(&dir).map_err(|e| format!("create agent dir: {e}"))?;
-    let res = spawn(kind, bin, model, mcp, prompt, &dir).await;
+    let res = if mcp.space.is_some() {
+        spawn_in_space(kind, bin, model, mcp, prompt, &dir).await
+    } else {
+        spawn(kind, bin, model, mcp, prompt, &dir).await
+    };
     let _ = std::fs::remove_dir_all(&dir);
     res
+}
+
+async fn spawn_in_space(
+    kind: HarnessKind,
+    bin: Option<&str>,
+    model: Option<&str>,
+    mcp: &Mcp,
+    prompt: &str,
+    dir: &Path,
+) -> Result<String, String> {
+    if matches!(kind, HarnessKind::Antigravity | HarnessKind::Cursor)
+        || (cfg!(windows) && kind == HarnessKind::Goose)
+    {
+        return Err(format!(
+            "{} also loads your own MCP servers, so it cannot learn from a chat in a space; choose another provider with `superaligned config learning`, then run `superaligned doctor --retry`",
+            kind.as_str()
+        ));
+    }
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .map_err(|e| format!("bind agent relay: {e}"))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("agent relay address: {e}"))?;
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    let relayed = Mcp::new(&format!("http://{addr}"), Bearer::Key(key.clone()))?;
+    tokio::select! {
+        res = spawn(kind, bin, model, &relayed, prompt, dir) => res,
+        never = crate::space::relay(listener, mcp.clone(), key) => match never {},
+    }
 }
 
 fn normalize_whitespace(raw: &str) -> String {
@@ -2106,8 +2142,16 @@ impl Agent {
         })
     }
 
+    #[must_use]
+    pub fn in_space(&self, id: &str) -> Self {
+        Self {
+            mcp: self.mcp.in_space(id),
+            ..self.clone()
+        }
+    }
+
     pub async fn composite_for_graph(&self, graph: &str) -> Option<CompositeOntology> {
-        if !self.learning.enabled || !self.learning.playbooks {
+        if !self.learning.enabled || !self.learning.playbooks || self.mcp.space.is_some() {
             return None;
         }
         {
@@ -2252,7 +2296,6 @@ mod tests {
 
     type Envs = Vec<(String, Option<String>)>;
 
-    #[cfg(unix)]
     fn mcp(token: Option<&str>) -> Mcp {
         Mcp::new("http://127.0.0.1:8787/", token.map(str::to_owned).into())
             .unwrap_or_else(|e| panic!("{e}"))
@@ -2429,6 +2472,7 @@ mod tests {
             delivered_playbook_summaries: Vec::new(),
             cloud: false,
             batch: None,
+            space: None,
         };
         let turns = [
             t("a", "x".repeat(60)),
@@ -2838,6 +2882,7 @@ mod tests {
                 delivered_playbook_summaries: Vec::new(),
                 cloud: false,
                 batch: None,
+                space: None,
             },
             Turn {
                 id: "t2".to_owned(),
@@ -2853,6 +2898,7 @@ mod tests {
                 delivered_playbook_summaries: Vec::new(),
                 cloud: false,
                 batch: None,
+                space: None,
             },
         ];
         let parts = transcript(&turns, MAX_CHARS);
@@ -3499,6 +3545,31 @@ mod tests {
             extract_harness_output_hint(plain_ok, None).as_deref(),
             Some("Handled error case in transcript.")
         );
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_loads_the_servers_of_the_user_does_not_start_for_a_space() {
+        for kind in [
+            HarnessKind::ClaudeCode,
+            HarnessKind::Codex,
+            HarnessKind::OpenCode,
+            HarnessKind::Antigravity,
+            HarnessKind::Pi,
+            HarnessKind::Plasma,
+            HarnessKind::Cursor,
+            HarnessKind::Amp,
+            HarnessKind::Goose,
+            HarnessKind::Copilot,
+        ] {
+            let is_open = matches!(kind, HarnessKind::Antigravity | HarnessKind::Cursor)
+                || (cfg!(windows) && kind == HarnessKind::Goose);
+            for (mcp, refused) in [(mcp(None), false), (mcp(None).in_space("A"), is_open)] {
+                let res = harness(kind, Some("./no-such-agent"), None, &mcp, "hello").await;
+                let err = res.err().unwrap_or_default();
+                assert_eq!(err.contains("in a space"), refused, "{err}");
+                assert_eq!(err.starts_with("spawn "), !refused, "{err}");
+            }
+        }
     }
 
     #[cfg(unix)]

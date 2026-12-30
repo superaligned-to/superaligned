@@ -43,7 +43,7 @@ fn is_hop_by_hop(name: &HeaderName) -> bool {
     HOP_BY_HOP.contains(&lower)
 }
 
-fn json_response(status: StatusCode, body: &Value) -> Response<Full<Bytes>> {
+pub(crate) fn json_response(status: StatusCode, body: &Value) -> Response<Full<Bytes>> {
     let bytes = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
     Response::builder()
         .status(status)
@@ -52,7 +52,7 @@ fn json_response(status: StatusCode, body: &Value) -> Response<Full<Bytes>> {
         .unwrap_or_else(|_| Response::new(Full::new(Bytes::from_static(b"{}"))))
 }
 
-fn error_response(status: StatusCode, msg: &str) -> Response<Full<Bytes>> {
+pub(crate) fn error_response(status: StatusCode, msg: &str) -> Response<Full<Bytes>> {
     json_response(status, &json!({ "error": msg }))
 }
 
@@ -85,7 +85,7 @@ fn bearer_matches(auth_header: Option<&str>, expected: Option<&str>) -> bool {
         && constant_time_eq(presented.as_bytes(), token.as_bytes())
 }
 
-fn is_authorized(req: &Request<Incoming>, expected: Option<&str>) -> bool {
+pub(crate) fn is_authorized(req: &Request<Incoming>, expected: Option<&str>) -> bool {
     let raw = req
         .headers()
         .get(header::AUTHORIZATION)
@@ -93,7 +93,7 @@ fn is_authorized(req: &Request<Incoming>, expected: Option<&str>) -> bool {
     bearer_matches(raw, expected)
 }
 
-fn method_not_allowed(allow_val: &str) -> Response<Full<Bytes>> {
+pub(crate) fn method_not_allowed(allow_val: &str) -> Response<Full<Bytes>> {
     let mut resp = error_response(StatusCode::METHOD_NOT_ALLOWED, "method not allowed");
     if let Ok(allow) = header::HeaderValue::from_str(allow_val) {
         resp.headers_mut().insert(header::ALLOW, allow);
@@ -538,7 +538,7 @@ fn render_json_body(output: HookOutput) -> Value {
     serde_json::from_str::<Value>(trimmed).unwrap_or_else(|_| json!({ "context": trimmed }))
 }
 
-async fn read_body_limited(
+pub(crate) async fn read_body_limited(
     body: Incoming,
     limit: usize,
 ) -> Result<Bytes, (StatusCode, &'static str)> {

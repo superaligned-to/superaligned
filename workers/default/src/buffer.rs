@@ -43,6 +43,8 @@ pub struct Turn {
     pub cloud: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -716,7 +718,35 @@ mod tests {
             delivered_playbook_summaries: Vec::new(),
             cloud: false,
             batch: None,
+            space: None,
         }
+    }
+
+    #[test]
+    fn the_space_of_a_turn_survives_the_spool_and_the_failed_file() {
+        let d = dir();
+        let own = Turn {
+            space: Some("A".to_owned()),
+            ..turn("t1")
+        };
+        let turns = vec![own.clone(), turn("t2")];
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        for t in &turns {
+            b.push("s1", t.clone()).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let raw = std::fs::read_to_string(d.join(SPOOL)).unwrap_or_else(|e| panic!("{e}"));
+        let general = r#"{"session":"s1","id":"t2","role":"user","content":"turn t2","at":"2026-11-30T10:00:00Z"}"#;
+        assert_eq!(raw.lines().nth(1), Some(general));
+
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(b.due(Duration::ZERO), [("s1".to_owned(), turns.clone())]);
+        for _ in 0..MAX_TRIES {
+            b.failed("s1", 2).unwrap_or_else(|e| panic!("{e}"));
+        }
+        assert_eq!(b.stats().failed_turns, 2);
+        b.requeue_failed().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(b.due(Duration::ZERO), [("s1".to_owned(), turns)]);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -207,6 +207,7 @@ fn turn(id: &str, role: &str, content: &str) -> Turn {
         delivered_playbook_summaries: Vec::new(),
         cloud: false,
         batch: None,
+        space: None,
     }
 }
 
@@ -416,6 +417,202 @@ async fn passthrough_writes_each_turn_as_a_memory_through_apply() {
     assert!(key.starts_with("worker:default:s1:t1:t2:"), "{key}");
 }
 
+fn turn_in(space: Option<&str>, id: &str, content: &str) -> Turn {
+    Turn {
+        space: space.map(str::to_owned),
+        ..turn(id, "user", content)
+    }
+}
+
+#[tokio::test]
+async fn passthrough_saves_each_part_of_a_session_with_the_tag_of_its_space() {
+    let m = Mock::default();
+    let url = spawn(&m, Vec::new()).await;
+    let w = Worker::new(&cfg(&url, InferenceProvider::Passthrough, tmp()))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let (a, b) = (Some("A"), Some("B"));
+    for (spaces, tags) in [
+        (vec![None, a, None, b], vec![a, a, a, b]),
+        (vec![a, None, a, None], vec![a, a, a, a]),
+        (vec![b, a, b], vec![b, a, b]),
+        (vec![None, None], vec![None, None]),
+    ] {
+        let turns: Vec<Turn> = spaces
+            .iter()
+            .enumerate()
+            .map(|(i, space)| turn_in(*space, &format!("t{i}"), &format!("Fact {i}.")))
+            .collect();
+        w.session("default", "s1", &turns)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let applies = std::mem::take(&mut *m.applies.lock().unwrap_or_else(|e| panic!("{e}")));
+        let runs = tags.chunk_by(|x, y| x == y).count();
+        assert_eq!(applies.len(), runs, "{spaces:?}");
+        let ops: Vec<&Value> = applies
+            .iter()
+            .filter_map(|(_, body)| body["operations"].as_array())
+            .flatten()
+            .collect();
+        for (i, tag) in tags.iter().enumerate() {
+            assert_eq!(ops[i]["content"], format!("Fact {i}."));
+            let want = tag.map(|id| json!([format!("space:{id}")]));
+            assert_eq!(ops[i].get("tags"), want.as_ref(), "{spaces:?}");
+        }
+        assert_eq!(ops.len(), tags.len());
+    }
+}
+
+#[tokio::test]
+async fn a_model_learns_each_part_of_a_session_for_its_own_space() {
+    let write = |tags: &[&str]| json!({"op": "write", "content": "We deploy on Fridays.", "category": "fact", "tags": tags});
+    let node = json!({"op": "add_node", "type": "tool", "properties": {"name": "pnpm"}});
+    let batch = |ops: Value| {
+        use_tool(
+            "c1",
+            "batch",
+            &json!({"graph": "default", "operations": ops}),
+        )
+    };
+    let m = Mock::default();
+    let answers = vec![
+        batch(json!([write(&["space:B"]), node])),
+        batch(json!([write(&["space:B", "deploy"])])),
+        say("done"),
+        batch(json!([write(&["deploy"]), node])),
+        say("done"),
+    ];
+    let url = spawn(
+        &m,
+        answers.into_iter().map(|a| (StatusCode::OK, a)).collect(),
+    )
+    .await;
+    let w = Worker::new(&cfg(&url, openai(&url), tmp())).unwrap_or_else(|e| panic!("{e}"));
+    let in_a = [turn_in(Some("A"), "t1", "We deploy on Fridays.")];
+    let general = [turn("t1", "user", "We deploy on Fridays.")];
+    for turns in [&in_a, &general] {
+        w.session("default", "s1", turns)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    let calls = lock(&m.calls);
+    let sent: Vec<&Value> = calls.iter().map(|(_, args)| &args["operations"]).collect();
+    assert_eq!(
+        json!(sent),
+        json!([[write(&["deploy", "space:A"])], [write(&["deploy"]), node],])
+    );
+
+    let chats = lock(&m.chats);
+    assert_eq!(chats.len(), 5);
+    let refused = chats[1]["messages"][3]["content"].as_str();
+    assert!(refused.is_some_and(|c| c.contains("takes only write")));
+    let tools = |chat: &Value| chat["tools"].to_string();
+    assert!(!tools(&chats[0]).contains("emit_event"));
+    assert!(tools(&chats[3]).contains("emit_event"));
+
+    let sys = |chat: &Value| chat["messages"][0]["content"].as_str().map(str::to_owned);
+    let learning = superaligned_worker::config::LearningConfig::default();
+    let composite = superaligned_worker::playbooks::CompositeOntology::default_composite();
+    let prompt = superaligned_worker::agent::prompt_for_extraction;
+    assert_eq!(sys(&chats[0]), Some(prompt(&learning, None)));
+    assert_eq!(sys(&chats[3]), Some(prompt(&learning, Some(&composite))));
+    let task = |chat: &Value| chat["messages"][1]["content"].as_str().map(str::to_owned);
+    assert!(task(&chats[0]).is_some_and(|t| t.contains("[\"space:A\"]")));
+    assert!(task(&chats[3]).is_some_and(|t| !t.contains("space:")));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_cli_in_a_space_gets_the_relay_and_not_the_server() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    const AGENT: &str = r#"#!/bin/sh
+cat >/dev/null
+dir=$(dirname "$0")
+for arg; do
+  case $arg in *mcp.json) cp "$arg" "$dir/tmp" && mv "$dir/tmp" "$dir/started" ;; esac
+done
+while [ ! -e "$dir/finish" ]; do sleep 0.02; done
+rm "$dir/finish"
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
+"#;
+    let m = Mock::default();
+    let url = spawn(&m, Vec::new()).await;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let bin = dir.join("claude");
+    std::fs::write(&bin, AGENT).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let provider = InferenceProvider::Harness {
+        kind: HarnessKind::ClaudeCode,
+        model: None,
+        bin: Some(bin.to_string_lossy().into_owned()),
+    };
+    let mut cfg = cfg(&url, provider, dir.clone());
+    cfg.token = aclp_hooks::cloud::Bearer::Key("server-token".to_owned());
+    let w = Worker::new(&cfg).unwrap_or_else(|e| panic!("{e}"));
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let started = dir.join("started");
+    let mut relay = String::new();
+
+    for space in [None, Some("A")] {
+        let turns = [turn_in(space, "t1", "We deploy on Fridays.")];
+        let agent = async {
+            while !started.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let raw = std::fs::read_to_string(&started).unwrap_or_else(|e| panic!("{e}"));
+            let doc: Value = serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{e}"));
+            let server = doc["mcpServers"]["superaligned"].clone();
+            let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+            let (to, auth) = (
+                text(&server["url"]),
+                text(&server["headers"]["Authorization"]),
+            );
+            let op = json!({"op": "write", "content": "x", "category": "fact"});
+            let args = json!({"name": "batch", "arguments": {"operations": [op]}});
+            let rpc = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": args});
+            let res = http
+                .post(&to)
+                .header("Authorization", &auth)
+                .json(&rpc)
+                .send();
+            let status = res.await.map(|r| r.status().as_u16()).ok();
+            std::fs::remove_file(&started).unwrap_or_else(|e| panic!("{e}"));
+            std::fs::write(dir.join("finish"), "").unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(status, Some(200));
+            (to, auth)
+        };
+        let run = async { tokio::join!(w.session("default", "s1", &turns), agent) };
+        let (done, (to, auth)) = tokio::time::timeout(Duration::from_secs(30), run)
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        done.unwrap_or_else(|e| panic!("{e}"));
+        let is_server = to == format!("{url}/mcp") && auth == "Bearer server-token";
+        assert_eq!(is_server, space.is_none(), "{to}");
+        if space.is_some() {
+            assert!(
+                to.starts_with("http://127.0.0.1:") && !to.starts_with(&url),
+                "{to}"
+            );
+            assert!(auth.len() > 30 && !auth.contains("server-token"));
+            relay = to;
+        }
+    }
+    let calls = lock(&m.calls);
+    let tags: Vec<Option<&Value>> = calls
+        .iter()
+        .map(|(_, args)| args["operations"][0].get("tags"))
+        .collect();
+    assert_eq!(tags, [None, Some(&json!(["space:A"]))]);
+    assert!(http.post(&relay).send().await.is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
     let m = Mock::default();
@@ -444,6 +641,7 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
             delivered_playbook_summaries: Vec::new(),
             cloud: false,
             batch: None,
+            space: None,
         },
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -463,6 +661,7 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
             delivered_playbook_summaries: Vec::new(),
             cloud: false,
             batch: None,
+            space: None,
         },
     )
     .unwrap_or_else(|e| panic!("{e}"));

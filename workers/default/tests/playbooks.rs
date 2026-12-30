@@ -395,6 +395,7 @@ async fn worker_session_fetches_graph_ontology_caches_and_passes_delivered_playb
         delivered_playbook_summaries: Vec::new(),
         cloud: false,
         batch: None,
+        space: None,
     }];
 
     for graph in ["default", "ops", "ops", "plain", "fallback"] {
@@ -2129,6 +2130,7 @@ async fn document_with_passes_explicit_agent_and_session_surfaces_delivered_play
         ],
         cloud: false,
         batch: None,
+        space: None,
     }];
     worker
         .session("default", "s-rec", &turns)

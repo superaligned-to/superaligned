@@ -16,6 +16,7 @@ pub mod install;
 pub mod mcp;
 pub mod playbooks;
 pub mod scrub;
+pub mod space;
 pub mod usefulness;
 
 use std::collections::{HashSet, VecDeque};
@@ -129,7 +130,9 @@ impl Worker {
 
     async fn learn(&self, graph: &str, part: Part<'_>) -> Result<bool, SessionError> {
         let Some(cloud) = &self.cloud else {
-            return match self.agent.run(graph, part.source, part.text).await {
+            let scoped = part.space.map(|id| self.agent.in_space(id));
+            let agent = scoped.as_ref().unwrap_or(&self.agent);
+            return match agent.run(graph, part.source, part.text).await {
                 Ok(_) => Ok(true),
                 Err(e) if is_usage_limit(&e) => {
                     eprintln!("{}", format_session_error(part.session, &e));
@@ -164,6 +167,19 @@ impl Worker {
         key: &str,
         turns: &[Turn],
     ) -> Result<(), SessionError> {
+        for (space, run) in runs_by_space(turns) {
+            self.learn_run(graph, key, space, run).await?;
+        }
+        Ok(())
+    }
+
+    async fn learn_run(
+        &self,
+        graph: &str,
+        key: &str,
+        space: Option<&str>,
+        turns: &[Turn],
+    ) -> Result<(), SessionError> {
         let group_ws = session_group_workspace(turns);
         let resolved_ws = session_workspace(turns);
         let harness = session_harness(turns);
@@ -175,6 +191,9 @@ impl Worker {
                     .condition(BatchWriteCondition::IfAbsentByHash);
                 if let Some(ws) = passthrough_turn_workspace(t, group_ws, resolved_ws) {
                     w = w.workspace(ws);
+                }
+                if let Some(id) = space {
+                    w = w.tags([space::tag(id)]);
                 }
                 BatchOp::write(w)
             });
@@ -191,7 +210,7 @@ impl Worker {
         let delivered_summaries = session_delivered_playbook_summaries(turns);
         let n = parts.len();
         for (i, part) in parts.iter().enumerate() {
-            let src = session_prompt_source(
+            let mut src = session_prompt_source(
                 key,
                 i + 1,
                 n,
@@ -200,6 +219,9 @@ impl Worker {
                 &delivered_playbooks,
                 &delivered_summaries,
             );
+            if let Some(id) = space {
+                src = format!("{} {src}", space::hint(id));
+            }
             self.learn(
                 graph,
                 Part {
@@ -207,6 +229,7 @@ impl Worker {
                     session: key,
                     agent: harness,
                     workspace: resolved_ws,
+                    space,
                     source: &src,
                     instructions: None,
                     text: part,
@@ -281,6 +304,7 @@ impl Worker {
                         session: &key,
                         agent: Some(doc_agent),
                         workspace: ws,
+                        space: None,
                         source: &src,
                         instructions: None,
                         text: c,
@@ -333,6 +357,21 @@ impl Worker {
             .map(|_| ())
             .map_err(|e| format!("apply: {e}"))
     }
+}
+
+fn runs_by_space(turns: &[Turn]) -> Vec<(Option<&str>, &[Turn])> {
+    let mut cur = turns.iter().find_map(|t| t.space.as_deref());
+    let mut start = 0;
+    let mut runs = Vec::new();
+    for (i, turn) in turns.iter().enumerate() {
+        let next = turn.space.as_deref().or(cur);
+        if next != cur {
+            runs.push((cur, &turns[start..i]));
+            (cur, start) = (next, i);
+        }
+    }
+    runs.push((cur, &turns[start..]));
+    runs
 }
 
 fn session_scope(turns: &[Turn]) -> (Option<&str>, Option<&str>, Option<&str>) {
@@ -1229,6 +1268,7 @@ mod workspace_hint_tests {
             delivered_playbook_summaries: Vec::new(),
             cloud: false,
             batch: None,
+            space: None,
         }
     }
 

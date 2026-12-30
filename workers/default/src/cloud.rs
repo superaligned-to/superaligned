@@ -49,6 +49,7 @@ pub struct Part<'a> {
     pub session: &'a str,
     pub agent: Option<&'a str>,
     pub workspace: Option<&'a str>,
+    pub space: Option<&'a str>,
     pub source: &'a str,
     pub instructions: Option<&'a str>,
     pub text: &'a str,
@@ -62,6 +63,8 @@ struct LearnBody<'a> {
     agent: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     workspace: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    space: Option<&'a str>,
     source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     instructions: Option<String>,
@@ -133,6 +136,7 @@ impl Cloud {
             session: clip(part.session, MAX_KEY_LEN),
             agent: part.agent.map(|a| clip(a, MAX_AGENT_LEN)),
             workspace: part.workspace.map(|w| clip(w, MAX_KEY_LEN)),
+            space: part.space,
             source: clip(&crate::scrub::scrub_text(part.source), MAX_CONTEXT_LEN).to_owned(),
             instructions: part
                 .instructions

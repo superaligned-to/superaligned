@@ -8,6 +8,7 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 - **engine:** A memory with a `space:` tag stays in its space when memories are merged, corrected or replaced. A merged memory keeps that tag, and `correct` keeps it unless you name another space. Other tags are not taken over, as before
 - **engine:** The same text can be saved in more than one space. Before, only the first space kept it, and the second one never found it
+- **worker:** What is learned on this computer from a chat in a space of Superaligned Desktop stays in that space. No playbooks are learned from such a chat, and Cursor, Antigravity and, on Windows, Goose cannot learn from it. Learning in Superaligned Cloud does not ensure this yet
 - **worker:** Long sessions are learned to the end with newer Claude models, which can refuse a request when the list of tools changes on the way
 - **worker:** OpenAI models from GPT-5.6 on work for learning and as the helper model
 

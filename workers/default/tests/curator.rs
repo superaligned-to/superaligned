@@ -2620,3 +2620,104 @@ async fn holdout_sessions_record_would_be_injections_but_receive_no_context() {
     halt(live).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn a_session_in_a_space_gets_no_memory_of_another_space_and_no_curator_run() {
+    let memory = |id: &str, tags: Value| {
+        json!({
+            "id": id, "content": format!("The amber renderer deploys on Fridays, says {id}."),
+            "category": "decision", "tags": tags,
+        })
+    };
+    let engine = mock_engine(vec![
+        memory("mem-general", json!(["deploy"])),
+        memory("mem-a", json!(["space:A"])),
+        memory("mem-b", json!(["space:B"])),
+        memory("mem-more", json!([])),
+    ])
+    .await;
+    let reply = json!({"items": [{"text": "Curated.", "source_ids": ["mem-b"]}]}).to_string();
+    let llm = mock_llm(Duration::ZERO, StatusCode::OK, reply).await;
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.inject_max_items = 3;
+    cfg.playbook_index = true;
+    cfg.workspace_graphs = BTreeMap::from([("atlas".to_owned(), "team".to_owned())]);
+    cfg.curator = CuratorConfig {
+        mode: CuratorMode::Async,
+        base_url: Some(llm.base_url.clone()),
+        model: Some("curator-test".to_owned()),
+        min_interval_ms: 0,
+        ..CuratorConfig::default()
+    };
+    let live = start(cfg).await;
+    let http = test_http();
+    let post = async |method: &str, params: Value| -> Value {
+        http.post(format!("{}/aclp", live.base_url))
+            .header("ACLP-Client", "claude-code")
+            .json(&json!({"jsonrpc": "2.0", "id": "1", "method": method, "params": params}))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .json()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+
+    for (session, space) in [("s-a", Some("A")), ("s-general", None)] {
+        let mut place = json!({"cwd": "/w/atlas"});
+        if let Some(id) = space {
+            place["space"] = id.into();
+        }
+        let prompt =
+            json!([{"type": "text", "text": "Where does the amber renderer deploy on Fridays?"}]);
+        let input = json!({"sessionId": session, "content": prompt, "structuredContent": place});
+        let submitted = post("input.submitted", input).await;
+        let call = json!({"name": "Edit", "arguments": {"file_path": "amber/renderer/deploy.rs"}});
+        let failed = json!({"status": "failed", "error": {"message": "amber deploy failed"}});
+        let finished = json!({"sessionId": session, "call": call, "outcome": failed});
+        post("tool.finished", finished).await;
+        let guarded = post(
+            "tool.requested",
+            json!({"sessionId": session, "call": call}),
+        )
+        .await;
+
+        let shown = submitted["result"]["context"].to_string() + &guarded.to_string();
+        assert!(
+            shown.contains("mem-general") && shown.contains("mem-a"),
+            "{shown}"
+        );
+        assert_eq!(shown.contains("mem-b"), space.is_none(), "{shown}");
+        let index = post("session.started", json!({"sessionId": session}))
+            .await
+            .to_string();
+        assert!(
+            index.contains("mem-general") && index.contains("mem-a"),
+            "{index}"
+        );
+        assert_eq!(index.contains("mem-b"), space.is_none(), "{index}");
+        let recalls: Vec<Value> = engine
+            .calls
+            .lock()
+            .map(|calls| {
+                calls
+                    .iter()
+                    .filter(|(p, b)| p.ends_with("/recalls") && b["sessionKey"] == session)
+                    .map(|(_, b)| b.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let recorded = recalls.iter().any(|b| b.get("taskContext").is_some());
+        assert_eq!(recorded, space.is_none(), "{recalls:?}");
+        if space.is_some() {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(llm.calls.load(Ordering::SeqCst), 0);
+        } else {
+            assert!(wait_until(|| async { llm.calls.load(Ordering::SeqCst) > 0 }).await);
+        }
+    }
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

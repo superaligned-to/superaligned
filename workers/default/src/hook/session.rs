@@ -524,6 +524,7 @@ struct Session {
     workspace: Option<Workspace>,
     scope: Option<SessionScope>,
     harness: Option<String>,
+    space: Option<String>,
     last_turn: Option<(String, String)>,
     turn: u64,
     injected: HashMap<String, Injected>,
@@ -591,6 +592,23 @@ impl Sessions {
             .unwrap_or_else(PoisonError::into_inner)
             .get(id)?
             .harness
+            .clone()
+    }
+
+    pub(super) fn set_space(&self, id: &str, space: &str) -> bool {
+        self.with(id, |s| {
+            let is_new = s.space.as_deref() != Some(space);
+            s.space = Some(space.to_owned());
+            is_new
+        })
+    }
+
+    pub(super) fn space(&self, id: &str) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)?
+            .space
             .clone()
     }
 

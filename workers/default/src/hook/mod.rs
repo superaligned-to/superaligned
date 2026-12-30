@@ -24,8 +24,9 @@ use crate::curator::{
     Curator, CuratorScope, CuratorTrigger, CuratorTriggerKind, DrainBudget, estimate_tokens,
 };
 use crate::injection::{DropReason, Injection, ItemKind, pack_tracked};
+use crate::space::admits;
 
-mod http_hooks;
+pub(crate) mod http_hooks;
 mod session;
 pub mod usage;
 
@@ -3211,6 +3212,16 @@ impl Hooks {
         self.sessions.set_harness(session, harness);
     }
 
+    fn note_space(&self, session: &str, structured: Option<&Value>) {
+        let space = structured
+            .and_then(|v| v.get("space"))
+            .and_then(Value::as_str)
+            .and_then(crate::space::valid);
+        if space.is_some_and(|id| self.sessions.set_space(session, id)) {
+            self.curator.clear_session(session);
+        }
+    }
+
     fn capture(&self, session: &str, role: &str, content: String) {
         if role == "user" && is_synthetic_harness_payload(&content) {
             return;
@@ -3236,6 +3247,7 @@ impl Hooks {
             delivered_playbook_summaries: self.sessions.delivered_playbook_summaries(session),
             cloud: false,
             batch: None,
+            space: self.sessions.space(session),
         };
         if let Err(e) = self.buf.push(session, turn) {
             eprintln!("superaligned-worker: aclp: {e}");
@@ -3451,6 +3463,13 @@ impl Hooks {
         }
     }
 
+    fn curate(&self, session: &str, kind: CuratorTriggerKind, query: String) {
+        if self.sessions.space(session).is_none() {
+            self.curator
+                .trigger(self.build_curator_trigger(session, kind, query));
+        }
+    }
+
     async fn fetch_rendered_playbooks(
         &self,
         graph: &str,
@@ -3554,9 +3573,10 @@ impl Hooks {
         if let Some(harness) = self.sessions.harness(session) {
             req = req.agent(harness);
         }
+        let space = self.sessions.space(session);
         if constraints_only {
             req = req.max_hops(0);
-        } else {
+        } else if space.is_none() {
             req = req.task_context("record");
         }
         if let Some(mr) = self.meta.min_relevance {
@@ -3721,6 +3741,15 @@ impl Hooks {
             ItemKind::Memory,
             DropReason::Role,
             off_role.into_iter().map(|m| m.id),
+        );
+        let (in_reach, elsewhere): (Vec<_>, Vec<_>) = memories
+            .into_iter()
+            .partition(|m| admits(m.tags.iter().map(String::as_str), space.as_deref()));
+        memories = in_reach;
+        inj.drop_ids(
+            ItemKind::Memory,
+            DropReason::Workspace,
+            elsewhere.into_iter().map(|m| m.id),
         );
         let recalled_ids: Vec<String> = memories.iter().map(|m| m.id.clone()).collect();
         if let Some(group_ws) = scope.isolated_group_ws.as_deref() {
@@ -4012,10 +4041,12 @@ impl Hooks {
         let scoped = [scoped, extra_scoped].concat();
         let global = [global, extra_global].concat();
         let agent_id = self.sessions.agent_id(session);
+        let space = self.sessions.space(session);
         let decisions: Vec<(&str, &str)> = routed_dec
             .iter()
             .chain(&extra_dec)
             .filter(|m| admits_role(&m.tags, agent_id.as_deref()))
+            .filter(|m| admits(m.tags.iter().map(String::as_str), space.as_deref()))
             .map(|m| (m.id.as_str(), m.content.as_str()))
             .collect();
         let item = crate::playbooks::render_playbook_index(ws, &scoped, &global, &decisions).map(
@@ -4082,11 +4113,7 @@ impl Hooks {
             } else {
                 "session start conventions decisions preferences".to_owned()
             };
-            self.curator.trigger(self.build_curator_trigger(
-                id,
-                CuratorTriggerKind::SessionStart,
-                query,
-            ));
+            self.curate(id, CuratorTriggerKind::SessionStart, query);
         }
         ContextReply {
             context: self.withhold(id, context),
@@ -4136,6 +4163,7 @@ impl Hooks {
         inj: &mut Injection,
     ) -> Result<ContextReply, String> {
         let id = params.session_id.as_str();
+        self.note_space(id, params.structured_content.as_ref());
         let resolved_ws = merge_workspaces(
             workspace,
             params
@@ -4386,8 +4414,7 @@ impl Hooks {
 
         if allow_curate {
             let query = self.sessions.query(id, &scrubbed_prompt);
-            self.curator
-                .trigger(self.build_curator_trigger(id, CuratorTriggerKind::Prompt, query));
+            self.curate(id, CuratorTriggerKind::Prompt, query);
         }
         Ok(ContextReply {
             context,
@@ -4498,6 +4525,7 @@ impl Hooks {
     ) -> ContextReply {
         let id = params.session_id.as_str();
         let structured = tool_outcome_structured(&params.outcome);
+        self.note_space(id, structured);
         let resolved_ws =
             merge_workspaces(workspace, structured.and_then(Workspace::from_structured));
         let structured_scope = structured.and_then(|v| SessionScope::from_value(v, Some(id)));
@@ -4573,11 +4601,7 @@ impl Hooks {
         self.report_drained(id, "PostToolUse", &context);
         if allow_curate && let Some(sig) = signal_text {
             let query = self.sessions.query(id, &sig);
-            self.curator.trigger(self.build_curator_trigger(
-                id,
-                CuratorTriggerKind::ToolSignal,
-                query,
-            ));
+            self.curate(id, CuratorTriggerKind::ToolSignal, query);
         }
         ContextReply {
             context: self.withhold(id, context),
@@ -4593,6 +4617,7 @@ impl Hooks {
     ) {
         let id = params.session_id.as_str();
         let structured = model_outcome_structured(&params.outcome);
+        self.note_space(id, structured);
         let resolved_ws =
             merge_workspaces(workspace, structured.and_then(Workspace::from_structured));
         let structured_scope = structured.and_then(|v| SessionScope::from_value(v, Some(id)));
@@ -5612,6 +5637,104 @@ mod tests {
             anchors: Arc::default(),
         };
         (hooks, buf)
+    }
+
+    #[tokio::test]
+    async fn a_turn_carries_the_space_of_its_event_or_the_last_known_one() {
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-hook-space-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let (hooks, buf) = make_test_hooks(&dir);
+        let event = |session: &str, place: Value| {
+            let output = json!({
+                "content": [{"type": "text", "text": "It runs on Fridays."}],
+                "structuredContent": place,
+            });
+            let input: InputSubmittedParams = serde_json::from_value(json!({
+                "sessionId": session,
+                "content": [{"type": "text", "text": "When does the deploy run?"}],
+                "structuredContent": place,
+            }))
+            .unwrap_or_else(|e| panic!("{e}"));
+            let tool: ToolFinishedParams = serde_json::from_value(json!({
+                "sessionId": session,
+                "call": {"name": "Write", "arguments": {"file_path": "deploy.md"}},
+                "outcome": {"status": "succeeded", "output": output},
+            }))
+            .unwrap_or_else(|e| panic!("{e}"));
+            let model: ModelFinishedParams = serde_json::from_value(json!({
+                "sessionId": session,
+                "outcome": {"status": "succeeded", "output": output},
+            }))
+            .unwrap_or_else(|e| panic!("{e}"));
+            (input, tool, model)
+        };
+        let submit = async |input: &InputSubmittedParams| {
+            hooks
+                .on_input_submitted(input, None, None, true, false)
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+        };
+        let finish = |tool: &ToolFinishedParams| {
+            let _ = hooks.on_tool_finished(tool, None, None, false, false);
+        };
+        let spaces = |session: &str| -> Vec<Option<String>> {
+            let due = buf.due(std::time::Duration::ZERO);
+            let turns = due.into_iter().find(|(s, _)| s == session);
+            let turns = turns.unwrap_or_else(|| panic!("no turns of {session}")).1;
+            turns.into_iter().map(|t| t.space).collect()
+        };
+
+        let in_a = json!({"cwd": "/w/atlas", "space": "A"});
+        submit(&event("input", in_a.clone()).0).await;
+        let (_, later_tool, later_model) = event("input", json!({"cwd": "/w/atlas"}));
+        finish(&later_tool);
+        hooks.on_model_finished(&later_model, None, None);
+        assert_eq!(spaces("input"), vec![Some("A".to_owned()); 3]);
+
+        finish(&event("tool", in_a.clone()).1);
+        hooks.on_model_finished(&event("model", in_a.clone()).2, None, None);
+        assert_eq!(spaces("tool"), [Some("A".to_owned())]);
+        assert_eq!(spaces("model"), [Some("A".to_owned())]);
+
+        for (i, bad) in [
+            json!(""),
+            json!("a/b"),
+            json!("space:a"),
+            json!("a b"),
+            json!("caf\u{e9}"),
+            json!("x".repeat(65)),
+            json!(7),
+            json!(["A"]),
+            Value::Null,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let session = format!("bad-{i}");
+            let (input, tool, model) = event(&session, json!({"space": bad}));
+            submit(&input).await;
+            finish(&tool);
+            hooks.on_model_finished(&model, None, None);
+            assert_eq!(spaces(&session), [None, None, None], "{bad}");
+        }
+
+        let ack: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": "moved",
+            "content": [{"type": "text", "text": "ok"}],
+            "structuredContent": {"space": "B"},
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        finish(&event("moved", in_a).1);
+        submit(&ack).await;
+        hooks.on_model_finished(&event("moved", json!({})).2, None, None);
+        assert_eq!(
+            spaces("moved"),
+            [Some("A".to_owned()), Some("B".to_owned())]
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

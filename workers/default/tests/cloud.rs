@@ -527,6 +527,36 @@ mod learning {
     }
 
     #[tokio::test]
+    async fn a_session_names_its_space_to_the_cloud() {
+        const SPACE: &str = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+        let s = Setup::new().await;
+        for (session, space) in [("s1", Some(SPACE)), ("s2", None)] {
+            let turn = json!({
+                "id": "t1", "role": "user", "content": "We deploy on Fridays.",
+                "at": "2026-12-26T10:00:00Z", "space": space,
+                "delivered_playbook_ids": ["pb"],
+                "delivered_playbook_summaries": ["Release the desktop app. ".repeat(400)],
+            });
+            let turn = serde_json::from_value(turn).unwrap_or_else(|e| panic!("{e}"));
+            s.buf.push(session, turn).unwrap_or_else(|e| panic!("{e}"));
+        }
+        s.flush().await;
+
+        let mut seen = s.learn.seen();
+        seen.sort_by_key(|(_, body)| body["session"].to_string());
+        assert_eq!(seen.len(), 2);
+        let source = |i: usize| seen[i].1["source"].as_str().unwrap_or_default();
+        assert_eq!(seen[0].1["space"], SPACE);
+        assert!(
+            source(0).contains(&format!("[\"space:{SPACE}\"]")),
+            "{}",
+            source(0)
+        );
+        assert_eq!(seen[1].1.get("space"), None);
+        assert!(!source(1).contains("space"), "{}", source(1));
+    }
+
+    #[tokio::test]
     async fn a_restart_sends_the_same_ids_and_a_known_id_is_done() {
         let s = Setup::new().await;
         let long = "Copper pipes are used in building nine. ".repeat(900);

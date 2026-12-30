@@ -3,6 +3,8 @@ use std::time::Duration;
 use aclp_hooks::cloud::Bearer;
 use serde_json::{Value, json};
 
+use crate::space;
+
 pub const SERVER: &str = "superaligned";
 
 pub const SCHEMA_TOOLS: [&str; 2] = ["schema_get", "ontology_get"];
@@ -33,12 +35,13 @@ pub struct Mcp {
     http: reqwest::Client,
     pub url: String,
     pub token: Bearer,
+    pub(crate) space: Option<String>,
 }
 
-struct RpcError {
-    code: Option<i64>,
-    data_code: Option<String>,
-    message: String,
+pub(crate) struct RpcError {
+    pub(crate) code: Option<i64>,
+    pub(crate) data_code: Option<String>,
+    pub(crate) message: String,
 }
 
 fn is_fatal_rpc_error(err: &RpcError) -> bool {
@@ -65,10 +68,29 @@ impl Mcp {
             http,
             url: format!("{}/mcp", server_url.trim_end_matches('/')),
             token,
+            space: None,
         })
     }
 
-    async fn rpc(&self, method: &str, params: Value) -> Result<Result<Value, RpcError>, String> {
+    #[must_use]
+    pub fn in_space(&self, id: &str) -> Self {
+        Self {
+            space: Some(id.to_owned()),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn offers(&self, tool: &Value) -> bool {
+        tool["name"]
+            .as_str()
+            .is_some_and(|n| TOOLS.contains(&n) && (self.space.is_none() || space::offers(n)))
+    }
+
+    pub(crate) async fn rpc(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<Result<Value, RpcError>, String> {
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
         let req = self.http.post(&self.url).json(&body);
         let sent = self.token.send(req).await;
@@ -130,12 +152,23 @@ impl Mcp {
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter(|t| t["name"].as_str().is_some_and(|n| TOOLS.contains(&n)))
+            .filter(|t| self.offers(t))
             .cloned()
             .collect())
     }
 
     pub(crate) async fn call_checked(
+        &self,
+        name: &str,
+        args: Value,
+    ) -> Result<(String, bool), String> {
+        match &self.space {
+            Some(id) => space::call(self, id, name, args).await,
+            None => self.call_tool(name, args).await,
+        }
+    }
+
+    pub(crate) async fn call_tool(
         &self,
         name: &str,
         args: Value,
