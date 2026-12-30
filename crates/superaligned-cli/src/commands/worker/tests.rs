@@ -1138,6 +1138,60 @@ async fn setup_accepts_feature_and_curator_flags_validates_and_preserves_tables(
 }
 
 #[tokio::test]
+async fn setup_takes_the_names_of_the_settings_and_the_old_ones() {
+    let pairs = [
+        ("--helper-model", "--curator", "on"),
+        (
+            "--helper-model-base-url",
+            "--curator-base-url",
+            "https://models.example/v1",
+        ),
+        ("--helper-model-name", "--curator-model", "small"),
+        ("--helper-model-api-key", "--curator-api-key", "sk-1"),
+        ("--helper-model-timeout-ms", "--curator-timeout-ms", "6000"),
+        ("--this-project-only", "--strict-workspace", "false"),
+        ("--during-work", "--mid-turn-injection", "false"),
+        ("--no-repeats", "--session-dedup", "false"),
+        ("--match-strength", "--min-relevance", "0.48"),
+    ];
+    let written = async |tag: &str, args: Vec<String>| {
+        let sys = temp_sys(tag);
+        let argv = [strs(&["setup", "--provider", "claude-code"]), args].concat();
+        let res = run_worker(&argv, None, &sys).await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        let path = Path::new(&sys.home).join(".superaligned/worker.toml");
+        let raw = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{e}"));
+        let _ = std::fs::remove_dir_all(&sys.home);
+        raw
+    };
+    let new = pairs.iter().flat_map(|(name, _, v)| strs(&[name, v]));
+    let old = pairs.iter().map(|(_, name, v)| format!("{name}={v}"));
+    let raw = written("setup-new-names", new.collect()).await;
+    assert_eq!(written("setup-old-names", old.collect()).await, raw);
+    let doc = superaligned_engine::core::toml_json::parse(&raw).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        doc["curator"],
+        json!({
+            "mode": "async",
+            "base_url": "https://models.example/v1",
+            "model": "small",
+            "api_key": "sk-1",
+            "timeout_ms": 6000
+        })
+    );
+    assert_eq!(doc["strict_workspace"], false);
+    assert_eq!(doc["mid_turn_injection"], false);
+    assert_eq!(doc["session_dedup"], false);
+    assert_eq!(doc["min_relevance"], 0.48);
+
+    let help = worker_setup_usage().join("\n");
+    for (new, old, _) in pairs {
+        assert!(help.contains(&format!("{new} ")), "{new}: {help}");
+        assert!(!help.contains(&format!("{old} ")), "{old}: {help}");
+    }
+}
+
+#[tokio::test]
 async fn setup_blocks_unbootable_async_curator_on_provider_switch_and_rejects_zero_options() {
     let sys = temp_sys("setup-curator-guard");
     let sa_dir = Path::new(&sys.home).join(".superaligned");
@@ -1149,8 +1203,8 @@ async fn setup_blocks_unbootable_async_curator_on_provider_switch_and_rejects_ze
     let blocked = run_worker(&strs(&["setup", "--provider", "claude-code"]), None, &sys).await;
     assert_eq!(blocked.exit_code, 1);
     let err = blocked.err.join("\n");
-    assert!(err.contains("--curator off"), "{err}");
-    assert!(err.contains("--curator-base-url"), "{err}");
+    assert!(err.contains("--helper-model off"), "{err}");
+    assert!(err.contains("--helper-model-base-url"), "{err}");
     assert_eq!(
         std::fs::read_to_string(&wpath).unwrap_or_default(),
         original

@@ -454,7 +454,7 @@ pub fn page(topic: &str) -> Option<Page> {
                     ("--database-url <url>", "Use your own PostgreSQL database"),
                     (
                         "--provider <name>",
-                        "Who does the learning: anthropic, openai, gemini-api, openrouter, ollama, lm-studio, cloud, passthrough, claude-code, codex, opencode, antigravity, pi, plasma, cursor, amp, goose, copilot",
+                        "Who does the learning: anthropic, openai, gemini-api, openrouter, ollama, lm-studio, cloud, claude-code, codex, opencode, antigravity, pi, plasma, cursor, amp, goose, copilot",
                     ),
                     ("--llm-base-url <url>", "URL of an OpenAI-compatible API"),
                     ("--llm-model <model>", "Model used for learning"),
@@ -1098,15 +1098,15 @@ pub fn page(topic: &str) -> Option<Page> {
                     ("--llm-model <model>", "Model name"),
                     ("--llm-api-key <key>", "API key for that model"),
                     ("--default-graph <name>", "Graph for what is learned"),
-                    ("--curator <mode>", "Helper model: off, async or on"),
+                    ("--helper-model <mode>", "Helper model: off, async or on"),
                     (
-                        "--curator-base-url <url>",
+                        "--helper-model-base-url <url>",
                         "Helper model: URL of an OpenAI-compatible API",
                     ),
-                    ("--curator-model <model>", "Helper model: name"),
-                    ("--curator-api-key <key>", "Helper model: API key"),
+                    ("--helper-model-name <model>", "Helper model: name"),
+                    ("--helper-model-api-key <key>", "Helper model: API key"),
                     (
-                        "--curator-timeout-ms <ms>",
+                        "--helper-model-timeout-ms <ms>",
                         "Helper model: time limit in ms",
                     ),
                     (
@@ -1116,25 +1116,24 @@ pub fn page(topic: &str) -> Option<Page> {
                     ("--inject-max-items <n>", "Most memories to add at once"),
                     ("--inject-max-tokens <n>", "Most tokens to add at once"),
                     (
-                        "--min-relevance <0..1>",
+                        "--match-strength <0..1>",
                         "How well a memory must fit (0: any)",
                     ),
-                    (
-                        "--mid-turn-injection",
-                        "Add memories during work (=true|=false)",
-                    ),
+                    ("--during-work", "Add memories during work (=true|=false)"),
                     (
                         "--session-instructions",
                         "Introduction at the start (=true|=false)",
                     ),
                     ("--session-rules", "Saved rules at the start (=true|=false)"),
-                    ("--session-dedup", "No repeats in a session (=true|=false)"),
-                    ("--strict-workspace", "This project only (=true|=false)"),
+                    ("--no-repeats", "No repeats in a session (=true|=false)"),
+                    ("--this-project-only", "This project only (=true|=false)"),
                     CONFIG_ROW,
                     HELP_ROW,
                 ],
             )],
-            note: None,
+            note: Some(
+                "The provider passthrough stores conversations as they are and learns nothing.",
+            ),
             example: Some(
                 "superaligned config learning --provider openai \\\n  --llm-base-url https://api.openai.com/v1 --llm-model gpt-6-luna",
             ),

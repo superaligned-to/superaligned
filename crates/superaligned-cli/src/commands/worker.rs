@@ -1040,6 +1040,21 @@ fn parse_optional_bool_flag(
     Ok(true)
 }
 
+fn current_name(name: &str) -> &str {
+    match name {
+        "--curator" => "--helper-model",
+        "--curator-base-url" => "--helper-model-base-url",
+        "--curator-model" => "--helper-model-name",
+        "--curator-api-key" => "--helper-model-api-key",
+        "--curator-timeout-ms" => "--helper-model-timeout-ms",
+        "--strict-workspace" => "--this-project-only",
+        "--mid-turn-injection" => "--during-work",
+        "--session-dedup" => "--no-repeats",
+        "--min-relevance" => "--match-strength",
+        other => other,
+    }
+}
+
 fn parse_setup_args(argv: &[String]) -> Result<SetupArgs, String> {
     let mut out = SetupArgs::default();
     let mut i = 0;
@@ -1050,14 +1065,14 @@ fn parse_setup_args(argv: &[String]) -> Result<SetupArgs, String> {
             return Err(format!("unexpected argument: {tok}"));
         }
         let eq = tok.find('=');
-        let name = eq.map_or(tok, |idx| &tok[..idx]);
+        let name = current_name(eq.map_or(tok, |idx| &tok[..idx]));
         match name {
             "--allow-dm-in-groups" => {
                 out.allow_dm_in_groups =
                     Some(parse_optional_bool_flag(name, tok, eq, argv, &mut i)?);
                 continue;
             }
-            "--mid-turn-injection" => {
+            "--during-work" => {
                 out.mid_turn_injection =
                     Some(parse_optional_bool_flag(name, tok, eq, argv, &mut i)?);
                 continue;
@@ -1071,11 +1086,11 @@ fn parse_setup_args(argv: &[String]) -> Result<SetupArgs, String> {
                 out.session_rules = Some(parse_optional_bool_flag(name, tok, eq, argv, &mut i)?);
                 continue;
             }
-            "--session-dedup" => {
+            "--no-repeats" => {
                 out.session_dedup = Some(parse_optional_bool_flag(name, tok, eq, argv, &mut i)?);
                 continue;
             }
-            "--strict-workspace" => {
+            "--this-project-only" => {
                 out.strict_workspace = Some(parse_optional_bool_flag(name, tok, eq, argv, &mut i)?);
                 continue;
             }
@@ -1088,14 +1103,14 @@ fn parse_setup_args(argv: &[String]) -> Result<SetupArgs, String> {
                 | "--llm-model"
                 | "--llm-api-key"
                 | "--default-graph"
-                | "--curator"
-                | "--curator-base-url"
-                | "--curator-model"
-                | "--curator-api-key"
-                | "--curator-timeout-ms"
+                | "--helper-model"
+                | "--helper-model-base-url"
+                | "--helper-model-name"
+                | "--helper-model-api-key"
+                | "--helper-model-timeout-ms"
                 | "--inject-max-items"
                 | "--inject-max-tokens"
-                | "--min-relevance"
+                | "--match-strength"
         ) {
             return Err(format!("unknown flag: {name}"));
         }
@@ -1118,16 +1133,16 @@ fn parse_setup_args(argv: &[String]) -> Result<SetupArgs, String> {
             "--llm-model" => out.llm_model = Some(v),
             "--llm-api-key" => out.llm_api_key = Some(v),
             "--default-graph" => out.default_graph = Some(v),
-            "--curator" => {
+            "--helper-model" => {
                 let mode = parse_curator_mode(name, &v)?;
                 out.curator_mode = Some(mode.as_str().to_owned());
             }
-            "--curator-base-url" => {
+            "--helper-model-base-url" => {
                 out.curator_base_url = Some(validate_curator_base_url(&v)?);
             }
-            "--curator-model" => out.curator_model = Some(v.trim().to_owned()),
-            "--curator-api-key" => out.curator_api_key = Some(v.trim().to_owned()),
-            "--curator-timeout-ms" => {
+            "--helper-model-name" => out.curator_model = Some(v.trim().to_owned()),
+            "--helper-model-api-key" => out.curator_api_key = Some(v.trim().to_owned()),
+            "--helper-model-timeout-ms" => {
                 out.curator_timeout_ms = Some(parse_positive_u64(name, &v)?);
             }
             "--inject-max-items" => {
@@ -1136,7 +1151,7 @@ fn parse_setup_args(argv: &[String]) -> Result<SetupArgs, String> {
             "--inject-max-tokens" => {
                 out.inject_max_tokens = Some(parse_positive_usize(name, &v)?);
             }
-            "--min-relevance" => {
+            "--match-strength" => {
                 out.min_relevance = Some(parse_min_relevance(name, &v)?);
             }
             _ => {}

@@ -256,7 +256,7 @@ On Personal Cloud, leave `token` out: the worker then reads the `superaligned lo
 
 | Key                       | Default                                        | Flag / environment                                                              |
 | ------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------- |
-| `curator.mode`            | `off`                                          | `--curator-mode`, `SUPERALIGNED_CURATOR_MODE` (`worker setup --curator <mode>`) |
+| `curator.mode`            | `off`                                          | `--curator-mode`, `SUPERALIGNED_CURATOR_MODE` (`config learning --helper-model`) |
 | `curator.base_url`        | inherits `llm_base_url` (`openai`), else none  | `--curator-base-url`, `SUPERALIGNED_CURATOR_BASE_URL`                           |
 | `curator.model`           | inherits `llm_model` (`openai`), else none     | `--curator-model`, `SUPERALIGNED_CURATOR_MODEL`                                 |
 | `curator.api_key`         | inherits `llm_api_key` if `base_url` inherited | `--curator-api-key`, `SUPERALIGNED_CURATOR_API_KEY`                             |

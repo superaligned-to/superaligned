@@ -1051,7 +1051,7 @@ pub fn write_worker_config_preserving_with_options(
         && let Err(e) = crate::commands::config::validate_curator_enable_prereqs(&doc)
     {
         return Err(format!(
-            "{e} (or pass --curator off, or --curator-base-url <url> --curator-model <model>)"
+            "{e} (or pass --helper-model off, or --helper-model-base-url <url> --helper-model-name <model>)"
         ));
     }
 
