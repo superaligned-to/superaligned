@@ -20,7 +20,7 @@ use crate::types::{
     Outcome, Plan, PlanOptions, Scope, Support, YamlListEdit,
 };
 
-pub const OPENCLAW_CLOUD_PLUGIN: &str = "npm:@superaligned/openclaw@0.3.5";
+pub const OPENCLAW_CLOUD_PLUGIN: &str = "npm:@superaligned/openclaw@0.3.6";
 
 const OPENCLAW_EVENTS: &[&str] = &[
     "session_start",
