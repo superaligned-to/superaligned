@@ -25,6 +25,7 @@ use crate::private_file::write_private;
 use crate::result::CommandResult;
 use crate::sys::Sys;
 
+mod app_sessions;
 mod concurrency;
 mod openclaw_db;
 mod sources;
@@ -1508,7 +1509,7 @@ pub async fn run_import_with_progress(
         },
     };
 
-    let discovery = match &args.source {
+    let mut discovery = match &args.source {
         ImportSource::OpenClaw => {
             let openclaw_dir = match &args.dir {
                 Some(raw) => expand_path(raw, &sys.home, Path::new(&sys.cwd)),
@@ -1576,6 +1577,15 @@ pub async fn run_import_with_progress(
         },
     };
 
+    let app_ids = app_sessions::load(&sys.home);
+    let found = discovery.items.len();
+    discovery
+        .items
+        .retain(|item| !app_sessions::owns(&app_ids, item));
+    let skipped_app_sessions = found - discovery.items.len();
+    let app_line = (skipped_app_sessions > 0)
+        .then(|| format!("skipped (chats of Superaligned Desktop): {skipped_app_sessions}"));
+
     let ckpt_path = checkpoint_path(&sys.home);
     let mut checkpoint = match load_checkpoint(&ckpt_path) {
         Ok(m) => m,
@@ -1632,6 +1642,7 @@ pub async fn run_import_with_progress(
                 "pending": pending_count,
                 "already_imported": skipped_cached,
                 "skipped_groups": discovery.skipped_groups,
+                "skipped_app_sessions": skipped_app_sessions,
                 "workspaces": workspaces,
                 "warnings": discovery.warnings,
                 "errors": discovery.errors,
@@ -1664,6 +1675,7 @@ pub async fn run_import_with_progress(
             "skipped (group chats): {}",
             discovery.skipped_groups
         ));
+        out.extend(app_line);
         out.push("dry run: no items were imported".to_owned());
         return CommandResult {
             exit_code: u32::from(!discovery.errors.is_empty()),
@@ -1726,6 +1738,7 @@ pub async fn run_import_with_progress(
             "imported_sessions": exec.imported_sessions,
             "already_imported": skipped_cached,
             "skipped_groups": discovery.skipped_groups,
+            "skipped_app_sessions": skipped_app_sessions,
             "failed": err.len(),
             "errors": err,
         });
@@ -1750,6 +1763,7 @@ pub async fn run_import_with_progress(
         "skipped (group chats): {}",
         discovery.skipped_groups
     ));
+    out.extend(app_line);
     out.push(format!("failed: {}", err.len()));
 
     CommandResult {

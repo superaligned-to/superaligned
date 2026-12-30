@@ -113,6 +113,7 @@ mod tests {
 
     use super::*;
     use crate::args::strs;
+    use crate::commands::test_http;
 
     fn temp_sys(tag: &str) -> Sys {
         let dir = std::env::temp_dir().join(format!(
@@ -425,5 +426,123 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    fn answer(result: Value) -> impl Fn(&str) -> (u16, String) {
+        move |req| {
+            let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+            let rpc: Value = serde_json::from_str(body).unwrap_or_default();
+            match rpc.get("id") {
+                Some(id) => (
+                    200,
+                    json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string(),
+                ),
+                None => (202, String::new()),
+            }
+        }
+    }
+
+    fn register(sys: &Sys, name: &str, url: &str, events: &[&str], requests: &[&str]) {
+        add_server(
+            &hook_env_from_sys(sys),
+            ServerEntry {
+                name: name.to_owned(),
+                endpoint: format!("{url}/aclp"),
+                harnesses: HarnessScope::All,
+                events: strs(events),
+                requests: strs(requests),
+                auth: ServerAuth::None,
+                on_error: None,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    #[tokio::test]
+    async fn a_chat_of_the_app_reaches_other_servers_but_not_the_worker() {
+        let bare = temp_sys("app-bare");
+        let sys = temp_sys("app-chat");
+        let worker = test_http::serve(answer(json!({"context": [{"content": "Recalled."}]}))).await;
+        let guard = test_http::serve(answer(json!({"decision": "deny", "reason": "no"}))).await;
+        for name in ["superaligned", "bfm"] {
+            register(
+                &sys,
+                name,
+                &worker.url,
+                &[
+                    "session.started",
+                    "session.ended",
+                    "input.submitted",
+                    "tool.requested",
+                    "tool.finished",
+                    "model.finished",
+                    "run.finished",
+                ],
+                &["input.submitted"],
+            );
+        }
+        let with = |vars: &[(&str, &str)]| {
+            let mut sys = sys.clone();
+            for (k, v) in vars {
+                sys.env.insert((*k).to_owned(), (*v).to_owned());
+            }
+            sys
+        };
+        let app = ("SUPERALIGNED_APP_THREAD", "1");
+        let chat = with(&[app, ("PWD", "/work")]);
+        let prompt = r#"{"session_id":"s-1","prompt":"hello"}"#;
+        let tool = r#"{"session_id":"s-1","tool_name":"Bash","tool_input":{"command":"ls"}}"#;
+        let stop = r#"{"session_id":"s-1","last_assistant_message":"Done."}"#;
+
+        for (harness, event, stdin) in [
+            ("claude-code", "SessionStart", prompt),
+            ("claude-code", "UserPromptSubmit", prompt),
+            ("claude-code", "PreToolUse", tool),
+            ("claude-code", "PostToolUse", tool),
+            ("claude-code", "Stop", stop),
+            ("claude-code", "SessionEnd", prompt),
+            ("cursor", "sessionStart", prompt),
+            ("cursor", "beforeSubmitPrompt", prompt),
+            ("cursor", "postToolUse", tool),
+            ("cursor", "stop", stop),
+            ("cursor", "sessionEnd", prompt),
+        ] {
+            let argv = strs(&[harness, event]);
+            let res = run_hook_with_stdin(&argv, stdin, &chat).await;
+            assert_eq!(res.exit_code, 0, "{harness} {event}: {:?}", res.err);
+            assert!(res.err.is_empty(), "{harness} {event}: {:?}", res.err);
+            let none = run_hook_with_stdin(&argv, stdin, &bare).await;
+            assert_eq!(res.out, none.out, "{harness} {event}");
+            assert!(worker.requests().is_empty(), "{harness} {event}");
+        }
+
+        register(
+            &sys,
+            "guard",
+            &guard.url,
+            &["tool.requested"],
+            &["tool.requested"],
+        );
+        let blocked = run_hook_with_stdin(&strs(&["claude-code", "PreToolUse"]), tool, &chat).await;
+        assert_eq!(blocked.exit_code, 2, "{:?}", blocked.err);
+        assert_eq!(guard.requests().len(), 1);
+        assert!(worker.requests().is_empty());
+
+        let argv = strs(&["claude-code", "UserPromptSubmit"]);
+        let term = ("TERM", "xterm-256color");
+        let space = with(&[app, term, ("SUPERALIGNED_SPACE_ID", "sp-1")]);
+        let silent = run_hook_with_stdin(&argv, prompt, &space).await;
+        assert!(silent.out.is_empty(), "{:?}", silent.out);
+        assert!(worker.requests().is_empty());
+
+        for sys in [with(&[app, term]), sys.clone()] {
+            let seen = worker.requests().len();
+            let recalled = run_hook_with_stdin(&argv, prompt, &sys).await;
+            assert!(recalled.out[0].contains("Recalled."), "{:?}", recalled.out);
+            assert_eq!(worker.requests().len(), seen + 2);
+        }
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+        let _ = std::fs::remove_dir_all(&bare.home);
     }
 }

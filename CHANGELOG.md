@@ -2,6 +2,13 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.49]
+
+### Fixes
+
+- **import:** Sessions of chats in Superaligned Desktop are skipped, because the app sends them for learning itself. The output and `--json` (`skipped_app_sessions`) show how many. This needs a version of the app that lists its sessions
+- **hooks:** In a chat of Superaligned Desktop, the hooks of an agent such as Cursor no longer send the chat to Superaligned a second time. A chat that you continue in a terminal is still learned
+
 ## [0.6.48] - 2026-12-30
 
 ### Fixes

@@ -13,7 +13,7 @@ use crate::credentials::read_file_credential;
 use crate::error::HookError;
 use crate::health::record_health;
 use crate::hook_log::{HookLogEntry, HookRunOutcome, log_hook};
-use crate::paths::HookEnv;
+use crate::paths::{HookEnv, Platform};
 use crate::registry::{OnError, ServerAuth, ServerEntry, servers_for_harness};
 use crate::types::{ALL_HARNESSES, AclpEvent, HarnessId, HookMessage, HookOutput, Outcome};
 
@@ -29,6 +29,18 @@ pub fn is_memory_read_only(env: &HookEnv) -> bool {
 
 fn allowed_in_read_only(message: &HookMessage) -> bool {
     message.guarded && matches!(message.event, AclpEvent::InputSubmitted(_))
+}
+
+fn in_terminal(env: &HookEnv) -> bool {
+    match env.var("TERM") {
+        Some(term) => !matches!(term, "dumb" | "linux"),
+        None => env.platform == Platform::Windows && env.var("PWD").is_none(),
+    }
+}
+
+fn app_sends_turns(env: &HookEnv) -> bool {
+    env.var("SUPERALIGNED_APP_THREAD") == Some("1")
+        && (env.var("SUPERALIGNED_SPACE_ID").is_some() || !in_terminal(env))
 }
 
 pub const NOTIFY_TIMEOUT_MS: u64 = 5_000;
@@ -422,10 +434,13 @@ pub async fn dispatch(
         return Ok(Outcome::default());
     }
 
-    let servers = match &opts.servers {
+    let mut servers = match &opts.servers {
         Some(list) => list.clone(),
         None => servers_for_harness(env, harness)?,
     };
+    if app_sends_turns(env) {
+        servers.retain(|s| !matches!(s.name.as_str(), "superaligned" | "bfm"));
+    }
     if servers.is_empty() {
         return Ok(Outcome::default());
     }
@@ -634,6 +649,40 @@ mod tests {
         for falsy in ["", "0", "false", "FALSE", "no"] {
             let env = base.clone().with_var(MEMORY_READ_ONLY_ENV, falsy);
             assert!(!is_memory_read_only(&env), "{falsy:?}");
+        }
+    }
+
+    #[test]
+    fn the_app_sends_the_turns_of_its_chats_but_not_of_a_terminal() {
+        type Var = (&'static str, &'static str);
+        const CHAT: Var = ("SUPERALIGNED_APP_THREAD", "1");
+        const SPACE: Var = ("SUPERALIGNED_SPACE_ID", "sp-1");
+        const TERM: Var = ("TERM", "xterm-256color");
+        const PWD: Var = ("PWD", "/work");
+        let cases: [(Platform, &[Var], bool); 16] = [
+            (Platform::Linux, &[], false),
+            (Platform::Linux, &[SPACE], false),
+            (Platform::Linux, &[("SUPERALIGNED_APP_THREAD", "0")], false),
+            (Platform::Linux, &[CHAT], true),
+            (Platform::Linux, &[CHAT, PWD], true),
+            (Platform::Linux, &[CHAT, ("TERM", "dumb")], true),
+            (Platform::Linux, &[CHAT, ("TERM", "linux")], true),
+            (Platform::Linux, &[CHAT, TERM], false),
+            (Platform::MacOs, &[CHAT], true),
+            (Platform::MacOs, &[CHAT, PWD, TERM], false),
+            (Platform::MacOs, &[CHAT, SPACE], true),
+            (Platform::MacOs, &[CHAT, SPACE, TERM], true),
+            (Platform::Windows, &[CHAT, PWD], true),
+            (Platform::Windows, &[CHAT], false),
+            (Platform::Windows, &[CHAT, PWD, TERM], false),
+            (Platform::Windows, &[CHAT, SPACE], true),
+        ];
+        for (platform, vars, expected) in cases {
+            let env = vars.iter().fold(
+                HookEnv::with_paths("/tmp", "/tmp").with_platform(platform),
+                |env, (k, v)| env.with_var(*k, *v),
+            );
+            assert_eq!(app_sends_turns(&env), expected, "{platform:?} {vars:?}");
         }
     }
 }

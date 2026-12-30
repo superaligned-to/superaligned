@@ -2075,3 +2075,205 @@ async fn a_file_imported_under_one_cloud_address_counts_for_the_other() {
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+const APP_CHAT: &str = "0b5e1f2a-1111-4222-8333-444455556666";
+const APP_CODEX: &str = "019b6a3c-7d10-7e21-9a55-0c1d2e3f4a5b";
+const APP_CLINE: &str = "1767042000123";
+const APP_ANTIGRAVITY: &str = "5d2c8b7a-2222-4333-8444-9999aaaabbbb";
+const OWN_CHAT: &str = "7c9d0e1f-5555-4666-8777-888899990000";
+
+fn write_file(path: &Path, text: &str) {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{e}"));
+    }
+    std::fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
+}
+
+fn list_app_sessions(sys: &Sys, text: &str) {
+    write_file(&Path::new(&state_dir(&sys.home)).join("app-sessions"), text);
+}
+
+async fn dry_run_json(sys: &Sys, argv: &[&str]) -> Value {
+    let mut argv = strs(argv);
+    argv.extend(strs(&["--no-model", "--dry-run", "--json"]));
+    let res = run_import(&argv, None, sys).await;
+    assert_eq!(res.exit_code, 0, "{:?}", res.err);
+    serde_json::from_str(&res.out[0]).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[tokio::test]
+async fn session_files_of_app_chats_are_skipped_in_every_run() {
+    let sys = temp_sys("app-files");
+    let root = Path::new(&sys.home);
+    list_app_sessions(
+        &sys,
+        &format!("{APP_CHAT}\n{APP_CODEX}\n{APP_CLINE}\n{APP_ANTIGRAVITY}\n"),
+    );
+    let codex = format!("rollout-2026-12-29T20-19-53-{APP_CODEX}.jsonl");
+    let own_codex = format!("rollout-2026-12-29T20-19-53-{OWN_CHAT}.jsonl");
+    let files = [
+        (format!("{APP_CHAT}.jsonl"), "app chat"),
+        (
+            format!("{APP_CHAT}/subagents/agent-1.jsonl"),
+            "app chat helper",
+        ),
+        (
+            format!("{APP_CHAT}/subagents/workflows/wf_1/agent-1.jsonl"),
+            "app chat workflow",
+        ),
+        (
+            format!("brain/{APP_ANTIGRAVITY}/.system_generated/logs/transcript.jsonl"),
+            "app chat antigravity",
+        ),
+        (codex, "app chat codex"),
+        (
+            format!("{APP_CLINE}/api_conversation_history.json"),
+            "app chat cline",
+        ),
+        (format!("{OWN_CHAT}.jsonl"), "own chat"),
+        (own_codex, "own chat codex"),
+        ("notes.md".to_owned(), "own notes"),
+    ];
+    for (name, text) in &files {
+        write_file(&root.join(name), text);
+    }
+    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    let srv = test_http::serve(|_| {
+        (
+            200,
+            r#"{"revision":1,"idempotent_replay":false,"results":[]}"#.to_owned(),
+        )
+    })
+    .await;
+    let run = async |extra: &[&str]| {
+        let mut argv = strs(&names);
+        argv.extend(strs(&["--url", &srv.url, "--no-model"]));
+        argv.extend(strs(extra));
+        let res = run_import(&argv, None, &sys).await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        res.out
+    };
+    let has_line = |out: &[String], line: &str| {
+        assert!(out.iter().any(|l| l == line), "{line}: {out:?}");
+    };
+    let skipped = "skipped (chats of Superaligned Desktop): 6";
+
+    let dry = run(&["--dry-run"]).await;
+    has_line(&dry, "docs: 3");
+    has_line(&dry, skipped);
+    let dry = dry_run_json(&sys, &names).await;
+    assert_eq!(dry["total"], 3);
+    assert_eq!(dry["pending"], 3);
+    assert_eq!(dry["skipped_app_sessions"], 6);
+    assert!(srv.requests().is_empty());
+
+    let live = run(&["--json"]).await;
+    let live: Value = serde_json::from_str(&live[0]).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(live["imported_docs"], 3);
+    assert_eq!(live["skipped_app_sessions"], 6);
+    let sent = srv.requests();
+    assert_eq!(sent.len(), 3);
+    assert!(sent.iter().all(|r| !r.contains("app chat")), "{sent:?}");
+
+    let again = run(&[]).await;
+    has_line(&again, "imported docs: 0");
+    has_line(&again, "skipped (already imported): 3");
+    has_line(&again, skipped);
+    assert_eq!(srv.requests().len(), 3);
+
+    let reset = run(&["--reset-checkpoint"]).await;
+    has_line(&reset, "imported docs: 3");
+    has_line(&reset, skipped);
+    let sent = srv.requests();
+    assert_eq!(sent.len(), 6);
+    assert!(sent.iter().all(|r| !r.contains("app chat")), "{sent:?}");
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn listed_openclaw_chatgpt_and_claude_sessions_are_skipped() {
+    let sys = temp_sys("app-sources");
+    let root = Path::new(&sys.home);
+    let files = build_sample_openclaw(&root.join("files"));
+    let sqlite = build_sqlite_openclaw(&root.join("sqlite"));
+    let chatgpt = root.join("chatgpt.json");
+    let claude = root.join("claude.json");
+    let gpt = |id: &str| {
+        json!({"id": id, "title": id, "mapping": {"n": {"message": {
+            "author": {"role": "user"}, "content": {"parts": ["hi"]}}}}})
+    };
+    let msg = json!([{"sender": "human", "text": "hi"}]);
+    write_file(&chatgpt, &json!([gpt(APP_CHAT), gpt(OWN_CHAT)]).to_string());
+    write_file(
+        &claude,
+        &json!([
+            {"uuid": APP_CHAT, "name": APP_CHAT, "chat_messages": msg},
+            {"uuid": OWN_CHAT, "name": OWN_CHAT, "chat_messages": msg}
+        ])
+        .to_string(),
+    );
+    let [files, sqlite, chatgpt, claude] =
+        [&files, &sqlite, &chatgpt, &claude].map(|p| p.display().to_string());
+    let cases: [(&[&str], u64); 4] = [
+        (&["openclaw", "--dir", &files], 7),
+        (&["openclaw", "--dir", &sqlite], 2),
+        (&["chatgpt", &chatgpt], 2),
+        (&["claude", &claude], 2),
+    ];
+
+    for (argv, total) in cases {
+        let all = dry_run_json(&sys, argv).await;
+        assert_eq!(all["total"], total, "{argv:?}");
+        assert_eq!(all["skipped_app_sessions"], 0, "{argv:?}");
+    }
+    list_app_sessions(&sys, &format!("dm_chat\nw-dm\nMEMORY\n{APP_CHAT}\n"));
+    for (argv, total) in cases {
+        let rest = dry_run_json(&sys, argv).await;
+        assert_eq!(rest["total"], total - 1, "{argv:?}");
+        assert_eq!(rest["skipped_app_sessions"], 1, "{argv:?}");
+    }
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn only_a_readable_list_with_plain_ids_skips_sessions() {
+    let sys = temp_sys("app-list");
+    let root = Path::new(&sys.home);
+    let long = "a".repeat(129);
+    let names = [
+        format!("{APP_CHAT}.jsonl"),
+        format!("{APP_CODEX}.jsonl"),
+        "a b.jsonl".to_owned(),
+        "x.jsonl".to_owned(),
+        format!("{long}.jsonl"),
+    ];
+    for name in &names {
+        write_file(&root.join(name), name);
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let skipped = async || dry_run_json(&sys, &names).await["skipped_app_sessions"].clone();
+
+    assert_eq!(skipped().await, 0);
+    let mut argv = strs(&names);
+    argv.extend(strs(&["--no-model", "--dry-run"]));
+    let text = run_import(&argv, None, &sys).await.out.join("\n");
+    assert!(!text.contains("Superaligned Desktop"), "{text}");
+
+    let list = Path::new(&state_dir(&sys.home)).join("app-sessions");
+    std::fs::create_dir_all(&list).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(skipped().await, 0);
+    std::fs::remove_dir(&list).unwrap_or_else(|e| panic!("{e}"));
+
+    list_app_sessions(&sys, &format!("../x\na b\n{long}\n\n"));
+    assert_eq!(skipped().await, 0);
+
+    let mut raw = format!("../x\r\n{APP_CHAT}\r\n\r\na b\r\n").into_bytes();
+    raw.extend(b"\xff\xfe\n");
+    raw.extend(APP_CODEX.as_bytes());
+    std::fs::write(&list, raw).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(skipped().await, 2);
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}

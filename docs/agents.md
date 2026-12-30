@@ -46,6 +46,8 @@ superaligned import obsidian ~/notes --graph ops
 superaligned import notes.md runbook.md
 ```
 
+Sessions of chats in Superaligned Desktop are skipped, because the app sends them for learning itself.
+
 ## From the command line
 
 An agent with a shell and no MCP client gets the same capabilities from `superaligned` itself, with `recall`, `search`, `remember`, `correct`, `forget`, `list` and `show`, which need no JSON. `recall` prints only the memories by default (pass `--json` for the full response, with the active schema and dates); `graph` commands print their JSON result. [tools.md](tools.md) lists every MCP tool and built-in CLI command with its HTTP route.
