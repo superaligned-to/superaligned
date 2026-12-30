@@ -397,6 +397,7 @@ async fn worker_session_fetches_graph_ontology_caches_and_passes_delivered_playb
         cloud: false,
         batch: None,
         space: None,
+        retries: 0,
     }];
 
     for graph in ["default", "ops", "ops", "plain", "fallback"] {
@@ -2139,6 +2140,7 @@ async fn document_with_passes_explicit_agent_and_session_surfaces_delivered_play
         cloud: false,
         batch: None,
         space: None,
+        retries: 0,
     }];
     worker
         .session("default", "s-rec", &turns)

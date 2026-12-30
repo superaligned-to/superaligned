@@ -323,7 +323,7 @@ async fn logs_and_retry_operate_on_log_file_and_failed_spool() {
     .unwrap_or_else(|e| panic!("{e}"));
     let dup_line = r#"{"session":"s1","id":"t1","role":"user","content":"already","at":"2026-12-01T00:00:00Z"}"#;
     let new_line1 = r#"{"session":"s1","id":"t2","role":"user","content":"retry1","at":"2026-12-01T00:00:01Z"}"#;
-    let new_line2 = r#"{"session":"s2","id":"t3","role":"assistant","content":"retry2","at":"2026-12-01T00:00:02Z"}"#;
+    let new_line2 = r#"{"session":"s2","retries":3,"id":"t3","role":"assistant","content":"retry2","at":"2026-12-01T00:00:02Z"}"#;
     std::fs::write(spool_dir.join("spool.jsonl"), format!("{dup_line}\n"))
         .unwrap_or_else(|e| panic!("{e}"));
     std::fs::write(
@@ -344,6 +344,8 @@ async fn logs_and_retry_operate_on_log_file_and_failed_spool() {
 
     let spool_after = std::fs::read_to_string(spool_dir.join("spool.jsonl")).unwrap_or_default();
     assert_eq!(spool_after.lines().count(), 3, "{spool_after}");
+    assert!(spool_after.contains("retry2"), "{spool_after}");
+    assert!(!spool_after.contains("retries"), "{spool_after}");
     let failed_after = std::fs::read_to_string(spool_dir.join("failed.jsonl")).unwrap_or_default();
     assert!(failed_after.is_empty(), "{failed_after}");
 

@@ -1,3 +1,5 @@
+use aclp_hooks::cloud::SESSION_ENDED;
+
 pub const DEFAULT_HARNESS_MAX_CONCURRENCY: usize = 4;
 pub const DEFAULT_API_MAX_CONCURRENCY: usize = 8;
 
@@ -9,40 +11,95 @@ pub fn effective_concurrency(queue_len: usize, max_concurrency: usize) -> usize 
     queue_len.div_ceil(2).clamp(1, max_concurrency)
 }
 
+fn has_any(text: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|needle| text.contains(needle))
+}
+
 #[must_use]
 pub fn is_throttle_error(err: &str) -> bool {
-    let lower = err.to_ascii_lowercase();
-    [
-        "429",
-        "rate limit",
-        "rate_limit",
-        "too many requests",
-        "timed out",
-        "timeout",
-        "504",
-        "503",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle))
+    has_any(
+        &err.to_ascii_lowercase(),
+        &[
+            "429",
+            "rate limit",
+            "rate_limit",
+            "too many requests",
+            "timed out",
+            "timeout",
+            "504",
+            "503",
+        ],
+    )
 }
 
 #[must_use]
 pub fn is_usage_limit(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
-    [
-        "usage limit",
-        "usage_limit",
-        "limit reached",
-        "insufficient_quota",
-        "out of quota",
-        "quota exceeded",
-        "exceeded your current quota",
-    ]
-    .iter()
-    .any(|needle| lower.contains(needle))
-        || lower
-            .split_once("hit your ")
-            .is_some_and(|(_, rest)| rest.split_whitespace().take(3).any(|w| w == "limit"))
+    has_any(
+        &lower,
+        &[
+            "usage limit",
+            "usage_limit",
+            "limit reached",
+            "insufficient_quota",
+            "out of quota",
+            "quota exceeded",
+            "exceeded your current quota",
+        ],
+    ) || lower
+        .split_once("hit your ")
+        .is_some_and(|(_, rest)| rest.split_whitespace().take(3).any(|w| w == "limit"))
+}
+
+#[must_use]
+pub fn is_unreachable(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    has_any(
+        &lower,
+        &[
+            "error sending request",
+            "unable to connect",
+            "failed to connect",
+            "connection error",
+            "connection refused",
+            "connection reset",
+            "network is unreachable",
+            "network is down",
+            "no route to host",
+            "fetch failed",
+            "getaddrinfo",
+            "enotfound",
+            "econnrefused",
+            "econnreset",
+            "etimedout",
+            "eai_again",
+            "dns error",
+            "failed to lookup address",
+            "could not resolve host",
+            "internet connection",
+            "os error 1005",
+            "os error 1006",
+            "os error 1100",
+        ],
+    ) || (lower.contains("transport failure") && !lower.contains("(status "))
+}
+
+#[must_use]
+pub fn is_signed_out(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    has_any(
+        &lower,
+        &[
+            "refresh your cloud session",
+            "refreshing your cloud session",
+            "failed to refresh token",
+            "could not be refreshed",
+            "oauth token has expired",
+            "please run /login",
+            "not logged in",
+            "not signed in",
+        ],
+    ) || err.contains(SESSION_ENDED)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +163,49 @@ mod tests {
             "a disk quota is set for this folder",
         ] {
             assert!(!is_usage_limit(msg), "{msg}");
+        }
+    }
+
+    #[test]
+    fn a_missing_network_and_a_lost_sign_in_are_told_apart_from_other_errors() {
+        for msg in [
+            "llm request: Connection refused (os error 111)",
+            "llm request: Es konnte keine Verbindung hergestellt werden. (os error 10061)",
+            "anthropic request: failed to lookup address information: Temporary failure in name resolution",
+            "mcp tools/list: No such host is known. (os error 11001)",
+            "mcp batch: No route to host (os error 65)",
+            "apply: transport failure",
+            "claude-code exited with exit status: 1: API Error: Unable to connect to API (ENOTFOUND)",
+            "claude-code exited with exit status: 1: API Error: Connection error.",
+            "codex exited with exit status: 1: stream disconnected before completion: error sending request for url (https://example.com)",
+            "gemini exited with exit status: 1: TypeError: fetch failed",
+        ] {
+            assert!(is_unreachable(msg), "{msg}");
+            assert!(!is_signed_out(msg), "{msg}");
+        }
+        for msg in [
+            "mcp tools/list: could not refresh your cloud session: timed out",
+            "apply: unauthenticated: timed out while refreshing your cloud session",
+            &format!("mcp tools/list: {SESSION_ENDED}"),
+            "claude-code exited with exit status: 1: OAuth token has expired. Please obtain a new token",
+            "claude-code exited with exit status: 1: Not logged in · Please run /login",
+            "codex exited with exit status: 1: Your access token could not be refreshed because your refresh token was revoked",
+        ] {
+            assert!(is_signed_out(msg), "{msg}");
+            assert!(!is_unreachable(msg), "{msg}");
+        }
+        for msg in [
+            "llm request: timed out",
+            "codex timed out after 300s",
+            "llm returned HTTP 401 Unauthorized: bad key ***",
+            "anthropic returned HTTP 500 Internal Server Error: overloaded",
+            "apply: transport failure: the server answered with a status this call does not expect (status 302)",
+            "No such file or directory (os error 2)",
+            "codex exited with exit status: 1: stream disconnected before completion: Incomplete response returned, reason: content_filter",
+            "codex exited with exit status: 1: stream disconnected before completion: An error occurred while processing your request",
+        ] {
+            assert!(!is_unreachable(msg), "{msg}");
+            assert!(!is_signed_out(msg), "{msg}");
         }
     }
 

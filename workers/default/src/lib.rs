@@ -36,7 +36,9 @@ use tokio::task::JoinSet;
 use crate::agent::{Agent, MAX_CHARS, transcript};
 use crate::buffer::{Buffer, Turn};
 use crate::cloud::{Cloud, Hold, Part, SessionError};
-use crate::concurrency::{AdaptiveConcurrency, effective_concurrency, is_usage_limit};
+use crate::concurrency::{
+    AdaptiveConcurrency, effective_concurrency, is_signed_out, is_unreachable, is_usage_limit,
+};
 use crate::config::{GraphRouter, InferenceProvider, WorkerConfig};
 use crate::mcp::Mcp;
 
@@ -133,22 +135,11 @@ impl Worker {
         let Some(cloud) = &self.cloud else {
             let scoped = part.space.map(|id| self.agent.in_space(id));
             let agent = scoped.as_ref().unwrap_or(&self.agent);
-            return match agent.run(graph, part.source, part.text).await {
-                Ok(_) => Ok(true),
-                Err(e) if is_usage_limit(&e) => {
-                    eprintln!("{}", format_session_error(part.session, &e));
-                    Err(SessionError::Held(Hold {
-                        code: "usage_limit",
-                        message: format!(
-                            "{} reached its usage limit; the worker tries again every {} minutes",
-                            self.provider_label(),
-                            USAGE_LIMIT_WAIT.as_secs() / 60
-                        ),
-                        retry_after: Some(USAGE_LIMIT_WAIT),
-                    }))
-                }
-                Err(e) => Err(e.into()),
-            };
+            return agent
+                .run(graph, part.source, part.text)
+                .await
+                .map(|_| true)
+                .map_err(|e| self.session_error(part.session, e));
         };
         let instructions = self.agent.instructions.get(graph).map(String::as_str);
         cloud
@@ -160,6 +151,46 @@ impl Worker {
                 },
             )
             .await
+    }
+
+    fn session_error(&self, session: &str, err: String) -> SessionError {
+        let provider = self.provider_label();
+        let waits = |own: &str| {
+            if err.starts_with(provider) {
+                return format!("{provider} {own}");
+            }
+            format!("{}; sessions wait", problem_text(provider, &err))
+        };
+        let (code, message, retry_after) = if is_usage_limit(&err) {
+            (
+                "usage_limit",
+                format!(
+                    "{provider} reached its usage limit; the worker tries again every {} minutes",
+                    USAGE_LIMIT_WAIT.as_secs() / 60
+                ),
+                Some(USAGE_LIMIT_WAIT),
+            )
+        } else if is_unreachable(&err) {
+            (
+                "unreachable",
+                waits("could not connect; sessions wait and are tried again"),
+                None,
+            )
+        } else if is_signed_out(&err) {
+            (
+                "signed_out",
+                waits("could not use its sign-in; sessions wait until it works again"),
+                None,
+            )
+        } else {
+            return err.into();
+        };
+        eprintln!("{}", format_session_error(session, &err));
+        SessionError::Held(Hold {
+            code,
+            message,
+            retry_after,
+        })
     }
 
     pub async fn session(
@@ -202,9 +233,10 @@ impl Worker {
                 .first()
                 .zip(turns.last())
                 .map(|(a, b)| format!("{}:{}", a.id, b.id));
-            self.store(graph, key, harness, ops.collect(), &ids.unwrap_or_default())
-                .await?;
-            return Ok(());
+            return self
+                .store(graph, key, harness, ops.collect(), &ids.unwrap_or_default())
+                .await
+                .map_err(|e| self.session_error(key, e));
         }
         let parts = transcript(turns, MAX_CHARS);
         let delivered_playbooks = session_delivered_playbooks(turns);
@@ -597,12 +629,19 @@ fn finish_flushed_session(
                 if buf.learned()? {
                     eprintln!("superaligned-worker: learning continues");
                 }
+                let again = buf.retry_failed()?;
+                if again.turns > 0 {
+                    eprintln!(
+                        "superaligned-worker: {} turn(s) that could not be learned are tried again",
+                        again.turns
+                    );
+                }
                 return Ok(());
             }
             Err(e) => e,
         },
         Err(SessionError::Held(hold)) => {
-            if buf.hold(provider, &hold)? {
+            if buf.hold(provider, session, &hold)? {
                 eprintln!("superaligned-worker: learning waits: {}", hold.message);
             }
             return Ok(());
@@ -1271,6 +1310,7 @@ mod workspace_hint_tests {
             cloud: false,
             batch: None,
             space: None,
+            retries: 0,
         }
     }
 

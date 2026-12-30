@@ -3252,6 +3252,7 @@ impl Hooks {
             cloud: false,
             batch: None,
             space: self.sessions.space(session),
+            retries: 0,
         };
         if let Err(e) = self.buf.push(session, turn) {
             eprintln!("superaligned-worker: aclp: {e}");

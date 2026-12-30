@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use aclp_hooks::cloud::Bearer;
+use aclp_hooks::http::failure_text;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
@@ -2021,7 +2022,7 @@ pub async fn chat_with_prompt(
             let res = req.send().await.map_err(|e| {
                 format!(
                     "llm request: {}",
-                    redact_tokens(&e.to_string(), api_key, mcp.token.stored().as_deref())
+                    redact_tokens(&failure_text(&e), api_key, mcp.token.stored().as_deref())
                 )
             })?;
             let status = res.status();
@@ -2216,7 +2217,7 @@ pub async fn anthropic_with_prompt(
             let res = req.send().await.map_err(|e| {
                 format!(
                     "anthropic request: {}",
-                    redact_tokens(&e.to_string(), api_key, mcp.token.stored().as_deref())
+                    redact_tokens(&failure_text(&e), api_key, mcp.token.stored().as_deref())
                 )
             })?;
             let status = res.status();
@@ -2682,6 +2683,7 @@ mod tests {
             cloud: false,
             batch: None,
             space: None,
+            retries: 0,
         };
         let turns = [
             t("a", "x".repeat(60)),
@@ -3092,6 +3094,7 @@ mod tests {
                 cloud: false,
                 batch: None,
                 space: None,
+                retries: 0,
             },
             Turn {
                 id: "t2".to_owned(),
@@ -3108,6 +3111,7 @@ mod tests {
                 cloud: false,
                 batch: None,
                 space: None,
+                retries: 0,
             },
         ];
         let parts = transcript(&turns, MAX_CHARS);

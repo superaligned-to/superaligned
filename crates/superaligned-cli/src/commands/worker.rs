@@ -1908,9 +1908,10 @@ pub(crate) async fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
         if trimmed.is_empty() {
             continue;
         }
-        let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+        let Ok(mut val) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
+        let tried = val.as_object_mut().and_then(|o| o.remove("retries"));
         let key = line_dedup_key(trimmed, &val);
         if !seen_keys.insert(key) {
             skipped_dups += 1;
@@ -1921,7 +1922,7 @@ pub(crate) async fn run_retry(argv: &[String], sys: &Sys) -> CommandResult {
         {
             sessions.insert(session.to_owned());
         }
-        to_requeue.push(trimmed.to_owned());
+        to_requeue.push(tried.map_or_else(|| trimmed.to_owned(), |_| val.to_string()));
     }
 
     if to_requeue.is_empty() {

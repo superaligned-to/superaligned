@@ -14,10 +14,12 @@ pub const SPOOL: &str = "spool.jsonl";
 pub const FAILED: &str = "failed.jsonl";
 pub const PROGRESS: &str = "learning.json";
 pub const MAX_TRIES: u32 = 3;
+const MAX_RETRIES: u32 = 3;
 pub const MAX_HELD_BYTES: usize = 32 * 1024 * 1024;
 const MIN_HOLD: Duration = Duration::from_secs(5);
 const MAX_HOLD: Duration = Duration::from_secs(300);
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
+const RETRY_EVERY: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Turn {
@@ -45,6 +47,8 @@ pub struct Turn {
     pub batch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub retries: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -86,9 +90,23 @@ struct Line {
 struct Pending {
     turns: Vec<Turn>,
     seen: Instant,
+    held: Option<Instant>,
     ended: bool,
     flush: bool,
     fails: u32,
+}
+
+impl Default for Pending {
+    fn default() -> Self {
+        Self {
+            turns: Vec::new(),
+            seen: Instant::now(),
+            held: None,
+            ended: false,
+            flush: false,
+            fails: 0,
+        }
+    }
 }
 
 struct Held {
@@ -101,6 +119,7 @@ struct State {
     file: Option<File>,
     sessions: BTreeMap<String, Pending>,
     held: Option<Held>,
+    retried: Option<tokio::time::Instant>,
     progress: Progress,
 }
 
@@ -160,6 +179,10 @@ fn append_all(path: &Path, body: &str) -> Result<(), String> {
     })
 }
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 fn encode(session: &str, turn: &Turn) -> Result<String, String> {
     serde_json::to_string(&Line {
         session: session.to_owned(),
@@ -173,7 +196,6 @@ fn replay(path: &Path) -> Result<BTreeMap<String, Pending>, String> {
     let Ok(f) = File::open(path) else {
         return Ok(out);
     };
-    let now = Instant::now();
     for raw in lines(f) {
         let raw = raw.map_err(|e| format!("read spool {}: {e}", path.display()))?;
         let Ok(mut line) = serde_json::from_str::<Line>(&raw) else {
@@ -183,16 +205,7 @@ fn replay(path: &Path) -> Result<BTreeMap<String, Pending>, String> {
         for summary in &mut line.turn.delivered_playbook_summaries {
             *summary = crate::scrub::scrub_text(summary);
         }
-        out.entry(line.session)
-            .or_insert_with(|| Pending {
-                turns: Vec::new(),
-                seen: now,
-                ended: false,
-                flush: false,
-                fails: 0,
-            })
-            .turns
-            .push(line.turn);
+        out.entry(line.session).or_default().turns.push(line.turn);
     }
     Ok(out)
 }
@@ -282,6 +295,7 @@ impl Buffer {
                 file: None,
                 sessions,
                 held: None,
+                retried: None,
                 progress,
             }),
             path,
@@ -361,13 +375,7 @@ impl Buffer {
         writeln!(file, "{line}")
             .and_then(|()| file.flush())
             .map_err(|e| format!("append spool: {e}"))?;
-        let p = st.sessions.entry(session.to_owned()).or_insert(Pending {
-            turns: Vec::new(),
-            seen: Instant::now(),
-            ended: false,
-            flush: false,
-            fails: 0,
-        });
+        let p = st.sessions.entry(session.to_owned()).or_default();
         p.turns.push(turn);
         p.seen = Instant::now();
         Ok(())
@@ -443,10 +451,14 @@ impl Buffer {
 
     #[must_use]
     pub fn due(&self, idle: Duration) -> Vec<(String, Vec<Turn>)> {
-        self.lock()
+        let st = self.lock();
+        let mut due: Vec<(&String, &Pending)> = st
             .sessions
             .iter()
             .filter(|(_, p)| p.ended || p.flush || p.seen.elapsed() >= idle)
+            .collect();
+        due.sort_by_key(|(_, p)| p.held.max(Some(p.seen)));
+        due.into_iter()
             .map(|(s, p)| {
                 let mut turns = p.turns.clone();
                 turns.retain(next_batch(&p.turns, self.cloud.is_some()));
@@ -481,6 +493,7 @@ impl Buffer {
             Some(p) => {
                 let pick = next_batch(&p.turns, self.cloud.is_some());
                 take(&mut p.turns, n, pick);
+                p.held = None;
                 p.flush = false;
                 p.fails = 0;
                 p.turns.is_empty()
@@ -522,9 +535,25 @@ impl Buffer {
     }
 
     pub fn requeue_failed(&self) -> Result<Requeued, String> {
-        let path = self.path.with_file_name(FAILED);
         let mut st = self.lock();
         st.held = None;
+        self.requeue(&mut st, None)
+    }
+
+    pub fn retry_failed(&self) -> Result<Requeued, String> {
+        let mut st = self.lock();
+        if self.cloud.is_some() || st.retried.is_some_and(|at| at.elapsed() < RETRY_EVERY) {
+            return Ok(Requeued::default());
+        }
+        let out = self.requeue(&mut st, Some(MAX_RETRIES))?;
+        if out.turns > 0 {
+            st.retried = Some(tokio::time::Instant::now());
+        }
+        Ok(out)
+    }
+
+    fn requeue(&self, st: &mut State, limit: Option<u32>) -> Result<Requeued, String> {
+        let path = self.path.with_file_name(FAILED);
         let Ok(f) = File::open(&path) else {
             return Ok(Requeued::default());
         };
@@ -533,25 +562,34 @@ impl Buffer {
             .iter()
             .flat_map(|(s, p)| p.turns.iter().map(|t| (s.clone(), t.id.clone())))
             .collect();
+        let waiting: BTreeSet<String> = limit
+            .map(|_| st.sessions.keys().cloned().collect())
+            .unwrap_or_default();
         let mut out = Requeued::default();
         let mut sessions = BTreeSet::new();
-        let now = Instant::now();
+        let mut kept = String::new();
         for raw in lines(f) {
             let raw = raw.map_err(|e| format!("read {}: {e}", path.display()))?;
-            let Ok(line) = serde_json::from_str::<Line>(&raw) else {
+            let line = serde_json::from_str::<Line>(&raw).ok();
+            let Some(mut line) = line.filter(|l| limit.is_none_or(|max| l.turn.retries < max))
+            else {
+                if limit.is_some() {
+                    kept.push_str(&raw);
+                    kept.push('\n');
+                }
                 continue;
             };
             if !seen.insert((line.session.clone(), line.turn.id.clone())) {
                 out.duplicates += 1;
                 continue;
             }
-            let p = st.sessions.entry(line.session.clone()).or_insert(Pending {
-                turns: Vec::new(),
-                seen: now,
-                ended: false,
-                flush: true,
-                fails: 0,
-            });
+            if waiting.contains(&line.session) {
+                kept.push_str(&raw);
+                kept.push('\n');
+                continue;
+            }
+            line.turn.retries = limit.map_or(0, |_| line.turn.retries + 1);
+            let p = st.sessions.entry(line.session.clone()).or_default();
             p.flush = true;
             p.fails = 0;
             p.turns.push(line.turn);
@@ -560,9 +598,12 @@ impl Buffer {
         }
         out.sessions = sessions.len();
         if out.turns > 0 {
-            self.rewrite(&mut st)?;
+            self.rewrite(st)?;
         }
-        File::create(&path).map_err(|e| format!("clear {}: {e}", path.display()))?;
+        if limit.is_none() || out != Requeued::default() {
+            aclp_hooks::files::write_atomic(&path, &kept, 0o600)
+                .map_err(|e| format!("write {}: {e}", path.display()))?;
+        }
         Ok(out)
     }
 
@@ -592,8 +633,11 @@ impl Buffer {
         self.save_progress(&st)
     }
 
-    pub fn hold(&self, provider: &str, hold: &Hold) -> Result<bool, String> {
+    pub fn hold(&self, provider: &str, session: &str, hold: &Hold) -> Result<bool, String> {
         let mut st = self.lock();
+        if let Some(p) = st.sessions.get_mut(session) {
+            p.held = Some(Instant::now());
+        }
         let prev = st.held.as_ref().filter(|h| h.code == hold.code);
         let changed = prev.is_none();
         let wait = match (prev, hold.retry_after) {
@@ -724,6 +768,7 @@ mod tests {
             cloud: false,
             batch: None,
             space: None,
+            retries: 0,
         }
     }
 
@@ -791,6 +836,164 @@ mod tests {
             b.requeue_failed().unwrap_or_else(|e| panic!("{e}")),
             Requeued::default()
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn retried(id: &str, retries: u32) -> Turn {
+        Turn {
+            retries,
+            ..turn(id)
+        }
+    }
+
+    fn park(b: &Buffer, session: &str) {
+        for i in 1..=MAX_TRIES {
+            assert_eq!(b.failed(session, usize::MAX), Ok(i == MAX_TRIES));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_turns_come_back_once_an_hour_and_at_most_three_times() {
+        let d = dir();
+        let mut b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        b.push("a", turn("1")).unwrap_or_else(|e| panic!("{e}"));
+        park(&b, "a");
+        for round in 1..=MAX_RETRIES {
+            let r = b.retry_failed().unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!((r.turns, r.sessions), (1, 1), "round {round}");
+            assert_eq!(b.stats().failed_turns, 0);
+            assert_eq!(b.due(Duration::from_secs(60)).len(), 1);
+            if round == 2 {
+                b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+                b.state.lock().unwrap_or_else(|e| panic!("{e}")).retried =
+                    Some(tokio::time::Instant::now());
+            }
+            park(&b, "a");
+            let failed = std::fs::read_to_string(d.join(FAILED)).unwrap_or_default();
+            assert!(
+                failed.contains(&format!(r#""retries":{round}"#)),
+                "{failed}"
+            );
+            assert_eq!(b.retry_failed(), Ok(Requeued::default()));
+            tokio::time::advance(RETRY_EVERY).await;
+        }
+        assert_eq!(b.retry_failed(), Ok(Requeued::default()));
+        assert_eq!(b.stats().failed_turns, 1);
+
+        assert_eq!(b.requeue_failed().map(|r| r.turns), Ok(1));
+        assert_eq!(b.stats().failed_turns, 0);
+        let spool = std::fs::read_to_string(d.join(SPOOL)).unwrap_or_default();
+        assert!(!spool.contains("retries"), "{spool}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn old_failed_turns_come_back_and_the_others_stay_in_the_file() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        let old = encode("old", &turn("1")).unwrap_or_else(|e| panic!("{e}"));
+        let tried = encode("tried", &retried("2", MAX_RETRIES)).unwrap_or_else(|e| panic!("{e}"));
+        let torn = r#"{"session":"torn"#;
+        assert!(!old.contains("retries"), "{old}");
+        std::fs::write(d.join(FAILED), format!("{old}\n{tried}\n{torn}\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(b.retry_failed().map(|r| r.turns), Ok(1));
+        let due = b.due(Duration::from_secs(60));
+        assert_eq!(due, [("old".to_owned(), vec![retried("1", 1)])]);
+        let kept = std::fs::read_to_string(d.join(FAILED)).unwrap_or_default();
+        assert_eq!(kept, format!("{tried}\n{torn}\n"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_turns_stay_in_the_file_while_their_session_has_newer_turns() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        for (s, id) in [("a", "1"), ("b", "2")] {
+            b.push(s, turn(id)).unwrap_or_else(|e| panic!("{e}"));
+            park(&b, s);
+        }
+        b.push("a", turn("3")).unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(b.retry_failed().map(|r| r.turns), Ok(1));
+        let due = b.due(Duration::from_secs(60));
+        assert_eq!(due, [("b".to_owned(), vec![retried("2", 1)])]);
+        assert_eq!(b.stats().failed_turns, 1);
+
+        b.done("a", 1).unwrap_or_else(|e| panic!("{e}"));
+        b.done("b", 1).unwrap_or_else(|e| panic!("{e}"));
+        tokio::time::advance(RETRY_EVERY).await;
+        assert_eq!(b.retry_failed().map(|r| r.turns), Ok(1));
+        let due = b.due(Duration::from_secs(60));
+        assert_eq!(due, [("a".to_owned(), vec![retried("1", 1)])]);
+        assert_eq!(b.stats().failed_turns, 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_turn_keeps_its_own_retries_beside_a_turn_in_its_last_round() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        let old = encode("a", &retried("1", MAX_RETRIES - 1)).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(d.join(FAILED), format!("{old}\n")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(b.retry_failed().map(|r| r.turns), Ok(1));
+        b.push("a", turn("2")).unwrap_or_else(|e| panic!("{e}"));
+        park(&b, "a");
+        assert_eq!(b.stats().failed_turns, 2);
+
+        tokio::time::advance(RETRY_EVERY).await;
+        assert_eq!(b.retry_failed().map(|r| r.turns), Ok(1));
+        let due = b.due(Duration::from_secs(60));
+        assert_eq!(due, [("a".to_owned(), vec![retried("2", 1)])]);
+        let kept = std::fs::read_to_string(d.join(FAILED)).unwrap_or_default();
+        let last = encode("a", &retried("1", MAX_RETRIES)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(kept, format!("{last}\n"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_cloud_decides_itself_when_failed_turns_are_sent_again() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        b.push("a", turn("1")).unwrap_or_else(|e| panic!("{e}"));
+        park(&b, "a");
+        let cloud = Cloud::new(
+            "https://cloud.example",
+            aclp_hooks::cloud::Bearer::None,
+            None,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let b = b.for_cloud(Some(cloud));
+        assert_eq!(b.retry_failed(), Ok(Requeued::default()));
+        assert_eq!(b.stats().failed_turns, 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_held_session_goes_behind_the_other_waiting_sessions() {
+        let d = dir();
+        let b = Buffer::open(&d).unwrap_or_else(|e| panic!("{e}"));
+        let order = || -> Vec<String> {
+            std::thread::sleep(Duration::from_millis(1));
+            b.due(Duration::ZERO).into_iter().map(|(s, _)| s).collect()
+        };
+        for s in ["c", "a", "b"] {
+            b.push(s, turn(s)).unwrap_or_else(|e| panic!("{e}"));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(order(), ["c", "a", "b"]);
+        let hold = Hold {
+            code: "unreachable",
+            message: "away".to_owned(),
+            retry_after: None,
+        };
+        b.hold("openai", "c", &hold)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(order(), ["a", "b", "c"]);
+        b.hold("openai", "a", &hold)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(order(), ["b", "c", "a"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

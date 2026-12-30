@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{Value, json};
-use superaligned_worker::buffer::{Buffer, FAILED, SPOOL, Turn};
+use superaligned_worker::buffer::{Buffer, FAILED, PROGRESS, SPOOL, Turn};
 use superaligned_worker::check::{describe, probe};
 use superaligned_worker::concurrency::effective_concurrency;
 use superaligned_worker::config::{
@@ -22,7 +22,7 @@ use superaligned_worker::config::{
 use superaligned_worker::document::MAX_CHUNK_CHARS;
 use superaligned_worker::mcp::TOOLS;
 use superaligned_worker::{Worker, flush, import_with};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 
 const KEY: &str = "sk-agent-secret";
 
@@ -96,6 +96,10 @@ async fn chat(State(m): State<Mock>, Json(req): Json<Value>) -> Response {
     res
 }
 
+async fn messages() -> Json<Value> {
+    Json(json!({"content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn"}))
+}
+
 async fn apply(State(m): State<Mock>, Path(g): Path<String>, Json(b): Json<Value>) -> Json<Value> {
     if let Ok(mut a) = m.applies.lock() {
         a.push((g, b));
@@ -104,6 +108,13 @@ async fn apply(State(m): State<Mock>, Path(g): Path<String>, Json(b): Json<Value
 }
 
 async fn spawn(m: &Mock, answers: Vec<(StatusCode, Value)>) -> String {
+    let l = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind: {e}"));
+    spawn_on(l, m, answers)
+}
+
+fn spawn_on(l: TcpListener, m: &Mock, answers: Vec<(StatusCode, Value)>) -> String {
     if let Ok(mut a) = m.answers.lock() {
         a.extend(answers);
     }
@@ -116,16 +127,20 @@ async fn spawn(m: &Mock, answers: Vec<(StatusCode, Value)>) -> String {
     let router = Router::new()
         .route("/mcp", post(mcp))
         .route("/v1/chat/completions", post(chat))
+        .route("/v1/messages", post(messages))
         .route("/v1/graphs/{graph}/apply", post(apply))
         .with_state(m.clone());
-    let l = TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap_or_else(|e| panic!("bind: {e}"));
     let addr = l.local_addr().unwrap_or_else(|e| panic!("{e}"));
     tokio::spawn(async move {
         let _ = axum::serve(l, router).await;
     });
     format!("http://{addr}")
+}
+
+async fn advance(secs: u64) {
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(secs)).await;
+    tokio::time::resume();
 }
 
 fn say(text: &str) -> Value {
@@ -209,6 +224,7 @@ fn turn(id: &str, role: &str, content: &str) -> Turn {
         cloud: false,
         batch: None,
         space: None,
+        retries: 0,
     }
 }
 
@@ -333,56 +349,163 @@ async fn a_failing_session_stays_spooled_then_parks_after_three_tries() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
 #[tokio::test]
-async fn a_session_waits_while_the_agent_is_at_its_usage_limit() {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    use superaligned_worker::buffer::PROGRESS;
-
-    let url = spawn(&Mock::default(), Vec::new()).await;
-    let dir = tmp();
-    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-    let bin = dir.join("claude");
-    let runs = dir.join("runs");
-    std::fs::write(
-        &bin,
-        format!(
-            "#!/bin/sh\necho run >> '{}'\ncat > /dev/null\necho \"You've hit your weekly limit · resets 11am\" >&2\nexit 1\n",
-            runs.display()
+async fn sessions_wait_while_the_network_is_away_and_are_learned_after_it() {
+    let away = TcpSocket::new_v4().unwrap_or_else(|e| panic!("{e}"));
+    away.bind(([127, 0, 0, 1], 0).into())
+        .unwrap_or_else(|e| panic!("bind: {e}"));
+    let addr = away.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let m = Mock::default();
+    let url = spawn(&m, Vec::new()).await;
+    let providers = [
+        (openai(&format!("http://{addr}")), url.clone()),
+        (
+            anthropic_provider(&format!("http://{addr}"), KEY),
+            url.clone(),
         ),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
-        .unwrap_or_else(|e| panic!("{e}"));
-    let provider = InferenceProvider::Harness {
-        kind: HarnessKind::ClaudeCode,
-        model: None,
-        bin: Some(bin.to_string_lossy().into_owned()),
-    };
-    let buf = Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}"));
-    buf.push("s1", turn("t1", "user", "We deploy on Fridays."))
-        .unwrap_or_else(|e| panic!("{e}"));
-    let w = Worker::new(&cfg(&url, provider, dir.clone())).unwrap_or_else(|e| panic!("{e}"));
-    for _ in 0..4 {
-        tokio::time::sleep(Duration::from_millis(5)).await;
-        flush(&w, &buf, Duration::from_millis(1)).await;
+        (InferenceProvider::Passthrough, format!("http://{addr}")),
+    ];
+    let mut waiting = Vec::new();
+    for (provider, server) in providers {
+        let dir = tmp();
+        let buf = Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}"));
+        buf.push("s1", turn("t1", "user", "We deploy on Fridays."))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let w = Worker::new(&cfg(&server, provider, dir.clone())).unwrap_or_else(|e| panic!("{e}"));
+        waiting.push((dir, buf, w));
+    }
+    for (dir, buf, w) in &waiting {
+        for _ in 0..3 {
+            advance(301).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            flush(w, buf, Duration::from_millis(1)).await;
+            assert!(buf.on_hold());
+        }
+        let spooled = std::fs::read_to_string(dir.join(SPOOL)).unwrap_or_default();
+        assert!(spooled.contains("Fridays"), "{spooled}");
+        assert_eq!((buf.pending(), buf.stats().failed_turns), (1, 0));
     }
 
-    assert!(buf.on_hold());
-    assert_eq!((buf.pending(), buf.stats().failed_turns), (1, 0));
-    assert!(!dir.join(FAILED).exists());
-    let count = std::fs::read_to_string(&runs).unwrap_or_default();
-    assert_eq!(count.lines().count(), 1);
-    let progress = std::fs::read_to_string(dir.join(PROGRESS)).unwrap_or_default();
-    assert!(
-        progress.contains("claude-code reached its usage limit"),
-        "{progress}"
-    );
-    assert!(
-        progress.contains(r#""provider":"claude-code""#),
-        "{progress}"
-    );
+    let back = away.listen(16).unwrap_or_else(|e| panic!("listen: {e}"));
+    spawn_on(back, &m, Vec::new());
+    advance(301).await;
+    for (dir, buf, w) in &waiting {
+        flush(w, buf, Duration::from_millis(1)).await;
+        assert_eq!((buf.pending(), buf.held()), (0, false));
+        assert!(!dir.join(FAILED).exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    assert_eq!(lock(&m.chats).len(), 1);
+    assert_eq!(lock(&m.applies).len(), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_session_waits_for_a_limit_the_network_or_a_sign_in_of_the_agent() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let url = spawn(&Mock::default(), Vec::new()).await;
+    for (says, told) in [
+        (
+            "You've hit your weekly limit · resets 11am",
+            "claude-code reached its usage limit",
+        ),
+        (
+            "API Error: Unable to connect to API (ENOTFOUND)",
+            "claude-code could not connect",
+        ),
+        (
+            "OAuth token has expired · Please run /login",
+            "claude-code could not use its sign-in",
+        ),
+    ] {
+        let dir = tmp();
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let bin = dir.join("claude");
+        let runs = dir.join("runs");
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\necho run >> '{}'\ncat > /dev/null\necho \"{says}\" >&2\nexit 1\n",
+                runs.display()
+            ),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let provider = InferenceProvider::Harness {
+            kind: HarnessKind::ClaudeCode,
+            model: None,
+            bin: Some(bin.to_string_lossy().into_owned()),
+        };
+        let buf = Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}"));
+        buf.push("s1", turn("t1", "user", "We deploy on Fridays."))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let w = Worker::new(&cfg(&url, provider, dir.clone())).unwrap_or_else(|e| panic!("{e}"));
+        for _ in 0..4 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            flush(&w, &buf, Duration::from_millis(1)).await;
+        }
+
+        assert!(buf.on_hold(), "{says}");
+        assert_eq!((buf.pending(), buf.stats().failed_turns), (1, 0));
+        assert!(!dir.join(FAILED).exists());
+        let count = std::fs::read_to_string(&runs).unwrap_or_default();
+        assert_eq!(count.lines().count(), 1);
+        let progress = std::fs::read_to_string(dir.join(PROGRESS)).unwrap_or_default();
+        assert!(progress.contains(told), "{progress}");
+        assert!(!progress.contains(says), "{progress}");
+        assert!(
+            progress.contains(r#""provider":"claude-code""#),
+            "{progress}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test]
+async fn a_wait_for_superaligned_is_not_blamed_on_the_provider() {
+    use aclp_hooks::cloud::{Bearer, CloudProfile, SESSION_ENDED, save};
+
+    let dir = tmp();
+    let url = spawn(&Mock::default(), Vec::new()).await;
+    let ended = CloudProfile {
+        url: url.clone(),
+        token: "old".to_owned(),
+        expires_at: Some(1),
+        client_id: Some("superaligned-cli".to_owned()),
+        active: true,
+        ..CloudProfile::default()
+    };
+    save(&dir, &ended).unwrap_or_else(|e| panic!("{e}"));
+    let claude = InferenceProvider::Harness {
+        kind: HarnessKind::ClaudeCode,
+        model: None,
+        bin: None,
+    };
+    let mut signed_out = cfg(&url, claude, dir.join("ended"));
+    signed_out.token = Bearer::following(&dir, &url);
+    let away = cfg("http://127.0.0.1:1", openai(&url), dir.join("away"));
+    for (cfg, told) in [
+        (signed_out, format!("{SESSION_ENDED}; sessions wait")),
+        (away, "mcp tools/list: ".to_owned()),
+    ] {
+        let buf = Buffer::open(&cfg.state_dir).unwrap_or_else(|e| panic!("{e}"));
+        buf.push("s1", turn("t1", "user", "We deploy on Fridays."))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let w = Worker::new(&cfg).unwrap_or_else(|e| panic!("{e}"));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        flush(&w, &buf, Duration::from_millis(1)).await;
+
+        assert!(buf.on_hold(), "{told}");
+        let progress = std::fs::read_to_string(cfg.state_dir.join(PROGRESS)).unwrap_or_default();
+        let progress: Value = serde_json::from_str(&progress).unwrap_or_default();
+        let msg = progress["last_problem"]["message"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(msg.starts_with(&told), "{msg}");
+        assert!(msg.ends_with("; sessions wait"), "{msg}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -643,6 +766,7 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
             cloud: false,
             batch: None,
             space: None,
+            retries: 0,
         },
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -663,6 +787,7 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
             cloud: false,
             batch: None,
             space: None,
+            retries: 0,
         },
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -672,7 +797,7 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
 
     let applies = lock(&m.applies);
     let graphs: Vec<&str> = applies.iter().map(|(g, _)| g.as_str()).collect();
-    assert_eq!(graphs, vec!["acme", "work"]);
+    assert_eq!(graphs, vec!["work", "acme"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
