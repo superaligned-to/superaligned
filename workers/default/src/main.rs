@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use superaligned_worker::check::{describe, probe};
 use superaligned_worker::config::{ParseOutcome, WorkerConfig, parse_args, usage};
+use superaligned_worker::fetch;
 use superaligned_worker::install::install_current;
 
 async fn check(cfg: &WorkerConfig) -> i32 {
@@ -145,6 +146,11 @@ async fn main() {
             }
         })
         .collect();
+    if let Some(rest) = fetch::wanted(&args) {
+        let mut signals = SignalReceivers::new();
+        let stop = signals.wait(Arc::default());
+        std::process::exit(fetch::start(&rest, &env, stop).await);
+    }
     let code = match parse_args(&args, &env) {
         Ok(ParseOutcome::Run(cfg)) => {
             match aclp_hooks::refresh_opencode_plugin(&aclp_hooks::HookEnv::current()) {
@@ -188,13 +194,15 @@ async fn main() {
             aclp_token.as_deref(),
             dry,
         )),
-        Ok(ParseOutcome::Probe { url }) => match superaligned_worker::probe_health(&url).await {
-            Ok(()) => 0,
-            Err(e) => {
-                eprintln!("superaligned-worker: {e}");
-                1
+        Ok(ParseOutcome::Probe { url, state_dir }) => {
+            match fetch::probe(&url, state_dir.as_deref()).await {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("superaligned-worker: {e}");
+                    1
+                }
             }
-        },
+        }
         Ok(ParseOutcome::Check(cfg)) => check(&cfg).await,
         Ok(ParseOutcome::Help) => {
             println!("{}", usage());

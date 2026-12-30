@@ -103,6 +103,7 @@ const STANDARD_PREFIXES: &[(&str, usize)] = &[
     ("sa_pat_", 20),
     ("sa_rt_", 20),
     ("sa_admin_", 20),
+    ("sa_worker_", 20),
     ("sa_desktop_", 20),
 ];
 

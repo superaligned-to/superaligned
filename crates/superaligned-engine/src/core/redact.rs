@@ -36,7 +36,7 @@ const KNOWN: [(&str, &str); 14] = [
     ),
     (r"(?-u:\b)AKIA[0-9A-Z]{16}(?-u:\b)", "[REDACTED_AWS_KEY]"),
     (
-        r"(?-u:\b)sa_(?:pat|rt|admin|desktop)_[A-Za-z0-9_-]{20,}",
+        r"(?-u:\b)sa_(?:pat|rt|admin|desktop|worker)_[A-Za-z0-9_-]{20,}",
         "[REDACTED_SUPERALIGNED_TOKEN]",
     ),
     (

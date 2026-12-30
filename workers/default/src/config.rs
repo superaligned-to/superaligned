@@ -312,6 +312,7 @@ pub enum ParseOutcome {
     },
     Probe {
         url: String,
+        state_dir: Option<PathBuf>,
     },
     Check(Box<WorkerConfig>),
     Help,
@@ -697,6 +698,7 @@ fn parse_graph_instruction_pair(raw: &str) -> Result<(String, String), String> {
 fn parse_probe_args(args: &[String]) -> Result<ParseOutcome, String> {
     let mut port = DEFAULT_ACLP_PORT;
     let mut url: Option<String> = None;
+    let mut state_dir = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -721,12 +723,22 @@ fn parse_probe_args(args: &[String]) -> Result<ParseOutcome, String> {
                 }
                 url = Some(val);
             }
+            "--state-dir" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or_else(|| "--state-dir requires a value".to_owned())?;
+                state_dir = Some(PathBuf::from(val));
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
         i += 1;
     }
     let target = url.unwrap_or_else(|| format!("http://127.0.0.1:{port}/healthz"));
-    Ok(ParseOutcome::Probe { url: target })
+    Ok(ParseOutcome::Probe {
+        url: target,
+        state_dir,
+    })
 }
 
 pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<ParseOutcome, String> {
@@ -1488,7 +1500,8 @@ pub fn usage() -> &'static str {
        superaligned-worker [OPTIONS]\n  \
        superaligned-worker import [--graph <NAME>] [--session-key <KEY>] [--workspace <WS>] [--concurrency <N>] <FILE>... | -\n  \
        superaligned-worker install <HARNESS> [--dry-run]\n  \
-       superaligned-worker probe [--port <PORT>] [--url <URL>]\n  \
+       superaligned-worker fetch [--provider <NAME>] [--llm-model <MODEL>]\n  \
+       superaligned-worker probe [--port <PORT>] [--url <URL>] [--state-dir <DIR>]\n  \
        superaligned-worker --check [OPTIONS]\n\n\
      OPTIONS:\n  \
        --config <PATH>                  Worker TOML config file (env: SUPERALIGNED_WORKER_CONFIG, default: ~/.superaligned/worker.toml)\n  \
@@ -2116,7 +2129,8 @@ main = "personal_main"
         assert_eq!(
             parse_args(&["probe".to_owned()], &env),
             Ok(ParseOutcome::Probe {
-                url: "http://127.0.0.1:8788/healthz".to_owned()
+                url: "http://127.0.0.1:8788/healthz".to_owned(),
+                state_dir: None,
             })
         );
         assert_eq!(
@@ -2125,7 +2139,8 @@ main = "personal_main"
                 &env
             ),
             Ok(ParseOutcome::Probe {
-                url: "http://127.0.0.1:8899/healthz".to_owned()
+                url: "http://127.0.0.1:8899/healthz".to_owned(),
+                state_dir: None,
             })
         );
         assert_eq!(
@@ -2138,7 +2153,8 @@ main = "personal_main"
                 &env
             ),
             Ok(ParseOutcome::Probe {
-                url: "http://127.0.0.1:8900/healthz".to_owned()
+                url: "http://127.0.0.1:8900/healthz".to_owned(),
+                state_dir: None,
             })
         );
         assert_eq!(
@@ -2146,12 +2162,15 @@ main = "personal_main"
                 &[
                     "probe".to_owned(),
                     "--url".to_owned(),
-                    "http://127.0.0.1:8788/readyz".to_owned()
+                    "http://127.0.0.1:8788/readyz".to_owned(),
+                    "--state-dir".to_owned(),
+                    "/tmp/state".to_owned()
                 ],
                 &BTreeMap::new()
             ),
             Ok(ParseOutcome::Probe {
-                url: "http://127.0.0.1:8788/readyz".to_owned()
+                url: "http://127.0.0.1:8788/readyz".to_owned(),
+                state_dir: Some(PathBuf::from("/tmp/state")),
             })
         );
 

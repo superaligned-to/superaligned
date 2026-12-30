@@ -26,5 +26,5 @@ COPY --from=worker --chown=65532:65532 /out/state /var/lib/superaligned
 USER 65532:65532
 EXPOSE 8788
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["/usr/local/bin/superaligned-worker", "probe"]
+    CMD ["/usr/local/bin/superaligned-worker", "probe", "--state-dir", "/var/lib/superaligned"]
 ENTRYPOINT ["/usr/local/bin/superaligned-worker", "--listen", "0.0.0.0", "--port", "8788", "--state-dir", "/var/lib/superaligned"]

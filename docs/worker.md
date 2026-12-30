@@ -96,6 +96,35 @@ superaligned-worker --check
 
 `superaligned-worker --check` prints the provider, checks that `<server_url>/mcp` lists the six core extraction graph tools, then gives the agent one read-only task: call `schema_get` on `default`. Prints `verified: ...` and exits 0, or `failed: <error>` and exits 1. It writes nothing and needs the engine running but not ACLP. With `passthrough` only the tool listing is checked, and with `cloud` only the learning state of the account.
 
+## Learn for a Superaligned Cloud account
+
+`superaligned-worker fetch` learns from the sessions that wait in your Superaligned Cloud account, with your own model. It only makes outgoing calls: it asks the platform for the next session, runs it with your model, saves the memories through the platform, and asks again. It needs no open port, no engine, and no `worker.toml`. The key of your model is sent only to the address of that model.
+
+Create the command in Superaligned under **Settings > AI > Your own worker**. With an Anthropic key it is:
+
+```sh
+docker run -d --name superaligned-worker --restart unless-stopped --pull always \
+  -e SUPERALIGNED_FETCH_TOKEN=sa_worker_... \
+  -e ANTHROPIC_API_KEY=YOUR_KEY \
+  ghcr.io/superaligned-to/superaligned-worker:latest fetch
+```
+
+Choose the model with one of these:
+
+| Model                                                   | Settings                                                                                         |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Anthropic                                               | `ANTHROPIC_API_KEY`                                                                              |
+| OpenAI                                                  | `OPENAI_API_KEY`                                                                                 |
+| Any address that speaks OpenAI Chat, for example Ollama | `SUPERALIGNED_LLM_BASE_URL`, `SUPERALIGNED_LLM_MODEL` and, if needed, `SUPERALIGNED_LLM_API_KEY` |
+| Claude Code or Codex, without Docker                    | `superaligned-worker fetch --provider claude-code` or `--provider codex`                         |
+
+`SUPERALIGNED_LLM_MODEL` also changes the model for the two keys. The model must call tools and read at least 32,000 tokens; Ollama needs `OLLAMA_CONTEXT_LENGTH=32768` or more.
+
+- `SUPERALIGNED_FETCH_TOKEN` works only for the sessions that wait, and for the memory tools while one of them is open. Removing the worker in Superaligned ends it.
+- `SUPERALIGNED_FETCH_URL` is the address of the platform, by default `https://platform.superaligned.to`.
+- When the worker stops, it gives an open session back at once. If the machine goes off, the session waits again after 15 minutes. No session is lost.
+- When the model refuses the key, has no credit left, or does not answer, the page in Superaligned says so, and the worker tries again after at most 5 minutes.
+
 ## Import documents and OpenClaw history
 
 Use `superaligned import` to backfill `~/.openclaw` into the active graph (pass `--dry-run` to preview discovered files and sessions) or import standalone documents:

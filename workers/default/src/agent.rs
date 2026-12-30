@@ -47,7 +47,7 @@ const MAX_STDERR_SNIPPET_CHARS: usize = 2_000;
 const MAX_ERROR_JSON_DEPTH: usize = 4;
 const RATE_LIMIT_TRIES: u32 = 10;
 const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(300);
-const ANTHROPIC_VERSION: &str = "2023-06-01";
+pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 const ANTHROPIC_MAX_TOKENS: u32 = 16_000;
 const ONTOLOGY_CACHE_TTL: Duration = Duration::from_secs(60);
 const MAX_ONTOLOGY_CACHE_ENTRIES: usize = 128;
@@ -57,6 +57,7 @@ static PAUSES: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 const STRIPPED: &[&str] = &[
     "SUPERALIGNED_TOKEN",
     "SUPERALIGNED_WORKER_TOKEN",
+    "SUPERALIGNED_FETCH_TOKEN",
     "SUPERALIGNED_ACLP_TOKEN",
     "SUPERALIGNED_DATABASE_URL",
     "SUPERALIGNED_LLM_API_KEY",
@@ -710,7 +711,7 @@ pub fn command(
     Ok(cmd)
 }
 
-async fn harness(
+pub(crate) async fn harness(
     kind: HarnessKind,
     bin: Option<&str>,
     model: Option<&str>,
@@ -1901,7 +1902,7 @@ pub async fn chat_with_prompt(
     ))
 }
 
-fn anthropic_messages_url(base_url: &str) -> String {
+pub(crate) fn anthropic_messages_url(base_url: &str) -> String {
     let base = base_url.trim_end_matches('/');
     if base.ends_with("/v1/messages") {
         base.to_owned()

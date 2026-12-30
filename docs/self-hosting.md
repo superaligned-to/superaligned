@@ -249,7 +249,7 @@ When `/readyz` returns `503`, the server log line `not ready` lists the reasons 
 
 `/healthz` returns nested `features` (`curator`, `mid_turn_injection`, `session_instructions`, `session_rules`, `session_dedup`, `strict_workspace`, `min_relevance`, `inject_max_items`, `inject_max_tokens`, `inject_min_score`, `inject_playbook_max_tokens`, `session_dedup_turns`) and `curator` (`mode`, `runs`, `queued`, `delivered`, `dropped_ungrounded`, `rewrites_rejected`, `dropped_dedup`, `errors`, `timeouts`) objects alongside top-level status and spool counts.
 
-The worker Docker `HEALTHCHECK` runs `superaligned-worker probe` against `http://127.0.0.1:8788/healthz`.
+The worker Docker `HEALTHCHECK` runs `superaligned-worker probe` against `http://127.0.0.1:8788/healthz`. A container that runs `fetch` has no port, so there the check reads the time that the worker writes to its state directory each time it asks for work.
 
 ## Updating
 
