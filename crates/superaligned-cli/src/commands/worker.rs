@@ -190,6 +190,8 @@ pub struct WorkerHealth {
     #[serde(default)]
     pub failed_turns: Option<usize>,
     #[serde(default)]
+    pub recall_failures: Option<u64>,
+    #[serde(default)]
     pub features: Option<WorkerHealthFeatures>,
     #[serde(default)]
     pub curator: Option<WorkerHealthCurator>,
@@ -577,6 +579,10 @@ async fn probe_server_healthz(server_url: &str, token: &Bearer) -> Result<(), St
     Err(last_err)
 }
 
+fn failed_recalls(health: &WorkerHealth) -> Option<u64> {
+    health.recall_failures.filter(|n| *n > 0)
+}
+
 fn start_hint(cfg: &WorkerConfigSummary, home: &str) -> &'static str {
     if is_cloud_target(Some(Path::new(home)), &cfg.server_url, &cfg.token) {
         "start the worker with `superaligned start`, or open the Superaligned desktop app"
@@ -645,6 +651,11 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
                 start_hint(&cfg, home)
             ));
         }
+    }
+    if let Some(n) = health.as_ref().and_then(failed_recalls) {
+        out.push(format!(
+            "worker: warning: {n} recall(s) failed in the last 24 hours, so the agent got no memory"
+        ));
     }
     let sys = Sys {
         home: home.to_owned(),
@@ -836,6 +847,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
             "spool_turns": spool.spool_turns,
             "failed_sessions": spool.failed_sessions,
             "failed_turns": spool.failed_turns,
+            "recall_failures": health.as_ref().ok().and_then(|h| h.recall_failures),
             "log_path": log_path,
             "routed_graphs": routed_graphs.as_deref().unwrap_or(&[]),
             "log_errors": log_summary.error_count,
@@ -923,6 +935,11 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
         failed_line.push_str(" (run `superaligned doctor --retry`)");
     }
     out.push(failed_line);
+    if let Some(n) = health.as_ref().ok().and_then(failed_recalls) {
+        out.push(format!(
+            "failed recalls: {n} in the last 24 hours, so the agent got no memory"
+        ));
+    }
     if let Some(ref statuses) = routed_graphs {
         for item in statuses {
             if let RoutedGraphState::Active {

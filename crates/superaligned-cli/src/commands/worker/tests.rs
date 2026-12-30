@@ -133,6 +133,59 @@ async fn status_handles_missing_config_and_live_healthz_with_spool_counts() {
 }
 
 #[tokio::test]
+async fn failed_recalls_are_shown_only_when_there_are_some() {
+    let sys = temp_sys("recall-failures");
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    for (count, shown) in [(json!(124), true), (json!(0), false), (Value::Null, false)] {
+        let mut health = json!({"ok": true, "version": "0.6.38", "provider": "openai"});
+        if !count.is_null() {
+            health["recall_failures"] = count.clone();
+        }
+        let worker = test_http::serve(move |req| {
+            if req.starts_with("GET /healthz ") {
+                (200, health.to_string())
+            } else {
+                (404, "{}".to_owned())
+            }
+        })
+        .await;
+        std::fs::write(
+            sa_dir.join("worker.toml"),
+            format!(
+                "server_url = \"http://127.0.0.1:1\"\naclp_port = {}\n",
+                port_of(&worker.url)
+            ),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let status = run_worker(&strs(&["status"]), None, &sys)
+            .await
+            .out
+            .join("\n");
+        assert!(status.contains("worker: running"), "{status}");
+        assert_eq!(
+            status.contains("failed recalls: 124 in the last 24 hours"),
+            shown,
+            "{status}"
+        );
+        assert_eq!(status.contains("failed recalls"), shown, "{status}");
+        let as_json = run_worker(&strs(&["status", "--json"]), None, &sys).await;
+        let doc: Value =
+            serde_json::from_str(&as_json.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc["recall_failures"], count);
+        let doctor = doctor_report_in(&sys.home, &sys.env).await.join("\n");
+        assert_eq!(
+            doctor.contains("worker: warning: 124 recall(s) failed in the last 24 hours"),
+            shown,
+            "{doctor}"
+        );
+        assert_eq!(doctor.contains("recall(s) failed"), shown, "{doctor}");
+    }
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
 async fn setup_preserves_existing_routing_tables_and_tokens() {
     let sys = temp_sys("setup");
     let sa_dir = Path::new(&sys.home).join(".superaligned");

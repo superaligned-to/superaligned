@@ -998,6 +998,7 @@ pub async fn run_status(
                 "port": worker_port,
                 "provider": effective_provider,
                 "model": effective_model,
+                "recall_failures": worker_health.as_ref().and_then(|h| h.recall_failures),
             },
             "learning": learning,
             "local_config": has_local_config,
@@ -1756,7 +1757,7 @@ mod tests {
             {
                 return (
                     200,
-                    json!({"ok": true, "provider": "anthropic", "model": "claude-haiku-4-5"})
+                    json!({"ok": true, "provider": "anthropic", "model": "claude-haiku-4-5", "recall_failures": 3})
                         .to_string(),
                 );
             }
@@ -1827,6 +1828,8 @@ mod tests {
         assert_eq!(doc["worker"]["healthy"], true);
         assert_eq!(doc["worker"]["provider"], "anthropic");
         assert_eq!(doc["worker"]["model"], "claude-haiku-4-5");
+        assert_eq!(doc["worker"]["recall_failures"], 3);
+        assert!(up_joined.contains("failed recalls: 3 "), "{up_joined}");
         assert_eq!(doc["agents"], json!(["claude-code", "pi"]));
 
         std::fs::write(

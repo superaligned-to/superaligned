@@ -244,7 +244,7 @@ When `/readyz` returns `503`, the server log line `not ready` lists the reasons 
 
 | Path       | Meaning                                                                                                                                                                                          |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/healthz` | Liveness, spool stats, active feature flags, and curator metrics (`ok`, `version`, `provider`, `model`, `default_graph`, `spool_sessions`, `spool_turns`, `failed_turns`, `features`, `curator`) |
+| `/healthz` | Liveness, spool stats, active feature flags, and curator metrics (`ok`, `version`, `provider`, `model`, `default_graph`, `spool_sessions`, `spool_turns`, `failed_turns`, `recall_failures`, `features`, `curator`). `recall_failures` counts the recalls of the last 24 hours that failed or took too long |
 | `/readyz`  | Readiness. Checks engine `/v1/health` and returns `200` `{"ok":true}` or `503` `{"ok":false,"error":"..."}`                                                                                      |
 
 `/healthz` returns nested `features` (`curator`, `mid_turn_injection`, `session_instructions`, `session_rules`, `session_dedup`, `strict_workspace`, `min_relevance`, `inject_max_items`, `inject_max_tokens`, `inject_min_score`, `inject_playbook_max_tokens`, `session_dedup_turns`) and `curator` (`mode`, `runs`, `queued`, `delivered`, `dropped_ungrounded`, `rewrites_rejected`, `dropped_dedup`, `errors`, `timeouts`) objects alongside top-level status and spool counts.

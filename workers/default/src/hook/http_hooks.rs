@@ -657,7 +657,7 @@ async fn handle_native_hook(
             }
             AclpEvent::InputSubmitted(params) => {
                 hooks.set_session_harness(&params.session_id, harness);
-                match hooks
+                let reply = hooks
                     .on_input_submitted(
                         params,
                         workspace.clone(),
@@ -665,25 +665,18 @@ async fn handle_native_hook(
                         capture_only,
                         allow_curate,
                     )
-                    .await
-                {
-                    Ok(reply) => {
-                        outcome
-                            .context
-                            .extend(reply.context.into_iter().map(|c| c.content));
-                        warnings.extend(
-                            reply
-                                .warnings
-                                .into_iter()
-                                .map(|w| w.trim().to_owned())
-                                .filter(|w| !w.is_empty()),
-                        );
-                        outcome.notices.extend(reply.notices);
-                    }
-                    Err(e) => {
-                        eprintln!("superaligned-worker: http hook {harness_name}: {e}");
-                    }
-                }
+                    .await;
+                outcome
+                    .context
+                    .extend(reply.context.into_iter().map(|c| c.content));
+                warnings.extend(
+                    reply
+                        .warnings
+                        .into_iter()
+                        .map(|w| w.trim().to_owned())
+                        .filter(|w| !w.is_empty()),
+                );
+                outcome.notices.extend(reply.notices);
             }
             AclpEvent::ToolFinished(params) => {
                 hooks.set_session_harness(&params.session_id, harness);
@@ -771,6 +764,7 @@ fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
             "spool_sessions": stats.spool_sessions,
             "spool_turns": stats.spool_turns,
             "failed_turns": stats.failed_turns,
+            "recall_failures": hooks.recent_recall_failures(None),
             "features": {
                 "curator": curator.mode,
                 "mid_turn_injection": hooks.meta.mid_turn_injection,

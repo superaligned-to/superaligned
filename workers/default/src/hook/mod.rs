@@ -1,7 +1,8 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use aclp::events::{
     ContentBlock, ContextCompactionRequestedParams, InputSubmittedParams, ModelCompletion,
@@ -14,9 +15,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use superaligned::aclp::{DEFAULT_MAX_BYTES, context_result_schema, prompt_text};
 use superaligned::graphs::{ApplyBatch, BatchOp, GraphNodeRecord};
-use superaligned::{Client, Recall};
+use superaligned::{Client, ErrorKind, Recall};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, oneshot};
+use tokio::time::Instant;
 
 use crate::buffer::{Buffer, Turn};
 use crate::config::{CuratorConfig, GraphRouter};
@@ -39,6 +41,9 @@ pub use http_hooks::MAX_HOOK_BODY_BYTES;
 pub use superaligned::aclp::{ContextItem, ContextReply};
 
 pub const MAX_BYTES: usize = DEFAULT_MAX_BYTES;
+const PROMPT_RECALL_TIMEOUT: Duration = Duration::from_secs(12);
+const TOOL_RECALL_TIMEOUT: Duration = Duration::from_secs(3);
+const RECALL_FAILURES_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 const EMBEDDINGS_DEGRADED_WARNING: &str =
     "embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned status`";
 
@@ -3004,6 +3009,7 @@ struct Hooks {
     meta: ServeMeta,
     anchors: Arc<crate::anchors::Cache>,
     replaced: replaced::Seen,
+    recall_failures: Mutex<VecDeque<Instant>>,
 }
 
 pub(super) fn harness_supports_session_context(harness: aclp_hooks::HarnessId) -> bool {
@@ -3212,6 +3218,16 @@ struct RecallScope {
 }
 
 impl Hooks {
+    fn recent_recall_failures(&self, new: Option<Instant>) -> usize {
+        let mut at = self
+            .recall_failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        at.extend(new);
+        at.retain(|t| t.elapsed() < RECALL_FAILURES_KEPT);
+        at.len()
+    }
+
     pub(super) fn set_session_harness(&self, session: &str, harness: Option<&str>) {
         self.sessions.set_harness(session, harness);
     }
@@ -3556,7 +3572,7 @@ impl Hooks {
             Vec<ContextItem>,
             HashMap<String, f64>,
         ),
-        String,
+        superaligned::Error,
     > {
         let constraints_only = lookup != Lookup::Prompt;
         if max_tokens == 0 || query.trim().is_empty() {
@@ -3601,7 +3617,12 @@ impl Hooks {
         let default_graph = self.routes.default_graph.as_str();
         let user_req = (!scope.is_group && scope.graph != default_graph)
             .then(|| req.clone().include_playbooks(false));
-        let graphs = self.client.graphs();
+        let client = self.client.with_timeout(if constraints_only {
+            TOOL_RECALL_TIMEOUT
+        } else {
+            PROMPT_RECALL_TIMEOUT
+        });
+        let graphs = client.graphs();
         let recall_started = std::time::Instant::now();
         let (res, user_res) = tokio::join!(graphs.recall(&scope.graph, &req), async {
             match &user_req {
@@ -3609,7 +3630,9 @@ impl Hooks {
                 None => None,
             }
         });
-        let res = res.map_err(|e| format!("recall: {e}"))?;
+        let res = res.inspect_err(|_| {
+            self.recent_recall_failures(Some(Instant::now()));
+        })?;
         inj.set_recall_ms(u64::try_from(recall_started.elapsed().as_millis()).unwrap_or(u64::MAX));
         let vector_degraded = res.telemetry.is_some_and(|t| t.vector_degraded)
             || user_res
@@ -4254,7 +4277,7 @@ impl Hooks {
         scope: Option<SessionScope>,
         capture_only: bool,
         allow_curate: bool,
-    ) -> Result<ContextReply, String> {
+    ) -> ContextReply {
         let mut inj = Injection::default();
         let (reply, checked) = tokio::join!(
             biased;
@@ -4270,16 +4293,26 @@ impl Hooks {
         );
         let id = params.session_id.as_str();
         self.report_injection(id, "UserPromptSubmit", &inj);
-        reply.map(|mut r| {
-            if inj.is_degraded() {
-                r.warnings.push(EMBEDDINGS_DEGRADED_WARNING.to_owned());
-            }
+        let mut reply = reply.unwrap_or_else(|e| {
+            eprintln!("superaligned-worker: recall: {e}");
+            let how = if e.kind() == ErrorKind::Timeout {
+                "timed out"
+            } else {
+                "failed"
+            };
             ContextReply {
-                context: self.withhold(id, r.context),
-                warnings: r.warnings,
-                notices: self.replaced.claim(checked),
+                warnings: vec![format!("recall {how}, no memory for this prompt")],
+                ..ContextReply::default()
             }
-        })
+        });
+        if inj.is_degraded() {
+            reply.warnings.push(EMBEDDINGS_DEGRADED_WARNING.to_owned());
+        }
+        ContextReply {
+            context: self.withhold(id, reply.context),
+            warnings: reply.warnings,
+            notices: self.replaced.claim(checked),
+        }
     }
 
     async fn input_submitted_context(
@@ -4290,7 +4323,7 @@ impl Hooks {
         capture_only: bool,
         allow_curate: bool,
         inj: &mut Injection,
-    ) -> Result<ContextReply, String> {
+    ) -> Result<ContextReply, superaligned::Error> {
         let id = params.session_id.as_str();
         self.note_space(id, params.structured_content.as_ref());
         let resolved_ws = merge_workspaces(
@@ -4633,7 +4666,7 @@ impl Hooks {
                     self.mark_delivered(id, marks);
                     context.extend(packed);
                 }
-                Err(e) => eprintln!("superaligned-worker: aclp: {e}"),
+                Err(e) => eprintln!("superaligned-worker: aclp: recall: {e}"),
             }
         }
         self.report_injection(id, "PreToolUse", &inj);
@@ -4883,9 +4916,11 @@ fn callbacks(
                 let allow_curate = aclp_client_supports_prompt_context(&ctx);
                 let capture_only = !allow_curate;
                 async move {
-                    hooks
-                        .on_input_submitted(&params, None, scope, capture_only, allow_curate)
-                        .await
+                    Ok::<_, Infallible>(
+                        hooks
+                            .on_input_submitted(&params, None, scope, capture_only, allow_curate)
+                            .await,
+                    )
                 }
             },
         )
@@ -4987,6 +5022,7 @@ pub async fn serve(
         playbook_http,
         routes,
         replaced: replaced::Seen::open(buf.dir()),
+        recall_failures: Mutex::default(),
         buf,
         sessions: Sessions::default(),
         usage: usage::UsageTracker::default(),
@@ -5767,6 +5803,7 @@ mod tests {
             },
             anchors: Arc::default(),
             replaced: replaced::Seen::open(dir),
+            recall_failures: Mutex::default(),
         };
         (hooks, buf)
     }
@@ -5805,8 +5842,7 @@ mod tests {
         let submit = async |input: &InputSubmittedParams| {
             hooks
                 .on_input_submitted(input, None, None, true, false)
-                .await
-                .unwrap_or_else(|e| panic!("{e}"));
+                .await;
         };
         let finish = |tool: &ToolFinishedParams| {
             let _ = hooks.on_tool_finished(tool, None, None, false, false);
@@ -6163,8 +6199,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
             let reply = hooks
                 .on_input_submitted(&params, None, None, true, false)
-                .await
-                .unwrap_or_else(|e| panic!("{e}"));
+                .await;
             assert!(reply.context.is_empty());
         }
         assert_eq!(buf.pending(), 0);
@@ -6186,8 +6221,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("{e}"));
             let _ = hooks
                 .on_input_submitted(&params, None, None, true, false)
-                .await
-                .unwrap_or_else(|e| panic!("{e}"));
+                .await;
         }
 
         assert_eq!(buf.pending(), 4);
@@ -6203,6 +6237,33 @@ mod tests {
         assert!(spool.contains("remove master-key"), "{spool}");
         assert!(spool.contains("no, use pnpm"), "{spool}");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_recall_is_told_and_counted_for_a_day() {
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-hook-recall-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let (hooks, _) = make_test_hooks(&dir);
+        let params: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": "s1",
+            "content": [{"type": "text", "text": "Deploy the billing schema migration"}]
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let reply = hooks
+            .on_input_submitted(&params, None, None, false, false)
+            .await;
+        assert!(reply.context.is_empty());
+        assert_eq!(
+            reply.warnings,
+            ["recall failed, no memory for this prompt"]
+        );
+        assert_eq!(hooks.recent_recall_failures(None), 1);
+        tokio::time::pause();
+        tokio::time::advance(RECALL_FAILURES_KEPT).await;
+        assert_eq!(hooks.recent_recall_failures(None), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -6230,8 +6291,7 @@ mod tests {
         .unwrap_or_else(|e| panic!("{e}"));
         let _ = hooks
             .on_input_submitted(&user_params, None, None, true, false)
-            .await
-            .unwrap_or_else(|e| panic!("{e}"));
+            .await;
 
         let pem_msg = format!(
             "Rotated Authorization: Bearer bearer-tok-7788 and key:\n{rsa_begin}\nMIIEpAIBAAKCAQEAsecretkeybody123456\n{rsa_end}\nand {gh_tok}"

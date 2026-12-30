@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::Path;
+use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
@@ -2116,6 +2117,87 @@ async fn vector_degraded_recall_emits_bm25_warning_on_prompt_and_session_start()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test]
+async fn a_failed_recall_is_told_to_the_prompt_and_counted() {
+    let engine_router = Router::new()
+        .route("/v1/health", get(|| async { Json(json!({"ok": true})) }))
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(|| async { StatusCode::INTERNAL_SERVER_ERROR }),
+        );
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+    let dir = tmp_dir("recall-failed");
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(
+        worker_cfg(eng_addr, &dir),
+        aclp_listener,
+        async {
+            let _ = stop_rx.await;
+        },
+    ));
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(superaligned_worker::tls_config())
+        .build()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let failures = async || -> Value {
+        let res = http
+            .get(format!("http://{aclp_addr}/healthz"))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("healthz: {e}"));
+        let body: Value = res.json().await.unwrap_or_else(|e| panic!("{e}"));
+        body["recall_failures"].clone()
+    };
+    assert_eq!(failures().await, 0);
+
+    let schema = superaligned_worker::hook::context_schema().unwrap_or_else(|e| panic!("{e}"));
+    let client = aclp::Client::new(aclp::ClientOptions::new(format!("http://{aclp_addr}/aclp")))
+        .unwrap_or_else(|e| panic!("aclp client: {e}"));
+    let params: aclp::events::InputSubmittedParams = serde_json::from_value(json!({
+        "sessionId": "s-aclp",
+        "content": [{"type": "text", "text": "Deploy billing schema migration now"}]
+    }))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let reply = client
+        .request(&params, &schema)
+        .await
+        .unwrap_or_else(|e| panic!("input submitted rpc: {e}"));
+    assert!(reply.context.is_empty(), "{reply:?}");
+    assert_eq!(reply.warnings, ["recall failed, no memory for this prompt"]);
+
+    let res = http
+        .post(format!(
+            "http://{aclp_addr}/aclp/hooks/claude-code?event=UserPromptSubmit"
+        ))
+        .json(&json!({"session_id": "s-http", "prompt": "Deploy billing schema migration now"}))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("http hook: {e}"));
+    assert!(res.status().is_success());
+    let body: Value = res.json().await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        body["systemMessage"]
+            .as_str()
+            .is_some_and(|m| m.contains("recall failed, no memory for this prompt")),
+        "{body}"
+    );
+    assert_eq!(failures().await, 2);
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 const HOOK_RECALL: &str = include_str!("../../../fixtures/hook-recall/cases.json");
 
 #[derive(Debug, PartialEq)]
@@ -3177,8 +3259,20 @@ async fn a_slow_or_older_server_never_holds_back_the_prompt() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let addr = refusing.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let router = Router::new().route(
+        "/v1/graphs/{graph}/recalls",
+        post(|| async {
+            Json(json!({
+                "context": "",
+                "truncated": false,
+                "includedMemories": [],
+                "omitted": [],
+                "settings": {}
+            }))
+        }),
+    );
     tokio::spawn(async move {
-        let _ = axum::serve(refusing, Router::new()).await;
+        let _ = axum::serve(refusing, router).await;
     });
     let worker = world
         .worker_with(|cfg| cfg.server_url = format!("http://{addr}"))
