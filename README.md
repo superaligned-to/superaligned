@@ -4,9 +4,26 @@
 
 <p align="center">
   <b>One memory for all your AI tools.</b><br>
-  Tell Claude Code something once. Codex, Cursor, OpenClaw and Hermes know it too.<br>
-  Open source, and it runs on your own machine.
+  Tell Claude Code something once. Codex, Cursor, OpenClaw and Hermes know it too.
 </p>
+
+<p align="center">
+  <a href="#install"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/get-started-dark.svg"><img src="assets/readme/get-started-light.svg" height="40" alt="Get started" align="absmiddle"></picture></a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://superaligned.to/docs"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/docs-dark.svg"><img src="assets/readme/docs-light.svg" height="16" alt="" align="absmiddle"></picture> Docs</a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://superaligned.to/blog"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/blog-dark.svg"><img src="assets/readme/blog-light.svg" height="16" alt="" align="absmiddle"></picture> Blog</a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://github.com/superaligned-to/superaligned/discussions"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/discussions-dark.svg"><img src="assets/readme/discussions-light.svg" height="16" alt="" align="absmiddle"></picture> Discussions</a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://x.com/superalignedto"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/x-dark.svg"><img src="assets/readme/x-light.svg" height="16" alt="" align="absmiddle"></picture> Follow on X</a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://www.linkedin.com/company/superaligned-to/"><img src="assets/readme/linkedin.svg" height="16" alt="" align="absmiddle"> LinkedIn</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/superaligned-to/superaligned/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/superaligned-to/superaligned?label=release"></a>
+  <a href="https://github.com/superaligned-to/superaligned/pkgs/container/superaligned"><img alt="Docker image" src="https://img.shields.io/badge/docker-ghcr.io-2a44d8?logo=docker&logoColor=white"></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <a href="https://nipunaranasinghe.github.io/awesome-ai-agents/#emerging?q=Superaligned"><img alt="Emerging in Awesome AI Agents" src="https://img.shields.io/badge/Emerging_in-Awesome_AI_Agents-0969da"></a>
+</p>
+
+<p align="center"><sub>Open source&nbsp;&nbsp;·&nbsp;&nbsp;Runs on your machine&nbsp;&nbsp;·&nbsp;&nbsp;No account or API key&nbsp;&nbsp;·&nbsp;&nbsp;macOS, Linux and Windows</sub></p>
 
 <img alt="In Claude Code: we never run migrations before 6pm, checkout breaks. Then in Codex: it's 2pm, can I run the migration now? Codex answers: no, wait until 6 p.m." src="assets/demo.gif" width="100%">
 
@@ -15,12 +32,6 @@ curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/i
 ```
 
 macOS and Linux. Here is [Windows and other ways to install](#install).
-
-<p align="center">
-  <a href="https://github.com/superaligned-to/superaligned/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/superaligned-to/superaligned?label=release"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
-  <a href="https://nipunaranasinghe.github.io/awesome-ai-agents/#emerging?q=Superaligned"><img alt="Emerging in Awesome AI Agents" src="https://img.shields.io/badge/Emerging_in-Awesome_AI_Agents-0969da"></a>
-</p>
 
 <p align="center">
   <a href="docs/quickstart.md">Quickstart</a> |
