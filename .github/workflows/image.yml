@@ -169,8 +169,13 @@ jobs:
           for f in digests/worker/*; do
             worker_sources+=("$WORKER_IMAGE@sha256:$(basename "$f")")
           done
+          latest=()
+          if [[ "$GITHUB_EVENT_NAME" == push && "$TAG" != *-* ]]; then
+            latest=(--tag "$WORKER_IMAGE:latest")
+          fi
           docker buildx imagetools create \
             --tag "$WORKER_IMAGE:${TAG#v}" \
+            "${latest[@]}" \
             "${worker_sources[@]}"
 
       - name: Record the digests
