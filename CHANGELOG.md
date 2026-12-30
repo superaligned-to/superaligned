@@ -2,6 +2,17 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.52] - 2026-12-30
+
+### Features
+
+- **worker:** Give agents your saved rules when a session starts (`session_rules`, on by default; turn off with `superaligned config disable session-rules`)
+- **worker:** Show you once at the next prompt when an agent or the background worker replaces a memory you stated, with the old text, new text, and `superaligned memory restore <id>` command (shown in Claude Code, Codex, Droid and Qwen Code without sending it to the model)
+
+### Fixes
+
+- **openclaw:** `superaligned connect openclaw` installs `@superaligned/openclaw@0.3.6` and prints how to accept plugin capabilities when run without a terminal
+
 ## [0.6.51] - 2026-12-30
 
 ### Changes
