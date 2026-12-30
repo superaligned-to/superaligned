@@ -51,6 +51,11 @@ fn space_of(tag: &str) -> Option<&str> {
 }
 
 #[must_use]
+pub(crate) fn is_space_tag(tag: &str) -> bool {
+    space_of(tag).is_some()
+}
+
+#[must_use]
 pub fn admits<'a>(tags: impl IntoIterator<Item = &'a str>, space: Option<&str>) -> bool {
     space.is_none_or(|id| {
         tags.into_iter()

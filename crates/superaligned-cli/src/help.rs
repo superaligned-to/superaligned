@@ -830,6 +830,10 @@ pub fn page(topic: &str) -> Option<Page> {
                             "Short introduction at the start of a session",
                         ),
                         (
+                            "session-rules",
+                            "Your saved rules at the start of a session",
+                        ),
+                        (
                             "no-repeats",
                             "Do not add the same memory twice in a session",
                         ),
@@ -906,6 +910,10 @@ pub fn page(topic: &str) -> Option<Page> {
                             "Short introduction at the start of a session",
                         ),
                         (
+                            "session-rules",
+                            "Your saved rules at the start of a session",
+                        ),
+                        (
                             "no-repeats",
                             "Do not add the same memory twice in a session",
                         ),
@@ -957,6 +965,10 @@ pub fn page(topic: &str) -> Option<Page> {
                         (
                             "session-instructions",
                             "Short introduction at the start of a session",
+                        ),
+                        (
+                            "session-rules",
+                            "Your saved rules at the start of a session",
                         ),
                         (
                             "no-repeats",
@@ -1011,6 +1023,7 @@ pub fn page(topic: &str) -> Option<Page> {
                         ("this-project-only", "true or false"),
                         ("during-work", "true or false"),
                         ("session-instructions", "true or false"),
+                        ("session-rules", "true or false"),
                         ("no-repeats", "true or false"),
                         ("allow-dm-in-groups", "true or false"),
                         ("default-graph", "Graph used when none is named"),
@@ -1114,6 +1127,7 @@ pub fn page(topic: &str) -> Option<Page> {
                         "--session-instructions",
                         "Introduction at the start (=true|=false)",
                     ),
+                    ("--session-rules", "Saved rules at the start (=true|=false)"),
                     ("--session-dedup", "No repeats in a session (=true|=false)"),
                     ("--strict-workspace", "This project only (=true|=false)"),
                     CONFIG_ROW,
