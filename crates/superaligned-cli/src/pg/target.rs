@@ -10,7 +10,7 @@ pub struct Host {
 }
 
 pub const MIN_MACOS: u32 = 15;
-pub const MIN_GLIBC: (u32, u32) = (2, 34);
+pub const MIN_GLIBC: (u32, u32) = (2, 35);
 
 #[must_use]
 pub fn host() -> Host {
@@ -224,14 +224,15 @@ mod tests {
         };
         let e = target(&with((2, 31))).err().unwrap_or_default();
         assert!(
-            e.contains("glibc 2.34 or newer")
+            e.contains("glibc 2.35 or newer")
                 && e.contains("has 2.31")
                 && e.contains("--docker")
                 && e.contains("--database-url")
                 && e.contains("--cloud"),
             "{e}"
         );
-        for v in [(2, 34), (2, 35), (2, 41), (3, 0)] {
+        assert!(target(&with((2, 34))).is_err());
+        for v in [(2, 35), (2, 36), (2, 41), (3, 0)] {
             assert_eq!(target(&with(v)), Ok("x86_64-unknown-linux-gnu"), "{v:?}");
         }
         assert_eq!(glibc_version("glibc 2.35\n"), Some((2, 35)));

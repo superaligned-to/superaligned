@@ -234,7 +234,7 @@ mod tests {
         }
         assert_eq!(prefer_system_cxx(&d, Some((2, 35))), Ok(()));
         assert_eq!(left(), [false, false, true]);
-        assert_eq!(prefer_system_cxx(&d, Some((2, 34))), Ok(()));
+        assert_eq!(prefer_system_cxx(&d, Some((2, 35))), Ok(()));
         let _ = std::fs::remove_dir_all(&d);
     }
 
