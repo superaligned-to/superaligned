@@ -2,6 +2,18 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [sdk-rs-v0.6.0] - 2026-12-30
+
+### Breaking changes
+
+- **schemas:** Graph ontology methods and types are renamed after schemas (`schema_*`) to match engine 0.6.x.
+
+### Features
+
+- **graphs:** Support renaming graphs (`graph_rename`), listing graph events `since` a timestamp, per-status node counts in graph stats, and code-anchored memory verification.
+- **recall:** Support `task_context` on recall and lexical search, slimmed structured recall traces, and immediate activation for explicitly remembered procedures.
+- **transport:** Request gzip-compressed responses from the engine and update embedded contracts to `0.6.49`.
+
 ## [sdk-rs-v0.5.0] - 2026-12-13
 
 ### Breaking changes
