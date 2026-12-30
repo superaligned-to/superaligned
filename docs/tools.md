@@ -78,15 +78,17 @@ The commands a person needs. [cheatsheet.md](cheatsheet.md#cli-commands) lists e
 
 ### Memory
 
-| Command                                          | What it does                                                     |
-| ------------------------------------------------ | ---------------------------------------------------------------- |
-| `superaligned recall <question>`                 | Ask your memory a question                                       |
-| `superaligned search <words>`                    | Find memories with these exact words                             |
-| `superaligned remember <text\|@file\|->`         | Store a memory                                                   |
-| `superaligned correct <id> <new text\|@file\|->` | Replace a memory that is wrong; the old one stays in the history |
-| `superaligned forget <id>`                       | Erase a memory for good; asks once in a terminal                 |
-| `superaligned list`                              | List memories, newest first                                      |
-| `superaligned show <id>`                         | Print a memory, or what is linked to it                          |
+| Command                                          | What it does                                                                       |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `superaligned recall <question>`                 | Ask your memory a question                                                         |
+| `superaligned search <words>`                    | Find memories with these exact words                                               |
+| `superaligned remember <text\|@file\|->`         | Store a memory                                                                     |
+| `superaligned correct <id> <new text\|@file\|->` | Replace a memory that is wrong; the old one stays in the history                   |
+| `superaligned memory replaced`                   | Show the memories that a newer one replaced: old text, new text, when, who and why |
+| `superaligned memory restore <old_id>`           | Bring a replaced memory back                                                       |
+| `superaligned forget <id>`                       | Erase a memory for good; asks once in a terminal                                   |
+| `superaligned list`                              | List memories, newest first                                                        |
+| `superaligned show <id>`                         | Print a memory, or what is linked to it                                            |
 
 ### Set up
 
