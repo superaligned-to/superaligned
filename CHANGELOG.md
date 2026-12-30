@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.53] - 2026-12-30
+
+### Changes
+
+- **installers:** The Windows setup and the macOS package show colored squares, and the logo is gone from the Windows pages
+
 ## [0.6.52] - 2026-12-30
 
 ### Features
