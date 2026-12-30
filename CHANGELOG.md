@@ -2,6 +2,16 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.51] - 2026-12-30
+
+### Changes
+
+- **openclaw:** `superaligned connect openclaw` now always uses the npm plugin `@superaligned/openclaw`, also for a local setup, and installs it with the `openclaw` program. Before, a local setup got a separate extension named `aclp`. Connect again to replace that extension; until then it keeps working. Without `openclaw` on the PATH, connect changes nothing and prints the command that installs the plugin
+
+### Fixes
+
+- **recall:** In a small graph, a question finds both memories when two are about the same topic, for example an old and a new launch city. Before, a second memory on the topic could hide both
+
 ## [0.6.50] - 2026-12-30
 
 ### Changes

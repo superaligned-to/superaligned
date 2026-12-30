@@ -9,18 +9,17 @@ use crate::adapters::command::{
     extract_workspace_structured, format_context, merge_structured_content, non_empty_str,
     path_basename, plugin_render, to_messages, trimmed_str,
 };
-use crate::adapters::plugins::{hermes_python_module, hermes_yaml, openclaw_plugin_file};
-use crate::edits::MANAGED;
+use crate::adapters::plugins::{hermes_python_module, hermes_yaml};
+use crate::error::HookError;
 use crate::files::read_json_object;
 use crate::paths::HookEnv;
-use crate::run::VERSION;
 use crate::transcript::{UsageRecord, non_neg_u64, usage_messages};
 use crate::types::{
     AclpEvent, Edit, FileEdit, HarnessId, HookMessage, HookOutput, JsonEdit, OpenclawPluginConfig,
     Outcome, Plan, PlanOptions, Scope, Support, YamlListEdit,
 };
 
-pub const OPENCLAW_CLOUD_PLUGIN: &str = "npm:@superaligned/openclaw@0.3.5";
+pub const OPENCLAW_CLOUD_PLUGIN: &str = "npm:@superaligned/openclaw@0.3.6";
 
 const OPENCLAW_EVENTS: &[&str] = &[
     "session_start",
@@ -308,30 +307,31 @@ pub fn openclaw_plugin_entry(cfg: &OpenclawPluginConfig) -> Map<String, Value> {
     entry
 }
 
-struct OpenclawNativeState {
-    has_native_superaligned: bool,
-    has_stale_aclp_entry: bool,
+#[must_use]
+pub fn openclaw_plugin_spec(cloud: bool) -> &'static str {
+    if cloud {
+        OPENCLAW_CLOUD_PLUGIN
+    } else {
+        "npm:@superaligned/openclaw"
+    }
 }
 
-fn openclaw_native_state(env: &HookEnv) -> OpenclawNativeState {
-    let cfg_path = env.home.join(".openclaw").join("openclaw.json");
-    let Ok(Some(doc)) = read_json_object(&cfg_path) else {
-        return OpenclawNativeState {
-            has_native_superaligned: false,
-            has_stale_aclp_entry: false,
-        };
-    };
-    let root = Value::Object(doc);
-    let has_native_superaligned = root.pointer("/plugins/entries/superaligned").is_some()
-        || root
-            .pointer("/plugins/slots/memory")
-            .and_then(Value::as_str)
-            == Some("superaligned");
-    let has_stale_aclp_entry = root.pointer("/plugins/entries/aclp").is_some();
-    OpenclawNativeState {
-        has_native_superaligned,
-        has_stale_aclp_entry,
+fn openclaw_doc(env: &HookEnv) -> Result<Value, HookError> {
+    let doc = read_json_object(&env.home.join(".openclaw").join("openclaw.json"))?;
+    Ok(doc.map_or(Value::Null, Value::Object))
+}
+
+pub fn openclaw_plugin_ready(env: &HookEnv, cloud: bool) -> Result<(), String> {
+    let doc = openclaw_doc(env).map_err(|e| e.to_string())?;
+    if doc.pointer("/plugins/entries/superaligned").is_some()
+        || doc.pointer("/plugins/slots/memory").and_then(Value::as_str) == Some("superaligned")
+    {
+        return Ok(());
     }
+    Err(format!(
+        "the Superaligned plugin for OpenClaw is not installed; run `openclaw plugins install {} --pin --force`, then connect openclaw again",
+        openclaw_plugin_spec(cloud)
+    ))
 }
 
 impl Adapter for OpenclawAdapter {
@@ -359,123 +359,49 @@ impl Adapter for OpenclawAdapter {
         let openclaw_json = env.home.join(".openclaw").join("openclaw.json");
         let entry = openclaw_plugin_entry(&opts.runtime.openclaw_config);
         let dir = env.home.join(".openclaw").join("extensions").join("aclp");
-        let native = openclaw_native_state(env);
-        if native.has_native_superaligned {
-            let mut edits = vec![Edit::Json(JsonEdit {
-                path: openclaw_json.clone(),
+        let mut edits = vec![Edit::Json(JsonEdit {
+            path: openclaw_json.clone(),
+            section: "plugins.entries".to_owned(),
+            key: "superaligned".to_owned(),
+            value: entry,
+        })];
+        if openclaw_doc(env).is_ok_and(|d| d.pointer("/plugins/entries/aclp").is_some()) {
+            edits.push(Edit::Json(JsonEdit {
+                path: openclaw_json,
                 section: "plugins.entries".to_owned(),
-                key: "superaligned".to_owned(),
-                value: entry,
-            })];
-            if native.has_stale_aclp_entry {
-                edits.push(Edit::Json(JsonEdit {
-                    path: openclaw_json,
-                    section: "plugins.entries".to_owned(),
-                    key: "aclp".to_owned(),
-                    value: Map::new(),
-                }));
-            }
-            let mut queued_stale_file = false;
-            for name in ["package.json", "openclaw.plugin.json", "index.js"] {
-                let file_path = dir.join(name);
-                if file_path.exists() {
-                    edits.push(Edit::File(FileEdit {
-                        path: file_path,
-                        content: String::new(),
-                        executable: false,
-                    }));
-                    queued_stale_file = true;
-                }
-            }
-            if !queued_stale_file
-                && dir.is_dir()
-                && std::fs::read_dir(&dir)
-                    .ok()
-                    .is_some_and(|mut entries| entries.next().is_none())
-            {
-                edits.push(Edit::File(FileEdit {
-                    path: dir.join("index.js"),
-                    content: String::new(),
-                    executable: false,
-                }));
-            }
-            let mut notes = vec![
-                "Detected @superaligned/openclaw; updated plugins.entries.superaligned instead of installing the standalone aclp extension.".to_owned(),
-                "Restart the OpenClaw gateway if it is currently running to load the updated plugin config.".to_owned(),
-                "OpenClaw plugins are installed per user; --project has no effect.".to_owned(),
-            ];
-            if opts.runtime.openclaw_config.cloud {
-                notes.insert(
-                    1,
-                    format!("Update the plugin so that it can use your cloud session: openclaw plugins install {OPENCLAW_CLOUD_PLUGIN} --pin --force"),
-                );
-            }
-            return Plan {
-                harness: HarnessId::Openclaw,
-                scope: Scope::User,
-                edits,
-                notes,
-            };
+                key: "aclp".to_owned(),
+                value: Map::new(),
+            }));
         }
-        let pkg = serde_json::to_string_pretty(&json!({
-            "name": "aclp-openclaw",
-            "version": VERSION,
-            "private": true,
-            "type": "module",
-            "description": format!("{MANAGED}."),
-            "openclaw": { "extensions": ["./index.js"] },
-        }))
-        .unwrap_or_default();
-        let manifest = serde_json::to_string_pretty(&json!({
-            "id": "aclp",
-            "name": "ACLP",
-            "description": format!("Reports OpenClaw events to ACLP servers, adds recalled context to prompts, and registers Superaligned memory tools. {MANAGED}."),
-            "configSchema": {
-                "type": "object",
-                "additionalProperties": true,
-                "properties": {
-                    "url": { "type": "string" },
-                    "aclpUrl": { "type": "string" },
-                    "token": { "type": "string" },
-                    "aclpToken": { "type": "string" },
-                    "graph": { "type": "string" },
-                    "allowDmInGroups": { "type": "boolean" },
-                    "recallLimit": { "type": "integer", "minimum": 1, "maximum": 50 },
-                    "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 60000 },
-                },
-            },
-        }))
-        .unwrap_or_default();
+        let old = ["package.json", "openclaw.plugin.json", "index.js"].map(|n| dir.join(n));
+        let mut stale: Vec<PathBuf> = old.into_iter().filter(|p| p.exists()).collect();
+        if stale.is_empty()
+            && std::fs::read_dir(&dir).is_ok_and(|mut entries| entries.next().is_none())
+        {
+            stale.push(dir.join("index.js"));
+        }
+        edits.extend(stale.into_iter().map(|path| {
+            Edit::File(FileEdit {
+                path,
+                content: String::new(),
+                executable: false,
+            })
+        }));
+        let mut notes = vec![
+            "Restart the OpenClaw gateway if it is currently running to load the updated plugin config.".to_owned(),
+            "OpenClaw plugins are installed per user; --project has no effect.".to_owned(),
+        ];
+        if opts.runtime.openclaw_config.cloud {
+            notes.insert(
+                0,
+                format!("Update the plugin so that it can use your cloud session: openclaw plugins install {OPENCLAW_CLOUD_PLUGIN} --pin --force"),
+            );
+        }
         Plan {
             harness: HarnessId::Openclaw,
             scope: Scope::User,
-            edits: vec![
-                Edit::File(FileEdit {
-                    path: dir.join("package.json"),
-                    content: format!("{pkg}\n"),
-                    executable: false,
-                }),
-                Edit::File(FileEdit {
-                    path: dir.join("openclaw.plugin.json"),
-                    content: format!("{manifest}\n"),
-                    executable: false,
-                }),
-                Edit::File(FileEdit {
-                    path: dir.join("index.js"),
-                    content: openclaw_plugin_file(&opts.runtime),
-                    executable: false,
-                }),
-                Edit::Json(JsonEdit {
-                    path: openclaw_json,
-                    section: "plugins.entries".to_owned(),
-                    key: "aclp".to_owned(),
-                    value: entry,
-                }),
-            ],
-            notes: vec![
-                "Restart the OpenClaw gateway if it is currently running to load the enabled plugin.".to_owned(),
-                "OpenClaw plugins are installed per user; --project has no effect.".to_owned(),
-            ],
+            edits,
+            notes,
         }
     }
 

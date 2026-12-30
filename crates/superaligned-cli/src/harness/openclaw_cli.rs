@@ -3,18 +3,20 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use aclp_hooks::OpenclawPluginConfig;
-use aclp_hooks::adapters::openclaw_hermes::{OPENCLAW_CLOUD_PLUGIN, openclaw_plugin_entry};
+use aclp_hooks::adapters::openclaw_hermes::{
+    openclaw_plugin_entry, openclaw_plugin_ready, openclaw_plugin_spec,
+};
 use aclp_hooks::files::read_json_object;
 use serde_json::{Map, Value, json};
 use superaligned_engine::core::compat::env_value;
 
 use super::install::{is_current_mcp_client, servers_at};
 use super::plan::mcp_key;
+use crate::commands::hook::hook_env_from_sys;
 use crate::platform::{command, find_bin};
 use crate::sys::Sys;
 
 pub const PLUGIN_ID: &str = "superaligned";
-pub const PLUGIN_SPEC: &str = "npm:@superaligned/openclaw";
 const LEGACY_FILES: [&str; 3] = ["package.json", "openclaw.plugin.json", "index.js"];
 
 #[derive(Debug, Default)]
@@ -62,6 +64,14 @@ impl Step {
 #[must_use]
 pub fn find(sys: &Sys) -> Option<PathBuf> {
     find_bin("openclaw", &env_value(&sys.env, "PATH")?)
+}
+
+pub fn ready(cloud: bool, sys: &Sys) -> Result<(), String> {
+    if find(sys).is_some() {
+        return Ok(());
+    }
+    openclaw_plugin_ready(&hook_env_from_sys(sys), cloud)
+        .map_err(|e| format!("openclaw was not found on the PATH and {e}"))
 }
 
 fn root(sys: &Sys) -> PathBuf {
@@ -126,11 +136,7 @@ pub fn connect_steps(cfg: &OpenclawPluginConfig, sys: &Sys) -> Vec<Step> {
     let doc = load(sys);
     let mut steps = Vec::new();
     if cfg.cloud || !has_native(&doc) {
-        let spec = if cfg.cloud {
-            OPENCLAW_CLOUD_PLUGIN
-        } else {
-            PLUGIN_SPEC
-        };
+        let spec = openclaw_plugin_spec(cfg.cloud);
         steps.push(Step::Run(
             ["plugins", "install", spec, "--pin", "--force"]
                 .map(str::to_owned)
@@ -257,7 +263,6 @@ mod tests {
 
     use super::*;
     use crate::args::strs;
-    use crate::commands::hook::hook_env_from_sys;
     use crate::commands::install::run_install;
     use crate::commands::uninstall::run_uninstall;
 

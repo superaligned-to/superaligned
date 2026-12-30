@@ -503,11 +503,14 @@ pub fn preview_disconnect(harness: HarnessId, server_name: &str, sys: &Sys) -> V
         }
     } else if has_installed_hook(&p) {
         for edit in &p.edits {
-            lines.push(format!(
+            let line = format!(
                 "would remove ACLP hook for {} from {}",
                 harness.as_str(),
                 edit.path().display()
-            ));
+            );
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
         }
     }
     if harness_in_registry(&env, server_name, harness) {
