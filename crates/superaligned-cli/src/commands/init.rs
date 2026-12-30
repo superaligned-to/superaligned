@@ -715,6 +715,7 @@ pub struct WorkerFeatureOptions {
     pub inject_max_tokens: Option<usize>,
     pub mid_turn_injection: Option<bool>,
     pub session_instructions: Option<bool>,
+    pub session_rules: Option<bool>,
     pub session_dedup: Option<bool>,
     pub strict_workspace: Option<bool>,
     pub min_relevance: Option<f64>,
@@ -920,6 +921,9 @@ pub fn write_worker_config_preserving_with_options(
     }
     if let Some(v) = options.session_instructions {
         doc["session_instructions"] = toml_edit::value(v);
+    }
+    if let Some(v) = options.session_rules {
+        doc["session_rules"] = toml_edit::value(v);
     }
     if let Some(v) = options.session_dedup {
         doc["session_dedup"] = toml_edit::value(v);

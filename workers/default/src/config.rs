@@ -255,6 +255,7 @@ pub struct WorkerConfig {
     pub session_dedup: bool,
     pub session_dedup_turns: u64,
     pub session_instructions: bool,
+    pub session_rules: bool,
     pub strict_workspace: bool,
     pub include_playbooks: bool,
     pub playbook_index: bool,
@@ -372,6 +373,7 @@ struct WorkerFileConfig {
     session_dedup: Option<bool>,
     session_dedup_turns: Option<u64>,
     session_instructions: Option<bool>,
+    session_rules: Option<bool>,
     strict_workspace: Option<bool>,
     include_playbooks: Option<bool>,
     playbook_index: Option<bool>,
@@ -896,6 +898,10 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_SESSION_INSTRUCTIONS").cloned()) {
         session_instructions = parse_bool_flag("SUPERALIGNED_SESSION_INSTRUCTIONS", &raw)?;
     }
+    let mut session_rules = file_cfg.session_rules.unwrap_or(true);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_SESSION_RULES").cloned()) {
+        session_rules = parse_bool_flag("SUPERALIGNED_SESSION_RULES", &raw)?;
+    }
     let mut strict_workspace = file_cfg.strict_workspace.unwrap_or(true);
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_STRICT_WORKSPACE").cloned()) {
         strict_workspace = parse_bool_flag("SUPERALIGNED_STRICT_WORKSPACE", &raw)?;
@@ -1125,6 +1131,10 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
                     "--session-instructions",
                     &next_val(&mut i, "--session-instructions")?,
                 )?;
+            }
+            "--session-rules" => {
+                session_rules =
+                    parse_bool_flag("--session-rules", &next_val(&mut i, "--session-rules")?)?;
             }
             "--strict-workspace" => {
                 strict_workspace = parse_bool_flag(
@@ -1380,6 +1390,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         session_dedup,
         session_dedup_turns,
         session_instructions,
+        session_rules,
         strict_workspace,
         include_playbooks,
         playbook_index,
@@ -2373,6 +2384,23 @@ main = "personal_main"
             "0".to_owned(),
         )]);
         assert!(parse_args(&[], &bad_env).is_err());
+    }
+
+    #[test]
+    fn session_rules_are_on_until_the_file_the_environment_or_the_flag_says_otherwise() {
+        let read = |args: &[String], env: &BTreeMap<String, String>| match parse_args(args, env) {
+            Ok(ParseOutcome::Run(cfg)) => cfg.session_rules,
+            _ => panic!("expected Run"),
+        };
+        let empty = BTreeMap::new();
+        assert!(read(&[], &empty));
+        let (dir, mut args) = write_cfg("session_rules = false\n");
+        assert!(!read(&args, &empty));
+        let env = BTreeMap::from([("SUPERALIGNED_SESSION_RULES".to_owned(), "true".to_owned())]);
+        assert!(read(&args, &env));
+        args.extend(["--session-rules".to_owned(), "false".to_owned()]);
+        assert!(!read(&args, &env));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

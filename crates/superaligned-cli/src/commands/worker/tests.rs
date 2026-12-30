@@ -934,7 +934,7 @@ async fn status_displays_live_features_and_curator_metrics_and_redacts_api_keys(
     let human = status.out.join("\n");
     assert!(
         human.contains(
-            "added to sessions: max 5 memories, max 750 tokens, no-repeats: on, during-work: on, session-instructions: on, this-project-only: off, match-strength: 0.5"
+            "added to sessions: max 5 memories, max 750 tokens, no-repeats: on, during-work: on, session-instructions: on, session-rules: on, this-project-only: off, match-strength: 0.5"
         ),
         "{human}"
     );

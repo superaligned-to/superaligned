@@ -157,6 +157,7 @@ fn cfg(url: &str, dir: &std::path::Path, idle: Duration) -> WorkerConfig {
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_instructions: true,
+        session_rules: true,
         session_dedup: true,
         session_dedup_turns: 0,
         strict_workspace: true,

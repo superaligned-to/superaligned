@@ -228,6 +228,7 @@ fn base_cfg(engine_url: &str, dir: &std::path::Path) -> WorkerConfig {
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_instructions: true,
+        session_rules: true,
         session_dedup: true,
         session_dedup_turns: 0,
         strict_workspace: true,
@@ -891,6 +892,7 @@ async fn mid_turn_injection_toggle_disables_tool_and_reinvocation_drains_but_kee
     cfg.inject_max_items = 1;
     cfg.mid_turn_injection = false;
     cfg.session_instructions = false;
+    cfg.session_rules = false;
     cfg.curator = CuratorConfig {
         mode: CuratorMode::Async,
         base_url: Some(llm.base_url.clone()),
@@ -1999,6 +2001,7 @@ async fn memories_written_in_a_session_are_never_injected_back_into_it() {
     let dir = tmp();
     let mut cfg = base_cfg(&engine.url, &dir);
     cfg.session_instructions = false;
+    cfg.session_rules = false;
     cfg.session_dedup = false;
     cfg.curator = async_curator(&llm);
     let live = start(cfg).await;
@@ -2120,6 +2123,7 @@ async fn constraints_arrive_on_pre_tool_use_and_post_tool_use_injects_only_on_fa
     let dir = tmp();
     let mut cfg = base_cfg(&engine.url, &dir);
     cfg.session_instructions = false;
+    cfg.session_rules = false;
     cfg.curator = async_curator(&llm);
     let live = start(cfg).await;
     let http = test_http();
@@ -2224,6 +2228,7 @@ async fn pre_tool_use_injects_only_constraints_about_the_call() {
     let dir = tmp();
     let mut cfg = base_cfg(&engine.url, &dir);
     cfg.session_instructions = false;
+    cfg.session_rules = false;
     let live = start(cfg).await;
     let http = test_http();
     let pre = |command: &str, description: &str| {
@@ -2334,6 +2339,7 @@ async fn an_ordinary_command_gets_at_most_two_rules_that_name_it() {
     let dir = tmp();
     let mut cfg = base_cfg(&engine.url, &dir);
     cfg.session_instructions = false;
+    cfg.session_rules = false;
     let live = start(cfg).await;
     let schema = tool_guard_schema().unwrap_or_else(|e| panic!("{e}"));
     let call: ToolRequestedParams = event(json!({
@@ -2372,6 +2378,7 @@ async fn pre_tool_use_recalls_rules_for_the_action_once_per_action() {
     let dir = tmp();
     let mut cfg = base_cfg(&engine.url, &dir);
     cfg.session_instructions = false;
+    cfg.session_rules = false;
     let live = start(cfg).await;
     let http = test_http();
     let pre = |command: &str| {

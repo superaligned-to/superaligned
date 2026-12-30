@@ -69,6 +69,7 @@ struct StrictWorkerFileConfig {
     inject_min_score: Option<f64>,
     mid_turn_injection: Option<bool>,
     session_instructions: Option<bool>,
+    session_rules: Option<bool>,
     session_dedup: Option<bool>,
     strict_workspace: Option<bool>,
     min_relevance: Option<f64>,
@@ -1130,12 +1131,33 @@ async fn config_toggles_embeddings_and_async_learning_across_server_and_worker_c
     let parsed_orient =
         parse_strict_worker_toml(&std::fs::read_to_string(&worker_cfg).unwrap_or_default());
     assert_eq!(parsed_orient.session_instructions, Some(false));
+    assert_eq!(parsed_orient.session_rules, None);
+
+    for (verb, is_on) in [("disable", false), ("enable", true)] {
+        let said = dispatch::main_fn(
+            &strs(&[
+                "--config",
+                &server_cfg_str,
+                "config",
+                verb,
+                "session-rules",
+                "--worker-config",
+                &worker_cfg_str,
+            ]),
+            &sys,
+        )
+        .await;
+        assert_eq!(said.exit_code, 0, "{:?}", said.err);
+        let saved =
+            parse_strict_worker_toml(&std::fs::read_to_string(&worker_cfg).unwrap_or_default());
+        assert_eq!(saved.session_rules, Some(is_on));
+    }
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
 
 #[tokio::test]
-async fn show_lists_ten_settings_and_every_name_works_old_and_new() {
+async fn show_lists_every_setting_and_every_name_works_old_and_new() {
     let sys = temp_sys("names");
     let dir = std::path::Path::new(&sys.home).join(".superaligned");
     std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
@@ -1152,6 +1174,7 @@ async fn show_lists_ten_settings_and_every_name_works_old_and_new() {
             "helper-model",
             "during-work",
             "session-instructions",
+            "session-rules",
             "no-repeats",
             "this-project-only",
             "match-strength",

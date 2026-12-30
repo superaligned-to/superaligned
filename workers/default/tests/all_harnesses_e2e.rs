@@ -1134,6 +1134,7 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
         inject_playbook_max_tokens: superaligned_worker::config::DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS,
         mid_turn_injection: true,
         session_instructions: true,
+        session_rules: true,
         session_dedup: true,
         session_dedup_turns: 0,
         strict_workspace: true,

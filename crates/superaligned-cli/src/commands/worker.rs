@@ -136,6 +136,7 @@ pub struct WorkerHealthFeatures {
     pub mid_turn_injection: Option<bool>,
     #[serde(default)]
     pub session_instructions: Option<bool>,
+    pub session_rules: Option<bool>,
     #[serde(default)]
     pub session_dedup: Option<bool>,
     #[serde(default)]
@@ -775,6 +776,9 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
     let session_instructions = live_features
         .and_then(|f| f.session_instructions)
         .unwrap_or(effective.session_instructions);
+    let session_rules = live_features
+        .and_then(|f| f.session_rules)
+        .unwrap_or(effective.session_rules);
     let strict_workspace = live_features
         .and_then(|f| f.strict_workspace)
         .unwrap_or(effective.strict_workspace);
@@ -809,6 +813,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
                 "curator": curator_mode,
                 "mid_turn_injection": mid_turn_injection,
                 "session_instructions": session_instructions,
+                "session_rules": session_rules,
                 "session_dedup": session_dedup,
                 "strict_workspace": strict_workspace,
                 "min_relevance": min_relevance,
@@ -869,10 +874,11 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
     out.push(format!("listens for agents on: {endpoint}"));
     out.push(format!("default graph: {}", cfg.default_graph));
     out.push(format!(
-        "added to sessions: max {inject_max_items} memories, max {inject_max_tokens} tokens, no-repeats: {}, during-work: {}, session-instructions: {}, this-project-only: {}, match-strength: {}",
+        "added to sessions: max {inject_max_items} memories, max {inject_max_tokens} tokens, no-repeats: {}, during-work: {}, session-instructions: {}, session-rules: {}, this-project-only: {}, match-strength: {}",
         on_off(session_dedup),
         on_off(mid_turn_injection),
         on_off(session_instructions),
+        on_off(session_rules),
         on_off(strict_workspace),
         format_min_relevance(min_relevance),
     ));
@@ -966,6 +972,7 @@ struct SetupArgs {
     min_relevance: Option<f64>,
     mid_turn_injection: Option<bool>,
     session_instructions: Option<bool>,
+    session_rules: Option<bool>,
     session_dedup: Option<bool>,
     strict_workspace: Option<bool>,
 }
@@ -988,6 +995,7 @@ impl SetupArgs {
             && self.min_relevance.is_none()
             && self.mid_turn_injection.is_none()
             && self.session_instructions.is_none()
+            && self.session_rules.is_none()
             && self.session_dedup.is_none()
             && self.strict_workspace.is_none()
     }
@@ -1040,6 +1048,10 @@ fn parse_setup_args(argv: &[String]) -> Result<SetupArgs, String> {
             "--session-instructions" => {
                 out.session_instructions =
                     Some(parse_optional_bool_flag(name, tok, eq, argv, &mut i)?);
+                continue;
+            }
+            "--session-rules" => {
+                out.session_rules = Some(parse_optional_bool_flag(name, tok, eq, argv, &mut i)?);
                 continue;
             }
             "--session-dedup" => {
@@ -1186,6 +1198,7 @@ pub(crate) async fn run_setup(
         inject_max_tokens: args.inject_max_tokens,
         mid_turn_injection: args.mid_turn_injection,
         session_instructions: args.session_instructions,
+        session_rules: args.session_rules,
         session_dedup: args.session_dedup,
         strict_workspace: args.strict_workspace,
         min_relevance: args.min_relevance,
@@ -1271,6 +1284,9 @@ pub(crate) async fn run_setup(
     }
     if let Some(v) = args.session_instructions {
         out.push(format!("session_instructions: {v}"));
+    }
+    if let Some(v) = args.session_rules {
+        out.push(format!("session_rules: {v}"));
     }
     if let Some(v) = args.session_dedup {
         out.push(format!("session_dedup: {v}"));
