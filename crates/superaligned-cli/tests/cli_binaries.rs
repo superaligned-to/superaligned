@@ -264,6 +264,14 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
     let sa = env!("CARGO_BIN_EXE_superaligned");
     let token = "tok_m6_isolated_secret";
 
+    let openclaw = t.config_path("openclaw");
+    fs::create_dir_all(openclaw.parent().unwrap_or(&openclaw)).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &openclaw,
+        r#"{"plugins":{"entries":{"superaligned":{"enabled":true}}}}"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
     assert_eq!(HARNESS_IDS.len(), 24);
     for (idx, &h) in HARNESS_IDS.iter().enumerate() {
         let extra = if idx == 0 {
@@ -286,14 +294,9 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
             let doc: Value =
                 serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{h} JSON parse: {e}\n{raw}"));
             assert!(doc.get("mcp").is_none(), "{raw}");
-            assert_eq!(doc["plugins"]["entries"]["aclp"]["enabled"], true);
-            assert!(
-                t.home()
-                    .join(".openclaw")
-                    .join("extensions")
-                    .join("aclp")
-                    .join("index.js")
-                    .exists()
+            assert_eq!(
+                doc["plugins"]["entries"]["superaligned"]["config"]["url"],
+                "http://127.0.0.1:8787"
             );
         } else {
             assert_single_superaligned_entry(h, &raw);
@@ -327,7 +330,7 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
             let doc: Value =
                 serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{h} JSON parse: {e}\n{raw}"));
             assert!(doc.get("mcp").is_none(), "{raw}");
-            assert_eq!(doc["plugins"]["entries"]["aclp"]["enabled"], true);
+            assert_eq!(doc["plugins"]["entries"]["superaligned"]["enabled"], true);
         } else {
             assert_single_superaligned_entry(h, &raw);
         }

@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use aclp_hooks::adapters::openclaw_hermes::openclaw_plugin_ready;
 use aclp_hooks::{
     ALL_HARNESSES, Credential, HarnessId, HarnessScope, HookEnv, HookRuntime, PlanOptions, Scope,
     ServerAuth, ServerEntry, add_server, describe, find_server, install as apply_plan, plan,
@@ -133,6 +134,9 @@ pub fn install(
 ) -> Result<Vec<String>, String> {
     let token = token.map(str::trim).filter(|t| !t.is_empty());
     let harness_id = parse_harness(harness)?;
+    if harness_id == HarnessId::Openclaw {
+        openclaw_plugin_ready(env, false)?;
+    }
     let opts = PlanOptions {
         scope: Scope::User,
         runtime: runtime.clone(),
@@ -239,6 +243,36 @@ mod tests {
         );
         assert!(!dir.join(".claude").join("settings.json").exists());
         assert!(!env.registry_path().exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn install_openclaw_needs_the_npm_plugin_and_changes_nothing_without_it() {
+        let dir = temp_dir("openclaw");
+        let env = HookEnv::with_paths(&dir, &dir);
+        let rt = HookRuntime::superaligned("superaligned");
+        for dry in [true, false] {
+            let err = install(&env, &rt, "openclaw", "127.0.0.1", 8788, None, dry).unwrap_err();
+            assert!(
+                err.contains("`openclaw plugins install npm:@superaligned/openclaw --pin --force`"),
+                "{err}"
+            );
+        }
+        assert!(!dir.join(".openclaw").exists());
+        assert!(!env.registry_path().exists());
+
+        let cfg = dir.join(".openclaw").join("openclaw.json");
+        std::fs::create_dir_all(dir.join(".openclaw")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            &cfg,
+            r#"{"plugins":{"entries":{"superaligned":{"enabled":false}}}}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        install(&env, &rt, "openclaw", "127.0.0.1", 8788, None, false)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let after = std::fs::read_to_string(&cfg).unwrap_or_default();
+        assert!(after.contains("\"enabled\": true"), "{after}");
+        assert!(env.registry_path().exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

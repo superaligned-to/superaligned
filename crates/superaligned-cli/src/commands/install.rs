@@ -15,6 +15,7 @@ use crate::harness::aclp::{
 use crate::harness::detect::{detect_all, detect_harness, display_name};
 use crate::harness::install::{apply, is_registered_in_raw};
 use crate::harness::instructions;
+use crate::harness::openclaw_cli;
 use crate::harness::plan::{
     InstallOpts, InstallPlan, is_harness_id, mcp_config_path_in, mcp_endpoint_url, plan_for_env,
 };
@@ -290,6 +291,9 @@ fn connect_one(
             cloud: args.cloud,
         })
     });
+    if aclp_target == Some(HarnessId::Openclaw) {
+        openclaw_cli::ready(args.cloud, sys)?;
+    }
     if !args.dry
         && let Some(hid) = aclp_target
     {
@@ -435,6 +439,13 @@ fn install_all_with(
     let mut notes = Vec::new();
     let mut any_aclp = false;
     for (harness, mcp_plan) in &planned {
+        if *harness == "openclaw"
+            && !args.mcp_only
+            && let Err(e) = openclaw_cli::ready(args.cloud, sys)
+        {
+            out.push(format!("skipped openclaw: {e}"));
+            continue;
+        }
         if !args.mcp_only && HarnessId::parse(harness).is_some() {
             any_aclp = true;
         }
@@ -543,6 +554,23 @@ mod tests {
             env: superaligned_engine::core::compat::Env::default(),
         }
     }
+
+    fn openclaw_file(sys: &Sys, name: &str, body: &str) -> PathBuf {
+        let path = Path::new(&sys.home).join(".openclaw").join(name);
+        std::fs::create_dir_all(path.parent().unwrap_or(&path)).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&path, body).unwrap_or_else(|e| panic!("{e}"));
+        path
+    }
+
+    fn old_openclaw_plugin(sys: &Sys) -> (PathBuf, PathBuf) {
+        let entry = r#"{"plugins":{"entries":{"aclp":{"enabled":true}}}}"#;
+        (
+            openclaw_file(sys, "openclaw.json", entry),
+            openclaw_file(sys, "extensions/aclp/index.js", aclp_hooks::MANAGED),
+        )
+    }
+
+    const OPENCLAW_PLUGIN: &str = r#"{"plugins":{"entries":{"superaligned":{"enabled":true}}}}"#;
 
     fn args(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()
@@ -795,6 +823,7 @@ mod tests {
         assert_eq!(ALL_HARNESSES.len(), 25);
         assert_eq!(all.len(), 29);
 
+        openclaw_file(&sys, "openclaw.json", OPENCLAW_PLUGIN);
         for &h in &all {
             let r = run_install(None, &args(&[h, "--url", "http://127.0.0.1:8787"]), &sys);
             assert_eq!(r.exit_code, 0, "{h}: {:?}", r.err);
@@ -806,7 +835,8 @@ mod tests {
                     let doc: serde_json::Value =
                         serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{e}"));
                     assert!(doc.get("mcp").is_none(), "{raw}");
-                    assert!(doc["plugins"]["entries"]["aclp"]["enabled"].as_bool() == Some(true));
+                    let entry = &doc["plugins"]["entries"]["superaligned"];
+                    assert_eq!(entry["config"]["url"], "http://127.0.0.1:8787");
                 }
             }
         }
@@ -1280,6 +1310,7 @@ mod tests {
             "SUPERALIGNED_ACLP_TOKEN".to_owned(),
             "aclp-tok-2".to_owned(),
         );
+        openclaw_file(&sys, "openclaw.json", OPENCLAW_PLUGIN);
         let res = run_install(
             None,
             &args(&[
@@ -1298,19 +1329,19 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{e}"));
         assert!(parsed.get("mcp").is_none(), "{parsed}");
         assert_eq!(
-            parsed["plugins"]["entries"]["aclp"]["config"]["url"],
+            parsed["plugins"]["entries"]["superaligned"]["config"]["url"],
             serde_json::json!("https://remote.example:8787")
         );
         assert_eq!(
-            parsed["plugins"]["entries"]["aclp"]["config"]["aclpUrl"],
+            parsed["plugins"]["entries"]["superaligned"]["config"]["aclpUrl"],
             serde_json::json!("http://127.0.0.1:9788/aclp")
         );
         assert_eq!(
-            parsed["plugins"]["entries"]["aclp"]["config"]["token"],
+            parsed["plugins"]["entries"]["superaligned"]["config"]["token"],
             serde_json::json!("api-tok-1")
         );
         assert_eq!(
-            parsed["plugins"]["entries"]["aclp"]["config"]["aclpToken"],
+            parsed["plugins"]["entries"]["superaligned"]["config"]["aclpToken"],
             serde_json::json!("aclp-tok-2")
         );
         #[cfg(unix)]
@@ -1607,6 +1638,9 @@ mod tests {
 
         for harness in harnesses {
             let mut sys = home(&format!("matrix-{harness}"));
+            if harness == "openclaw" {
+                openclaw_file(&sys, "openclaw.json", OPENCLAW_PLUGIN);
+            }
             let root = PathBuf::from(&sys.home);
             let custom_xdg = root.join("custom-xdg");
             let custom_appdata = root.join("custom-appdata");
@@ -2013,6 +2047,9 @@ mod tests {
             let root = PathBuf::from(&sys.home);
             sys.env
                 .insert("SUPERALIGNED_TOKEN".to_owned(), KEY.to_owned());
+            if harness == "openclaw" {
+                openclaw_file(&sys, "openclaw.json", OPENCLAW_PLUGIN);
+            }
             let own = run_install(
                 None,
                 &args(&[harness, "--url", "https://memory.example"]),
@@ -2372,24 +2409,71 @@ mod tests {
     #[test]
     fn connect_openclaw_reports_accurate_mcp_and_hook_fields_in_list_json() {
         let sys = home("oc-list");
+        openclaw_file(&sys, "openclaw.json", OPENCLAW_PLUGIN);
         let conn = run_install(
             None,
             &args(&["openclaw", "--url", "http://127.0.0.1:8787"]),
             &sys,
         );
         assert_eq!(conn.exit_code, 0, "{:?}", conn.err);
-        let listed = run_install(None, &args(&["--list", "--json"]), &sys);
-        assert_eq!(listed.exit_code, 0, "{:?}", listed.err);
-        let items: serde_json::Value =
-            serde_json::from_str(&listed.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
-        let oc = items
-            .as_array()
-            .and_then(|a| a.iter().find(|v| v["id"] == "openclaw"))
-            .unwrap_or_else(|| panic!("missing openclaw"));
-        assert_eq!(oc["connected"], true, "{oc}");
-        assert_eq!(oc["hookConnected"], true, "{oc}");
-        assert_eq!(oc["mcp"], false, "{oc}");
-        assert_eq!(oc["mcpConnected"], false, "{oc}");
+        let old_sys = home("oc-list-old");
+        old_openclaw_plugin(&old_sys);
+        for sys in [&sys, &old_sys] {
+            let listed = run_install(None, &args(&["--list", "--json"]), sys);
+            assert_eq!(listed.exit_code, 0, "{:?}", listed.err);
+            let items: serde_json::Value =
+                serde_json::from_str(&listed.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+            let oc = items
+                .as_array()
+                .and_then(|a| a.iter().find(|v| v["id"] == "openclaw"))
+                .unwrap_or_else(|| panic!("missing openclaw"));
+            assert_eq!(oc["connected"], true, "{oc}");
+            assert_eq!(oc["hookConnected"], true, "{oc}");
+            assert_eq!(oc["mcp"], false, "{oc}");
+            assert_eq!(oc["mcpConnected"], false, "{oc}");
+            let _ = std::fs::remove_dir_all(&sys.home);
+        }
+    }
+
+    #[test]
+    fn connect_openclaw_without_the_program_names_the_install_command_and_changes_nothing() {
+        let sys = home("oc-missing");
+        let (cfg, index) = old_openclaw_plugin(&sys);
+        let before = std::fs::read_to_string(&cfg).unwrap_or_default();
+        for extra in [None, Some("--dry-run")] {
+            let mut argv = args(&["openclaw", "--url", "http://127.0.0.1:8787"]);
+            argv.extend(extra.map(str::to_owned));
+            let r = run_install(None, &argv, &sys);
+            assert_eq!(r.exit_code, 1, "{:?}", r.out);
+            assert_eq!(r.err.len(), 1, "{:?}", r.err);
+            assert!(
+                r.err[0].contains(
+                    "`openclaw plugins install npm:@superaligned/openclaw --pin --force`"
+                ),
+                "{:?}",
+                r.err
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&cfg).unwrap_or_default(), before);
+        assert!(index.exists());
+        assert!(!Path::new(&sys.home).join(".config/aclp").exists());
+
+        std::fs::create_dir_all(Path::new(&sys.home).join(".hermes"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let all = install_all_with(
+            None,
+            &args(&["--url", "http://127.0.0.1:8787"]),
+            &sys,
+            &[Path::new(&sys.home).join("apps")],
+            "",
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(all.exit_code, 0, "{:?}", all.err);
+        let text = all.out.join("\n");
+        assert!(text.contains("connected hermes to Superaligned:"), "{text}");
+        assert!(text.contains("skipped openclaw: "), "{text}");
+        assert!(!text.contains("connected openclaw"), "{text}");
+        assert!(index.exists());
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

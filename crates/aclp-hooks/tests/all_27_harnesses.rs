@@ -6,8 +6,8 @@ use aclp::events::{ContentBlock, ModelCompletion};
 use aclp_hooks::adapters::command::extract_assistant_text;
 use aclp_hooks::adapters::command::{LIVE_LOOP_GUIDANCE, format_context};
 use aclp_hooks::adapters::plugins::{
-    amp_plugin_file, cline_plugin_file, hermes_python_module, openclaw_plugin_file,
-    opencode_plugin_file, pi_extension_file,
+    amp_plugin_file, cline_plugin_file, hermes_python_module, opencode_plugin_file,
+    pi_extension_file,
 };
 use aclp_hooks::files::strip_jsonc;
 use aclp_hooks::{
@@ -252,10 +252,7 @@ fn all_27_harnesses_install_with_jsonc_reinstall_status_uninstall_and_dir_prunin
                 }
             }
 
-            if matches!(
-                harness,
-                HarnessId::Openclaw | HarnessId::Hermes | HarnessId::Goose
-            ) {
+            if matches!(harness, HarnessId::Hermes | HarnessId::Goose) {
                 for edit in &p.edits {
                     if let Edit::File(f) = edit {
                         assert!(
@@ -760,10 +757,6 @@ fn harness_specific_fixes_jsonc_and_hermes_yaml_edge_cases_work() {
     assert!(cline_js.contains("ACLP blocked this prompt"));
     assert!(cline_js.contains("ACLP blocked this tool"));
 
-    let claw_js = openclaw_plugin_file(&rt);
-    assert!(claw_js.contains("if (name === \"before_prompt_build\")"));
-    assert!(claw_js.contains("blockReason: reply.blocked"));
-
     let hermes_py = hermes_python_module(&rt);
     assert!(hermes_py.contains("os.getcwd()"));
     assert!(hermes_py.contains("_extract_prompt"));
@@ -786,24 +779,5 @@ fn harness_specific_fixes_jsonc_and_hermes_yaml_edge_cases_work() {
     assert_eq!(
         read_file(&hermes_cfg),
         "# hermes flow list\nmodel: claude-sonnet-4\nplugins:\n  enabled: [alpha]\n"
-    );
-
-    let claw_plan = plan(HarnessId::Openclaw, &env, &PlanOptions::default());
-    if let Err(err) = install(&claw_plan) {
-        panic!("openclaw install failed: {err}");
-    }
-    let extra_file = env
-        .home
-        .join(".openclaw")
-        .join("extensions")
-        .join("aclp")
-        .join("user-note.txt");
-    write_file(&extra_file, "keep me\n");
-    if let Err(err) = uninstall(&claw_plan) {
-        panic!("openclaw uninstall failed: {err}");
-    }
-    assert!(
-        extra_file.exists(),
-        "non-empty managed dir must not be deleted"
     );
 }

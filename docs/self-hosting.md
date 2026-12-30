@@ -69,18 +69,20 @@ chmod 600 .env
 docker compose up -d --wait
 ```
 
-OpenClaw supports two Superaligned integrations:
+OpenClaw uses the [`@superaligned/openclaw`](../plugins/openclaw/README.md) plugin. Install it in the container or on the host where OpenClaw runs:
 
-- **Zero-npm `aclp` extension** (`superaligned connect openclaw`): registers under `plugins.entries.aclp` and talks directly to both the engine HTTP API (`url`, `token`) and the worker ACLP endpoint (`aclpUrl`, `aclpToken`).
-- **Standalone `@superaligned/openclaw` plugin** (`openclaw plugins install npm:@superaligned/openclaw --pin --force`): registers under `plugins.entries.superaligned` for exclusive `plugins.slots.memory: "superaligned"` ownership or `companion` mode alongside `memory-core`; see [`plugins/openclaw/README.md`](../plugins/openclaw/README.md).
+```bash
+openclaw plugins install npm:@superaligned/openclaw --pin --force
+```
 
-For the zero-npm `aclp` extension, if OpenClaw runs in a container on the same Docker network as `compose.yml`, point it at the internal service URLs (`http://server:8787` and `http://worker:8788`). If OpenClaw runs on the VPS host, point it at loopback (`http://127.0.0.1:8787` and `http://127.0.0.1:8788`):
+The plugin talks to the engine HTTP API (`url`, `token`) and to the worker (`aclpUrl`, `aclpToken`), and takes the memory slot or runs next to `memory-core`. On the machine where the `openclaw` program is on the `PATH`, `superaligned connect openclaw` installs the plugin and writes its settings. In a container on the same Docker network as `compose.yml`, set the internal service URLs (`http://server:8787` and `http://worker:8788`) in `openclaw.json` as below. If OpenClaw runs on the VPS host, use loopback (`http://127.0.0.1:8787` and `http://127.0.0.1:8788`):
 
 ```json
 {
   "plugins": {
+    "slots": { "memory": "superaligned" },
     "entries": {
-      "aclp": {
+      "superaligned": {
         "enabled": true,
         "config": {
           "url": "http://server:8787",

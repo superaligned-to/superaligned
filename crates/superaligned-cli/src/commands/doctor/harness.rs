@@ -43,11 +43,7 @@ fn edit_present(edit: &Edit, harness: &str, raw: &str) -> bool {
                 for seg in e.section.split('.').filter(|s| !s.is_empty()) {
                     cur = cur.get(seg)?.as_object()?;
                 }
-                if e.section == "plugins.entries" && e.key == "aclp" {
-                    cur.get(&e.key).or_else(|| cur.get("superaligned")).cloned()
-                } else {
-                    cur.get(&e.key).cloned()
-                }
+                cur.get(&e.key).cloned()
             })
             .is_some_and(|val| {
                 if e.section == "plugins.entries" {
