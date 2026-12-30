@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.48] - 2026-12-30
+
+### Fixes
+
+- **engine:** The first search in a large graph gives results again. After a start, or when nobody had searched for 15 minutes, the engine builds its word index, and with 43,000 memories on one CPU this took longer than the limit of 5 seconds, so the search failed. The index is now built about five times faster with the same results, the first recall is about twice as fast, and a search without `timeout_ms` may take 15 seconds
+
 ## [0.6.47] - 2026-12-30
 
 ### Fixes

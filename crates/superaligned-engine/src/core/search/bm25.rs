@@ -349,12 +349,18 @@ struct Doc {
     live: bool,
 }
 
+#[derive(Clone, Debug)]
+struct Word {
+    stem: String,
+    docs: Vec<usize>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Bm25Index {
     docs: Vec<Doc>,
     df: HashMap<String, usize>,
     postings: HashMap<String, Vec<(usize, usize)>>,
-    words: HashMap<String, Vec<usize>>,
+    words: HashMap<String, Word>,
     at: HashMap<String, usize>,
     total: usize,
     alive: usize,
@@ -457,22 +463,48 @@ impl Bm25Index {
     }
 
     fn push(&mut self, id: &str, content: &str) {
-        let words = tokenize(content);
-        let tokens = stems(&words);
+        let stemmer = Stemmer::create(Algorithm::English);
+        let lowered = content.to_lowercase();
         let i = self.docs.len();
-        for (word, _) in distinct(&words) {
-            self.words.entry(word).or_default().push(i);
-        }
-        for (token, tf) in distinct(&tokens) {
-            *self.df.entry(token.clone()).or_insert(0) += 1;
-            self.postings.entry(token).or_default().push((i, tf));
+        let mut length = 0;
+        for text in words(&lowered)
+            .into_iter()
+            .filter(|t| t.chars().nth(1).is_some())
+        {
+            length += 1;
+            let word = match self.words.get_mut(text) {
+                Some(word) => word,
+                None => self.words.entry(text.to_owned()).or_insert(Word {
+                    stem: stem(&stemmer, text),
+                    docs: Vec::new(),
+                }),
+            };
+            if word.docs.last() != Some(&i) {
+                word.docs.push(i);
+            }
+            let postings = match self.postings.get_mut(&word.stem) {
+                Some(postings) => postings,
+                None => self.postings.entry(word.stem.clone()).or_default(),
+            };
+            match postings.last_mut() {
+                Some((doc, tf)) if *doc == i => *tf += 1,
+                _ => {
+                    postings.push((i, 1));
+                    match self.df.get_mut(&word.stem) {
+                        Some(df) => *df += 1,
+                        None => {
+                            self.df.insert(word.stem.clone(), 1);
+                        }
+                    }
+                }
+            }
         }
         self.at.insert(id.to_owned(), i);
-        self.total += tokens.len();
+        self.total += length;
         self.alive += 1;
         self.docs.push(Doc {
             id: id.to_owned(),
-            length: tokens.len(),
+            length,
             live: true,
         });
     }
@@ -481,7 +513,7 @@ impl Bm25Index {
         let exact = self
             .words
             .get(&term.word)
-            .is_some_and(|docs| docs.binary_search(&doc).is_ok());
+            .is_some_and(|word| word.docs.binary_search(&doc).is_ok());
         if exact { 1.0 } else { OTHER_FORM_WEIGHT }
     }
 

@@ -16,7 +16,7 @@ use crate::server::seam::{Call, Fail, Out};
 
 const MAX_RESULTS: usize = 1000;
 const MAX_OFFSET: u64 = 1_000_000;
-const DEFAULT_TIMEOUT_MS: u64 = 5_000;
+const DEFAULT_TIMEOUT_MS: u64 = 15_000;
 const MAX_TIMEOUT_MS: u64 = 30_000;
 
 struct Window {
