@@ -8,6 +8,8 @@ use super::{Layout, cluster, private_dir};
 
 pub type Progress<'a> = &'a dyn Fn(u64, u64);
 
+const BUNDLED_CXX_GLIBC: (u32, u32) = (2, 36);
+
 #[must_use]
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -33,6 +35,22 @@ pub fn installed(dist: &Path) -> bool {
     ["postgres", "initdb", "pg_ctl", "psql"]
         .iter()
         .all(|b| cluster::bin(dist, b).is_file())
+}
+
+pub fn prefer_system_cxx(dist: &Path, glibc: Option<(u32, u32)>) -> Result<(), String> {
+    if glibc.is_none_or(|v| v >= BUNDLED_CXX_GLIBC) {
+        return Ok(());
+    }
+    for lib in ["libstdc++.so.6", "libgcc_s.so.1"] {
+        let p = dist.join("lib").join(lib);
+        match std::fs::remove_file(&p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{}: {e}", p.display()));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 pub async fn fetch(l: &Layout, pin: &Pin, client: &reqwest::Client) -> Result<PathBuf, String> {
@@ -198,6 +216,26 @@ mod tests {
             .is_ok_and(|s| s.success());
         assert!(ok);
         out
+    }
+
+    #[test]
+    fn a_glibc_older_than_the_bundled_cxx_library_uses_the_one_of_the_system() {
+        let d = tmp("cxx");
+        let lib = d.join("lib");
+        let _ = std::fs::create_dir_all(&lib);
+        let files = ["libstdc++.so.6", "libgcc_s.so.1", "libssl.so.3"];
+        for f in files {
+            let _ = std::fs::write(lib.join(f), "");
+        }
+        let left = || files.map(|f| lib.join(f).exists());
+        for v in [None, Some((2, 36)), Some((2, 41))] {
+            assert_eq!(prefer_system_cxx(&d, v), Ok(()));
+            assert_eq!(left(), [true, true, true], "{v:?}");
+        }
+        assert_eq!(prefer_system_cxx(&d, Some((2, 35))), Ok(()));
+        assert_eq!(left(), [false, false, true]);
+        assert_eq!(prefer_system_cxx(&d, Some((2, 35))), Ok(()));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

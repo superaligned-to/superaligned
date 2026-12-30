@@ -5,10 +5,12 @@ pub struct Host {
     pub os: String,
     pub arch: String,
     pub gnu: bool,
+    pub glibc: Option<(u32, u32)>,
     pub macos: Option<u32>,
 }
 
 pub const MIN_MACOS: u32 = 15;
+pub const MIN_GLIBC: (u32, u32) = (2, 35);
 
 #[must_use]
 pub fn host() -> Host {
@@ -22,8 +24,19 @@ pub fn host() -> Host {
     } else {
         None
     };
+    let gnu = os == "linux" && has_glibc_loader(Path::new("/"));
+    let glibc = if gnu {
+        crate::platform::command("getconf")
+            .arg("GNU_LIBC_VERSION")
+            .output()
+            .ok()
+            .and_then(|o| glibc_version(&String::from_utf8_lossy(&o.stdout)))
+    } else {
+        None
+    };
     Host {
-        gnu: os == "linux" && has_glibc_loader(Path::new("/")),
+        gnu,
+        glibc,
         os,
         arch: std::env::consts::ARCH.to_owned(),
         macos,
@@ -33,6 +46,12 @@ pub fn host() -> Host {
 #[must_use]
 pub fn macos_major(v: &str) -> Option<u32> {
     v.trim().split('.').next()?.parse().ok()
+}
+
+#[must_use]
+pub fn glibc_version(v: &str) -> Option<(u32, u32)> {
+    let (major, rest) = v.trim().strip_prefix("glibc ")?.split_once('.')?;
+    Some((major.parse().ok()?, rest.split('.').next()?.parse().ok()?))
 }
 
 #[must_use]
@@ -77,6 +96,13 @@ pub fn target(h: &Host) -> Result<&'static str, String> {
                 "x86_64-apple-darwin"
             })
         }
+        "linux" if h.gnu && h.glibc.is_some_and(|v| v < MIN_GLIBC) => {
+            let (major, minor) = h.glibc.unwrap_or_default();
+            Err(format!(
+                "local PostgreSQL needs glibc {}.{} or newer, as in Ubuntu 22.04 or Debian 12 (this system has {major}.{minor}); pass --docker, --database-url <url>, or --cloud",
+                MIN_GLIBC.0, MIN_GLIBC.1
+            ))
+        }
         "linux" => Ok(match (arch, h.gnu) {
             ("aarch64", true) => "aarch64-unknown-linux-gnu",
             ("aarch64", false) => "aarch64-unknown-linux-musl",
@@ -97,6 +123,7 @@ mod tests {
             os: os.to_owned(),
             arch: arch.to_owned(),
             gnu,
+            glibc: None,
             macos,
         }
     }
@@ -187,6 +214,30 @@ mod tests {
         assert!(target(&h("freebsd", "x86_64", false, None)).is_err());
         assert_eq!(macos_major("15.7.1\n"), Some(15));
         assert_eq!(macos_major("26.5.2"), Some(26));
+    }
+
+    #[test]
+    fn a_linux_with_an_old_glibc_is_refused() {
+        let with = |v| Host {
+            glibc: Some(v),
+            ..h("linux", "x86_64", true, None)
+        };
+        let e = target(&with((2, 31))).err().unwrap_or_default();
+        assert!(
+            e.contains("glibc 2.35 or newer")
+                && e.contains("has 2.31")
+                && e.contains("--docker")
+                && e.contains("--database-url")
+                && e.contains("--cloud"),
+            "{e}"
+        );
+        assert!(target(&with((2, 34))).is_err());
+        for v in [(2, 35), (2, 36), (2, 41), (3, 0)] {
+            assert_eq!(target(&with(v)), Ok("x86_64-unknown-linux-gnu"), "{v:?}");
+        }
+        assert_eq!(glibc_version("glibc 2.35\n"), Some((2, 35)));
+        assert_eq!(glibc_version("glibc 2.36.1"), Some((2, 36)));
+        assert_eq!(glibc_version(""), None);
     }
 
     #[test]
