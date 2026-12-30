@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::alias::{
-    cloud_graph_alias, is_custom_ontology_graph, is_system_ontology_graph,
+    DEFAULT_GRAPH_NAME, cloud_graph_alias, is_custom_ontology_graph, is_system_ontology_graph,
     normalize_cloud_ontology_binding, pinned_ontology_graph_name,
 };
 use crate::checkpoint::{
@@ -100,7 +100,9 @@ impl MigrationPlan {
         self.graphs
             .iter()
             .filter(|g| !g.summary.exists_on_cloud)
-            .count()
+            .map(|g| g.summary.cloud_graph.as_str())
+            .collect::<HashSet<_>>()
+            .len()
     }
 
     #[must_use]
@@ -298,7 +300,7 @@ where
             .push(name.clone());
     }
     for (cloud_graph, local_graphs) in alias_sources {
-        if local_graphs.len() > 1 {
+        if local_graphs.len() > 1 && cloud_graph != DEFAULT_GRAPH_NAME {
             return Err(MigrateError::AliasCollision {
                 cloud_graph,
                 local_graphs,
@@ -337,7 +339,9 @@ where
     let existing_cloud_graphs = target_graph_names.len();
     let new_graphs_needed = ordered_names
         .iter()
-        .filter(|local| !target_graph_names.contains(&cloud_graph_alias(local)))
+        .map(|local| cloud_graph_alias(local))
+        .collect::<HashSet<String>>()
+        .difference(&target_graph_names)
         .count();
 
     if existing_cloud_graphs.saturating_add(new_graphs_needed) > graph_limit {
@@ -391,9 +395,10 @@ where
             if exists_on_cloud {
                 let dst_nodes = client.list_all_nodes(&opts.target, &cloud_graph).await?;
                 let dst_edges = client.list_all_edges(&opts.target, &cloud_graph).await?;
-                existing_cloud_memories =
-                    existing_cloud_memories.saturating_add(count_target_memories(&dst_nodes));
-                visited_target_graphs.insert(cloud_graph.clone());
+                if visited_target_graphs.insert(cloud_graph.clone()) {
+                    existing_cloud_memories =
+                        existing_cloud_memories.saturating_add(count_target_memories(&dst_nodes));
+                }
                 let diff = diff_graph_data(&prepared, &dst_nodes, &dst_edges, now);
                 (prepared, diff)
             } else {

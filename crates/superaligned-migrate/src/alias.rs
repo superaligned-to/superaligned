@@ -28,6 +28,24 @@ pub fn is_valid_cloud_graph_name(name: &str) -> bool {
         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
 }
 
+fn is_hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[must_use]
+pub fn is_old_space_graph(cloud_graph: &str) -> bool {
+    cloud_graph
+        .strip_prefix("p_")
+        .is_some_and(|id| is_hex(id, 16))
+}
+
+fn is_space_graph(name: &str) -> bool {
+    is_old_space_graph(name)
+        || name
+            .strip_prefix("project_")
+            .is_some_and(|id| is_hex(&id.replace('_', ""), 32))
+}
+
 #[must_use]
 pub fn cloud_graph_alias(local_graph: &str) -> String {
     let trimmed = local_graph.trim();
@@ -35,14 +53,11 @@ pub fn cloud_graph_alias(local_graph: &str) -> String {
         return DEFAULT_GRAPH_NAME.to_owned();
     }
     let normalized = trimmed.to_ascii_lowercase().replace('-', "_");
+    if is_space_graph(&normalized) {
+        return DEFAULT_GRAPH_NAME.to_owned();
+    }
     if is_valid_cloud_graph_name(&normalized) {
         return normalized;
-    }
-    if let Some(rest) = normalized.strip_prefix("project_") {
-        let hex: String = rest.chars().filter(|&c| c != '_').collect();
-        if hex.len() == 32 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-            return format!("p_{}", &hex[..16]);
-        }
     }
     let digest = sha256_hex(&normalized);
     format!("g_{}", &digest[..16])
@@ -203,17 +218,16 @@ mod tests {
         assert!(cloud_graph_alias("aaaaaaaaaaaaaaaaaaaaaa").starts_with("g_"));
         assert_eq!(cloud_graph_alias("aaaaaaaaaaaaaaaaaaaaaa").len(), 18);
 
-        let proj_dash = cloud_graph_alias("project_550e8400-e29b-41d4-a716-446655440000");
-        assert_eq!(proj_dash, "p_550e8400e29b41d4");
-
-        let proj_under = cloud_graph_alias("project_550e8400_e29b_41d4_a716_446655440000");
-        assert_eq!(proj_under, "p_550e8400e29b41d4");
-
-        let proj_compact = cloud_graph_alias("project_550e8400e29b41d4a716446655440000");
-        assert_eq!(proj_compact, "p_550e8400e29b41d4");
-
-        let proj_upper = cloud_graph_alias("PROJECT_550E8400-E29B-41D4-A716-446655440000");
-        assert_eq!(proj_upper, "p_550e8400e29b41d4");
+        for name in [
+            "project_550e8400-e29b-41d4-a716-446655440000",
+            "project-550e8400-e29b-41d4-a716-446655440000",
+            "project_550e8400e29b41d4a716446655440000",
+            "PROJECT_550E8400-E29B-41D4-A716-446655440000",
+            "p_550e8400e29b41d4",
+        ] {
+            assert_eq!(cloud_graph_alias(name), "default", "{name}");
+        }
+        assert_eq!(cloud_graph_alias("p_notes"), "p_notes");
 
         let proj_bad_hex = cloud_graph_alias("project_zzzz8400-e29b-41d4-a716-446655440000");
         assert!(proj_bad_hex.starts_with("g_"));

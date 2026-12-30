@@ -2,6 +2,16 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.50] - 2026-12-30
+
+### Changes
+
+- **migrate cloud:** The graphs that Superaligned Desktop made for each project now go to the `default` cloud graph instead of a graph with a name like `p_550e8400e29b41d4`. Memories that are already there are not copied twice. Your own named graphs keep their names
+
+### Fixes
+
+- **init:** The local database installs on Ubuntu 22.04. A Linux system that is too old for it, with glibc before 2.35, gets a message that names the other choices
+
 ## [0.6.49] - 2026-12-30
 
 ### Fixes

@@ -254,8 +254,7 @@ async fn migrate_cloud_full_lossless_dry_run_and_idempotent() {
     assert_eq!(st, 201, "create work_notes: {body}");
 
     let proj_graph = "project_550e8400_e29b_41d4_a716_446655440000";
-    let proj_alias = cloud_graph_alias(proj_graph);
-    assert_eq!(proj_alias, "p_550e8400e29b41d4");
+    assert_eq!(cloud_graph_alias(proj_graph), "default");
     let (st, body) = http_req(
         lp,
         "POST",
@@ -444,7 +443,7 @@ async fn migrate_cloud_full_lossless_dry_run_and_idempotent() {
     let proj_seed = json!({
         "operations": [{
             "op": "write",
-            "content": "Project graph memory preserved under aliased cloud name.",
+            "content": "Project graph memory kept in the default cloud graph.",
             "category": "fact",
             "workspace": "proj-550e"
         }]
@@ -481,7 +480,7 @@ async fn migrate_cloud_full_lossless_dry_run_and_idempotent() {
     let dry_json: Value = serde_json::from_str(&dry_res.out.join("\n"))
         .unwrap_or_else(|e| panic!("invalid dry-run json: {e}\n{:?}", dry_res.out));
     assert_eq!(dry_json["dry_run"], json!(true));
-    assert_eq!(dry_json["total_new_graphs"], json!(3));
+    assert_eq!(dry_json["total_new_graphs"], json!(2));
     assert_eq!(dry_json["total_new_entities"], json!(7));
     assert_eq!(dry_json["total_new_memories"], json!(6));
     assert_eq!(dry_json["total_new_edges"], json!(6));
@@ -495,10 +494,6 @@ async fn migrate_cloud_full_lossless_dry_run_and_idempotent() {
         .filter_map(|g| g["name"].as_str())
         .collect();
     assert!(!before_names.contains(&"work_notes"), "{before_names:?}");
-    assert!(
-        !before_names.contains(&proj_alias.as_str()),
-        "{before_names:?}"
-    );
 
     let run_res = main_fn(
         &strs(&[
@@ -602,20 +597,11 @@ async fn migrate_cloud_full_lossless_dry_run_and_idempotent() {
             && n["properties"]["name"].as_str() == Some("Auth Gateway")
     }));
 
-    let (st, dst_proj_nodes) = http_req(
-        cp,
-        "GET",
-        &format!("/v1/graphs/{proj_alias}/nodes?limit=1000"),
-        None,
-    )
-    .await;
-    assert_eq!(st, 200, "{dst_proj_nodes}");
-    assert_eq!(
-        dst_proj_nodes["nodes"]
-            .as_array()
-            .map(Vec::len)
-            .unwrap_or(0),
-        1
+    assert!(
+        dst_nodes.iter().any(|n| {
+            n["content"].as_str() == Some("Project graph memory kept in the default cloud graph.")
+        }),
+        "project memory missing in default"
     );
 
     let second_dry = main_fn(
@@ -1413,4 +1399,73 @@ async fn a_refused_edge_is_skipped_and_the_other_edges_still_arrive() {
         Some(2),
         "{listed}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn graphs_of_spaces_meet_in_the_default_cloud_graph() {
+    let (local, _local_dir) = start_engine("mig-spaces-src-").await;
+    let (cloud, _cloud_dir) = start_engine("mig-spaces-dst-").await;
+    let (lp, cp) = (local.port(), cloud.port());
+    let spaces = [
+        "project_550e8400_e29b_41d4_a716_446655440000",
+        "project_11111111_2222_3333_4444_555555555555",
+    ];
+    let old = "p_aaaaaaaaaaaaaaaa";
+    let seeds = [
+        (lp, "default", "Shared by both."),
+        (lp, spaces[0], "Shared by both."),
+        (lp, spaces[0], "Only in the first space."),
+        (lp, spaces[1], "Only in the second space."),
+        (cp, old, "Saved in the old cloud graph."),
+        (cp, old, "Shared by both."),
+    ];
+    for (port, graph, content) in seeds {
+        http_req(port, "POST", "/v1/graphs", Some(&json!({"name": graph}))).await;
+        let (st, body) = http_req(
+            port,
+            "POST",
+            &format!("/v1/graphs/{graph}/apply"),
+            Some(&json!({"operations": [{"op": "write", "content": content, "category": "fact"}]})),
+        )
+        .await;
+        assert_eq!(st, 200, "seed {graph}: {body}");
+    }
+    let at = |port: u16| EndpointConfig::new(format!("http://127.0.0.1:{port}"), None);
+    let mut opts = MigrateOptions::new(at(lp), at(cp));
+    opts.max_graphs = Some(2);
+    opts.max_memories = Some(6);
+    let moved = plan(&opts, |_| {}).await.expect("plan spaces");
+    assert_eq!(moved.total_new_graphs(), 0);
+    execute(&moved, None, |_| {}).await.expect("move spaces");
+
+    let mut opts = MigrateOptions::new(at(cp), at(cp));
+    opts.graphs = vec![old.to_owned()];
+    for round in 0..2 {
+        let merged = plan(&opts, |_| {}).await.expect("plan old graph");
+        assert_eq!(merged.total_new_memories(), 1 - round);
+        execute(&merged, None, |_| {}).await.expect("merge");
+    }
+
+    let contents = async |graph: &str| -> Vec<String> {
+        let path = format!("/v1/graphs/{graph}/nodes?limit=100");
+        let (_, body) = http_req(cp, "GET", &path, None).await;
+        let mut all: Vec<String> = body["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n["content"].as_str().map(str::to_owned))
+            .collect();
+        all.sort();
+        all
+    };
+    assert_eq!(
+        contents("default").await,
+        [
+            "Only in the first space.",
+            "Only in the second space.",
+            "Saved in the old cloud graph.",
+            "Shared by both.",
+        ]
+    );
+    assert_eq!(contents(old).await.len(), 2);
 }

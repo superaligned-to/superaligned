@@ -12,8 +12,8 @@ pub mod pack;
 
 pub use alias::{
     DEFAULT_GRAPH_NAME, DEFAULT_ONTOLOGY_GRAPH, METAMODEL_GRAPH, cloud_graph_alias,
-    is_custom_ontology_graph, is_system_ontology_graph, is_valid_cloud_graph_name,
-    normalize_cloud_ontology_binding,
+    is_custom_ontology_graph, is_old_space_graph, is_system_ontology_graph,
+    is_valid_cloud_graph_name, normalize_cloud_ontology_binding,
 };
 pub use checkpoint::{
     CHECKPOINT_VERSION, GraphCheckpoint, MAX_CHECKPOINT_BYTES, MigrationCheckpoint,
