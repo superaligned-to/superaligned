@@ -480,6 +480,7 @@ pub async fn install_with_progress(
     progress: Option<dist::Progress<'_>>,
 ) -> Result<Vec<String>, String> {
     let dst = dist::fetch_with_progress(l, pin, client, url_override, progress).await?;
+    dist::prefer_system_cxx(&dst, target::host().glibc)?;
     let mut out = vec![format!(
         "PostgreSQL {} ({}) is in {}",
         pin.version,
