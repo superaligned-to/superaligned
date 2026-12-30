@@ -103,6 +103,10 @@ pub async fn run_serve(
         }
     }
 
+    tokio::spawn(aclp_hooks::hook_log::limit_service_log(
+        crate::daemon::server_log_path(home).into(),
+    ));
+
     let layout = Layout::local(home);
     let mut serve_cfg = cfg.clone();
     let local_pg = if layout.is_local_dsn(&cfg.database_url) {

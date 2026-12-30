@@ -243,6 +243,9 @@ async fn observed<G: Auth>(
             status_message: None,
         });
     }
+    if status < 400 && matches!(method.as_str(), "GET" | "HEAD") {
+        return res;
+    }
     log::scoped(&mut scope, || {
         log::info(
             "server",

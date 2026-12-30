@@ -832,6 +832,25 @@ fn inspect_worker_log_counts_only_errors_since_the_last_worker_start() {
     .unwrap_or_else(|e| panic!("{e}"));
     let clean = inspect_worker_log(&sys.home, &state_dir.to_string_lossy());
     assert_eq!(clean.error_count, 0);
+
+    std::fs::write(
+        &primary,
+        concat!(
+            "superaligned-worker: started v0.6.53 pid 43 on 127.0.0.1:8788\n",
+            "2026-12-30T10:00:00.000Z superaligned-worker: session s1: error: codex exited with exit status: 1\n",
+            "2026-12-30T10:05:00.000Z superaligned-worker: started v0.6.54 pid 44 on 127.0.0.1:8788\n",
+            "2026-12-30T10:06:00.000Z superaligned-worker: session s3: request timed out after 30s\n",
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let timed = inspect_worker_log(&sys.home, &state_dir.to_string_lossy());
+    assert_eq!(timed.error_count, 1);
+    assert_eq!(
+        timed.last_error.as_deref(),
+        Some(
+            "2026-12-30T10:06:00.000Z superaligned-worker: session s3: request timed out after 30s"
+        )
+    );
     assert_eq!(diagnostics::worker_log_warning(&clean, true), None);
 
     let _ = std::fs::remove_dir_all(&sys.home);

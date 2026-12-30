@@ -3184,7 +3184,7 @@ async fn mark_stale(client: &Client, graph: &str, stale: Vec<(String, String)>) 
         ]
     });
     if let Err(e) = client.graphs().apply(graph, &ApplyBatch::new(ops)).await {
-        eprintln!("superaligned-worker: mark stale memories: {e}");
+        crate::log_line!("superaligned-worker: mark stale memories: {e}");
     }
 }
 
@@ -3271,7 +3271,7 @@ impl Hooks {
             retries: 0,
         };
         if let Err(e) = self.buf.push(session, turn) {
-            eprintln!("superaligned-worker: aclp: {e}");
+            crate::log_line!("superaligned-worker: aclp: {e}");
         }
     }
 
@@ -3359,7 +3359,7 @@ impl Hooks {
         let client = self.client.clone();
         handle.spawn(async move {
             if let Err(e) = client.graphs().emit_event(&scope.graph, &ev).await {
-                eprintln!("superaligned-worker: injection event: {e}");
+                crate::log_line!("superaligned-worker: injection event: {e}");
             }
         });
     }
@@ -3389,7 +3389,7 @@ impl Hooks {
         let client = self.client.clone();
         handle.spawn(async move {
             if let Err(e) = client.graphs().emit_event(&scope.graph, &ev).await {
-                eprintln!("superaligned-worker: usefulness event: {e}");
+                crate::log_line!("superaligned-worker: usefulness event: {e}");
             }
         });
     }
@@ -3641,7 +3641,7 @@ impl Hooks {
                 .is_some_and(|t| t.vector_degraded);
         if vector_degraded {
             inj.mark_degraded();
-            eprintln!("superaligned-worker: warn: {EMBEDDINGS_DEGRADED_WARNING}");
+            crate::log_line!("superaligned-worker: warn: {EMBEDDINGS_DEGRADED_WARNING}");
         }
         let playbook_items: Vec<(ContextItem, String)> = if !res.playbook_ids.is_empty() {
             if !res.playbooks.is_empty() {
@@ -4068,7 +4068,7 @@ impl Hooks {
         );
         let degraded = routed_degraded || extra_degraded;
         if degraded {
-            eprintln!("superaligned-worker: warn: {EMBEDDINGS_DEGRADED_WARNING}");
+            crate::log_line!("superaligned-worker: warn: {EMBEDDINGS_DEGRADED_WARNING}");
         }
         let scoped = [scoped, extra_scoped].concat();
         let global = [global, extra_global].concat();
@@ -4294,7 +4294,7 @@ impl Hooks {
         let id = params.session_id.as_str();
         self.report_injection(id, "UserPromptSubmit", &inj);
         let mut reply = reply.unwrap_or_else(|e| {
-            eprintln!("superaligned-worker: recall: {e}");
+            crate::log_line!("superaligned-worker: recall: {e}");
             let how = if e.kind() == ErrorKind::Timeout {
                 "timed out"
             } else {
@@ -4466,7 +4466,7 @@ impl Hooks {
                         self.buf
                             .record_playbooks_with_summaries(id, &pb_ids, &pb_summaries)
                     {
-                        eprintln!("superaligned-worker: aclp: {e}");
+                        crate::log_line!("superaligned-worker: aclp: {e}");
                     }
                 }
                 self.mark_delivered(
@@ -4666,7 +4666,7 @@ impl Hooks {
                     self.mark_delivered(id, marks);
                     context.extend(packed);
                 }
-                Err(e) => eprintln!("superaligned-worker: aclp: recall: {e}"),
+                Err(e) => crate::log_line!("superaligned-worker: aclp: recall: {e}"),
             }
         }
         self.report_injection(id, "PreToolUse", &inj);
@@ -4996,7 +4996,7 @@ pub async fn serve(
         .map_err(|e| format!("internal aclp listener addr: {e}"))?;
 
     let mut opts = ServerOptions::new().on_error(|err: &CallbackError| {
-        eprintln!("superaligned-worker: aclp: {err}");
+        crate::log_line!("superaligned-worker: aclp: {err}");
     });
     if let Some(addr) = public_addr {
         opts = opts.discovery(Discovery::new(format!("http://{addr}/aclp")).name("superaligned"));
@@ -6256,10 +6256,7 @@ mod tests {
             .on_input_submitted(&params, None, None, false, false)
             .await;
         assert!(reply.context.is_empty());
-        assert_eq!(
-            reply.warnings,
-            ["recall failed, no memory for this prompt"]
-        );
+        assert_eq!(reply.warnings, ["recall failed, no memory for this prompt"]);
         assert_eq!(hooks.recent_recall_failures(None), 1);
         tokio::time::pause();
         tokio::time::advance(RECALL_FAILURES_KEPT).await;

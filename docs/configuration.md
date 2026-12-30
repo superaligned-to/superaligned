@@ -76,7 +76,7 @@ The MCP descriptions of the tools say what each one is for and when to use it. T
 
 ## Logging
 
-`log_level` is `error`, `warn`, or `info` (default `info`); `SUPERALIGNED_LOG_LEVEL` overrides it. Output is one JSON object per line with `ts`, `level`, `component`, and `msg`. Each HTTP request logs a `request` line with `method`, `route` (template, never raw URL), `status`, `latency_ms`, `request_id` (taken from `x-request-id` if valid, otherwise generated and echoed back), `trace_id`, and `span_id` (from W3C `traceparent`, generated when absent or invalid, and echoed back on the response).
+`log_level` is `error`, `warn`, or `info` (default `info`); `SUPERALIGNED_LOG_LEVEL` overrides it. Output is one JSON object per line with `ts`, `level`, `component`, and `msg`. Each HTTP request logs a `request` line, except a successful `GET` or `HEAD`, with `method`, `route` (template, never raw URL), `status`, `latency_ms`, `request_id` (taken from `x-request-id` if valid, otherwise generated and echoed back), `trace_id`, and `span_id` (from W3C `traceparent`, generated when absent or invalid, and echoed back on the response). The background services write to `server.log` and `worker.log` in `~/.superaligned/logs/`. Each service checks its log once a minute and keeps the newest 2.5 MiB when the file is over 5 MiB.
 
 ## Storage
 

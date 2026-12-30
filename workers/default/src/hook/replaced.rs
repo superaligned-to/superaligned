@@ -103,7 +103,7 @@ impl Seen {
             .and_then(|body| crate::buffer::create_private(&tmp)?.write_all(&body))
             .and_then(|()| std::fs::rename(&tmp, &self.path));
         if let Err(e) = saved {
-            eprintln!("superaligned-worker: write {}: {e}", self.path.display());
+            crate::log_line!("superaligned-worker: write {}: {e}", self.path.display());
         }
     }
 

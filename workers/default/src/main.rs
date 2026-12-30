@@ -1,13 +1,16 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
+use std::io::IsTerminal as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use aclp_hooks::hook_log::limit_service_log;
 use superaligned_worker::check::{describe, probe};
 use superaligned_worker::config::{ParseOutcome, WorkerConfig, parse_args, usage};
 use superaligned_worker::fetch;
 use superaligned_worker::install::install_current;
+use superaligned_worker::log_line;
 
 async fn check(cfg: &WorkerConfig) -> i32 {
     println!("provider: {}", describe(&cfg.provider));
@@ -101,6 +104,10 @@ async fn run_with_reload(
     args: &[String],
     env: &BTreeMap<String, String>,
 ) -> i32 {
+    let home = aclp_hooks::HookEnv::current().home;
+    tokio::spawn(limit_service_log(
+        home.join(".superaligned/logs/worker.log"),
+    ));
     let mut signals = SignalReceivers::new();
     loop {
         let reload_requested = Arc::new(AtomicBool::new(false));
@@ -108,7 +115,7 @@ async fn run_with_reload(
             superaligned_worker::run(cfg.clone(), signals.wait(Arc::clone(&reload_requested)))
                 .await;
         if let Err(e) = res {
-            eprintln!("superaligned-worker: {e}");
+            log_line!("superaligned-worker: {e}");
             return 1;
         }
         if !reload_requested.load(Ordering::SeqCst) {
@@ -116,17 +123,17 @@ async fn run_with_reload(
         }
         match parse_args(args, env) {
             Ok(ParseOutcome::Run(reloaded)) => {
-                eprintln!(
+                log_line!(
                     "superaligned-worker: reloaded config on SIGHUP (server_url={})",
                     reloaded.server_url
                 );
                 cfg = *reloaded;
             }
             Ok(_) => {
-                eprintln!("superaligned-worker: SIGHUP reload ignored (non-run arguments)");
+                log_line!("superaligned-worker: SIGHUP reload ignored (non-run arguments)");
             }
             Err(e) => {
-                eprintln!(
+                log_line!(
                     "superaligned-worker: SIGHUP config reload failed ({e}); keeping previous config"
                 );
             }
@@ -154,13 +161,13 @@ async fn main() {
     let code = match parse_args(&args, &env) {
         Ok(ParseOutcome::Run(cfg)) => {
             match aclp_hooks::refresh_opencode_plugin(&aclp_hooks::HookEnv::current()) {
-                Ok(Some(path)) => eprintln!(
+                Ok(Some(path)) => log_line!(
                     "superaligned-worker: updated the OpenCode plugin at {}; restart OpenCode to use it",
                     path.display()
                 ),
                 Ok(None) => {}
                 Err(e) => {
-                    eprintln!("superaligned-worker: could not update the OpenCode plugin: {e}")
+                    log_line!("superaligned-worker: could not update the OpenCode plugin: {e}")
                 }
             }
             run_with_reload(*cfg, &args, &env).await
@@ -213,7 +220,12 @@ async fn main() {
             0
         }
         Err(e) => {
-            eprintln!("superaligned-worker: {e}\n\n{}", usage());
+            if std::io::stderr().is_terminal() {
+                eprintln!("superaligned-worker: {e}");
+            } else {
+                log_line!("superaligned-worker: {e}");
+            }
+            eprintln!("\n{}", usage());
             2
         }
     };

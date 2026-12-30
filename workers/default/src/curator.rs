@@ -1271,7 +1271,7 @@ impl CuratorInner {
             Ok(res) => res,
             Err(err) => {
                 self.metrics.errors.fetch_add(1, Ordering::Relaxed);
-                eprintln!(
+                crate::log_line!(
                     "superaligned-worker: curator recall on graph {} failed: {}",
                     trigger.graph,
                     self.safe_error_snippet(&err.to_string())
@@ -1345,22 +1345,24 @@ impl CuratorInner {
             Ok(text) => text,
             Err(HttpBodyError::Timeout) => {
                 self.metrics.timeouts.fetch_add(1, Ordering::Relaxed);
-                eprintln!("superaligned-worker: curator request timed out");
+                crate::log_line!("superaligned-worker: curator request timed out");
                 return;
             }
             Err(HttpBodyError::HttpStatus { status, body }) => {
                 self.metrics.errors.fetch_add(1, Ordering::Relaxed);
                 let safe = self.safe_error_snippet(&body);
                 if safe.is_empty() {
-                    eprintln!("superaligned-worker: curator LLM returned HTTP {status}");
+                    crate::log_line!("superaligned-worker: curator LLM returned HTTP {status}");
                 } else {
-                    eprintln!("superaligned-worker: curator LLM returned HTTP {status}: {safe}");
+                    crate::log_line!(
+                        "superaligned-worker: curator LLM returned HTTP {status}: {safe}"
+                    );
                 }
                 return;
             }
             Err(HttpBodyError::Error(msg)) => {
                 self.metrics.errors.fetch_add(1, Ordering::Relaxed);
-                eprintln!(
+                crate::log_line!(
                     "superaligned-worker: curator LLM request failed: {}",
                     self.safe_error_snippet(&msg)
                 );
@@ -1372,7 +1374,7 @@ impl CuratorInner {
             Ok(v) => v,
             Err(err) => {
                 self.metrics.errors.fetch_add(1, Ordering::Relaxed);
-                eprintln!(
+                crate::log_line!(
                     "superaligned-worker: curator LLM envelope JSON error: {err} ({})",
                     self.safe_error_snippet(&raw_body)
                 );
@@ -1381,7 +1383,7 @@ impl CuratorInner {
         };
         let Some(content) = extract_choice_content(&parsed_envelope) else {
             self.metrics.errors.fetch_add(1, Ordering::Relaxed);
-            eprintln!(
+            crate::log_line!(
                 "superaligned-worker: curator LLM response missing choices[0].message.content"
             );
             return;
@@ -1390,7 +1392,7 @@ impl CuratorInner {
             Ok(r) => r,
             Err(err) => {
                 self.metrics.errors.fetch_add(1, Ordering::Relaxed);
-                eprintln!(
+                crate::log_line!(
                     "superaligned-worker: curator reply JSON error: {err} ({})",
                     self.safe_error_snippet(&content)
                 );

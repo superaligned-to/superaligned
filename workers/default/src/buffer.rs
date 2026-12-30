@@ -129,7 +129,8 @@ pub struct Buffer {
     state: Mutex<State>,
 }
 
-fn now() -> String {
+#[must_use]
+pub fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 

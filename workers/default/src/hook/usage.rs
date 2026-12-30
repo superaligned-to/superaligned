@@ -383,7 +383,7 @@ impl Hooks {
         let client = self.client.clone();
         handle.spawn(async move {
             if let Err(e) = client.graphs().emit_event(&scope.graph, &ev).await {
-                eprintln!("superaligned-worker: session usage: {e}");
+                crate::log_line!("superaligned-worker: session usage: {e}");
             }
         });
     }

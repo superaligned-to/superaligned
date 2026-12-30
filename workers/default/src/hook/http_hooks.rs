@@ -987,7 +987,7 @@ pub(super) async fn serve_front(
                     tokio::select! {
                         res = &mut conn => {
                             if let Err(e) = res {
-                                eprintln!("superaligned-worker: http: {e}");
+                                crate::log_line!("superaligned-worker: http: {e}");
                             }
                         }
                         _ = conn_shutdown.changed() => {

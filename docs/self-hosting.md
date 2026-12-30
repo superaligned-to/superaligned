@@ -309,7 +309,7 @@ Run one `superaligned-worker` container per spool volume.
 
 ## Logs
 
-`superaligned-server` logs are one JSON object per line on stderr (`ts`, `level`, `component`, `msg`), filtered by `SUPERALIGNED_LOG_LEVEL` (`error`, `warn`, `info`). Every request log and inner log emitted during a request carries `request_id`, `trace_id`, and `span_id` for direct correlation with distributed traces.
+`superaligned-server` logs are one JSON object per line on stderr (`ts`, `level`, `component`, `msg`), filtered by `SUPERALIGNED_LOG_LEVEL` (`error`, `warn`, `info`). A successful `GET` or `HEAD` request writes no request line; the metrics count it. Every request log and inner log emitted during a request carries `request_id`, `trace_id`, and `span_id` for direct correlation with distributed traces.
 
 ## Observability
 

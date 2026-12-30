@@ -43,7 +43,7 @@ fn reqs(lines: &[serde_json::Value]) -> Vec<&serde_json::Value> {
 }
 
 #[tokio::test]
-async fn every_request_logs_one_access_line_with_its_id() {
+async fn writes_and_failures_log_one_access_line_with_their_id() {
     log::set_sink(Some(sink));
     let live = boot(local_auth(), Arc::new(Logs(Stub)), server_cfg()).await;
     let host = format!("127.0.0.1:{}", live.port);
@@ -76,13 +76,7 @@ async fn every_request_logs_one_access_line_with_its_id() {
         Some("abc-123")
     );
     let lines = take();
-    let acc = reqs(&lines);
-    assert_eq!(acc.len(), 1);
-    assert_eq!(acc[0]["route"], "GET /v1/graphs/{graph}/nodes/{id}");
-    assert_eq!(acc[0]["method"], "GET");
-    assert_eq!(acc[0]["status"], 200);
-    assert!(acc[0]["latency_ms"].is_number());
-    assert_eq!(acc[0]["request_id"], "abc-123");
+    assert!(reqs(&lines).is_empty(), "{lines:?}");
     let inner: Vec<_> = lines.iter().filter(|l| l["msg"] == "inside call").collect();
     assert_eq!(inner.len(), 1);
     assert_eq!(inner[0]["request_id"], "abc-123");
@@ -91,8 +85,28 @@ async fn every_request_logs_one_access_line_with_its_id() {
         assert!(!s.contains("secret") && !s.contains("tok_secret"), "{s}");
     }
 
+    let mut post = get(
+        "/v1/graphs/default/apply",
+        vec![
+            ("Content-Type", "application/json"),
+            ("x-request-id", "abc-124"),
+        ],
+    );
+    post["method"] = "POST".into();
+    post["body"] = serde_json::json!({"operations": []});
+    let res = send(post).await;
+    assert_eq!(res.status, 200, "{}", res.body);
+    let lines = take();
+    let acc = reqs(&lines);
+    assert_eq!(acc.len(), 1);
+    assert_eq!(acc[0]["route"], "POST /v1/graphs/{graph}/apply");
+    assert_eq!(acc[0]["method"], "POST");
+    assert_eq!(acc[0]["status"], 200);
+    assert!(acc[0]["latency_ms"].is_number());
+    assert_eq!(acc[0]["request_id"], "abc-124");
+
     for bad in ["a".repeat(129), "has space".to_owned()] {
-        let res = send(get("/healthz", vec![("x-request-id", &bad)])).await;
+        let res = send(get("/nope/x", vec![("x-request-id", &bad)])).await;
         let echoed = res.headers.get("x-request-id").cloned().unwrap_or_default();
         assert_eq!(echoed.len(), 32);
         assert!(echoed.bytes().all(|b| b.is_ascii_hexdigit()));
@@ -102,10 +116,7 @@ async fn every_request_logs_one_access_line_with_its_id() {
     let res = send(get("/healthz", vec![])).await;
     let echoed = res.headers.get("x-request-id").cloned().unwrap_or_default();
     assert_eq!(echoed.len(), 32);
-    let lines = take();
-    let acc = reqs(&lines);
-    assert_eq!(acc[0]["request_id"], echoed.as_str());
-    assert_eq!(acc[0]["route"], "GET /healthz");
+    assert!(take().is_empty());
 
     let res = send(get("/nope/x", vec![])).await;
     assert_eq!(res.status, 404);

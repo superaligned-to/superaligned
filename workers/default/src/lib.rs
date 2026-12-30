@@ -1,5 +1,12 @@
 #![forbid(unsafe_code)]
 
+#[macro_export]
+macro_rules! log_line {
+    ($($arg:tt)*) => {
+        eprintln!("{} {}", $crate::buffer::now(), format!($($arg)*).replace('\n', " "))
+    };
+}
+
 pub mod agent;
 pub mod anchors;
 pub mod buffer;
@@ -185,7 +192,7 @@ impl Worker {
         } else {
             return err.into();
         };
-        eprintln!("{}", format_session_error(session, &err));
+        crate::log_line!("{}", format_session_error(session, &err));
         SessionError::Held(Hold {
             code,
             message,
@@ -627,11 +634,11 @@ fn finish_flushed_session(
         Ok(()) => match buf.done(session, turn_count) {
             Ok(()) => {
                 if buf.learned()? {
-                    eprintln!("superaligned-worker: learning continues");
+                    crate::log_line!("superaligned-worker: learning continues");
                 }
                 let again = buf.retry_failed()?;
                 if again.turns > 0 {
-                    eprintln!(
+                    crate::log_line!(
                         "superaligned-worker: {} turn(s) that could not be learned are tried again",
                         again.turns
                     );
@@ -642,15 +649,15 @@ fn finish_flushed_session(
         },
         Err(SessionError::Held(hold)) => {
             if buf.hold(provider, session, &hold)? {
-                eprintln!("superaligned-worker: learning waits: {}", hold.message);
+                crate::log_line!("superaligned-worker: learning waits: {}", hold.message);
             }
             return Ok(());
         }
         Err(SessionError::Failed(e)) => e,
     };
-    eprintln!("{}", format_session_error(session, &e));
+    crate::log_line!("{}", format_session_error(session, &e));
     if buf.failed(session, turn_count)? {
-        eprintln!(
+        crate::log_line!(
             "superaligned-worker: session {}: gave up after {} attempts; turns kept in {}",
             normalize_log_field(session),
             buffer::MAX_TRIES,
@@ -668,7 +675,7 @@ fn settle(
     res: Result<(), SessionError>,
 ) {
     if let Err(e) = finish_flushed_session(buf, provider, session, turn_count, res) {
-        eprintln!("{}", format_session_error(session, &e));
+        crate::log_line!("{}", format_session_error(session, &e));
     }
 }
 
@@ -679,10 +686,10 @@ pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
     if buf.on_hold() {
         match buf.drop_oldest(buffer::MAX_HELD_BYTES) {
             Ok(0) => {}
-            Ok(n) => eprintln!(
+            Ok(n) => crate::log_line!(
                 "superaligned-worker: too much text is waiting; dropped the {n} oldest turns"
             ),
-            Err(e) => eprintln!("superaligned-worker: {e}"),
+            Err(e) => crate::log_line!("superaligned-worker: {e}"),
         }
         return;
     }
@@ -700,7 +707,7 @@ pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
             let (agent_id, ws_path, ws_name) = session_scope(&turns);
             let graph = w.routes.graph_for_scoped(agent_id, ws_path, ws_name);
             if let Err(e) = buf.sending(&s, &turns) {
-                eprintln!("{}", format_session_error(&s, &e));
+                crate::log_line!("{}", format_session_error(&s, &e));
                 continue;
             }
             let res = w.session(graph, &s, &turns).await;
@@ -723,7 +730,7 @@ pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
                 break;
             };
             if let Err(e) = buf.sending(&s, &turns) {
-                eprintln!("{}", format_session_error(&s, &e));
+                crate::log_line!("{}", format_session_error(&s, &e));
                 continue;
             }
             let worker = Arc::clone(&shared);
@@ -753,7 +760,7 @@ pub async fn flush(w: &Worker, buf: &Buffer, idle: Duration) {
                 }
             }
             Err(err) => {
-                eprintln!("superaligned-worker: session task join error: {err}");
+                crate::log_line!("superaligned-worker: session task join error: {err}");
             }
         }
     }
@@ -824,7 +831,7 @@ pub async fn run(cfg: WorkerConfig, shutdown: impl Future<Output = ()>) -> Resul
                 cfg.aclp_listen_address, cfg.aclp_port
             )
         })?;
-    eprintln!(
+    crate::log_line!(
         "superaligned-worker: started v{} pid {} on {}:{}",
         env!("CARGO_PKG_VERSION"),
         std::process::id(),
@@ -1026,7 +1033,7 @@ pub async fn serve(
                     } else {
                         "on".to_owned()
                     };
-                    eprintln!("superaligned-worker: learning is {state}");
+                    crate::log_line!("superaligned-worker: learning is {state}");
                 }
                 flush(&w, &buf, idle).await;
                 tokio::select! {
@@ -1063,7 +1070,7 @@ pub async fn serve(
                 )
                 .await
                 {
-                    eprintln!("{warning}");
+                    crate::log_line!("{warning}");
                 }
                 tokio::time::sleep(interval).await;
             }

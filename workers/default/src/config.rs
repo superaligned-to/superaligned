@@ -1247,7 +1247,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     }
 
     if !removed.is_empty() {
-        eprintln!(
+        crate::log_line!(
             "superaligned-worker: ignored {}: the worker no longer exports metrics or traces",
             removed.join(", ")
         );

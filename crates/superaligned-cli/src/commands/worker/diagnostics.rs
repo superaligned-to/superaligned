@@ -176,7 +176,7 @@ fn scan_log_file(path: &Path) -> Option<(usize, Option<String>)> {
     let mut error_count = 0usize;
     let mut last_error: Option<String> = None;
     for line in text.lines() {
-        if line.trim_start().starts_with(WORKER_START_MARKER) {
+        if line.contains(WORKER_START_MARKER) {
             error_count = 0;
             last_error = None;
             continue;
