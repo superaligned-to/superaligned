@@ -12,7 +12,7 @@ use crate::core::ontology::{PropMatch, prop_matches};
 use crate::core::search::bm25::words;
 use crate::core::search::vector::Vectors;
 use crate::core::supersession::{
-    SINGLE_VALUE, attribute_identity, changes_value_of, states_replacement_of,
+    SINGLE_VALUE, attribute_identity, changes_value_of, spaces_of, states_replacement_of,
 };
 use crate::core::temporal::{
     effective_valid_at, is_indexable, is_valid_as_of, iso_instant, parse_instant,
@@ -461,6 +461,7 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
         }
         let base_cat = base.frontmatter.category_name().unwrap_or("fact");
         let base_ws = workspace_key(base);
+        let base_spaces = spaces_of(&base.frontmatter);
         let mut cluster: Vec<&MemoryFile> = vec![*base];
         let indices = candidate_indices(
             i,
@@ -480,6 +481,7 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
             }
             if other.frontmatter.category_name().unwrap_or("fact") != base_cat
                 || workspace_key(other) != base_ws
+                || spaces_of(&other.frontmatter) != base_spaces
                 || cluster.iter().any(|m| states_another_value(m, other))
             {
                 continue;
@@ -560,17 +562,19 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
         .collect();
 
     let mut superseded_in_run: HashSet<String> = HashSet::new();
-    let mut by_bucket: BTreeMap<(String, String, String), Vec<&MemoryFile>> = BTreeMap::new();
+    let mut by_bucket: BTreeMap<(String, String, String, BTreeSet<&str>), Vec<&MemoryFile>> =
+        BTreeMap::new();
     for m in &active {
         let cat = m.frontmatter.category_name().unwrap_or("fact").to_owned();
         if !is_consolidatable_category(&cat) {
             continue;
         }
-        let key = (workspace_key(m), cat, entity_key(m));
+        let spaces = spaces_of(&m.frontmatter);
+        let key = (workspace_key(m), cat, entity_key(m), spaces);
         by_bucket.entry(key).or_default().push(*m);
     }
 
-    for ((ws, cat, ent), group) in &by_bucket {
+    for ((ws, cat, ent, spaces), group) in &by_bucket {
         if ops.len() >= budget || group.len() < 2 {
             continue;
         }
@@ -670,6 +674,7 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
             if let Some(scope) = canonical.frontmatter.scope() {
                 write_op.scope = Some(scope.to_owned());
             }
+            write_op.tags = Some(spaces.iter().map(|tag| (*tag).to_owned()).collect());
             let latest_first = {
                 let mut members = cluster.clone();
                 members.sort_by(|a, b| stated_at(b).total_cmp(&stated_at(a)));
@@ -698,7 +703,7 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
     }
 
     let mut contradiction_pairs: HashSet<(String, String)> = HashSet::new();
-    for ((_ws, _cat, ent), group) in &by_bucket {
+    for ((_ws, _cat, ent, _), group) in &by_bucket {
         if ops.len() >= budget || ent.is_empty() || group.len() < 2 {
             continue;
         }

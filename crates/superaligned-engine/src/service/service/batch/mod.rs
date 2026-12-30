@@ -16,7 +16,8 @@ use crate::core::ontology::{
 use crate::core::rank::canonical_workspace;
 use crate::core::supersession::{
     SINGLE_VALUE, has_standing_to_replace, plan_contradictions, plan_explicit_replacement,
-    plan_supersession, retraction_patch, supersession_key, supersession_patch,
+    plan_supersession, retraction_patch, space_tags, spaces_of, supersession_key,
+    supersession_patch,
 };
 use crate::core::telemetry;
 use crate::core::telemetry::otlp::{AttrValue, SpanKind};
@@ -1429,6 +1430,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .filter(|raw| !is_rejected_ref(rejected_refs, raw))
             .map(|raw| resolve_ref(ref_map, raw.trim()))
             .collect();
+        let old = self.corrected(op, &named, namespace, now_ms).await?;
+        let mut tags = op.tags.clone().unwrap_or_default();
+        if space_tags(tags.iter().map(String::as_str)).is_empty() {
+            let kept = old.iter().flat_map(|old| spaces_of(&old.frontmatter));
+            tags.extend(kept.map(str::to_owned));
+        }
         let retraction_reason = op
             .retraction_reason
             .as_deref()
@@ -1464,6 +1471,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     "write",
                     namespace,
                 );
+                said.set("tags", tags);
                 if origin == Some(MemoryOrigin::Inferred) {
                     said.set("origin", MemoryOrigin::Inferred.as_str());
                     said.set("status", MemoryStatus::Candidate.as_str());
@@ -1582,7 +1590,12 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             op.tags.as_deref().unwrap_or(&[]),
         );
 
-        let old = self.corrected(op, &named, namespace, now_ms).await?;
+        let wide = op.scope.as_deref().is_some_and(|s| {
+            ["user", "org"]
+                .iter()
+                .any(|w| s.trim().eq_ignore_ascii_case(w))
+        });
+        let old = old.filter(|_| !wide && op.workspace.is_none() && op.entity_ref.is_none());
         let kept = |k: &str| old.as_ref()?.frontmatter.get(k)?.as_str();
         let entity_ref = op.entity_ref.as_deref().or_else(|| kept("entityRef"));
         let workspace = op.workspace.as_deref().or_else(|| kept("workspace"));
@@ -1600,7 +1613,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 namespace: namespace.to_owned(),
                 subject: op.subject.clone(),
                 confidence: op.confidence,
-                tags: op.tags.clone(),
+                tags: Some(tags),
                 valid_at: canonical_valid_at.clone(),
                 invalid_at: explicit_invalid_at,
                 observed_at: canonical_observed_at,
@@ -1853,16 +1866,18 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             if file.frontmatter.get("namespace").and_then(Value::as_str) != Some(namespace) {
                 return Err(Fault::not_found(format!("no such memory: {named_id}")));
             }
-            let target = if new.exact {
-                file
+            let (target, left_space) = if new.exact {
+                (file, false)
             } else {
-                self.newest_replacement(file, namespace, new.now_ms).await?
+                let spaces = spaces_of(new.by);
+                self.newest_replacement(file, Some(&spaces), namespace, new.now_ms)
+                    .await?
             };
             let target_id = target.frontmatter.id().unwrap_or(named_id).to_owned();
             if !is_indexable(&target.frontmatter)
                 || target_id == new_id
                 || (target_id != *named_id
-                    && (!is_current(&target.frontmatter, new.now_ms)
+                    && (!(left_space || is_current(&target.frontmatter, new.now_ms))
                         || !has_standing_to_replace(new.by, &target.frontmatter)
                         || superseded_ids.contains(&target_id)))
             {
@@ -1891,20 +1906,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         namespace: &str,
         now_ms: f64,
     ) -> Result<Option<MemoryFile>, Fault> {
-        let wide = op.scope.as_deref().is_some_and(|s| {
-            ["user", "org"]
-                .iter()
-                .any(|w| s.trim().eq_ignore_ascii_case(w))
-        });
         let [old] = named else {
             return Ok(None);
         };
-        if op.consolidated
-            || wide
-            || named_cause(op) != SupersessionCause::Correction
-            || op.workspace.is_some()
-            || op.entity_ref.is_some()
-        {
+        if op.consolidated || named_cause(op) != SupersessionCause::Correction {
             return Ok(None);
         }
         let Some(file) = self
@@ -1914,17 +1919,23 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         else {
             return Ok(None);
         };
-        Ok(Some(
-            self.newest_replacement(file, namespace, now_ms).await?,
-        ))
+        let given = space_tags(op.tags.iter().flatten().map(String::as_str));
+        let spaces = Some(&given).filter(|spaces| !spaces.is_empty());
+        let (newest, _) = self
+            .newest_replacement(file, spaces, namespace, now_ms)
+            .await?;
+        Ok(Some(newest))
     }
 
     async fn newest_replacement(
         &self,
         named: MemoryFile,
+        spaces: Option<&BTreeSet<&str>>,
         namespace: &str,
         now_ms: f64,
-    ) -> Result<MemoryFile, Fault> {
+    ) -> Result<(MemoryFile, bool), Fault> {
+        let first = named.clone();
+        let own = spaces_of(&first.frontmatter);
         let mut newest = named;
         let mut seen = HashSet::new();
         while !is_current(&newest.frontmatter, now_ms) {
@@ -1941,9 +1952,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             else {
                 break;
             };
+            let found = spaces_of(&file.frontmatter);
+            if found != own && spaces != Some(&found) {
+                return Ok((newest, true));
+            }
             newest = file;
         }
-        Ok(newest)
+        Ok((newest, false))
     }
 
     async fn exec_batch_update_lifecycle(
@@ -2104,7 +2119,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     replay: true,
                 });
             }
-            let newest = self.newest_replacement(target, namespace, now_ms).await?;
+            let (newest, _) = self
+                .newest_replacement(target, None, namespace, now_ms)
+                .await?;
             let msg = match newest.frontmatter.id() {
                 Some(id) if id != target_id => {
                     format!("memory {target_id} was already replaced by {id}")

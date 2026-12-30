@@ -1286,3 +1286,154 @@ async fn consolidation_still_merges_a_fact_that_a_newer_one_repeats_or_completes
         );
     }
 }
+
+async fn after_consolidation(
+    writes: Vec<BatchWriteOp>,
+) -> (
+    crate::service::service::ConsolidateReport,
+    Vec<String>,
+    Vec<MemoryFile>,
+) {
+    let dir = temp_dir("memory-consolidate-spaces-");
+    let cfg = parse_config(&json!({"database_url": dir.database_url()}), &Env::new())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let storage = Arc::new(dir.storage());
+    let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::clone(&storage)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let access = Access::full("local");
+    let graph = GraphName::default();
+    let write = || {
+        access
+            .permit::<Write>(&graph)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    let ids = svc
+        .apply_batch(
+            Some(write()),
+            None,
+            &ApplyRequest {
+                idempotency_key: None,
+                session_key: None,
+                agent: None,
+                operations: writes.into_iter().map(BatchOp::Write).collect(),
+            },
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .results
+        .into_iter()
+        .map(|result| match result {
+            BatchOpResult::Written { id, .. } => id,
+            other => panic!("expected Written, got {other:?}"),
+        })
+        .collect();
+    let lifecycle = access
+        .permit::<Lifecycle>(&graph)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let report = svc
+        .consolidate(write(), Some(lifecycle), ConsolidateOptions::default())
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let open = storage
+        .read_all_memories(Some(graph.as_str()))
+        .await
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .filter(|m| m.frontmatter.invalid_at().is_none())
+        .collect();
+    (report, ids, open)
+}
+
+fn tagged(content: &str, category: &str, tags: &[&str]) -> BatchWriteOp {
+    let mut op = BatchWriteOp::new(content, category);
+    op.tags = Some(tags.iter().map(|tag| (*tag).to_owned()).collect());
+    op
+}
+
+#[tokio::test]
+async fn consolidation_merges_inside_one_space_and_keeps_only_that_tag() {
+    let write = |end: &str, tags: &[&str]| {
+        tagged(
+            &format!("The team moves to Berlin on Monday{end}"),
+            "fact",
+            tags,
+        )
+    };
+    let (report, ids, open) = after_consolidation(vec![
+        write(".", &["space:a", "office", "draft"]),
+        write("!", &["space:b"]),
+        write(";", &["office", "task:pr#84"]),
+        write(":", &["space:a", "office"]),
+        write(",", &["space:b", "draft"]),
+        write("", &["office", "task:pr#84"]),
+    ])
+    .await;
+    assert_eq!(report.duplicate_clusters_merged, 3, "{report:?}");
+    let sorted = |mut merged: Vec<Value>| {
+        merged.sort_by_key(Value::to_string);
+        merged
+    };
+    let sources = |a: usize, b: usize| {
+        let mut pair = [&ids[a], &ids[b]];
+        pair.sort();
+        pair
+    };
+    assert_eq!(
+        sorted(
+            open.iter()
+                .map(|m| json!([m.frontmatter.get("tags"), m.frontmatter.get("derivedFrom")]))
+                .collect()
+        ),
+        sorted(vec![
+            json!([["space:a"], sources(0, 3)]),
+            json!([["space:b"], sources(1, 4)]),
+            json!([null, sources(2, 5)]),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn consolidation_counts_and_links_only_inside_one_space() {
+    let learned = |end: &str, session: &str, tags: &[&str]| {
+        let mut op = tagged(
+            &format!("Prefers short release notes with one line per change{end}"),
+            "preference",
+            tags,
+        );
+        op.origin = Some(MemoryOrigin::Inferred);
+        op.session_key = Some(session.to_owned());
+        op
+    };
+    let stated = |text: &str, tags: &[&str]| {
+        let mut op = tagged(text, "fact", tags);
+        op.entity_ref = Some("service:checkout".to_owned());
+        op
+    };
+    for (one, other, expected) in [
+        (&["space:a"][..], &["space:b"][..], 0),
+        (&["space:a"], &["draft"], 0),
+        (&["space:a"], &["space:a", "draft"], 1),
+        (&[], &["draft"], 1),
+    ] {
+        let (report, ids, open) = after_consolidation(vec![
+            learned(".", "monday", one),
+            learned("!", "tuesday", other),
+            stated("The checkout service deploys from the main branch.", one),
+            stated(
+                "The checkout service never deploys from the main branch.",
+                other,
+            ),
+        ])
+        .await;
+        assert_eq!(
+            [
+                report.candidates_promoted,
+                report.candidates_merged,
+                report.contradictions_linked
+            ],
+            [expected; 3],
+            "{one:?} {other:?}"
+        );
+        assert_eq!(open.len(), ids.len() - expected, "{one:?} {other:?}");
+    }
+}

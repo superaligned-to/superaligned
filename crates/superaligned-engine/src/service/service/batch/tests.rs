@@ -2504,3 +2504,197 @@ async fn correcting_a_memory_to_a_text_that_is_already_known_retires_it() {
         serde_json::json!({"kind": "deduplicated", "kept_id": z, "superseded_ids": [y]})
     );
 }
+
+fn tagged(mut op: BatchWriteOp, tags: &[&str]) -> BatchWriteOp {
+    op.tags = Some(tags.iter().map(|tag| (*tag).to_owned()).collect());
+    op
+}
+
+async fn place(svc: &MemoryService<PostgresStorage>, id: &str) -> [Value; 3] {
+    let fm = stored(svc, id).await.frontmatter;
+    ["tags", "entityRef", "workspace"].map(|k| fm.get(k).cloned().unwrap_or_default())
+}
+
+#[tokio::test]
+async fn a_correction_keeps_only_the_space_of_the_old_memory() {
+    let dir = temp_dir("superaligned-correct-tags-");
+    let svc = open_service(&dir);
+    let plain = || correction("", "", MemoryOrigin::Explicit);
+    let [mut placed, mut about, mut direct] = [plain(), plain(), plain()];
+    placed.workspace = Some("billing".to_owned());
+    about.entity_ref = Some("project:office".to_owned());
+    direct.supersession_cause = Some(SupersessionCause::Direct);
+    let scoped = |scope: &str| {
+        let mut op = plain();
+        op.scope = Some(scope.to_owned());
+        op
+    };
+    let both = &["office", "space:a"][..];
+    let task = &["office", "task:pr#84"][..];
+    let all = &["office", "space:a", "task:pr#84"][..];
+    let space = &["space:a"][..];
+    for (n, (old_tags, mut op, expected)) in [
+        (both, plain(), space),
+        (both, placed, space),
+        (both, about, space),
+        (both, scoped("user"), space),
+        (both, tagged(plain(), &["hours"]), &["hours", "space:a"]),
+        (both, tagged(plain(), &[]), space),
+        (
+            both,
+            tagged(plain(), &["hours", "space:b"]),
+            &["hours", "space:b"],
+        ),
+        (both, direct, &[]),
+        (&["office"], plain(), &[]),
+        (&["office"], tagged(plain(), &["hours"]), &["hours"]),
+        (task, plain(), &[]),
+        (task, scoped("user"), &[]),
+        (task, scoped("workspace"), &[]),
+        (task, scoped("org"), &[]),
+        (all, plain(), space),
+        (all, scoped("user"), space),
+        (all, scoped("task"), space),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let old = BatchWriteOp::new(&format!("Office {n} opens at eight"), "fact");
+        let old = write_ids(&svc, vec![tagged(old, old_tags)])
+            .await
+            .remove(0)
+            .0;
+        op.content = format!("Office {n} opens at nine");
+        op.supersedes = vec![old.clone()];
+        let ends = op.scope.as_deref() == Some("task");
+        let (new, replaced) = write_ids(&svc, vec![op]).await.remove(0);
+        assert_eq!(replaced, [old]);
+        let fm = stored(&svc, &new).await.frontmatter;
+        let tags = fm
+            .get("tags")
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Vec::new()));
+        assert_eq!(tags, serde_json::json!(expected), "{n}");
+        assert_eq!(fm.invalid_at().is_some(), ends, "{n}");
+    }
+}
+
+#[tokio::test]
+async fn a_second_correction_replaces_the_first_one_in_its_new_space() {
+    let (correct, direct) = (SupersessionCause::Correction, SupersessionCause::Direct);
+    for (old_tags, new_tags, cause) in [
+        (&[][..], &["space:b"][..], correct),
+        (&[], &["space:b"], direct),
+        (&["space:a"], &["space:b"], correct),
+        (&["space:a"], &[], direct),
+    ] {
+        let dir = temp_dir("superaligned-correct-moved-");
+        let svc = open_service(&dir);
+        let write = |text: &str, old: &str, tags: &[&str]| {
+            let mut op = correction(text, old, MemoryOrigin::Explicit);
+            op.supersession_cause = Some(cause);
+            tagged(op, tags)
+        };
+        let old = tagged(BatchWriteOp::new("Office opens at seven", "fact"), old_tags);
+        let old = write_ids(&svc, vec![old]).await.remove(0).0;
+
+        let op = write("Office opens at eight", &old, new_tags);
+        let (first, replaced) = write_ids(&svc, vec![op.clone()]).await.remove(0);
+        assert_eq!(replaced, std::slice::from_ref(&old));
+        let retired = stored(&svc, &old).await;
+        let again = apply_ops(&svc, vec![BatchOp::Write(op)]).await;
+        assert_eq!(again.results, [kept(&first)]);
+        assert_eq!(stored(&svc, &old).await, retired);
+
+        let op = write("Office opens at nine", &old, new_tags);
+        let (second, replaced) = write_ids(&svc, vec![op]).await.remove(0);
+        assert_eq!(replaced, [first]);
+        assert_open(&svc, &second).await;
+
+        let op = write("Office opens at ten", &second, &["space:c"]);
+        let away = write_ids(&svc, vec![op]).await.remove(0).0;
+        let op = write("Office opens at eleven", &away, new_tags);
+        let back = write_ids(&svc, vec![op]).await.remove(0).0;
+        let op = write("Office opens at noon", &old, new_tags);
+        let (last, replaced) = write_ids(&svc, vec![op]).await.remove(0);
+        assert_eq!(replaced, [second]);
+        assert_open(&svc, &back).await;
+        assert_open(&svc, &last).await;
+    }
+}
+
+#[tokio::test]
+async fn a_correction_leaves_a_later_version_of_another_space_alone() {
+    let explicit = MemoryOrigin::Explicit;
+    for versions in [1, 2] {
+        let dir = temp_dir("superaligned-correct-space-");
+        let svc = open_service(&dir);
+        let mut first = BatchWriteOp::new("Billing listens on 8080", "fact");
+        first.entity_ref = Some("service:billing".to_owned());
+        let first = in_workspace(tagged(first, &["space:a"]), "billing");
+        let named = write_ids(&svc, vec![first]).await.remove(0).0;
+        let own = place(&svc, &named).await;
+        let mut last = named.clone();
+        if versions == 2 {
+            let op = correction("Billing listens on 8081", &named, explicit);
+            last = write_ids(&svc, vec![op]).await.remove(0).0;
+        }
+        let mut other = BatchWriteOp::new("Shop listens on 9000", "fact");
+        other.entity_ref = Some("service:shop".to_owned());
+        other.supersedes = vec![last.clone()];
+        let other = in_workspace(tagged(other, &["space:b", "shop"]), "shop");
+        let (other, replaced) = write_ids(&svc, vec![other]).await.remove(0);
+        assert_eq!(replaced, std::slice::from_ref(&last));
+        let untouched = stored(&svc, &other).await;
+
+        let conflict = retract(&svc, &last).await.unwrap_err().to_string();
+        for text in ["Billing listens on 8082", "Billing listens on 8083"] {
+            let op = correction(text, &named, explicit);
+            let (new, replaced) = write_ids(&svc, vec![op]).await.remove(0);
+            assert_eq!(replaced, std::slice::from_ref(&last), "{versions}");
+            assert_eq!(place(&svc, &new).await, own);
+            assert_open(&svc, &new).await;
+            assert_eq!(stored(&svc, &other).await, untouched);
+            last = new;
+        }
+        assert!(!conflict.contains(&other), "{conflict}");
+    }
+}
+
+#[tokio::test]
+async fn a_key_or_an_equal_claim_replaces_only_inside_one_space() {
+    for (value, condition, same_claim) in [
+        ("postgres", EXPLICIT, false),
+        ("redis", EXPLICIT, true),
+        ("redis", WriteCondition::Always, true),
+        ("redis", WriteCondition::IfAbsentByHash, true),
+    ] {
+        let dir = temp_dir("superaligned-replace-space-");
+        let svc = open_service(&dir);
+        let write = |tags: &[&str], mut op: BatchWriteOp| {
+            op.content = format!("{} for {tags:?}", op.content);
+            tagged(op, tags)
+        };
+        let old = write_ids(
+            &svc,
+            vec![
+                write(&["space:a"], redis_since_april()),
+                write(&["space:b"], redis_since_april()),
+                write(&["checkout"], redis_since_april()),
+            ],
+        )
+        .await;
+        let newer = write(
+            &["space:b", "checkout"],
+            session_store(value, CHANGE_AT, condition),
+        );
+        let (new, replaced) = write_ids(&svc, vec![newer]).await.remove(0);
+        assert_eq!(replaced, std::slice::from_ref(&old[1].0), "{value}");
+        assert_open(&svc, &old[0].0).await;
+        assert_open(&svc, &old[2].0).await;
+        let fm = stored(&svc, &new).await.frontmatter;
+        let linked: Vec<&str> = link_targets(fm.get("links")).collect();
+        let expected: &[&str] = if same_claim { &[&old[1].0] } else { &[] };
+        assert_eq!(linked, expected, "{value}");
+    }
+}

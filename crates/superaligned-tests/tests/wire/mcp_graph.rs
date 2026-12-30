@@ -1115,3 +1115,83 @@ async fn the_core_address_lists_eight_tools_that_work_as_described() {
 
     live.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_memory_stays_in_its_space_when_it_is_corrected_or_merged() {
+    let (live, _dir) = start(auth_extra()).await;
+    let port = live.port();
+    let save = async |text: &str, tags: Value| {
+        let out = core_call(port, "remember", json!({"text": text, "tags": tags})).await;
+        out["results"][0]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{out}"))
+            .to_owned()
+    };
+    let tags = async |id: &Value| {
+        let node = core_call(port, "get", json!({ "id": id })).await;
+        node["properties"]["tags"].clone()
+    };
+
+    let old = save("The office opens at eight", json!(["space:a", "office"])).await;
+    let fixed = core_call(
+        port,
+        "correct",
+        json!({"id": old, "text": "The office opens at nine"}),
+    )
+    .await;
+    let new = &fixed["results"][0]["id"];
+    assert_eq!(tags(new).await, json!(["space:a"]), "{fixed}");
+
+    for (end, space) in [
+        (".", "space:a"),
+        ("!", "space:b"),
+        (";", "space:a"),
+        ("", "space:b"),
+    ] {
+        save(
+            &format!("The team moves to Berlin on Monday{end}"),
+            json!([space]),
+        )
+        .await;
+    }
+    let host = format!("127.0.0.1:{port}");
+    let spec = json!({
+        "method": "POST",
+        "target": "/v1/internal/graphs/default/consolidate",
+        "headers": [
+            ["Host", "{host}"],
+            ["Content-Type", "application/json"],
+            ["Authorization", format!("Bearer {ADMIN_TOK}")]
+        ],
+        "body": "{}",
+    });
+    let res = parse(&exchange(port, wire(&spec, &host)).await, &host);
+    let report: Value = serde_json::from_str(&res.body).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report["duplicateClustersMerged"], 2, "{report}");
+
+    let recalled = call_ok(
+        port,
+        ADMIN_TOK,
+        "recall",
+        json!({"prompt": "when does the team move to Berlin", "withMemories": true}),
+    )
+    .await;
+    let mut spaces: Vec<&Value> = recalled["memories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            m["content"]
+                .as_str()
+                .is_some_and(|text| text.contains("Berlin"))
+        })
+        .map(|m| &m["tags"])
+        .collect();
+    spaces.sort_by_key(|tags| tags.to_string());
+    assert_eq!(
+        spaces,
+        [&json!(["space:a"]), &json!(["space:b"])],
+        "{recalled}"
+    );
+    live.stop().await;
+}

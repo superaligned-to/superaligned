@@ -24,6 +24,20 @@ const REPLACEMENT_CUES: [&str; 12] = [
     "migrated from",
 ];
 
+#[must_use]
+pub fn space_tags<'a>(tags: impl IntoIterator<Item = &'a str>) -> BTreeSet<&'a str> {
+    tags.into_iter()
+        .map(str::trim)
+        .filter(|tag| tag.starts_with("space:"))
+        .collect()
+}
+
+#[must_use]
+pub fn spaces_of(fm: &MemoryFrontmatter) -> BTreeSet<&str> {
+    let tags = fm.get("tags").and_then(Value::as_array);
+    space_tags(tags.into_iter().flatten().filter_map(Value::as_str))
+}
+
 type Resolve<'a> = Option<&'a dyn Fn(&str) -> String>;
 
 #[must_use]
@@ -85,6 +99,7 @@ struct ReplacementIdentity<'a> {
     entity: String,
     attribute_keys: BTreeSet<&'a str>,
     workspace: String,
+    spaces: BTreeSet<&'a str>,
 }
 
 impl<'a> ReplacementIdentity<'a> {
@@ -106,6 +121,7 @@ impl<'a> ReplacementIdentity<'a> {
             entity,
             attribute_keys,
             workspace: canonical_workspace(text("workspace"), None),
+            spaces: spaces_of(fm),
         })
     }
 }
@@ -145,6 +161,7 @@ pub fn attribute_identity(fm: &MemoryFrontmatter) -> Option<String> {
     let identity = ReplacementIdentity::of(fm)?;
     let mut parts = vec![identity.namespace, &identity.entity, &identity.workspace];
     parts.extend(identity.attribute_keys);
+    parts.extend(identity.spaces);
     Some(parts.join("\u{0}"))
 }
 
@@ -222,8 +239,9 @@ fn plan_same_key(
     let Some(key) = key_of(candidate, None) else {
         return Vec::new();
     };
+    let spaces = spaces_of(candidate);
     plan(candidate, corpus, &|existing| {
-        key_of(existing, None).as_deref() == Some(key.as_str())
+        key_of(existing, None).as_deref() == Some(key.as_str()) && spaces_of(existing) == spaces
     })
 }
 
@@ -983,6 +1001,45 @@ mod tests {
             ),
         ] {
             assert!(!stated_by(attribute, old, new, text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_memory_is_only_replaced_inside_its_own_space() {
+        for (older, newer, same_space) in [
+            (
+                &["space:a", "deploy"][..],
+                &["billing", "space:a"][..],
+                true,
+            ),
+            (&["deploy"], &["billing"], true),
+            (&["space:a"], &["space:b"], false),
+            (&["space:a"], &["deploy"], false),
+            (&["deploy"], &["space:b"], false),
+            (&["space:a", "space:b"], &["space:a"], false),
+        ] {
+            let memory = |id: &str, valid_at: &str, value: &str, tags: &[&str]| {
+                file(stated(
+                    id,
+                    valid_at,
+                    &[
+                        ("structuredAttributes", attrs(value)),
+                        ("tags", serde_json::json!(tags)),
+                    ],
+                ))
+            };
+            let old = memory("old", EARLIER, REDIS, older);
+            let repeated = memory("repeated", LATER, REDIS, newer).frontmatter;
+            let changed = memory("changed", LATER, COOKIES, newer);
+            let corpus = std::slice::from_ref(&old);
+            let found = [
+                !plan_supersession(&repeated, corpus).is_empty(),
+                !plan_contradictions(&repeated, corpus).is_empty(),
+                !plan_explicit_replacement(&changed.frontmatter, corpus).is_empty(),
+                changes_value_of(&changed, &old),
+                attribute_identity(&changed.frontmatter) == attribute_identity(&old.frontmatter),
+            ];
+            assert_eq!(found, [same_space; 5], "{older:?} {newer:?}");
         }
     }
 }
