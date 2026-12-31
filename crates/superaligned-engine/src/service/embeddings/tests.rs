@@ -1311,6 +1311,10 @@ fn query_runtime(embedder: &MockEmbedder, model: &str) -> Arc<EmbeddingRuntime> 
     Arc::new(EmbeddingRuntime::new(cfg.embeddings))
 }
 
+fn soon() -> std::time::Instant {
+    std::time::Instant::now() + std::time::Duration::from_secs(20)
+}
+
 async fn until_called(embedder: &MockEmbedder, calls: usize) {
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while embedder.calls() < calls {
@@ -1328,7 +1332,7 @@ async fn identical_queries_share_one_provider_call_and_a_repeat_makes_none() {
     let queries = QueryVectors::default();
     embedder.set_slow();
     let asked = futures_util::future::join_all(
-        (0..10).map(|_| queries.embed(&runtime, "hosting platform")),
+        (0..10).map(|_| queries.embed(&runtime, "hosting platform", soon())),
     )
     .await;
     let direct = runtime
@@ -1339,17 +1343,21 @@ async fn identical_queries_share_one_provider_call_and_a_repeat_makes_none() {
     for answer in asked {
         assert_eq!(answer.as_deref(), Ok(direct.as_slice()));
     }
-    let repeat = queries.embed(&runtime, "hosting platform").await;
+    let repeat = queries.embed(&runtime, "hosting platform", soon()).await;
     assert_eq!(repeat.as_deref(), Ok(direct.as_slice()));
     assert_eq!(embedder.calls(), 2);
 
-    let _ = queries.embed(&runtime, "Hosting platform").await;
+    let _ = queries.embed(&runtime, "Hosting platform", soon()).await;
     assert_eq!(embedder.calls(), 3);
     let other_model = query_runtime(&embedder, "mock-embed-v2");
-    let _ = queries.embed(&other_model, "hosting platform").await;
+    let _ = queries
+        .embed(&other_model, "hosting platform", soon())
+        .await;
     assert_eq!(embedder.calls(), 4);
     let other_graph = QueryVectors::default();
-    let _ = other_graph.embed(&runtime, "hosting platform").await;
+    let _ = other_graph
+        .embed(&runtime, "hosting platform", soon())
+        .await;
     assert_eq!(embedder.calls(), 5);
 }
 
@@ -1360,15 +1368,20 @@ async fn a_failed_query_embedding_reaches_every_waiter_and_is_never_remembered()
     let queries = QueryVectors::default();
     embedder.set_bad_request();
     let (first, second) = tokio::join!(
-        queries.embed(&runtime, "hosting platform"),
-        queries.embed(&runtime, "hosting platform")
+        queries.embed(&runtime, "hosting platform", soon()),
+        queries.embed(&runtime, "hosting platform", soon())
     );
     assert!(first.is_err_and(|e| e.contains("invalid model")));
     assert!(second.is_err_and(|e| e.contains("invalid model")));
     assert_eq!(embedder.calls(), 1);
 
     embedder.set_ok();
-    assert!(queries.embed(&runtime, "hosting platform").await.is_ok());
+    assert!(
+        queries
+            .embed(&runtime, "hosting platform", soon())
+            .await
+            .is_ok()
+    );
     assert_eq!(embedder.calls(), 2);
 }
 
@@ -1380,7 +1393,7 @@ async fn a_cancelled_first_caller_does_not_fail_the_others() {
     embedder.set_slow();
     let ask = || {
         let (queries, runtime) = (Arc::clone(&queries), Arc::clone(&runtime));
-        tokio::spawn(async move { queries.embed(&runtime, "hosting platform").await })
+        tokio::spawn(async move { queries.embed(&runtime, "hosting platform", soon()).await })
     };
     let first = ask();
     until_called(&embedder, 1).await;
@@ -1401,7 +1414,7 @@ async fn a_provider_call_ends_when_its_last_waiter_gives_up() {
     embedder.set_silent();
     let ask = |text: String| {
         let (queries, runtime) = (Arc::clone(&queries), Arc::clone(&runtime));
-        tokio::spawn(async move { queries.embed(&runtime, &text).await })
+        tokio::spawn(async move { queries.embed(&runtime, &text, soon()).await })
     };
     let alone: Vec<_> = (0..60).map(|i| ask(format!("query {i}"))).collect();
     let shared = ask("shared".to_owned());
@@ -1415,7 +1428,7 @@ async fn a_provider_call_ends_when_its_last_waiter_gives_up() {
     assert!(last.await.is_err_and(|e| e.is_cancelled()));
 
     embedder.set_ok();
-    let again = queries.embed(&runtime, "shared").await;
+    let again = queries.embed(&runtime, "shared", soon()).await;
     assert!(again.is_ok(), "{again:?}");
     embedder.until_open(0).await;
     assert_eq!(embedder.calls(), 62);
@@ -1427,14 +1440,14 @@ async fn the_least_recently_used_query_vector_is_dropped_first() {
     let runtime = query_runtime(&embedder, "mock-embed-v1");
     let queries = QueryVectors::default();
     for i in 0..MAX_QUERIES {
-        let _ = queries.embed(&runtime, &format!("query {i}")).await;
+        let _ = queries.embed(&runtime, &format!("query {i}"), soon()).await;
     }
-    let _ = queries.embed(&runtime, "query 0").await;
+    let _ = queries.embed(&runtime, "query 0", soon()).await;
     assert_eq!(embedder.calls(), MAX_QUERIES);
-    let _ = queries.embed(&runtime, "one too many").await;
-    let _ = queries.embed(&runtime, "query 0").await;
+    let _ = queries.embed(&runtime, "one too many", soon()).await;
+    let _ = queries.embed(&runtime, "query 0", soon()).await;
     assert_eq!(embedder.calls(), MAX_QUERIES + 1);
-    let _ = queries.embed(&runtime, "query 1").await;
+    let _ = queries.embed(&runtime, "query 1", soon()).await;
     assert_eq!(embedder.calls(), MAX_QUERIES + 2);
 }
 
@@ -1556,6 +1569,64 @@ async fn recalls_given_up_leave_no_provider_call_open() {
     }
     embedder.until_open(0).await;
     assert_eq!(embedder.calls(), 41);
+}
+
+#[tokio::test]
+async fn recall_answers_from_words_while_the_provider_stays_silent_and_keeps_one_call() {
+    let dir = temp_dir("memory-query-silent-");
+    let embedder = MockEmbedder::start().await;
+    let cfg = query_config(&embedder, &dir.database_url(), "mock-embed-v1");
+    let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::new(dir.storage())))
+        .unwrap_or_else(|e| panic!("{e}"));
+    write_fly(&svc).await;
+    svc.embeddings()
+        .backfill_once("default", svc.storage(), DEFAULT_BACKFILL_BATCH_SIZE)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let at = "2026-03-01T00:00:02.000Z";
+    let mut turn = MemoryFrontmatter::new("mem-turn", "fact", at, at, "s1", "default");
+    turn.set("agent", "codex");
+    turn.set("threadId", "s1");
+    turn.set("observedAt", "2026-03-01T00:00:00.000Z");
+    svc.storage()
+        .write_memory(MemoryWrite {
+            frontmatter: turn,
+            content: "Is production on Fly.io in Frankfurt?".to_owned(),
+        })
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    embedder.set_silent();
+    let asked = std::time::Instant::now();
+    let answers = futures_util::future::join_all(
+        ["Fly.io Frankfurt", "production in Frankfurt"].map(|prompt| ask(&svc, prompt)),
+    )
+    .await;
+    let took = asked.elapsed();
+    assert!(took < std::time::Duration::from_secs(8), "{took:?}");
+    for out in answers {
+        assert!(out.telemetry.vector_degraded && !out.telemetry.vector_used);
+        assert!(
+            out.included_memories.iter().any(|m| m.id != "mem-turn"),
+            "{:?}",
+            out.included_memories
+        );
+    }
+    embedder.until_open(1).await;
+}
+
+#[tokio::test]
+async fn a_vector_that_comes_after_the_wait_serves_the_next_recall() {
+    let embedder = MockEmbedder::start().await;
+    let runtime = query_runtime(&embedder, "mock-embed-v1");
+    let queries = QueryVectors::default();
+    embedder.set_slow();
+    let brief = std::time::Instant::now() + std::time::Duration::from_millis(50);
+    let late = queries.embed(&runtime, "hosting platform", brief).await;
+    assert!(late.is_err(), "{late:?}");
+    let next = queries.embed(&runtime, "hosting platform", soon()).await;
+    assert!(next.is_ok(), "{next:?}");
+    assert_eq!(embedder.calls(), 1);
 }
 
 #[tokio::test]

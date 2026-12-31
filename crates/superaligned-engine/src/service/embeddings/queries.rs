@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
-use tokio::sync::watch;
+use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio::task::JoinSet;
 
 use super::EmbeddingRuntime;
@@ -11,6 +11,7 @@ use super::client::truncate_embed_input;
 
 pub(super) const MAX_QUERIES: usize = 128;
 const MAX_AGE: Duration = Duration::from_secs(60 * 60);
+pub const RECALL_WAIT: Duration = Duration::from_millis(2500);
 
 type Key = [u8; 32];
 type Answer = Result<Arc<[f32]>, String>;
@@ -26,6 +27,15 @@ struct Query {
     call: Weak<Call>,
     expires: Instant,
     used: Instant,
+}
+
+impl Waiter {
+    async fn answer(&mut self) -> Answer {
+        match self.answer.wait_for(Option::is_some).await.as_deref() {
+            Ok(Some(answer)) => answer.clone(),
+            _ => Err("the embedding call ended without an answer".to_owned()),
+        }
+    }
 }
 
 impl Query {
@@ -48,6 +58,7 @@ impl Query {
 #[derive(Default)]
 pub struct QueryVectors {
     queries: Mutex<HashMap<Key, Query>>,
+    late: Arc<AsyncMutex<()>>,
 }
 
 fn key(runtime: &EmbeddingRuntime, text: &str) -> Key {
@@ -65,12 +76,23 @@ fn key(runtime: &EmbeddingRuntime, text: &str) -> Key {
 }
 
 impl QueryVectors {
-    pub async fn embed(&self, runtime: &Arc<EmbeddingRuntime>, text: &str) -> Answer {
+    pub async fn embed(
+        &self,
+        runtime: &Arc<EmbeddingRuntime>,
+        text: &str,
+        until: Instant,
+    ) -> Answer {
         let mut waiter = self.waiter(runtime, text);
-        match waiter.answer.wait_for(Option::is_some).await.as_deref() {
-            Ok(Some(answer)) => answer.clone(),
-            _ => Err("the embedding call ended without an answer".to_owned()),
+        if let Ok(answer) = tokio::time::timeout_at(until.into(), waiter.answer()).await {
+            return answer;
         }
+        if let Ok(only_one) = Arc::clone(&self.late).try_lock_owned() {
+            tokio::spawn(async move {
+                let _only_one = only_one;
+                let _ = waiter.answer().await;
+            });
+        }
+        Err("the query vector did not arrive in the time a recall waits for it".to_owned())
     }
 
     pub fn clear(&self) {

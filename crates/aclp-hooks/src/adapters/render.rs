@@ -488,7 +488,7 @@ mod tests {
             context: vec!["Use Postgres 18.".to_owned()],
             blocked: None,
             failed: Some(
-                "superaligned: embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned status`"
+                "superaligned: embeddings backend slow or unreachable; recall is keyword-only (BM25); run `superaligned status`"
                     .to_owned(),
             ),
             ..Outcome::default()
@@ -511,7 +511,7 @@ mod tests {
             assert_eq!(
                 parsed,
                 json!({
-                    "systemMessage": "memory degraded: superaligned: embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned status`",
+                    "systemMessage": "memory degraded: superaligned: embeddings backend slow or unreachable; recall is keyword-only (BM25); run `superaligned status`",
                     "hookSpecificOutput": {
                         "hookEventName": event,
                         "additionalContext": expected_context,

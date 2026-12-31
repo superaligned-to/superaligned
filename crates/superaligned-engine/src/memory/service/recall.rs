@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashSet};
+use std::time::Instant;
 
 use crate::core::access::{Permit, Read};
 use crate::core::code_anchor::{CodeAnchors, code_anchors};
@@ -7,6 +8,7 @@ use crate::core::rank::{DroppedCandidate, Ranked, Ranking, SAVED_TURN, SavedTurn
 use crate::core::source::MemorySource;
 use crate::core::temporal::{iso_instant, parse_as_of_timestamp};
 use crate::core::types::MemoryFile;
+use crate::service::embeddings::RECALL_WAIT;
 use crate::service::fault::Fault;
 use crate::service::service::{
     MemoryService, RankIn, RankOut, Stages, TASK_SLOT_EVERY, combine_query_with_task, require_text,
@@ -400,6 +402,7 @@ pub async fn recall<S: StorageLike + 'static>(
         saved_turns: SavedTurns::HideQuestions,
         graph: graph_options,
         weights: weights(settings.mmr_lambda, req.workspace.as_deref()),
+        vectors_until: Instant::now() + RECALL_WAIT,
     };
     let task_rank_in = task_prompt.as_ref().map(|prompt| RankIn {
         prompt: prompt.clone(),

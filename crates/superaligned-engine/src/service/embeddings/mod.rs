@@ -5,4 +5,4 @@ mod queries;
 mod tests;
 
 pub use indexer::EmbeddingRuntime;
-pub use queries::QueryVectors;
+pub use queries::{QueryVectors, RECALL_WAIT};

@@ -76,6 +76,7 @@ pub struct RankIn {
     pub saved_turns: SavedTurns,
     pub graph: TraversalOptions,
     pub weights: Weights,
+    pub vectors_until: Instant,
 }
 
 fn admission<'a>(proj: &'a Projection, rreq: &'a RankRequest, now_ms: f64) -> Admission<'a> {
@@ -112,7 +113,10 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 return Ok::<_, Fault>(None);
             }
             let started = Instant::now();
-            let query = self.queries.embed(&self.embeddings, &req.prompt).await;
+            let query = self
+                .queries
+                .embed(&self.embeddings, &req.prompt, req.vectors_until)
+                .await;
             Ok(Some((started, query)))
         };
         let seeding = async {
