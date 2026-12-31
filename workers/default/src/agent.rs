@@ -743,7 +743,12 @@ pub fn command(
                 "mcp": {"servers": {SERVER: server}},
                 "permissions": perms,
                 "plugins": ["-opencode.config.instruction"],
-                "agents": {"build": {"mode": "primary", "disabled": false, "permissions": perms}},
+                "agents": {"build": {
+                    "mode": "primary",
+                    "disabled": false,
+                    "system": "",
+                    "permissions": perms,
+                }},
             });
             cmd.args(["run", "--standalone", "--format", "json", "--archived"])
                 .args(["--agent", "build", "--title", SERVER])
@@ -3094,6 +3099,8 @@ mod tests {
         assert_eq!(after(&args, "--agent"), "build");
         assert_eq!(after(&args, "--title"), "superaligned");
         assert_eq!(cfg["plugins"], json!(["-opencode.config.instruction"]));
+        assert_eq!(cfg["agents"]["build"]["system"], "");
+        assert!(cfg["agents"]["build"].get("model").is_none());
         assert_eq!(cfg["agents"]["build"]["permissions"], cfg["permissions"]);
         assert_eq!(cfg["agents"]["build"]["disabled"], false);
         assert!(
