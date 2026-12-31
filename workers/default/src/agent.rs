@@ -532,11 +532,16 @@ fn without_mentions(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for (i, c) in text.char_indices() {
         out.push(c);
-        let mut next = text[i + c.len_utf8()..].chars();
+        let rest = &text[i + c.len_utf8()..];
+        let mut next = rest.chars();
         let first = next.next();
         let is_path = first.is_some_and(|n| "/\\~.\"'$%".contains(n));
         let is_drive = first.is_some_and(|n| n.is_ascii_alphabetic()) && next.next() == Some(':');
-        if c == '@' && (is_path || is_drive) {
+        let goes_up = || {
+            let name = rest.split(char::is_whitespace).next();
+            name.is_some_and(|n| n.contains("/..") || n.contains("\\.."))
+        };
+        if c == '@' && (is_path || is_drive || goes_up()) {
             out.push(' ');
         }
     }
@@ -3390,6 +3395,12 @@ mod tests {
             (r"@C:\x.png @\\host\x", r"@ C:\x.png @ \\host\x"),
             ("@@/a", "@@ /a"),
             (
+                "@c/../../../a.png (@c\\..\\..\\a.png)",
+                "@ c/../../../a.png (@ c\\..\\..\\a.png)",
+            ),
+            ("@@#1/../../a", "@ @ #1/../../a"),
+            ("@rob... see a/../b", "@rob... see a/../b"),
+            (
                 "rob@example.com @types/node é@",
                 "rob@example.com @types/node é@",
             ),
@@ -4134,6 +4145,25 @@ esac
             let recipe: Value = serde_json::from_str(&raw).unwrap_or_default();
             assert_eq!(recipe["prompt"], want);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn copilot_gets_no_mention_of_a_file() {
+        let dir = program(
+            "copilot",
+            r#"while [ $# -gt 0 ]; do [ "$1" = -p ] && printf %s "$2" >"$dir/text"; shift; done
+"#,
+        );
+        let bin = dir.join("copilot").to_string_lossy().into_owned();
+        let text = "@/a/b.png @c/../../../a.png @types/node rob@example.com";
+        let res = harness(HarnessKind::Copilot, Some(&bin), None, &mcp(None), text).await;
+        assert!(res.is_ok(), "{res:?}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("text")).unwrap_or_default(),
+            "@ /a/b.png @ c/../../../a.png @types/node rob@example.com"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
