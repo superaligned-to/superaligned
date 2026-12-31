@@ -730,7 +730,6 @@ impl<'a> Fetch<'a> {
 }
 
 pub async fn run(cfg: &FetchConfig, stop: impl Future<Output = ()>) -> Result<(), String> {
-    crate::agent::remove_left_over_dirs(&std::env::temp_dir());
     let mut fetch = Fetch::new(cfg)?;
     fetch.say(&format!(
         "asking {} for sessions, learning with {}",
@@ -761,7 +760,10 @@ pub async fn start(
     stop: impl Future<Output = ()>,
 ) -> i32 {
     let res = match parse(args, env) {
-        Ok(Some(cfg)) => run(&cfg, stop).await,
+        Ok(Some(cfg)) => {
+            crate::agent::remove_left_over_dirs(&std::env::temp_dir());
+            run(&cfg, stop).await
+        }
         Ok(None) => {
             println!("{}", usage());
             Ok(())

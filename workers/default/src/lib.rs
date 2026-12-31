@@ -838,6 +838,7 @@ pub async fn run(cfg: WorkerConfig, shutdown: impl Future<Output = ()>) -> Resul
         cfg.aclp_listen_address,
         cfg.aclp_port
     );
+    agent::remove_left_over_dirs(&std::env::temp_dir());
     serve(cfg, listener, shutdown).await
 }
 
@@ -1017,7 +1018,6 @@ pub async fn serve(
     listener: TcpListener,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
-    agent::remove_left_over_dirs(&std::env::temp_dir());
     let buf = Arc::new(Buffer::open(&cfg.state_dir)?.for_cloud(Cloud::from_config(&cfg)?));
     let w = Worker::new(&cfg)?;
     let wake = Arc::new(Notify::new());

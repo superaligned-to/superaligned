@@ -219,11 +219,28 @@ fn openai(url: &str) -> InferenceProvider {
     }
 }
 
+#[derive(Default)]
+struct Dirs(Vec<PathBuf>);
+
+impl Drop for Dirs {
+    fn drop(&mut self) {
+        for dir in &self.0 {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+thread_local! {
+    static DIRS: std::cell::RefCell<Dirs> = std::cell::RefCell::default();
+}
+
 fn tmp() -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "superaligned-worker-agent-it-{}",
+    let dir = std::env::temp_dir().join(format!(
+        "superaligned-model-it-{}",
         uuid::Uuid::new_v4().simple()
-    ))
+    ));
+    DIRS.with_borrow_mut(|dirs| dirs.0.push(dir.clone()));
+    dir
 }
 
 fn turn(id: &str, role: &str, content: &str) -> Turn {
@@ -318,7 +335,6 @@ async fn the_model_works_the_graph_through_mcp_until_it_answers() {
         std::fs::read_to_string(dir.join(SPOOL)).unwrap_or_default(),
         ""
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -364,7 +380,6 @@ async fn a_failing_session_stays_spooled_then_parks_after_three_tries() {
     assert_eq!(buf.pending(), 0);
     let parked = std::fs::read_to_string(dir.join(FAILED)).unwrap_or_default();
     assert!(parked.contains("We deploy on Fridays."), "{parked}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -411,7 +426,6 @@ async fn sessions_wait_while_the_network_is_away_and_are_learned_after_it() {
         flush(w, buf, Duration::from_millis(1)).await;
         assert_eq!((buf.pending(), buf.held()), (0, false));
         assert!(!dir.join(FAILED).exists());
-        let _ = std::fs::remove_dir_all(dir);
     }
     assert_eq!(lock(&m.chats).len(), 1);
     assert_eq!(lock(&m.applies).len(), 1);
@@ -477,7 +491,6 @@ async fn a_session_waits_for_a_limit_the_network_or_a_sign_in_of_the_agent() {
             progress.contains(r#""provider":"claude-code""#),
             "{progress}"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -549,7 +562,6 @@ async fn sessions_wait_while_the_memory_server_is_away_and_are_learned_once() {
     }
     assert_eq!((buf.pending(), buf.stats().failed_turns), (0, 0));
     assert_eq!((runs(&dir), lock(&m.calls).len()), (3, 3));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[cfg(unix)]
@@ -568,7 +580,6 @@ async fn a_save_that_never_arrives_uses_up_the_tries_and_holds_no_other_session(
     assert_eq!((runs(&dir), lock(&m.calls).len()), (5, 5));
     let failed = std::fs::read_to_string(dir.join(FAILED)).unwrap_or_default();
     assert!(failed.contains("too large") && failed.lines().count() == 1);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -614,7 +625,6 @@ async fn a_wait_for_superaligned_is_not_blamed_on_the_provider() {
         assert!(msg.starts_with(&told), "{msg}");
         assert!(msg.ends_with("; sessions wait"), "{msg}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -838,7 +848,6 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
         .collect();
     assert_eq!(tags, [None, Some(&json!(["space:A"]))]);
     assert!(http.post(&relay).send().await.is_err());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -902,7 +911,6 @@ async fn flush_routes_sessions_to_the_graph_matching_their_latest_workspace() {
     let applies = lock(&m.applies);
     let graphs: Vec<&str> = applies.iter().map(|(g, _)| g.as_str()).collect();
     assert_eq!(graphs, vec!["work", "acme"]);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -1182,7 +1190,6 @@ async fn flush_runs_multiple_due_sessions_with_bounded_concurrency() {
     assert_eq!(buf.pending(), 0);
     let applies = lock(&mock.applies);
     assert_eq!(applies.len(), session_count);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -1253,8 +1260,6 @@ async fn import_with_runs_files_concurrently_preserving_output_and_chunk_order()
         .err()
         .unwrap_or_else(|| panic!("expected missing file error"));
     assert!(err.contains(&missing), "{err}");
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -1295,7 +1300,6 @@ async fn an_import_that_writes_then_hits_the_round_cap_keeps_its_writes() {
     assert_eq!(calls.len(), MAX_ROUNDS);
     assert!(calls.iter().all(|(n, _)| n == "batch"));
     assert_eq!(lock(&m.chats).len(), MAX_ROUNDS);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -1430,7 +1434,6 @@ async fn extraction_preserves_spool_on_max_rounds_and_fatal_mcp_and_handles_arg_
         loop_chats[MAX_ROUNDS - 1]["tools"].as_array().map(Vec::len),
         Some(1)
     );
-    let _ = std::fs::remove_dir_all(&dir);
 
     let bad_probe_mock = Mock::default();
     let bad_probe_url = spawn(
@@ -1561,7 +1564,6 @@ async fn extraction_preserves_spool_on_max_rounds_and_fatal_mcp_and_handles_arg_
     assert_eq!(fbuf.pending(), 1);
     let fspool = std::fs::read_to_string(fdir.join(SPOOL)).unwrap_or_default();
     assert!(fspool.contains("Never drop this turn."), "{fspool}");
-    let _ = std::fs::remove_dir_all(&fdir);
 }
 
 #[tokio::test]
@@ -1608,7 +1610,6 @@ async fn a_rate_limited_turn_waits_out_the_hint_and_is_not_failed() {
     assert!(seen[1] - seen[0] >= Duration::from_secs(1), "{seen:?}");
     assert!(seen[2] - seen[1] >= Duration::from_secs(1), "{seen:?}");
     assert!(took < Duration::from_secs(4), "{took:?}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -1958,8 +1959,6 @@ async fn anthropic_multi_round_tool_loop_headers_probe_and_healthz() {
     assert_eq!(health_doc["model"], "claude-haiku-4-5");
     let _ = tx.send(());
     let _ = srv_handle.await;
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
@@ -1986,7 +1985,6 @@ async fn anthropic_handles_401_redaction_429_backoff_500_retry_and_write_now() {
     .unwrap_or_else(|| panic!("expected 401 error"));
     assert!(auth_err.contains("401"), "{auth_err}");
     assert!(!auth_err.contains(secret), "{auth_err}");
-    let _ = std::fs::remove_dir_all(&auth_dir);
 
     let m_retry = AnthropicMock::default();
     let retry_url = spawn_anthropic(
@@ -2023,7 +2021,6 @@ async fn anthropic_handles_401_redaction_429_backoff_500_retry_and_write_now() {
     let seen = lock(&m_retry.seen);
     assert_eq!(seen.len(), 3);
     assert!(seen[1] - seen[0] >= Duration::from_secs(1), "{seen:?}");
-    let _ = std::fs::remove_dir_all(&retry_dir);
 
     let m_rounds = AnthropicMock::default();
     let mut round_answers = Vec::new();
@@ -2080,7 +2077,6 @@ async fn anthropic_handles_401_redaction_429_backoff_500_retry_and_write_now() {
     for (_, body) in r_reqs.iter() {
         assert_eq!(body["tools"], r_reqs[0].1["tools"]);
     }
-    let _ = std::fs::remove_dir_all(&rounds_dir);
 }
 
 #[test]
