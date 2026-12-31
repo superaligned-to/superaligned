@@ -10,8 +10,8 @@ use crate::core::entity_type::{classify_entity_subtype_in, normalize_entity_name
 use crate::core::graph::types::{Edge, Node, SUPERSEDES};
 use crate::core::importance::score_importance_in;
 use crate::core::ontology::{
-    CompositeSchema, GraphOntology, METAMODEL_GRAPH, MutationTrigger, OntologySchema,
-    compile_ontology,
+    CompositeSchema, FoldOp, GraphOntology, METAMODEL_GRAPH, MutationTrigger, OntologySchema,
+    SignalSpec, compile_ontology,
 };
 use crate::core::rank::canonical_workspace;
 use crate::core::supersession::{
@@ -50,6 +50,13 @@ use corpus::{Corpus, same_opt_instant};
 pub const MAX_BATCH_OPS: usize = 2_000;
 pub const MAX_DEDUP_FIELDS: usize = 16;
 pub const MAX_DEDUP_FIELD_NAME_LEN: usize = 128;
+
+const OUTCOME_PROPS: [&str; 4] = [
+    "success_count",
+    "failure_count",
+    "last_verified_at",
+    "last_agent",
+];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum WriteCondition {
@@ -1018,7 +1025,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     if has_memory_ops {
                         corpus.pin_id(&*self.storage, &resolved_id).await?;
                     }
-                    let properties = normalize_entity_properties(
+                    let mut properties = normalize_entity_properties(
                         &self.ontology.vocab,
                         &node_op.kind,
                         &node_op.properties,
@@ -1029,6 +1036,20 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         .map_err(Fault::bad_request)?;
                     self.load_kinds(&mut live_nodes, &mut seen, &[&resolved_id])
                         .await?;
+                    let left_out = left_out_outcomes(
+                        self.ontology.schema.signals(),
+                        &node_op.kind,
+                        &properties,
+                    );
+                    if !left_out.is_empty()
+                        && let Some(held) = self.storage.node_by_id(&resolved_id, None).await?
+                    {
+                        for prop in left_out {
+                            if let Some(val) = held.properties.get(prop) {
+                                properties.insert(prop.to_owned(), val.clone());
+                            }
+                        }
+                    }
                     let mut provenance = node_op.provenance.clone();
                     stamp_provenance(&self.ontology_binding, actor, &mut provenance);
                     if composite_spec
@@ -2670,6 +2691,28 @@ fn resolve_permits(
         (None, None) => unreachable!(),
     };
     Ok((graph, actor))
+}
+
+fn left_out_outcomes(
+    signals: &[SignalSpec],
+    kind: &str,
+    sent: &Map<String, Value>,
+) -> Vec<&'static str> {
+    let ops: Vec<&FoldOp> = signals
+        .iter()
+        .filter(|s| s.kind.starts_with("playbook."))
+        .filter(|s| s.target_types.is_empty() || s.target_types.iter().any(|t| t == kind))
+        .flat_map(|s| &s.ops)
+        .collect();
+    OUTCOME_PROPS
+        .into_iter()
+        .filter(|p| !sent.contains_key(*p))
+        .filter(|p| {
+            ops.iter().any(
+                |op| matches!(op, FoldOp::Inc { prop, .. } | FoldOp::Set { prop, .. } if prop == p),
+            )
+        })
+        .collect()
 }
 
 fn attaches_entry(req: &ApplyRequest, spec: &CompositeSchema, ref_id: Option<&str>) -> bool {

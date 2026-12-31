@@ -644,7 +644,7 @@
         },
         "properties": {
           "type": "object",
-          "description": "replacement property object for an entity node (requires type)"
+          "description": "replacement property object for an entity node (requires type). A playbook keeps its success_count, failure_count, last_verified_at and last_agent when they are left out; every other property that is left out is removed."
         },
         "valid_at": {
           "type": "string",

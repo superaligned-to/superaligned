@@ -5209,3 +5209,139 @@ async fn usage_events_track_counts_demote_unused_and_list_retraction_candidates(
 
     live.stop().await;
 }
+
+#[tokio::test]
+async fn a_replaced_playbook_keeps_the_outcomes_that_were_left_out() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let schema = json!({
+        "name": "ops",
+        "node_types": [
+            { "name": "fact", "kind": "category", "fallback": true },
+            {
+                "name": "runbook",
+                "role": "composite",
+                "properties": [{ "name": "name", "value_type": "string", "required": true }]
+            },
+            {
+                "name": "stage",
+                "role": "composite_item",
+                "properties": [{ "name": "title", "value_type": "string", "required": true }]
+            }
+        ],
+        "edge_types": [
+            { "name": "first_stage", "role": "entry", "domain": ["runbook"], "range": ["stage"] }
+        ]
+    });
+    for (target, body) in [
+        (
+            "/v1/graphs",
+            json!({ "name": "onto_ops", "schema": "metamodel" }),
+        ),
+        ("/v1/graphs/onto_ops/schema/import", schema),
+        ("/v1/graphs", json!({ "name": "ops", "schema": "onto_ops" })),
+    ] {
+        let _ = json_ok(port, None, "POST", target, Some(body)).await;
+    }
+    let props = |graph: &str, id: &str| {
+        let target = format!("/v1/graphs/{graph}/nodes/{id}");
+        async move { json_ok(port, None, "GET", &target, None).await["properties"].clone() }
+    };
+    let replace = |graph: &str, id: &str, kind: &str, props: Value, mcp: bool| {
+        let target = format!("/v1/graphs/{graph}/apply");
+        let mut op = json!({ "id": id, "type": kind, "properties": props });
+        if mcp {
+            op["graph"] = json!(graph);
+        } else {
+            op["op"] = json!("set_node");
+        }
+        async move {
+            if mcp {
+                mcp_call(port, None, "update", op).await
+            } else {
+                let body = json!({ "operations": [op] });
+                json_ok(port, None, "POST", &target, Some(body)).await
+            }
+        }
+    };
+
+    for (graph, root, item, entry) in [
+        ("default", "playbook", "step", "starts_at"),
+        ("ops", "runbook", "stage", "first_stage"),
+    ] {
+        for mcp in [false, true] {
+            let made = json_ok(
+                port,
+                None,
+                "POST",
+                &format!("/v1/graphs/{graph}/apply"),
+                Some(json!({
+                    "operations": [
+                        {
+                            "op": "add_node",
+                            "ref_id": "r",
+                            "type": root,
+                            "properties": { "name": format!("Release {mcp}"), "intent": "Ship" }
+                        },
+                        {
+                            "op": "add_node",
+                            "ref_id": "i",
+                            "type": item,
+                            "properties": { "title": "Tag", "action": "git tag", "success_count": 5 }
+                        },
+                        { "op": "add_edge", "type": entry, "from": "r", "to": "i" }
+                    ]
+                })),
+            )
+            .await;
+            let id = made["results"][0]["id"].as_str().unwrap_or_default();
+            let step = made["results"][1]["id"].as_str().unwrap_or_default();
+            for (outcome, note) in [
+                ("failed", None),
+                ("succeeded", None),
+                ("stale", Some("Moved")),
+            ] {
+                let _ = json_ok(
+                    port,
+                    None,
+                    "POST",
+                    &format!("/v1/internal/graphs/{graph}/playbooks/{id}/report"),
+                    Some(json!({ "outcome": outcome, "agent": "codex", "note": note })),
+                )
+                .await;
+            }
+            let was = props(graph, id).await;
+            assert_eq!(was["stale_reason"], "Moved", "{was}");
+            assert!(was["last_verified_at"].is_string(), "{was}");
+
+            let _ = replace(graph, id, root, json!({ "name": "Release" }), mcp).await;
+            assert_eq!(
+                props(graph, id).await,
+                json!({
+                    "name": "Release",
+                    "success_count": 1,
+                    "failure_count": 1,
+                    "last_verified_at": was["last_verified_at"],
+                    "last_agent": "codex"
+                }),
+                "{graph} mcp={mcp}"
+            );
+
+            let sent = json!({
+                "name": "Release",
+                "success_count": 0,
+                "failure_count": 7,
+                "last_verified_at": null,
+                "last_agent": "pi"
+            });
+            let _ = replace(graph, id, root, sent.clone(), mcp).await;
+            assert_eq!(props(graph, id).await, sent, "{graph} mcp={mcp}");
+
+            let bare = json!({ "title": "Tag", "action": "git tag -s" });
+            let _ = replace(graph, step, item, bare.clone(), mcp).await;
+            assert_eq!(props(graph, step).await, bare, "{graph} mcp={mcp}");
+        }
+    }
+
+    live.stop().await;
+}

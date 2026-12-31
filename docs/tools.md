@@ -64,6 +64,8 @@ An agent that was connected before the short list existed keeps the address it h
 | `schema_bind`     | `graph schema use [graph] <schema>`                     | `PUT /v1/graphs/{graph}/schema`                          | schema-admin | Bind a graph to a schema profile or schemaless mode                                                                 |
 | `schema_import`   | `graph schema import`                                   | `POST /v1/graphs/{graph}/schema/import`                  | schema-admin | Import node and edge types into a schema graph                                                                      |
 
+`update` with `properties`, like `set_node` in a batch, replaces all properties of an entity node, but a playbook keeps its `success_count`, `failure_count`, `last_verified_at` and `last_agent` when they are left out.
+
 The older `ontology` names (tools, commands, flags, routes, fields and the `ontology-admin` scope) still work.
 
 Every tool command also takes `--input <object|@file|->` for all arguments at once, `--url <base>`, and global `--config <path>`. For self-hosted authenticated servers, set `SUPERALIGNED_TOKEN` in the environment; Personal Cloud uses the `superaligned login` session. `recall` also takes `--json` to print the full JSON payload instead of formatted memories. Array and object arguments take JSON, `@file`, or `-` for stdin; an array also takes `a,b,c`.
