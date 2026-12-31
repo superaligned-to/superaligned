@@ -88,6 +88,7 @@ pub struct Call<'a, P = ()> {
     pub access: &'a Access,
     pub graph: &'a GraphName,
     pub body: &'a Value,
+    pub asked: &'a Value,
     pub url: &'a ParsedUrl,
 }
 

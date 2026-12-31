@@ -55,16 +55,20 @@ fn invalid_id_segment(id: &str) -> bool {
         || id.bytes().any(|b| b < 0x20 || b == 0x7f)
 }
 
+fn effective_graph(ctx: &Ctx<'_>, graph: Option<&str>) -> Result<GraphName, McpError> {
+    match graph {
+        Some(raw) => GraphName::parse(raw)
+            .ok_or_else(|| McpError::range(format!("invalid graph name: {raw}"))),
+        None => Ok(ctx.graph.clone()),
+    }
+}
+
 impl<P: Send + Sync + 'static> Adapter<'_, P> {
-    async fn call(&self, ctx: &Ctx<'_>, rc: &RouteCall<'_>) -> McpResult {
+    async fn call(&self, ctx: &Ctx<'_>, rc: &RouteCall<'_>, asked: &Value) -> McpResult {
         let Some((method, pattern_path)) = rc.key.split_once(' ') else {
             return Err(McpError::internal("bad route"));
         };
-        let effective_graph = match rc.graph {
-            Some(raw) => GraphName::parse(raw)
-                .ok_or_else(|| McpError::range(format!("invalid graph name: {raw}")))?,
-            None => ctx.graph.clone(),
-        };
+        let effective_graph = effective_graph(ctx, rc.graph)?;
         if let Some(id) = rc.id
             && invalid_id_segment(id)
         {
@@ -116,6 +120,7 @@ impl<P: Send + Sync + 'static> Adapter<'_, P> {
             access: ctx.access,
             graph: &effective_graph,
             body: &rc.body,
+            asked,
             url: &url,
         };
         if route.key == "POST /v1/graphs/{graph}/apply" {
@@ -134,7 +139,23 @@ impl<P: Send + Sync + 'static> Adapter<'_, P> {
 
 impl<P: Send + Sync + 'static> McpBackend for Adapter<'_, P> {
     async fn route(&self, ctx: &Ctx<'_>, call: &RouteCall<'_>) -> McpResult {
-        self.call(ctx, call).await
+        self.call(ctx, call, &call.body).await
+    }
+
+    async fn route_asked(&self, ctx: &Ctx<'_>, call: &RouteCall<'_>, asked: &Value) -> McpResult {
+        self.call(ctx, call, asked).await
+    }
+
+    async fn answered(
+        &self,
+        ctx: &Ctx<'_>,
+        graph: Option<&str>,
+        asked: &Value,
+    ) -> Result<Option<Value>, McpError> {
+        let graph = effective_graph(ctx, graph)?;
+        graphs::answered(self.b, ctx.access, &graph, asked)
+            .await
+            .map_err(fail_err)
     }
 }
 

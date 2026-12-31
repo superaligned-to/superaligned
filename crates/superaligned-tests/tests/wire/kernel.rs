@@ -1364,3 +1364,84 @@ async fn every_tool_that_saves_gives_the_same_answer_to_the_same_key() {
     }
     live.stop().await;
 }
+
+#[tokio::test]
+async fn a_repeat_gets_the_first_answer_after_the_memory_was_changed_closed_or_erased() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let repeat = async |tool: &str, args: &Value| {
+        let args = json!({"name": tool, "arguments": args});
+        mcp_raw(port, None, "tools/call", args).await
+    };
+    for change in ["changed", "closed", "erased"] {
+        for tool in ["update", "correct"] {
+            let (maker, made) = match tool {
+                "update" => ("entity_create", json!({"type": "person", "name": change})),
+                _ => (
+                    "remember",
+                    json!({"content": format!("Ada {change} tea"), "type": "preference"}),
+                ),
+            };
+            let made = mcp_call(port, None, maker, made).await;
+            let id = made["results"][0]["id"].as_str().unwrap_or_default();
+            let mut args = match tool {
+                "update" => json!({"id": id, "type": "person", "valid_at": "2026-01-01"}),
+                _ => json!({"id": id, "content": format!("Ada {change} coffee")}),
+            };
+            args["idempotency_key"] = json!(format!("{tool} {change}"));
+            let first = mcp_call(port, None, tool, args.clone()).await;
+            assert_eq!(first["idempotent_replay"], false, "{tool} {change}");
+
+            let node = format!("/v1/graphs/default/nodes/{id}");
+            match change {
+                "changed" => {
+                    let new = match tool {
+                        "update" => {
+                            json!({"id": id, "type": "agent", "properties": {"name": "Bo"}})
+                        }
+                        _ => json!({"id": id, "attrs": {"drink": "water"}}),
+                    };
+                    let done = mcp_call(port, None, "update", new).await;
+                    assert_eq!(done["results"][0]["changed"], true, "{done}");
+                }
+                "closed" => {
+                    let op = match tool {
+                        "update" => json!({"op": "close_node", "id": id}),
+                        _ => {
+                            json!({"op": "update_lifecycle", "target_id": id, "status": "archived"})
+                        }
+                    };
+                    let body = json!({ "operations": [op] });
+                    json_ok(port, None, "POST", APPLY, Some(body)).await;
+                }
+                _ => {
+                    json_ok(port, None, "DELETE", &node, None).await;
+                }
+            }
+            let gone = change == "erased" || (change == "closed" && tool == "update");
+            let found = req(port, None, "GET", &node, None).await.status;
+            assert_eq!(found, if gone { 404 } else { 200 }, "{tool} {change}");
+
+            let before = saved(port).await;
+            let again = mcp_call(port, None, tool, args.clone()).await;
+            assert_eq!(again["idempotent_replay"], true, "{tool} {change}: {again}");
+            assert_eq!(again["results"], first["results"], "{tool} {change}");
+
+            let mut other = args.clone();
+            match tool {
+                "update" => other["valid_at"] = json!("2026-02-02"),
+                _ => other["content"] = json!("Ada likes water"),
+            }
+            let other = repeat(tool, &other).await;
+            assert_eq!(other["error"]["data"]["code"], "conflict", "{other}");
+            assert_eq!(saved(port).await, before, "{tool} {change}");
+
+            if tool == "update" && gone {
+                args["idempotency_key"] = json!(format!("new {change}"));
+                let new = repeat(tool, &args).await;
+                assert_eq!(new["error"]["data"]["code"], "not_found", "{new}");
+            }
+        }
+    }
+    live.stop().await;
+}

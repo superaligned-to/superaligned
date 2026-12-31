@@ -246,6 +246,7 @@ impl<P: Send + Sync + 'static> Backend<P> for ServiceBackend {
                 access: call.access,
                 graph: call.graph,
                 body: call.body,
+                asked: call.asked,
                 url: call.url,
             };
             if let Some(r) = graphs_search::handle(self, call).await {

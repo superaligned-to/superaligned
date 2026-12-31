@@ -402,6 +402,10 @@ impl ReplayKey<'_> {
     }
 }
 
+fn batch_fingerprint(namespace: &str, key: &str) -> String {
+    format!("{namespace}\u{0}batch\u{0}{key}")
+}
+
 impl<S: StorageLike + 'static> MemoryService<S> {
     pub async fn apply_batch(
         &self,
@@ -410,6 +414,20 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         req: &ApplyRequest,
     ) -> Result<ApplyOutcome, Fault> {
         self.apply_request(write, lifecycle, req, None).await
+    }
+
+    pub async fn answered(
+        &self,
+        write: Permit<'_, Write>,
+        key: &str,
+        request_hash: &str,
+    ) -> Result<Option<ApplyOutcome>, Fault> {
+        self.check_graph(write)?;
+        self.stored_outcome(ReplayKey {
+            fingerprint: &batch_fingerprint(write.graph().as_str(), key.trim()),
+            request_hash: Some(request_hash),
+        })
+        .await
     }
 
     pub async fn apply_request(
@@ -438,7 +456,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             .as_deref()
             .map(str::trim)
             .filter(|k| !k.is_empty())
-            .map(|k| format!("{namespace}\u{0}batch\u{0}{k}"));
+            .map(|k| batch_fingerprint(&namespace, k));
         let replay_key = fingerprint.as_deref().map(|fingerprint| ReplayKey {
             fingerprint,
             request_hash,
@@ -542,6 +560,30 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(outcome)
     }
 
+    async fn stored_outcome(&self, key: ReplayKey<'_>) -> Result<Option<ApplyOutcome>, Fault> {
+        let Some(raw) = self.storage.idem_get(key.fingerprint).await? else {
+            return Ok(None);
+        };
+        let Ok(stored) = serde_json::from_str::<StoredOutcome>(&raw) else {
+            return Ok(Some(ApplyOutcome {
+                revision: self.storage.memory_revision().await?,
+                idempotent_replay: true,
+                results: Vec::new(),
+            }));
+        };
+        if let (Some(held), Some(sent)) = (stored.request_hash.as_deref(), key.request_hash)
+            && held != sent
+        {
+            return Err(Fault::service(
+                ServiceCode::Conflict,
+                "idempotency_key was already used with a different request body; use a new idempotency_key, or update the superaligned CLI if it chose the key",
+            ));
+        }
+        let mut cached = stored.outcome;
+        cached.idempotent_replay = true;
+        Ok(Some(cached))
+    }
+
     async fn execute_batch_tx(
         &self,
         req: &ApplyRequest,
@@ -551,29 +593,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         replay_key: Option<ReplayKey<'_>>,
     ) -> Result<(ApplyOutcome, bool), Fault> {
         if let Some(key) = replay_key
-            && let Some(raw) = self.storage.idem_get(key.fingerprint).await?
+            && let Some(stored) = self.stored_outcome(key).await?
         {
-            if let Ok(stored) = serde_json::from_str::<StoredOutcome>(&raw) {
-                if let (Some(held), Some(sent)) = (stored.request_hash.as_deref(), key.request_hash)
-                    && held != sent
-                {
-                    return Err(Fault::service(
-                        ServiceCode::Conflict,
-                        "idempotency_key was already used with a different request body; use a new idempotency_key, or update the superaligned CLI if it chose the key",
-                    ));
-                }
-                let mut cached = stored.outcome;
-                cached.idempotent_replay = true;
-                return Ok((cached, false));
-            }
-            return Ok((
-                ApplyOutcome {
-                    revision: self.storage.memory_revision().await?,
-                    idempotent_replay: true,
-                    results: Vec::new(),
-                },
-                false,
-            ));
+            return Ok((stored, false));
         }
 
         let has_memory_ops = req

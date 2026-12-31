@@ -558,6 +558,7 @@ impl<G: Auth> Server<G> {
             access: &admitted.access,
             graph: &effective_graph,
             body: &body,
+            asked: &body,
             url,
         };
         Ok(match self.backend.call(&call).await? {

@@ -96,4 +96,22 @@ pub struct RouteCall<'a> {
 
 pub trait McpBackend: Send + Sync {
     fn route(&self, ctx: &Ctx<'_>, call: &RouteCall<'_>) -> impl Future<Output = McpResult> + Send;
+
+    fn route_asked(
+        &self,
+        ctx: &Ctx<'_>,
+        call: &RouteCall<'_>,
+        _asked: &Value,
+    ) -> impl Future<Output = McpResult> + Send {
+        self.route(ctx, call)
+    }
+
+    fn answered(
+        &self,
+        _ctx: &Ctx<'_>,
+        _graph: Option<&str>,
+        _asked: &Value,
+    ) -> impl Future<Output = Result<Option<Value>, McpError>> + Send {
+        std::future::ready(Ok(None))
+    }
 }

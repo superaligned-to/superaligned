@@ -471,14 +471,11 @@ fn copy_present(dst: &mut Map<String, Value>, a: &Args<'_>, keys: &[&str]) {
     }
 }
 
-async fn apply_ops<B: McpBackend>(
-    backend: &B,
-    principal: &Ctx<'_>,
-    graph: Option<&str>,
+fn apply_body(
     ops: Vec<Value>,
     idempotency_key: Option<String>,
     session_key: Option<String>,
-) -> McpResult {
+) -> Value {
     let mut body = Map::new();
     body.insert("operations".to_owned(), Value::Array(ops));
     if let Some(idem) = idempotency_key {
@@ -487,18 +484,29 @@ async fn apply_ops<B: McpBackend>(
     if let Some(sess) = session_key {
         body.insert("session_key".to_owned(), Value::String(sess));
     }
-    backend
-        .route(
-            principal,
-            &RouteCall {
-                key: "POST /v1/graphs/{graph}/apply",
-                graph,
-                id: None,
-                query: Vec::new(),
-                body: Value::Object(body),
-            },
-        )
-        .await
+    Value::Object(body)
+}
+
+fn apply_call(graph: Option<&str>, body: Value) -> RouteCall<'_> {
+    RouteCall {
+        key: "POST /v1/graphs/{graph}/apply",
+        graph,
+        id: None,
+        query: Vec::new(),
+        body,
+    }
+}
+
+async fn apply_ops<B: McpBackend>(
+    backend: &B,
+    principal: &Ctx<'_>,
+    graph: Option<&str>,
+    ops: Vec<Value>,
+    idempotency_key: Option<String>,
+    session_key: Option<String>,
+) -> McpResult {
+    let body = apply_body(ops, idempotency_key, session_key);
+    backend.route(principal, &apply_call(graph, body)).await
 }
 
 async fn run_route<B: McpBackend>(
@@ -1022,36 +1030,41 @@ async fn run_update<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_
         if properties.is_some_and(|p| !p.is_object()) {
             return Err(McpError::bad_request("properties must be an object"));
         }
-        let cur = if properties.is_none() || valid_at.is_none() || invalid_at.is_none() {
-            backend
-                .route(
-                    principal,
-                    &RouteCall {
-                        key: "GET /v1/graphs/{graph}/nodes/{id}",
-                        graph: graph.as_deref(),
-                        id: Some(&id),
-                        query: Vec::new(),
-                        body: Value::Object(Map::new()),
-                    },
-                )
-                .await?
-        } else {
-            Value::Null
-        };
         let mut op = Map::new();
         op.insert("op".to_owned(), text("set_node"));
-        op.insert("id".to_owned(), Value::String(id));
+        op.insert("id".to_owned(), Value::String(id.clone()));
         op.insert("type".to_owned(), Value::String(ty));
+        let mut left_out = Vec::new();
         for (k, given) in [
             ("properties", properties.cloned()),
             ("valid_at", valid_at.map(Value::String)),
             ("invalid_at", invalid_at.map(Value::String)),
         ] {
-            if let Some(v) = given.or_else(|| cur.get(k).filter(|v| !v.is_null()).cloned()) {
-                op.insert(k.to_owned(), v);
+            match given {
+                Some(v) => {
+                    op.insert(k.to_owned(), v);
+                }
+                None => left_out.push(k),
             }
         }
-        ops.push(Value::Object(op));
+        let graph = graph.as_deref();
+        let body = |op| apply_body(vec![Value::Object(op)], idempotency_key.clone(), None);
+        let asked = body(op.clone());
+        if !left_out.is_empty() {
+            if let Some(answer) = backend.answered(principal, graph, &asked).await? {
+                return Ok(answer);
+            }
+            let key = "GET /v1/graphs/{graph}/nodes/{id}";
+            let cur = read_route(backend, principal, key, graph, Some(&id), Vec::new()).await?;
+            for k in left_out {
+                if let Some(v) = cur.get(k).filter(|v| !v.is_null()) {
+                    op.insert(k.to_owned(), v.clone());
+                }
+            }
+        }
+        return backend
+            .route_asked(principal, &apply_call(graph, body(op)), &asked)
+            .await;
     } else {
         if let Some(patch) = attrs {
             let map = patch
@@ -1152,17 +1165,15 @@ async fn run_correct<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'
     let keep_old = opt_bool(a, "keep_old")?;
     let session_key = opt_non_empty_str(a, "session_key")?;
     let idempotency_key = opt_non_empty_str(a, "idempotency_key")?;
-    let category = match given {
-        None if !keep_old => memory_type(backend, principal, graph.as_deref(), &old_id).await?,
-        given => given,
-    }
-    .unwrap_or_else(|| "correction".to_owned());
-
     let mut write_op = Map::new();
     write_op.insert("op".to_owned(), text("write"));
     write_op.insert("ref_id".to_owned(), text("c1"));
     write_op.insert("content".to_owned(), Value::String(content));
-    write_op.insert("category".to_owned(), Value::String(category));
+    let same_type = given.is_none() && !keep_old;
+    if !same_type {
+        let category = given.unwrap_or_else(|| "correction".to_owned());
+        write_op.insert("category".to_owned(), Value::String(category));
+    }
     write_op.insert("origin".to_owned(), text("explicit"));
     write_op.insert("status".to_owned(), text("active"));
     if let Some(entity) = about {
@@ -1190,24 +1201,33 @@ async fn run_correct<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'
         write_op.insert("retraction_reason".to_owned(), Value::String(reason));
     }
 
-    let ops = vec![
-        Value::Object(write_op),
-        json!({
+    let graph = graph.as_deref();
+    let body = |write_op| {
+        let corrects = json!({
             "op": "add_edge",
             "type": "corrects",
             "from": "c1",
             "to": old_id,
-        }),
-    ];
-    apply_ops(
-        backend,
-        principal,
-        graph.as_deref(),
-        ops,
-        idempotency_key,
-        session_key,
-    )
-    .await
+        });
+        apply_body(
+            vec![Value::Object(write_op), corrects],
+            idempotency_key.clone(),
+            session_key.clone(),
+        )
+    };
+    let asked = body(write_op.clone());
+    if same_type {
+        if let Some(answer) = backend.answered(principal, graph, &asked).await? {
+            return Ok(answer);
+        }
+        let category = memory_type(backend, principal, graph, &old_id)
+            .await?
+            .unwrap_or_else(|| "correction".to_owned());
+        write_op.insert("category".to_owned(), Value::String(category));
+    }
+    backend
+        .route_asked(principal, &apply_call(graph, body(write_op)), &asked)
+        .await
 }
 
 async fn run_retract<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {

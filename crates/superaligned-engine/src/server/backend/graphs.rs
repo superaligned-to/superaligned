@@ -1,4 +1,6 @@
-use crate::core::access::{CatalogScope, Erase, GraphName, Lifecycle, OntologyAdmin, Read, Write};
+use crate::core::access::{
+    Access, CatalogScope, Erase, GraphName, Lifecycle, OntologyAdmin, Read, Write,
+};
 use crate::core::content_hash::sha256_hex;
 use crate::core::graph::types::{Edge, Node};
 use crate::core::ontology::{CreateGraphOntology, GraphOntology, OntologyDocument};
@@ -8,7 +10,7 @@ use crate::core::types::{MemoryOrigin, MemoryStatus, SupersessionCause};
 use crate::service::fault::Fault;
 use crate::service::ontology::parse_ontology_spec;
 use crate::service::service::{
-    ApplyRequest, BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp,
+    ApplyOutcome, ApplyRequest, BatchAddEdgeOp, BatchAddLinksOp, BatchAddNodeOp, BatchCloseEdgeOp,
     BatchCloseNodeOp, BatchOp, BatchRetractOp, BatchSetEdgeOp, BatchSetNodeOp,
     BatchUpdateAttributesOp, BatchUpdateLifecycleOp, BatchWriteOp, EdgeCondition, MAX_BATCH_OPS,
     MAX_DEDUP_FIELD_NAME_LEN, MAX_DEDUP_FIELDS, NodeCondition, WriteCondition,
@@ -805,6 +807,40 @@ fn request_hash(body: &Value) -> Option<String> {
     Some(sha256_hex(&canonical.to_string()))
 }
 
+async fn outcome_json(storage: &impl StorageLike, outcome: &ApplyOutcome) -> Result<Value, Fail> {
+    let rev = storage
+        .graph_revision()
+        .await
+        .map_err(|e| fail_of(&Fault::from(e)))?
+        .unwrap_or(0);
+    Ok(json!({
+        "revision": rev,
+        "idempotent_replay": outcome.idempotent_replay,
+        "results": outcome.results,
+    }))
+}
+
+pub(super) async fn answered(
+    b: &ServiceBackend,
+    access: &Access,
+    graph: &GraphName,
+    asked: &Value,
+) -> Result<Option<Value>, Fail> {
+    let write = access.permit::<Write>(graph)?;
+    let (Some(hash), Some(key)) = (request_hash(asked), asked["idempotency_key"].as_str()) else {
+        return Ok(None);
+    };
+    let svc = b.graph_service(graph.as_str()).await?;
+    let stored = svc
+        .answered(write, key, &hash)
+        .await
+        .map_err(|f| fail_of(&f))?;
+    match stored {
+        Some(outcome) => outcome_json(svc.storage(), &outcome).await.map(Some),
+        None => Ok(None),
+    }
+}
+
 pub(super) async fn require_playbook_steps<P>(
     b: &ServiceBackend,
     c: &Call<'_, P>,
@@ -1277,21 +1313,11 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                         Some(write),
                         lifecycle,
                         &req,
-                        request_hash(c.body).as_deref(),
+                        request_hash(c.asked).as_deref(),
                     )
                     .await
                     .map_err(fault)?;
-                let rev = svc
-                    .storage()
-                    .graph_revision()
-                    .await
-                    .map_err(|e| fault(Fault::from(e)))?
-                    .unwrap_or(0);
-                Ok(Out::Json(json!({
-                    "revision": rev,
-                    "idempotent_replay": outcome.idempotent_replay,
-                    "results": outcome.results,
-                })))
+                outcome_json(svc.storage(), &outcome).await.map(Out::Json)
             }
             .await
         }
