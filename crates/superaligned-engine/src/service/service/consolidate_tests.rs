@@ -14,7 +14,7 @@ use crate::memory::service::{RecallIn, RecallOverrides, recall};
 use crate::service::config::parse_config;
 use crate::service::service::{
     ApplyRequest, BatchAddNodeOp, BatchOp, BatchOpResult, BatchUpdateLifecycleOp, BatchWriteOp,
-    Clock, ConsolidateOptions, MemoryService, ServiceDeps, WriteCondition,
+    Clock, ConsolidateOptions, ConsolidateReport, MemoryService, ServiceDeps, WriteCondition,
 };
 use crate::store::port::{MemoryEmbeddingRow, StorageLike};
 use crate::store::testing::temp_dir;
@@ -501,6 +501,7 @@ async fn consolidation_merges_duplicates_promotes_candidates_links_contradiction
     assert_eq!(first.contradictions_linked, 1, "{first:?}");
     assert_eq!(first.dormant_marked, 1, "{first:?}");
     assert!(first.ops_applied > 0);
+    assert!(names_a_change(&first), "{first:?}");
 
     let r_canon = recall(
         &svc,
@@ -1293,14 +1294,21 @@ async fn consolidation_still_merges_a_fact_that_a_newer_one_repeats_or_completes
 
 async fn after_consolidation(
     writes: Vec<BatchWriteOp>,
-) -> (
-    crate::service::service::ConsolidateReport,
-    Vec<String>,
-    Vec<MemoryFile>,
-) {
+) -> (ConsolidateReport, Vec<String>, Vec<MemoryFile>) {
+    after_consolidation_with(json!({}), true, writes).await
+}
+
+async fn after_consolidation_with(
+    learning: Value,
+    may_retire: bool,
+    writes: Vec<BatchWriteOp>,
+) -> (ConsolidateReport, Vec<String>, Vec<MemoryFile>) {
     let dir = temp_dir("memory-consolidate-spaces-");
-    let cfg = parse_config(&json!({"database_url": dir.database_url()}), &Env::new())
-        .unwrap_or_else(|e| panic!("{e}"));
+    let cfg = parse_config(
+        &json!({"database_url": dir.database_url(), "learning": learning}),
+        &Env::new(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     let storage = Arc::new(dir.storage());
     let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::clone(&storage)))
         .unwrap_or_else(|e| panic!("{e}"));
@@ -1335,7 +1343,11 @@ async fn after_consolidation(
         .permit::<Lifecycle>(&graph)
         .unwrap_or_else(|e| panic!("{e}"));
     let report = svc
-        .consolidate(write(), Some(lifecycle), ConsolidateOptions::default())
+        .consolidate(
+            write(),
+            may_retire.then_some(lifecycle),
+            ConsolidateOptions::default(),
+        )
         .await
         .unwrap_or_else(|e| panic!("{e}"));
     let open = storage
@@ -1569,4 +1581,37 @@ async fn consolidation_leaves_a_playbook_that_was_edited_while_it_waited() {
         let found = kept.iter().find(|n| n.id == step.id);
         assert_eq!(found.map(|n| &n.properties), Some(&step.properties));
     }
+}
+
+fn names_a_change(report: &ConsolidateReport) -> bool {
+    let report = serde_json::to_value(report).unwrap_or_else(|e| panic!("{e}"));
+    report
+        .as_object()
+        .into_iter()
+        .flatten()
+        .any(|(name, n)| name != "opsApplied" && n.as_u64().is_some_and(|n| n > 0))
+}
+
+#[tokio::test]
+async fn consolidation_reports_a_proposed_memory_that_gained_a_session() {
+    let learned = |end: &str, session: &str| {
+        let mut op = tagged(
+            &format!("Prefers short release notes with one line per change{end}"),
+            "preference",
+            &[],
+        );
+        op.origin = Some(MemoryOrigin::Inferred);
+        op.session_key = Some(session.to_owned());
+        op
+    };
+    let (report, _, open) = after_consolidation_with(
+        json!({"corroboration_threshold": 3}),
+        false,
+        vec![learned(".", "monday"), learned("!", "tuesday")],
+    )
+    .await;
+    assert_eq!(open.len(), 2, "{open:?}");
+    assert_eq!(report.ops_applied, 1, "{report:?}");
+    assert_eq!(report.candidates_corroborated, 1, "{report:?}");
+    assert!(names_a_change(&report), "{report:?}");
 }

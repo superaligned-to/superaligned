@@ -99,6 +99,10 @@ pub(crate) fn format_consolidate(val: &Value, graph: &str) -> Vec<String> {
             count("candidatesMerged")
         ),
         format!(
+            "  seen in more sessions:   {}",
+            count("candidatesCorroborated")
+        ),
+        format!(
             "  groups of repeats:       {} ({} memories replaced)",
             count("duplicateClustersMerged"),
             count("duplicatesSuperseded")

@@ -81,6 +81,8 @@ pub struct ConsolidateReport {
     pub graph: String,
     pub dry_run: bool,
     pub candidates_promoted: usize,
+    #[serde(default)]
+    pub candidates_corroborated: usize,
     pub candidates_merged: usize,
     pub duplicate_clusters_merged: usize,
     pub duplicates_superseded: usize,
@@ -526,6 +528,9 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
         let should_promote = sessions.len() >= threshold;
 
         if should_promote || !extra_sessions.is_empty() {
+            if !extra_sessions.is_empty() {
+                report.candidates_corroborated += 1;
+            }
             for sess in &extra_sessions {
                 if ops.len() >= budget {
                     break;
