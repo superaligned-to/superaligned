@@ -844,6 +844,7 @@ fn never_arrived(err: &str) -> bool {
         "fetch failed",
         "transport send error",
         "request failed",
+        "mcp http ",
         "timed out",
         "-32000",
         "-32001",
@@ -880,6 +881,39 @@ fn lost_save(kind: HarnessKind, out: &str) -> bool {
             && item["tool"] == "batch"
         {
             results.push((item["status"] == "failed").then(|| item["error"].to_string()));
+        }
+        let state = &ev["part"]["state"];
+        if kind == HarnessKind::OpenCode
+            && ev["type"] == "tool_use"
+            && ev["part"]["tool"] == format!("{SERVER}_batch").as_str()
+        {
+            results.push((state["status"] == "error").then(|| state["error"].to_string()));
+        }
+        if kind == HarnessKind::Pi
+            && ev["type"] == "tool_execution_end"
+            && ev["toolName"] == "batch"
+        {
+            results.push((ev["isError"] == true).then(|| ev["result"].to_string()));
+        }
+        if kind == HarnessKind::Goose {
+            for part in ev["message"]["content"].as_array().into_iter().flatten() {
+                let res = &part["toolResult"];
+                if part["toolCall"]["value"]["name"] == format!("{SERVER}__batch").as_str() {
+                    asked.push(part["id"].clone());
+                } else if part["type"] == "toolResponse" && asked.contains(&part["id"]) {
+                    let failed = res["status"] == "error" || res["value"]["isError"] == true;
+                    results.push(failed.then(|| res.to_string()));
+                }
+            }
+        }
+        let data = &ev["data"];
+        if kind == HarnessKind::Copilot {
+            if data["toolName"] == format!("{SERVER}-batch").as_str() {
+                asked.push(data["toolCallId"].clone());
+            } else if ev["type"] == "tool.execution_complete" && asked.contains(&data["toolCallId"])
+            {
+                results.push((data["success"] == false).then(|| data["error"].to_string()));
+            }
         }
         for err in results {
             saved |= err.is_none();
@@ -3799,6 +3833,40 @@ mod tests {
             let item = json!({"id": "i", "type": "mcp_tool_call", "server": "superaligned", "tool": "batch", "error": err.map(|m| json!({"message": m})), "status": status});
             format!("{}\n", json!({"type": "item.completed", "item": item}))
         };
+        let opencode = |id: &str, err: Option<&str>| {
+            let state = err.map_or_else(
+                || json!({"status": "completed", "output": "ok"}),
+                |e| json!({"status": "error", "error": e}),
+            );
+            let part =
+                json!({"type": "tool", "callID": id, "tool": "superaligned_batch", "state": state});
+            format!("{}\n", json!({"type": "tool_use", "part": part}))
+        };
+        let pi = |id: &str, err: Option<&str>| {
+            let result = json!({"content": [{"type": "text", "text": err.unwrap_or("ok")}]});
+            format!(
+                "{}\n",
+                json!({"type": "tool_execution_end", "toolCallId": id, "toolName": "batch", "result": result, "isError": err.is_some()})
+            )
+        };
+        let goose = |id: &str, err: Option<&str>| {
+            let res = match err {
+                None => json!({"status": "success", "value": {"content": [], "isError": false}}),
+                Some(e) if never_arrived(e) => json!({"status": "error", "error": e}),
+                Some(e) => {
+                    json!({"status": "success", "value": {"content": [{"type": "text", "text": e}], "isError": true}})
+                }
+            };
+            let msg = |part: Value| json!({"type": "message", "message": {"content": [part]}});
+            let used = json!({"type": "toolRequest", "id": id, "toolCall": {"status": "success", "value": {"name": "superaligned__batch"}}});
+            let got = json!({"type": "toolResponse", "id": id, "toolResult": res});
+            format!("{}\n{}\n", msg(used), msg(got))
+        };
+        let copilot = |id: &str, err: Option<&str>| {
+            let used = json!({"type": "tool.execution_start", "data": {"toolCallId": id, "toolName": "superaligned-batch"}});
+            let got = json!({"type": "tool.execution_complete", "data": {"toolCallId": id, "success": err.is_none(), "error": err.map(|e| json!({"message": e}))}});
+            format!("{used}\n{got}\n")
+        };
         let away = r#"Error POSTing to endpoint: {"error":"down"}"#;
         let away_codex =
             "tool call error: Transport send error: unexpected server response: HTTP 503";
@@ -3810,6 +3878,10 @@ mod tests {
                 away,
             ),
             (HarnessKind::Codex, &codex, away_codex),
+            (HarnessKind::OpenCode, &opencode, away),
+            (HarnessKind::Pi, &pi, r#"mcp HTTP 503: {"error":"down"}"#),
+            (HarnessKind::Goose, &goose, "-32603: Transport send error"),
+            (HarnessKind::Copilot, &copilot, away_codex),
         ] {
             let run = |errs: &[Option<&str>]| {
                 let out: String = errs
