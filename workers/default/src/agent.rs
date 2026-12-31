@@ -560,6 +560,18 @@ fn copilot_prompt<'a>(program: &Path, prompt: &'a str) -> Cow<'a, str> {
     }
 }
 
+fn no_proxy() -> String {
+    let own = ["no_proxy", "NO_PROXY"]
+        .into_iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .find(|v| !v.trim().is_empty());
+    match own {
+        Some(all) if all.trim() == "*" => all,
+        Some(hosts) => format!("{hosts},127.0.0.1"),
+        None => "127.0.0.1".to_owned(),
+    }
+}
+
 pub fn command(
     kind: HarnessKind,
     bin: Option<&str>,
@@ -806,9 +818,12 @@ pub fn command(
     for k in STRIPPED {
         cmd.env_remove(k);
     }
+    let direct = no_proxy();
     cmd.current_dir(dir)
         .env("PWD", dir)
         .env("ACLP_CONFIG_DIR", dir)
+        .env("NO_PROXY", &direct)
+        .env("no_proxy", &direct)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -833,21 +848,27 @@ fn agent_dir() -> Result<AgentDir, String> {
     Ok(dir)
 }
 
-pub(crate) async fn relayed_harness(
+fn keeps_other_servers_out(kind: HarnessKind) -> Result<(), String> {
+    if matches!(kind, HarnessKind::Antigravity | HarnessKind::Cursor)
+        || (cfg!(windows) && kind == HarnessKind::Goose)
+    {
+        return Err(format!(
+            "{} also loads your own MCP servers, so it cannot learn from a chat in a space; choose another provider with `superaligned config learning`, then run `superaligned doctor --retry`",
+            kind.as_str()
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) async fn closed_harness(
     kind: HarnessKind,
     bin: Option<&str>,
     model: Option<&str>,
     mcp: &Mcp,
     prompt: &str,
 ) -> Result<String, String> {
-    let dir = agent_dir()?;
-    let res = spawn_in_space(kind, bin, model, mcp, prompt, &dir.0).await;
-    if let Some(err) = mcp.calls().lost {
-        return Err(err);
-    }
-    let out = res?;
-    mcp.ended(is_mute(kind, &out));
-    Ok(out)
+    keeps_other_servers_out(kind)?;
+    harness(kind, bin, model, mcp, prompt).await
 }
 
 pub(crate) async fn harness(
@@ -858,16 +879,26 @@ pub(crate) async fn harness(
     prompt: &str,
 ) -> Result<String, String> {
     if mcp.space.is_some() {
-        let own = mcp.fresh();
-        let res = relayed_harness(kind, bin, model, &own, prompt).await;
-        mcp.add_done(own.calls().done);
-        return res;
+        keeps_other_servers_out(kind)?;
     }
     let dir = agent_dir()?;
-    let out = spawn(kind, bin, model, mcp, prompt, &dir.0).await?;
-    if lost_save(kind, &out) {
-        return Err(format!("{} could not save its last batch", kind.as_str()));
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .map_err(|e| format!("bind agent relay: {e}"))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("agent relay address: {e}"))?;
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    let relayed = Mcp::new(&format!("http://{addr}"), Bearer::Key(key.clone()))?;
+    let res = tokio::select! {
+        res = spawn(kind, bin, model, &relayed, prompt, &dir.0) => res,
+        never = crate::space::relay(listener, mcp.clone(), key) => match never {},
+    };
+    if let Some(err) = mcp.calls().lost() {
+        return Err(err.to_owned());
     }
+    let out = res?;
+    mcp.ended(is_mute(kind, &out));
     Ok(out)
 }
 
@@ -884,125 +915,6 @@ fn is_mute(kind: HarnessKind, out: &str) -> bool {
         })
         .next_back();
     last.is_none_or(|t| t.as_str().is_none_or(|t| t.trim().is_empty()))
-}
-
-fn never_arrived(err: &str) -> bool {
-    let lower = err.to_ascii_lowercase();
-    [
-        "error posting to endpoint",
-        "econn",
-        "socket connection",
-        "unable to connect",
-        "fetch failed",
-        "transport send error",
-        "request failed",
-        "mcp http ",
-        "timed out",
-        "-32000",
-        "-32001",
-        "-32603",
-    ]
-    .iter()
-    .any(|k| lower.contains(k))
-}
-
-fn lost_save(kind: HarnessKind, out: &str) -> bool {
-    let batch = format!("mcp__{SERVER}__batch");
-    let mut asked = Vec::new();
-    let mut saved = false;
-    let mut lost = None;
-    for line in out.lines() {
-        let Ok(ev) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        let mut results = Vec::new();
-        if kind == HarnessKind::ClaudeCode {
-            for part in ev["message"]["content"].as_array().into_iter().flatten() {
-                if part["type"] == "tool_use" && part["name"] == batch.as_str() {
-                    asked.push(part["id"].clone());
-                } else if part["type"] == "tool_result" && asked.contains(&part["tool_use_id"]) {
-                    results.push((part["is_error"] == true).then(|| part["content"].to_string()));
-                }
-            }
-        }
-        let item = &ev["item"];
-        if kind == HarnessKind::Codex
-            && ev["type"] == "item.completed"
-            && item["type"] == "mcp_tool_call"
-            && item["server"] == SERVER
-            && item["tool"] == "batch"
-        {
-            results.push((item["status"] == "failed").then(|| item["error"].to_string()));
-        }
-        let state = &ev["part"]["state"];
-        if kind == HarnessKind::OpenCode
-            && ev["type"] == "tool_use"
-            && ev["part"]["tool"] == format!("{SERVER}_batch").as_str()
-        {
-            results.push((state["status"] == "error").then(|| state["error"].to_string()));
-        }
-        if kind == HarnessKind::Pi
-            && ev["type"] == "tool_execution_end"
-            && ev["toolName"] == "batch"
-        {
-            results.push((ev["isError"] == true).then(|| ev["result"].to_string()));
-        }
-        if kind == HarnessKind::Goose {
-            for part in ev["message"]["content"].as_array().into_iter().flatten() {
-                let res = &part["toolResult"];
-                if part["toolCall"]["value"]["name"] == format!("{SERVER}__batch").as_str() {
-                    asked.push(part["id"].clone());
-                } else if part["type"] == "toolResponse" && asked.contains(&part["id"]) {
-                    let failed = res["status"] == "error" || res["value"]["isError"] == true;
-                    results.push(failed.then(|| res.to_string()));
-                }
-            }
-        }
-        let data = &ev["data"];
-        if kind == HarnessKind::Copilot {
-            if data["toolName"] == format!("{SERVER}-batch").as_str() {
-                asked.push(data["toolCallId"].clone());
-            } else if ev["type"] == "tool.execution_complete" && asked.contains(&data["toolCallId"])
-            {
-                results.push((data["success"] == false).then(|| data["error"].to_string()));
-            }
-        }
-        for err in results {
-            saved |= err.is_none();
-            lost = err;
-        }
-    }
-    lost.is_some_and(|e| !saved || never_arrived(&e))
-}
-
-async fn spawn_in_space(
-    kind: HarnessKind,
-    bin: Option<&str>,
-    model: Option<&str>,
-    mcp: &Mcp,
-    prompt: &str,
-    dir: &Path,
-) -> Result<String, String> {
-    if matches!(kind, HarnessKind::Antigravity | HarnessKind::Cursor)
-        || (cfg!(windows) && kind == HarnessKind::Goose)
-    {
-        return Err(format!(
-            "{} also loads your own MCP servers, so it cannot learn from a chat in a space; choose another provider with `superaligned config learning`, then run `superaligned doctor --retry`",
-            kind.as_str()
-        ));
-    }
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .map_err(|e| format!("bind agent relay: {e}"))?;
-    let addr = listener
-        .local_addr()
-        .map_err(|e| format!("agent relay address: {e}"))?;
-    let key = uuid::Uuid::new_v4().simple().to_string();
-    let relayed = Mcp::new(&format!("http://{addr}"), Bearer::Key(key.clone()))?;
-    tokio::select! {
-        res = spawn(kind, bin, model, &relayed, prompt, dir) => res,
-        never = crate::space::relay(listener, mcp.clone(), key) => match never {},
-    }
 }
 
 fn normalize_whitespace(raw: &str) -> String {
@@ -1852,27 +1764,6 @@ fn antigravity_stdin_payload(prompt: &str) -> String {
     line
 }
 
-async fn spawn(
-    kind: HarnessKind,
-    bin: Option<&str>,
-    model: Option<&str>,
-    mcp: &Mcp,
-    prompt: &str,
-    dir: &Path,
-) -> Result<String, String> {
-    if let Some(done) = spawn_once(kind, bin, model, mcp, prompt, dir).await? {
-        return done;
-    }
-    spawn_once(kind, bin, model, mcp, prompt, dir)
-        .await?
-        .unwrap_or_else(|| {
-            Err(format!(
-                "the cloud session changed while {} was running, so its writes may be missing",
-                kind.as_str()
-            ))
-        })
-}
-
 async fn codex_off(
     program: &std::ffi::OsStr,
     token: Option<&str>,
@@ -2008,20 +1899,20 @@ async fn opencode_model(bin: Option<&str>, dir: &Path) -> Result<String, String>
     })
 }
 
-async fn spawn_once(
+async fn spawn(
     kind: HarnessKind,
     bin: Option<&str>,
     model: Option<&str>,
     mcp: &Mcp,
     prompt: &str,
     dir: &Path,
-) -> Result<Option<Result<String, String>>, String> {
+) -> Result<String, String> {
     let name = kind.as_str();
     let own = match model {
         None if kind == HarnessKind::OpenCode => Some(opencode_model(bin, dir).await?),
         _ => None,
     };
-    let token = mcp.token.token_for(TIMEOUT).await?;
+    let token = mcp.token.stored();
     let model = own.as_deref().or(model);
     let mut cmd = command(kind, bin, model, &mcp.url, token.as_deref(), dir)?;
     if kind == HarnessKind::Codex {
@@ -2060,9 +1951,7 @@ async fn spawn_once(
         .await
         .map_err(|_| format!("{name} timed out"))?
         .map_err(|e| format!("wait for {name}: {e}"))?;
-    Ok(mcp.token.is_current(token.as_deref()).then(|| {
-        evaluate_harness_output(name, out.status, &out.stdout, &out.stderr, token.as_deref())
-    }))
+    evaluate_harness_output(name, out.status, &out.stdout, &out.stderr, token.as_deref())
 }
 
 async fn plasma_address(child: &mut Child) -> Result<String, String> {
@@ -2718,6 +2607,7 @@ impl Agent {
         );
         let composite = self.composite_for_graph(graph).await;
         let sys_prompt = prompt_for_extraction(&self.learning, composite.as_ref());
+        let mcp = self.mcp.fresh();
         match &self.provider {
             InferenceProvider::Passthrough | InferenceProvider::Cloud { .. } => Ok(String::new()),
             InferenceProvider::OpenAi {
@@ -2730,7 +2620,7 @@ impl Agent {
                     base_url,
                     model,
                     api_key.as_deref(),
-                    &self.mcp,
+                    &mcp,
                     graph,
                     &sys_prompt,
                     &task,
@@ -2747,7 +2637,7 @@ impl Agent {
                     base_url,
                     model,
                     api_key.as_deref(),
-                    &self.mcp,
+                    &mcp,
                     graph,
                     &sys_prompt,
                     &task,
@@ -2760,11 +2650,11 @@ impl Agent {
                 bin,
             } => {
                 let (bin, model) = (bin.as_deref(), model.as_deref());
-                plasma(bin, model, &self.mcp, graph, &sys_prompt, &task).await
+                plasma(bin, model, &mcp, graph, &sys_prompt, &task).await
             }
             InferenceProvider::Harness { kind, model, bin } => {
                 let prompt = format!("{sys_prompt}\n\n{task}");
-                harness(*kind, bin.as_deref(), model.as_deref(), &self.mcp, &prompt).await
+                harness(*kind, bin.as_deref(), model.as_deref(), &mcp, &prompt).await
             }
         }
     }
@@ -4168,86 +4058,6 @@ esac
     }
 
     #[test]
-    fn a_batch_that_did_not_arrive_is_seen_in_the_stream_of_the_program() {
-        let claude = |id: &str, err: Option<&str>| {
-            let used = json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": "mcp__superaligned__batch", "input": {}}]}});
-            let got = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "is_error": err.is_some(), "content": err.unwrap_or("ok")}]}});
-            format!("{used}\n{got}\n")
-        };
-        let codex = |_: &str, err: Option<&str>| {
-            let status = if err.is_some() { "failed" } else { "completed" };
-            let item = json!({"id": "i", "type": "mcp_tool_call", "server": "superaligned", "tool": "batch", "error": err.map(|m| json!({"message": m})), "status": status});
-            format!("{}\n", json!({"type": "item.completed", "item": item}))
-        };
-        let opencode = |id: &str, err: Option<&str>| {
-            let state = err.map_or_else(
-                || json!({"status": "completed", "output": "ok"}),
-                |e| json!({"status": "error", "error": e}),
-            );
-            let part =
-                json!({"type": "tool", "callID": id, "tool": "superaligned_batch", "state": state});
-            format!("{}\n", json!({"type": "tool_use", "part": part}))
-        };
-        let pi = |id: &str, err: Option<&str>| {
-            let result = json!({"content": [{"type": "text", "text": err.unwrap_or("ok")}]});
-            format!(
-                "{}\n",
-                json!({"type": "tool_execution_end", "toolCallId": id, "toolName": "batch", "result": result, "isError": err.is_some()})
-            )
-        };
-        let goose = |id: &str, err: Option<&str>| {
-            let res = match err {
-                None => json!({"status": "success", "value": {"content": [], "isError": false}}),
-                Some(e) if never_arrived(e) => json!({"status": "error", "error": e}),
-                Some(e) => {
-                    json!({"status": "success", "value": {"content": [{"type": "text", "text": e}], "isError": true}})
-                }
-            };
-            let msg = |part: Value| json!({"type": "message", "message": {"content": [part]}});
-            let used = json!({"type": "toolRequest", "id": id, "toolCall": {"status": "success", "value": {"name": "superaligned__batch"}}});
-            let got = json!({"type": "toolResponse", "id": id, "toolResult": res});
-            format!("{}\n{}\n", msg(used), msg(got))
-        };
-        let copilot = |id: &str, err: Option<&str>| {
-            let used = json!({"type": "tool.execution_start", "data": {"toolCallId": id, "toolName": "superaligned-batch"}});
-            let got = json!({"type": "tool.execution_complete", "data": {"toolCallId": id, "success": err.is_none(), "error": err.map(|e| json!({"message": e}))}});
-            format!("{used}\n{got}\n")
-        };
-        let away = r#"Error POSTing to endpoint: {"error":"down"}"#;
-        let away_codex =
-            "tool call error: Transport send error: unexpected server response: HTTP 503";
-        let wrong = "operations[0]: unknown type";
-        for (kind, line, away) in [
-            (
-                HarnessKind::ClaudeCode,
-                &claude as &dyn Fn(&str, Option<&str>) -> String,
-                away,
-            ),
-            (HarnessKind::Codex, &codex, away_codex),
-            (HarnessKind::OpenCode, &opencode, away),
-            (HarnessKind::Pi, &pi, r#"mcp HTTP 503: {"error":"down"}"#),
-            (HarnessKind::Goose, &goose, "-32603: Transport send error"),
-            (HarnessKind::Copilot, &copilot, away_codex),
-        ] {
-            let run = |errs: &[Option<&str>]| {
-                let out: String = errs
-                    .iter()
-                    .enumerate()
-                    .map(|(i, e)| line(&format!("t{i}"), *e))
-                    .collect();
-                lost_save(kind, &out)
-            };
-            assert!(!run(&[]), "{kind:?}");
-            assert!(!run(&[None]), "{kind:?}");
-            assert!(run(&[Some(away)]), "{kind:?}");
-            assert!(run(&[None, Some(away)]), "{kind:?}");
-            assert!(!run(&[Some(away), None]), "{kind:?}");
-            assert!(run(&[Some(wrong)]), "{kind:?}");
-            assert!(!run(&[None, Some(wrong)]), "{kind:?}");
-        }
-    }
-
-    #[test]
     fn a_program_that_ends_without_a_word_is_seen() {
         let (claude, codex) = (HarnessKind::ClaudeCode, HarnessKind::Codex);
         for (kind, out, mute) in [
@@ -4267,41 +4077,74 @@ esac
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_program_that_exits_well_after_a_lost_batch_has_not_learned() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = std::env::temp_dir().join(format!(
-            "superaligned-agent-lost-ut-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        let bin = dir.join("claude");
-        std::fs::write(
-            &bin,
-            r#"#!/bin/sh
-cat >/dev/null
-echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"mcp__superaligned__batch","input":{}}]}}'
-echo '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"Error POSTing to endpoint: {\"error\":\"down\"}","is_error":true,"tool_use_id":"tu1"}]}}'
-echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
-"#,
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
-            .unwrap_or_else(|e| panic!("{e}"));
-        let bin = bin.to_string_lossy();
-        let res = harness(
+    async fn every_program_saves_through_the_worker_which_sees_what_was_lost() {
+        const SCRIPT: &str = r#"[ "$1 $2" = "features list" ] && exit 0
+case "$*" in *app-server)
+  read -r _ && read -r _ && read -r _
+  echo '{"id":1,"result":{"data":[]}}'
+  exit 0 ;;
+esac
+{ printf '%s\n' "$@"; env; find . -type f -exec cat {} +; } >"$dir/tmp"
+mv "$dir/tmp" "$dir/given"
+while [ ! -e "$dir/called" ]; do sleep 0.02; done
+echo '{"type":"result","result":"Done."}'
+"#;
+        let url = crate::mcp::tests::answering().await;
+        let http = aclp_hooks::http::client().unwrap_or_else(|e| panic!("{e}"));
+        for kind in [
             HarnessKind::ClaudeCode,
-            Some(&bin),
-            None,
-            &mcp(None),
-            "hello",
-        )
-        .await;
-        assert_eq!(
-            res,
-            Err("claude-code could not save its last batch".to_owned())
-        );
-        let _ = std::fs::remove_dir_all(&dir);
+            HarnessKind::Codex,
+            HarnessKind::OpenCode,
+            HarnessKind::Antigravity,
+            HarnessKind::Pi,
+            HarnessKind::Cursor,
+            HarnessKind::Amp,
+            HarnessKind::Goose,
+            HarnessKind::Copilot,
+        ] {
+            for (answers, lost) in [
+                (["ok", "wrong"], false),
+                (["down", "ok"], false),
+                (["ok", "restarting"], true),
+            ] {
+                let dir = program("agent", SCRIPT);
+                let bin = dir.join("agent").to_string_lossy().into_owned();
+                let mcp = Mcp::new(&url, Bearer::Key("own-token".to_owned()))
+                    .unwrap_or_else(|e| panic!("{e}"));
+                let agent = async {
+                    while !dir.join("given").exists() {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    let given = std::fs::read_to_string(dir.join("given")).unwrap_or_default();
+                    assert!(!given.contains("own-token"), "{kind:?}: {given}");
+                    let after = |mark: &str, end: fn(char) -> bool| {
+                        let rest = given.split_once(mark).map_or("", |(_, rest)| rest);
+                        rest.split(end).next().unwrap_or_default().to_owned()
+                    };
+                    let port = after("http://127.0.0.1:", |c| !c.is_ascii_digit());
+                    let mark = match kind {
+                        HarnessKind::Codex | HarnessKind::Pi => "SUPERALIGNED_MCP_TOKEN=",
+                        _ => "Bearer ",
+                    };
+                    let key = after(mark, |c| !c.is_ascii_alphanumeric());
+                    for answer in answers {
+                        let call = json!({"name": "batch", "arguments": {"answer": answer}});
+                        let _ = http
+                            .post(format!("http://127.0.0.1:{port}/mcp"))
+                            .bearer_auth(&key)
+                            .json(&json!({"id": 1, "method": "tools/call", "params": call}))
+                            .send()
+                            .await;
+                    }
+                    let _ = std::fs::write(dir.join("called"), "");
+                };
+                let run = harness(kind, Some(&bin), Some("m"), &mcp, "hello");
+                let (res, ()) = tokio::join!(run, agent);
+                assert!(mcp.calls().saved, "{kind:?}");
+                assert_eq!(res.is_err(), lost, "{kind:?} {answers:?}: {res:?}");
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
     }
 
     #[cfg(unix)]

@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use aclp_hooks::cloud::Bearer;
@@ -31,12 +31,59 @@ pub const TOOLS: [&str; 9] = [
     "emit_event",
 ];
 
+const UNFINISHED: &str = "mcp batch: the program ended before the save was answered";
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Calls {
     pub(crate) done: usize,
     pub(crate) saved: bool,
-    pub(crate) lost: Option<String>,
     pub(crate) mute: bool,
+    begun: usize,
+    open: usize,
+    lost: Option<(usize, String)>,
+}
+
+impl Calls {
+    pub(crate) fn lost(&self) -> Option<&str> {
+        match &self.lost {
+            Some((_, err)) => Some(err),
+            None => (self.open > 0).then_some(UNFINISHED),
+        }
+    }
+}
+
+struct Save<'a> {
+    mcp: &'a Mcp,
+    at: usize,
+    out: Result<bool, String>,
+}
+
+impl<'a> Save<'a> {
+    fn begin(mcp: &'a Mcp) -> Self {
+        let mut calls = mcp.lock();
+        calls.begun += 1;
+        calls.open += 1;
+        Self {
+            mcp,
+            at: calls.begun,
+            out: Err(UNFINISHED.to_owned()),
+        }
+    }
+}
+
+impl Drop for Save<'_> {
+    fn drop(&mut self) {
+        let mut calls = self.mcp.lock();
+        calls.open -= 1;
+        match &self.out {
+            Ok(true) => {
+                calls.saved = true;
+                calls.lost.take_if(|(at, _)| *at < self.at);
+            }
+            Ok(false) => {}
+            Err(err) => calls.lost = Some((calls.begun, err.clone())),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -54,13 +101,23 @@ pub(crate) struct RpcError {
     pub(crate) message: String,
 }
 
-fn is_fatal_rpc_error(err: &RpcError) -> bool {
+fn is_fatal_rpc_error(err: &RpcError, saved: bool) -> bool {
+    if saved && err.data_code.as_deref() == Some("forbidden") {
+        return false;
+    }
     if err.code == Some(-32000) {
         return true;
     }
     if matches!(
         err.data_code.as_deref(),
-        Some("unauthenticated" | "forbidden" | "rate_limited" | "unavailable" | "internal")
+        Some(
+            "unauthenticated"
+                | "forbidden"
+                | "rate_limited"
+                | "unavailable"
+                | "warming"
+                | "internal"
+        )
     ) {
         return true;
     }
@@ -90,41 +147,16 @@ impl Mcp {
         }
     }
 
-    pub(crate) fn calls(&self) -> Calls {
-        self.calls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+    fn lock(&self) -> MutexGuard<'_, Calls> {
+        self.calls.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn add_done(&self, n: usize) {
-        self.calls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .done += n;
+    pub(crate) fn calls(&self) -> Calls {
+        self.lock().clone()
     }
 
     pub(crate) fn ended(&self, mute: bool) {
-        self.calls
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .mute = mute;
-    }
-
-    fn count(&self, name: &str, out: &Result<(String, bool), String>) {
-        let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
-        let save = name == "batch";
-        match out {
-            Ok((_, true)) => {
-                calls.done += 1;
-                if save {
-                    calls.saved = true;
-                    calls.lost = None;
-                }
-            }
-            Err(e) if save => calls.lost = Some(e.clone()),
-            _ => {}
-        }
+        self.lock().mute = mute;
     }
 
     #[must_use]
@@ -217,11 +249,17 @@ impl Mcp {
         name: &str,
         args: Value,
     ) -> Result<(String, bool), String> {
+        let mut save = (name == "batch").then(|| Save::begin(self));
         let out = match &self.space {
             Some(id) => space::call(self, id, name, args).await,
             None => self.call_tool(name, args).await,
         };
-        self.count(name, &out);
+        if let Ok((_, true)) = out {
+            self.lock().done += 1;
+        }
+        if let Some(save) = &mut save {
+            save.out = out.as_ref().map(|(_, ok)| *ok).map_err(Clone::clone);
+        }
         out
     }
 
@@ -236,7 +274,7 @@ impl Mcp {
         let params = json!({"name": name, "arguments": args});
         let res = match self.rpc("tools/call", params).await? {
             Ok(r) => r,
-            Err(e) if is_fatal_rpc_error(&e) => {
+            Err(e) if is_fatal_rpc_error(&e, self.calls().saved) => {
                 return Err(format!("mcp {name}: {}", e.message));
             }
             Err(e) => return Ok((format!("error: {}", e.message), false)),
@@ -278,7 +316,7 @@ impl Mcp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
@@ -402,5 +440,105 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("expected Ok tool error text: {e}"));
         assert_eq!(not_found, ("error: node missing".to_owned(), false));
+    }
+
+    pub(crate) async fn answering() -> String {
+        let answer = async |Json(req): Json<Value>| {
+            let error = |code: i64, kind: &str, text: &str| {
+                let err = json!({"code": code, "message": text, "data": {"code": kind}});
+                (
+                    StatusCode::OK,
+                    Json(json!({"jsonrpc": "2.0", "id": req["id"], "error": err})),
+                )
+            };
+            match req["params"]["arguments"]["answer"]
+                .as_str()
+                .unwrap_or_default()
+            {
+                "down" => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({"error": "down"})),
+                ),
+                "restarting" => error(-32603, "unavailable", "the store is restarting"),
+                "warming" => error(-32603, "warming", "the store starts"),
+                "wrong" => error(-32602, "invalid_request", "operations[0]: unknown type"),
+                "closed" => error(-32001, "forbidden", "lifecycle scope required"),
+                late => {
+                    if late == "late" {
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                    }
+                    let is_error = late == "refused";
+                    let res =
+                        json!({"content": [{"type": "text", "text": "x"}], "isError": is_error});
+                    (
+                        StatusCode::OK,
+                        Json(json!({"jsonrpc": "2.0", "id": req["id"], "result": res})),
+                    )
+                }
+            }
+        };
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("bind: {e}"));
+        let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, Router::new().route("/mcp", post(answer))).await;
+        });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn a_save_is_lost_only_when_the_server_did_not_take_it_and_no_later_one_went_through() {
+        let url = answering().await;
+        for (answers, lost) in [
+            (vec![], None),
+            (vec!["ok"], None),
+            (vec!["wrong"], None),
+            (vec!["refused"], None),
+            (vec!["ok", "wrong"], None),
+            (vec!["ok", "closed"], None),
+            (vec!["down", "ok"], None),
+            (vec!["restarting", "wrong", "ok"], None),
+            (vec!["down"], Some("HTTP 503")),
+            (vec!["ok", "restarting"], Some("restarting")),
+            (vec!["ok", "warming"], Some("starts")),
+            (vec!["restarting", "wrong"], Some("restarting")),
+            (vec!["closed"], Some("lifecycle scope")),
+        ] {
+            let mcp = Mcp::new(&url, Bearer::None).unwrap_or_else(|e| panic!("{e}"));
+            for answer in &answers {
+                let _ = mcp.call_checked("batch", json!({"answer": answer})).await;
+            }
+            let _ = mcp.call_checked("search", json!({"answer": "down"})).await;
+            let calls = mcp.calls();
+            assert_eq!(calls.saved, answers.contains(&"ok"), "{answers:?}");
+            assert_eq!(calls.lost().is_some(), lost.is_some(), "{answers:?}");
+            let err = calls.lost().unwrap_or_default();
+            assert!(err.contains(lost.unwrap_or_default()), "{answers:?}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_save_that_ran_beside_a_lost_one_or_was_given_up_does_not_hide_the_loss() {
+        let url = answering().await;
+        let mcp = Mcp::new(&url, Bearer::None).unwrap_or_else(|e| panic!("{e}"));
+        let batch = |answer: &str| mcp.call_checked("batch", json!({"answer": answer}));
+        let (slow, down) = tokio::join!(batch("late"), batch("down"));
+        assert!(slow.is_ok() && down.is_err());
+        assert!(mcp.calls().saved && mcp.calls().lost().is_some());
+        let _ = batch("ok").await;
+        assert!(mcp.calls().lost().is_none());
+
+        let mut late = Box::pin(batch("late"));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut late)
+                .await
+                .is_err()
+        );
+        assert_eq!(mcp.calls().lost(), Some(UNFINISHED));
+        drop(late);
+        assert_eq!(mcp.calls().lost(), Some(UNFINISHED));
+        let _ = batch("ok").await;
+        assert!(mcp.calls().lost().is_none());
     }
 }

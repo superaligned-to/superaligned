@@ -300,7 +300,7 @@ async fn the_graph_tools_client_shares_the_session() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn an_agent_gets_a_lasting_token_and_runs_again_when_that_token_is_replaced() {
+async fn an_agent_never_sees_the_session_and_goes_on_after_a_new_login() {
     use std::os::unix::fs::PermissionsExt as _;
 
     use superaligned_worker::buffer::Buffer;
@@ -314,13 +314,12 @@ for arg; do
   case $arg in *mcp.json) { cat "$arg"; echo; } >>"$dir/started" ;; esac
 done
 while [ ! -e "$dir/finish" ]; do sleep 0.02; done
-echo '{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"HTTP 401"}]}}'
 echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
 "#;
     let (url, cloud) = cloud().await;
     let home = home();
-    cloud.accept("short");
-    sign_in(&home, &url, "short", now_secs() + 600);
+    cloud.accept("first");
+    sign_in(&home, &url, "first", now_secs() + 3600);
     let bin = home.join("claude");
     std::fs::write(&bin, AGENT).unwrap_or_else(|e| panic!("{e}"));
     std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
@@ -341,24 +340,55 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     buf.push("s1", turn).unwrap_or_else(|e| panic!("{e}"));
     let started = home.join("started");
 
-    let rotate = async {
+    let agent = async {
         while !std::fs::read_to_string(&started).is_ok_and(|s| s.ends_with('\n')) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        let next = cfg.token.token(Some("refreshed-1")).await;
+        let raw = std::fs::read_to_string(&started).unwrap_or_default();
+        let given: Value = serde_json::from_str(&raw).unwrap_or_default();
+        let server = &given["mcpServers"]["superaligned"];
+        let http = aclp_hooks::http::client().unwrap_or_else(|e| panic!("{e}"));
+        let save = async || {
+            let call = json!({"name": "batch", "arguments": {}});
+            let res = http
+                .post(server["url"].as_str().unwrap_or_default())
+                .header(
+                    "authorization",
+                    server["headers"]["Authorization"]
+                        .as_str()
+                        .unwrap_or_default(),
+                )
+                .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}))
+                .send()
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            let doc: Value = res.json().await.unwrap_or_default();
+            assert_eq!(doc["result"]["isError"], false, "{doc}");
+        };
+        cloud.sent();
+        save().await;
+        cloud.accept("second");
+        sign_in(&home, &url, "second", now_secs() + 3600);
+        save().await;
+        cloud.accept("ended-elsewhere");
+        save().await;
         std::fs::write(home.join("finish"), "").unwrap_or_else(|e| panic!("{e}"));
-        next
+        cloud.sent()
     };
-    let run = async { tokio::join!(flush(&worker, &buf, Duration::ZERO), rotate) };
-    let rotated = tokio::time::timeout(Duration::from_secs(30), run).await;
-    assert!(rotated.is_ok_and(|(_, next)| next == Ok(Some("refreshed-2".to_owned()))));
+    let run = async { tokio::join!(flush(&worker, &buf, Duration::ZERO), agent) };
+    let (_, sent) = tokio::time::timeout(Duration::from_secs(30), run)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        sent,
+        ["first", "second", "second", "refreshed-1"].map(|t| format!("Bearer {t}"))
+    );
     assert_eq!(buf.pending(), 0);
     let runs = std::fs::read_to_string(&started).unwrap_or_default();
-    let given: Vec<&str> = runs
-        .lines()
-        .filter_map(|l| l.split_once("Bearer ")?.1.split('"').next())
-        .collect();
-    assert_eq!(given, ["refreshed-1", "refreshed-2"]);
+    assert_eq!(runs.lines().count(), 1);
+    for token in ["first", "second", "refreshed"] {
+        assert!(!runs.contains(token), "{runs}");
+    }
     let _ = std::fs::remove_dir_all(&home);
 }
 

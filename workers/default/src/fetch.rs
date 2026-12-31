@@ -11,7 +11,7 @@ use tokio::task::JoinHandle;
 
 use crate::agent::{
     ANTHROPIC_VERSION, CHECK, anthropic_messages_url, anthropic_with_prompt, chat_with_prompt,
-    is_paused, out_of_credit, parse_secs, redact_secrets, relayed_harness, task,
+    closed_harness, is_paused, out_of_credit, parse_secs, redact_secrets, task,
 };
 use crate::check::describe;
 use crate::concurrency::{is_throttle_error, is_usage_limit};
@@ -571,7 +571,7 @@ impl<'a> Fetch<'a> {
             }
             InferenceProvider::Harness { kind, model, bin } => {
                 let prompt = format!("{}\n\n{}", a.system, a.task);
-                relayed_harness(*kind, bin.as_deref(), model.as_deref(), mcp, &prompt).await
+                closed_harness(*kind, bin.as_deref(), model.as_deref(), mcp, &prompt).await
             }
             _ => Err("no model".to_owned()),
         }
