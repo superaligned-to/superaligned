@@ -11,20 +11,21 @@ All notable changes to Superaligned. Generated from conventional commits with `g
 
 ### Changes
 
-- **worker:** When the worker learns with an agent program, that program gets only the memory tools for the run: no shell, no files, no skills and no other MCP servers. This holds for Claude Code, Codex, OpenCode, Pi, Goose, Copilot and Plasma. For Cursor, Antigravity and Amp it is set up the same way but not yet seen in a run with an account, and `superaligned-worker --check` says so for Amp
-- **worker:** OpenCode learns with the model you chose, in its configuration or last in its model list. The worker stops with a clear message when there is none
+- **worker:** When the worker learns with Claude Code, Codex, OpenCode, Pi, Goose, Copilot or Plasma, that program gets only the memory tools for the run: no shell, no files and no other MCP servers. Goose can still read the skills on your computer, and OpenCode and Pi your own rule files
+- **worker:** Cursor, Antigravity and Amp are told to use no shell and no files. This is not yet seen in a run with an account. Cursor still reaches your own MCP servers, Antigravity the tools that you always allow, and Amp the tools on its own servers
+- **worker:** OpenCode learns with the model in your configuration, or else with the one of your newest session. The worker stops with a clear message when there is none
 - **cli:** The learning options have the same names as the settings
 - **logs:** Service logs have a size limit and a time on every line, and a successful read is no longer logged
 
 ### Fixes
 
-- **worker:** Sessions wait while the memory server is stopped, restarting or offline, and are learned once it is back. Before, a session could count as learned in that time although nothing was saved
+- **worker:** Sessions wait when the memory server is stopped, restarting or offline before their run starts, and are learned once it is back. Before, a session could count as learned in that time although nothing was saved
 - **worker:** Sessions also wait while the network is away, and failed ones are tried again
 - **worker:** A session counts as learned only when a save went through or the model had nothing to save, with every program
-- **worker:** When a save of a session never arrives, the worker tries the session three times and then sets it aside, so the other sessions go on
+- **worker:** When a save of a session never arrives, also because the server went away during the run, the worker tries the session three times and then sets it aside, so the other sessions go on
 - **worker:** A path to a picture in a session no longer attaches that picture with Copilot and Goose
 - **worker:** A prompt says when memory was not available for it
-- **worker:** Run folders are readable only by you, and those that a stopped run left behind are removed after a day
+- **worker:** Run folders are readable only by you on macOS and Linux. Those that a stopped run left behind are removed after a day, when the worker starts
 - **worker:** The background worker changes an existing playbook without dropping the properties it does not mention
 - **playbooks:** A playbook counts one outcome per session, so its "VERIFIED" number no longer grows when the same session is reported again
 - **playbooks:** Replacing the properties of a playbook keeps its success and failure counts, last check time and last agent
