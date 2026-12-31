@@ -242,7 +242,10 @@ async fn setup_preserves_existing_routing_tables_and_tokens() {
     assert!(raw2.contains("allow_dm_in_groups = false"), "{raw2}");
     assert!(raw2.contains("provider = \"openai\""), "{raw2}");
 
-    let bak = format!("{}.memory-bak", wpath.display());
+    let bak = format!(
+        "{}.memory-bak",
+        crate::harness::aclp::worker_config_path(&sys.home).display()
+    );
     assert!(!Path::new(&bak).exists());
     let moved = run_worker(&strs(&["setup", "--provider", "codex"]), None, &sys).await;
     assert_eq!(moved.exit_code, 0, "{:?}", moved.err);
