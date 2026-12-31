@@ -51,37 +51,58 @@ pub fn is_usage_limit(err: &str) -> bool {
         .is_some_and(|(_, rest)| rest.split_whitespace().take(3).any(|w| w == "limit"))
 }
 
+fn is_away(lower: &str) -> bool {
+    if ["mcp initialize: timed out", "mcp tools/list: timed out"].contains(&lower) {
+        return true;
+    }
+    let is_ours = |what: &str| {
+        (what.starts_with("mcp ") && what.ends_with(": "))
+            || ["llm returned ", "anthropic returned "].contains(&what)
+    };
+    let status = match lower.split_once("http ") {
+        Some((what, rest)) if is_ours(what) => rest.get(..3),
+        _ => lower
+            .strip_prefix("apply: ")
+            .and_then(|rest| rest.strip_suffix(')')?.rsplit_once("(status "))
+            .map(|(_, status)| status),
+    };
+    matches!(status, Some("502" | "503" | "504"))
+}
+
 #[must_use]
 pub fn is_unreachable(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
-    has_any(
-        &lower,
-        &[
-            "error sending request",
-            "unable to connect",
-            "failed to connect",
-            "connection error",
-            "connection refused",
-            "connection reset",
-            "network is unreachable",
-            "network is down",
-            "no route to host",
-            "fetch failed",
-            "getaddrinfo",
-            "enotfound",
-            "econnrefused",
-            "econnreset",
-            "etimedout",
-            "eai_again",
-            "dns error",
-            "failed to lookup address",
-            "could not resolve host",
-            "internet connection",
-            "os error 1005",
-            "os error 1006",
-            "os error 1100",
-        ],
-    ) || (lower.contains("transport failure") && !lower.contains("(status "))
+    is_away(&lower)
+        || has_any(
+            &lower,
+            &[
+                "error sending request",
+                "unable to connect",
+                "failed to connect",
+                "connection error",
+                "connection refused",
+                "connection reset",
+                "connection closed before message completed",
+                "network is unreachable",
+                "network is down",
+                "no route to host",
+                "fetch failed",
+                "getaddrinfo",
+                "enotfound",
+                "econnrefused",
+                "econnreset",
+                "etimedout",
+                "eai_again",
+                "dns error",
+                "failed to lookup address",
+                "could not resolve host",
+                "internet connection",
+                "os error 1005",
+                "os error 1006",
+                "os error 1100",
+            ],
+        )
+        || (lower.contains("transport failure") && !lower.contains("(status "))
 }
 
 #[must_use]
@@ -179,6 +200,13 @@ mod tests {
             "claude-code exited with exit status: 1: API Error: Connection error.",
             "codex exited with exit status: 1: stream disconnected before completion: error sending request for url (https://example.com)",
             "gemini exited with exit status: 1: TypeError: fetch failed",
+            "mcp initialize: HTTP 503 Service Unavailable: {\"error\":\"starting\"}",
+            "mcp batch: HTTP 502 Bad Gateway: ",
+            "llm returned HTTP 504 Gateway Timeout: x",
+            "anthropic returned HTTP 503 Service Unavailable: x",
+            "apply: the service is unavailable: starting (status 503)",
+            "mcp tools/list: timed out",
+            "mcp initialize: connection closed before message completed",
         ] {
             assert!(is_unreachable(msg), "{msg}");
             assert!(!is_signed_out(msg), "{msg}");
@@ -196,6 +224,9 @@ mod tests {
         }
         for msg in [
             "llm request: timed out",
+            "mcp batch: timed out",
+            "mcp batch: HTTP 400 Bad Request: the text says HTTP 503",
+            "claude-code exited with exit status: 1: the text says mcp batch: HTTP 503",
             "codex timed out after 300s",
             "llm returned HTTP 401 Unauthorized: bad key ***",
             "anthropic returned HTTP 500 Internal Server Error: overloaded",

@@ -16,7 +16,7 @@ use tokio::time::Instant;
 
 use crate::buffer::Turn;
 use crate::config::{HarnessKind, InferenceProvider, LearningConfig};
-use crate::mcp::{Mcp, SERVER, TOOLS};
+use crate::mcp::{Calls, Mcp, SERVER, TOOLS};
 use crate::playbooks::{
     CompositeOntology, parse_composite_ontology, render_composite_prompt_section,
 };
@@ -904,6 +904,7 @@ pub(crate) async fn harness(
     if mcp.space.is_some() {
         keeps_other_servers_out(kind)?;
     }
+    mcp.is_up().await?;
     let dir = agent_dir()?;
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -917,10 +918,14 @@ pub(crate) async fn harness(
         res = spawn(kind, bin, model, &relayed, prompt, &dir.0) => res,
         never = crate::space::relay(listener, mcp.clone(), key) => match never {},
     };
-    if let Some(err) = mcp.calls().lost() {
+    let calls = mcp.calls();
+    if let Some(err) = calls.lost() {
         return Err(err.to_owned());
     }
     let out = res?;
+    if let Some(err) = calls.no_tools() {
+        return Err(err.to_owned());
+    }
     mcp.ended(is_mute(kind, &out));
     Ok(out)
 }
@@ -2640,6 +2645,26 @@ impl Agent {
     }
 
     pub async fn run(&self, graph: &str, source: &str, body: &str) -> Result<String, String> {
+        let (out, calls) = self.answer(graph, source, body).await?;
+        if calls.never_asked()
+            && let InferenceProvider::Harness { kind, .. } = &self.provider
+        {
+            let name = kind.as_str();
+            let hint = extract_harness_output_hint(&out, self.mcp.token.stored().as_deref());
+            return Err(hint.map_or_else(
+                || format!("{name} ended without asking for the memory tools"),
+                |hint| format!("{name} failed: {hint}"),
+            ));
+        }
+        Ok(out)
+    }
+
+    pub(crate) async fn answer(
+        &self,
+        graph: &str,
+        source: &str,
+        body: &str,
+    ) -> Result<(String, Calls), String> {
         let task = task(
             graph,
             self.instructions.get(graph).map(String::as_str),
@@ -2698,9 +2723,10 @@ impl Agent {
                 harness(*kind, bin.as_deref(), model.as_deref(), &mcp, &prompt).await
             }
         }?;
-        match mcp.calls().lost() {
+        let calls = mcp.calls();
+        match calls.lost() {
             Some(err) => Err(err.to_owned()),
-            None => Ok(out),
+            None => Ok((out, calls)),
         }
     }
 }
@@ -2771,6 +2797,11 @@ mod tests {
     fn mcp(token: Option<&str>) -> Mcp {
         Mcp::new("http://127.0.0.1:8787/", token.map(str::to_owned).into())
             .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    async fn up() -> Mcp {
+        let url = crate::mcp::tests::answering().await;
+        Mcp::new(&url, Bearer::None).unwrap_or_else(|e| panic!("{e}"))
     }
 
     fn built(kind: HarnessKind, token: Option<&str>) -> (Vec<String>, Envs, PathBuf) {
@@ -3970,11 +4001,14 @@ mod tests {
             uuid::Uuid::new_v4().simple()
         ));
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        let bin = dir.join(name);
-        std::fs::write(&bin, format!("#!/bin/sh\ndir=$(dirname \"$0\")\n{script}"))
+        let text = dir.join("text");
+        std::fs::write(&text, format!("#!/bin/sh\ndir=$(dirname \"$0\")\n{script}"))
+            .and_then(|()| std::fs::set_permissions(&text, std::fs::Permissions::from_mode(0o755)))
             .unwrap_or_else(|e| panic!("{e}"));
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
-            .unwrap_or_else(|e| panic!("{e}"));
+        let copied = std::process::Command::new("cp")
+            .args([&text, &dir.join(name)])
+            .status();
+        assert!(copied.is_ok_and(|s| s.success()));
         dir
     }
 
@@ -4026,7 +4060,7 @@ esac
                 agents[0]["model"] = on(id);
             }
             put("agents", json!(agents));
-            let res = harness(HarnessKind::OpenCode, Some(&bin), named, &mcp(None), "hi").await;
+            let res = harness(HarnessKind::OpenCode, Some(&bin), named, &up().await, "hi").await;
             let args = std::fs::read_to_string(dir.join("args")).unwrap_or_default();
             let args: Vec<String> = args.lines().map(str::to_owned).collect();
             match want {
@@ -4060,7 +4094,7 @@ esac
             put("docs", json!([]));
             put("agents", json!([{"id": "build"}]));
             put("sessions", json!({"data": sessions, "cursor": {}}));
-            let res = harness(HarnessKind::OpenCode, Some(&bin), None, &mcp(None), "hi").await;
+            let res = harness(HarnessKind::OpenCode, Some(&bin), None, &up().await, "hi").await;
             let args = std::fs::read_to_string(dir.join("args")).unwrap_or_default();
             let args: Vec<String> = args.lines().map(str::to_owned).collect();
             assert_eq!(res.is_ok(), want.is_some(), "{res:?}");
@@ -4115,7 +4149,7 @@ esac
                 format!("{at}/gone.png https://example.com/a.png"),
             ),
         ] {
-            let res = harness(HarnessKind::Goose, Some(&bin), None, &mcp(None), &text).await;
+            let res = harness(HarnessKind::Goose, Some(&bin), None, &up().await, &text).await;
             assert!(res.is_ok(), "{res:?}");
             let raw = std::fs::read_to_string(dir.join("recipe")).unwrap_or_default();
             let recipe: Value = serde_json::from_str(&raw).unwrap_or_default();
@@ -4134,7 +4168,7 @@ esac
         );
         let bin = dir.join("copilot").to_string_lossy().into_owned();
         let text = "@/a/b.png @c/../../../a.png @c\u{85}/../a.png @types/node rob@example.com";
-        let res = harness(HarnessKind::Copilot, Some(&bin), None, &mcp(None), text).await;
+        let res = harness(HarnessKind::Copilot, Some(&bin), None, &up().await, text).await;
         assert!(res.is_ok(), "{res:?}");
         assert_eq!(
             std::fs::read_to_string(dir.join("text")).unwrap_or_default(),
@@ -4162,9 +4196,7 @@ esac
     }
 
     #[cfg(unix)]
-    #[tokio::test]
-    async fn every_program_saves_through_the_worker_which_sees_what_was_lost() {
-        const SCRIPT: &str = r#"[ "$1 $2" = "features list" ] && exit 0
+    const PROGRAM: &str = r#"[ "$1 $2" = "features list" ] && exit 0
 case "$*" in *app-server)
   read -r _ && read -r _ && read -r _
   echo '{"id":1,"result":{"data":[]}}'
@@ -4175,6 +4207,154 @@ mv "$dir/tmp" "$dir/given"
 while [ ! -e "$dir/called" ]; do sleep 0.02; done
 echo '{"type":"result","result":"Done."}'
 "#;
+
+    fn ask(method: &str, answer: &str) -> Value {
+        let params = json!({"name": "batch", "arguments": {"answer": answer}});
+        json!({"id": 1, "method": method, "params": params})
+    }
+
+    #[cfg(unix)]
+    async fn ask_relay(http: &reqwest::Client, kind: HarnessKind, dir: &Path, asks: &[Value]) {
+        while !dir.join("given").exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let given = std::fs::read_to_string(dir.join("given")).unwrap_or_default();
+        assert!(!given.contains("own-token"), "{kind:?}: {given}");
+        let after = |mark: &str, end: fn(char) -> bool| {
+            let rest = given.split_once(mark).map_or("", |(_, rest)| rest);
+            rest.split(end).next().unwrap_or_default().to_owned()
+        };
+        let port = after("http://127.0.0.1:", |c| !c.is_ascii_digit());
+        let mark = match kind {
+            HarnessKind::Codex | HarnessKind::Pi => "SUPERALIGNED_MCP_TOKEN=",
+            _ => "Bearer ",
+        };
+        let key = after(mark, |c| !c.is_ascii_alphanumeric());
+        for ask in asks {
+            let _ = http
+                .post(format!("http://127.0.0.1:{port}/mcp"))
+                .bearer_auth(&key)
+                .json(ask)
+                .send()
+                .await;
+        }
+        let _ = std::fs::write(dir.join("called"), "");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_run_without_the_memory_tools_is_no_learned_session() {
+        let up = crate::mcp::tests::answering().await;
+        let http = aclp_hooks::http::client().unwrap_or_else(|e| panic!("{e}"));
+        let (hello, list) = ("initialize", "tools/list");
+        for (asks, lost) in [
+            (vec![ask(hello, "down")], Some("503")),
+            (vec![ask(hello, ""), ask(list, "down")], Some("503")),
+            (vec![ask(hello, ""), ask(list, "odd")], Some("hello")),
+            (
+                vec![ask(list, "restarting")],
+                Some("mcp tools/list: HTTP 503: the store"),
+            ),
+            (
+                vec![ask(hello, "")],
+                Some("without asking for the memory tools"),
+            ),
+            (vec![], Some("without asking for the memory tools")),
+            (
+                vec![ask(hello, "down"), ask(list, "down"), ask(list, "")],
+                None,
+            ),
+            (vec![ask(list, "down"), ask("tools/call", "ok")], None),
+            (vec![ask(list, ""), ask(list, "down")], None),
+        ] {
+            let dir = program("agent", PROGRAM);
+            let kind = HarnessKind::ClaudeCode;
+            let provider = InferenceProvider::Harness {
+                kind,
+                model: None,
+                bin: Some(dir.join("agent").to_string_lossy().into_owned()),
+            };
+            let mcp = Mcp::new(&up, Bearer::None).unwrap_or_else(|e| panic!("{e}"));
+            let agent =
+                Agent::new(provider, mcp, BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
+            let run = agent.run("g", "source", "text");
+            let (res, ()) = tokio::join!(run, ask_relay(&http, kind, &dir, &asks));
+            match lost {
+                Some(why) => {
+                    assert!(
+                        res.as_ref().is_err_and(|e| e.contains(why)),
+                        "{why}: {res:?}"
+                    );
+                }
+                None => assert!(res.is_ok(), "{asks:?}: {res:?}"),
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_own_error_of_a_program_comes_before_the_missing_tools() {
+        const END: &str = r#"echo '{"type":"result","result":"Done."}'"#;
+        let up = up().await;
+        let http = aclp_hooks::http::client().unwrap_or_else(|e| panic!("{e}"));
+        for (end, asks, want) in [
+            (
+                "echo 'Not logged in' >&2; exit 1",
+                vec![ask("tools/list", "down")],
+                "claude-code exited with exit status: 1: Not logged in",
+            ),
+            (
+                "echo 'Not logged in'",
+                vec![],
+                "claude-code failed: Not logged in",
+            ),
+        ] {
+            assert!(PROGRAM.contains(END));
+            let dir = program("agent", &PROGRAM.replace(END, end));
+            let kind = HarnessKind::ClaudeCode;
+            let provider = InferenceProvider::Harness {
+                kind,
+                model: None,
+                bin: Some(dir.join("agent").to_string_lossy().into_owned()),
+            };
+            let agent =
+                Agent::new(provider, up.clone(), BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
+            let run = agent.run("g", "source", "text");
+            let (res, ()) = tokio::join!(run, ask_relay(&http, kind, &dir, &asks));
+            assert_eq!(res, Err(want.to_owned()));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn no_program_starts_while_the_memory_server_is_away() {
+        let dir = program("agent", ">\"$dir/given\"\n");
+        let bin = dir.join("agent").to_string_lossy().into_owned();
+        let mcp = Mcp::new("http://127.0.0.1:1", Bearer::None).unwrap_or_else(|e| panic!("{e}"));
+        let res = harness(HarnessKind::ClaudeCode, Some(&bin), None, &mcp, "hello").await;
+        assert!(res.is_err_and(|e| e.starts_with("mcp initialize: ")));
+        assert!(!dir.join("given").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_memory_server_that_never_answers_counts_as_away() {
+        let silent = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let addr = silent.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        let mcp =
+            Mcp::new(&format!("http://{addr}"), Bearer::None).unwrap_or_else(|e| panic!("{e}"));
+        let bin = Some("./no-such-agent");
+        let res = harness(HarnessKind::ClaudeCode, bin, None, &mcp, "hello").await;
+        assert!(res.is_err_and(|e| crate::concurrency::is_unreachable(&e)));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn every_program_saves_through_the_worker_which_sees_what_was_lost() {
         let url = crate::mcp::tests::answering().await;
         let http = aclp_hooks::http::client().unwrap_or_else(|e| panic!("{e}"));
         for kind in [
@@ -4193,37 +4373,12 @@ echo '{"type":"result","result":"Done."}'
                 (["down", "ok"], false),
                 (["ok", "restarting"], true),
             ] {
-                let dir = program("agent", SCRIPT);
+                let dir = program("agent", PROGRAM);
                 let bin = dir.join("agent").to_string_lossy().into_owned();
                 let mcp = Mcp::new(&url, Bearer::Key("own-token".to_owned()))
                     .unwrap_or_else(|e| panic!("{e}"));
-                let agent = async {
-                    while !dir.join("given").exists() {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                    }
-                    let given = std::fs::read_to_string(dir.join("given")).unwrap_or_default();
-                    assert!(!given.contains("own-token"), "{kind:?}: {given}");
-                    let after = |mark: &str, end: fn(char) -> bool| {
-                        let rest = given.split_once(mark).map_or("", |(_, rest)| rest);
-                        rest.split(end).next().unwrap_or_default().to_owned()
-                    };
-                    let port = after("http://127.0.0.1:", |c| !c.is_ascii_digit());
-                    let mark = match kind {
-                        HarnessKind::Codex | HarnessKind::Pi => "SUPERALIGNED_MCP_TOKEN=",
-                        _ => "Bearer ",
-                    };
-                    let key = after(mark, |c| !c.is_ascii_alphanumeric());
-                    for answer in answers {
-                        let call = json!({"name": "batch", "arguments": {"answer": answer}});
-                        let _ = http
-                            .post(format!("http://127.0.0.1:{port}/mcp"))
-                            .bearer_auth(&key)
-                            .json(&json!({"id": 1, "method": "tools/call", "params": call}))
-                            .send()
-                            .await;
-                    }
-                    let _ = std::fs::write(dir.join("called"), "");
-                };
+                let asks = answers.map(|answer| ask("tools/call", answer));
+                let agent = ask_relay(&http, kind, &dir, &asks);
                 let run = harness(kind, Some(&bin), Some("m"), &mcp, "hello");
                 let (res, ()) = tokio::join!(run, agent);
                 assert!(mcp.calls().saved, "{kind:?}");
@@ -4570,6 +4725,7 @@ exec sleep 600
 
     #[tokio::test]
     async fn an_agent_that_loads_the_servers_of_the_user_does_not_start_for_a_space() {
+        let up = up().await;
         for kind in [
             HarnessKind::ClaudeCode,
             HarnessKind::Codex,
@@ -4583,7 +4739,7 @@ exec sleep 600
         ] {
             let is_open = matches!(kind, HarnessKind::Antigravity | HarnessKind::Cursor)
                 || (cfg!(windows) && kind == HarnessKind::Goose);
-            for (mcp, refused) in [(mcp(None), false), (mcp(None).in_space("A"), is_open)] {
+            for (mcp, refused) in [(up.clone(), false), (up.in_space("A"), is_open)] {
                 let res = harness(kind, Some("./no-such-agent"), None, &mcp, "hello").await;
                 let err = res.err().unwrap_or_default();
                 assert_eq!(err.contains("in a space"), refused, "{err}");

@@ -445,7 +445,13 @@ mod learning {
 
     async fn serve_learn() -> (String, Arc<Learn>) {
         let learn = Arc::new(Learn::default());
-        let app = Router::new().fallback(take).with_state(Arc::clone(&learn));
+        let app = Router::new()
+            .route(
+                "/mcp",
+                axum::routing::post(async || Json(json!({"result": {}}))),
+            )
+            .fallback(take)
+            .with_state(Arc::clone(&learn));
         let l = TcpListener::bind("127.0.0.1:0")
             .await
             .unwrap_or_else(|e| panic!("{e}"));

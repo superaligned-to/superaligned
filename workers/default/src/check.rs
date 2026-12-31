@@ -95,9 +95,9 @@ async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
     if w.agent.provider == InferenceProvider::Passthrough {
         return Ok(format!("graph tools reachable at {}", w.agent.mcp.url));
     }
-    let out = w
+    let (out, _) = w
         .agent
-        .run(graph, "This is a connectivity check.", CHECK)
+        .answer(graph, "This is a connectivity check.", CHECK)
         .await?;
     let Some(tool) = SCHEMA_TOOLS
         .iter()

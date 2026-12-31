@@ -42,6 +42,7 @@ pub(crate) struct Calls {
     open: usize,
     lost: Option<(usize, String)>,
     refused: Option<String>,
+    tools: Option<Result<(), String>>,
 }
 
 impl Calls {
@@ -53,6 +54,15 @@ impl Calls {
             return Some(UNFINISHED);
         }
         self.refused.as_deref().filter(|_| !self.saved)
+    }
+
+    pub(crate) fn no_tools(&self) -> Option<&str> {
+        let err = self.tools.as_ref()?.as_ref().err()?;
+        (!self.saved).then_some(err)
+    }
+
+    pub(crate) fn never_asked(&self) -> bool {
+        self.tools.is_none() && self.done == 0
     }
 }
 
@@ -103,6 +113,14 @@ pub(crate) struct RpcError {
     pub(crate) code: Option<i64>,
     pub(crate) data_code: Option<String>,
     pub(crate) message: String,
+}
+
+fn failure(what: &str, err: &RpcError) -> String {
+    let status = match err.data_code.as_deref() {
+        Some("unavailable" | "warming") => "HTTP 503: ",
+        _ => "",
+    };
+    format!("mcp {what}: {status}{}", err.message)
 }
 
 fn is_fatal_rpc_error(err: &RpcError, saved: bool) -> bool {
@@ -182,6 +200,40 @@ impl Mcp {
         method: &str,
         params: Value,
     ) -> Result<Result<Value, RpcError>, String> {
+        let res = self.send(method, params).await;
+        let failed = match &res {
+            Ok(Ok(_)) => None,
+            Ok(Err(err)) => Some(failure(method, err)),
+            Err(err) => Some(err.clone()),
+        };
+        let mut calls = self.lock();
+        match (method, failed) {
+            ("tools/list", None) => calls.tools = Some(Ok(())),
+            ("tools/list" | "initialize", Some(err)) if calls.tools != Some(Ok(())) => {
+                calls.tools = Some(Err(err));
+            }
+            _ => {}
+        }
+        drop(calls);
+        res
+    }
+
+    pub(crate) async fn is_up(&self) -> Result<(), String> {
+        self.token.token(None).await?;
+        let hello = json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "superaligned-worker", "version": env!("CARGO_PKG_VERSION")},
+        });
+        for (method, params) in [("initialize", hello), ("tools/list", json!({}))] {
+            if let Err(err) = self.send(method, params).await? {
+                return Err(failure(method, &err));
+            }
+        }
+        Ok(())
+    }
+
+    async fn send(&self, method: &str, params: Value) -> Result<Result<Value, RpcError>, String> {
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
         let req = self.http.post(&self.url).json(&body);
         let sent = self.token.send(req).await;
@@ -236,7 +288,7 @@ impl Mcp {
     pub async fn tools_for(&self, graph: &str) -> Result<Vec<Value>, String> {
         let res = match self.rpc("tools/list", json!({"graph": graph})).await? {
             Ok(r) => r,
-            Err(e) => return Err(format!("mcp tools/list: {}", e.message)),
+            Err(e) => return Err(failure("tools/list", &e)),
         };
         Ok(res
             .get("tools")
@@ -283,7 +335,7 @@ impl Mcp {
         let res = match self.rpc("tools/call", params).await? {
             Ok(r) => r,
             Err(e) if is_fatal_rpc_error(&e, self.calls().saved) => {
-                return Err(format!("mcp {name}: {}", e.message));
+                return Err(failure(name, &e));
             }
             Err(e) => return Ok((format!("error: {}", e.message), false)),
         };
@@ -467,6 +519,7 @@ pub(crate) mod tests {
                     StatusCode::SERVICE_UNAVAILABLE,
                     Json(json!({"error": "down"})),
                 ),
+                "odd" => (StatusCode::OK, Json(json!("hello"))),
                 "restarting" => error(-32603, "unavailable", "the store is restarting"),
                 "warming" => error(-32603, "warming", "the store starts"),
                 "wrong" => error(-32602, "invalid_request", "operations[0]: unknown type"),
@@ -510,7 +563,10 @@ pub(crate) mod tests {
             (vec!["down", "ok"], None),
             (vec!["restarting", "wrong", "ok"], None),
             (vec!["down"], Some("HTTP 503")),
-            (vec!["ok", "restarting"], Some("restarting")),
+            (
+                vec!["ok", "restarting"],
+                Some("HTTP 503: the store is restarting"),
+            ),
             (vec!["ok", "warming"], Some("starts")),
             (vec!["restarting", "wrong"], Some("restarting")),
             (vec!["closed"], Some("lifecycle scope")),

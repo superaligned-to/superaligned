@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -36,6 +36,7 @@ struct Mock {
     tools: Arc<Mutex<Vec<&'static str>>>,
     retry_after: Arc<Mutex<VecDeque<Option<&'static str>>>>,
     seen: Arc<Mutex<Vec<Instant>>>,
+    is_away: Arc<AtomicBool>,
 }
 
 fn lock<T: Clone>(m: &Mutex<T>) -> T {
@@ -44,9 +45,13 @@ fn lock<T: Clone>(m: &Mutex<T>) -> T {
         .unwrap_or_else(|e| panic!("{e}"))
 }
 
-async fn mcp(State(m): State<Mock>, Json(req): Json<Value>) -> Json<Value> {
+async fn mcp(State(m): State<Mock>, Json(req): Json<Value>) -> (StatusCode, Json<Value>) {
+    if m.is_away.load(Ordering::Relaxed) {
+        let body = json!({"error": "starting"});
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(body));
+    }
     let id = req["id"].clone();
-    match req["method"].as_str() {
+    let doc = match req["method"].as_str() {
         Some("tools/list") => {
             if let Ok(mut lp) = m.list_params.lock() {
                 lp.push(req["params"].clone());
@@ -57,6 +62,7 @@ async fn mcp(State(m): State<Mock>, Json(req): Json<Value>) -> Json<Value> {
                 .collect();
             Json(json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tools}}))
         }
+        Some("initialize") => Json(json!({"jsonrpc": "2.0", "id": id, "result": {}})),
         _ => {
             let name = req["params"]["name"]
                 .as_str()
@@ -70,7 +76,8 @@ async fn mcp(State(m): State<Mock>, Json(req): Json<Value>) -> Json<Value> {
                 json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": text}], "isError": false}}),
             )
         }
-    }
+    };
+    (StatusCode::OK, doc)
 }
 
 async fn chat(State(m): State<Mock>, Json(req): Json<Value>) -> Response {
@@ -463,6 +470,69 @@ async fn a_session_waits_for_a_limit_the_network_or_a_sign_in_of_the_agent() {
     }
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn sessions_wait_while_the_memory_server_is_away_and_are_learned_once() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    const AGENT: &str = r#"#!/bin/sh
+cat >/dev/null
+dir=$(dirname "$0")
+echo run >>"$dir/runs"
+for arg; do
+  case $arg in *mcp.json) cfg=$arg ;; esac
+done
+url=$(sed 's/.*"url":"\([^"]*\)".*/\1/' "$cfg")
+key=$(sed 's/.*"Authorization":"\([^"]*\)".*/\1/' "$cfg")
+ask() { curl -s -H "Authorization: $key" -d "$1" "$url" >/dev/null; }
+ask '{"id":1,"method":"tools/list"}'
+ask '{"id":2,"method":"tools/call","params":{"name":"batch","arguments":{"operations":[]}}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
+"#;
+    let m = Mock::default();
+    let url = spawn(&m, Vec::new()).await;
+    let dir = tmp();
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let bin = dir.join("claude");
+    std::fs::write(&bin, AGENT).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let provider = InferenceProvider::Harness {
+        kind: HarnessKind::ClaudeCode,
+        model: None,
+        bin: Some(bin.to_string_lossy().into_owned()),
+    };
+    let buf = Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}"));
+    for s in ["s1", "s2", "s3"] {
+        buf.push(s, turn("t1", "user", "We deploy on Fridays."))
+            .unwrap_or_else(|e| panic!("{e}"));
+    }
+    let w = Worker::new(&cfg(&url, provider, dir.clone())).unwrap_or_else(|e| panic!("{e}"));
+    let later = async || {
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(400)).await;
+        tokio::time::resume();
+        flush(&w, &buf, Duration::from_millis(1)).await;
+    };
+    let runs = || std::fs::read_to_string(dir.join("runs")).map_or(0, |r| r.lines().count());
+
+    m.is_away.store(true, Ordering::Relaxed);
+    for _ in 0..5 {
+        later().await;
+        assert!(buf.on_hold());
+    }
+    assert_eq!((buf.pending(), buf.stats().failed_turns), (3, 0));
+    assert_eq!(runs(), 0);
+
+    m.is_away.store(false, Ordering::Relaxed);
+    for _ in 0..3 {
+        later().await;
+    }
+    assert_eq!((buf.pending(), buf.stats().failed_turns), (0, 0));
+    assert_eq!((runs(), lock(&m.calls).len()), (3, 3));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn a_wait_for_superaligned_is_not_blamed_on_the_provider() {
     use aclp_hooks::cloud::{Bearer, CloudProfile, SESSION_ENDED, save};
@@ -481,7 +551,7 @@ async fn a_wait_for_superaligned_is_not_blamed_on_the_provider() {
     let claude = InferenceProvider::Harness {
         kind: HarnessKind::ClaudeCode,
         model: None,
-        bin: None,
+        bin: Some("./no-such-agent".to_owned()),
     };
     let mut signed_out = cfg(&url, claude, dir.join("ended"));
     signed_out.token = Bearer::following(&dir, &url);
@@ -647,7 +717,7 @@ async fn a_model_learns_each_part_of_a_session_for_its_own_space() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn an_agent_cli_in_a_space_gets_the_relay_and_not_the_server() {
+async fn an_agent_cli_gets_the_relay_and_not_the_server() {
     use std::os::unix::fs::PermissionsExt as _;
 
     const AGENT: &str = r#"#!/bin/sh
@@ -716,16 +786,12 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         done.unwrap_or_else(|e| panic!("{e}"));
-        let is_server = to == format!("{url}/mcp") && auth == "Bearer server-token";
-        assert_eq!(is_server, space.is_none(), "{to}");
-        if space.is_some() {
-            assert!(
-                to.starts_with("http://127.0.0.1:") && !to.starts_with(&url),
-                "{to}"
-            );
-            assert!(auth.len() > 30 && !auth.contains("server-token"));
-            relay = to;
-        }
+        assert!(
+            to.starts_with("http://127.0.0.1:") && !to.starts_with(&url),
+            "{to}"
+        );
+        assert!(auth.len() > 30 && !auth.contains("server-token"));
+        relay = to;
     }
     let calls = lock(&m.calls);
     let tags: Vec<Option<&Value>> = calls

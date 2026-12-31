@@ -1181,6 +1181,8 @@ mod tests {
             let tools = ["batch", "schema_get"]
                 .map(|name| json!({"name": name, "description": name, "inputSchema": {"type": "object"}}));
             json!({"tools": tools})
+        } else if body["method"] == "initialize" {
+            json!({})
         } else {
             f.saw(format!("tool {session} {}", body["params"]["name"]));
             json!({"content": [{"type": "text", "text": "saved"}], "isError": false})
