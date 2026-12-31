@@ -550,7 +550,9 @@ fn without_mentions(text: &str) -> String {
         let is_path = first.is_some_and(|n| "/\\~.\"'$%".contains(n));
         let is_drive = first.is_some_and(|n| n.is_ascii_alphabetic()) && next.next() == Some(':');
         let goes_up = || {
-            let name = rest.split(char::is_whitespace).next();
+            let name = rest
+                .split(|c: char| c.is_whitespace() && c != '\u{85}')
+                .next();
             name.is_some_and(|n| n.contains("/..") || n.contains("\\.."))
         };
         if c == '@' && (is_path || is_drive || goes_up()) {
@@ -4116,12 +4118,12 @@ esac
 "#,
         );
         let bin = dir.join("copilot").to_string_lossy().into_owned();
-        let text = "@/a/b.png @c/../../../a.png @types/node rob@example.com";
+        let text = "@/a/b.png @c/../../../a.png @c\u{85}/../a.png @types/node rob@example.com";
         let res = harness(HarnessKind::Copilot, Some(&bin), None, &mcp(None), text).await;
         assert!(res.is_ok(), "{res:?}");
         assert_eq!(
             std::fs::read_to_string(dir.join("text")).unwrap_or_default(),
-            "@ /a/b.png @ c/../../../a.png @types/node rob@example.com"
+            "@ /a/b.png @ c/../../../a.png @ c\u{85}/../a.png @types/node rob@example.com"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
