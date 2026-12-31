@@ -491,6 +491,7 @@ impl<'a> Fetch<'a> {
             token: Bearer::Key(self.cfg.token.clone()),
             space: None,
             calls: Default::default(),
+            run: crate::mcp::new_id(),
         }
     }
 

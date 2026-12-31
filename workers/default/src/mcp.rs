@@ -108,6 +108,11 @@ pub struct Mcp {
     pub token: Bearer,
     pub(crate) space: Option<String>,
     pub(crate) calls: Arc<Mutex<Calls>>,
+    pub(crate) run: String,
+}
+
+pub(crate) fn new_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
 }
 
 pub(crate) struct RpcError {
@@ -160,12 +165,14 @@ impl Mcp {
             token,
             space: None,
             calls: Arc::default(),
+            run: new_id(),
         })
     }
 
     pub(crate) fn fresh(&self) -> Self {
         Self {
             calls: Arc::default(),
+            run: new_id(),
             ..self.clone()
         }
     }
@@ -333,8 +340,13 @@ impl Mcp {
             return Ok((format!("error: {name} is not available"), false));
         }
         let is_save = name == "batch";
-        if is_save && args["idempotency_key"].is_null() && args.is_object() {
-            args["idempotency_key"] = uuid::Uuid::new_v4().simple().to_string().into();
+        let key = &args["idempotency_key"];
+        if is_save && args.is_object() && (key.is_null() || key.is_string()) {
+            args["idempotency_key"] = match key.as_str().map(str::trim) {
+                Some(own) if !own.is_empty() => format!("{}-{own}", self.run),
+                _ => new_id(),
+            }
+            .into();
         }
         let params = json!({"name": name, "arguments": args});
         let mut res = self.rpc("tools/call", params.clone()).await;
@@ -650,7 +662,7 @@ pub(crate) mod tests {
             (vec![None, None, Some(SAVED)], 2, false),
             (vec![Some(NO), Some(SAVED)], 1, false),
         ] {
-            for own in [None, Some("mine")] {
+            for own in [None, Some(""), Some(" "), Some("mine")] {
                 let (url, seen) = cutting(answers.clone()).await;
                 let mcp = Mcp::new(&url, Bearer::None).unwrap_or_else(|e| panic!("{e}"));
                 let mut args = json!({"operations": [1]});
@@ -664,7 +676,9 @@ pub(crate) mod tests {
                 assert_eq!(seen.len(), asks, "{answers:?}");
                 assert!(seen.iter().all(|args| *args == seen[0]), "{seen:?}");
                 let key = seen[0]["idempotency_key"].as_str().unwrap_or_default();
-                assert!(own.map_or(key.len() == 32, |own| key == own), "{key}");
+                let want = if own == Some("mine") { 37 } else { 32 };
+                assert_eq!(key.len(), want, "{key}");
+                assert_eq!(key.ends_with("-mine"), want == 37, "{key}");
             }
         }
     }
@@ -682,6 +696,22 @@ pub(crate) mod tests {
         assert_eq!(keys.len(), 5);
         assert!(keys[0].is_null() && !keys[1].is_null());
         assert_ne!(keys[1], keys[3]);
+    }
+
+    #[tokio::test]
+    async fn a_key_that_the_model_gave_counts_only_in_its_own_run() {
+        let (url, seen) = cutting(vec![None; 6]).await;
+        let mcp = Mcp::new(&url, Bearer::None).unwrap_or_else(|e| panic!("{e}"));
+        let one = mcp.fresh();
+        for run in [&one, &one.clone(), &mcp.fresh()] {
+            let args = json!({"operations": [], "idempotency_key": "save-1"});
+            assert!(run.call_checked("batch", args).await.is_err());
+        }
+        let seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let keys: Vec<_> = seen.iter().map(|args| &args["idempotency_key"]).collect();
+        assert_eq!(keys.len(), 6);
+        assert!(keys[..4].iter().all(|key| *key == keys[0]));
+        assert!(keys[4] == keys[5] && keys[4] != keys[0]);
     }
 
     #[tokio::test]
