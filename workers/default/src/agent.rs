@@ -1872,6 +1872,19 @@ fn antigravity_stdin_payload(prompt: &str) -> String {
     line
 }
 
+fn too_old(name: &str, said: &str) -> Option<String> {
+    let lower = said.to_ascii_lowercase();
+    [
+        "unknown option",
+        "unknown feature flag",
+        "unexpected argument",
+        "unrecognized subcommand",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+    .then(|| format!("this version of {name} is too old for the worker; update {name}"))
+}
+
 async fn codex_off(
     program: &std::ffi::OsStr,
     token: Option<&str>,
@@ -1906,12 +1919,13 @@ async fn codex_skills_off(program: &std::ffi::OsStr, dir: &Path) -> Result<Strin
     for k in STRIPPED {
         cmd.env_remove(k);
     }
+    let log = dir.join("codex.log");
     let mut child = cmd
         .args(["--disable", "plugins", "--disable", "apps", "app-server"])
         .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(File::create(&log).map_err(|e| format!("create {}: {e}", log.display()))?)
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("spawn codex: {e}"))?;
@@ -1937,10 +1951,13 @@ async fn codex_skills_off(program: &std::ffi::OsStr, dir: &Path) -> Result<Strin
     })
     .await
     .ok()
-    .flatten()
-    .ok_or_else(failed)?;
+    .flatten();
     drop(stdin);
     let _ = tokio::time::timeout(EXIT_TIMEOUT, child.wait()).await;
+    let answer = answer.ok_or_else(|| {
+        let said = std::fs::read_to_string(&log).unwrap_or_default();
+        too_old("codex", &said).unwrap_or_else(failed)
+    })?;
     let names: BTreeSet<String> = answer
         .iter()
         .flat_map(|at| at["skills"].as_array().into_iter().flatten())
@@ -2078,6 +2095,7 @@ async fn spawn(
         .map_err(|_| format!("{name} timed out"))?
         .map_err(|e| format!("wait for {name}: {e}"))?;
     evaluate_harness_output(name, out.status, &out.stdout, &out.stderr, token.as_deref())
+        .map_err(|e| too_old(name, &e).map_or(e.clone(), |old| format!("{old} ({e})")))
 }
 
 async fn plasma_address(child: &mut Child) -> Result<String, String> {
@@ -4364,6 +4382,43 @@ esac
         assert!(other.try_lock().is_err());
         drop(dir);
         assert!(!path.exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_program_that_is_too_old_says_so() {
+        for (kind, script) in [
+            (
+                HarnessKind::Codex,
+                r#"[ "$1" = features ] && exit 0
+echo "Error: Unknown feature flag: plugins" >&2
+exit 1
+"#,
+            ),
+            (
+                HarnessKind::Codex,
+                r#"[ "$1" = features ] && exit 0
+case "$*" in *app-server)
+  read -r _ && read -r _ && read -r _
+  echo '{"id":1,"result":{"data":[]}}'
+  exit 0 ;;
+esac
+echo "error: unexpected argument '--ephemeral' found" >&2
+exit 2
+"#,
+            ),
+            (
+                HarnessKind::Pi,
+                "echo 'Error: Unknown option: --no-context-files' >&2\nexit 1\n",
+            ),
+        ] {
+            let dir = program("old", script);
+            let bin = dir.join("old").to_string_lossy().into_owned();
+            let err = harness(kind, Some(&bin), None, &up().await, "hello").await;
+            let want = format!("this version of {} is too old", kind.as_str());
+            assert!(err.as_ref().is_err_and(|e| e.starts_with(&want)), "{err:?}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
