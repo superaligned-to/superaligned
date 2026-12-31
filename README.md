@@ -83,7 +83,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.ps1 | iex
 ```
 
-This installs the `superaligned` command and connects the AI tools you already have. Setup first asks where they keep their memory: on this computer, in a local database in `~/.superaligned`, or in Superaligned Cloud. Enter picks the recommended answer. Run `superaligned init` again to change your mind: your connected tools move along, and local memories can be copied to the cloud.
+This installs the `superaligned` command and connects the AI tools you already have. Setup first asks where they keep their memory: on this computer, in a local database in `~/.superaligned`, or in Superaligned Cloud. Enter picks the recommended answer. Run `superaligned init` again to change your mind: your connected tools move along, and local memories can be copied to the cloud. On Windows, the installer sets up memory on this computer. For Personal Cloud, run `superaligned init --cloud --yes` afterwards.
 
 When it's done, restart your tools and run `superaligned doctor`. If it says the worker is not reachable, run `superaligned start`.
 
@@ -133,11 +133,7 @@ No systemd, for example in a container or on some WSL setups? Keep `superaligned
 Paste this into any agent with a shell (Claude Code, Codex, OpenClaw, Cursor, Hermes, OpenCode, etc.):
 
 ```text
-Install and set up Superaligned as my local persistent memory graph:
-
-1. Run `curl -fsSL https://raw.githubusercontent.com/superaligned-to/superaligned/main/install.sh | SUPERALIGNED_NO_PROMPT=1 sh` and make sure `~/.local/bin` is on `PATH`.
-2. Use `superaligned --help` (and subcommand `--help`) to initialize local storage, run it in the background (`superaligned start`), choose the model that learns from my sessions (`superaligned config learning`; optional, prefer an agent program I already have, and ask me before picking a paid API key), connect my agents (`superaligned connect --all`), and offer to import what I already have (`superaligned import --help` lists the sources).
-3. Verify with `superaligned doctor`, `superaligned status`, and `superaligned graph show`, then report what was configured and whether any agent needs a restart.
+Read https://superaligned.to/setup-prompt.md and follow it to set up Superaligned for me. First ask me where my memory should live: on this computer or in Personal Cloud.
 ```
 
 ## FAQ
