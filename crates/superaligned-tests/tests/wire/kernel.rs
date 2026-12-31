@@ -59,6 +59,11 @@ fn auth_extra() -> Value {
 
 async fn start(extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("wire-kernel-");
+    let live = start_on(&dir, extra).await;
+    (live, dir)
+}
+
+async fn start_on(dir: &TempDir, extra: Value) -> Booted {
     let mut raw = json!({
         "database_url": dir.database_url(),
         "listen_address": "127.0.0.1",
@@ -67,7 +72,7 @@ async fn start(extra: Value) -> (Booted, TempDir) {
         raw[k] = v.clone();
     }
     let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
-    let live = boot(
+    boot(
         cfg,
         BootOpts {
             port: Some(0),
@@ -75,8 +80,7 @@ async fn start(extra: Value) -> (Booted, TempDir) {
         },
     )
     .await
-    .unwrap_or_else(|e| panic!("{e}"));
-    (live, dir)
+    .unwrap_or_else(|e| panic!("{e}"))
 }
 
 async fn req(
@@ -1163,5 +1167,200 @@ async fn playbooks_parity_recovered_guards_custom_props_and_mcp_validation() {
         "expected valid fields hint, got: {err_msg}"
     );
 
+    live.stop().await;
+}
+
+async fn database(dir: &TempDir) -> tokio_postgres::Client {
+    let url = superaligned_engine::store::testing::database_url();
+    let (client, conn) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(conn);
+    run(&client, &format!("set search_path to \"{}\"", dir.schema())).await;
+    client
+}
+
+async fn run(db: &tokio_postgres::Client, text: &str) {
+    db.batch_execute(text)
+        .await
+        .unwrap_or_else(|e| panic!("{text}: {e}"));
+}
+
+async fn when_the_key_is_stored(db: &tokio_postgres::Client, event: &str, action: &str) {
+    run(
+        db,
+        &format!(
+            "create or replace function on_key() returns trigger language plpgsql as $$ begin {action}; return new; end $$; \
+             create or replace trigger on_key before {event} on idempotency for each row execute function on_key()"
+        ),
+    )
+    .await;
+}
+
+async fn hold_saves(db: &tokio_postgres::Client) {
+    let lock = "pg_advisory_xact_lock(hashtextextended(tg_table_schema, 0))";
+    when_the_key_is_stored(db, "insert", &format!("perform {lock}")).await;
+    run(
+        db,
+        "select pg_advisory_lock(hashtextextended(current_schema(), 0))",
+    )
+    .await;
+}
+
+async fn waiting(db: &tokio_postgres::Client, behind: &str) {
+    let first =
+        "select pid from pg_stat_activity where pg_backend_pid() = any(pg_blocking_pids(pid))";
+    let sql = match behind {
+        "test" => format!("select count(*) from ({first}) f"),
+        _ => format!(
+            "select count(*) from pg_stat_activity a, ({first}) f where f.pid = any(pg_blocking_pids(a.pid))"
+        ),
+    };
+    for _ in 0..1200 {
+        let row = db
+            .query_one(&sql, &[])
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        if row.get::<_, i64>(0) > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("no save waits behind the {behind}");
+}
+
+fn one_save(key: &str, content: &str) -> Value {
+    json!({
+        "idempotency_key": key,
+        "operations": [{"op": "write", "content": content, "category": "fact"}],
+    })
+}
+
+async fn saved(port: u16) -> Value {
+    json_ok(port, None, "GET", "/v1/graphs/default/stats", None).await["nodes"].clone()
+}
+
+const APPLY: &str = "/v1/graphs/default/apply";
+
+#[tokio::test]
+async fn the_same_save_at_the_same_moment_is_stored_once() {
+    let (live, dir) = start(json!({})).await;
+    let twin = start_on(&dir, json!({})).await;
+    let db = database(&dir).await;
+    hold_saves(&db).await;
+
+    let mut same = tokio::task::JoinSet::new();
+    for port in [live.port(), twin.port()] {
+        let body = one_save("k", "Ada likes tea");
+        same.spawn(mcp_call(port, None, "batch", body.clone()));
+        same.spawn(async move { json_ok(port, None, "POST", APPLY, Some(body)).await });
+    }
+    waiting(&db, "test").await;
+    waiting(&db, "first save").await;
+    let port = twin.port();
+    let other = tokio::spawn(async move {
+        let body = one_save("k", "Ada likes coffee");
+        req(port, None, "POST", APPLY, Some(body)).await
+    });
+    run(&db, "select pg_advisory_unlock_all()").await;
+
+    let answers = same.join_all().await;
+    let fresh = answers.iter().filter(|a| a["idempotent_replay"] == false);
+    assert_eq!(fresh.count(), 1, "{answers:?}");
+    for answer in &answers {
+        assert_eq!(answer["results"][0]["kind"], "written", "{answer}");
+        assert_eq!(answer["results"], answers[0]["results"]);
+    }
+    let other = other.await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(other.status, 409, "{}", other.body);
+    assert_eq!(saved(port).await, 1);
+
+    twin.stop().await;
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn a_save_that_was_cut_off_is_stored_once_when_it_is_sent_again() {
+    let (live, dir) = start(json!({})).await;
+    let port = live.port();
+    let db = database(&dir).await;
+    let send = move |key: &'static str| req(port, None, "POST", APPLY, Some(one_save(key, key)));
+    let again = async |key: &'static str| {
+        let res = send(key).await;
+        assert_eq!(res.status, 200, "{key}: {}", res.body);
+        let answer: Value = serde_json::from_str(&res.body).unwrap_or_default();
+        answer["results"].clone()
+    };
+
+    when_the_key_is_stored(&db, "insert", "raise exception 'stopped'").await;
+    let res = send("before the key").await;
+    assert_eq!(res.status, 500, "{}", res.body);
+    assert_eq!(saved(port).await, 0);
+    run(&db, "drop trigger on_key on idempotency").await;
+    let first = again("before the key").await;
+    assert_eq!(again("before the key").await, first);
+    assert_eq!(saved(port).await, 1);
+
+    when_the_key_is_stored(&db, "update", "raise exception 'stopped'").await;
+    let first = again("after the commit").await;
+    assert_eq!(again("after the commit").await, first);
+    assert_eq!(saved(port).await, 2);
+
+    hold_saves(&db).await;
+    let gone = tokio::spawn(send("nobody waits"));
+    waiting(&db, "test").await;
+    gone.abort();
+    let (first, ()) = tokio::join!(again("nobody waits"), async {
+        waiting(&db, "test").await;
+        run(&db, "select pg_advisory_unlock_all()").await;
+    });
+    assert_eq!(first[0]["kind"], "written", "{first}");
+    assert_eq!(again("nobody waits").await, first);
+    assert_eq!(saved(port).await, 3);
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn every_tool_that_saves_gives_the_same_answer_to_the_same_key() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let id = async |tool: &str, args: Value| {
+        let res = mcp_call(port, None, tool, args).await;
+        res["results"][0]["id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let old = id(
+        "remember",
+        json!({"content": "Ada likes tea", "type": "preference"}),
+    )
+    .await;
+    let wrong = id("remember", json!({"content": "Ada likes milk"})).await;
+    let ada = id("entity_create", json!({"type": "person", "name": "Ada"})).await;
+    let acme = id("entity_create", json!({"type": "company", "name": "Acme"})).await;
+    for (tool, mut args) in [
+        ("batch", one_save("", "Ada lives in Rome")),
+        ("remember", json!({"content": "Ada lives in Rome"})),
+        ("update", json!({"id": old, "attrs": {"drink": "tea"}})),
+        (
+            "update",
+            json!({"id": ada, "type": "person", "valid_at": "2026-01-01"}),
+        ),
+        ("correct", json!({"id": old, "content": "Ada likes coffee"})),
+        ("retract", json!({"id": wrong})),
+        ("link", json!({"from": ada, "type": "part_of", "to": acme})),
+        ("entity_create", json!({"type": "person", "name": "Bo"})),
+        ("entity_close", json!({"id": acme})),
+    ] {
+        args["idempotency_key"] = json!(format!("{tool} {args}"));
+        let first = mcp_call(port, None, tool, args.clone()).await;
+        let mut again = mcp_call(port, None, tool, args).await;
+        assert_eq!(first["idempotent_replay"], false, "{tool}: {first}");
+        assert_eq!(again["idempotent_replay"], true, "{tool}: {again}");
+        again["idempotent_replay"] = json!(false);
+        assert_eq!(again, first, "{tool}");
+    }
     live.stop().await;
 }
