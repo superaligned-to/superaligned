@@ -97,10 +97,7 @@ Update anytime with `superaligned update` (pass `--check` to check without modif
 
 ### As a plugin
 
-With Superaligned installed, you can also add it from inside your tool:
-
-- **Claude Code:** `/plugin marketplace add superaligned-to/superaligned`, then `/plugin install superaligned@superaligned`
-- **Gemini CLI:** `gemini extensions install https://github.com/superaligned-to/superaligned`
+With Superaligned installed, you can also add it from inside Claude Code: `/plugin marketplace add superaligned-to/superaligned`, then `/plugin install superaligned@superaligned`.
 
 ### Any other MCP client
 
