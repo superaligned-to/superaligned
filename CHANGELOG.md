@@ -2,6 +2,19 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.54] - 2026-12-31
+
+### Features
+
+- **worker:** Learn for a Superaligned Cloud account on your own machine with `superaligned-worker fetch` and your own model. Superaligned Cloud does not offer the token for it to every account yet
+
+### Fixes
+
+- **worker:** When the worker learns with Claude Code, a path such as `@/path/to/file` in a session no longer attaches that file from your machine to the request. Update if your worker uses the `claude-code` provider
+- **worker:** A session counts as learned only when the model gave a proper ending. With Claude Code and Codex, a save that did not arrive makes the worker try the session again
+- **worker:** A model account without credit is reported at once instead of being tried again like a rate limit
+- **worker:** Codex runs with its browser, computer and image tools turned off
+
 ## [0.6.53] - 2026-12-30
 
 ### Changes
