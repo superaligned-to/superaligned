@@ -941,7 +941,8 @@ mod tests {
             url: "https://platform.superaligned.to".to_owned(),
             active_only: true,
         };
-        assert!(active_bearer.is_current(Some("sa_pat_legacy")));
+        let active = active_bearer.profile().map(|p| p.token);
+        assert_eq!(active.as_deref(), Some("sa_pat_legacy"));
 
         let activated = set_active(&home, true)
             .unwrap_or_else(|e| panic!("{e}"))
