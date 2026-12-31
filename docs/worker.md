@@ -98,7 +98,7 @@ superaligned-worker --check
 
 ## Learn for a Superaligned Cloud account
 
-`superaligned-worker fetch` learns from the sessions that wait in your Superaligned Cloud account, with your own model. It only makes outgoing calls: it asks the platform for the next session, runs it with your model, saves the memories through the platform, and asks again. It needs no open port, no engine, and no `worker.toml`. The key of your model is sent only to the address of that model.
+`superaligned-worker fetch` learns from the sessions that wait in your Superaligned Cloud account, with your own model. It asks the platform for the next session, runs it with your model, saves the memories through the platform, and asks again. It needs no engine and no `worker.toml`, and nothing has to reach it from outside. With Claude Code or Codex it also listens on a random port of `127.0.0.1` while a session is open: the program reaches the memory tools there with a key that works only for that run. The key of your model is sent only to the address of that model.
 
 Create the command in Superaligned under **Settings > AI > Your own worker**. With an Anthropic key it is:
 
@@ -122,10 +122,17 @@ Choose the model with one of these:
 
 - `SUPERALIGNED_FETCH_TOKEN` works only for the sessions that wait, and for the memory tools while one of them is open. Removing the worker in Superaligned ends it.
 - `SUPERALIGNED_FETCH_URL` is the address of the platform, by default `https://platform.superaligned.to`. It must start with `https://`; `http://` works only for this computer.
-- When the worker stops, it gives an open session back at once. If the machine goes off, the session waits again after 15 minutes. No session is lost.
-- A session counts as learned only after the model used the memory tools for it. An answer that is empty, cut off or declined gives the session back.
+- When the worker stops, it gives an open session back at once. If the machine goes off, the session waits again after 15 minutes.
+- A session counts as learned only after the model used the memory tools for it and its memories arrived. Otherwise the session is given back, for example when the answer was declined, or was cut off before anything was saved.
+- A session that fails or is interrupted four times is given up. Superaligned deletes the text of a session six days after the session was made, also when it was never learned.
 - When the model refuses the key, has no credit left, or does not answer, the page in Superaligned says so, and the worker tries again after at most 5 minutes.
-- When the model cannot be used at all, for example because it cannot call tools, the sessions wait and the worker tries again more and more slowly, at most once an hour. After you change the model, restart the worker to try at once.
+- When the model cannot be used at all, for example because it cannot call tools, the sessions wait and the worker tries again more and more slowly, at most once an hour.
+
+To update the worker, or to change its model or another setting, remove the container and run the command again. `docker restart` keeps the old image and the old settings.
+
+```sh
+docker stop superaligned-worker && docker rm superaligned-worker
+```
 
 ## Import documents and OpenClaw history
 
