@@ -58,7 +58,9 @@ const MAX_ONTOLOGY_CACHE_ENTRIES: usize = 128;
 
 static PAUSES: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 
-const CODEX_OFF: [&str; 9] = [
+const CODEX_OFF: [&str; 11] = [
+    "hooks",
+    "codex_hooks",
     "view_image",
     "browser_use",
     "browser_use_external",
@@ -604,8 +606,6 @@ pub fn command(
                 "plugins",
                 "--disable",
                 "multi_agent",
-                "--disable",
-                "hooks",
                 "-c",
                 "web_search=\"disabled\"",
                 "-c",

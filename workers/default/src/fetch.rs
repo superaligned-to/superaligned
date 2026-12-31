@@ -1674,6 +1674,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     async fn an_agent_program_that_exits_well_without_a_tool_call_finishes_nothing() {
         const CODEX: &str = r#"if [ "$1 $2" = "features list" ]; then
   echo "view_image stable true"
+  echo "codex_hooks under development true"
   echo "browser_use stable true"
   exit 0
 fi
@@ -1704,6 +1705,8 @@ echo '{"type":"turn.completed","usage":{}}'
             if kind == HarnessKind::Codex {
                 let args = std::fs::read_to_string(dir.join("args")).unwrap_or_default();
                 assert!(args.contains("--disable view_image"), "{args}");
+                assert!(args.contains("--disable codex_hooks"), "{args}");
+                assert!(!args.contains("--disable hooks"), "{args}");
                 assert!(args.contains("--disable browser_use"), "{args}");
                 assert!(
                     args.contains(
