@@ -762,19 +762,21 @@ pub fn command(
                 "--output-format",
                 "stream-json",
                 "--disable-slash-commands",
-                "--dangerously-skip-permissions",
                 "--sandbox",
                 "--settings",
             ])
             .arg(
-                json!({"permissions": {"deny": [
-                    "command(*)",
-                    "unsandboxed(*)",
-                    "read_file(*)",
-                    "write_file(*)",
-                    "read_url(*)",
-                    "execute_url(*)",
-                ]}})
+                json!({"agentMode": "", "permissions": {
+                    "allow": [format!("mcp({OWN_SERVER}/*)")],
+                    "deny": [
+                        "command(*)",
+                        "unsandboxed(*)",
+                        "read_file(*)",
+                        "write_file(*)",
+                        "read_url(*)",
+                        "execute_url(*)",
+                    ],
+                }})
                 .to_string(),
             );
         }
@@ -3045,6 +3047,11 @@ mod tests {
     fn extended_harnesses_isolate_mcp_configs_and_strip_worker_secrets() {
         let (args, envs, dir) = built(HarnessKind::Antigravity, Some("tok"));
         let settings: Value = serde_json::from_str(after(&args, "--settings")).unwrap_or_default();
+        assert_eq!(settings["agentMode"], "");
+        assert_eq!(
+            settings["permissions"]["allow"],
+            json!(["mcp(superaligned_worker/*)"])
+        );
         let denied = settings["permissions"]["deny"].to_string();
         for action in ["command", "unsandboxed", "read_file", "write_file"] {
             assert!(denied.contains(&format!("\"{action}(*)\"")), "{denied}");
@@ -3059,7 +3066,6 @@ mod tests {
                 "--output-format",
                 "stream-json",
                 "--disable-slash-commands",
-                "--dangerously-skip-permissions",
                 "--sandbox",
                 "--settings",
                 "--model",
