@@ -254,18 +254,18 @@ On Personal Cloud, leave `token` out: the worker then reads the `superaligned lo
 
 ### `[curator]` keys
 
-| Key                       | Default                                        | Flag / environment                                                              |
-| ------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| Key                       | Default                                        | Flag / environment                                                               |
+| ------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------- |
 | `curator.mode`            | `off`                                          | `--curator-mode`, `SUPERALIGNED_CURATOR_MODE` (`config learning --helper-model`) |
-| `curator.base_url`        | inherits `llm_base_url` (`openai`), else none  | `--curator-base-url`, `SUPERALIGNED_CURATOR_BASE_URL`                           |
-| `curator.model`           | inherits `llm_model` (`openai`), else none     | `--curator-model`, `SUPERALIGNED_CURATOR_MODEL`                                 |
-| `curator.api_key`         | inherits `llm_api_key` if `base_url` inherited | `--curator-api-key`, `SUPERALIGNED_CURATOR_API_KEY`                             |
-| `curator.timeout_ms`      | `8000`                                         | `--curator-timeout-ms`                                                          |
-| `curator.max_items`       | `3`                                            | `--curator-max-items`                                                           |
-| `curator.max_tokens`      | `450`                                          | `--curator-max-tokens`                                                          |
-| `curator.ttl_secs`        | `300`                                          | `--curator-ttl-secs`                                                            |
-| `curator.min_interval_ms` | `1500`                                         | `--curator-min-interval-ms`                                                     |
-| `curator.candidate_limit` | `16`                                           | `--curator-candidate-limit`                                                     |
+| `curator.base_url`        | inherits `llm_base_url` (`openai`), else none  | `--curator-base-url`, `SUPERALIGNED_CURATOR_BASE_URL`                            |
+| `curator.model`           | inherits `llm_model` (`openai`), else none     | `--curator-model`, `SUPERALIGNED_CURATOR_MODEL`                                  |
+| `curator.api_key`         | inherits `llm_api_key` if `base_url` inherited | `--curator-api-key`, `SUPERALIGNED_CURATOR_API_KEY`                              |
+| `curator.timeout_ms`      | `8000`                                         | `--curator-timeout-ms`                                                           |
+| `curator.max_items`       | `3`                                            | `--curator-max-items`                                                            |
+| `curator.max_tokens`      | `450`                                          | `--curator-max-tokens`                                                           |
+| `curator.ttl_secs`        | `300`                                          | `--curator-ttl-secs`                                                             |
+| `curator.min_interval_ms` | `1500`                                         | `--curator-min-interval-ms`                                                      |
+| `curator.candidate_limit` | `16`                                           | `--curator-candidate-limit`                                                      |
 
 ### `[learning]` keys
 
