@@ -1879,6 +1879,7 @@ fn too_old(name: &str, said: &str) -> Option<String> {
         "unknown feature flag",
         "unexpected argument",
         "unrecognized subcommand",
+        "unknown argument `serve`",
     ]
     .iter()
     .any(|k| lower.contains(k))
@@ -2116,10 +2117,11 @@ async fn plasma_address(child: &mut Child) -> Result<String, String> {
         said.push('\n');
     }
     let said = redact_secrets(&tail_snippet(&said, MAX_STDERR_SNIPPET_CHARS), None);
-    Err(format!(
+    let err = format!(
         "plasma serve did not start: {}",
         crate::scrub::scrub_text(&said)
-    ))
+    );
+    Err(too_old("plasma", &err).map_or(err.clone(), |old| format!("{old} ({err})")))
 }
 
 async fn plasma(
@@ -4411,10 +4413,19 @@ exit 2
                 HarnessKind::Pi,
                 "echo 'Error: Unknown option: --no-context-files' >&2\nexit 1\n",
             ),
+            (
+                HarnessKind::Plasma,
+                "echo \"plasma: unknown argument \\`$1\\`; see plasma --help\" >&2\nexit 1\n",
+            ),
         ] {
             let dir = program("old", script);
             let bin = dir.join("old").to_string_lossy().into_owned();
-            let err = harness(kind, Some(&bin), None, &up().await, "hello").await;
+            let (bin, up) = (Some(bin.as_str()), up().await);
+            let err = if kind == HarnessKind::Plasma {
+                plasma(bin, None, &up, "g", "sys", "hello").await
+            } else {
+                harness(kind, bin, None, &up, "hello").await
+            };
             let want = format!("this version of {} is too old", kind.as_str());
             assert!(err.as_ref().is_err_and(|e| e.starts_with(&want)), "{err:?}");
             let _ = std::fs::remove_dir_all(&dir);
