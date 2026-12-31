@@ -757,7 +757,7 @@ pub fn prompt_worker_provider<IO: TerminalIo + ?Sized>(
     }
     first.push(OptionItem::new(0u8, cli_label).hint(cli_hint));
 
-    let choice = select("Memory extraction")
+    let choice = select("Model for learning")
         .initial_value(default_choice)
         .options(first)
         .option(
@@ -1814,7 +1814,7 @@ mod tests {
         let rendered = io.plain_output();
         assert!(rendered.contains("Built in (recommended)"), "{rendered}");
         assert!(!rendered.contains("Docker-free"), "{rendered}");
-        assert!(rendered.contains("Memory extraction"), "{rendered}");
+        assert!(rendered.contains("Model for learning"), "{rendered}");
         assert!(
             rendered.contains("Local agent CLI (recommended)"),
             "{rendered}"

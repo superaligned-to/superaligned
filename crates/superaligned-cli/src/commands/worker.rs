@@ -617,7 +617,7 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
     };
     if !cfg.exists {
         return vec![format!(
-            "worker: no config at {} (run `superaligned config learning` to configure LLM extraction)",
+            "worker: no config at {} (run `superaligned config learning` to choose a model for learning)",
             cfg.path.display()
         )];
     }

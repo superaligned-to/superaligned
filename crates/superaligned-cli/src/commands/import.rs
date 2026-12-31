@@ -1143,7 +1143,7 @@ enum ExecutionMode {
 impl ExecutionMode {
     fn label(&self) -> String {
         match self {
-            Self::Worker { provider, .. } => format!("worker LLM extraction ({provider})"),
+            Self::Worker { provider, .. } => format!("learn from the text with {provider}"),
             Self::Passthrough { server_url, .. } => {
                 format!("store the text as it is ({server_url})")
             }

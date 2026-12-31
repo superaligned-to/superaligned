@@ -412,7 +412,7 @@ async fn configured_llm_worker_invokes_superaligned_worker_import_with_session_k
     assert!(
         res.out
             .join("\n")
-            .contains("worker LLM extraction (openai)")
+            .contains("learn from the text with openai")
     );
     let recorded = std::fs::read_to_string(&log_file).unwrap_or_default();
     let argv: Vec<&str> = recorded.lines().collect();
