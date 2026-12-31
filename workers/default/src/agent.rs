@@ -40,6 +40,7 @@ pub const MAX_CHARS: usize = 24_000;
 pub const MAX_ROUNDS: usize = 24;
 pub const WRITE_NOW: &str = "You are almost out of tool rounds. Write what you found worth keeping with batch now, passing the session_key and agent you were given, then reply with one short line. If nothing is worth keeping, reply without calling tools.";
 const OWN_SERVER: &str = "superaligned_worker";
+const OWN_AGENT: &str = "superaligned-worker";
 const TIMEOUT: Duration = Duration::from_secs(600);
 const TOKEN_ENV: &str = "SUPERALIGNED_MCP_TOKEN";
 const MAX_ERROR_CHARS: usize = 500;
@@ -684,6 +685,13 @@ pub fn command(
         HarnessKind::Plasma => {
             let cfg = dir.join(".plasma").join("config.toml");
             write_private_file(&cfg, &plasma_config_toml(mcp_url, token.is_some()))?;
+            let tools = TOOLS.map(|t| format!("mcp__{SERVER}__{t}")).join(", ");
+            write_private_file(
+                &dir.join(format!(".plasma/agents/{OWN_AGENT}.md")),
+                &format!(
+                    "---\nname: {OWN_AGENT}\ndescription: {OWN_AGENT}\ntools: {tools}\n---\nFollow the message.\n"
+                ),
+            )?;
             cmd.args(["run", "--dir"])
                 .arg(dir)
                 .args(["--archived", "--json"]);
@@ -808,8 +816,11 @@ pub(crate) async fn harness(
     mcp: &Mcp,
     prompt: &str,
 ) -> Result<String, String> {
-    if mcp.space.is_some() {
-        return relayed_harness(kind, bin, model, &mcp.fresh(), prompt).await;
+    if mcp.space.is_some() || kind == HarnessKind::Plasma {
+        let own = mcp.fresh();
+        let res = relayed_harness(kind, bin, model, &own, prompt).await;
+        mcp.add_done(own.calls().done);
+        return res;
     }
     let dir = agent_dir()?;
     let out = spawn(kind, bin, model, mcp, prompt, &dir.0).await?;
@@ -1938,6 +1949,10 @@ async fn spawn_once(
                 let payload = antigravity_stdin_payload(prompt);
                 let _ = stdin.write_all(payload.as_bytes()).await;
             }
+            HarnessKind::Plasma => {
+                let text = format!("@{OWN_AGENT} {prompt}");
+                let _ = stdin.write_all(text.as_bytes()).await;
+            }
             _ => {
                 let _ = stdin.write_all(prompt.as_bytes()).await;
             }
@@ -2912,6 +2927,19 @@ mod tests {
         let plasma_cfg =
             std::fs::read_to_string(dir.join(".plasma/config.toml")).unwrap_or_default();
         assert!(plasma_cfg.contains("[mcp.superaligned]"), "{plasma_cfg}");
+        let own = std::fs::read_to_string(dir.join(".plasma/agents/superaligned-worker.md"))
+            .unwrap_or_default();
+        let tools = own
+            .lines()
+            .find_map(|l| l.strip_prefix("tools: "))
+            .unwrap_or_default();
+        assert_eq!(tools.split(", ").count(), TOOLS.len(), "{own}");
+        assert!(
+            tools
+                .split(", ")
+                .all(|t| t.starts_with("mcp__superaligned__")),
+            "{own}"
+        );
         assert!(
             plasma_cfg.contains("Authorization = \"Bearer ${SUPERALIGNED_MCP_TOKEN}\""),
             "{plasma_cfg}"
@@ -3956,6 +3984,79 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
             Err("claude-code could not save its last batch".to_owned())
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_batch_of_plasma_is_counted_although_its_stream_does_not_show_it() {
+        use std::os::unix::fs::PermissionsExt;
+
+        for up in [true, false] {
+            let app = axum::Router::new().route(
+                "/mcp",
+                axum::routing::post(move |axum::Json(req): axum::Json<Value>| async move {
+                    let status = if up { 200 } else { 503 };
+                    let doc = json!({"jsonrpc": "2.0", "id": req["id"], "result": {"content": []}});
+                    let code = axum::http::StatusCode::from_u16(status).unwrap_or_default();
+                    (code, axum::Json(doc))
+                }),
+            );
+            let listener = TcpListener::bind("127.0.0.1:0")
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+            tokio::spawn(async move {
+                let _ = axum::serve(listener, app).await;
+            });
+            let dir = std::env::temp_dir().join(format!(
+                "superaligned-agent-plasma-ut-{}",
+                uuid::Uuid::new_v4().simple()
+            ));
+            std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+            let bin = dir.join("plasma");
+            std::fs::write(
+                &bin,
+                r#"#!/bin/sh
+dir=$(dirname "$0")
+cat >"$dir/text"
+{ grep '^url' .plasma/config.toml; echo "token = \"$SUPERALIGNED_MCP_TOKEN\""; } >"$dir/tmp"
+mv "$dir/tmp" "$dir/mcp"
+while [ ! -e "$dir/called" ]; do sleep 0.02; done
+echo '{"type":"run.finished","outcome":"succeeded"}'
+"#,
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+                .unwrap_or_else(|e| panic!("{e}"));
+            let mcp =
+                Mcp::new(&format!("http://{addr}"), Bearer::None).unwrap_or_else(|e| panic!("{e}"));
+            let call = async {
+                while !dir.join("mcp").exists() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                let raw = std::fs::read_to_string(dir.join("mcp")).unwrap_or_default();
+                let mut vals = raw.split('"').skip(1).step_by(2);
+                let (url, key) = (vals.next().unwrap_or_default(), vals.next());
+                let _ = mcp
+                    .http
+                    .post(url)
+                    .bearer_auth(key.unwrap_or_default())
+                    .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "batch", "arguments": {}}}))
+                    .send()
+                    .await;
+                let _ = std::fs::write(dir.join("called"), "");
+            };
+            let bin = bin.to_string_lossy();
+            let (res, ()) = tokio::join!(
+                harness(HarnessKind::Plasma, Some(&bin), None, &mcp, "hello"),
+                call
+            );
+            assert_eq!(res.is_ok(), up, "{res:?}");
+            assert_eq!(mcp.calls().done, usize::from(up));
+            let text = std::fs::read_to_string(dir.join("text")).unwrap_or_default();
+            assert_eq!(text, "@superaligned-worker hello");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

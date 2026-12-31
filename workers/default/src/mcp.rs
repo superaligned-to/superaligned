@@ -97,6 +97,13 @@ impl Mcp {
             .clone()
     }
 
+    pub(crate) fn add_done(&self, n: usize) {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .done += n;
+    }
+
     pub(crate) fn ended(&self, mute: bool) {
         self.calls
             .lock()
