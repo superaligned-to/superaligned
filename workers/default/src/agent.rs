@@ -2062,6 +2062,11 @@ async fn hide_goose_skills(program: &std::ffi::OsStr, dir: &Path) -> Result<(), 
         .await
         .map_err(|_| "goose skills list timed out".to_owned())?
         .map_err(|e| format!("spawn goose: {e}"))?;
+    if !out.status.success()
+        && !String::from_utf8_lossy(&out.stderr).contains("unrecognized subcommand")
+    {
+        evaluate_harness_output("goose skills list", out.status, b"", &out.stderr, None)?;
+    }
     let list = String::from_utf8_lossy(&out.stdout);
     let rows = list.lines().skip(1).filter_map(|l| l.split_once(" | "));
     for (i, (name, _)) in rows.enumerate() {
@@ -4318,6 +4323,42 @@ echo '{"type":"complete"}'
                 .concat()
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn goose_runs_without_the_list_of_skills_only_when_it_is_too_old_for_it() {
+        let run = async |says: &str| {
+            let dir = program(
+                "goose",
+                &format!(
+                    "if [ \"$1\" = skills ]; then {says}; fi\n: >\"$dir/ran\"\necho '{{\"type\":\"complete\"}}'\n"
+                ),
+            );
+            let bin = dir.join("goose").to_string_lossy().into_owned();
+            let res = harness(HarnessKind::Goose, Some(&bin), None, &up().await, "hello").await;
+            let ran = dir.join("ran").exists();
+            let _ = std::fs::remove_dir_all(&dir);
+            (res.err(), ran)
+        };
+        let old = "echo \"error: unrecognized subcommand 'skills'\" >&2; exit 2";
+        assert_eq!(run(old).await, (None, true));
+        for (says, why) in [
+            (
+                "echo 'cannot read config.yaml' >&2; exit 1",
+                "cannot read config.yaml",
+            ),
+            (
+                "echo 'Name | Description'; echo 'a | SECRET'; kill -9 $$",
+                "signal: 9",
+            ),
+        ] {
+            let (err, ran) = run(says).await;
+            let err = err.unwrap_or_default();
+            assert!(err.starts_with("goose skills list "), "{err}");
+            assert!(err.contains(why) && !err.contains("SECRET"), "{err}");
+            assert!(!ran, "{says}");
+        }
     }
 
     #[cfg(unix)]
