@@ -242,6 +242,15 @@ async fn setup_preserves_existing_routing_tables_and_tokens() {
     assert!(raw2.contains("allow_dm_in_groups = false"), "{raw2}");
     assert!(raw2.contains("provider = \"openai\""), "{raw2}");
 
+    let bak = format!("{}.memory-bak", wpath.display());
+    assert!(!Path::new(&bak).exists());
+    let moved = run_worker(&strs(&["setup", "--provider", "codex"]), None, &sys).await;
+    assert_eq!(moved.exit_code, 0, "{:?}", moved.err);
+    assert_eq!(std::fs::read_to_string(&bak).ok(), Some(raw2));
+    let out = moved.out.join("\n");
+    assert!(out.contains(&bak), "{out}");
+    assert!(!out.contains("sk-or-123"), "{out}");
+
     let _ = std::fs::remove_dir_all(&sys.home);
 }
 

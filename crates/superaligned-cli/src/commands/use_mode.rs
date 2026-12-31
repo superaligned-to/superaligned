@@ -408,7 +408,7 @@ pub(crate) async fn switch_to_cloud(
         {
             return Err(undo(CommandResult::fail(vec![e])));
         }
-        if let Err(e) = write_worker_config_preserving(
+        let (_, kept) = match write_worker_config_preserving(
             &sys.home,
             DEFAULT_LISTEN_PORT,
             Some(&choice),
@@ -416,13 +416,15 @@ pub(crate) async fn switch_to_cloud(
             None,
             None,
         ) {
-            return Err(undo(CommandResult::fail(vec![e])));
-        }
+            Ok(saved) => saved,
+            Err(e) => return Err(undo(CommandResult::fail(vec![e]))),
+        };
         out.push(format!(
             "{} {}",
             if worker_exists { "updated" } else { "wrote" },
             worker_path.display()
         ));
+        out.extend(kept);
         if let WorkerProviderChoice::Harness(name) = &choice {
             out.extend(signed_out_hint(name, sys));
         }

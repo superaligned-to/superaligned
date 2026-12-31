@@ -1516,8 +1516,11 @@ async fn run_on_this_computer(target: &str, sys: &Sys) -> CommandResult {
         None,
         None,
     ) {
-        Ok(wp) => {
+        Ok((wp, kept)) => {
             let _ = log::step(format!("Wrote {wp} (mode 600)"));
+            if let Some(line) = kept {
+                let _ = log::warn(line);
+            }
             if plan.worker_provider == WorkerProviderChoice::Passthrough {
                 let _ = log::warn(init::PASSTHROUGH_WARNING);
             }

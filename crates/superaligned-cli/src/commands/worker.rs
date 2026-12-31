@@ -1241,7 +1241,7 @@ pub(crate) async fn run_setup(
         curator_timeout_ms: args.curator_timeout_ms,
         ..WorkerFeatureOptions::default()
     };
-    let wp = match write_worker_config_preserving_with_options(
+    let (wp, kept) = match write_worker_config_preserving_with_options(
         &sys.home,
         port,
         provider_choice.as_ref(),
@@ -1265,6 +1265,7 @@ pub(crate) async fn run_setup(
         format!("wrote {wp}")
     };
     let mut out = vec![wrote];
+    out.extend(kept);
     if let Some(ref choice) = provider_choice {
         match choice {
             WorkerProviderChoice::OpenAi {

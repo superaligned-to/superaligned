@@ -563,6 +563,55 @@ fn toml_str(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+fn saved_keys(doc: &DocumentMut) -> Vec<&str> {
+    [
+        doc.get("llm_api_key"),
+        doc.get("curator").and_then(|t| t.get("api_key")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(toml_edit::Item::as_str)
+    .filter(|k| !k.trim().is_empty())
+    .collect()
+}
+
+fn loses_key(old: &str, new: &str) -> bool {
+    let Ok(old_doc) = old.parse::<DocumentMut>() else {
+        return old.contains("api_key");
+    };
+    let new_doc = new.parse::<DocumentMut>().unwrap_or_default();
+    let kept = saved_keys(&new_doc);
+    saved_keys(&old_doc).iter().any(|k| !kept.contains(k))
+}
+
+fn write_worker_config(path: &str, body: &str) -> Result<Option<String>, String> {
+    let read = |p: &str| match std::fs::read_to_string(p) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("could not read {p}: {e}"))
+        }
+        res => Ok(res.unwrap_or_default()),
+    };
+    let write = |p: &str, text: &str| {
+        write_private(p, text).map_err(|e| format!("could not write {p}: {e}"))
+    };
+    let old = read(path)?;
+    if !loses_key(&old, body) {
+        write(path, body)?;
+        return Ok(None);
+    }
+    let mut bak = format!("{path}.memory-bak");
+    let mut n = 1;
+    while loses_key(&read(&bak)?, &old) {
+        n += 1;
+        bak = format!("{path}.memory-bak-{n}");
+    }
+    write(&bak, &old)?;
+    write(path, body)?;
+    Ok(Some(format!(
+        "a saved API key is no longer in {path}; the old file is kept at {bak}"
+    )))
+}
+
 fn wrote_line(path: &str) -> String {
     if cfg!(unix) {
         format!("wrote {path} (mode 600)")
@@ -665,12 +714,14 @@ pub fn worker_is_passthrough(home: &str) -> bool {
     }
 }
 
+pub type SavedConfig = (String, Option<String>);
+
 pub fn ensure_cloud_worker_config_with(
     home: &str,
     server_url: &str,
     provider: &WorkerProviderChoice,
     force: bool,
-) -> Result<Option<String>, String> {
+) -> Result<Option<SavedConfig>, String> {
     let path = crate::harness::aclp::worker_config_path(home);
     if path.exists() && !force {
         return Ok(None);
@@ -683,8 +734,8 @@ pub fn ensure_cloud_worker_config_with(
     }
     let path_str = path.to_string_lossy().into_owned();
     let body = render_worker_config_for_url(server_url, provider);
-    write_private(&path_str, &body).map_err(|e| format!("could not write {path_str}: {e}"))?;
-    Ok(Some(path_str))
+    let kept = write_worker_config(&path_str, &body)?;
+    Ok(Some((path_str, kept)))
 }
 
 pub fn ensure_worker_config_with(
@@ -692,7 +743,7 @@ pub fn ensure_worker_config_with(
     listen_port: u16,
     provider: &WorkerProviderChoice,
     force: bool,
-) -> Result<Option<String>, String> {
+) -> Result<Option<SavedConfig>, String> {
     ensure_cloud_worker_config_with(
         home,
         &format!("http://127.0.0.1:{listen_port}"),
@@ -705,7 +756,7 @@ pub fn ensure_worker_config(
     home: &str,
     listen_port: u16,
     force: bool,
-) -> Result<Option<String>, String> {
+) -> Result<Option<SavedConfig>, String> {
     ensure_worker_config_with(home, listen_port, &WorkerProviderChoice::Passthrough, force)
 }
 
@@ -754,7 +805,7 @@ pub fn write_worker_config_preserving(
     harness_model: Option<&str>,
     default_graph: Option<&str>,
     allow_dm_in_groups: Option<bool>,
-) -> Result<String, String> {
+) -> Result<SavedConfig, String> {
     write_worker_config_preserving_with_options(
         home,
         listen_port,
@@ -774,7 +825,7 @@ pub fn write_worker_config_preserving_with_options(
     default_graph: Option<&str>,
     allow_dm_in_groups: Option<bool>,
     options: &WorkerFeatureOptions,
-) -> Result<String, String> {
+) -> Result<SavedConfig, String> {
     if let Some(g) = default_graph
         && GraphName::parse(g).is_none()
     {
@@ -1060,8 +1111,8 @@ pub fn write_worker_config_preserving_with_options(
         body.push('\n');
     }
     let path_str = path.to_string_lossy().into_owned();
-    write_private(&path_str, &body).map_err(|e| format!("could not write {path_str}: {e}"))?;
-    Ok(path_str)
+    let kept = write_worker_config(&path_str, &body)?;
+    Ok((path_str, kept))
 }
 
 async fn local_graph_migration_hint(sys: &Sys) -> Option<String> {
@@ -1415,7 +1466,10 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
                     None,
                     None,
                 ) {
-                    Ok(wp) => out.push(wrote_line(&wp)),
+                    Ok((wp, kept)) => {
+                        out.push(wrote_line(&wp));
+                        out.extend(kept);
+                    }
                     Err(e) => return CommandResult::fail(vec![e]),
                 }
                 out.extend(provider_note(choice, sys));
@@ -1426,7 +1480,10 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
                     &WorkerProviderChoice::Passthrough,
                     false,
                 ) {
-                    Ok(Some(wp)) => out.push(wrote_line(&wp)),
+                    Ok(Some((wp, kept))) => {
+                        out.push(wrote_line(&wp));
+                        out.extend(kept);
+                    }
                     Ok(None) => {}
                     Err(e) => return CommandResult::fail(vec![e]),
                 }
@@ -1494,7 +1551,10 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             None,
             None,
         ) {
-            Ok(wp) => out.push(wrote_line(&wp)),
+            Ok((wp, kept)) => {
+                out.push(wrote_line(&wp));
+                out.extend(kept);
+            }
             Err(e) => return CommandResult::fail(vec![e]),
         }
         out.extend(provider_note(choice, sys));
@@ -1505,7 +1565,10 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
             &WorkerProviderChoice::Passthrough,
             force,
         ) {
-            Ok(Some(wp)) => out.push(wrote_line(&wp)),
+            Ok(Some((wp, kept))) => {
+                out.push(wrote_line(&wp));
+                out.extend(kept);
+            }
             Ok(None) => {}
             Err(e) => return CommandResult::fail(vec![e]),
         }
@@ -1812,6 +1875,87 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[tokio::test]
+    async fn init_keeps_a_saved_key_that_leaves_the_worker_config() {
+        let dir = std::env::temp_dir().join(format!("sa-keep-key-{}", uuid::Uuid::new_v4()));
+        let sys = Sys {
+            cwd: dir.to_string_lossy().into_owned(),
+            home: dir.to_string_lossy().into_owned(),
+            env: superaligned_engine::core::compat::Env::new(),
+        };
+        let path = crate::harness::aclp::worker_config_path(&sys.home);
+        let parent = path.parent().unwrap_or(&dir);
+        std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+        let target = dir.join("config.toml").to_string_lossy().into_owned();
+        std::fs::write(&target, render_config("postgres://u@127.0.0.1:5432/m"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let bak = |suffix: &str| format!("{}.memory-bak{suffix}", path.display());
+        let read = |p: &str| std::fs::read_to_string(p).unwrap_or_default();
+        let saved = |key: &str| {
+            format!(
+                "provider = \"openai\"\nllm_base_url = \"https://ai.example/v1\"\nllm_model = \"m\"\nllm_api_key = \"{key}\"\n\n[curator]\napi_key = \"sk-helper\"\n"
+            )
+        };
+        let openai = [
+            "--yes",
+            "--provider",
+            "openai",
+            "--llm-base-url",
+            "https://ai.example/v1",
+            "--llm-model",
+            "m2",
+        ];
+        let with_key = [&openai[..], &["--llm-api-key", "sk-one"]].concat();
+        let passthrough = ["--yes", "--provider", "passthrough"];
+        let forced = [
+            "--yes",
+            "--force",
+            "--database-url",
+            "postgres://u@127.0.0.1:5432/m",
+        ];
+        let first = saved("sk-one");
+        let second = saved("sk-two");
+        let no_key = first.replace("llm_api_key = \"sk-one\"\n", "");
+        for (before, args, kept) in [
+            (&no_key, &passthrough[..], None),
+            (&first, &with_key[..], None),
+            (&first, &["--yes"][..], None),
+            (&first, &passthrough[..], Some("")),
+            (&first, &["--yes", "--provider", "codex"][..], Some("")),
+            (&first, &openai[..], Some("")),
+            (&second, &passthrough[..], Some("-2")),
+            (&no_key, &forced[..], Some("-3")),
+        ] {
+            std::fs::write(&path, before).unwrap_or_else(|e| panic!("{e}"));
+            let res = run_init(&strs(args), Some(&target), &sys).await;
+            assert_eq!(res.exit_code, 0, "{args:?}: {:?}", res.err);
+            let notes: Vec<&String> = res
+                .out
+                .iter()
+                .filter(|l| l.contains(".memory-bak"))
+                .collect();
+            let Some(suffix) = kept else {
+                assert!(notes.is_empty(), "{args:?}: {notes:?}");
+                assert!(!Path::new(&bak("")).exists(), "{args:?}");
+                continue;
+            };
+            let file = bak(suffix);
+            assert_eq!(notes.len(), 1, "{args:?}: {:?}", res.out);
+            assert!(notes[0].contains(&file), "{args:?}: {notes:?}");
+            assert_eq!(&read(&file), before, "{args:?}");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let mode = std::fs::metadata(&file).map(|m| m.permissions().mode() & 0o777);
+                assert_eq!(mode.ok(), Some(0o600));
+            }
+            if suffix == "-2" {
+                assert_eq!(read(&bak("")), first);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn switching_the_harness_drops_the_path_of_the_old_one() {
         let dir = std::env::temp_dir().join(format!("sa-harness-bin-{}", uuid::Uuid::new_v4()));
@@ -1905,6 +2049,23 @@ mod tests {
             worker_raw.contains("llm_model = \"gpt-4.1-mini\""),
             "{worker_raw}"
         );
+
+        let args = [
+            "--cloud",
+            "--yes",
+            "--provider",
+            "passthrough",
+            "--no-service",
+            "--no-connect",
+        ];
+        let res = run_init(&strs(&args), None, &sys).await;
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        let bak = format!(
+            "{}.memory-bak",
+            crate::harness::aclp::worker_config_path(&sys.home).display()
+        );
+        assert_eq!(std::fs::read_to_string(&bak).ok(), Some(worker_raw));
+        assert!(res.out.iter().any(|l| l.contains(&bak)), "{:?}", res.out);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
