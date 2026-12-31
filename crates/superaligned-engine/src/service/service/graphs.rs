@@ -13,7 +13,8 @@ use crate::core::ontology::{
     CompiledOntology, CreateGraphOntology, GraphOntology, OntologyDocument, OntologyRef,
     compile_ontology,
 };
-use crate::store::postgres::{DERIVED, Graph, Graphs, PostgresStorage, Standing};
+use crate::store::port::StorageLike;
+use crate::store::postgres::{DERIVED, Graph, Graphs, PostgresStorage, Standing, detached};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{Mutex, watch};
@@ -841,6 +842,17 @@ impl GraphServices {
     }
 
     pub async fn ensure_default_ontology(&self) -> Result<GraphOntology, Fault> {
+        self.inner
+            .deps
+            .storage
+            .with_lock(
+                "default-ontology",
+                Box::pin(async { Ok(detached(self.seed_default_ontology()).await) }),
+            )
+            .await?
+    }
+
+    async fn seed_default_ontology(&self) -> Result<GraphOntology, Fault> {
         let target = DEFAULT_ONTOLOGY_GRAPH;
         let needs_import = match self.inner.graphs.get(target).await? {
             None => {

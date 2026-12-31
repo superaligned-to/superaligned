@@ -294,3 +294,29 @@ async fn boot_reports_renamed_default_graph_in_startup_warming() {
     assert_eq!(st, 200);
     live.stop().await;
 }
+
+#[tokio::test]
+async fn two_servers_started_at_once_on_an_empty_database_both_answer() {
+    for _ in 0..5 {
+        let dir = temp_dir("memory-boot-twins-");
+        let raw = json!({
+            "database_url": dir.database_url(),
+            "listen_address": "127.0.0.1",
+        });
+        let start = || async {
+            let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
+            let opts = BootOpts {
+                port: Some(0),
+                ..BootOpts::default()
+            };
+            boot(cfg, opts).await.unwrap_or_else(|e| panic!("{e}"))
+        };
+        let (one, two) = tokio::join!(start(), start());
+        for live in [&one, &two] {
+            let (status, body) = call(live.port(), "GET", "/v1/graphs/default/schema", None).await;
+            assert_eq!(status, 200, "{body}");
+        }
+        one.stop().await;
+        two.stop().await;
+    }
+}
