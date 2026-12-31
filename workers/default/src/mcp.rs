@@ -31,6 +31,7 @@ pub const TOOLS: [&str; 9] = [
     "emit_event",
 ];
 
+const REPEAT_AFTER: Duration = Duration::from_secs(1);
 const UNFINISHED: &str = "mcp batch: the program ended before the save was answered";
 
 #[derive(Clone, Debug, Default)]
@@ -326,13 +327,25 @@ impl Mcp {
     pub(crate) async fn call_tool(
         &self,
         name: &str,
-        args: Value,
+        mut args: Value,
     ) -> Result<(String, bool), String> {
         if !TOOLS.contains(&name) {
             return Ok((format!("error: {name} is not available"), false));
         }
+        let is_save = name == "batch";
+        if is_save && args["idempotency_key"].is_null() && args.is_object() {
+            args["idempotency_key"] = uuid::Uuid::new_v4().simple().to_string().into();
+        }
         let params = json!({"name": name, "arguments": args});
-        let res = match self.rpc("tools/call", params).await? {
+        let mut res = self.rpc("tools/call", params.clone()).await;
+        if is_save
+            && let Err(err) = &res
+            && !err.starts_with("mcp tools/call: HTTP 4")
+        {
+            tokio::time::sleep(REPEAT_AFTER).await;
+            res = self.rpc("tools/call", params).await;
+        }
+        let res = match res? {
             Ok(r) => r,
             Err(e) if is_fatal_rpc_error(&e, self.calls().saved) => {
                 return Err(failure(name, &e));
@@ -430,6 +443,10 @@ pub(crate) mod tests {
             (
                 StatusCode::FORBIDDEN,
                 json!({"error": {"code": "forbidden", "message": "scope denied"}}),
+            ),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": {"code": "unavailable", "message": "db restarting"}}),
             ),
             (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -582,6 +599,89 @@ pub(crate) mod tests {
             let err = calls.lost().unwrap_or_default();
             assert!(err.contains(lost.unwrap_or_default()), "{answers:?}: {err}");
         }
+    }
+
+    async fn cutting(answers: Vec<Option<&'static str>>) -> (String, Arc<Mutex<Vec<Value>>>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("bind: {e}"));
+        let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let asked = Arc::clone(&seen);
+        tokio::spawn(async move {
+            for answer in answers {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf = Vec::new();
+                while let Ok(n) = stream.read_buf(&mut buf).await {
+                    let text = String::from_utf8_lossy(&buf).into_owned();
+                    let body = text.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+                    if let Ok(req) = serde_json::from_str::<Value>(body) {
+                        let mut seen = asked.lock().unwrap_or_else(PoisonError::into_inner);
+                        seen.push(req["params"]["arguments"].clone());
+                        break;
+                    }
+                    if n == 0 {
+                        break;
+                    }
+                }
+                if let Some(answer) = answer {
+                    let _ = stream.write_all(answer.as_bytes()).await;
+                }
+            }
+        });
+        (format!("http://{addr}"), seen)
+    }
+
+    #[tokio::test]
+    async fn a_save_without_an_answer_is_sent_once_more_with_the_same_key() {
+        const SAVED: &str = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 48\r\n\r\n{\"id\":1,\"result\":{\"content\":[{\"text\":\"saved\"}]}}";
+        const HALF: &str = "HTTP/1.1 200 OK\r\ncontent-length: 49\r\n\r\n{\"id\":1,\"res";
+        const LATE: &str =
+            "HTTP/1.1 504 Gateway Timeout\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
+        const NO: &str = "HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
+        for (answers, asks, saved) in [
+            (vec![None, Some(SAVED)], 2, true),
+            (vec![Some(HALF), Some(SAVED)], 2, true),
+            (vec![Some(LATE), Some(SAVED)], 2, true),
+            (vec![None, None, Some(SAVED)], 2, false),
+            (vec![Some(NO), Some(SAVED)], 1, false),
+        ] {
+            for own in [None, Some("mine")] {
+                let (url, seen) = cutting(answers.clone()).await;
+                let mcp = Mcp::new(&url, Bearer::None).unwrap_or_else(|e| panic!("{e}"));
+                let mut args = json!({"operations": [1]});
+                if let Some(own) = own {
+                    args["idempotency_key"] = own.into();
+                }
+                let res = mcp.call_checked("batch", args).await;
+                assert_eq!(res.is_ok(), saved, "{answers:?}: {res:?}");
+                assert_eq!(mcp.calls().lost().is_none(), saved, "{answers:?}");
+                let seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+                assert_eq!(seen.len(), asks, "{answers:?}");
+                assert!(seen.iter().all(|args| *args == seen[0]), "{seen:?}");
+                let key = seen[0]["idempotency_key"].as_str().unwrap_or_default();
+                assert!(own.map_or(key.len() == 32, |own| key == own), "{key}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn every_save_has_a_key_of_its_own_and_a_read_has_none_and_is_not_repeated() {
+        let (url, seen) = cutting(vec![None; 5]).await;
+        let mcp = Mcp::new(&url, Bearer::None).unwrap_or_else(|e| panic!("{e}"));
+        for name in ["search", "batch", "batch"] {
+            let args = json!({"operations": []});
+            assert!(mcp.call_checked(name, args).await.is_err());
+        }
+        let seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
+        let keys: Vec<_> = seen.iter().map(|args| &args["idempotency_key"]).collect();
+        assert_eq!(keys.len(), 5);
+        assert!(keys[0].is_null() && !keys[1].is_null());
+        assert_ne!(keys[1], keys[3]);
     }
 
     #[tokio::test]

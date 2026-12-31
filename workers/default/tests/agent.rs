@@ -45,6 +45,14 @@ fn lock<T: Clone>(m: &Mutex<T>) -> T {
         .unwrap_or_else(|e| panic!("{e}"))
 }
 
+fn without_key(req: &Value) -> Value {
+    let mut args = req["params"]["arguments"].clone();
+    if let Some(args) = args.as_object_mut() {
+        args.remove("idempotency_key");
+    }
+    args
+}
+
 async fn mcp(State(m): State<Mock>, Json(req): Json<Value>) -> (StatusCode, Json<Value>) {
     if m.is_away.load(Ordering::Relaxed) {
         let body = json!({"error": "starting"});
@@ -72,7 +80,7 @@ async fn mcp(State(m): State<Mock>, Json(req): Json<Value>) -> (StatusCode, Json
                 .unwrap_or_default()
                 .to_owned();
             if let Ok(mut c) = m.calls.lock() {
-                c.push((name.clone(), req["params"]["arguments"].clone()));
+                c.push((name.clone(), without_key(&req)));
             }
             let text = json!({"tool": name, "hits": []}).to_string();
             Json(
@@ -1698,7 +1706,7 @@ async fn spawn_anthropic(m: &AnthropicMock, answers: Vec<AnthropicAnswer>) -> St
                                 .unwrap_or_default()
                                 .to_owned();
                             if let Ok(mut c) = st.calls.lock() {
-                                c.push((name.clone(), req["params"]["arguments"].clone()));
+                                c.push((name.clone(), without_key(&req)));
                             }
                             let text = json!({"tool": name, "ok": true}).to_string();
                             Json(json!({

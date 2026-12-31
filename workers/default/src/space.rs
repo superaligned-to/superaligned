@@ -446,7 +446,11 @@ mod tests {
     fn sent(calls: &Calls, name: &str) -> Vec<Value> {
         let calls = calls.lock().unwrap_or_else(PoisonError::into_inner);
         let found = calls.iter().filter(|(n, _)| n == name);
-        found.map(|(_, args)| args.clone()).collect()
+        let mut found: Vec<Value> = found.map(|(_, args)| args.clone()).collect();
+        for args in found.iter_mut().filter_map(Value::as_object_mut) {
+            args.remove("idempotency_key");
+        }
+        found
     }
 
     async fn ask(mcp: &Mcp, name: &str, args: Value) -> Answer {

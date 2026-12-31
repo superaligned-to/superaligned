@@ -1469,16 +1469,12 @@ mod tests {
 
     #[tokio::test]
     async fn memories_that_did_not_arrive_give_the_session_back() {
-        for lost in [status(503), status(429)] {
-            begins(
-                &run_until(1, vec![("batch", 1, lost)], "release").await,
-                &[
-                    "next true null",
-                    "chat",
-                    "batch lost s1",
-                    "release \"s1\" \"busy\"",
-                ],
-            );
+        for (asks, lost) in [(2, status(503)), (1, status(429))] {
+            let lines = run_until(1, vec![("batch", asks, lost)], "release").await;
+            let mut want = vec!["next true null", "chat"];
+            want.extend(vec!["batch lost s1"; asks]);
+            want.push("release \"s1\" \"busy\"");
+            begins(&lines, &want);
         }
     }
 
@@ -1768,7 +1764,7 @@ echo '{"type":"turn.completed","usage":{}}'
     #[tokio::test]
     async fn an_agent_program_whose_memories_did_not_arrive_finishes_nothing() {
         for (fails, end) in [(1, "release \"s1\" \"busy\""), (2, "finish \"s1\" null")] {
-            let (dir, fake, cfg) = with_claude(1, vec![("batch", 1, status(503))]).await;
+            let (dir, fake, cfg) = with_claude(1, vec![("batch", 2, status(503))]).await;
             let agent = async {
                 for i in 0..fails {
                     let res = call_batch(&dir).await;
