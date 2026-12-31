@@ -51,58 +51,51 @@ pub fn is_usage_limit(err: &str) -> bool {
         .is_some_and(|(_, rest)| rest.split_whitespace().take(3).any(|w| w == "limit"))
 }
 
-fn is_away(lower: &str) -> bool {
-    if ["mcp initialize: timed out", "mcp tools/list: timed out"].contains(&lower) {
-        return true;
-    }
-    let is_ours = |what: &str| {
-        (what.starts_with("mcp ") && what.ends_with(": "))
-            || ["llm returned ", "anthropic returned "].contains(&what)
-    };
-    let status = match lower.split_once("http ") {
-        Some((what, rest)) if is_ours(what) => rest.get(..3),
-        _ => lower
-            .strip_prefix("apply: ")
-            .and_then(|rest| rest.strip_suffix(')')?.rsplit_once("(status "))
-            .map(|(_, status)| status),
-    };
-    matches!(status, Some("502" | "503" | "504"))
-}
-
 #[must_use]
 pub fn is_unreachable(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
-    is_away(&lower)
-        || has_any(
-            &lower,
-            &[
-                "error sending request",
-                "unable to connect",
-                "failed to connect",
-                "connection error",
-                "connection refused",
-                "connection reset",
-                "connection closed before message completed",
-                "network is unreachable",
-                "network is down",
-                "no route to host",
-                "fetch failed",
-                "getaddrinfo",
-                "enotfound",
-                "econnrefused",
-                "econnreset",
-                "etimedout",
-                "eai_again",
-                "dns error",
-                "failed to lookup address",
-                "could not resolve host",
-                "internet connection",
-                "os error 1005",
-                "os error 1006",
-                "os error 1100",
-            ],
-        )
-        || (lower.contains("transport failure") && !lower.contains("(status "))
+    let first = ["mcp initialize: ", "mcp tools/list: "];
+    match first.iter().find_map(|what| lower.strip_prefix(what)) {
+        Some("timed out") => return true,
+        Some(rest)
+            if ["http 502", "http 503", "http 504"]
+                .iter()
+                .any(|s| rest.starts_with(s)) =>
+        {
+            return true;
+        }
+        None if lower.starts_with("mcp ") => return false,
+        _ => {}
+    }
+    has_any(
+        &lower,
+        &[
+            "error sending request",
+            "unable to connect",
+            "failed to connect",
+            "connection error",
+            "connection refused",
+            "connection reset",
+            "connection closed before message completed",
+            "network is unreachable",
+            "network is down",
+            "no route to host",
+            "fetch failed",
+            "getaddrinfo",
+            "enotfound",
+            "econnrefused",
+            "econnreset",
+            "etimedout",
+            "eai_again",
+            "dns error",
+            "failed to lookup address",
+            "could not resolve host",
+            "internet connection",
+            "os error 1005",
+            "os error 1006",
+            "os error 1100",
+        ],
+    ) || (lower.contains("transport failure") && !lower.contains("(status "))
 }
 
 #[must_use]
@@ -194,17 +187,15 @@ mod tests {
             "llm request: Es konnte keine Verbindung hergestellt werden. (os error 10061)",
             "anthropic request: failed to lookup address information: Temporary failure in name resolution",
             "mcp tools/list: No such host is known. (os error 11001)",
-            "mcp batch: No route to host (os error 65)",
+            "mcp tools/list: No route to host (os error 65)",
             "apply: transport failure",
             "claude-code exited with exit status: 1: API Error: Unable to connect to API (ENOTFOUND)",
             "claude-code exited with exit status: 1: API Error: Connection error.",
             "codex exited with exit status: 1: stream disconnected before completion: error sending request for url (https://example.com)",
             "gemini exited with exit status: 1: TypeError: fetch failed",
             "mcp initialize: HTTP 503 Service Unavailable: {\"error\":\"starting\"}",
-            "mcp batch: HTTP 502 Bad Gateway: ",
-            "llm returned HTTP 504 Gateway Timeout: x",
-            "anthropic returned HTTP 503 Service Unavailable: x",
-            "apply: the service is unavailable: starting (status 503)",
+            "mcp tools/list: HTTP 502 Bad Gateway: ",
+            "mcp tools/list: HTTP 504 Gateway Timeout: ",
             "mcp tools/list: timed out",
             "mcp initialize: connection closed before message completed",
         ] {
@@ -225,6 +216,10 @@ mod tests {
         for msg in [
             "llm request: timed out",
             "mcp batch: timed out",
+            "mcp batch: HTTP 503: the graph is warming up",
+            "mcp tools/call: HTTP 504 Gateway Timeout: ",
+            "mcp tools/call: Connection reset by peer (os error 104)",
+            "mcp tools/list: HTTP 500 Internal Server Error: ",
             "mcp batch: HTTP 400 Bad Request: the text says HTTP 503",
             "claude-code exited with exit status: 1: the text says mcp batch: HTTP 503",
             "codex timed out after 300s",

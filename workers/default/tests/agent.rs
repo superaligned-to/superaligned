@@ -50,6 +50,9 @@ async fn mcp(State(m): State<Mock>, Json(req): Json<Value>) -> (StatusCode, Json
         let body = json!({"error": "starting"});
         return (StatusCode::SERVICE_UNAVAILABLE, Json(body));
     }
+    if req["params"]["arguments"]["operations"][0] == "lost" {
+        return (StatusCode::GATEWAY_TIMEOUT, Json(json!({"error": "late"})));
+    }
     let id = req["id"].clone();
     let doc = match req["method"].as_str() {
         Some("tools/list") => {
@@ -471,12 +474,11 @@ async fn a_session_waits_for_a_limit_the_network_or_a_sign_in_of_the_agent() {
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn sessions_wait_while_the_memory_server_is_away_and_are_learned_once() {
+fn with_agent(url: &str, sessions: &[(&str, &str)]) -> (PathBuf, Buffer, Worker) {
     use std::os::unix::fs::PermissionsExt as _;
 
     const AGENT: &str = r#"#!/bin/sh
-cat >/dev/null
+text=$(cat)
 dir=$(dirname "$0")
 echo run >>"$dir/runs"
 for arg; do
@@ -485,12 +487,12 @@ done
 url=$(sed 's/.*"url":"\([^"]*\)".*/\1/' "$cfg")
 key=$(sed 's/.*"Authorization":"\([^"]*\)".*/\1/' "$cfg")
 ask() { curl -s -H "Authorization: $key" -d "$1" "$url" >/dev/null; }
+save() { ask '{"id":2,"method":"tools/call","params":{"name":"batch","arguments":{"operations":['"$1"']}}}'; }
 ask '{"id":1,"method":"tools/list"}'
-ask '{"id":2,"method":"tools/call","params":{"name":"batch","arguments":{"operations":[]}}}'
+save
+case $text in *"too large"*) save '"lost"' ;; esac
 echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
 "#;
-    let m = Mock::default();
-    let url = spawn(&m, Vec::new()).await;
     let dir = tmp();
     std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
     let bin = dir.join("claude");
@@ -503,33 +505,61 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
         bin: Some(bin.to_string_lossy().into_owned()),
     };
     let buf = Buffer::open(&dir).unwrap_or_else(|e| panic!("{e}"));
-    for s in ["s1", "s2", "s3"] {
-        buf.push(s, turn("t1", "user", "We deploy on Fridays."))
+    for (session, text) in sessions {
+        buf.push(session, turn("t1", "user", text))
             .unwrap_or_else(|e| panic!("{e}"));
     }
-    let w = Worker::new(&cfg(&url, provider, dir.clone())).unwrap_or_else(|e| panic!("{e}"));
-    let later = async || {
-        tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(400)).await;
-        tokio::time::resume();
-        flush(&w, &buf, Duration::from_millis(1)).await;
-    };
-    let runs = || std::fs::read_to_string(dir.join("runs")).map_or(0, |r| r.lines().count());
+    let w = Worker::new(&cfg(url, provider, dir.clone())).unwrap_or_else(|e| panic!("{e}"));
+    (dir, buf, w)
+}
+
+#[cfg(unix)]
+fn runs(dir: &std::path::Path) -> usize {
+    std::fs::read_to_string(dir.join("runs")).map_or(0, |r| r.lines().count())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sessions_wait_while_the_memory_server_is_away_and_are_learned_once() {
+    let m = Mock::default();
+    let url = spawn(&m, Vec::new()).await;
+    let (dir, buf, w) = with_agent(&url, &[("s1", "a"), ("s2", "b"), ("s3", "c")]);
 
     m.is_away.store(true, Ordering::Relaxed);
     for _ in 0..5 {
-        later().await;
+        advance(400).await;
+        flush(&w, &buf, Duration::from_millis(1)).await;
         assert!(buf.on_hold());
     }
     assert_eq!((buf.pending(), buf.stats().failed_turns), (3, 0));
-    assert_eq!(runs(), 0);
+    assert_eq!(runs(&dir), 0);
 
     m.is_away.store(false, Ordering::Relaxed);
     for _ in 0..3 {
-        later().await;
+        advance(400).await;
+        flush(&w, &buf, Duration::from_millis(1)).await;
     }
     assert_eq!((buf.pending(), buf.stats().failed_turns), (0, 0));
-    assert_eq!((runs(), lock(&m.calls).len()), (3, 3));
+    assert_eq!((runs(&dir), lock(&m.calls).len()), (3, 3));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_save_that_never_arrives_uses_up_the_tries_and_holds_no_other_session() {
+    let m = Mock::default();
+    let url = spawn(&m, Vec::new()).await;
+    let sessions = [("s1", "This one is too large."), ("s2", "b"), ("s3", "c")];
+    let (dir, buf, w) = with_agent(&url, &sessions);
+    for _ in 0..6 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        flush(&w, &buf, Duration::from_millis(1)).await;
+        assert!(!buf.on_hold());
+    }
+    assert_eq!((buf.pending(), buf.stats().failed_turns), (0, 1));
+    assert_eq!((runs(&dir), lock(&m.calls).len()), (5, 5));
+    let failed = std::fs::read_to_string(dir.join(FAILED)).unwrap_or_default();
+    assert!(failed.contains("too large") && failed.lines().count() == 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
