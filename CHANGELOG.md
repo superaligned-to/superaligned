@@ -2,6 +2,12 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.57] - 2026-12-31
+
+### Fixes
+
+- **memory:** A repeated `update` of an entity, or `correct` without a type, with the same `idempotency_key` gets the answer of the first call, also when the memory was changed, closed or erased in between. Before, the repeat could answer 409 or 404 although the first call was saved. A call that an older server saved can still answer 409 when it is repeated after the update
+
 ## [0.6.56] - 2026-12-31
 
 ### Changes
