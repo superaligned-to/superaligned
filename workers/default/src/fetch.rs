@@ -1677,6 +1677,12 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
   echo "browser_use stable true"
   exit 0
 fi
+case "$*" in *app-server)
+  read -r _ && read -r _ && read -r _
+  echo '{"id":0,"result":{}}'
+  echo '{"id":1,"result":{"data":[{"skills":[{"name":"my deploy"},{"name":"b"},{"name":"b"}]}]}}'
+  exit 0 ;;
+esac
 cat >/dev/null
 echo "$@" >"$dir/args"
 echo '{"type":"turn.completed","usage":{}}'
@@ -1699,6 +1705,12 @@ echo '{"type":"turn.completed","usage":{}}'
                 let args = std::fs::read_to_string(dir.join("args")).unwrap_or_default();
                 assert!(args.contains("--disable view_image"), "{args}");
                 assert!(args.contains("--disable browser_use"), "{args}");
+                assert!(
+                    args.contains(
+                        r#"-c skills.config=[{name="b",enabled=false},{name="my deploy",enabled=false}]"#
+                    ),
+                    "{args}"
+                );
                 assert!(!args.contains("computer_use"), "{args}");
                 assert!(!args.contains(TOKEN), "{args}");
             }

@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -8,7 +8,7 @@ use std::time::Duration;
 use aclp_hooks::cloud::Bearer;
 use aclp_hooks::http::failure_text;
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::Command;
 use tokio::time::Instant;
@@ -48,6 +48,7 @@ const MAX_STDERR_SNIPPET_CHARS: usize = 2_000;
 const MAX_ERROR_JSON_DEPTH: usize = 4;
 const RATE_LIMIT_TRIES: u32 = 10;
 const CODEX_LIST_TIMEOUT: Duration = Duration::from_secs(30);
+const CODEX_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(300);
 pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 const ANTHROPIC_MAX_TOKENS: u32 = 16_000;
@@ -1815,6 +1816,57 @@ async fn codex_off(
         .collect())
 }
 
+async fn codex_skills_off(program: &std::ffi::OsStr, dir: &Path) -> Result<String, String> {
+    let mut cmd = aclp_hooks::process::tokio_command(Path::new(program));
+    for k in STRIPPED {
+        cmd.env_remove(k);
+    }
+    let mut child = cmd
+        .args(["--disable", "plugins", "--disable", "apps", "app-server"])
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("spawn codex: {e}"))?;
+    let failed = || "codex app-server did not list the skills of this machine".to_owned();
+    let mut stdin = child.stdin.take().ok_or_else(failed)?;
+    let mut lines = BufReader::new(child.stdout.take().ok_or_else(failed)?).lines();
+    let ask = [
+        json!({"id": 0, "method": "initialize", "params": {"clientInfo": {"name": OWN_SERVER, "version": env!("CARGO_PKG_VERSION")}}}),
+        json!({"method": "initialized"}),
+        json!({"id": 1, "method": "skills/list", "params": {"cwds": [dir]}}),
+    ]
+    .map(|m| format!("{m}\n"))
+    .concat();
+    let answer = tokio::time::timeout(CODEX_LIST_TIMEOUT, async {
+        stdin.write_all(ask.as_bytes()).await.ok()?;
+        while let Some(line) = lines.next_line().await.ok()? {
+            let msg = serde_json::from_str::<Value>(&line).unwrap_or_default();
+            if msg["id"] == 1 {
+                return msg["result"]["data"].as_array().cloned();
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten()
+    .ok_or_else(failed)?;
+    drop(stdin);
+    let _ = tokio::time::timeout(CODEX_EXIT_TIMEOUT, child.wait()).await;
+    let names: BTreeSet<String> = answer
+        .iter()
+        .flat_map(|at| at["skills"].as_array().into_iter().flatten())
+        .map(|skill| format!("{{name={},enabled=false}}", skill["name"]))
+        .collect();
+    Ok(format!(
+        "skills.config=[{}]",
+        names.into_iter().collect::<Vec<_>>().join(",")
+    ))
+}
+
 async fn spawn_once(
     kind: HarnessKind,
     bin: Option<&str>,
@@ -1831,6 +1883,7 @@ async fn spawn_once(
         for name in codex_off(&program, token.as_deref(), dir).await? {
             cmd.args(["--disable", name]);
         }
+        cmd.arg("-c").arg(codex_skills_off(&program, dir).await?);
     }
     if kind == HarnessKind::Copilot {
         let program = PathBuf::from(cmd.as_std().get_program());
