@@ -730,6 +730,7 @@ impl<'a> Fetch<'a> {
 }
 
 pub async fn run(cfg: &FetchConfig, stop: impl Future<Output = ()>) -> Result<(), String> {
+    crate::agent::remove_left_over_dirs(&std::env::temp_dir());
     let mut fetch = Fetch::new(cfg)?;
     fetch.say(&format!(
         "asking {} for sessions, learning with {}",

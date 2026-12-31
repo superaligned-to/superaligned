@@ -1017,6 +1017,7 @@ pub async fn serve(
     listener: TcpListener,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
+    agent::remove_left_over_dirs(&std::env::temp_dir());
     let buf = Arc::new(Buffer::open(&cfg.state_dir)?.for_cloud(Cloud::from_config(&cfg)?));
     let w = Worker::new(&cfg)?;
     let wake = Arc::new(Notify::new());

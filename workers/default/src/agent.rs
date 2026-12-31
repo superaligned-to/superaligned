@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -43,6 +44,8 @@ pub const WRITE_NOW: &str = "You are almost out of tool rounds. Write what you f
 const OWN_SERVER: &str = "superaligned_worker";
 const MAX_PATH_BYTES: usize = 4096;
 const DIR_PREFIX: &str = "superaligned-worker-agent-";
+const DIR_LOCK: &str = ".lock";
+const LEFT_OVER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const PLASMA_KEY_ENV: &str = "PLASMA_GATEWAY_KEY";
 #[cfg(unix)]
 const TIED: &str = r#"exec 3<&0
@@ -898,20 +901,54 @@ pub fn command(
     Ok(cmd)
 }
 
-struct AgentDir(PathBuf);
+struct AgentDir {
+    path: PathBuf,
+    lock: Option<File>,
+}
 
 impl Drop for AgentDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        self.lock.take();
+        let _ = std::fs::remove_dir_all(&self.path);
     }
 }
 
 fn agent_dir() -> Result<AgentDir, String> {
-    let dir = AgentDir(
-        std::env::temp_dir().join(format!("{DIR_PREFIX}{}", uuid::Uuid::new_v4().simple())),
-    );
-    std::fs::create_dir_all(&dir.0).map_err(|e| format!("create agent dir: {e}"))?;
-    Ok(dir)
+    let id = uuid::Uuid::new_v4().simple();
+    let path = std::env::temp_dir().join(format!("{DIR_PREFIX}{id}"));
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder
+        .create(&path)
+        .map_err(|e| format!("create agent dir: {e}"))?;
+    let lock = File::create(path.join(DIR_LOCK)).ok();
+    if let Some(lock) = &lock {
+        let _ = lock.try_lock();
+    }
+    Ok(AgentDir { path, lock })
+}
+
+fn is_left_over(dir: &Path) -> bool {
+    let is_old = std::fs::symlink_metadata(dir)
+        .ok()
+        .filter(std::fs::Metadata::is_dir)
+        .and_then(|m| m.modified().ok()?.elapsed().ok())
+        .is_some_and(|age| age > LEFT_OVER_AGE);
+    is_old && File::open(dir.join(DIR_LOCK)).map_or(true, |lock| lock.try_lock().is_ok())
+}
+
+pub(crate) fn remove_left_over_dirs(root: &Path) {
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let is_ours = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.starts_with(DIR_PREFIX));
+        if is_ours && is_left_over(&entry.path()) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 fn keeps_other_servers_out(kind: HarnessKind) -> Result<(), String> {
@@ -958,7 +995,7 @@ pub(crate) async fn harness(
     let key = uuid::Uuid::new_v4().simple().to_string();
     let relayed = Mcp::new(&format!("http://{addr}"), Bearer::Key(key.clone()))?;
     let res = tokio::select! {
-        res = spawn(kind, bin, model, &relayed, prompt, &dir.0) => res,
+        res = spawn(kind, bin, model, &relayed, prompt, &dir.path) => res,
         never = crate::space::relay(listener, mcp.clone(), key) => match never {},
     };
     let calls = mcp.calls();
@@ -2083,7 +2120,7 @@ async fn plasma(
         .timeout(TIMEOUT)
         .build()
         .map_err(|e| format!("build plasma client: {e}"))?;
-    let mut child = command(HarnessKind::Plasma, bin, model, "", Some(&key), &dir.0)?
+    let mut child = command(HarnessKind::Plasma, bin, model, "", Some(&key), &dir.path)?
         .stdout(Stdio::null())
         .spawn()
         .map_err(|e| format!("spawn plasma: {e}"))?;
@@ -4267,6 +4304,66 @@ esac
         put("settings.json", "{ broken");
         assert!(amp_settings(&env, url).is_err_and(|e| e.contains("which Amp server you use")));
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_old_folders_of_ended_runs_are_removed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "superaligned-left-ut-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let put = |name: &str, lock: bool, days: u64| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+            let lock =
+                lock.then(|| File::create(dir.join(DIR_LOCK)).unwrap_or_else(|e| panic!("{e}")));
+            let at = std::time::SystemTime::now() - Duration::from_secs(days * 25 * 60 * 60);
+            File::open(&dir)
+                .and_then(|f| f.set_modified(at))
+                .unwrap_or_else(|e| panic!("{e}"));
+            lock
+        };
+        put("superaligned-worker-agent-before-locks", false, 1);
+        put("superaligned-worker-agent-ended", true, 1);
+        let runs = put("superaligned-worker-agent-runs", true, 1);
+        assert!(runs.as_ref().is_some_and(|f| f.try_lock().is_ok()));
+        put("superaligned-worker-agent-fresh", true, 0);
+        put("someone-else", false, 9);
+        std::os::unix::fs::symlink(
+            root.join("someone-else"),
+            root.join("superaligned-worker-agent-link"),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        remove_left_over_dirs(&root);
+        let mut left: Vec<String> = std::fs::read_dir(&root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "someone-else",
+                "superaligned-worker-agent-fresh",
+                "superaligned-worker-agent-link",
+                "superaligned-worker-agent-runs",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+
+        let dir = agent_dir().unwrap_or_else(|e| panic!("{e}"));
+        let path = dir.path.clone();
+        let mode = std::fs::metadata(&path).map_or(0, |m| m.permissions().mode());
+        assert_eq!(mode & 0o777, 0o700);
+        let other = File::open(path.join(DIR_LOCK)).unwrap_or_else(|e| panic!("{e}"));
+        assert!(other.try_lock().is_err());
+        drop(dir);
+        assert!(!path.exists());
     }
 
     #[test]
