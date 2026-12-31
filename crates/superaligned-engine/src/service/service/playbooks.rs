@@ -1,9 +1,10 @@
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::core::access::{Permit, Read, Write};
 use crate::core::content_hash::sha256_hex;
@@ -375,6 +376,7 @@ pub struct IndexedPlaybook {
     pub guards: Vec<PlaybookGuardView>,
     pub dependencies: Vec<PlaybookDependencyView>,
     pub steps: Vec<PlaybookStepView>,
+    pub has_unseen_steps: bool,
     pub custom_properties: Map<String, Value>,
     pub header_terms: HashSet<String>,
     pub step_terms: HashSet<String>,
@@ -766,6 +768,7 @@ impl CompositeIndex {
 
         for root in all_roots {
             let mut chain: Vec<String> = Vec::new();
+            let mut branches = false;
             let mut visited: HashSet<String> = HashSet::new();
             let mut entries = entry_by_root.remove(&root.id).unwrap_or_default();
             entries.sort_by(|a, b| {
@@ -792,6 +795,7 @@ impl CompositeIndex {
                     if candidates.is_empty() {
                         break;
                     }
+                    branches |= candidates.len() > 1;
                     candidates.sort_by(|a, b| {
                         step_sort_key(step_nodes.get(&a.to), a)
                             .cmp(&step_sort_key(step_nodes.get(&b.to), b))
@@ -976,6 +980,7 @@ impl CompositeIndex {
                 guards: root_guards,
                 dependencies,
                 steps,
+                has_unseen_steps: branches || chain.len() >= MAX_PLAYBOOK_STEPS,
                 custom_properties,
                 header_terms,
                 step_terms,
@@ -1846,40 +1851,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         if !self.is_playbook(keep_id).await? {
             return Err(Fault::not_found(format!("playbook {keep_id} not found")));
         }
-        let namespace = self.graph().as_str().to_owned();
-        let lock = format!("write:{}", sha256_hex(&namespace));
-        let held_fault: Mutex<Option<Fault>> = Mutex::new(None);
-        let spec_ref = &spec;
-
-        let res = self
-            .storage
-            .with_lock(
-                &lock,
-                Box::pin(async {
-                    match self
-                        .exec_merge_playbooks_tx(spec_ref, keep_id, dup_id)
-                        .await
-                    {
-                        Ok(()) => Ok(()),
-                        Err(fault) => {
-                            let msg = fault.to_string();
-                            if let Ok(mut guard) = held_fault.lock() {
-                                *guard = Some(fault);
-                            }
-                            Err(StoreError::message(msg))
-                        }
-                    }
-                }),
-            )
-            .await;
-        if let Err(store_err) = res {
-            if let Ok(mut guard) = held_fault.lock()
-                && let Some(fault) = guard.take()
-            {
-                return Err(fault);
-            }
-            return Err(Fault::from(store_err));
-        }
+        self.in_write_lock(self.exec_merge_playbooks_tx(&spec, keep_id, dup_id, &[]))
+            .await?;
 
         let Some(index) = self.composite_index().await? else {
             return Err(Fault::not_found(format!("playbook {keep_id} not found")));
@@ -1898,11 +1871,66 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         Ok(index.to_view(pb, recall_agents.get(&pb.root.id).map(Vec::as_slice)))
     }
 
+    pub(crate) async fn join_same_playbooks(
+        &self,
+        spec: &CompositeSchema,
+        limit: usize,
+    ) -> Result<usize, Fault> {
+        self.in_write_lock(async {
+            let index = CompositeIndex::build(&*self.storage, spec).await?;
+            let mut pairs = same_playbooks(&index.playbooks);
+            pairs.truncate(limit);
+            for (keep, dup) in &pairs {
+                let steps: Vec<[&str; 2]> = keep
+                    .steps
+                    .iter()
+                    .zip(&dup.steps)
+                    .map(|(kept, step)| [kept.id.as_str(), step.id.as_str()])
+                    .collect();
+                self.exec_merge_playbooks_tx(spec, &keep.root.id, &dup.root.id, &steps)
+                    .await?;
+            }
+            Ok(pairs.len())
+        })
+        .await
+    }
+
+    async fn in_write_lock<T: Send>(
+        &self,
+        work: impl Future<Output = Result<T, Fault>> + Send,
+    ) -> Result<T, Fault> {
+        let lock = format!("write:{}", sha256_hex(self.graph().as_str()));
+        let held_fault: Mutex<Option<Fault>> = Mutex::new(None);
+        let res = self
+            .storage
+            .with_lock(
+                &lock,
+                Box::pin(async {
+                    work.await.map_err(|fault| {
+                        let msg = fault.to_string();
+                        if let Ok(mut guard) = held_fault.lock() {
+                            *guard = Some(fault);
+                        }
+                        StoreError::message(msg)
+                    })
+                }),
+            )
+            .await;
+        res.map_err(|store_err| {
+            held_fault
+                .into_inner()
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| Fault::from(store_err))
+        })
+    }
+
     async fn exec_merge_playbooks_tx(
         &self,
         spec: &CompositeSchema,
         keep_id: &str,
         dup_id: &str,
+        same_steps: &[[&str; 2]],
     ) -> Result<(), Fault> {
         let load = |id: &str| {
             let id = id.to_owned();
@@ -1968,34 +1996,39 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             })
             .await?;
 
-        let aux_types = aux_edge_types(spec);
-        if !aux_types.is_empty() {
-            let ids = [keep.id.clone(), dup.id.clone()];
-            let edges = self.storage.edges_from_types(&ids, &aux_types).await?;
-            let held: HashSet<(String, String)> = edges
-                .iter()
-                .filter(|e| e.from == keep.id)
-                .map(|e| (e.kind.clone(), e.to.clone()))
-                .collect();
-            for edge in edges {
-                if edge.from != dup.id
-                    || edge.to == keep.id
-                    || held.contains(&(edge.kind.clone(), edge.to.clone()))
-                {
-                    continue;
-                }
-                self.storage
-                    .add_edge(Edge {
-                        id: String::new(),
-                        from: keep.id.clone(),
-                        invalid_at: None,
-                        ..edge
-                    })
-                    .await?;
+        let exclusive_steps = self.exclusive_playbook_steps(spec, &dup.id).await?;
+        let moved: HashMap<&str, &str> = same_steps
+            .iter()
+            .filter(|[_, step]| exclusive_steps.iter().any(|id| id == step))
+            .chain([&[keep.id.as_str(), dup.id.as_str()]])
+            .map(|[kept, gone]| (*gone, *kept))
+            .collect();
+        let ids: Vec<String> = moved
+            .iter()
+            .flat_map(|(gone, kept)| [gone, kept])
+            .map(|id| (*id).to_owned())
+            .collect();
+        let mut edges = self.storage.edges_touching(&ids).await?;
+        edges.retain(|e| !spec.is_entry_edge(&e.kind) && !spec.is_sequence_edge(&e.kind));
+        let key = |e: &Edge, from: &str, to: &str| {
+            let ends = [from.to_owned(), to.to_owned()];
+            let window = [e.valid_at.clone(), e.invalid_at.clone()];
+            (e.kind.clone(), ends, window, e.properties.clone())
+        };
+        let goes = |id: &String| moved.contains_key(id.as_str());
+        let mut held: HashSet<_> = edges
+            .iter()
+            .filter(|e| !goes(&e.from) && !goes(&e.to))
+            .map(|e| key(e, &e.from, &e.to))
+            .collect();
+        for edge in edges {
+            let [from, to] = [&edge.from, &edge.to]
+                .map(|id| (*moved.get(id.as_str()).unwrap_or(&id.as_str())).to_owned());
+            if from != to && held.insert(key(&edge, &from, &to)) {
+                self.storage.add_edge(Edge { from, to, ..edge }).await?;
             }
         }
 
-        let exclusive_steps = self.exclusive_playbook_steps(spec, &dup.id).await?;
         self.storage.close_node(&dup.id).await?;
         for sid in exclusive_steps {
             self.storage.close_node(&sid).await?;
@@ -2464,6 +2497,65 @@ fn duplicate_member(pb: &IndexedPlaybook) -> PlaybookDuplicateMember {
     }
 }
 
+fn keep_order(a: &IndexedPlaybook, b: &IndexedPlaybook) -> Ordering {
+    b.success_count
+        .cmp(&a.success_count)
+        .then_with(|| b.failure_count.cmp(&a.failure_count))
+        .then_with(|| b.steps.len().cmp(&a.steps.len()))
+        .then_with(|| match (&a.created_at, &b.created_at) {
+            (Some(x), Some(y)) => x.cmp(y),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        })
+        .then_with(|| a.root.id.cmp(&b.root.id))
+}
+
+pub(crate) fn same_playbooks(
+    playbooks: &[IndexedPlaybook],
+) -> Vec<(&IndexedPlaybook, &IndexedPlaybook)> {
+    let named_by = ["name", "intent", "workspace"].map(str::to_owned);
+    let mut same: BTreeMap<String, Vec<&IndexedPlaybook>> = BTreeMap::new();
+    for pb in playbooks {
+        if pb.steps.is_empty() || pb.has_unseen_steps {
+            continue;
+        }
+        let steps: Vec<Value> = pb
+            .steps
+            .iter()
+            .map(|step| {
+                let guards: Vec<&str> = step.guards.iter().map(|g| g.id.as_str()).collect();
+                let deps: Vec<&str> = step.dependencies.iter().map(|d| d.id.as_str()).collect();
+                json!([
+                    step.node_type,
+                    step.title,
+                    step.action,
+                    step.verify,
+                    step.on_failure,
+                    guards,
+                    deps,
+                    step.custom_properties,
+                ])
+            })
+            .collect();
+        let key = json!([
+            pb.root.kind,
+            upsert_key(&named_by, &pb.root.properties),
+            pb.lifecycle,
+            pb.custom_properties,
+            steps,
+        ]);
+        same.entry(key.to_string()).or_default().push(pb);
+    }
+    same.into_values()
+        .flat_map(|mut pbs| {
+            pbs.sort_by(|a, b| keep_order(a, b));
+            let keep = pbs.remove(0);
+            pbs.into_iter().map(move |dup| (keep, dup))
+        })
+        .collect()
+}
+
 pub(crate) fn find_duplicate_groups(
     playbooks: &[IndexedPlaybook],
     threshold: f64,
@@ -2514,19 +2606,7 @@ pub(crate) fn find_duplicate_groups(
     let mut groups: Vec<PlaybookDuplicateGroup> = members
         .into_iter()
         .map(|(root, mut pbs)| {
-            pbs.sort_by(|a, b| {
-                b.success_count
-                    .cmp(&a.success_count)
-                    .then_with(|| b.failure_count.cmp(&a.failure_count))
-                    .then_with(|| b.steps.len().cmp(&a.steps.len()))
-                    .then_with(|| match (&a.created_at, &b.created_at) {
-                        (Some(x), Some(y)) => x.cmp(y),
-                        (Some(_), None) => std::cmp::Ordering::Less,
-                        (None, Some(_)) => std::cmp::Ordering::Greater,
-                        (None, None) => std::cmp::Ordering::Equal,
-                    })
-                    .then_with(|| a.root.id.cmp(&b.root.id))
-            });
+            pbs.sort_by(|a, b| keep_order(a, b));
             PlaybookDuplicateGroup {
                 score: (best[&root] * 1000.0).round() / 1000.0,
                 keep_id: pbs[0].root.id.clone(),

@@ -108,6 +108,7 @@ pub(crate) fn format_consolidate(val: &Value, graph: &str) -> Vec<String> {
             count("contradictionsLinked")
         ),
         format!("  expired and paused:      {}", count("dormantMarked")),
+        format!("  playbooks joined:        {}", count("playbooksMerged")),
         format!("  changes in total:        {}", count("opsApplied")),
     ]
 }

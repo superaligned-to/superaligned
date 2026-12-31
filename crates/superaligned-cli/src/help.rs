@@ -797,7 +797,7 @@ pub fn page(topic: &str) -> Option<Page> {
                 ],
             )],
             note: Some(
-                "Leftovers are erased only after a yes or with --yes, playbooks are joined only after a yes or with --merge.",
+                "Leftovers are erased only after a yes or with --yes. Playbooks that are the same are joined in every run, others only after a yes or with --merge.",
             ),
             example: Some("superaligned tidy --dry-run"),
             footer: None,

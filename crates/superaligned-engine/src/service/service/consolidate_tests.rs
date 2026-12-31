@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 
 use crate::core::access::{Access, GraphName, Lifecycle, Read, Write};
 use crate::core::compat::Env;
+use crate::core::content_hash::sha256_hex;
+use crate::core::graph::types::{Edge, Node};
 use crate::core::rank::{Weights, boost};
 use crate::core::types::{
     MemoryFile, MemoryFrontmatter, MemoryOrigin, MemoryStatus, SupersessionCause,
@@ -1476,5 +1478,95 @@ async fn consolidation_keeps_the_pin_of_a_repeated_memory() {
                 "{pins:?} {proposed}: {kept:?}"
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn consolidation_leaves_a_playbook_that_was_edited_while_it_waited() {
+    let dir = temp_dir("memory-consolidate-edited-");
+    let cfg = parse_config(&json!({"database_url": dir.database_url()}), &Env::new())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let storage = Arc::new(dir.storage());
+    let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::clone(&storage)))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let node = |id: &str, kind: &str, properties: Value| Node {
+        id: id.to_owned(),
+        kind: kind.to_owned(),
+        properties: properties.as_object().cloned().unwrap_or_default(),
+        ..Node::default()
+    };
+    let mut steps = Vec::new();
+    for _ in 0..2 {
+        let root = storage
+            .add_node(node("", "playbook", json!({"name": "Desktop release"})))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let step = storage
+            .add_node(node(
+                "",
+                "step",
+                json!({"title": "Tag", "action": "git tag v1"}),
+            ))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        storage
+            .add_edge(Edge {
+                kind: "starts_at".to_owned(),
+                from: root.id,
+                to: step.id.clone(),
+                ..Edge::default()
+            })
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        steps.push(step.id);
+    }
+    let edited: Vec<Node> = steps
+        .iter()
+        .enumerate()
+        .map(|(i, id)| {
+            node(
+                id,
+                "step",
+                json!({"title": "Tag", "action": format!("git tag v{}", i + 2)}),
+            )
+        })
+        .collect();
+
+    let graph = GraphName::default();
+    let lock = format!("write:{}", sha256_hex(graph.as_str()));
+    let pass = storage
+        .with_lock(
+            &lock,
+            Box::pin(async {
+                for step in &edited {
+                    storage.set_node(step).await?;
+                }
+                let pass = tokio::spawn(async move {
+                    let access = Access::full("local");
+                    let write = access
+                        .permit::<Write>(&graph)
+                        .unwrap_or_else(|e| panic!("{e}"));
+                    svc.consolidate(write, None, ConsolidateOptions::default())
+                        .await
+                        .unwrap_or_else(|e| panic!("{e}"))
+                });
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                assert!(!pass.is_finished(), "the pass did not wait for the edit");
+                Ok(pass)
+            }),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let report = pass.await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(report.playbooks_merged, 0, "{report:?}");
+    assert_eq!(report.ops_applied, 0, "{report:?}");
+    let kept = storage
+        .nodes_by_ids(&steps)
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(kept.len(), 2, "{kept:?}");
+    for step in &edited {
+        let found = kept.iter().find(|n| n.id == step.id);
+        assert_eq!(found.map(|n| &n.properties), Some(&step.properties));
     }
 }

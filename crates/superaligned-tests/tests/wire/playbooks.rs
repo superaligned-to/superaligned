@@ -3173,6 +3173,325 @@ async fn duplicates_report_groups_near_duplicates_and_merge_folds_them() {
     live.stop().await;
 }
 
+static ADDED: AtomicU64 = AtomicU64::new(0);
+
+async fn add_release_playbook(
+    port: u16,
+    name: &str,
+    agent: &str,
+    runs: [i64; 2],
+    actions: &[&str],
+    branch: Option<&str>,
+) -> Vec<String> {
+    let mut props = json!({
+        "name": format!("draft {}", ADDED.fetch_add(1, Ordering::SeqCst)),
+        "intent": "Ship the desktop app",
+        "workspace": "rhighs",
+        "success_count": runs[0],
+        "failure_count": runs[1],
+        "last_agent": agent
+    });
+    let mut ops =
+        vec![json!({"op": "add_node", "ref_id": "pb", "type": "playbook", "properties": props})];
+    for (i, action) in actions.iter().chain(&branch).enumerate() {
+        ops.push(json!({
+            "op": "add_node",
+            "ref_id": format!("s{i}"),
+            "type": "step",
+            "properties": {"title": format!("Step {i}"), "action": action, "order": i}
+        }));
+    }
+    ops.push(json!({"op": "add_edge", "type": "starts_at", "from": "pb", "to": "s0"}));
+    for i in 1..actions.len() {
+        ops.push(json!({
+            "op": "add_edge", "type": "next", "from": format!("s{}", i - 1), "to": format!("s{i}")
+        }));
+    }
+    if branch.is_some() {
+        let to = format!("s{}", actions.len());
+        ops.push(json!({"op": "add_edge", "type": "next", "from": "s0", "to": to}));
+    }
+    let apply = "/v1/graphs/default/apply";
+    let added = json_ok(
+        port,
+        None,
+        "POST",
+        apply,
+        Some(json!({"agent": agent, "operations": ops})),
+    )
+    .await;
+    let ids: Vec<String> = added["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["kind"] == json!("node_added"))
+        .filter_map(|r| r["id"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        ids.len(),
+        1 + actions.iter().chain(&branch).count(),
+        "{added}"
+    );
+    props["name"] = json!(name);
+    let renamed = json!({"op": "set_node", "id": ids[0], "type": "playbook", "properties": props});
+    json_ok(
+        port,
+        None,
+        "POST",
+        apply,
+        Some(json!({"agent": agent, "operations": [renamed]})),
+    )
+    .await;
+    ids
+}
+
+async fn joined_by_consolidation(port: u16, body: Value) -> [u64; 2] {
+    let report = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/internal/graphs/default/consolidate",
+        Some(body),
+    )
+    .await;
+    ["playbooksMerged", "opsApplied"].map(|key| {
+        report[key]
+            .as_u64()
+            .unwrap_or_else(|| panic!("{key} is missing: {report}"))
+    })
+}
+
+async fn add_links(port: u16, links: &[Value]) {
+    let ops: Vec<Value> = links
+        .iter()
+        .map(|l| {
+            json!({
+                "op": "add_edge", "type": l[0], "from": l[1], "to": l[2], "properties": l[3],
+                "valid_at": l[4][0], "invalid_at": l[4][1]
+            })
+        })
+        .collect();
+    let body = json!({"operations": ops});
+    json_ok(port, None, "POST", "/v1/graphs/default/apply", Some(body)).await;
+}
+
+async fn links_besides_steps(port: u16) -> Vec<Value> {
+    let edges = json_ok(port, None, "GET", "/v1/graphs/default/edges", None).await;
+    let mut links: Vec<Value> = edges["edges"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| e["type"] != json!("starts_at") && e["type"] != json!("next"))
+        .map(|e| {
+            json!([
+                e["type"],
+                e["from"],
+                e["to"],
+                e["properties"],
+                [e["valid_at"], e["invalid_at"]]
+            ])
+        })
+        .collect();
+    links.sort_by_key(Value::to_string);
+    links
+}
+
+#[tokio::test]
+async fn consolidation_keeps_a_step_that_another_playbook_uses_with_its_links() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let steps = ["git tag v1.0.0-rc.1", "gh release edit --latest"];
+    let dup = add_release_playbook(port, "Desktop release", "codex", [0, 0], &steps, None).await;
+    let keep = add_release_playbook(port, "Desktop release", "codex", [1, 0], &steps, None).await;
+    let user = add_release_playbook(port, "Website", "codex", [0, 0], &["pnpm build"], None).await;
+    let link = json!(["relation", user[0], dup[2], {"label": "ends with"}, [null, null]]);
+    add_links(
+        port,
+        &[
+            json!(["next", user[1], dup[2], {}, [null, null]]),
+            link.clone(),
+        ],
+    )
+    .await;
+
+    assert_eq!(joined_by_consolidation(port, json!({})).await, [1, 1]);
+    assert_eq!(links_besides_steps(port).await, [link]);
+    for (id, status) in [
+        (&dup[0], 404),
+        (&dup[1], 404),
+        (&dup[2], 200),
+        (&keep[2], 200),
+    ] {
+        let path = format!("/v1/graphs/default/nodes/{id}");
+        let res = req(port, None, "GET", &path, None).await;
+        assert_eq!(res.status, status, "{id}: {}", res.body);
+    }
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn consolidation_joins_playbooks_that_are_the_same_and_no_others() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let steps = ["git tag v1.0.0-rc.1", "gh release edit --latest"];
+    let long: Vec<String> = (0..16).map(|i| format!("make part-{i}")).collect();
+    let long: Vec<&str> = long.iter().map(String::as_str).collect();
+
+    let dup = add_release_playbook(port, "Desktop release", "codex", [1, 2], &steps, None).await;
+    let keep = add_release_playbook(
+        port,
+        "desktop   RELEASE",
+        "claude-code",
+        [3, 0],
+        &steps,
+        None,
+    )
+    .await;
+    let mut others = Vec::new();
+    for (name, actions, branch) in [
+        (
+            "Desktop release",
+            &["git tag v1.0.0-rc.1", "gh release list"][..],
+            None,
+        ),
+        ("Desktop release", &steps, Some("gh release delete")),
+        ("Desktop app release", &steps, None),
+        ("Desktop build", &long, None),
+        ("Desktop build", &long, None),
+    ] {
+        others.push(add_release_playbook(port, name, "codex", [9, 0], actions, branch).await);
+    }
+    let open = json!([null, null]);
+    let ended = json!([null, "2026-12-01T10:00:00.000Z"]);
+    let planned = json!(["2099-01-01T00:00:00.000Z", null]);
+    let ends = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({"operations": [
+            {"op": "add_node", "type": "project", "properties": {"name": "Desktop"}},
+            {"op": "write", "category": "fact", "content": "Releases go out on Tuesday."}
+        ]})),
+    )
+    .await;
+    let [project, memory] = [0, 1].map(|i| &ends["results"][i]["id"]);
+    let links = [
+        json!(["depends_on", others[0][0], dup[0], {}, open]),
+        json!(["depends_on", others[1][0], dup[0], {}, open]),
+        json!(["depends_on", others[1][0], keep[0], {}, open]),
+        json!(["depends_on", others[2][0], dup[0], {}, ended]),
+        json!(["depends_on", keep[0], dup[0], {}, open]),
+        json!(["depends_on", dup[0], others[2][0], {}, open]),
+        json!(["about", memory, dup[0], {}, open]),
+        json!(["part_of", keep[0], project, {}, planned]),
+        json!(["part_of", dup[0], project, {}, open]),
+        json!(["relation", project, keep[0], {"label": "ships with"}, open]),
+        json!(["relation", project, dup[0], {"label": "ships with"}, open]),
+        json!(["relation", project, dup[0], {"label": "is tested by"}, open]),
+        json!(["on_failure", others[0][1], dup[1], {}, open]),
+        json!(["depends_on", others[0][1], dup[2], {}, open]),
+        json!(["relation", dup[2], project, {"label": "publishes"}, open]),
+    ];
+    add_links(port, &links).await;
+    let sorted = |books: &[&Vec<String>]| {
+        let mut ids: Vec<String> = books.iter().map(|ids| ids[0].clone()).collect();
+        ids.sort();
+        ids
+    };
+    let mut all: Vec<&Vec<String>> = others.iter().chain([&keep, &dup]).collect();
+    let listed = async || {
+        let mut ids = playbook_ids(port, "default").await;
+        ids.sort();
+        ids
+    };
+
+    assert_eq!(
+        joined_by_consolidation(port, json!({"dryRun": true})).await,
+        [1, 0]
+    );
+    assert_eq!(listed().await, sorted(&all));
+
+    assert_eq!(joined_by_consolidation(port, json!({})).await, [1, 1]);
+    all.pop();
+    assert_eq!(listed().await, sorted(&all));
+    let node = async |id: &str| {
+        req(
+            port,
+            None,
+            "GET",
+            &format!("/v1/graphs/default/nodes/{id}"),
+            None,
+        )
+        .await
+        .status
+    };
+    for id in &dup {
+        assert_eq!(node(id).await, 404, "{id} stayed open");
+    }
+    for id in all.iter().copied().flatten() {
+        assert_eq!(node(id).await, 200, "{id} was closed");
+    }
+    let mut expected = vec![
+        json!(["depends_on", others[0][0], keep[0], {}, open]),
+        json!(["depends_on", others[1][0], keep[0], {}, open]),
+        json!(["depends_on", others[2][0], keep[0], {}, ended]),
+        json!(["depends_on", keep[0], others[2][0], {}, open]),
+        json!(["about", memory, keep[0], {}, open]),
+        json!(["part_of", keep[0], project, {}, planned]),
+        json!(["part_of", keep[0], project, {}, open]),
+        json!(["relation", project, keep[0], {"label": "ships with"}, open]),
+        json!(["relation", project, keep[0], {"label": "is tested by"}, open]),
+        json!(["on_failure", others[0][1], keep[1], {}, open]),
+        json!(["depends_on", others[0][1], keep[2], {}, open]),
+        json!(["relation", keep[2], project, {"label": "publishes"}, open]),
+    ];
+    expected.sort_by_key(Value::to_string);
+    assert_eq!(links_besides_steps(port).await, expected);
+    let books = json_ok(
+        port,
+        None,
+        "GET",
+        "/v1/internal/graphs/default/playbooks",
+        None,
+    )
+    .await;
+    let book = |id: &str| {
+        books["playbooks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["id"] == json!(id))
+            .unwrap_or_else(|| panic!("{books}"))
+    };
+    let linked = &book(&others[0][0])["steps"][0];
+    assert_eq!(
+        linked["onFailure"],
+        json!("Step 0: git tag v1.0.0-rc.1"),
+        "{linked}"
+    );
+    assert_eq!(linked["dependencies"][0]["id"], json!(keep[2]), "{linked}");
+    let kept = book(&keep[0]);
+    assert_eq!(kept["successCount"], json!(4), "{kept}");
+    assert_eq!(kept["failureCount"], json!(2), "{kept}");
+    assert_eq!(kept["agents"], json!(["claude-code", "codex"]), "{kept}");
+
+    assert_eq!(joined_by_consolidation(port, json!({})).await, [0, 0]);
+
+    for _ in 0..2 {
+        add_release_playbook(port, "Desktop release", "codex", [0, 0], &steps, None).await;
+    }
+    for expected in [[1, 1], [1, 1], [0, 0]] {
+        assert_eq!(
+            joined_by_consolidation(port, json!({"limit": 1})).await,
+            expected
+        );
+    }
+    assert_eq!(listed().await, sorted(&all));
+
+    live.stop().await;
+}
+
 #[tokio::test]
 async fn injection_events_feed_reuse_and_recall_telemetry_persists() {
     let (live, dir) = start(json!({})).await;

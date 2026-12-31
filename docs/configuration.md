@@ -23,7 +23,7 @@ superaligned tidy
 - `superaligned start`: run Superaligned in the background; `superaligned start --here` runs the server in this terminal.
 - `superaligned status`: where memories are kept, what runs, and whether embeddings are on.
 - `superaligned doctor`: check the local setup.
-- `superaligned tidy`: confirm what was learned more than once, join repeats, pause what is out of date, and offer to erase leftovers and join playbooks that are the same.
+- `superaligned tidy`: confirm what was learned more than once, join repeats and playbooks that are the same, pause what is out of date, and offer to erase leftovers and join playbooks that are alike.
 
 Every config file of a local install is TOML:
 

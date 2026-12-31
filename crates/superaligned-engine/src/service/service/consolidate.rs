@@ -27,7 +27,9 @@ use super::batch::{
     ApplyRequest, BatchAddLinksOp, BatchOp, BatchSetNodeOp, BatchUpdateAttributesOp,
     BatchUpdateLifecycleOp, BatchWriteOp, WriteCondition,
 };
-use super::playbooks::{RECALL_EVENTS_RETENTION_DAYS, playbook_dormancy_ref_ms, prop_i64};
+use super::playbooks::{
+    RECALL_EVENTS_RETENTION_DAYS, playbook_dormancy_ref_ms, prop_i64, same_playbooks,
+};
 use super::projection::Projection;
 
 const DEFAULT_CONSOLIDATE_LIMIT: usize = 100;
@@ -84,6 +86,8 @@ pub struct ConsolidateReport {
     pub duplicates_superseded: usize,
     pub contradictions_linked: usize,
     pub dormant_marked: usize,
+    #[serde(default)]
+    pub playbooks_merged: usize,
     pub ops_applied: usize,
 }
 
@@ -983,8 +987,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
         }
 
+        let planned = ops.len();
         if !opts.dry_run && !ops.is_empty() {
-            let applied = ops.len();
             self.apply_batch(
                 Some(write),
                 lifecycle,
@@ -996,10 +1000,20 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 },
             )
             .await?;
-            report.ops_applied = applied;
+        }
+
+        if let Some(index) = self.composite_index().await? {
+            let left = budget.saturating_sub(planned);
+            let found = same_playbooks(&index.playbooks).len().min(left);
+            report.playbooks_merged = if opts.dry_run || found == 0 {
+                found
+            } else {
+                self.join_same_playbooks(&index.spec, left).await?
+            };
         }
 
         if !opts.dry_run {
+            report.ops_applied = planned + report.playbooks_merged;
             let cutoff_ms = now_ms - RECALL_EVENTS_RETENTION_DAYS * MS_PER_DAY;
             if let Some(cutoff_iso) = iso_instant(cutoff_ms) {
                 let _ = self.storage.prune_recall_events(&cutoff_iso).await?;
