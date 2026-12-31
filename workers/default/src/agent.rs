@@ -48,7 +48,7 @@ const MAX_STDOUT_SNIPPET_CHARS: usize = 400;
 const MAX_STDERR_SNIPPET_CHARS: usize = 2_000;
 const MAX_ERROR_JSON_DEPTH: usize = 4;
 const RATE_LIMIT_TRIES: u32 = 10;
-const CODEX_LIST_TIMEOUT: Duration = Duration::from_secs(30);
+const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 const CODEX_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(300);
 pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -640,10 +640,10 @@ pub fn command(
             let cfg = json!({
                 "mcp": {"servers": {SERVER: server}},
                 "permissions": perms,
-                "agents": {SERVER: {"mode": "primary", "permissions": perms}},
+                "agents": {"build": {"mode": "primary", "disabled": false, "permissions": perms}},
             });
             cmd.args(["run", "--standalone", "--format", "json", "--archived"])
-                .args(["--agent", SERVER])
+                .args(["--agent", "build", "--title", SERVER])
                 .env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
         }
         HarnessKind::Antigravity => {
@@ -1881,7 +1881,7 @@ async fn codex_off(
         .current_dir(dir)
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    let out = tokio::time::timeout(CODEX_LIST_TIMEOUT, cmd.output())
+    let out = tokio::time::timeout(LIST_TIMEOUT, cmd.output())
         .await
         .map_err(|_| "codex features list timed out".to_owned())?
         .map_err(|e| format!("spawn codex: {e}"))?;
@@ -1920,7 +1920,7 @@ async fn codex_skills_off(program: &std::ffi::OsStr, dir: &Path) -> Result<Strin
     ]
     .map(|m| format!("{m}\n"))
     .concat();
-    let answer = tokio::time::timeout(CODEX_LIST_TIMEOUT, async {
+    let answer = tokio::time::timeout(LIST_TIMEOUT, async {
         stdin.write_all(ask.as_bytes()).await.ok()?;
         while let Some(line) = lines.next_line().await.ok()? {
             let msg = serde_json::from_str::<Value>(&line).unwrap_or_default();
@@ -1947,6 +1947,61 @@ async fn codex_skills_off(program: &std::ffi::OsStr, dir: &Path) -> Result<Strin
     ))
 }
 
+async fn opencode_says(program: &Path, dir: &Path, args: &[&str]) -> Result<Vec<Value>, String> {
+    let mut cmd = aclp_hooks::process::tokio_command(program);
+    for k in STRIPPED {
+        cmd.env_remove(k);
+    }
+    cmd.args(args)
+        .current_dir(dir)
+        .env("PWD", dir)
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(LIST_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| format!("opencode {} timed out", args[0]))?
+        .map_err(|e| format!("spawn opencode: {e}"))?;
+    serde_json::from_slice(&out.stdout).map_err(|_| {
+        format!(
+            "opencode {} did not show which model you use ({}); update OpenCode, or name a model with `superaligned config learning`",
+            args[0], out.status
+        )
+    })
+}
+
+fn opencode_choice(docs: &[Value], agents: &[Value]) -> Option<String> {
+    let last = |key: &str| {
+        docs.iter()
+            .rev()
+            .map(|d| &d["info"][key])
+            .find(|v| !v.is_null())
+    };
+    let agent = |id: &str| agents.iter().find(|a| a["id"] == id);
+    let main = last("default_agent").and_then(Value::as_str);
+    let own = main.and_then(agent).or_else(|| agent("build"));
+    let model = own
+        .map(|a| &a["model"])
+        .filter(|m| m.is_object())
+        .or_else(|| last("model"))?;
+    let id = model["id"].as_str().or_else(|| model["model"].as_str())?;
+    let variant = model["variant"].as_str();
+    Some(format!(
+        "{}/{id}{}",
+        model["providerID"].as_str()?,
+        variant.map(|v| format!("#{v}")).unwrap_or_default()
+    ))
+}
+
+async fn opencode_model(bin: Option<&str>, dir: &Path) -> Result<String, String> {
+    let program = resolve_program(bin.unwrap_or(HarnessKind::OpenCode.default_bin()));
+    let program = Path::new(&program);
+    let docs = opencode_says(program, dir, &["api", "--standalone", "GET", "/api/config"]).await?;
+    let agents = opencode_says(program, dir, &["debug", "agents", "--standalone"]).await?;
+    opencode_choice(&docs, &agents).ok_or_else(|| {
+        "opencode has no model that you chose, so it would pick one by itself; set `model` in its config, or name one with `superaligned config learning`".to_owned()
+    })
+}
+
 async fn spawn_once(
     kind: HarnessKind,
     bin: Option<&str>,
@@ -1956,7 +2011,12 @@ async fn spawn_once(
     dir: &Path,
 ) -> Result<Option<Result<String, String>>, String> {
     let name = kind.as_str();
+    let own = match model {
+        None if kind == HarnessKind::OpenCode => Some(opencode_model(bin, dir).await?),
+        _ => None,
+    };
     let token = mcp.token.token_for(TIMEOUT).await?;
+    let model = own.as_deref().or(model);
     let mut cmd = command(kind, bin, model, &mcp.url, token.as_deref(), dir)?;
     if kind == HarnessKind::Codex {
         let program = cmd.as_std().get_program().to_owned();
@@ -2841,11 +2901,10 @@ mod tests {
             .collect();
         let expected: Vec<String> = TOOLS.iter().map(|t| format!("superaligned_{t}")).collect();
         assert_eq!(allowed, expected);
-        assert_eq!(after(&args, "--agent"), "superaligned");
-        assert_eq!(
-            cfg["agents"]["superaligned"]["permissions"],
-            cfg["permissions"]
-        );
+        assert_eq!(after(&args, "--agent"), "build");
+        assert_eq!(after(&args, "--title"), "superaligned");
+        assert_eq!(cfg["agents"]["build"]["permissions"], cfg["permissions"]);
+        assert_eq!(cfg["agents"]["build"]["disabled"], false);
         assert!(
             perms[1..]
                 .iter()
@@ -3908,6 +3967,87 @@ mod tests {
                 .err()
                 .unwrap_or_else(|| panic!("expected top-level error object to fail"));
         assert_eq!(err, "amp failed: upstream gateway unreachable");
+    }
+
+    #[cfg(unix)]
+    fn program(name: &str, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-{name}-ut-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let bin = dir.join(name);
+        std::fs::write(&bin, format!("#!/bin/sh\ndir=$(dirname \"$0\")\n{script}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        dir
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn opencode_runs_only_with_a_model_that_the_person_chose() {
+        let dir = program(
+            "opencode",
+            r#"case $1 in
+api) cat "$dir/docs" ;;
+debug) cat "$dir/agents" ;;
+*) cat >/dev/null; printf '%s\n' "$@" >"$dir/args"; echo '{"type":"text"}' ;;
+esac
+"#,
+        );
+        let bin = dir.join("opencode").to_string_lossy().into_owned();
+        let put = |name: &str, doc: Value| {
+            std::fs::write(dir.join(name), doc.to_string()).unwrap_or_else(|e| panic!("{e}"));
+        };
+        let global = json!({"providerID": "acme", "model": "main", "variant": "high"});
+        let on = |id: &str| json!({"providerID": "own", "id": id});
+        for (info, build, named, want) in [
+            (json!({"model": global}), None, None, Some("acme/main#high")),
+            (json!({"model": global}), Some("x"), None, Some("own/x")),
+            (
+                json!({"model": global, "default_agent": "mine"}),
+                Some("x"),
+                None,
+                Some("own/y"),
+            ),
+            (json!({}), Some("x"), None, Some("own/x")),
+            (json!({}), None, None, None),
+            (json!({}), None, Some("acme/named"), Some("acme/named")),
+        ] {
+            let _ = std::fs::remove_file(dir.join("args"));
+            put(
+                "docs",
+                json!([{"info": {"model": on("old")}}, {"type": "directory"}, {"info": info}]),
+            );
+            if info["model"].is_null() {
+                put("docs", json!([{"info": info}]));
+            }
+            let mut agents = vec![
+                json!({"id": "build"}),
+                json!({"id": "mine", "model": on("y")}),
+            ];
+            if let Some(id) = build {
+                agents[0]["model"] = on(id);
+            }
+            put("agents", json!(agents));
+            let res = harness(HarnessKind::OpenCode, Some(&bin), named, &mcp(None), "hi").await;
+            let args = std::fs::read_to_string(dir.join("args")).unwrap_or_default();
+            let args: Vec<String> = args.lines().map(str::to_owned).collect();
+            match want {
+                Some(model) => {
+                    assert!(res.is_ok(), "{res:?}");
+                    assert_eq!(after(&args, "--model"), model);
+                }
+                None => {
+                    assert!(res.is_err_and(|e| e.contains("no model that you chose")));
+                    assert!(args.is_empty(), "{args:?}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
