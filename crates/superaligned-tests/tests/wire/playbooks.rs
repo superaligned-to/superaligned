@@ -3330,6 +3330,45 @@ async fn consolidation_keeps_a_step_that_another_playbook_uses_with_its_links() 
 }
 
 #[tokio::test]
+async fn pinning_a_replaced_memory_leaves_the_playbooks_that_need_it_alone() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let apply = async |op: Value| {
+        let body = json!({"operations": [op]});
+        json_ok(port, None, "POST", "/v1/graphs/default/apply", Some(body)).await
+    };
+    let write = async |content: &str| {
+        let added = apply(json!({"op": "write", "category": "fact", "content": content})).await;
+        added["results"][0]["id"].clone()
+    };
+    let lifecycle = async || {
+        let target = "/v1/internal/graphs/default/playbooks";
+        let books = json_ok(port, None, "GET", target, None).await;
+        books["playbooks"][0]["lifecycle"].clone()
+    };
+    let old = write("Releases go out on Monday.").await;
+    let new = write("Releases go out on Tuesday.").await;
+    let book =
+        add_release_playbook(port, "Desktop release", "codex", [1, 0], &["make"], None).await;
+    apply(json!({"op": "add_edge", "type": "depends_on", "from": book[0], "to": old})).await;
+
+    apply(json!({
+        "op": "update_lifecycle", "target_id": old, "status": "superseded", "superseded_by": new
+    }))
+    .await;
+    assert_eq!(lifecycle().await, json!("stale"));
+    let report = format!("/v1/internal/graphs/default/playbooks/{}/report", book[0]);
+    let done = json!({"outcome": "succeeded", "agent": "codex"});
+    json_ok(port, None, "POST", &report, Some(done)).await;
+    assert_eq!(lifecycle().await, json!("active"));
+
+    let pinned = apply(json!({"op": "update_lifecycle", "target_id": old, "pinned": true})).await;
+    assert_eq!(pinned["results"][0]["changed"], json!(true), "{pinned}");
+    assert_eq!(lifecycle().await, json!("active"));
+    live.stop().await;
+}
+
+#[tokio::test]
 async fn consolidation_joins_playbooks_that_are_the_same_and_no_others() {
     let (live, _dir) = start(json!({})).await;
     let port = live.port();
@@ -3361,6 +3400,24 @@ async fn consolidation_joins_playbooks_that_are_the_same_and_no_others() {
     ] {
         others.push(add_release_playbook(port, name, "codex", [9, 0], actions, branch).await);
     }
+    let over = add_release_playbook(port, "Desktop release", "codex", [9, 0], &steps, None).await;
+    json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({"operations": [{
+            "op": "set_node", "id": over[0], "type": "playbook", "invalid_at": "2026-12-01T10:00:00.000Z",
+            "properties": {
+                "name": "Desktop release",
+                "intent": "Ship the desktop app",
+                "workspace": "rhighs",
+                "last_agent": "codex"
+            }
+        }]})),
+    )
+    .await;
+    others.push(over);
     let open = json!([null, null]);
     let ended = json!([null, "2026-12-01T10:00:00.000Z"]);
     let planned = json!(["2099-01-01T00:00:00.000Z", null]);

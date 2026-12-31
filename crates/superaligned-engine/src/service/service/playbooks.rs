@@ -2542,6 +2542,8 @@ pub(crate) fn same_playbooks(
             pb.root.kind,
             upsert_key(&named_by, &pb.root.properties),
             pb.lifecycle,
+            pb.root.valid_at,
+            pb.root.invalid_at,
             pb.custom_properties,
             steps,
         ]);

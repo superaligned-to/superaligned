@@ -739,7 +739,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     } = &res
                     {
                         any_changed = true;
-                        if has_rules {
+                        if has_rules && lc_op.status.is_some() {
                             let trig = match status.as_str() {
                                 "superseded" => Some(MutationTrigger::NodeSuperseded),
                                 "archived" | "forgotten" | "retired" => {

@@ -115,15 +115,15 @@ Claude Code, Codex, Droid and Qwen Code show this notice, and the model does not
 
 ### Look after
 
-| Command               | What it does                                                                                                                     |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `superaligned status` | Show where memories are kept and what is running; `--logs` prints the worker log                                                 |
-| `superaligned doctor` | Check the database, the server, the background service, the learning model and the connected agents                              |
-| `superaligned update` | Install the newest version                                                                                                       |
-| `superaligned start`  | Run Superaligned in the background                                                                                               |
-| `superaligned stop`   | Stop it                                                                                                                          |
-| `superaligned tidy`   | Confirm what was learned more than once, join repeats, pause what is out of date; erase leftovers and join playbooks after a yes |
-| `superaligned config` | Show and change settings, choose the learning model (`config learning`), set up search by meaning (`config embeddings`)          |
+| Command               | What it does                                                                                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `superaligned status` | Show where memories are kept and what is running; `--logs` prints the worker log                                                                                                |
+| `superaligned doctor` | Check the database, the server, the background service, the learning model and the connected agents                                                                             |
+| `superaligned update` | Install the newest version                                                                                                                                                      |
+| `superaligned start`  | Run Superaligned in the background                                                                                                                                              |
+| `superaligned stop`   | Stop it                                                                                                                                                                         |
+| `superaligned tidy`   | Confirm what was learned more than once, join repeats and playbooks that are the same, pause what is out of date; erase leftovers and join playbooks that are alike after a yes |
+| `superaligned config` | Show and change settings, choose the learning model (`config learning`), set up search by meaning (`config embeddings`)                                                         |
 
 ### More
 
