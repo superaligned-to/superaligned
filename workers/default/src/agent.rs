@@ -5091,34 +5091,19 @@ exec sleep 600
     #[cfg(unix)]
     #[tokio::test]
     async fn spawn_surfaces_and_redacts_stdout_json_errors_on_exit_one_and_exit_zero() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = std::env::temp_dir().join(format!(
-            "superaligned-agent-spawn-ut-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-
-        let write_script = |name: &str, body: &str| -> String {
-            let p = dir.join(name);
-            std::fs::write(&p, body).unwrap_or_else(|e| panic!("{e}"));
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755))
-                .unwrap_or_else(|e| panic!("{e}"));
-            p.to_string_lossy().into_owned()
-        };
-
+        let bin = |dir: &Path| dir.join("opencode").to_string_lossy().into_owned();
         let mcp_tok = "mcp-live-secret-9988";
-        let fail_exit1 = write_script(
-            "fake-opencode-exit1.sh",
-            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"error\",\"timestamp\":1,\"sessionID\":\"s1\",\"error\":{\"type\":\"provider.no-route\",\"message\":\"Model unavailable: varco/deepseek-v4.1-flash (Authorization: Bearer mcp-live-secret-9988)\"}}'\nexit 1\n",
+        let exit1 = program(
+            "opencode",
+            "printf '%s\\n' '{\"type\":\"error\",\"timestamp\":1,\"sessionID\":\"s1\",\"error\":{\"type\":\"provider.no-route\",\"message\":\"Model unavailable: varco/deepseek-v4.1-flash (Authorization: Bearer mcp-live-secret-9988)\"}}'\nexit 1\n",
         );
         let err1 = spawn(
             HarnessKind::OpenCode,
-            Some(&fail_exit1),
+            Some(&bin(&exit1)),
             Some("varco/deepseek-v4.1-flash"),
             &mcp(Some(mcp_tok)),
             "hello",
-            &dir,
+            &exit1,
         )
         .await
         .err()
@@ -5130,17 +5115,17 @@ exec sleep 600
         assert!(!err1.contains(mcp_tok), "{err1}");
         assert!(err1.contains("Authorization: Bearer ***"), "{err1}");
 
-        let fail_exit0 = write_script(
-            "fake-opencode-exit0.sh",
-            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"error\",\"timestamp\":1,\"sessionID\":\"s1\",\"error\":{\"type\":\"provider.no-route\",\"message\":\"Model unavailable: varco/deepseek-v4.1-flash\"}}'\nexit 0\n",
+        let exit0 = program(
+            "opencode",
+            "printf '%s\\n' '{\"type\":\"error\",\"timestamp\":1,\"sessionID\":\"s1\",\"error\":{\"type\":\"provider.no-route\",\"message\":\"Model unavailable: varco/deepseek-v4.1-flash\"}}'\nexit 0\n",
         );
         let err0 = spawn(
             HarnessKind::OpenCode,
-            Some(&fail_exit0),
+            Some(&bin(&exit0)),
             Some("varco/deepseek-v4.1-flash"),
             &mcp(None),
             "hello",
-            &dir,
+            &exit0,
         )
         .await
         .err()
@@ -5150,17 +5135,17 @@ exec sleep 600
             "opencode failed: provider.no-route: Model unavailable: varco/deepseek-v4.1-flash"
         );
 
-        let ok_script = write_script(
-            "fake-opencode-ok.sh",
-            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"tool\":\"superaligned_schema_get\"}}'\nprintf '%s\\n' '{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}'\nexit 0\n",
+        let ok = program(
+            "opencode",
+            "printf '%s\\n' '{\"type\":\"tool_use\",\"part\":{\"tool\":\"superaligned_schema_get\"}}'\nprintf '%s\\n' '{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}'\nexit 0\n",
         );
         let ok_out = spawn(
             HarnessKind::OpenCode,
-            Some(&ok_script),
+            Some(&bin(&ok)),
             Some("m1"),
             &mcp(None),
             "hello",
-            &dir,
+            &ok,
         )
         .await
         .unwrap_or_else(|e| panic!("expected ok: {e}"));
@@ -5168,33 +5153,25 @@ exec sleep 600
             &InferenceProvider::Harness {
                 kind: HarnessKind::OpenCode,
                 model: Some("m1".to_owned()),
-                bin: Some(ok_script),
+                bin: Some(bin(&ok)),
             },
             &ok_out,
             "schema_get"
         ));
 
-        let _ = std::fs::remove_dir_all(&dir);
+        for dir in [exit1, exit0, ok] {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[cfg(unix)]
     #[tokio::test]
     async fn spawn_keeps_the_stderr_tail_of_a_failed_provider_and_redacts_tokens() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = std::env::temp_dir().join(format!(
-            "superaligned-agent-stderr-ut-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        let bin = dir.join("fake-codex.sh");
-        std::fs::write(
-            &bin,
-            "#!/bin/sh\ncat >/dev/null\ni=0\nwhile [ $i -lt 100 ]; do echo 'Reading prompt from stdin... noise line' >&2; i=$((i+1)); done\necho 'ERROR: unexpected status 401 Unauthorized: invalid api key sk-proj-AbCdEfGhIjKlMnOpQrStUvWx0123456789' >&2\nexit 1\n",
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
-            .unwrap_or_else(|e| panic!("{e}"));
+        let dir = program(
+            "stderr",
+            "cat >/dev/null\ni=0\nwhile [ $i -lt 100 ]; do echo 'Reading prompt from stdin... noise line' >&2; i=$((i+1)); done\necho 'ERROR: unexpected status 401 Unauthorized: invalid api key sk-proj-AbCdEfGhIjKlMnOpQrStUvWx0123456789' >&2\nexit 1\n",
+        );
+        let bin = dir.join("stderr");
 
         let err = spawn(
             HarnessKind::Codex,
