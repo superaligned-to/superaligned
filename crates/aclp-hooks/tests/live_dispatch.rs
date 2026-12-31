@@ -1244,8 +1244,7 @@ async fn live_offline_prompt_emits_system_message_and_reply_warnings_preserve_he
 
     let degraded_env = TempEnv::new("degraded-warning");
     let schema = context_result_schema().unwrap_or_else(|e| panic!("{e}"));
-    let warning =
-        "embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned status`";
+    let warning = "embeddings backend slow or unreachable; recall is keyword-only (BM25); run `superaligned status`";
     let srv = RunningServer::start(
         Callbacks::new().request(&schema, move |_: InputSubmittedParams| async move {
             Ok::<_, Infallible>(ContextReply {

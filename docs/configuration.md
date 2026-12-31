@@ -169,7 +169,7 @@ Settings:
 - `base_url`: Ollama or any OpenAI-compatible `/v1` endpoint.
 - `model`: embedding model name (default local model: `qwen3-embedding:0.6b`).
 - `dimensions`: optional Matryoshka dimension cap (`16` to `4096`).
-- `timeout_ms`: optional interactive query budget (`20000` ms default, with bounded retries on transient failures).
+- `timeout_ms`: optional time limit for embedding one query (`20000` ms default, with bounded retries on transient failures). A recall waits at most 2.5 seconds of it and then answers by keyword. The provider call goes on, so a model that is still loading is ready for a later prompt.
 - `min_cosine`: semantic similarity floor in `[0.0, 1.0]` (`0.48` default for `qwen3-embedding`, `0.38` for other models).
 
 Set `SUPERALIGNED_EMBEDDINGS_API_KEY` (or `embeddings.api_key` in mode-600 `config.toml`) when using a remote authenticated endpoint. `superaligned-server` turns embeddings on when `SUPERALIGNED_EMBEDDINGS_MODE` is set to anything but `off`. Manage toggles and background backfill with `superaligned config enable|disable embeddings` and `superaligned config embeddings status|setup|backfill|rebuild|clear`.

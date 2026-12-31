@@ -44,8 +44,7 @@ pub const MAX_BYTES: usize = DEFAULT_MAX_BYTES;
 const PROMPT_RECALL_TIMEOUT: Duration = Duration::from_secs(12);
 const TOOL_RECALL_TIMEOUT: Duration = Duration::from_secs(3);
 const RECALL_FAILURES_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
-const EMBEDDINGS_DEGRADED_WARNING: &str =
-    "embeddings backend unreachable; recall is keyword-only (BM25); run `superaligned status`";
+const EMBEDDINGS_DEGRADED_WARNING: &str = "embeddings backend slow or unreachable; recall is keyword-only (BM25); run `superaligned status`";
 
 const MUTATING: &[&str] = &[
     "write",
