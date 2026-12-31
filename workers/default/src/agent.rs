@@ -472,11 +472,21 @@ fn normalize_windows_copilot_prompt<'a>(program: &Path, prompt: &'a str) -> Cow<
     }
 }
 
+fn without_escapes(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut chars = path.chars().peekable();
+    while let Some(c) = chars.next() {
+        let next = chars.next_if(|n| c == '\\' && !n.is_alphanumeric());
+        out.push(next.unwrap_or(c));
+    }
+    out
+}
+
 fn ends_with_a_file(text: &str) -> bool {
     let near = &text[text.floor_char_boundary(text.len().saturating_sub(MAX_PATH_BYTES))..];
     near.match_indices('/').any(|(i, _)| {
         let path = &near[i..];
-        Path::new(path).is_file() || Path::new(&path.replace('\\', "")).is_file()
+        Path::new(path).is_file() || Path::new(&without_escapes(path)).is_file()
     })
 }
 
@@ -4071,7 +4081,7 @@ esac
         let bin = dir.join("goose").to_string_lossy().into_owned();
         let at = dir.join("é b").to_string_lossy().into_owned();
         std::fs::create_dir_all(&at).unwrap_or_else(|e| panic!("{e}"));
-        for name in ["c.PNG", "c.jpg", "c.jpeg", "c.txt"] {
+        for name in ["c.PNG", "c.jpg", "c.jpeg", "c.txt", r"a\b c.png"] {
             std::fs::write(dir.join("é b").join(name), "").unwrap_or_else(|e| panic!("{e}"));
         }
         let escaped = at.replace(' ', r"\ ");
@@ -4081,6 +4091,7 @@ esac
                 format!("see {at}/c. PNG here"),
             ),
             (format!("\"{at}/c.jpg\""), format!("\"{at}/c. jpg\"")),
+            (format!(r"{at}/a\b\ c.png"), format!(r"{at}/a\b\ c. png")),
             (
                 format!("{at}/\u{e0041}c.P\u{e007f}NG"),
                 format!("{at}/c. PNG"),
