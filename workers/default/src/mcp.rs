@@ -1,3 +1,5 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use aclp_hooks::cloud::Bearer;
@@ -32,10 +34,11 @@ pub const TOOLS: [&str; 9] = [
 
 #[derive(Clone, Debug)]
 pub struct Mcp {
-    http: reqwest::Client,
+    pub(crate) http: reqwest::Client,
     pub url: String,
     pub token: Bearer,
     pub(crate) space: Option<String>,
+    pub(crate) done: Arc<AtomicUsize>,
 }
 
 pub(crate) struct RpcError {
@@ -69,6 +72,7 @@ impl Mcp {
             url: format!("{}/mcp", server_url.trim_end_matches('/')),
             token,
             space: None,
+            done: Arc::default(),
         })
     }
 
@@ -191,6 +195,7 @@ impl Mcp {
         if res["isError"] == true {
             Ok((format!("error: {text}"), false))
         } else {
+            self.done.fetch_add(1, Ordering::Relaxed);
             Ok((text.to_owned(), true))
         }
     }

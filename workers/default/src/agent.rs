@@ -46,6 +46,7 @@ const MAX_STDOUT_SNIPPET_CHARS: usize = 400;
 const MAX_STDERR_SNIPPET_CHARS: usize = 2_000;
 const MAX_ERROR_JSON_DEPTH: usize = 4;
 const RATE_LIMIT_TRIES: u32 = 10;
+const CODEX_LIST_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(300);
 pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 const ANTHROPIC_MAX_TOKENS: u32 = 16_000;
@@ -53,6 +54,18 @@ const ONTOLOGY_CACHE_TTL: Duration = Duration::from_secs(60);
 const MAX_ONTOLOGY_CACHE_ENTRIES: usize = 128;
 
 static PAUSES: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+
+const CODEX_OFF: [&str; 9] = [
+    "view_image",
+    "browser_use",
+    "browser_use_external",
+    "browser_use_full_cdp_access",
+    "in_app_browser",
+    "in_app_local_automation",
+    "computer_use",
+    "image_generation",
+    "skill_mcp_dependency_install",
+];
 
 const STRIPPED: &[&str] = &[
     "SUPERALIGNED_TOKEN",
@@ -711,6 +724,34 @@ pub fn command(
     Ok(cmd)
 }
 
+struct AgentDir(PathBuf);
+
+impl Drop for AgentDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn agent_dir() -> Result<AgentDir, String> {
+    let dir = AgentDir(std::env::temp_dir().join(format!(
+        "superaligned-worker-agent-{}",
+        uuid::Uuid::new_v4().simple()
+    )));
+    std::fs::create_dir_all(&dir.0).map_err(|e| format!("create agent dir: {e}"))?;
+    Ok(dir)
+}
+
+pub(crate) async fn relayed_harness(
+    kind: HarnessKind,
+    bin: Option<&str>,
+    model: Option<&str>,
+    mcp: &Mcp,
+    prompt: &str,
+) -> Result<String, String> {
+    let dir = agent_dir()?;
+    spawn_in_space(kind, bin, model, mcp, prompt, &dir.0).await
+}
+
 pub(crate) async fn harness(
     kind: HarnessKind,
     bin: Option<&str>,
@@ -718,18 +759,12 @@ pub(crate) async fn harness(
     mcp: &Mcp,
     prompt: &str,
 ) -> Result<String, String> {
-    let dir = std::env::temp_dir().join(format!(
-        "superaligned-worker-agent-{}",
-        uuid::Uuid::new_v4().simple()
-    ));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("create agent dir: {e}"))?;
-    let res = if mcp.space.is_some() {
-        spawn_in_space(kind, bin, model, mcp, prompt, &dir).await
+    let dir = agent_dir()?;
+    if mcp.space.is_some() {
+        spawn_in_space(kind, bin, model, mcp, prompt, &dir.0).await
     } else {
-        spawn(kind, bin, model, mcp, prompt, &dir).await
-    };
-    let _ = std::fs::remove_dir_all(&dir);
-    res
+        spawn(kind, bin, model, mcp, prompt, &dir.0).await
+    }
 }
 
 async fn spawn_in_space(
@@ -1630,6 +1665,35 @@ async fn spawn(
         })
 }
 
+async fn codex_off(
+    program: &std::ffi::OsStr,
+    token: Option<&str>,
+    dir: &Path,
+) -> Result<Vec<&'static str>, String> {
+    let mut cmd = aclp_hooks::process::tokio_command(Path::new(program));
+    for k in STRIPPED {
+        cmd.env_remove(k);
+    }
+    cmd.args(["features", "list"])
+        .env("CODEX_HOME", dir)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(CODEX_LIST_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| "codex features list timed out".to_owned())?
+        .map_err(|e| format!("spawn codex: {e}"))?;
+    let text = evaluate_harness_output("codex", out.status, &out.stdout, &out.stderr, token)?;
+    let known: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .collect();
+    Ok(CODEX_OFF
+        .into_iter()
+        .filter(|name| known.contains(name))
+        .collect())
+}
+
 async fn spawn_once(
     kind: HarnessKind,
     bin: Option<&str>,
@@ -1641,6 +1705,12 @@ async fn spawn_once(
     let name = kind.as_str();
     let token = mcp.token.token_for(TIMEOUT).await?;
     let mut cmd = command(kind, bin, model, &mcp.url, token.as_deref(), dir)?;
+    if kind == HarnessKind::Codex {
+        let program = cmd.as_std().get_program().to_owned();
+        for name in codex_off(&program, token.as_deref(), dir).await? {
+            cmd.args(["--disable", name]);
+        }
+    }
     if kind == HarnessKind::Copilot {
         let program = PathBuf::from(cmd.as_std().get_program());
         let arg = copilot_prompt(&program, prompt);
@@ -1710,6 +1780,32 @@ pub(crate) fn parse_secs(raw: &str) -> Option<Duration> {
         .and_then(|n| Duration::try_from_secs_f64(n).ok())
 }
 
+pub(crate) fn out_of_credit(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    [
+        "insufficient_quota",
+        "credit balance",
+        "insufficient credit",
+        "insufficient balance",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+}
+
+fn answered(name: &str, reason: &Value, refusal: &Value, log: String) -> Result<String, String> {
+    let reason = reason.as_str().unwrap_or_default();
+    let cut = matches!(
+        reason,
+        "length" | "content_filter" | "max_tokens" | "model_context_window_exceeded" | "refusal"
+    );
+    let declined = refusal.as_str().is_some_and(|r| !r.trim().is_empty());
+    if cut || declined {
+        let why = if cut { reason } else { "refusal" };
+        return Err(format!("{name} stopped before the end: {why}"));
+    }
+    Ok(log)
+}
+
 fn retry_hint(body: &str) -> Option<Duration> {
     let lower = body.to_ascii_lowercase();
     ["back in ", "try again in "].iter().find_map(|k| {
@@ -1736,6 +1832,16 @@ fn pause(url: &str, wait: Duration) {
     let mut m = PAUSES.lock().unwrap_or_else(PoisonError::into_inner);
     let cur = m.entry(url.to_owned()).or_insert(until);
     *cur = (*cur).max(until);
+}
+
+pub(crate) fn is_paused(base_url: &str) -> bool {
+    let base = base_url.trim_end_matches('/');
+    let now = Instant::now();
+    PAUSES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|(url, until)| url.starts_with(base) && *until > now)
 }
 
 async fn wait_pause(url: &str) {
@@ -1843,7 +1949,10 @@ pub async fn chat_with_prompt(
                 .and_then(|v| v.to_str().ok())
                 .and_then(parse_secs);
             let text = res.text().await.unwrap_or_default();
-            if status == reqwest::StatusCode::TOO_MANY_REQUESTS && limited < RATE_LIMIT_TRIES {
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS
+                && limited < RATE_LIMIT_TRIES
+                && !out_of_credit(&text)
+            {
                 limited += 1;
                 let wait = header
                     .or_else(|| retry_hint(&text))
@@ -1874,10 +1983,15 @@ pub async fn chat_with_prompt(
             .cloned()
             .ok_or_else(|| "llm response has no choices[0].message".to_owned())?;
         let calls = msg["tool_calls"].as_array().cloned().unwrap_or_default();
-        msgs.push(msg);
         if calls.is_empty() {
-            return Ok(log);
+            return answered(
+                "llm",
+                &raw["choices"][0]["finish_reason"],
+                &msg["refusal"],
+                log,
+            );
         }
+        msgs.push(msg);
         for c in calls {
             let name = c
                 .pointer("/function/name")
@@ -2029,7 +2143,10 @@ pub async fn anthropic_with_prompt(
                 .and_then(|v| v.to_str().ok())
                 .and_then(parse_secs);
             let text = res.text().await.unwrap_or_default();
-            if status == reqwest::StatusCode::TOO_MANY_REQUESTS && limited < RATE_LIMIT_TRIES {
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS
+                && limited < RATE_LIMIT_TRIES
+                && !out_of_credit(&text)
+            {
                 limited += 1;
                 let wait = header
                     .or_else(|| retry_hint(&text))
@@ -2065,10 +2182,10 @@ pub async fn anthropic_with_prompt(
             .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"))
             .cloned()
             .collect();
-        msgs.push(json!({"role": "assistant", "content": content}));
         if calls.is_empty() {
-            return Ok(log);
+            return answered("anthropic", &raw["stop_reason"], &Value::Null, log);
         }
+        msgs.push(json!({"role": "assistant", "content": content}));
         let mut results = Vec::with_capacity(calls.len());
         for c in calls {
             let id = c.get("id").and_then(Value::as_str).unwrap_or_default();

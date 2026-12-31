@@ -121,9 +121,11 @@ Choose the model with one of these:
 `SUPERALIGNED_LLM_MODEL` also changes the model for the two keys. The model must call tools and read at least 32,000 tokens; Ollama needs `OLLAMA_CONTEXT_LENGTH=32768` or more.
 
 - `SUPERALIGNED_FETCH_TOKEN` works only for the sessions that wait, and for the memory tools while one of them is open. Removing the worker in Superaligned ends it.
-- `SUPERALIGNED_FETCH_URL` is the address of the platform, by default `https://platform.superaligned.to`.
+- `SUPERALIGNED_FETCH_URL` is the address of the platform, by default `https://platform.superaligned.to`. It must start with `https://`; `http://` works only for this computer.
 - When the worker stops, it gives an open session back at once. If the machine goes off, the session waits again after 15 minutes. No session is lost.
+- A session counts as learned only after the model used the memory tools for it. An answer that is empty, cut off or declined gives the session back.
 - When the model refuses the key, has no credit left, or does not answer, the page in Superaligned says so, and the worker tries again after at most 5 minutes.
+- When the model cannot be used at all, for example because it cannot call tools, the sessions wait and the worker tries again more and more slowly, at most once an hour. After you change the model, restart the worker to try at once.
 
 ## Import documents and OpenClaw history
 

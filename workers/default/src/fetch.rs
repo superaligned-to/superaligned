@@ -2,15 +2,18 @@ use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use aclp_hooks::cloud::Bearer;
+use aclp_hooks::cloud::{Bearer, validate_endpoint_url};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::task::JoinHandle;
 
 use crate::agent::{
-    ANTHROPIC_VERSION, anthropic_messages_url, anthropic_with_prompt, chat_with_prompt, harness,
-    parse_secs, redact_secrets,
+    ANTHROPIC_VERSION, anthropic_messages_url, anthropic_with_prompt, chat_with_prompt, is_paused,
+    out_of_credit, parse_secs, redact_secrets, relayed_harness,
 };
 use crate::check::describe;
 use crate::concurrency::{is_throttle_error, is_usage_limit};
@@ -27,16 +30,25 @@ const ALIVE_FILE: &str = "fetch-alive";
 const ASK_TIMEOUT: Duration = Duration::from_secs(60);
 const MODEL_TIMEOUT: Duration = Duration::from_secs(600);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
-const LAST_WORD: Duration = Duration::from_secs(5);
-const MIN_WAIT: Duration = Duration::from_secs(1);
-const SHORT_WAIT: Duration = Duration::from_secs(5);
-const FIRST_RETRY: Duration = Duration::from_secs(15);
-const BUSY_WAIT: Duration = Duration::from_secs(60);
-const MAX_RETRY: Duration = Duration::from_secs(300);
-const REFUSED_WAIT: Duration = Duration::from_secs(600);
-const MAX_WAIT: Duration = Duration::from_secs(3600);
+const LAST_ASK: Duration = Duration::from_secs(4);
+const LAST_WORD: Duration = Duration::from_secs(4);
 const GRACE: Duration = Duration::from_secs(180);
-const FINISH_TRIES: u32 = 5;
+
+#[cfg(not(test))]
+const SECOND: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const SECOND: Duration = Duration::from_millis(5);
+const MIN_WAIT: Duration = SECOND.saturating_mul(5);
+const FIRST_RETRY: Duration = SECOND.saturating_mul(15);
+const BUSY_WAIT: Duration = SECOND.saturating_mul(60);
+const MAX_RETRY: Duration = SECOND.saturating_mul(300);
+const REFUSED_WAIT: Duration = SECOND.saturating_mul(600);
+const MAX_WAIT: Duration = SECOND.saturating_mul(3600);
+const QUIET_MINUTES: u32 = 13;
+
+const UNREAD: &str = "the model answered without using the memory tools";
+const QUIET: &str = "the model used no memory tool for 13 minutes";
+const LIMITED: &str = "the rate limit of the model did not end";
 
 #[derive(Clone, Debug)]
 pub struct FetchConfig {
@@ -82,7 +94,7 @@ impl Reason {
 #[serde(default)]
 struct Answer {
     state: String,
-    wait_sec: u64,
+    wait_sec: Option<u64>,
     session: String,
     graph: String,
     system: String,
@@ -104,8 +116,11 @@ struct Fetch<'a> {
     cfg: &'a FetchConfig,
     platform: reqwest::Client,
     model: reqwest::Client,
+    asking: Option<JoinHandle<Result<Answer, Trouble>>>,
     open: Option<Open>,
     problem: Option<Reason>,
+    hold: Option<Instant>,
+    works: bool,
     started: bool,
     fails: u32,
     said: String,
@@ -145,8 +160,9 @@ fn model_env(args: &[String], env: &BTreeMap<String, String>) -> BTreeMap<String
     if chosen {
         return out;
     }
-    if set(env, "ANTHROPIC_API_KEY").is_some() {
+    if let Some(key) = set(env, "ANTHROPIC_API_KEY") {
         out.insert("SUPERALIGNED_PROVIDER".into(), "anthropic".into());
+        out.insert("SUPERALIGNED_LLM_API_KEY".into(), key);
     } else if let Some(key) = set(env, "OPENAI_API_KEY") {
         out.insert("SUPERALIGNED_PROVIDER".into(), "openai".into());
         out.insert("SUPERALIGNED_LLM_BASE_URL".into(), OPENAI_URL.into());
@@ -184,11 +200,8 @@ pub fn parse(
         )
     })?;
     let url = set(env, URL_ENV).unwrap_or_else(|| DEFAULT_URL.to_owned());
-    if url::Url::parse(&url).is_err() {
-        return Err(format!("invalid {URL_ENV}: {url}"));
-    }
     Ok(Some(FetchConfig {
-        url: url.trim_end_matches('/').to_owned(),
+        url: validate_endpoint_url(URL_ENV, &url)?,
         token,
         provider: cfg.provider.clone(),
         state_dir: args
@@ -210,10 +223,13 @@ fn reason_for(err: &str) -> Reason {
     }
     let lower = err.to_ascii_lowercase();
     let says = |words: &[&str]| words.iter().any(|w| lower.contains(w));
-    if is_usage_limit(err) || says(&["credit balance", "insufficient credit"]) {
+    let status = http_status(err);
+    let used_up = status.is_none() && is_usage_limit(err) && !says(&["rate limit"]);
+    if used_up || out_of_credit(err) {
         return Reason::NoCredit;
     }
-    match http_status(err) {
+    match status {
+        Some(300..=399) => Reason::NoAnswer,
         Some(401 | 403) => Reason::KeyRefused,
         Some(402) => Reason::NoCredit,
         Some(404) => Reason::NoModel,
@@ -237,15 +253,41 @@ fn reason_for(err: &str) -> Reason {
     }
 }
 
-fn backoff(fails: u32) -> Duration {
+fn declined(err: &str) -> bool {
+    err.ends_with(": refusal") || err.ends_with(": content_filter")
+}
+
+fn backoff(fails: u32, max: Duration) -> Duration {
     FIRST_RETRY
         .saturating_mul(1 << fails.saturating_sub(1).min(8))
-        .min(MAX_RETRY)
+        .min(max)
+}
+
+async fn quiet(calls: &AtomicUsize) {
+    let mut seen = calls.load(Ordering::Relaxed);
+    let mut minutes = 0;
+    while minutes < QUIET_MINUTES {
+        tokio::time::sleep(SECOND * 60).await;
+        let n = calls.load(Ordering::Relaxed);
+        minutes = if n == seen { minutes + 1 } else { 0 };
+        seen = n;
+    }
+}
+
+fn told(state: &str) -> &'static str {
+    match state {
+        "idle" => "no session is waiting",
+        "busy" => "another session is still open",
+        "paused" => "learning is paused",
+        "off" => "another provider learns now",
+        _ => "nothing to learn now",
+    }
 }
 
 fn client(timeout: Duration) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .tls_backend_preconfigured(crate::tls_config())
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout)
         .build()
         .map_err(|e| format!("build http client: {e}"))
@@ -278,8 +320,11 @@ impl<'a> Fetch<'a> {
             cfg,
             platform: client(ASK_TIMEOUT)?,
             model: client(MODEL_TIMEOUT)?,
+            asking: None,
             open: None,
             problem: None,
+            hold: None,
+            works: false,
             started: true,
             fails: 0,
             said: String::new(),
@@ -307,32 +352,51 @@ impl<'a> Fetch<'a> {
         }
     }
 
-    async fn post(&self, path: &str, body: &Value) -> Result<reqwest::Response, Trouble> {
-        let res = self
+    fn post(
+        &self,
+        path: &str,
+        body: &Value,
+    ) -> impl Future<Output = Result<reqwest::Response, Trouble>> + Send + use<> {
+        let token = self.cfg.token.clone();
+        let req = self
             .platform
             .post(format!("{}/v1/worker/{path}", self.cfg.url))
-            .bearer_auth(&self.cfg.token)
-            .json(body)
-            .send()
-            .await
-            .map_err(|e| {
-                Trouble::Later(redact_secrets(&e.to_string(), Some(&self.cfg.token)), None)
-            })?;
-        let status = res.status();
-        if status.is_success() {
-            return Ok(res);
+            .bearer_auth(&token)
+            .json(body);
+        async move {
+            let res = req
+                .send()
+                .await
+                .map_err(|e| Trouble::Later(redact_secrets(&e.to_string(), Some(&token)), None))?;
+            let status = res.status();
+            if status.is_success() {
+                return Ok(res);
+            }
+            let after = res
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_secs)
+                .map(|d| d.clamp(MIN_WAIT, MAX_WAIT));
+            Err(match status.as_u16() {
+                401 | 403 => Trouble::Refused,
+                409 => Trouble::Closed,
+                _ => Trouble::Later(format!("HTTP {status}"), after),
+            })
         }
-        let after = res
-            .headers()
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(parse_secs)
-            .map(|d| d.clamp(MIN_WAIT, MAX_WAIT));
-        Err(match status.as_u16() {
-            401 | 403 => Trouble::Refused,
-            409 => Trouble::Closed,
-            _ => Trouble::Later(format!("HTTP {status}"), after),
-        })
+    }
+
+    async fn ask(&mut self, body: &Value) -> Result<Answer, Trouble> {
+        let res = self.post("next", body);
+        let asking = self.asking.insert(tokio::spawn(async move {
+            res.await?
+                .json::<Answer>()
+                .await
+                .map_err(|_| Trouble::Later("the answer is not readable".to_owned(), None))
+        }));
+        let answer = asking.await;
+        self.asking = None;
+        answer.unwrap_or_else(|e| Err(Trouble::Later(e.to_string(), None)))
     }
 
     fn model_name(&self) -> &str {
@@ -376,14 +440,22 @@ impl<'a> Fetch<'a> {
         };
         match req.timeout(CHECK_TIMEOUT).send().await {
             Err(_) => Some(Reason::NoAnswer),
-            Ok(res) if matches!(res.status().as_u16(), 401 | 403) => Some(Reason::KeyRefused),
+            Ok(res) if res.status() == reqwest::StatusCode::UNAUTHORIZED => {
+                Some(Reason::KeyRefused)
+            }
             Ok(_) => None,
         }
     }
 
-    async fn ask_model(&self, a: &Answer) -> Result<String, String> {
-        let mut mcp = Mcp::new(&self.cfg.url, Bearer::Key(self.cfg.token.clone()))?;
-        mcp.url = format!("{}/v1/worker/mcp?session={}", self.cfg.url, a.session);
+    fn limited(&self) -> bool {
+        match &self.cfg.provider {
+            InferenceProvider::OpenAi { base_url, .. }
+            | InferenceProvider::Anthropic { base_url, .. } => is_paused(base_url),
+            _ => false,
+        }
+    }
+
+    async fn ask_model(&self, a: &Answer, mcp: &Mcp) -> Result<String, String> {
         match &self.cfg.provider {
             InferenceProvider::OpenAi {
                 base_url,
@@ -396,7 +468,7 @@ impl<'a> Fetch<'a> {
                     base_url,
                     model,
                     key,
-                    &mcp,
+                    mcp,
                     &a.graph,
                     &a.system,
                     &a.task,
@@ -414,7 +486,7 @@ impl<'a> Fetch<'a> {
                     base_url,
                     model,
                     key,
-                    &mcp,
+                    mcp,
                     &a.graph,
                     &a.system,
                     &a.task,
@@ -423,7 +495,7 @@ impl<'a> Fetch<'a> {
             }
             InferenceProvider::Harness { kind, model, bin } => {
                 let prompt = format!("{}\n\n{}", a.system, a.task);
-                harness(*kind, bin.as_deref(), model.as_deref(), &mcp, &prompt).await
+                relayed_harness(*kind, bin.as_deref(), model.as_deref(), mcp, &prompt).await
             }
             _ => Err("no model".to_owned()),
         }
@@ -431,15 +503,14 @@ impl<'a> Fetch<'a> {
 
     async fn finish(&mut self, session: &str) {
         let body = json!({ "session": session });
-        for i in 1..=FINISH_TRIES {
+        let mut tries = 0;
+        loop {
             match self.post("finish", &body).await {
                 Ok(_) => return self.say(&format!("learned {session}")),
-                Err(Trouble::Later(err, after)) if i < FINISH_TRIES => {
+                Err(Trouble::Later(err, after)) => {
+                    tries += 1;
                     self.say(&format!("could not finish {session}: {err}"));
-                    tokio::time::sleep(after.unwrap_or_else(|| backoff(i))).await;
-                }
-                Err(Trouble::Later(err, _)) => {
-                    return self.say(&format!("could not finish {session}: {err}"));
+                    tokio::time::sleep(after.unwrap_or_else(|| backoff(tries, MAX_RETRY))).await;
                 }
                 Err(_) => return self.say(&format!("{session} was closed by the platform")),
             }
@@ -452,12 +523,22 @@ impl<'a> Fetch<'a> {
             session: session.clone(),
             learned: false,
         });
+        let mcp = Mcp {
+            http: self.platform.clone(),
+            url: format!("{}/v1/worker/mcp?session={session}", self.cfg.url),
+            token: Bearer::Key(self.cfg.token.clone()),
+            space: None,
+            done: Arc::default(),
+        };
         let res = tokio::select! {
-            res = self.ask_model(&a) => res,
+            res = self.ask_model(&a, &mcp) => res,
+            () = quiet(&mcp.done) => Err(if self.limited() { LIMITED } else { QUIET }.to_owned()),
             never = self.beat() => match never {},
         };
-        let wait = match res {
-            Ok(_) => {
+        let used = mcp.done.load(Ordering::Relaxed) > 0;
+        self.works |= used;
+        let wait = match res.and_then(|_| used.then_some(()).ok_or_else(|| UNREAD.to_owned())) {
+            Ok(()) => {
                 self.open = Some(Open {
                     session: session.clone(),
                     learned: true,
@@ -468,19 +549,26 @@ impl<'a> Fetch<'a> {
                 Duration::ZERO
             }
             Err(err) => {
-                let reason = reason_for(&err);
+                let reason = match reason_for(&err) {
+                    Reason::Failed if !self.works && !declined(&err) => Reason::NoModel,
+                    reason => reason,
+                };
                 let err = crate::scrub::scrub_text(&err);
                 self.say(&format!("{session} was not learned: {err}"));
                 let body = json!({ "session": session, "reason": reason.as_str() });
                 let _ = self.post("release", &body).await;
+                self.fails += 1;
+                let wait = backoff(self.fails, MAX_RETRY);
                 if reason.is_problem() {
                     self.problem = Some(reason);
-                    self.fails += 1;
-                    backoff(self.fails)
-                } else if reason == Reason::Busy {
-                    BUSY_WAIT
-                } else {
-                    SHORT_WAIT
+                }
+                match reason {
+                    Reason::NoModel => {
+                        self.hold = Some(Instant::now() + backoff(self.fails, MAX_WAIT));
+                        wait
+                    }
+                    Reason::Busy => wait.max(BUSY_WAIT),
+                    _ => wait,
                 }
             }
         };
@@ -491,21 +579,17 @@ impl<'a> Fetch<'a> {
 
     async fn cycle(&mut self) -> Duration {
         if self.started || self.problem.is_some() {
-            self.problem = self.check_model().await;
+            let held = self
+                .problem
+                .filter(|_| self.hold.is_some_and(|t| Instant::now() < t));
+            self.problem = self.check_model().await.or(held);
         }
         let body = json!({
             "model": self.model_name(),
             "problem": self.problem.map(Reason::as_str),
             "started": self.started,
         });
-        let answer = match self.post("next", &body).await {
-            Ok(res) => res
-                .json::<Answer>()
-                .await
-                .map_err(|_| Trouble::Later("the answer is not readable".to_owned(), None)),
-            Err(e) => Err(e),
-        };
-        let answer = match answer {
+        let answer = match self.ask(&body).await {
             Ok(a) => a,
             Err(Trouble::Refused) => {
                 self.say("Superaligned refused the token. Create a new command under Settings > AI > Your own worker");
@@ -515,17 +599,23 @@ impl<'a> Fetch<'a> {
             Err(Trouble::Later(err, after)) => {
                 self.say(&format!("could not reach {}: {err}", self.cfg.url));
                 self.fails += 1;
-                return after.unwrap_or_else(|| backoff(self.fails));
+                return after.unwrap_or_else(|| backoff(self.fails, MAX_RETRY));
             }
         };
         self.started = false;
         if let Some(problem) = self.problem {
             self.say(match problem {
                 Reason::KeyRefused => "the model refused the key",
+                Reason::NoModel => "the model cannot be used, restart the worker after a change",
                 _ => "the model does not answer",
             });
             self.fails += 1;
-            let wait = backoff(self.fails);
+            let held = self
+                .hold
+                .map(|t| t.saturating_duration_since(Instant::now()))
+                .filter(|d| !d.is_zero())
+                .unwrap_or(MAX_RETRY);
+            let wait = backoff(self.fails, MAX_RETRY).min(held);
             self.alive(wait);
             return wait;
         }
@@ -533,18 +623,27 @@ impl<'a> Fetch<'a> {
             return self.learn(answer).await;
         }
         self.fails = 0;
-        self.say(match answer.state.as_str() {
-            "idle" => "no session is waiting",
-            "busy" => "another session is still open",
-            "paused" => "learning is paused",
-            _ => "another provider learns now",
-        });
-        let wait = Duration::from_secs(answer.wait_sec).clamp(MIN_WAIT, MAX_WAIT);
+        self.say(told(&answer.state));
+        let wait = answer
+            .wait_sec
+            .map_or(BUSY_WAIT, |n| {
+                SECOND.saturating_mul(u32::try_from(n).unwrap_or(u32::MAX))
+            })
+            .clamp(MIN_WAIT, MAX_WAIT);
         self.alive(wait);
         wait
     }
 
     async fn leave(&mut self) {
+        if let Some(asking) = self.asking.take()
+            && let Ok(Ok(Ok(a))) = tokio::time::timeout(LAST_ASK, asking).await
+            && a.state == "open"
+        {
+            self.open = Some(Open {
+                session: a.session,
+                learned: false,
+            });
+        }
         let Some(Open { session, learned }) = self.open.take() else {
             return;
         };
@@ -607,7 +706,7 @@ pub async fn start(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Mutex, PoisonError};
 
     use axum::Json;
     use axum::Router;
@@ -684,6 +783,15 @@ mod tests {
             matches!(&cfg.provider, InferenceProvider::Anthropic { api_key: Some(k), .. } if k == KEY)
         );
 
+        let both = [
+            ("ANTHROPIC_API_KEY", KEY),
+            ("SUPERALIGNED_LLM_API_KEY", "key-of-another-model"),
+        ];
+        let cfg = parsed(&[], &both).unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            matches!(&cfg.provider, InferenceProvider::Anthropic { api_key: Some(k), .. } if k == KEY)
+        );
+
         let cfg = parsed(&[], &[("OPENAI_API_KEY", KEY)]).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(cfg.state_dir, None);
         assert_eq!(
@@ -737,6 +845,13 @@ mod tests {
             (&["--provider", "goose"], &[]),
             (&["--provider", "cloud"], &[]),
             (&[], &[(URL_ENV, "platform"), ("ANTHROPIC_API_KEY", KEY)]),
+            (
+                &[],
+                &[
+                    (URL_ENV, "http://platform.example"),
+                    ("ANTHROPIC_API_KEY", KEY),
+                ],
+            ),
         ] {
             assert!(parsed(args, env).is_err(), "{args:?} {env:?}");
         }
@@ -775,6 +890,23 @@ mod tests {
             ),
             ("mcp tools/call: HTTP 409", Reason::Busy),
             ("agent did not finish", Reason::Failed),
+            (
+                "llm returned HTTP 429 Too Many Requests: Rate limit reached for small",
+                Reason::Busy,
+            ),
+            (
+                "codex failed: Rate limit reached for small, try again in 20s",
+                Reason::Busy,
+            ),
+            (
+                "claude-code failed: Claude AI usage limit reached",
+                Reason::NoCredit,
+            ),
+            (
+                "llm returned HTTP 307 Temporary Redirect: ",
+                Reason::NoAnswer,
+            ),
+            (LIMITED, Reason::Busy),
         ] {
             assert_eq!(reason_for(err), reason, "{err}");
         }
@@ -782,43 +914,108 @@ mod tests {
 
     #[test]
     fn retries_slow_down_and_stay_under_five_minutes() {
-        let secs: Vec<u64> = [1, 2, 3, 5, 6, 40].map(|n| backoff(n).as_secs()).to_vec();
-        assert_eq!(secs, [15, 30, 60, 240, 300, 300]);
+        let units: Vec<u128> = [1, 2, 3, 5, 6, 40]
+            .map(|n| backoff(n, MAX_RETRY).as_millis() / SECOND.as_millis())
+            .to_vec();
+        assert_eq!(units, [15, 30, 60, 240, 300, 300]);
     }
 
-    #[derive(Clone, Copy, PartialEq)]
-    enum Model {
-        Works,
-        Hangs,
-        Refuses,
+    #[test]
+    fn only_the_state_off_says_that_another_provider_learns() {
+        assert_eq!(told("off"), "another provider learns now");
+        assert_eq!(told("something new"), "nothing to learn now");
     }
 
+    const ALWAYS: usize = usize::MAX;
+
+    #[derive(Clone)]
+    enum Reply {
+        Normal,
+        Hang,
+        Slow,
+        Json(Value),
+        Status(u16, &'static str, String),
+    }
+
+    type Script = Vec<(&'static str, usize, Reply)>;
+
+    #[derive(Default)]
     struct Fake {
-        model: Model,
-        opened: Mutex<bool>,
-        seen: Mutex<Vec<String>>,
+        script: Mutex<Script>,
+        waiting: Mutex<Vec<String>>,
+        open: Mutex<Option<String>>,
+        seen: Mutex<Vec<(Instant, String)>>,
+    }
+
+    fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+        m.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     impl Fake {
         fn saw(&self, line: String) {
-            self.seen
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(line);
+            lock(&self.seen).push((Instant::now(), line));
         }
 
         fn lines(&self) -> Vec<String> {
-            self.seen
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
+            lock(&self.seen).iter().map(|(_, l)| l.clone()).collect()
+        }
+
+        fn gaps(&self, start: &str) -> Vec<Duration> {
+            let at: Vec<Instant> = lock(&self.seen)
+                .iter()
+                .filter(|(_, l)| l.starts_with(start))
+                .map(|(t, _)| *t)
+                .collect();
+            at.windows(2).map(|w| w[1] - w[0]).collect()
         }
 
         async fn until(&self, start: &str) {
-            while !self.lines().iter().any(|l| l.starts_with(start)) {
-                tokio::time::sleep(Duration::from_millis(10)).await;
+            self.times(start, 1).await;
+        }
+
+        async fn times(&self, start: &str, n: usize) {
+            while self.lines().iter().filter(|l| l.starts_with(start)).count() < n {
+                tokio::time::sleep(Duration::from_millis(2)).await;
             }
         }
+
+        async fn scripted(&self, path: &str) -> Option<Response> {
+            let reply = {
+                let mut script = lock(&self.script);
+                let step = script.iter_mut().find(|(p, n, _)| *p == path && *n > 0)?;
+                if step.1 != ALWAYS {
+                    step.1 -= 1;
+                }
+                step.2.clone()
+            };
+            match reply {
+                Reply::Normal => None,
+                Reply::Hang => std::future::pending().await,
+                Reply::Slow => {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    None
+                }
+                Reply::Json(doc) => Some(Json(doc).into_response()),
+                Reply::Status(code, header, text) => {
+                    let code = StatusCode::from_u16(code).unwrap_or_else(|e| panic!("{e}"));
+                    let headers = header.split_once('=').map(|(k, v)| [(k, v)]);
+                    Some(match headers {
+                        Some(h) => (code, h, text).into_response(),
+                        None => (code, text).into_response(),
+                    })
+                }
+            }
+        }
+    }
+
+    fn status(code: u16) -> Reply {
+        Reply::Status(code, "", "{}".to_owned())
+    }
+
+    fn said(text: &str, finish: &str) -> Reply {
+        Reply::Json(
+            json!({"choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": finish}]}),
+        )
     }
 
     fn bearer(headers: &HeaderMap) -> &str {
@@ -835,15 +1032,19 @@ mod tests {
     ) -> Response {
         assert_eq!(bearer(&headers), format!("Bearer {TOKEN}"));
         f.saw(format!("next {} {}", body["started"], body["problem"]));
+        if let Some(res) = f.scripted("next").await {
+            return res;
+        }
         if !body["problem"].is_null() {
             return Json(json!({"state": "problem", "wait_sec": 1})).into_response();
         }
-        let mut opened = f.opened.lock().unwrap_or_else(PoisonError::into_inner);
-        if *opened {
+        let mut waiting = lock(&f.waiting);
+        if waiting.is_empty() {
             return Json(json!({"state": "idle", "wait_sec": 1})).into_response();
         }
-        *opened = true;
-        Json(json!({"state": "open", "session": "s1", "graph": "home", "system": "Rules", "task": "Text"}))
+        let session = waiting.remove(0);
+        *lock(&f.open) = Some(session.clone());
+        Json(json!({"state": "open", "session": session, "graph": "home", "system": "Rules", "task": "Text"}))
             .into_response()
     }
 
@@ -855,6 +1056,11 @@ mod tests {
     ) -> Response {
         assert_eq!(bearer(&headers), format!("Bearer {TOKEN}"));
         let session = q.get("session").cloned().unwrap_or_default();
+        assert_eq!(lock(&f.open).as_ref(), Some(&session));
+        if let Some(res) = f.scripted("mcp").await {
+            f.saw(format!("mcp refused {session}"));
+            return res;
+        }
         let result = if body["method"] == "tools/list" {
             json!({"tools": [{"name": "batch", "description": "Write", "inputSchema": {"type": "object", "properties": {"operations": {"type": "array"}}}}]})
         } else {
@@ -864,6 +1070,21 @@ mod tests {
         Json(json!({"jsonrpc": "2.0", "id": body["id"], "result": result})).into_response()
     }
 
+    async fn close(f: Arc<Fake>, path: &'static str, body: Value) -> Response {
+        f.saw(format!("{path} {} {}", body["session"], body["reason"]));
+        if let Some(res) = f.scripted(path).await {
+            return res;
+        }
+        let session = lock(&f.open).take();
+        if session.is_none() || session.as_deref() != body["session"].as_str() {
+            return StatusCode::CONFLICT.into_response();
+        }
+        if path == "release" {
+            lock(&f.waiting).splice(0..0, session);
+        }
+        StatusCode::NO_CONTENT.into_response()
+    }
+
     async fn chat(
         State(f): State<Arc<Fake>>,
         headers: HeaderMap,
@@ -871,8 +1092,8 @@ mod tests {
     ) -> Response {
         assert_eq!(bearer(&headers), format!("Bearer {KEY}"));
         f.saw("chat".to_owned());
-        if f.model == Model::Hangs {
-            std::future::pending::<()>().await;
+        if let Some(res) = f.scripted("chat").await {
+            return res;
         }
         let wrote = body["messages"]
             .as_array()
@@ -885,37 +1106,18 @@ mod tests {
         Json(json!({"choices": [{"message": msg, "finish_reason": "stop"}]})).into_response()
     }
 
-    async fn serve(model: Model) -> (Arc<Fake>, FetchConfig) {
-        let fake = Arc::new(Fake {
-            model,
-            opened: Mutex::new(false),
-            seen: Mutex::new(Vec::new()),
-        });
-        let closed = |path: &'static str| {
-            post(
-                move |State(f): State<Arc<Fake>>, Json(body): Json<Value>| async move {
-                    f.saw(format!("{path} {} {}", body["session"], body["reason"]));
-                    StatusCode::NO_CONTENT
-                },
-            )
-        };
-        let router = Router::new()
-            .route("/v1/worker/next", post(next))
-            .route("/v1/worker/mcp", post(tools))
-            .route("/v1/worker/finish", closed("finish"))
-            .route("/v1/worker/release", closed("release"))
-            .route("/v1/chat/completions", post(chat))
-            .route(
-                "/v1/models",
-                get(|State(f): State<Arc<Fake>>| async move {
-                    if f.model == Model::Refuses {
-                        StatusCode::UNAUTHORIZED
-                    } else {
-                        StatusCode::OK
-                    }
-                }),
-            )
-            .with_state(Arc::clone(&fake));
+    async fn messages(State(f): State<Arc<Fake>>, headers: HeaderMap) -> Response {
+        assert_eq!(
+            headers.get("x-api-key").map(|v| v.as_bytes()),
+            Some(KEY.as_bytes())
+        );
+        f.saw("chat".to_owned());
+        f.scripted("chat")
+            .await
+            .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+    }
+
+    async fn listen(router: Router) -> String {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .unwrap_or_else(|e| panic!("bind: {e}"));
@@ -923,7 +1125,35 @@ mod tests {
         tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
         });
-        let url = format!("http://{addr}");
+        format!("http://{addr}")
+    }
+
+    async fn serve(sessions: usize, script: Script) -> (Arc<Fake>, FetchConfig) {
+        let fake = Arc::new(Fake {
+            script: Mutex::new(script),
+            waiting: Mutex::new((1..=sessions).map(|i| format!("s{i}")).collect()),
+            ..Fake::default()
+        });
+        let closed = |path: &'static str| {
+            post(move |State(f): State<Arc<Fake>>, Json(body): Json<Value>| close(f, path, body))
+        };
+        let router = Router::new()
+            .route("/v1/worker/next", post(next))
+            .route("/v1/worker/mcp", post(tools))
+            .route("/v1/worker/finish", closed("finish"))
+            .route("/v1/worker/release", closed("release"))
+            .route("/v1/chat/completions", post(chat))
+            .route("/v1/messages", post(messages))
+            .route(
+                "/v1/models",
+                get(|State(f): State<Arc<Fake>>| async move {
+                    f.scripted("models")
+                        .await
+                        .unwrap_or_else(|| StatusCode::OK.into_response())
+                }),
+            )
+            .with_state(Arc::clone(&fake));
+        let url = listen(router).await;
         let cfg = FetchConfig {
             provider: InferenceProvider::OpenAi {
                 base_url: format!("{url}/v1"),
@@ -937,20 +1167,31 @@ mod tests {
         (fake, cfg)
     }
 
-    async fn run_until(model: Model, line: &str) -> Vec<String> {
-        let (fake, cfg) = serve(model).await;
-        let work = run(&cfg, fake.until(line));
-        let res = tokio::time::timeout(Duration::from_secs(20), work)
+    async fn work(fake: &Fake, cfg: &FetchConfig, stop: impl Future<Output = ()>) -> Vec<String> {
+        let res = tokio::time::timeout(Duration::from_secs(30), run(cfg, stop))
             .await
-            .unwrap_or_else(|_| panic!("no {line:?} in {:?}", fake.lines()));
+            .unwrap_or_else(|_| panic!("not stopped: {:?}", fake.lines()));
         assert_eq!(res, Ok(()));
         fake.lines()
+    }
+
+    async fn run_until(sessions: usize, script: Script, line: &str) -> Vec<String> {
+        let (fake, cfg) = serve(sessions, script).await;
+        work(&fake, &cfg, fake.until(line)).await
+    }
+
+    fn begins(lines: &[String], want: &[&str]) {
+        assert_eq!(lines[..want.len().min(lines.len())], *want, "{lines:?}");
+    }
+
+    fn count(lines: &[String], start: &str) -> usize {
+        lines.iter().filter(|l| l.starts_with(start)).count()
     }
 
     #[tokio::test]
     async fn a_session_is_learned_finished_and_followed_by_the_next_ask() {
         assert_eq!(
-            run_until(Model::Works, "next false").await,
+            run_until(1, vec![], "next false").await,
             [
                 "next true null",
                 "chat",
@@ -965,17 +1206,362 @@ mod tests {
     #[tokio::test]
     async fn stopping_in_the_middle_gives_the_session_back() {
         assert_eq!(
-            run_until(Model::Hangs, "chat").await,
+            run_until(1, vec![("chat", 1, Reply::Hang)], "chat").await,
             ["next true null", "chat", "release \"s1\" \"stopped\""]
+        );
+    }
+
+    #[tokio::test]
+    async fn stopping_while_a_session_is_handed_out_gives_it_back() {
+        assert_eq!(
+            run_until(1, vec![("next", 1, Reply::Slow)], "next").await,
+            ["next true null", "release \"s1\" \"stopped\""]
         );
     }
 
     #[tokio::test]
     async fn a_refused_model_key_is_reported_without_taking_a_session() {
         assert_eq!(
-            run_until(Model::Refuses, "next").await,
+            run_until(1, vec![("models", ALWAYS, status(401))], "next").await,
             ["next true \"key_refused\""]
         );
+    }
+
+    #[tokio::test]
+    async fn a_key_that_may_not_list_models_still_learns() {
+        let lines = run_until(1, vec![("models", ALWAYS, status(403))], "finish").await;
+        assert_eq!(lines[0], "next true null");
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_empty_cut_off_or_declined_never_finishes_a_session() {
+        let refusal = Reply::Json(
+            json!({"choices": [{"message": {"role": "assistant", "content": null, "refusal": "No."}, "finish_reason": "stop"}]}),
+        );
+        for (reply, reason) in [
+            (said("", "stop"), "no_model"),
+            (said("All saved.", "stop"), "no_model"),
+            (said("", "length"), "no_model"),
+            (said("", "content_filter"), "failed"),
+            (refusal, "failed"),
+        ] {
+            let (fake, cfg) = serve(5, vec![("chat", ALWAYS, reply)]).await;
+            let lines = work(&fake, &cfg, fake.times("release", 3)).await;
+            assert_eq!(count(&lines, "finish"), 0, "{lines:?}");
+            assert_eq!(count(&lines, "chat"), 3, "{lines:?}");
+            assert_eq!(count(&lines, &format!("release \"s1\" \"{reason}\"")), 3);
+            let gaps = fake.gaps("chat");
+            assert!(gaps[0] >= SECOND * 15 && gaps[1] >= SECOND * 30, "{gaps:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_anthropic_answer_that_stops_early_never_finishes_a_session() {
+        for (stop, reason) in [
+            ("max_tokens", "no_model"),
+            ("end_turn", "no_model"),
+            ("refusal", "failed"),
+        ] {
+            let reply = json!({"content": [{"type": "text", "text": ""}], "stop_reason": stop});
+            let (fake, mut cfg) = serve(1, vec![("chat", ALWAYS, Reply::Json(reply))]).await;
+            cfg.provider = InferenceProvider::Anthropic {
+                base_url: cfg.url.clone(),
+                model: "small".to_owned(),
+                api_key: Some(KEY.to_owned()),
+            };
+            let lines = work(&fake, &cfg, fake.until("release")).await;
+            let released = format!("release \"s1\" \"{reason}\"");
+            begins(&lines, &["next true null", "chat", &released]);
+            assert_eq!(count(&lines, "finish"), 0, "{lines:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_cut_off_after_a_tool_call_is_not_finished() {
+        let script = vec![("chat", 1, Reply::Normal), ("chat", 1, said("", "length"))];
+        begins(
+            &run_until(1, script, "release").await,
+            &[
+                "next true null",
+                "chat",
+                "tool s1 \"batch\"",
+                "chat",
+                "release \"s1\" \"failed\"",
+            ],
+        );
+    }
+
+    #[tokio::test]
+    async fn a_model_that_cannot_work_holds_the_queue_and_one_bad_session_does_not() {
+        let bad = Reply::Status(400, "", "no tools here".to_owned());
+        let held = "next false \"no_model\"";
+        let lines = run_until(3, vec![("chat", ALWAYS, bad.clone())], held).await;
+        assert_eq!(count(&lines, "chat"), 6, "{lines:?}");
+        assert_eq!(count(&lines, "release \"s1\" \"no_model\""), 6, "{lines:?}");
+        assert_eq!(count(&lines, "release"), 6, "{lines:?}");
+
+        let script = vec![("chat", 2, Reply::Normal), ("chat", 1, bad)];
+        let lines = run_until(2, script, "release").await;
+        assert_eq!(count(&lines, "finish \"s1\""), 1, "{lines:?}");
+        assert_eq!(count(&lines, "release \"s2\" \"failed\""), 1, "{lines:?}");
+    }
+
+    #[tokio::test]
+    async fn an_account_without_credit_is_asked_once() {
+        let body = json!({"error": {
+            "message": "You exceeded your current quota, please check your plan and billing details.",
+            "type": "insufficient_quota",
+            "code": "insufficient_quota",
+        }});
+        let reply = Reply::Status(429, "", body.to_string());
+        begins(
+            &run_until(1, vec![("chat", ALWAYS, reply)], "release").await,
+            &["next true null", "chat", "release \"s1\" \"no_credit\""],
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ordinary_rate_limit_is_waited_out() {
+        let text = "Rate limit reached for small on tokens per min. Please try again in 20s.";
+        let reply = Reply::Status(429, "retry-after=0", text.to_owned());
+        let lines = run_until(1, vec![("chat", 2, reply)], "finish").await;
+        assert_eq!(count(&lines, "chat"), 4, "{lines:?}");
+        assert_eq!(count(&lines, "release"), 0, "{lines:?}");
+    }
+
+    #[tokio::test]
+    async fn a_silent_or_limited_model_gives_the_session_back_before_it_expires() {
+        let limited = Reply::Status(429, "retry-after=300", "slow down".to_owned());
+        for (reply, reason) in [(Reply::Hang, "no_model"), (limited, "busy")] {
+            let lines = run_until(1, vec![("chat", ALWAYS, reply)], "release").await;
+            let released = format!("release \"s1\" \"{reason}\"");
+            begins(&lines, &["next true null", "chat", &released]);
+            assert_eq!(count(&lines, "finish"), 0, "{lines:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_removed_token_stops_the_asking() {
+        let (fake, cfg) = serve(1, vec![("next", ALWAYS, status(401))]).await;
+        let lines = work(&fake, &cfg, tokio::time::sleep(SECOND * 200)).await;
+        assert_eq!(lines, ["next true null"]);
+
+        let script = vec![
+            ("mcp", ALWAYS, status(401)),
+            ("next", 1, Reply::Normal),
+            ("next", ALWAYS, status(401)),
+        ];
+        let lines = run_until(1, script, "next false").await;
+        assert_eq!(count(&lines, "finish"), 0, "{lines:?}");
+        assert_eq!(count(&lines, "chat"), 0, "{lines:?}");
+    }
+
+    #[tokio::test]
+    async fn the_worker_waits_when_the_platform_is_busy_or_down() {
+        let script = vec![
+            (
+                "next",
+                1,
+                Reply::Status(429, "retry-after=1", String::new()),
+            ),
+            ("next", 2, status(503)),
+            ("next", 1, status(409)),
+        ];
+        let (fake, cfg) = serve(1, script).await;
+        let lines = work(&fake, &cfg, fake.until("finish")).await;
+        assert_eq!(count(&lines, "next true null"), 5, "{lines:?}");
+        let gaps = fake.gaps("next");
+        assert!(gaps[0] >= Duration::from_secs(1), "{gaps:?}");
+        assert!(gaps[1] >= SECOND * 30 && gaps[2] >= SECOND * 60, "{gaps:?}");
+        assert!(gaps[3] >= BUSY_WAIT, "{gaps:?}");
+    }
+
+    #[tokio::test]
+    async fn a_learned_session_is_finished_before_the_next_one_is_asked_for() {
+        let lines = run_until(2, vec![("finish", 6, status(502))], "next false").await;
+        let finish = ["finish \"s1\" null"; 7];
+        let start = ["next true null", "chat", "tool s1 \"batch\"", "chat"];
+        begins(
+            &lines,
+            &[&start[..], &finish, &["next false null"]].concat(),
+        );
+
+        let lines = run_until(1, vec![("finish", ALWAYS, status(409))], "next false").await;
+        assert_eq!(count(&lines, "finish"), 1, "{lines:?}");
+    }
+
+    #[tokio::test]
+    async fn stopping_with_an_unfinished_session_finishes_it_once_more() {
+        let lines = run_until(1, vec![("finish", 1, status(502))], "finish").await;
+        assert_eq!(count(&lines, "finish \"s1\" null"), 2, "{lines:?}");
+        assert_eq!(count(&lines, "release"), 0, "{lines:?}");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_state_is_not_asked_again_at_full_speed() {
+        let (fake, cfg) = serve(0, vec![("next", 1, Reply::Json(json!({"state": "new"})))]).await;
+        work(&fake, &cfg, fake.times("next", 3)).await;
+        let gaps = fake.gaps("next");
+        assert!(gaps[0] >= BUSY_WAIT && gaps[1] >= MIN_WAIT, "{gaps:?}");
+    }
+
+    #[tokio::test]
+    async fn no_key_or_token_follows_a_redirect_to_another_address() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&hits);
+        let other = listen(Router::new().fallback(move || async move {
+            seen.fetch_add(1, Ordering::Relaxed);
+            StatusCode::OK
+        }))
+        .await;
+        let away: &'static str =
+            Box::leak(format!("location={other}/v1/messages").into_boxed_str());
+        for path in ["models", "chat", "next", "mcp"] {
+            let script = vec![(path, ALWAYS, Reply::Status(307, away, String::new()))];
+            let (fake, mut cfg) = serve(1, script).await;
+            cfg.provider = InferenceProvider::Anthropic {
+                base_url: cfg.url.clone(),
+                model: "small".to_owned(),
+                api_key: Some(KEY.to_owned()),
+            };
+            let lines = work(&fake, &cfg, fake.times("next", 2)).await;
+            assert_eq!(count(&lines, "finish"), 0, "{path}: {lines:?}");
+            assert_eq!(hits.load(Ordering::Relaxed), 0, "{path}: {lines:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    fn program(name: &str, body: &str) -> (PathBuf, String) {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = std::env::temp_dir().join(format!("sa-fetch-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let bin = dir.join(name);
+        std::fs::write(&bin, format!("#!/bin/sh\ndir=$(dirname \"$0\")\n{body}"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        (dir, bin.to_string_lossy().into_owned())
+    }
+
+    #[cfg(unix)]
+    const CLAUDE: &str = r#"cat >/dev/null
+for arg; do
+  case $arg in *mcp.json) echo "$arg" >"$dir/path"; cp "$arg" "$dir/tmp" && mv "$dir/tmp" "$dir/mcp" ;; esac
+done
+while [ -e "$dir/wait" ]; do sleep 0.02; done
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
+"#;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agent_program_that_exits_well_without_a_tool_call_finishes_nothing() {
+        const CODEX: &str = r#"if [ "$1 $2" = "features list" ]; then
+  echo "view_image stable true"
+  echo "browser_use stable true"
+  exit 0
+fi
+cat >/dev/null
+echo "$@" >"$dir/args"
+echo '{"type":"turn.completed","usage":{}}'
+"#;
+        for (kind, name, body) in [
+            (HarnessKind::ClaudeCode, "claude", CLAUDE),
+            (HarnessKind::Codex, "codex", CODEX),
+        ] {
+            let (dir, bin) = program(name, body);
+            let (fake, mut cfg) = serve(3, vec![]).await;
+            cfg.provider = InferenceProvider::Harness {
+                kind,
+                model: None,
+                bin: Some(bin),
+            };
+            let lines = work(&fake, &cfg, fake.times("release \"s1\" \"no_model\"", 2)).await;
+            assert_eq!(count(&lines, "finish"), 0, "{lines:?}");
+            assert!(fake.gaps("release")[0] >= FIRST_RETRY, "{lines:?}");
+            if kind == HarnessKind::Codex {
+                let args = std::fs::read_to_string(dir.join("args")).unwrap_or_default();
+                assert!(args.contains("--disable view_image"), "{args}");
+                assert!(args.contains("--disable browser_use"), "{args}");
+                assert!(!args.contains("computer_use"), "{args}");
+                assert!(!args.contains(TOKEN), "{args}");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agent_program_that_uses_a_tool_finishes_and_never_sees_the_token() {
+        let (dir, bin) = program("claude", CLAUDE);
+        std::fs::write(dir.join("wait"), "").unwrap_or_else(|e| panic!("{e}"));
+        let (fake, mut cfg) = serve(1, vec![]).await;
+        cfg.provider = InferenceProvider::Harness {
+            kind: HarnessKind::ClaudeCode,
+            model: None,
+            bin: Some(bin),
+        };
+        let agent = async {
+            while !dir.join("mcp").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let raw = std::fs::read_to_string(dir.join("mcp")).unwrap_or_else(|e| panic!("{e}"));
+            assert!(!raw.contains(TOKEN));
+            let doc: Value = serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{e}"));
+            let server = &doc["mcpServers"]["superaligned"];
+            let res = client(ASK_TIMEOUT)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .post(server["url"].as_str().unwrap_or_default())
+                .header(
+                    "authorization",
+                    server["headers"]["Authorization"].as_str().unwrap_or_default(),
+                )
+                .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "batch", "arguments": {}}}))
+                .send()
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert!(res.status().is_success());
+            std::fs::remove_file(dir.join("wait")).unwrap_or_else(|e| panic!("{e}"));
+            fake.until("next false").await;
+        };
+        assert_eq!(
+            work(&fake, &cfg, agent).await,
+            [
+                "next true null",
+                "tool s1 \"batch\"",
+                "finish \"s1\" null",
+                "next false null",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stopping_an_agent_program_removes_its_folder() {
+        let (dir, bin) = program("claude", CLAUDE);
+        std::fs::write(dir.join("wait"), "").unwrap_or_else(|e| panic!("{e}"));
+        let (fake, mut cfg) = serve(1, vec![]).await;
+        cfg.provider = InferenceProvider::Harness {
+            kind: HarnessKind::ClaudeCode,
+            model: None,
+            bin: Some(bin),
+        };
+        let started = async {
+            while !dir.join("mcp").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let path = std::fs::read_to_string(dir.join("path")).unwrap_or_default();
+            assert!(Path::new(path.trim()).exists(), "{path}");
+        };
+        assert_eq!(
+            work(&fake, &cfg, started).await,
+            ["next true null", "release \"s1\" \"stopped\""]
+        );
+        let path = std::fs::read_to_string(dir.join("path")).unwrap_or_default();
+        let agent = Path::new(path.trim()).parent().map(Path::to_owned);
+        assert!(agent.is_some_and(|p| !p.exists()), "{path}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -984,7 +1570,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
         let nobody = "http://127.0.0.1:9/healthz";
         assert!(probe(nobody, Some(&dir)).await.is_err());
-        let (fake, mut cfg) = serve(Model::Works).await;
+        let (fake, mut cfg) = serve(1, vec![]).await;
         cfg.state_dir = Some(dir.clone());
         assert_eq!(run(&cfg, fake.until("next false")).await, Ok(()));
         assert_eq!(probe(nobody, Some(&dir)).await, Ok(()));
