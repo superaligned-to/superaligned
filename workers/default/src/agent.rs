@@ -472,6 +472,46 @@ fn normalize_windows_copilot_prompt<'a>(program: &Path, prompt: &'a str) -> Cow<
     }
 }
 
+fn without_pictures(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let mut in_path = false;
+        let mut prev = ' ';
+        for (i, c) in line.char_indices() {
+            in_path |= c == '/' && !prev.is_alphanumeric() && prev != ':' && prev != '/';
+            prev = c;
+            out.push(c);
+            let is_picture = [".png", ".jpg", ".jpeg"].iter().any(|ext| {
+                line.get(i..i + ext.len())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(ext))
+            });
+            if in_path && is_picture {
+                out.push(' ');
+            }
+        }
+    }
+    out
+}
+
+fn goose_recipe(url: &str, token: Option<&str>, prompt: &str) -> String {
+    let mut server = json!({
+        "type": "streamable_http",
+        "name": SERVER,
+        "description": SERVER,
+        "uri": url,
+        "available_tools": TOOLS,
+    });
+    if let Some(t) = token {
+        server["headers"] = json!({"Authorization": format!("Bearer {t}")});
+    }
+    let text = json!(without_pictures(prompt))
+        .to_string()
+        .replace('{', r"\u007b");
+    format!(
+        r#"{{"version":"1.0.0","title":"{SERVER}","description":"{SERVER}","extensions":[{server}],"prompt":{text}}}"#
+    )
+}
+
 fn without_mentions(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for (i, c) in text.char_indices() {
@@ -675,29 +715,9 @@ pub fn command(
             .arg(&p);
         }
         HarnessKind::Goose => {
-            if let Some(t) = token {
-                let goose_dir = dir.join("goose");
-                let cfg_path = goose_dir.join("config.yaml");
-                let yaml = format!(
-                    "extensions:\n  {SERVER}:\n    name: {SERVER}\n    type: streamable_http\n    uri: {}\n    enabled: true\n    headers:\n      Authorization: {}\n",
-                    serde_json::to_string(mcp_url).unwrap_or_else(|_| format!("\"{mcp_url}\"")),
-                    serde_json::to_string(&format!("Bearer {t}"))
-                        .unwrap_or_else(|_| format!("\"Bearer {t}\"")),
-                );
-                write_private_file(&cfg_path, &yaml)?;
-                cmd.args(["run", "--no-session", "--output-format", "stream-json"])
-                    .env("XDG_CONFIG_HOME", dir)
-                    .env("GOOSE_CONFIG_DIR", &goose_dir);
-            } else {
-                cmd.args([
-                    "run",
-                    "--no-session",
-                    "--output-format",
-                    "stream-json",
-                    "--with-remote-extension",
-                    mcp_url,
-                ]);
-            }
+            cmd.args(["run", "--no-session", "--output-format", "stream-json"])
+                .env("GOOSE_MODE", "auto")
+                .env("CONTEXT_FILE_NAMES", "[]");
         }
         HarnessKind::Copilot => {
             let mut server = json!({
@@ -730,9 +750,6 @@ pub fn command(
     match kind {
         HarnessKind::Codex | HarnessKind::Plasma => {
             cmd.arg("-");
-        }
-        HarnessKind::Goose => {
-            cmd.args(["-i", "-"]);
         }
         _ => {}
     }
@@ -1821,10 +1838,15 @@ async fn spawn_once(
         let arg = copilot_prompt(&program, &text);
         cmd.arg("-p").arg(arg.as_ref());
     }
+    if kind == HarnessKind::Goose {
+        let p = dir.join("recipe.json");
+        write_private_file(&p, &goose_recipe(&mcp.url, token.as_deref(), prompt))?;
+        cmd.arg("--recipe").arg(&p);
+    }
     let mut child = cmd.spawn().map_err(|e| format!("spawn {name}: {e}"))?;
     if let Some(mut stdin) = child.stdin.take() {
         match kind {
-            HarnessKind::Copilot => {}
+            HarnessKind::Copilot | HarnessKind::Goose => {}
             HarnessKind::Antigravity => {
                 let payload = antigravity_stdin_payload(prompt);
                 let _ = stdin.write_all(payload.as_bytes()).await;
@@ -2835,27 +2857,15 @@ mod tests {
         assert!(PathBuf::from(after(&args, "--mcp-config")).is_file());
         let _ = std::fs::remove_dir_all(&dir);
 
-        let (args, _envs, dir) = built(HarnessKind::Goose, None);
-        assert_eq!(&args[..3], ["goose", "run", "--no-session"]);
-        assert_eq!(
-            after(&args, "--with-remote-extension"),
-            "http://127.0.0.1:8787/mcp"
-        );
-        assert_eq!(after(&args, "-i"), "-");
-        let _ = std::fs::remove_dir_all(&dir);
-
         let (args, envs, dir) = built(HarnessKind::Goose, Some("tok"));
         assert_eq!(&args[..3], ["goose", "run", "--no-session"]);
-        assert!(!args.contains(&"--with-remote-extension".to_owned()));
-        assert_eq!(after(&args, "-i"), "-");
-        let goose_cfg = std::fs::read_to_string(dir.join("goose/config.yaml"))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert!(goose_cfg.contains("type: streamable_http"), "{goose_cfg}");
-        assert!(goose_cfg.contains("Bearer tok"), "{goose_cfg}");
+        assert_eq!(after(&args, "--output-format"), "stream-json");
+        assert_eq!(env(&envs, "GOOSE_MODE"), Some(&Some("auto".to_owned())));
         assert_eq!(
-            env(&envs, "XDG_CONFIG_HOME"),
-            Some(&Some(dir.to_string_lossy().into_owned()))
+            env(&envs, "CONTEXT_FILE_NAMES"),
+            Some(&Some("[]".to_owned()))
         );
+        assert_eq!(env(&envs, "XDG_CONFIG_HOME"), None);
         let _ = std::fs::remove_dir_all(&dir);
 
         let (args, _envs, dir) = built(HarnessKind::Copilot, Some("tok"));
@@ -3048,6 +3058,45 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_goose_recipe_holds_only_our_tools_and_the_session_as_plain_text() {
+        let text = "a {{ x }} {% include 'y' %} {# z #}\nextensions: \"b\" \\";
+        let raw = goose_recipe("http://127.0.0.1:1/mcp", Some("tok"), text);
+        for tag in ["{{", "{%", "{#"] {
+            assert!(!raw.contains(tag), "{raw}");
+        }
+        let recipe: Value = serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{e}: {raw}"));
+        assert_eq!(recipe["prompt"], text);
+        assert_eq!(
+            recipe["extensions"],
+            json!([{
+                "type": "streamable_http",
+                "name": "superaligned",
+                "description": "superaligned",
+                "uri": "http://127.0.0.1:1/mcp",
+                "available_tools": TOOLS,
+                "headers": {"Authorization": "Bearer tok"},
+            }])
+        );
+        let open: Value = serde_json::from_str(&goose_recipe("u", None, "a")).unwrap_or_default();
+        assert_eq!(open["extensions"][0]["headers"], Value::Null);
+    }
+
+    #[test]
+    fn the_path_of_a_picture_is_broken_and_other_names_stay() {
+        for (text, want) in [
+            ("see /a/b.png here", "see /a/b. png here"),
+            ("\"/a b/c d.JPG\" '/x.jpeg'", "\"/a b/c d. JPG\" '/x. jpeg'"),
+            ("/a/b.png\nc.png", "/a/b. png\nc.png"),
+            ("icons/logo.png", "icons/logo.png"),
+            ("https://example.com/a.png", "https://example.com/a.png"),
+            ("/é.png é", "/é. png é"),
+            ("/a/b.txt", "/a/b.txt"),
+        ] {
+            assert_eq!(without_pictures(text), want);
+        }
     }
 
     #[test]
