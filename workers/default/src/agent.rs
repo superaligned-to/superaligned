@@ -4110,7 +4110,7 @@ mod tests {
         std::fs::write(&text, format!("#!/bin/sh\ndir=$(dirname \"$0\")\n{script}"))
             .and_then(|()| std::fs::set_permissions(&text, std::fs::Permissions::from_mode(0o755)))
             .unwrap_or_else(|e| panic!("{e}"));
-        let copied = std::process::Command::new("cp")
+        let copied = aclp_hooks::process::command("cp")
             .args([&text, &dir.join(name)])
             .status();
         assert!(copied.is_ok_and(|s| s.success()));
@@ -4645,7 +4645,8 @@ echo '{"type":"result","result":"Done."}'
                     let msgs = req["messages"].as_array().into_iter().flatten();
                     let n = msgs.filter(|m| m["role"] == "tool").count();
                     let call = json!({"id": "c", "function": {"name": "batch", "arguments": json!({"n": n}).to_string()}});
-                    let msg = if req["model"] == n.to_string() {
+                    let saves = n.to_string();
+                    let msg = if req["model"] == saves {
                         json!({"content": "Done."})
                     } else {
                         json!({"tool_calls": [call]})
@@ -4682,7 +4683,7 @@ echo '{"type":"result","result":"Done."}'
     #[cfg(unix)]
     async fn is_gone(pid: &str) -> bool {
         for _ in 0..200 {
-            let alive = std::process::Command::new("kill")
+            let alive = aclp_hooks::process::command("kill")
                 .args(["-0", pid])
                 .stderr(Stdio::null())
                 .status()
@@ -4769,7 +4770,14 @@ exec sleep 600
         let mcp =
             Mcp::new(&format!("http://{addr}"), Bearer::None).unwrap_or_else(|e| panic!("{e}"));
 
-        let res = plasma(Some(&bin), Some("acme/m#high"), &mcp, "g", "sys", "learn").await;
+        let provider = InferenceProvider::Harness {
+            kind: HarnessKind::Plasma,
+            model: Some("acme/m#high".to_owned()),
+            bin: Some(bin.clone()),
+        };
+        let agent =
+            Agent::new(provider, mcp.clone(), BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
+        let res = agent.run("g", "source", "learn").await;
         assert_eq!(res, Ok("batch\n".to_owned()));
         assert!(is_gone(&read("pid")).await);
         assert!(read("args").ends_with("--model acme/m#high"));
