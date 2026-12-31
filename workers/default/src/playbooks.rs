@@ -714,8 +714,34 @@ pub fn render_composite_prompt_section(spec: &CompositeOntology) -> String {
         lines.push(format!("- Minimal batch example: {example}"));
     }
 
+    let keys = spec
+        .root_types
+        .first()
+        .filter(|_| spec.has_composite_role)
+        .map(|root| root.upsert_by.join(" and "))
+        .filter(|keys| !keys.is_empty());
+    let entry_rule = match (primary_item, spec.entry_edges.first()) {
+        (Some(item), Some(entry)) => {
+            format!(", and add a {entry} edge only to replace all its {item} nodes")
+        }
+        _ => String::new(),
+    };
+    let root_rule = keys.map_or_else(
+        || "get it and send set_node with its id and all its properties".to_owned(),
+        |keys| {
+            format!(
+                "send add_node with exactly its {keys} and only the properties that change, which keeps the rest{entry_rule}"
+            )
+        },
+    );
+    let item_rule = primary_item.map_or_else(String::new, |item| {
+        format!(
+            " To change a {item}, get it and send set_node with its id and all its properties: set_node removes what is left out, and add_node makes another {item}."
+        )
+    });
+
     lines.push(format!(
-        "- Upsert in place (never duplicate): structured {primary_root} nodes have content: NULL so lexical search alone misses them; ALWAYS call list(graph, type=\"{primary_root}\", workspace=\"<ws>\") (and inspect any delivered ids in the session prompt) before creating a new {primary_root}. If one already matches the same workspace and intent or upsert_by keys, patch it with set_node or attach new edges to the affected item instead of creating a duplicate."
+        "- Upsert in place (never duplicate): structured {primary_root} nodes have content: NULL so lexical search alone misses them; ALWAYS call list(graph, type=\"{primary_root}\", workspace=\"<ws>\") (and inspect any delivered ids in the session prompt) before creating a new {primary_root}. If one already matches the same workspace and intent or upsert_by keys, do not create a duplicate: {root_rule}.{item_rule} Attach new edges to the affected item where that is enough."
     ));
 
     if spec.has_composite_role {

@@ -203,6 +203,30 @@ fn custom_ontology_dynamically_substitutes_types_edges_and_custom_properties() {
 }
 
 #[test]
+fn the_prompt_changes_a_playbook_and_a_step_without_losing_what_is_left_out() {
+    let section = |ontology: Value| {
+        let spec = parse_composite_ontology(&ontology).unwrap_or_else(|| panic!("composite spec"));
+        render_composite_prompt_section(&spec)
+    };
+    let step = "To change a step, get it and send set_node with its id and all its properties: set_node removes what is left out, and add_node makes another step.";
+    let whole =
+        "do not create a duplicate: get it and send set_node with its id and all its properties.";
+
+    let mut keyed = default_ontology_json();
+    keyed["node_types"][2]["upsert_by"] = json!(["name", "workspace"]);
+    let text = section(keyed);
+    assert!(
+        text.contains("do not create a duplicate: send add_node with exactly its name and workspace and only the properties that change, which keeps the rest, and add a starts_at edge only to replace all its step nodes."),
+        "{text}"
+    );
+    assert!(text.contains(step), "{text}");
+    assert!(!text.contains("patch it with set_node"), "{text}");
+
+    let text = section(default_ontology_json());
+    assert!(text.contains(whole) && text.contains(step), "{text}");
+}
+
+#[test]
 fn disabled_ontology_or_worker_toggle_omits_composite_extraction_section() {
     assert_eq!(
         parse_composite_ontology(&disabled_extract_ontology_json()),
