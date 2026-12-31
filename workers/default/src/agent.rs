@@ -513,7 +513,7 @@ pub fn command(
                 "--tools",
                 "",
                 "--settings",
-                r#"{"disableAllHooks":true}"#,
+                r#"{"disableAllHooks":true,"permissions":{"deny":["Read"]}}"#,
                 "--strict-mcp-config",
                 "--disable-slash-commands",
                 "--no-session-persistence",
@@ -2492,6 +2492,10 @@ mod tests {
         assert_eq!(args[0], "claude");
         assert!(args.contains(&"--strict-mcp-config".to_owned()));
         assert_eq!(after(&args, "--tools"), "");
+        let settings: Value = serde_json::from_str(after(&args, "--settings"))
+            .unwrap_or_else(|e| panic!("settings: {e}"));
+        assert_eq!(settings["disableAllHooks"], true);
+        assert_eq!(settings["permissions"]["deny"], json!(["Read"]));
         assert_eq!(after(&args, "--model"), "m1");
         assert_eq!(after(&args, "--output-format"), "stream-json");
         let allowed: Vec<&str> = after(&args, "--allowedTools").split(',').collect();
