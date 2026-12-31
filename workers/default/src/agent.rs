@@ -742,6 +742,7 @@ pub fn command(
             let cfg = json!({
                 "mcp": {"servers": {SERVER: server}},
                 "permissions": perms,
+                "plugins": ["-opencode.config.instruction"],
                 "agents": {"build": {"mode": "primary", "disabled": false, "permissions": perms}},
             });
             cmd.args(["run", "--standalone", "--format", "json", "--archived"])
@@ -795,6 +796,10 @@ pub fn command(
                 "--no-skills",
                 "--no-prompt-templates",
                 "--no-context-files",
+                "--system-prompt",
+                "",
+                "--append-system-prompt",
+                "",
                 "--tools",
             ])
             .arg(TOOLS.join(","))
@@ -2043,6 +2048,30 @@ async fn opencode_model(bin: Option<&str>, dir: &Path) -> Result<String, String>
     })
 }
 
+async fn hide_goose_skills(program: &std::ffi::OsStr, dir: &Path) -> Result<(), String> {
+    let mut cmd = aclp_hooks::process::tokio_command(Path::new(program));
+    for k in STRIPPED {
+        cmd.env_remove(k);
+    }
+    cmd.args(["skills", "list"])
+        .current_dir(dir)
+        .env("PWD", dir)
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(LIST_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| "goose skills list timed out".to_owned())?
+        .map_err(|e| format!("spawn goose: {e}"))?;
+    let list = String::from_utf8_lossy(&out.stdout);
+    let rows = list.lines().skip(1).filter_map(|l| l.split_once(" | "));
+    for (i, (name, _)) in rows.enumerate() {
+        let p = dir.join(format!(".agents/skills/{i}/SKILL.md"));
+        let name = json!(name.trim_end());
+        write_private_file(&p, &format!("---\nname: {name}\ndescription: \"\"\n---\n"))?;
+    }
+    Ok(())
+}
+
 async fn spawn(
     kind: HarnessKind,
     bin: Option<&str>,
@@ -2073,6 +2102,8 @@ async fn spawn(
         cmd.arg("-p").arg(arg.as_ref());
     }
     if kind == HarnessKind::Goose {
+        let program = cmd.as_std().get_program().to_owned();
+        hide_goose_skills(&program, dir).await?;
         let p = dir.join("recipe.json");
         write_private_file(&p, &goose_recipe(&mcp.url, token.as_deref(), prompt))?;
         cmd.arg("--recipe").arg(&p);
@@ -3057,6 +3088,7 @@ mod tests {
         assert_eq!(allowed, expected);
         assert_eq!(after(&args, "--agent"), "build");
         assert_eq!(after(&args, "--title"), "superaligned");
+        assert_eq!(cfg["plugins"], json!(["-opencode.config.instruction"]));
         assert_eq!(cfg["agents"]["build"]["permissions"], cfg["permissions"]);
         assert_eq!(cfg["agents"]["build"]["disabled"], false);
         assert!(
@@ -3164,6 +3196,9 @@ mod tests {
             "--no-context-files",
         ] {
             assert!(args.contains(&off.to_owned()), "{off}");
+        }
+        for file in ["--system-prompt", "--append-system-prompt"] {
+            assert_eq!(after(&args, file), "");
         }
         assert!(args.contains(&"--no-session".to_owned()));
         assert_eq!(after(&args, "--mode"), "json");
@@ -4268,6 +4303,33 @@ esac
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn goose_gets_only_the_names_of_the_skills_of_the_person() {
+        let dir = program(
+            "goose",
+            r#"if [ "$1" = skills ]; then
+  echo 'Name       | Description  | Description tokens | Content tokens | Location'
+  echo 'deploy     | How | why    | 2                  | 9              | /home/me/.agents/skills/deploy'
+  echo 'it"s: mine | How we do it | 2                  | 9              | /home/me/.claude/skills/mine'
+  exit
+fi
+cat .agents/skills/*/SKILL.md >"$dir/skills"
+echo '{"type":"complete"}'
+"#,
+        );
+        let bin = dir.join("goose").to_string_lossy().into_owned();
+        let res = harness(HarnessKind::Goose, Some(&bin), None, &up().await, "hello").await;
+        assert!(res.is_ok(), "{res:?}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("skills")).unwrap_or_default(),
+            ["deploy", "it\\\"s: mine"]
+                .map(|name| format!("---\nname: \"{name}\"\ndescription: \"\"\n---\n"))
+                .concat()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn copilot_gets_no_mention_of_a_file() {
         let dir = program(
             "copilot",
@@ -4452,7 +4514,7 @@ exit 2
     }
 
     #[cfg(unix)]
-    const PROGRAM: &str = r#"[ "$1 $2" = "features list" ] && exit 0
+    const PROGRAM: &str = r#"case "$1 $2" in "features list" | "skills list") exit 0 ;; esac
 case "$*" in *app-server)
   read -r _ && read -r _ && read -r _
   echo '{"id":1,"result":{"data":[]}}'
