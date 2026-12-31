@@ -252,7 +252,9 @@ fn matches_named_tool_event(out: &str, tool: &str) -> bool {
         .flat_map(|server| {
             [
                 format!("mcp__{server}__{tool}"),
+                format!("mcp_{server}_{tool}"),
                 format!("{server}__{tool}"),
+                format!("{server}-{tool}"),
                 format!("{server}_{tool}"),
             ]
         })
@@ -645,7 +647,11 @@ pub fn command(
                 .env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
         }
         HarnessKind::Antigravity => {
-            let mut server = json!({"serverUrl": mcp_url});
+            let mut server = json!({
+                "serverUrl": mcp_url,
+                "enabledTools": TOOLS,
+                "tools": BTreeMap::from(TOOLS.map(|t| (t, json!({"eager": true})))),
+            });
             if let Some(t) = token {
                 server["headers"] = json!({"Authorization": format!("Bearer {t}")});
             }
@@ -659,7 +665,19 @@ pub fn command(
                 "--disable-slash-commands",
                 "--dangerously-skip-permissions",
                 "--sandbox",
-            ]);
+                "--settings",
+            ])
+            .arg(
+                json!({"permissions": {"deny": [
+                    "command(*)",
+                    "unsandboxed(*)",
+                    "read_file(*)",
+                    "write_file(*)",
+                    "read_url(*)",
+                    "execute_url(*)",
+                ]}})
+                .to_string(),
+            );
         }
         HarnessKind::Pi => {
             let ext = dir.join("superaligned-tools.mjs");
@@ -706,6 +724,14 @@ pub fn command(
             }
             let p = dir.join(".cursor").join("mcp.json");
             write_private_file(&p, &json!({"mcpServers": {OWN_SERVER: server}}).to_string())?;
+            write_private_file(
+                &dir.join(".cursor").join("cli.json"),
+                &json!({"permissions": {
+                    "allow": [],
+                    "deny": ["Shell(*)", "Read(*)", "Write(*)", "WebFetch(*)"],
+                }})
+                .to_string(),
+            )?;
             cmd.args(["-p", "--output-format", "stream-json", "--force"]);
         }
         HarnessKind::Amp => {
@@ -715,6 +741,15 @@ pub fn command(
             }
             let p = dir.join("mcp.json");
             write_private_file(&p, &json!({SERVER: server}).to_string())?;
+            write_private_file(
+                &dir.join(".amp").join("settings.json"),
+                &json!({
+                    "amp.tools.disable": ["builtin:*"],
+                    "amp.skills.disableClaudeCodeSkills": true,
+                    "amp.skills.disableGlobalAgentsSkills": true,
+                })
+                .to_string(),
+            )?;
             cmd.args([
                 "-x",
                 "--stream-json",
@@ -2856,6 +2891,12 @@ mod tests {
     #[test]
     fn extended_harnesses_isolate_mcp_configs_and_strip_worker_secrets() {
         let (args, envs, dir) = built(HarnessKind::Antigravity, Some("tok"));
+        let settings: Value = serde_json::from_str(after(&args, "--settings")).unwrap_or_default();
+        let denied = settings["permissions"]["deny"].to_string();
+        for action in ["command", "unsandboxed", "read_file", "write_file"] {
+            assert!(denied.contains(&format!("\"{action}(*)\"")), "{denied}");
+        }
+        let args: Vec<String> = args.into_iter().filter(|a| !a.starts_with('{')).collect();
         assert_eq!(
             args,
             vec![
@@ -2867,6 +2908,7 @@ mod tests {
                 "--disable-slash-commands",
                 "--dangerously-skip-permissions",
                 "--sandbox",
+                "--settings",
                 "--model",
                 "m1",
             ]
@@ -2884,10 +2926,13 @@ mod tests {
             &std::fs::read_to_string(dir.join(".agents/mcp_config.json")).unwrap_or_default(),
         )
         .unwrap_or_default();
-        assert_eq!(
-            agy_cfg,
-            json!({"mcpServers": {"superaligned_worker": {"serverUrl": "http://127.0.0.1:8787/mcp", "headers": {"Authorization": "Bearer tok"}}}})
-        );
+        let server = &agy_cfg["mcpServers"]["superaligned_worker"];
+        assert_eq!(server["serverUrl"], "http://127.0.0.1:8787/mcp");
+        assert_eq!(server["headers"], json!({"Authorization": "Bearer tok"}));
+        assert_eq!(server["enabledTools"], json!(TOOLS));
+        for t in TOOLS {
+            assert_eq!(server["tools"][t]["eager"], true, "{t}");
+        }
         assert_eq!(env(&envs, "SUPERALIGNED_TOKEN"), Some(&None));
         let _ = std::fs::remove_dir_all(&dir);
 
@@ -2965,11 +3010,17 @@ mod tests {
             cursor_cfg,
             json!({"mcpServers": {"superaligned_worker": {"url": "http://127.0.0.1:8787/mcp", "headers": {"Authorization": "Bearer tok"}}}})
         );
+        let rules = std::fs::read_to_string(dir.join(".cursor/cli.json")).unwrap_or_default();
+        for rule in ["Shell(*)", "Read(*)", "Write(*)"] {
+            assert!(rules.contains(rule), "{rules}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
 
         let (args, _envs, dir) = built(HarnessKind::Amp, None);
         assert_eq!(&args[..3], ["amp", "-x", "--stream-json"]);
         assert!(PathBuf::from(after(&args, "--mcp-config")).is_file());
+        let settings = std::fs::read_to_string(dir.join(".amp/settings.json")).unwrap_or_default();
+        assert!(settings.contains("builtin:*"), "{settings}");
         let _ = std::fs::remove_dir_all(&dir);
 
         let (args, envs, dir) = built(HarnessKind::Goose, Some("tok"));
@@ -3039,6 +3090,16 @@ mod tests {
         assert!(called(
             &h(HarnessKind::Antigravity),
             r#"{"type":"tool_use","name":"schema_get"}"#,
+            t
+        ));
+        assert!(called(
+            &h(HarnessKind::Antigravity),
+            r#"{"type":"tool_use","name":"mcp_superaligned_worker_schema_get"}"#,
+            t
+        ));
+        assert!(called(
+            &h(HarnessKind::Copilot),
+            r#"{"type":"tool.execution_start","data":{"toolCallId":"c1","toolName":"superaligned-schema_get"}}"#,
             t
         ));
         assert!(called(
