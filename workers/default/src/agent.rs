@@ -570,20 +570,21 @@ pub fn command(
             }
         }
         HarnessKind::OpenCode => {
-            let mut server = json!({"type": "remote", "url": mcp_url});
+            let mut server = json!({"type": "remote", "url": mcp_url, "codemode": false});
             if let Some(t) = token {
                 server["headers"] = json!({"Authorization": format!("Bearer {t}")});
             }
-            let mut perms = vec![
-                json!({"action": "*", "resource": "*", "effect": "deny"}),
-                json!({"action": "execute", "resource": "*", "effect": "allow"}),
-                json!({"action": "search", "resource": "*", "effect": "allow"}),
-            ];
+            let mut perms = vec![json!({"action": "*", "resource": "*", "effect": "deny"})];
             perms.extend(TOOLS.iter().map(
                 |t| json!({"action": format!("{SERVER}_{t}"), "resource": "*", "effect": "allow"}),
             ));
-            let cfg = json!({"mcp": {"servers": {SERVER: server}}, "permissions": perms});
+            let cfg = json!({
+                "mcp": {"servers": {SERVER: server}},
+                "permissions": perms,
+                "agents": {SERVER: {"mode": "primary", "permissions": perms}},
+            });
             cmd.args(["run", "--standalone", "--format", "json", "--archived"])
+                .args(["--agent", SERVER])
                 .env("OPENCODE_CONFIG_CONTENT", cfg.to_string());
         }
         HarnessKind::Antigravity => {
@@ -2643,7 +2644,7 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(
             cfg["mcp"]["servers"]["superaligned"],
-            json!({"type": "remote", "url": "http://127.0.0.1:8787/mcp"})
+            json!({"type": "remote", "url": "http://127.0.0.1:8787/mcp", "codemode": false})
         );
         let perms = cfg["permissions"].as_array().cloned().unwrap_or_default();
         assert_eq!(
@@ -2655,9 +2656,13 @@ mod tests {
             .filter(|p| p["effect"] == "allow")
             .filter_map(|p| p["action"].as_str())
             .collect();
-        let mut expected: Vec<String> = vec!["execute".to_owned(), "search".to_owned()];
-        expected.extend(TOOLS.iter().map(|t| format!("superaligned_{t}")));
+        let expected: Vec<String> = TOOLS.iter().map(|t| format!("superaligned_{t}")).collect();
         assert_eq!(allowed, expected);
+        assert_eq!(after(&args, "--agent"), "superaligned");
+        assert_eq!(
+            cfg["agents"]["superaligned"]["permissions"],
+            cfg["permissions"]
+        );
         assert!(
             perms[1..]
                 .iter()
