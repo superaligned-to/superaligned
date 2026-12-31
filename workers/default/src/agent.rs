@@ -42,6 +42,7 @@ pub const MAX_ROUNDS: usize = 24;
 pub const WRITE_NOW: &str = "You are almost out of tool rounds. Write what you found worth keeping with batch now, passing the session_key and agent you were given, then reply with one short line. If nothing is worth keeping, reply without calling tools.";
 const OWN_SERVER: &str = "superaligned_worker";
 const MAX_PATH_BYTES: usize = 4096;
+const DIR_PREFIX: &str = "superaligned-worker-agent-";
 const PLASMA_KEY_ENV: &str = "PLASMA_GATEWAY_KEY";
 #[cfg(unix)]
 const TIED: &str = r#"exec 3<&0
@@ -851,10 +852,9 @@ impl Drop for AgentDir {
 }
 
 fn agent_dir() -> Result<AgentDir, String> {
-    let dir = AgentDir(std::env::temp_dir().join(format!(
-        "superaligned-worker-agent-{}",
-        uuid::Uuid::new_v4().simple()
-    )));
+    let dir = AgentDir(
+        std::env::temp_dir().join(format!("{DIR_PREFIX}{}", uuid::Uuid::new_v4().simple())),
+    );
     std::fs::create_dir_all(&dir.0).map_err(|e| format!("create agent dir: {e}"))?;
     Ok(dir)
 }
@@ -1855,7 +1855,7 @@ async fn codex_skills_off(program: &std::ffi::OsStr, dir: &Path) -> Result<Strin
     ))
 }
 
-async fn opencode_says(program: &Path, dir: &Path, args: &[&str]) -> Result<Vec<Value>, String> {
+async fn opencode_says(program: &Path, dir: &Path, args: &[&str]) -> Result<Value, String> {
     let mut cmd = aclp_hooks::process::tokio_command(program);
     for k in STRIPPED {
         cmd.env_remove(k);
@@ -1877,22 +1877,9 @@ async fn opencode_says(program: &Path, dir: &Path, args: &[&str]) -> Result<Vec<
     })
 }
 
-fn opencode_choice(docs: &[Value], agents: &[Value]) -> Option<String> {
-    let last = |key: &str| {
-        docs.iter()
-            .rev()
-            .map(|d| &d["info"][key])
-            .find(|v| !v.is_null())
-    };
-    let agent = |id: &str| agents.iter().find(|a| a["id"] == id);
-    let main = last("default_agent").and_then(Value::as_str);
-    let own = main.and_then(agent).or_else(|| agent("build"));
-    let model = own
-        .map(|a| &a["model"])
-        .filter(|m| m.is_object())
-        .or_else(|| last("model"))?;
+fn opencode_name(model: &Value) -> Option<String> {
     let id = model["id"].as_str().or_else(|| model["model"].as_str())?;
-    let variant = model["variant"].as_str();
+    let variant = model["variant"].as_str().filter(|v| *v != "default");
     Some(format!(
         "{}/{id}{}",
         model["providerID"].as_str()?,
@@ -1900,13 +1887,44 @@ fn opencode_choice(docs: &[Value], agents: &[Value]) -> Option<String> {
     ))
 }
 
+fn opencode_choice(docs: &Value, agents: &Value) -> Option<String> {
+    let last = |key: &str| {
+        docs.as_array()
+            .into_iter()
+            .flatten()
+            .rev()
+            .map(|d| &d["info"][key])
+            .find(|v| !v.is_null())
+    };
+    let agent = |id: &str| agents.as_array()?.iter().find(|a| a["id"] == id);
+    let main = last("default_agent").and_then(Value::as_str);
+    let own = main.and_then(agent).or_else(|| agent("build"));
+    own.and_then(|a| opencode_name(&a["model"]))
+        .or_else(|| opencode_name(last("model")?))
+}
+
+fn opencode_last_used(sessions: &Value) -> Option<String> {
+    let is_ours = |s: &Value| {
+        let dir = s["location"]["directory"].as_str();
+        dir.is_some_and(|d| d.contains(DIR_PREFIX))
+    };
+    let mut all = sessions["data"].as_array()?.iter();
+    all.find_map(|s| opencode_name(&s["model"]).filter(|_| !is_ours(s)))
+}
+
 async fn opencode_model(bin: Option<&str>, dir: &Path) -> Result<String, String> {
     let program = resolve_program(bin.unwrap_or(HarnessKind::OpenCode.default_bin()));
     let program = Path::new(&program);
-    let docs = opencode_says(program, dir, &["api", "--standalone", "GET", "/api/config"]).await?;
+    let get = |path| ["api", "--standalone", "GET", path];
+    let docs = opencode_says(program, dir, &get("/api/config")).await?;
     let agents = opencode_says(program, dir, &["debug", "agents", "--standalone"]).await?;
-    opencode_choice(&docs, &agents).ok_or_else(|| {
-        "opencode has no model that you chose, so it would pick one by itself; set `model` in its config, or name one with `superaligned config learning`".to_owned()
+    if let Some(model) = opencode_choice(&docs, &agents) {
+        return Ok(model);
+    }
+    let roots = get("/api/session?parentID=null&archived=false&order=desc");
+    let sessions = opencode_says(program, dir, &roots).await?;
+    opencode_last_used(&sessions).ok_or_else(|| {
+        "opencode has no model that you chose, so it would pick one by itself; choose one in OpenCode with `/models`, or name one with `superaligned config learning`".to_owned()
     })
 }
 
@@ -3950,7 +3968,7 @@ mod tests {
         let dir = program(
             "opencode",
             r#"case $1 in
-api) cat "$dir/docs" ;;
+api) case $4 in /api/session*) cat "$dir/sessions" ;; *) cat "$dir/docs" ;; esac ;;
 debug) cat "$dir/agents" ;;
 *) cat >/dev/null; printf '%s\n' "$@" >"$dir/args"; echo '{"type":"text"}' ;;
 esac
@@ -3962,6 +3980,7 @@ esac
         };
         let global = json!({"providerID": "acme", "model": "main", "variant": "high"});
         let on = |id: &str| json!({"providerID": "own", "id": id});
+        put("sessions", json!({"data": [], "cursor": {}}));
         for (info, build, named, want) in [
             (json!({"model": global}), None, None, Some("acme/main#high")),
             (json!({"model": global}), Some("x"), None, Some("own/x")),
@@ -4004,6 +4023,33 @@ esac
                     assert!(args.is_empty(), "{args:?}");
                 }
             }
+        }
+
+        let ran = |model: &str, dir: &str| {
+            json!({
+                "model": {"providerID": "own", "id": model, "variant": "default"},
+                "location": {"directory": dir},
+            })
+        };
+        let killed = ran("ours", "/tmp/superaligned-worker-agent-1");
+        for (sessions, want) in [
+            (
+                json!([killed, ran("z", "/work"), ran("old", "/work")]),
+                Some("own/z"),
+            ),
+            (json!([{"id": "s"}, ran("z", "/work")]), Some("own/z")),
+            (json!([killed]), None),
+        ] {
+            let _ = std::fs::remove_file(dir.join("args"));
+            put("docs", json!([]));
+            put("agents", json!([{"id": "build"}]));
+            put("sessions", json!({"data": sessions, "cursor": {}}));
+            let res = harness(HarnessKind::OpenCode, Some(&bin), None, &mcp(None), "hi").await;
+            let args = std::fs::read_to_string(dir.join("args")).unwrap_or_default();
+            let args: Vec<String> = args.lines().map(str::to_owned).collect();
+            assert_eq!(res.is_ok(), want.is_some(), "{res:?}");
+            let model = args.iter().skip_while(|a| *a != "--model").nth(1);
+            assert_eq!(model.map(String::as_str), want);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
