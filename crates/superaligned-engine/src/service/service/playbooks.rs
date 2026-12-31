@@ -1447,7 +1447,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 req.outcome
             )));
         }
-        if !self.is_playbook(id).await? {
+        if !self.is_playbook(&self.kept_after_joins(id).await?).await? {
             return Err(Fault::not_found(format!("playbook {id} not found")));
         }
 
@@ -1519,7 +1519,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                         )
                         .await
                     {
-                        Ok(wrote_memory) => Ok(wrote_memory),
+                        Ok(out) => Ok(out),
                         Err(fault) => {
                             let msg = fault.to_string();
                             if let Ok(mut guard) = held_fault.lock() {
@@ -1532,8 +1532,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             )
             .await;
 
-        let wrote_memory = match res {
-            Ok(flag) => flag,
+        let (kept, wrote_memory) = match res {
+            Ok(out) => out,
             Err(store_err) => {
                 if let Ok(mut guard) = held_fault.lock()
                     && let Some(fault) = guard.take()
@@ -1551,7 +1551,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let Some(index) = self.composite_index().await? else {
             return Err(Fault::not_found(format!("playbook {id} not found")));
         };
-        let Some(&pos) = index.by_id.get(id) else {
+        let Some(&pos) = index.by_id.get(&kept) else {
             return Err(Fault::not_found(format!("playbook {id} not found")));
         };
         let pb = &index.playbooks[pos];
@@ -1581,36 +1581,45 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         mark_stale: Option<bool>,
         namespace: &str,
         actor: &crate::core::access::Actor,
-    ) -> Result<bool, Fault> {
-        let Some(root) = self.storage.node_by_id(id, None).await? else {
+    ) -> Result<(String, bool), Fault> {
+        let kept = self.kept_after_joins(id).await?;
+        let Some(root) = self.storage.node_by_id(&kept, None).await? else {
             return Err(Fault::not_found(format!("playbook {id} not found")));
         };
         if !spec.is_root_type(&root.kind) {
             return Err(Fault::not_found(format!("playbook {id} not found")));
         }
 
-        if matches!(outcome, "failed" | "recovered")
-            && (guard_content.is_some() || guard_recovery.is_some())
-        {
-            if guard_recovery.is_some() && failed_step_id.is_none() {
-                return Err(Fault::bad_request(
-                    "failedStepId is required to update step on_failure recovery",
-                ));
-            }
-            if let Some(sid) = failed_step_id {
-                let loaded =
-                    load_step_chains_batched(&*self.storage, spec, std::slice::from_ref(&root.id))
-                        .await?;
-                let chain = loaded
-                    .chains_by_root
-                    .get(&root.id)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                if !chain.iter().any(|c| c == sid) {
+        let joined = kept != id;
+        let mut failed_step = match failed_step_id {
+            Some(sid) => Some(self.kept_after_joins(sid).await?),
+            None => None,
+        };
+        let mut guard_recovery = guard_recovery;
+        let guarded = matches!(outcome, "failed" | "recovered")
+            && (guard_content.is_some() || guard_recovery.is_some());
+        if guarded && guard_recovery.is_some() && failed_step.is_none() {
+            return Err(Fault::bad_request(
+                "failedStepId is required to update step on_failure recovery",
+            ));
+        }
+        if let Some(sid) = failed_step.as_ref().filter(|_| guarded || joined) {
+            let loaded =
+                load_step_chains_batched(&*self.storage, spec, std::slice::from_ref(&root.id))
+                    .await?;
+            let chain = loaded
+                .chains_by_root
+                .get(&root.id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            if !chain.contains(sid) {
+                if !joined {
                     return Err(Fault::bad_request(format!(
                         "failedStepId {sid} is not a step of playbook {id}"
                     )));
                 }
+                failed_step = None;
+                guard_recovery = None;
             }
         }
 
@@ -1641,16 +1650,18 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let emit_req = EmitEventRequest {
             kind: event_kind,
             targets: vec![root.id.clone()],
-            item_id: failed_step_id.map(str::to_owned),
+            item_id: failed_step,
             agent: agent.map(str::to_owned),
-            session_key: Some(session_key.map_or_else(|| format!("playbook:{id}"), str::to_owned)),
+            session_key: Some(
+                session_key.map_or_else(|| format!("playbook:{kept}"), str::to_owned),
+            ),
             workspace: prop_str(&root.properties, "workspace"),
             payload: Value::Object(payload),
         };
         let (_, effects) = self
             .emit_event_tx(&emit_req, namespace, actor, fallback_signal)
             .await?;
-        Ok(effects.wrote_memory)
+        Ok((kept, effects.wrote_memory))
     }
 
     pub async fn delete_playbook(
@@ -2029,6 +2040,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             }
         }
 
+        for (gone, kept) in &moved {
+            self.record_join(kept, gone).await?;
+        }
         self.storage.close_node(&dup.id).await?;
         for sid in exclusive_steps {
             self.storage.close_node(&sid).await?;

@@ -25,6 +25,7 @@ const DEFAULT_EVENTS_LIMIT: usize = 100;
 const MAX_EVENTS_LIMIT: usize = 200;
 const PATCH_ITEM_APPEND_SEP: &str = " | ";
 const MAX_PATCH_ITEM_APPEND_ENTRIES: usize = 5;
+const MAX_JOINS: usize = 32;
 
 #[derive(Default)]
 struct UsageBumps {
@@ -517,13 +518,33 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             signals.push(fb);
         }
 
+        let mut targets = req.targets.clone();
+        let mut item_id = req.item_id.clone();
+        if !signals.is_empty() {
+            for id in &mut targets {
+                *id = self.kept_after_joins(id).await?;
+            }
+            let mut seen = BTreeSet::new();
+            targets.retain(|id| seen.insert(id.clone()));
+            if let Some(id) = &mut item_id {
+                *id = self.kept_after_joins(id).await?;
+            }
+            if targets != req.targets
+                && let Some(id) = &item_id
+                && self.storage.node_by_id(id, None).await?.is_none()
+            {
+                item_id = None;
+            }
+        }
+        let item_lost = req.item_id.is_some() && item_id.is_none();
+
         let ctx = FoldContext {
             now_iso: &now_iso,
             actor,
             agent: req.agent.as_deref(),
             session_key: req.session_key.as_deref(),
             workspace: req.workspace.as_deref(),
-            item_id: req.item_id.as_deref(),
+            item_id: item_id.as_deref(),
             payload: &req.payload,
             namespace,
         };
@@ -532,14 +553,14 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         let mut updated_set: BTreeSet<String> = BTreeSet::new();
         let mut wrote_memory = false;
 
-        if !signals.is_empty() && !req.targets.is_empty() {
-            let loaded = self.storage.nodes_by_ids(&req.targets).await?;
+        if !signals.is_empty() && !targets.is_empty() {
+            let loaded = self.storage.nodes_by_ids(&targets).await?;
             let mut nodes_by_id: HashMap<String, Node> =
                 loaded.into_iter().map(|n| (n.id.clone(), n)).collect();
             let mut item_cache: Option<Node> = None;
             let mut nodes_to_save: Vec<Node> = Vec::new();
 
-            for target_id in &req.targets {
+            for target_id in &targets {
                 let Some(mut node) = nodes_by_id.remove(target_id) else {
                     continue;
                 };
@@ -621,6 +642,9 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                                 else {
                                     continue;
                                 };
+                                if item_lost {
+                                    continue;
+                                }
                                 let Some(iid) = ctx.item_id else {
                                     return Err(Fault::bad_request(format!(
                                         "itemId is required to patch item property {prop:?}"
@@ -878,7 +902,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 agent: req.agent.clone(),
                 session_key: req.session_key.clone(),
                 workspace: req.workspace.clone(),
-                targets: req.targets.clone(),
+                targets,
                 payload: req.payload.clone(),
             })
             .await?;
@@ -928,26 +952,77 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         else {
             return Ok(());
         };
-        let key = format!(
-            "{}\u{0}session_counts\u{0}{}\u{0}{session}\u{0}{}",
-            ctx.namespace,
-            ctx.actor.origin().principal,
-            node.id
-        );
-        let prev: Map<String, Value> = self
-            .storage
-            .idem_get(&key)
-            .await?
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default();
-        for prop in prev.keys() {
-            let cur = prop_i64(&node.properties, prop);
-            let back = prop_i64(&prev, prop).min(cur.max(0));
-            node.properties
-                .insert(prop.clone(), Value::from(cur.saturating_sub(back)));
+        let key = |id: &str| {
+            format!(
+                "{}\u{0}session_counts\u{0}{}\u{0}{session}\u{0}{id}",
+                ctx.namespace,
+                ctx.actor.origin().principal,
+            )
+        };
+        let mut ids = self.joined_into(&node.id).await?;
+        ids.push(node.id.clone());
+        for id in ids {
+            let key = key(&id);
+            let Some(prev) = self
+                .storage
+                .idem_get(&key)
+                .await?
+                .and_then(|raw| serde_json::from_str::<Map<String, Value>>(&raw).ok())
+            else {
+                continue;
+            };
+            for prop in prev.keys() {
+                let cur = prop_i64(&node.properties, prop);
+                let back = prop_i64(&prev, prop).min(cur.max(0));
+                node.properties
+                    .insert(prop.clone(), Value::from(cur.saturating_sub(back)));
+            }
+            self.storage.idem_put(&key, "{}").await?;
         }
         self.storage
-            .idem_put(&key, &Value::Object(counts).to_string())
+            .idem_put(&key(&node.id), &Value::Object(counts).to_string())
+            .await?;
+        Ok(())
+    }
+
+    fn join_key(&self, link: &str, id: &str) -> String {
+        format!("{}\u{0}{link}\u{0}{id}", self.graph().as_str())
+    }
+
+    async fn joined_into(&self, id: &str) -> Result<Vec<String>, Fault> {
+        let raw = self.storage.idem_get(&self.join_key("joined", id)).await?;
+        Ok(raw
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default())
+    }
+
+    pub(crate) async fn kept_after_joins(&self, id: &str) -> Result<String, Fault> {
+        let asked = [id.to_owned()];
+        let mut last = id.to_owned();
+        for _ in 0..MAX_JOINS {
+            let Some(kept) = self.storage.idem_get(&self.join_key("kept", &last)).await? else {
+                break;
+            };
+            last = kept;
+        }
+        if last != id && self.storage.latest_nodes_by_ids(&asked).await?.is_empty() {
+            return Ok(id.to_owned());
+        }
+        Ok(last)
+    }
+
+    pub(crate) async fn record_join(&self, kept: &str, gone: &str) -> Result<(), Fault> {
+        let mut joined = self.joined_into(kept).await?;
+        joined.extend(self.joined_into(gone).await?);
+        joined.push(gone.to_owned());
+        self.storage
+            .idem_put(
+                &self.join_key("joined", kept),
+                &Value::from(joined).to_string(),
+            )
+            .await?;
+        self.storage
+            .idem_put(&self.join_key("kept", gone), kept)
             .await?;
         Ok(())
     }

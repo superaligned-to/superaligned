@@ -5721,3 +5721,201 @@ async fn a_replaced_playbook_keeps_the_outcomes_that_were_left_out() {
 
     live.stop().await;
 }
+
+const RELEASE_STEPS: [&str; 2] = ["git tag v1.0.0-rc.1", "gh release edit --latest"];
+
+async fn add_release(port: u16, runs: [i64; 2]) -> Vec<String> {
+    add_release_playbook(port, "Desktop release", "codex", runs, &RELEASE_STEPS, None).await
+}
+
+async fn report_status(port: u16, id: &str, body: Value) -> (u16, Value) {
+    let target = format!("/v1/internal/graphs/default/playbooks/{id}/report");
+    let res = req(port, None, "POST", &target, Some(body)).await;
+    (
+        res.status,
+        serde_json::from_str(&res.body).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn a_report_on_a_joined_playbook_counts_once_for_the_kept_one() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let count = async |id: &str, outcome: &str, session: Option<&str>| {
+        report(port, None, "default", id, outcome, session).await
+    };
+    let first = add_release(port, [0, 0]).await;
+    let second = add_release(port, [5, 0]).await;
+    assert_eq!(count(&first[0], "succeeded", Some("s1")).await, (1, 0));
+    assert_eq!(count(&first[0], "failed", Some("s2")).await, (1, 1));
+    assert_eq!(joined_by_consolidation(port, json!({})).await, [1, 1]);
+
+    assert_eq!(count(&second[0], "succeeded", Some("s1")).await, (6, 1));
+    assert_eq!(count(&first[0], "succeeded", Some("s1")).await, (6, 1));
+    assert_eq!(count(&first[0], "succeeded", Some("s2")).await, (7, 0));
+    assert_eq!(count(&first[0], "failed", Some("s3")).await, (7, 1));
+    assert_eq!(count(&first[0], "succeeded", None).await, (8, 1));
+    assert_eq!(count(&first[0], "succeeded", None).await, (9, 1));
+
+    let third = add_release(port, [20, 0]).await;
+    assert_eq!(joined_by_consolidation(port, json!({})).await, [1, 1]);
+    assert_eq!(count(&third[0], "failed", Some("s1")).await, (28, 2));
+    assert_eq!(count(&second[0], "failed", Some("s1")).await, (28, 2));
+    assert_eq!(count(&first[0], "succeeded", Some("s3")).await, (29, 1));
+    let told = mcp_call(
+        port,
+        None,
+        "playbook_report",
+        json!({"id": first[0], "outcome": "succeeded", "session_key": "s4"}),
+    )
+    .await;
+    assert_eq!(told["playbook"]["id"], json!(third[0]), "{told}");
+    let event = json!({
+        "kind": "playbook.failed",
+        "targets": [first[0], second[0]],
+        "sessionKey": "s5"
+    });
+    let target = "/v1/graphs/default/events";
+    let sent = json_ok(port, None, "POST", target, Some(event)).await;
+    assert_eq!(sent["updatedNodes"], json!([third[0]]), "{sent}");
+    assert_eq!(count(&first[0], "failed", Some("s5")).await, (30, 2));
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn a_report_on_a_joined_playbook_finds_the_kept_step_or_goes_without() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let step = async |id: &str| {
+        let target = format!("/v1/graphs/default/nodes/{id}");
+        json_ok(port, None, "GET", &target, None).await["properties"]["on_failure"].clone()
+    };
+    let failed = |step: &str, session: &str, recovery: &str| {
+        json!({
+            "outcome": "failed",
+            "sessionKey": session,
+            "failedStepId": step,
+            "guard": { "content": format!("Never {recovery}."), "recovery": recovery }
+        })
+    };
+    let first = add_release(port, [0, 0]).await;
+    let second = add_release(port, [1, 0]).await;
+    assert_eq!(joined_by_consolidation(port, json!({})).await, [1, 1]);
+    let third = add_release(port, [9, 0]).await;
+    assert_eq!(joined_by_consolidation(port, json!({})).await, [1, 1]);
+    let (status, body) = report_status(port, &first[0], failed(&first[2], "s1", "retry")).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(outcome_counts(&body["playbook"]), (10, 1));
+    assert_eq!(step(&third[2]).await, json!("retry"));
+    assert_eq!(
+        body["playbook"]["steps"][1]["guards"][0]["content"], "Never retry.",
+        "{body}"
+    );
+    let event = json!({
+        "kind": "playbook.failed",
+        "targets": [second[0]],
+        "itemId": second[1],
+        "sessionKey": "s2",
+        "payload": { "recovery": "sign in" }
+    });
+    json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/events",
+        Some(event.clone()),
+    )
+    .await;
+    assert_eq!(step(&third[1]).await, json!("sign in"));
+
+    let keep = add_release_playbook(port, "Website", "codex", [1, 0], &["pnpm build"], None).await;
+    let dup = add_release_playbook(port, "Web site", "codex", [0, 0], &["pnpm run"], None).await;
+    let merge = format!("/v1/internal/graphs/default/playbooks/{}/merge", keep[0]);
+    let body = json!({ "duplicateId": dup[0] });
+    json_ok(port, None, "POST", &merge, Some(body)).await;
+    let (status, body) = report_status(port, &dup[0], failed(&dup[1], "s1", "clean")).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["playbook"]["id"], json!(keep[0]));
+    assert_eq!(outcome_counts(&body["playbook"]), (1, 1));
+    assert_eq!(step(&keep[1]).await, Value::Null);
+    assert_eq!(
+        body["playbook"]["guards"][0]["content"], "Never clean.",
+        "{body}"
+    );
+    let mut event = event;
+    event["targets"] = json!([dup[0]]);
+    event["itemId"] = json!(dup[1]);
+    let target = "/v1/graphs/default/events";
+    let sent = json_ok(port, None, "POST", target, Some(event)).await;
+    assert_eq!(sent["updatedNodes"], json!([keep[0]]), "{sent}");
+    assert_eq!(step(&keep[1]).await, Value::Null);
+    let (status, body) = report_status(port, &keep[0], failed(&third[1], "s3", "wait")).await;
+    assert_eq!(status, 400, "{body}");
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn only_a_joined_playbook_that_was_not_erased_passes_its_reports_on() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let status = async |id: &str| {
+        report_status(port, id, json!({ "outcome": "succeeded" }))
+            .await
+            .0
+    };
+    let remove = async |target: String| {
+        let res = req(port, None, "DELETE", &target, None).await;
+        assert!(res.status < 300, "{target}: {} {}", res.status, res.body);
+    };
+    let erase = async |id: &str| remove(format!("/v1/graphs/default/nodes/{id}")).await;
+    let withdraw =
+        async |id: &str| remove(format!("/v1/internal/graphs/default/playbooks/{id}")).await;
+
+    let alone = add_release(port, [0, 0]).await;
+    withdraw(&alone[0]).await;
+    assert_eq!(status(&alone[0]).await, 404);
+    let alone = add_release(port, [0, 0]).await;
+    erase(&alone[0]).await;
+    assert_eq!(status(&alone[0]).await, 404);
+
+    let mut books = Vec::new();
+    for runs in [0, 100, 1000] {
+        books.push(add_release(port, [runs, 0]).await.remove(0));
+        joined_by_consolidation(port, json!({})).await;
+    }
+    for id in &books {
+        assert_eq!(status(id).await, 200, "{id}");
+    }
+    erase(&books[1]).await;
+    assert_eq!(status(&books[1]).await, 404);
+    assert_eq!(status(&books[0]).await, 200);
+    withdraw(&books[2]).await;
+    for id in &books {
+        assert_eq!(status(id).await, 404, "{id}");
+    }
+    let next = add_release(port, [0, 0]).await;
+    assert_eq!(status(&books[0]).await, 404);
+    assert_eq!(status(&next[0]).await, 200);
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn a_report_sent_while_the_playbook_is_joined_is_not_lost() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let keep = add_release(port, [100, 0]).await;
+    for i in 1..=10 {
+        let dup = add_release(port, [0, 0]).await;
+        let session = format!("s{i}");
+        tokio::join!(
+            joined_by_consolidation(port, json!({})),
+            report(port, None, "default", &dup[0], "succeeded", Some(&session)),
+        );
+        let total = report(port, None, "default", &keep[0], "succeeded", Some(&session)).await;
+        assert_eq!(total, (100 + i, 0));
+    }
+    live.stop().await;
+}
