@@ -261,6 +261,7 @@ pub struct BatchUpdateLifecycleOp {
     pub origin: Option<MemoryOrigin>,
     pub corroborate_session: Option<String>,
     pub confirm: bool,
+    pub pinned: Option<bool>,
     pub superseded_by: Option<String>,
     pub invalid_at: Option<String>,
     pub cause: Option<SupersessionCause>,
@@ -2057,6 +2058,13 @@ impl<S: StorageLike + 'static> MemoryService<S> {
             changed = true;
         }
 
+        if let Some(pinned) = op.pinned
+            && pinned != (target.frontmatter.get("pinned") == Some(&Value::Bool(true)))
+        {
+            patch.set("pinned", pinned);
+            changed = true;
+        }
+
         if let Some(explicit_status) = op.status {
             next_status = explicit_status;
         }
@@ -2067,7 +2075,8 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         }
 
         let canonical_lc_invalid_at = canonical_opt_instant(op.invalid_at.as_deref());
-        if next_status == MemoryStatus::Superseded {
+        let supersedes = op.status == Some(MemoryStatus::Superseded);
+        if supersedes {
             let sup_by = op
                 .superseded_by
                 .as_deref()
@@ -2095,7 +2104,7 @@ impl<S: StorageLike + 'static> MemoryService<S> {
         if changed {
             patch.set("updated", at);
             self.storage.update_memory(&target_id, &patch, &[]).await?;
-            if next_status == MemoryStatus::Superseded {
+            if supersedes {
                 corpus.supersede(&*self.storage, &target).await?;
             }
         }
@@ -2998,10 +3007,11 @@ fn validate_batch(
                     && lc.origin.is_none()
                     && lc.corroborate_session.is_none()
                     && !lc.confirm
+                    && lc.pinned.is_none()
                     && lc.invalid_at.is_none()
                 {
                     return Err(Fault::bad_request(
-                        "update_lifecycle requires at least one of status, origin, corroborate_session, confirm, or invalid_at",
+                        "update_lifecycle requires at least one of status, origin, corroborate_session, confirm, pinned, or invalid_at",
                     ));
                 }
                 check_instant("invalid_at", lc.invalid_at.as_deref())?;

@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 use crate::core::access::{Access, GraphName, Lifecycle, Read, Write};
 use crate::core::compat::Env;
 use crate::core::rank::{Weights, boost};
-use crate::core::types::{MemoryFile, MemoryFrontmatter, MemoryOrigin, SupersessionCause};
+use crate::core::types::{
+    MemoryFile, MemoryFrontmatter, MemoryOrigin, MemoryStatus, SupersessionCause,
+};
 use crate::memory::service::{RecallIn, RecallOverrides, recall};
 use crate::service::config::parse_config;
 use crate::service::service::{
@@ -1435,5 +1437,44 @@ async fn consolidation_counts_and_links_only_inside_one_space() {
             "{one:?} {other:?}"
         );
         assert_eq!(open.len(), ids.len() - expected, "{one:?} {other:?}");
+    }
+}
+
+#[tokio::test]
+async fn consolidation_keeps_the_pin_of_a_repeated_memory() {
+    for (pins, expected) in [
+        ([Some(true), None], true),
+        ([None, Some(true)], true),
+        ([Some(false), None], false),
+    ] {
+        for proposed in [false, true] {
+            let write = |end: &str, session: &str, pinned: Option<bool>| {
+                let mut op = tagged(&format!("Deploys go out on Tuesday{end}"), "fact", &[]);
+                op.pinned = pinned;
+                if proposed {
+                    op.origin = Some(MemoryOrigin::Inferred);
+                    op.session_key = Some(session.to_owned());
+                }
+                op
+            };
+            let (report, _, open) = after_consolidation(vec![
+                write(".", "monday", pins[0]),
+                write("!", "tuesday", pins[1]),
+            ])
+            .await;
+            assert_eq!(
+                [report.duplicate_clusters_merged, report.candidates_merged],
+                [usize::from(!proposed), usize::from(proposed)],
+                "{report:?}"
+            );
+            assert_eq!(open.len(), 1, "{open:?}");
+            let kept = &open[0].frontmatter;
+            assert_eq!(kept.status(), Some(MemoryStatus::Active), "{kept:?}");
+            assert_eq!(
+                kept.get("pinned") == Some(&json!(true)),
+                expected,
+                "{pins:?} {proposed}: {kept:?}"
+            );
+        }
     }
 }

@@ -1404,6 +1404,10 @@
                     "type": "boolean",
                     "description": "explicitly confirm and promote to active"
                   },
+                  "pinned": {
+                    "type": "boolean",
+                    "description": "pin or unpin this memory"
+                  },
                   "superseded_by": {
                     "type": "string",
                     "description": "replacement memory id or ref_id"

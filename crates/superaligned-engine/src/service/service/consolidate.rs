@@ -400,6 +400,10 @@ struct PlanInput {
     dry_run: bool,
 }
 
+fn is_pinned(file: &MemoryFile) -> bool {
+    file.frontmatter.get("pinned") == Some(&Value::Bool(true))
+}
+
 fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
     let PlanInput {
         live,
@@ -537,11 +541,21 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
                 report.candidates_promoted += 1;
             }
             if has_lifecycle && cluster.len() > 1 {
+                let mut pinned = is_pinned(base);
                 for dup in cluster.iter().skip(1) {
-                    if ops.len() >= budget {
+                    let pins = is_pinned(dup) && !pinned;
+                    if ops.len() + usize::from(pins) >= budget {
                         break;
                     }
                     if let Some(dup_id) = dup.frontmatter.id() {
+                        if pins {
+                            ops.push(BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
+                                target_id: base_id.to_owned(),
+                                pinned: Some(true),
+                                ..BatchUpdateLifecycleOp::default()
+                            }));
+                            pinned = true;
+                        }
                         ops.push(BatchOp::UpdateLifecycle(BatchUpdateLifecycleOp {
                             target_id: dup_id.to_owned(),
                             status: Some(MemoryStatus::Superseded),
@@ -657,6 +671,7 @@ fn plan_consolidation(input: PlanInput) -> (ConsolidateReport, Vec<BatchOp>) {
                 },
             );
             write_op.status = Some(MemoryStatus::Active);
+            write_op.pinned = cluster.iter().any(|m| is_pinned(m)).then_some(true);
             if !ws.is_empty() {
                 write_op.workspace = Some(ws.clone());
             }

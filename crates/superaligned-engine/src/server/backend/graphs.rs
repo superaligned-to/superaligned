@@ -720,6 +720,7 @@ fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
             };
             let corroborate_session = opt_str(obj, "corroborate_session")?;
             let confirm = obj.get("confirm").and_then(Value::as_bool).unwrap_or(false);
+            let pinned = opt_bool(obj, "pinned")?;
             let superseded_by = opt_str(obj, "superseded_by")?;
             let invalid_at = opt_str(obj, "invalid_at")?;
             let cause = parse_cause(obj.get("cause").and_then(Value::as_str))?;
@@ -730,6 +731,7 @@ fn parse_batch_op(item: &Value, index: usize) -> Result<BatchOp, Fail> {
                 origin,
                 corroborate_session,
                 confirm,
+                pinned,
                 superseded_by,
                 invalid_at,
                 cause,

@@ -1505,3 +1505,75 @@ async fn batch_hardening_prevents_overwrite_strips_internal_fields_skips_derived
         "historical memory with distinct window must coexist with current memory of same content"
     );
 }
+
+#[tokio::test]
+async fn update_lifecycle_pins_and_unpins_a_memory_in_place() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let apply = async |op: Value| {
+        let body = json!({"operations": [op]});
+        let (st, v, _) = req(port, "POST", "/v1/graphs/default/apply", Some(&body), None).await;
+        (st, v)
+    };
+    let write = async |content: &str| {
+        let (st, v) = apply(json!({"op": "write", "content": content, "category": "fact"})).await;
+        assert_eq!(st, 200, "{v}");
+        let id = v["results"][0]["id"].as_str().unwrap_or_default();
+        id.to_owned()
+    };
+    let replaced = write("Deploys go out on Monday.").await;
+    let current = write("Deploys go out on Tuesday.").await;
+    let (st, v) = apply(json!({
+        "op": "update_lifecycle",
+        "target_id": replaced,
+        "status": "superseded",
+        "superseded_by": current,
+        "cause": "correction"
+    }))
+    .await;
+    assert_eq!(st, 200, "{v}");
+    let pin = |id: &str, pinned: Value| json!({"op": "update_lifecycle", "target_id": id, "pinned": pinned});
+
+    for (id, status) in [(&current, "active"), (&replaced, "superseded")] {
+        let target = format!("/v1/graphs/default/nodes/{id}");
+        let kept = async || {
+            let (st, mut node, _) = req(port, "GET", &target, None, None).await;
+            assert_eq!(st, 200, "{node}");
+            let props = node["properties"].as_object_mut();
+            let props = props.unwrap_or_else(|| panic!("{id} has no properties"));
+            props.remove("updated");
+            let pinned = props.remove("pinned") == Some(json!(true));
+            (pinned, node)
+        };
+        let (_, before) = kept().await;
+        let props = &before["properties"];
+        assert_eq!(props["status"], json!(status), "{before}");
+        if *id == replaced {
+            assert_eq!(props["supersessionCause"], json!("correction"), "{before}");
+            assert!(props["supersededAt"].is_string(), "{before}");
+            assert!(before["invalid_at"].is_string(), "{before}");
+        }
+        for (pinned, changed) in [
+            (false, false),
+            (true, true),
+            (true, false),
+            (false, true),
+            (false, false),
+        ] {
+            let (st, v) = apply(pin(id, json!(pinned))).await;
+            assert_eq!(st, 200, "{v}");
+            let res = &v["results"][0];
+            assert_eq!(res["kind"], json!("lifecycle_updated"), "{v}");
+            assert_eq!(res["id"], json!(id), "{v}");
+            assert_eq!(res["changed"], json!(changed), "{pinned}: {v}");
+            assert_eq!(kept().await, (pinned, before.clone()));
+        }
+    }
+
+    for refused in [json!("yes"), Value::Null] {
+        let (st, v) = apply(pin(&current, refused)).await;
+        assert_eq!(st, 400, "{v}");
+        assert!(v.to_string().contains("pinned"), "{v}");
+    }
+    live.stop().await;
+}

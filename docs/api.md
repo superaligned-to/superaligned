@@ -111,7 +111,7 @@ A write never retires a memory of higher standing. A `candidate` or `dormant` wr
 
 The other conditions never retire a memory because its value changed: `always` and `if_absent_by_hash` keep both facts. They retire an older memory only when its entity, attribute keys and values and its `space:` tags are all identical, and that match does not look at the workspace.
 
-Consolidation merges and links memories only when their `space:` tags are the same, and a merged memory keeps those tags and no others. It links a later value to the older one as `contradicts`, without retiring either, in two cases:
+Consolidation merges and links memories only when their `space:` tags are the same, and a merged memory keeps those tags and no others. It is pinned when one of the memories it replaces was pinned. Consolidation links a later value to the older one as `contradicts`, without retiring either, in two cases:
 
 - the attribute was declared to hold one value: any earlier `supersede_by_key` write, unless inferred or task-scoped, declares this for its entity, workspace, `space:` tags and attribute keys, and is stored with `singleValue: true`;
 - the newer memory names the old value and says it ended, as in "Atlas no longer uses yarn".
