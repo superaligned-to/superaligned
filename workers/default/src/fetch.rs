@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
 use crate::agent::{
-    ANTHROPIC_VERSION, anthropic_messages_url, anthropic_with_prompt, chat_with_prompt, is_paused,
-    out_of_credit, parse_secs, redact_secrets, relayed_harness,
+    ANTHROPIC_VERSION, CHECK, anthropic_messages_url, anthropic_with_prompt, chat_with_prompt,
+    is_paused, out_of_credit, parse_secs, redact_secrets, relayed_harness, task,
 };
 use crate::check::describe;
 use crate::concurrency::{is_throttle_error, is_usage_limit};
@@ -26,7 +26,6 @@ const OPENAI_MODEL: &str = "gpt-6-luna";
 const ALIVE_FILE: &str = "fetch-alive";
 
 const ASK_TIMEOUT: Duration = Duration::from_secs(60);
-const MODEL_TIMEOUT: Duration = Duration::from_secs(600);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 const LAST_ASK: Duration = Duration::from_secs(4);
 const LAST_WORD: Duration = Duration::from_secs(4);
@@ -36,6 +35,8 @@ const GRACE: Duration = Duration::from_secs(180);
 const SECOND: Duration = Duration::from_secs(1);
 #[cfg(test)]
 const SECOND: Duration = Duration::from_millis(5);
+const MODEL_TIMEOUT: Duration = SECOND.saturating_mul(600);
+const CHECK_LIMIT: Duration = SECOND.saturating_mul(120);
 const MIN_WAIT: Duration = SECOND.saturating_mul(5);
 const FIRST_RETRY: Duration = SECOND.saturating_mul(15);
 const BUSY_WAIT: Duration = SECOND.saturating_mul(60);
@@ -45,7 +46,9 @@ const MAX_WAIT: Duration = SECOND.saturating_mul(3600);
 const QUIET_MINUTES: u32 = 13;
 
 const UNREAD: &str = "the model answered without using the memory tools";
+const UNSAVED: &str = "the model ended without an answer and saved nothing";
 const QUIET: &str = "the model used no memory tool for 13 minutes";
+const TIMED_OUT: &str = " timed out";
 const LIMITED: &str = "the rate limit of the model did not end";
 
 #[derive(Clone, Debug)]
@@ -77,6 +80,18 @@ impl Reason {
             Self::NoCredit => "no_credit",
             Self::NoModel => "no_model",
             Self::NoAnswer => "no_answer",
+        }
+    }
+
+    const fn text(self) -> &'static str {
+        match self {
+            Self::Stopped => "the worker stops",
+            Self::Busy => "the model or the platform is busy",
+            Self::Failed => "the model did not get through this session",
+            Self::KeyRefused => "the model refused the key",
+            Self::NoCredit => "the model has no credit left",
+            Self::NoModel => "the model cannot be used",
+            Self::NoAnswer => "the model does not answer",
         }
     }
 
@@ -211,13 +226,21 @@ pub fn parse(
 }
 
 fn http_status(err: &str) -> Option<u16> {
-    let (_, rest) = err.split_once("returned HTTP ")?;
+    let mark = if err.starts_with("mcp ") {
+        ": HTTP "
+    } else {
+        "returned HTTP "
+    };
+    let (_, rest) = err.split_once(mark)?;
     rest.get(..3)?.parse().ok()
 }
 
 fn reason_for(err: &str) -> Reason {
     if err.starts_with("mcp ") {
-        return Reason::Busy;
+        return match http_status(err) {
+            Some(400 | 413 | 422) => Reason::Failed,
+            _ => Reason::Busy,
+        };
     }
     let lower = err.to_ascii_lowercase();
     let says = |words: &[&str]| words.iter().any(|w| lower.contains(w));
@@ -228,9 +251,8 @@ fn reason_for(err: &str) -> Reason {
     }
     match status {
         Some(300..=399) => Reason::NoAnswer,
-        Some(401 | 403) => Reason::KeyRefused,
+        Some(401) => Reason::KeyRefused,
         Some(402) => Reason::NoCredit,
-        Some(404) => Reason::NoModel,
         Some(408 | 429 | 500..=599) => Reason::Busy,
         Some(_) => Reason::Failed,
         None if says(&["llm request:", "anthropic request:"]) || lower.starts_with("spawn ") => {
@@ -246,13 +268,22 @@ fn reason_for(err: &str) -> Reason {
         {
             Reason::KeyRefused
         }
-        None if is_throttle_error(err) => Reason::Busy,
+        None if !err.ends_with(TIMED_OUT) && is_throttle_error(err) => Reason::Busy,
         None => Reason::Failed,
     }
 }
 
-fn declined(err: &str) -> bool {
-    err.ends_with(": refusal") || err.ends_with(": content_filter")
+fn unlearned(session: &str, reason: Reason, err: &str) -> String {
+    let own = [UNREAD, UNSAVED, QUIET, LIMITED]
+        .iter()
+        .find(|t| **t == err);
+    let why = match (own, http_status(err)) {
+        (Some(own), _) => format!(": {own}"),
+        (None, Some(n)) => format!(": HTTP {n}"),
+        (None, None) if err.ends_with(TIMED_OUT) => ": it took too long".to_owned(),
+        (None, None) => String::new(),
+    };
+    format!("{session} was not learned, {}{why}", reason.text())
 }
 
 fn backoff(fails: u32, max: Duration) -> Duration {
@@ -453,6 +484,53 @@ impl<'a> Fetch<'a> {
         }
     }
 
+    fn tools_of(&self, session: &str) -> Mcp {
+        Mcp {
+            http: self.platform.clone(),
+            url: format!("{}/v1/worker/mcp?session={session}", self.cfg.url),
+            token: Bearer::Key(self.cfg.token.clone()),
+            space: None,
+            calls: Default::default(),
+        }
+    }
+
+    async fn check(&self, a: &Answer) -> Result<(), String> {
+        let ask = Answer {
+            graph: a.graph.clone(),
+            system: a.system.clone(),
+            task: task(&a.graph, None, "This is a connectivity check.", CHECK),
+            ..Answer::default()
+        };
+        self.alive(CHECK_LIMIT);
+        let mcp = self.tools_of(&a.session);
+        let res = tokio::time::timeout(CHECK_LIMIT, self.ask_model(&ask, &mcp)).await;
+        if mcp.calls().done > 0 {
+            return Ok(());
+        }
+        res.unwrap_or_else(|_| Err("llm request: the check took too long".to_owned()))
+            .and_then(|_| Err(UNREAD.to_owned()))
+    }
+
+    async fn judge(&mut self, a: &Answer, err: &str, took: Duration) -> Reason {
+        let reason = reason_for(err);
+        if reason == Reason::NoAnswer && took >= MODEL_TIMEOUT {
+            return Reason::Failed;
+        }
+        let late = err == QUIET || err.ends_with(TIMED_OUT);
+        let known = self.works && http_status(err).is_none();
+        if reason != Reason::Failed || late || known || err.starts_with("mcp ") {
+            return reason;
+        }
+        match self.check(a).await.map_err(|e| reason_for(&e)) {
+            Ok(()) => {
+                self.works = true;
+                Reason::Failed
+            }
+            Err(Reason::Failed) => Reason::NoModel,
+            Err(other) => other,
+        }
+    }
+
     async fn ask_model(&self, a: &Answer, mcp: &Mcp) -> Result<String, String> {
         match &self.cfg.provider {
             InferenceProvider::OpenAi {
@@ -521,22 +599,22 @@ impl<'a> Fetch<'a> {
             session: session.clone(),
             learned: false,
         });
-        let mcp = Mcp {
-            http: self.platform.clone(),
-            url: format!("{}/v1/worker/mcp?session={session}", self.cfg.url),
-            token: Bearer::Key(self.cfg.token.clone()),
-            space: None,
-            calls: Default::default(),
-        };
+        let mcp = self.tools_of(&session);
+        let began = Instant::now();
         let res = tokio::select! {
             res = self.ask_model(&a, &mcp) => res,
             () = quiet(&mcp) => Err(if self.limited() { LIMITED } else { QUIET }.to_owned()),
             never = self.beat() => match never {},
         };
-        let used = mcp.calls().done > 0;
-        self.works |= used;
-        let wait = match res.and_then(|_| used.then_some(()).ok_or_else(|| UNREAD.to_owned())) {
-            Ok(()) => {
+        let calls = mcp.calls();
+        self.works |= calls.done > 0;
+        let res = match res {
+            Ok(_) if calls.done == 0 => Err(UNREAD.to_owned()),
+            Ok(_) if calls.mute && !calls.saved => Err(UNSAVED.to_owned()),
+            res => res,
+        };
+        let wait = match res {
+            Ok(_) => {
                 self.open = Some(Open {
                     session: session.clone(),
                     learned: true,
@@ -547,12 +625,8 @@ impl<'a> Fetch<'a> {
                 Duration::ZERO
             }
             Err(err) => {
-                let reason = match reason_for(&err) {
-                    Reason::Failed if !self.works && !declined(&err) => Reason::NoModel,
-                    reason => reason,
-                };
-                let err = crate::scrub::scrub_text(&err);
-                self.say(&format!("{session} was not learned: {err}"));
+                let reason = self.judge(&a, &err, began.elapsed()).await;
+                self.say(&unlearned(&session, reason, &err));
                 let body = json!({ "session": session, "reason": reason.as_str() });
                 let _ = self.post("release", &body).await;
                 self.fails += 1;
@@ -602,11 +676,7 @@ impl<'a> Fetch<'a> {
         };
         self.started = false;
         if let Some(problem) = self.problem {
-            self.say(match problem {
-                Reason::KeyRefused => "the model refused the key",
-                Reason::NoModel => "the model cannot be used, restart the worker after a change",
-                _ => "the model does not answer",
-            });
+            self.say(problem.text());
             self.fails += 1;
             let held = self
                 .hold
@@ -863,10 +933,7 @@ mod tests {
                 "llm returned HTTP 401 Unauthorized: bad",
                 Reason::KeyRefused,
             ),
-            (
-                "anthropic returned HTTP 403 Forbidden: x",
-                Reason::KeyRefused,
-            ),
+            ("anthropic returned HTTP 403 Forbidden: x", Reason::Failed),
             (
                 "llm returned HTTP 402 Payment Required: x",
                 Reason::NoCredit,
@@ -877,7 +944,7 @@ mod tests {
             ),
             (
                 "llm returned HTTP 404 Not Found: model \"x\" not found",
-                Reason::NoModel,
+                Reason::Failed,
             ),
             ("llm returned HTTP 503 Service Unavailable: x", Reason::Busy),
             ("llm returned HTTP 400 Bad Request: x", Reason::Failed),
@@ -888,6 +955,12 @@ mod tests {
                 Reason::KeyRefused,
             ),
             ("mcp tools/call: HTTP 409", Reason::Busy),
+            (
+                "mcp tools/call: HTTP 413 Payload Too Large: x",
+                Reason::Failed,
+            ),
+            ("claude-code timed out", Reason::Failed),
+            ("codex timed out", Reason::Failed),
             ("agent did not finish", Reason::Failed),
             (
                 "llm returned HTTP 429 Too Many Requests: Rate limit reached for small",
@@ -923,6 +996,28 @@ mod tests {
     fn only_the_state_off_says_that_another_provider_learns() {
         assert_eq!(told("off"), "another provider learns now");
         assert_eq!(told("something new"), "nothing to learn now");
+    }
+
+    #[test]
+    fn the_log_names_the_reason_and_the_status_and_never_what_was_said() {
+        for (err, end) in [
+            (
+                "llm returned HTTP 400 Bad Request: PRIVATETEXT",
+                ": HTTP 400",
+            ),
+            (
+                "mcp tools/call: HTTP 503 Service Unavailable: PRIVATETEXT",
+                ": HTTP 503",
+            ),
+            ("claude-code exited with exit status: 1: PRIVATETEXT", ""),
+            ("codex failed: PRIVATETEXT timed out", ": it took too long"),
+            (UNREAD, UNREAD),
+        ] {
+            let line = unlearned("s1", Reason::Failed, err);
+            assert!(!line.contains("PRIVATETEXT"), "{line}");
+            assert!(line.starts_with("s1 was not learned, the model did not get through"));
+            assert!(line.ends_with(end), "{line}");
+        }
     }
 
     const ALWAYS: usize = usize::MAX;
@@ -1017,6 +1112,18 @@ mod tests {
         )
     }
 
+    fn uses(tool: &str) -> Reply {
+        Reply::Json(
+            json!({"choices": [{"message": {"role": "assistant", "content": null, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": tool, "arguments": "{}"}}]}, "finish_reason": "tool_calls"}]}),
+        )
+    }
+
+    fn broken(reply: &Reply) -> Script {
+        ["chat", "check"]
+            .map(|path| (path, ALWAYS, reply.clone()))
+            .to_vec()
+    }
+
     fn bearer(headers: &HeaderMap) -> &str {
         headers
             .get("authorization")
@@ -1060,8 +1167,16 @@ mod tests {
             f.saw(format!("mcp refused {session}"));
             return res;
         }
+        if body["params"]["name"] == "batch"
+            && let Some(res) = f.scripted("batch").await
+        {
+            f.saw(format!("batch lost {session}"));
+            return res;
+        }
         let result = if body["method"] == "tools/list" {
-            json!({"tools": [{"name": "batch", "description": "Write", "inputSchema": {"type": "object", "properties": {"operations": {"type": "array"}}}}]})
+            let tools = ["batch", "schema_get"]
+                .map(|name| json!({"name": name, "description": name, "inputSchema": {"type": "object"}}));
+            json!({"tools": tools})
         } else {
             f.saw(format!("tool {session} {}", body["params"]["name"]));
             json!({"content": [{"type": "text", "text": "saved"}], "isError": false})
@@ -1084,14 +1199,23 @@ mod tests {
         StatusCode::NO_CONTENT.into_response()
     }
 
+    fn asked(body: &Value) -> &'static str {
+        if body["messages"].to_string().contains(CHECK) {
+            "check"
+        } else {
+            "chat"
+        }
+    }
+
     async fn chat(
         State(f): State<Arc<Fake>>,
         headers: HeaderMap,
         Json(body): Json<Value>,
     ) -> Response {
         assert_eq!(bearer(&headers), format!("Bearer {KEY}"));
-        f.saw("chat".to_owned());
-        if let Some(res) = f.scripted("chat").await {
+        let path = asked(&body);
+        f.saw(path.to_owned());
+        if let Some(res) = f.scripted(path).await {
             return res;
         }
         let wrote = body["messages"]
@@ -1099,19 +1223,26 @@ mod tests {
             .is_some_and(|m| m.iter().any(|m| m["role"] == "tool"));
         let msg = if wrote {
             json!({"role": "assistant", "content": "done"})
+        } else if path == "check" {
+            json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "schema_get", "arguments": "{}"}}]})
         } else {
             json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "batch", "arguments": "{\"operations\":[]}"}}]})
         };
         Json(json!({"choices": [{"message": msg, "finish_reason": "stop"}]})).into_response()
     }
 
-    async fn messages(State(f): State<Arc<Fake>>, headers: HeaderMap) -> Response {
+    async fn messages(
+        State(f): State<Arc<Fake>>,
+        headers: HeaderMap,
+        Json(body): Json<Value>,
+    ) -> Response {
         assert_eq!(
             headers.get("x-api-key").map(|v| v.as_bytes()),
             Some(KEY.as_bytes())
         );
-        f.saw("chat".to_owned());
-        f.scripted("chat")
+        let path = asked(&body);
+        f.saw(path.to_owned());
+        f.scripted(path)
             .await
             .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
     }
@@ -1237,72 +1368,158 @@ mod tests {
         let refusal = Reply::Json(
             json!({"choices": [{"message": {"role": "assistant", "content": null, "refusal": "No."}, "finish_reason": "stop"}]}),
         );
-        for (reply, reason) in [
-            (said("", "stop"), "no_model"),
-            (said("All saved.", "stop"), "no_model"),
-            (said("", "length"), "no_model"),
-            (said("", "content_filter"), "failed"),
-            (refusal, "failed"),
+        for reply in [
+            said("", "stop"),
+            said("All saved.", "stop"),
+            said("", "length"),
+            said("", "content_filter"),
+            said("All saved.", "something_new"),
+            refusal,
         ] {
-            let (fake, cfg) = serve(5, vec![("chat", ALWAYS, reply)]).await;
+            let (fake, cfg) = serve(5, broken(&reply)).await;
             let lines = work(&fake, &cfg, fake.times("release", 3)).await;
             assert_eq!(count(&lines, "finish"), 0, "{lines:?}");
             assert_eq!(count(&lines, "chat"), 3, "{lines:?}");
-            assert_eq!(count(&lines, &format!("release \"s1\" \"{reason}\"")), 3);
+            assert_eq!(count(&lines, "check"), 3, "{lines:?}");
+            assert_eq!(count(&lines, "release \"s1\" \"no_model\""), 3);
             let gaps = fake.gaps("chat");
             assert!(gaps[0] >= SECOND * 15 && gaps[1] >= SECOND * 30, "{gaps:?}");
+
+            let (fake, cfg) = serve(5, vec![("chat", ALWAYS, reply)]).await;
+            let lines = work(&fake, &cfg, fake.times("release", 3)).await;
+            assert_eq!(count(&lines, "finish"), 0, "{lines:?}");
+            assert_eq!(count(&lines, "tool s1 \"schema_get\""), 1, "{lines:?}");
+            assert_eq!(count(&lines, "release \"s1\" \"failed\""), 3);
         }
     }
 
     #[tokio::test]
     async fn an_anthropic_answer_that_stops_early_never_finishes_a_session() {
-        for (stop, reason) in [
-            ("max_tokens", "no_model"),
-            ("end_turn", "no_model"),
-            ("refusal", "failed"),
-        ] {
+        for stop in ["max_tokens", "end_turn", "refusal", "pause_turn"] {
             let reply = json!({"content": [{"type": "text", "text": ""}], "stop_reason": stop});
-            let (fake, mut cfg) = serve(1, vec![("chat", ALWAYS, Reply::Json(reply))]).await;
+            let (fake, mut cfg) = serve(1, broken(&Reply::Json(reply))).await;
             cfg.provider = InferenceProvider::Anthropic {
                 base_url: cfg.url.clone(),
                 model: "small".to_owned(),
                 api_key: Some(KEY.to_owned()),
             };
             let lines = work(&fake, &cfg, fake.until("release")).await;
-            let released = format!("release \"s1\" \"{reason}\"");
-            begins(&lines, &["next true null", "chat", &released]);
+            let released = "release \"s1\" \"no_model\"";
+            begins(&lines, &["next true null", "chat", "check", released]);
             assert_eq!(count(&lines, "finish"), 0, "{lines:?}");
         }
     }
 
     #[tokio::test]
+    async fn an_answer_cut_off_before_anything_was_saved_is_not_finished() {
+        for last in [
+            said("", "length"),
+            said("I will now", "length"),
+            said("", "stop"),
+        ] {
+            let script = vec![("chat", 1, uses("schema_get")), ("chat", 1, last)];
+            begins(
+                &run_until(1, script, "release").await,
+                &[
+                    "next true null",
+                    "chat",
+                    "tool s1 \"schema_get\"",
+                    "chat",
+                    "release \"s1\" \"failed\"",
+                ],
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn an_answer_cut_off_after_the_memories_were_saved_is_finished() {
-        let script = vec![("chat", 1, Reply::Normal), ("chat", 1, said("", "length"))];
-        begins(
-            &run_until(1, script, "finish").await,
-            &[
-                "next true null",
-                "chat",
-                "tool s1 \"batch\"",
-                "chat",
-                "finish \"s1\" null",
-            ],
-        );
+        for (tool, last) in [
+            ("batch", said("I saved", "length")),
+            ("batch", said("", "stop")),
+            ("schema_get", said("Nothing new.", "stop")),
+        ] {
+            let script = vec![("chat", 1, uses(tool)), ("chat", 1, last)];
+            let used = format!("tool s1 \"{tool}\"");
+            begins(
+                &run_until(1, script, "next false").await,
+                &[
+                    "next true null",
+                    "chat",
+                    &used,
+                    "chat",
+                    "finish \"s1\" null",
+                    "next false null",
+                ],
+            );
+        }
+        let script = vec![
+            ("chat", 1, uses("batch")),
+            ("chat", 1, said("", "content_filter")),
+        ];
+        let lines = run_until(1, script, "release").await;
+        assert_eq!(count(&lines, "finish"), 0, "{lines:?}");
+    }
+
+    #[tokio::test]
+    async fn memories_that_did_not_arrive_give_the_session_back() {
+        for lost in [status(503), status(429)] {
+            begins(
+                &run_until(1, vec![("batch", 1, lost)], "release").await,
+                &[
+                    "next true null",
+                    "chat",
+                    "batch lost s1",
+                    "release \"s1\" \"busy\"",
+                ],
+            );
+        }
     }
 
     #[tokio::test]
     async fn a_model_that_cannot_work_holds_the_queue_and_one_bad_session_does_not() {
         let bad = Reply::Status(400, "", "no tools here".to_owned());
         let held = "next false \"no_model\"";
-        let lines = run_until(3, vec![("chat", ALWAYS, bad.clone())], held).await;
+        let lines = run_until(3, broken(&bad), held).await;
         assert_eq!(count(&lines, "chat"), 6, "{lines:?}");
+        assert_eq!(count(&lines, "check"), 6, "{lines:?}");
         assert_eq!(count(&lines, "release \"s1\" \"no_model\""), 6, "{lines:?}");
         assert_eq!(count(&lines, "release"), 6, "{lines:?}");
+
+        for code in [400, 403, 404, 413, 422] {
+            let lines = run_until(2, vec![("chat", 1, status(code))], "finish").await;
+            begins(
+                &lines,
+                &[
+                    "next true null",
+                    "chat",
+                    "check",
+                    "tool s1 \"schema_get\"",
+                    "check",
+                    "release \"s1\" \"failed\"",
+                    "next false null",
+                ],
+            );
+            let lines = run_until(2, broken(&status(code)), "release").await;
+            let released = "release \"s1\" \"no_model\"";
+            begins(&lines, &["next true null", "chat", "check", released]);
+        }
 
         let script = vec![("chat", 2, Reply::Normal), ("chat", 1, bad)];
         let lines = run_until(2, script, "release").await;
         assert_eq!(count(&lines, "finish \"s1\""), 1, "{lines:?}");
+        assert_eq!(count(&lines, "check"), 2, "{lines:?}");
         assert_eq!(count(&lines, "release \"s2\" \"failed\""), 1, "{lines:?}");
+    }
+
+    #[tokio::test]
+    async fn a_refused_key_is_reported_and_a_busy_check_blames_nobody() {
+        let released = "release \"s1\" \"key_refused\"";
+        let lines = run_until(1, broken(&status(401)), "release").await;
+        begins(&lines, &["next true null", "chat", released]);
+
+        let script = vec![("chat", 1, status(400)), ("check", ALWAYS, status(503))];
+        let lines = run_until(1, script, "release").await;
+        assert_eq!(count(&lines, "release \"s1\" \"busy\""), 1, "{lines:?}");
     }
 
     #[tokio::test]
@@ -1331,11 +1548,10 @@ mod tests {
     #[tokio::test]
     async fn a_silent_or_limited_model_gives_the_session_back_before_it_expires() {
         let limited = Reply::Status(429, "retry-after=300", "slow down".to_owned());
-        for (reply, reason) in [(Reply::Hang, "no_model"), (limited, "busy")] {
-            let lines = run_until(1, vec![("chat", ALWAYS, reply)], "release").await;
+        for (reply, reason) in [(Reply::Hang, "failed"), (limited, "busy")] {
+            let lines = run_until(1, broken(&reply), "release").await;
             let released = format!("release \"s1\" \"{reason}\"");
             begins(&lines, &["next true null", "chat", &released]);
-            assert_eq!(count(&lines, "finish"), 0, "{lines:?}");
         }
     }
 
@@ -1416,7 +1632,8 @@ mod tests {
         let away: &'static str =
             Box::leak(format!("location={other}/v1/messages").into_boxed_str());
         for path in ["models", "chat", "next", "mcp"] {
-            let script = vec![(path, ALWAYS, Reply::Status(307, away, String::new()))];
+            let reply = Reply::Status(307, away, String::new());
+            let script = vec![(path, ALWAYS, reply.clone()), ("check", ALWAYS, reply)];
             let (fake, mut cfg) = serve(1, script).await;
             cfg.provider = InferenceProvider::Anthropic {
                 base_url: cfg.url.clone(),
@@ -1490,36 +1707,93 @@ echo '{"type":"turn.completed","usage":{}}'
     }
 
     #[cfg(unix)]
-    #[tokio::test]
-    async fn an_agent_program_that_uses_a_tool_finishes_and_never_sees_the_token() {
+    async fn call_batch(dir: &Path) -> Value {
+        while !dir.join("mcp").exists() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let raw = std::fs::read_to_string(dir.join("mcp")).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!raw.contains(TOKEN));
+        let doc: Value = serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{e}"));
+        let server = &doc["mcpServers"]["superaligned"];
+        let auth = &server["headers"]["Authorization"];
+        client(ASK_TIMEOUT)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .post(server["url"].as_str().unwrap_or_default())
+            .header("authorization", auth.as_str().unwrap_or_default())
+            .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "batch", "arguments": {}}}))
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+            .json()
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[cfg(unix)]
+    async fn with_claude(sessions: usize, script: Script) -> (PathBuf, Arc<Fake>, FetchConfig) {
         let (dir, bin) = program("claude", CLAUDE);
         std::fs::write(dir.join("wait"), "").unwrap_or_else(|e| panic!("{e}"));
+        let (fake, mut cfg) = serve(sessions, script).await;
+        cfg.provider = InferenceProvider::Harness {
+            kind: HarnessKind::ClaudeCode,
+            model: None,
+            bin: Some(bin),
+        };
+        (dir, fake, cfg)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agent_program_whose_memories_did_not_arrive_finishes_nothing() {
+        for (fails, end) in [(1, "release \"s1\" \"busy\""), (2, "finish \"s1\" null")] {
+            let (dir, fake, cfg) = with_claude(1, vec![("batch", 1, status(503))]).await;
+            let agent = async {
+                for i in 0..fails {
+                    let res = call_batch(&dir).await;
+                    assert_eq!(res["error"].is_null(), i == 1, "{res}");
+                }
+                std::fs::remove_file(dir.join("wait")).unwrap_or_else(|e| panic!("{e}"));
+                fake.until(end).await;
+            };
+            let lines = work(&fake, &cfg, agent).await;
+            let other = if fails == 1 { "finish" } else { "release" };
+            assert_eq!(count(&lines, other), 0, "{lines:?}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agent_program_that_takes_too_long_fails_the_session_without_a_check() {
+        let (dir, fake, cfg) = with_claude(1, vec![]).await;
+        let lines = work(&fake, &cfg, fake.until("release")).await;
+        begins(&lines, &["next true null", "release \"s1\" \"failed\""]);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        const LATE: &str = r#"cat >/dev/null
+echo run >>"$dir/runs"
+echo '{"type":"result","subtype":"error","is_error":true,"result":"The request timed out"}'
+"#;
+        let (dir, bin) = program("claude", LATE);
         let (fake, mut cfg) = serve(1, vec![]).await;
         cfg.provider = InferenceProvider::Harness {
             kind: HarnessKind::ClaudeCode,
             model: None,
             bin: Some(bin),
         };
+        let lines = work(&fake, &cfg, fake.until("release")).await;
+        begins(&lines, &["next true null", "release \"s1\" \"failed\""]);
+        let runs = std::fs::read_to_string(dir.join("runs")).unwrap_or_default();
+        assert_eq!(runs.lines().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agent_program_that_uses_a_tool_finishes_and_never_sees_the_token() {
+        let (dir, fake, cfg) = with_claude(1, vec![]).await;
         let agent = async {
-            while !dir.join("mcp").exists() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            let raw = std::fs::read_to_string(dir.join("mcp")).unwrap_or_else(|e| panic!("{e}"));
-            assert!(!raw.contains(TOKEN));
-            let doc: Value = serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{e}"));
-            let server = &doc["mcpServers"]["superaligned"];
-            let res = client(ASK_TIMEOUT)
-                .unwrap_or_else(|e| panic!("{e}"))
-                .post(server["url"].as_str().unwrap_or_default())
-                .header(
-                    "authorization",
-                    server["headers"]["Authorization"].as_str().unwrap_or_default(),
-                )
-                .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "batch", "arguments": {}}}))
-                .send()
-                .await
-                .unwrap_or_else(|e| panic!("{e}"));
-            assert!(res.status().is_success());
+            assert!(call_batch(&dir).await["error"].is_null());
             std::fs::remove_file(dir.join("wait")).unwrap_or_else(|e| panic!("{e}"));
             fake.until("next false").await;
         };
@@ -1538,14 +1812,7 @@ echo '{"type":"turn.completed","usage":{}}'
     #[cfg(unix)]
     #[tokio::test]
     async fn stopping_an_agent_program_removes_its_folder() {
-        let (dir, bin) = program("claude", CLAUDE);
-        std::fs::write(dir.join("wait"), "").unwrap_or_else(|e| panic!("{e}"));
-        let (fake, mut cfg) = serve(1, vec![]).await;
-        cfg.provider = InferenceProvider::Harness {
-            kind: HarnessKind::ClaudeCode,
-            model: None,
-            bin: Some(bin),
-        };
+        let (dir, fake, cfg) = with_claude(1, vec![]).await;
         let started = async {
             while !dir.join("mcp").exists() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
