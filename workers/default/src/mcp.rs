@@ -41,21 +41,25 @@ pub(crate) struct Calls {
     begun: usize,
     open: usize,
     lost: Option<(usize, String)>,
+    refused: Option<String>,
 }
 
 impl Calls {
     pub(crate) fn lost(&self) -> Option<&str> {
-        match &self.lost {
-            Some((_, err)) => Some(err),
-            None => (self.open > 0).then_some(UNFINISHED),
+        if let Some((_, err)) = &self.lost {
+            return Some(err);
         }
+        if self.open > 0 {
+            return Some(UNFINISHED);
+        }
+        self.refused.as_deref().filter(|_| !self.saved)
     }
 }
 
 struct Save<'a> {
     mcp: &'a Mcp,
     at: usize,
-    out: Result<bool, String>,
+    out: Result<Option<String>, String>,
 }
 
 impl<'a> Save<'a> {
@@ -76,11 +80,11 @@ impl Drop for Save<'_> {
         let mut calls = self.mcp.lock();
         calls.open -= 1;
         match &self.out {
-            Ok(true) => {
+            Ok(None) => {
                 calls.saved = true;
                 calls.lost.take_if(|(at, _)| *at < self.at);
             }
-            Ok(false) => {}
+            Ok(Some(why)) => calls.refused = Some(format!("no save went through: {why}")),
             Err(err) => calls.lost = Some((calls.begun, err.clone())),
         }
     }
@@ -258,7 +262,11 @@ impl Mcp {
             self.lock().done += 1;
         }
         if let Some(save) = &mut save {
-            save.out = out.as_ref().map(|(_, ok)| *ok).map_err(Clone::clone);
+            save.out = match &out {
+                Ok((_, true)) => Ok(None),
+                Ok((why, false)) => Ok(Some(why.clone())),
+                Err(err) => Err(err.clone()),
+            };
         }
         out
     }
@@ -493,9 +501,11 @@ pub(crate) mod tests {
         for (answers, lost) in [
             (vec![], None),
             (vec!["ok"], None),
-            (vec!["wrong"], None),
-            (vec!["refused"], None),
+            (vec!["wrong"], Some("unknown type")),
+            (vec!["refused"], Some("no save")),
+            (vec!["refused", "wrong"], Some("unknown type")),
             (vec!["ok", "wrong"], None),
+            (vec!["wrong", "ok"], None),
             (vec!["ok", "closed"], None),
             (vec!["down", "ok"], None),
             (vec!["restarting", "wrong", "ok"], None),
@@ -528,6 +538,13 @@ pub(crate) mod tests {
         assert!(mcp.calls().saved && mcp.calls().lost().is_some());
         let _ = batch("ok").await;
         assert!(mcp.calls().lost().is_none());
+
+        for (one, two) in [("late", "wrong"), ("ok", "refused")] {
+            let mcp = Mcp::new(&url, Bearer::None).unwrap_or_else(|e| panic!("{e}"));
+            let batch = |answer: &str| mcp.call_checked("batch", json!({"answer": answer}));
+            let _ = tokio::join!(batch(one), batch(two));
+            assert!(mcp.calls().lost().is_none(), "{one} {two}");
+        }
 
         let mut late = Box::pin(batch("late"));
         assert!(

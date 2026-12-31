@@ -608,6 +608,10 @@ impl<'a> Fetch<'a> {
         };
         let calls = mcp.calls();
         self.works |= calls.done > 0;
+        let res = match (res, calls.lost()) {
+            (Ok(_), Some(err)) => Err(err.to_owned()),
+            (res, _) => res,
+        };
         let res = match res {
             Ok(_) if calls.done == 0 => Err(UNREAD.to_owned()),
             Ok(_) if calls.mute && !calls.saved => Err(UNSAVED.to_owned()),

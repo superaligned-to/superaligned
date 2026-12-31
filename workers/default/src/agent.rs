@@ -2639,7 +2639,7 @@ impl Agent {
         let composite = self.composite_for_graph(graph).await;
         let sys_prompt = prompt_for_extraction(&self.learning, composite.as_ref());
         let mcp = self.mcp.fresh();
-        match &self.provider {
+        let out = match &self.provider {
             InferenceProvider::Passthrough | InferenceProvider::Cloud { .. } => Ok(String::new()),
             InferenceProvider::OpenAi {
                 base_url,
@@ -2687,6 +2687,10 @@ impl Agent {
                 let prompt = format!("{sys_prompt}\n\n{task}");
                 harness(*kind, bin.as_deref(), model.as_deref(), &mcp, &prompt).await
             }
+        }?;
+        match mcp.calls().lost() {
+            Some(err) => Err(err.to_owned()),
+            None => Ok(out),
         }
     }
 }
@@ -4215,6 +4219,53 @@ echo '{"type":"result","result":"Done."}'
                 assert_eq!(res.is_err(), lost, "{kind:?} {answers:?}: {res:?}");
                 let _ = std::fs::remove_dir_all(&dir);
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_of_the_worker_itself_counts_only_when_a_save_went_through() {
+        async fn serve(axum::Json(req): axum::Json<Value>) -> axum::Json<Value> {
+            axum::Json(match req["method"].as_str() {
+                Some("tools/list") => json!({"id": 1, "result": {"tools": [{"name": "batch"}]}}),
+                Some(_) if req["params"]["arguments"]["n"] == 0 => {
+                    json!({"id": 1, "error": {"code": -32602, "message": "unknown type", "data": {"code": "invalid_request"}}})
+                }
+                Some(_) => json!({"id": 1, "result": {"content": []}}),
+                None => {
+                    let msgs = req["messages"].as_array().into_iter().flatten();
+                    let n = msgs.filter(|m| m["role"] == "tool").count();
+                    let call = json!({"id": "c", "function": {"name": "batch", "arguments": json!({"n": n}).to_string()}});
+                    let msg = if req["model"] == n.to_string() {
+                        json!({"content": "Done."})
+                    } else {
+                        json!({"tool_calls": [call]})
+                    };
+                    json!({"choices": [{"message": msg, "finish_reason": "stop"}]})
+                }
+            })
+        }
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        let app = axum::Router::new()
+            .route("/mcp", axum::routing::post(serve))
+            .route("/chat/completions", axum::routing::post(serve));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let url = format!("http://{addr}");
+        for (saves, learned) in [(0, true), (1, false), (2, true)] {
+            let provider = InferenceProvider::OpenAi {
+                base_url: url.clone(),
+                model: saves.to_string(),
+                api_key: None,
+            };
+            let mcp = Mcp::new(&url, Bearer::None).unwrap_or_else(|e| panic!("{e}"));
+            let agent =
+                Agent::new(provider, mcp, BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
+            let res = agent.run("g", "source", "text").await;
+            assert_eq!(res.is_ok(), learned, "{saves}: {res:?}");
         }
     }
 
