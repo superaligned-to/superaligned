@@ -6,19 +6,19 @@ use super::{Graphs, PostgresOptions, PostgresStore, open_postgres_storage};
 
 const AT: &str = "2026-03-01T00:00:00.000Z";
 
-struct Scratch {
+pub(super) struct Scratch {
     admin: String,
     name: String,
-    url: String,
+    pub(super) url: String,
 }
 
 impl Scratch {
-    async fn new() -> Option<Self> {
+    pub(super) async fn new() -> Option<Self> {
         let Some(admin) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
-            eprintln!("schema rename test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
+            eprintln!("own database test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
             return None;
         };
-        let name = format!("t_rename_{}", uuid::Uuid::new_v4().simple());
+        let name = format!("t_own_{}", uuid::Uuid::new_v4().simple());
         let (client, driver) = connect(&admin).await;
         client
             .batch_execute(&format!("create database {name}"))
@@ -72,7 +72,7 @@ impl Scratch {
         names
     }
 
-    async fn drop(self) {
+    pub(super) async fn drop(self) {
         let (client, driver) = connect(&self.admin).await;
         let _ = client
             .batch_execute(&format!(

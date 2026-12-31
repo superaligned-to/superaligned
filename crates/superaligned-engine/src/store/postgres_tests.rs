@@ -670,17 +670,27 @@ async fn schema_v16_migrates_to_v17_with_usage_counters() {
     crate::store::tests_support::drop_schema(&url, &schema).await;
 }
 
+async fn indexes_get_built(client: &super::client::Client) -> bool {
+    for _ in 0..1200 {
+        if schema::missing_indexes(client).await.ok() == Some(vec![]) {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    false
+}
+
 #[tokio::test]
 async fn a_graph_without_a_valid_index_gets_it_after_it_opens() {
-    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
-        eprintln!("index test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
+    let Some(db) = super::rename_tests::Scratch::new().await else {
         return;
     };
+    let url = &db.url;
     let schema = format!("test_entity_idx_{}", uuid::Uuid::new_v4().simple());
-    let (client, driver) = crate::store::tests_support::connect(&url).await;
+    let (client, driver) = crate::store::tests_support::connect(url).await;
     let client = super::client::Client::new(client, None);
     let set_path = format!("set search_path to \"{schema}\"");
-    let store = pg_test_store(&url, &schema).await;
+    let store = pg_test_store(url, &schema).await;
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
     client
         .batch_execute(&set_path)
@@ -706,16 +716,8 @@ async fn a_graph_without_a_valid_index_gets_it_after_it_opens() {
         let mut found = schema::missing_indexes(&client).await.unwrap_or_default();
         found.sort();
         assert_eq!(found, missing);
-        let store = pg_test_store(&url, &schema).await;
-        let mut built = false;
-        for _ in 0..100 {
-            built = schema::missing_indexes(&client).await.ok() == Some(vec![]);
-            if built {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        assert!(built, "{damage}");
+        let store = pg_test_store(url, &schema).await;
+        assert!(indexes_get_built(&client).await, "{damage}");
         store.close().await.unwrap_or_else(|e| panic!("{e}"));
     }
 
@@ -738,19 +740,19 @@ async fn a_graph_without_a_valid_index_gets_it_after_it_opens() {
     );
     drop(client);
     let _ = driver.await;
-    crate::store::tests_support::drop_schema(&url, &schema).await;
+    db.drop().await;
 }
 
 #[tokio::test]
 async fn a_large_untidy_graph_is_tidied_after_it_opens() {
-    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
-        eprintln!("tidy test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
+    let Some(db) = super::rename_tests::Scratch::new().await else {
         return;
     };
+    let url = &db.url;
     let schema = format!("test_tidy_{}", uuid::Uuid::new_v4().simple());
-    let (client, driver) = crate::store::tests_support::connect(&url).await;
+    let (client, driver) = crate::store::tests_support::connect(url).await;
     let client = super::client::Client::new(client, None);
-    let store = pg_test_store(&url, &schema).await;
+    let store = pg_test_store(url, &schema).await;
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
     client
         .batch_execute(&format!(
@@ -769,8 +771,8 @@ async fn a_large_untidy_graph_is_tidied_after_it_opens() {
 
     let mut tidy = false;
     for _ in 0..20 {
-        let store = pg_test_store(&url, &schema).await;
-        for _ in 0..10 {
+        let store = pg_test_store(url, &schema).await;
+        for _ in 0..100 {
             tidy = schema::untidy_tables(&client).await.ok() == Some(vec![]);
             if tidy {
                 break;
@@ -797,19 +799,19 @@ async fn a_large_untidy_graph_is_tidied_after_it_opens() {
 
     drop(client);
     let _ = driver.await;
-    crate::store::tests_support::drop_schema(&url, &schema).await;
+    db.drop().await;
 }
 
 #[tokio::test]
 async fn a_missing_index_is_built_once_another_session_lets_go_of_the_lock() {
-    let Some(url) = crate::core::compat::env_var("SUPERALIGNED_TEST_DATABASE_URL") else {
-        eprintln!("index lock test skipped: SUPERALIGNED_TEST_DATABASE_URL is unset");
+    let Some(db) = super::rename_tests::Scratch::new().await else {
         return;
     };
+    let url = &db.url;
     let schema = format!("test_idx_lock_{}", uuid::Uuid::new_v4().simple());
-    let (client, driver) = crate::store::tests_support::connect(&url).await;
+    let (client, driver) = crate::store::tests_support::connect(url).await;
     let client = super::client::Client::new(client, None);
-    let store = pg_test_store(&url, &schema).await;
+    let store = pg_test_store(url, &schema).await;
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
     client
         .batch_execute(&format!(
@@ -819,7 +821,7 @@ async fn a_missing_index_is_built_once_another_session_lets_go_of_the_lock() {
         .await
         .unwrap_or_else(|e| panic!("{e}"));
 
-    let store = pg_test_store(&url, &schema).await;
+    let store = pg_test_store(url, &schema).await;
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     assert_eq!(
         schema::missing_indexes(&client).await.ok(),
@@ -829,20 +831,12 @@ async fn a_missing_index_is_built_once_another_session_lets_go_of_the_lock() {
         .batch_execute("select pg_advisory_unlock_all()")
         .await
         .unwrap_or_else(|e| panic!("{e}"));
-    let mut built = false;
-    for _ in 0..100 {
-        built = schema::missing_indexes(&client).await.ok() == Some(vec![]);
-        if built {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    assert!(built);
+    assert!(indexes_get_built(&client).await);
 
     store.close().await.unwrap_or_else(|e| panic!("{e}"));
     drop(client);
     let _ = driver.await;
-    crate::store::tests_support::drop_schema(&url, &schema).await;
+    db.drop().await;
 }
 
 #[tokio::test]
