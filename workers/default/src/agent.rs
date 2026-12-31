@@ -4573,6 +4573,83 @@ echo '{"type":"result","result":"Done."}'
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn a_lost_save_counts_only_for_its_own_run() {
+        let up = up().await;
+        let http = aclp_hooks::http::client().unwrap_or_else(|e| panic!("{e}"));
+        let kind = HarnessKind::ClaudeCode;
+        let run = async |answer: &str| {
+            let dir = program("agent", PROGRAM);
+            let provider = InferenceProvider::Harness {
+                kind,
+                model: None,
+                bin: Some(dir.join("agent").to_string_lossy().into_owned()),
+            };
+            let agent =
+                Agent::new(provider, up.clone(), BTreeMap::new()).unwrap_or_else(|e| panic!("{e}"));
+            let asks = [
+                ask("tools/list", ""),
+                ask("tools/call", answer),
+                ask("tools/list", "late"),
+            ];
+            let asked = ask_relay(&http, kind, &dir, &asks);
+            let (res, ()) = tokio::join!(agent.run("g", "source", "text"), asked);
+            let _ = std::fs::remove_dir_all(&dir);
+            res
+        };
+        let (lost, learned) = tokio::join!(run("down"), run("ok"));
+        assert!(lost.is_err_and(|e| e.contains("503")));
+        assert!(learned.is_ok(), "{learned:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_proxy_of_the_person_never_stands_before_the_memory_tools() {
+        const PERSON: &str = "SUPERALIGNED_TEST_PERSON";
+        const NAME: &str =
+            "agent::tests::a_proxy_of_the_person_never_stands_before_the_memory_tools";
+        let proxy = "http://127.0.0.1:9";
+        if std::env::var_os(PERSON).is_none() {
+            let me = std::env::current_exe().unwrap_or_else(|e| panic!("{e}"));
+            for (own, want) in [
+                ("", "127.0.0.1"),
+                ("corp.example,localhost", "corp.example,localhost,127.0.0.1"),
+                ("*", "*"),
+            ] {
+                let out = aclp_hooks::process::command(&me)
+                    .args([NAME, "--exact", "--nocapture"])
+                    .env_remove("no_proxy")
+                    .env("NO_PROXY", own)
+                    .env("HTTP_PROXY", proxy)
+                    .env(PERSON, want)
+                    .output()
+                    .unwrap_or_else(|e| panic!("{e}"));
+                let said = String::from_utf8_lossy(&out.stdout);
+                assert!(said.contains("1 passed"), "{own}: {said}");
+            }
+            return;
+        }
+        let want = std::env::var(PERSON).unwrap_or_default();
+        let dir = program(
+            "agent",
+            r#"env >"$dir/env"; echo '{"type":"result","result":"Done."}'"#,
+        );
+        let bin = dir.join("agent").to_string_lossy().into_owned();
+        let kind = HarnessKind::ClaudeCode;
+        let res = spawn(kind, Some(&bin), None, &mcp(Some("key")), "hello", &dir).await;
+        assert!(res.is_ok(), "{res:?}");
+        let env = std::fs::read_to_string(dir.join("env")).unwrap_or_default();
+        for line in [
+            format!("HTTP_PROXY={proxy}"),
+            format!("NO_PROXY={want}"),
+            format!("no_proxy={want}"),
+        ] {
+            assert!(env.lines().any(|l| l == line), "{line}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn no_program_starts_while_the_memory_server_is_away() {
         let dir = program("agent", ">\"$dir/given\"\n");
         let bin = dir.join("agent").to_string_lossy().into_owned();
