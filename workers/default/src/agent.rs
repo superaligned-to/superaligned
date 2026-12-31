@@ -612,10 +612,14 @@ pub fn command(
                 "--mode",
                 "json",
                 "--no-session",
-                "--no-tools",
                 "--no-extensions",
-                "-e",
+                "--no-skills",
+                "--no-prompt-templates",
+                "--no-context-files",
+                "--tools",
             ])
+            .arg(TOOLS.join(","))
+            .arg("-e")
             .arg(&ext);
             if let Some(t) = token {
                 cmd.env(TOKEN_ENV, t);
@@ -2745,8 +2749,16 @@ mod tests {
 
         let (args, envs, dir) = built(HarnessKind::Pi, Some("secret-token-value"));
         assert_eq!(args[0], "pi");
-        assert!(args.contains(&"--no-tools".to_owned()));
-        assert!(args.contains(&"--no-extensions".to_owned()));
+        assert!(!args.contains(&"--no-tools".to_owned()));
+        assert_eq!(after(&args, "--tools"), TOOLS.join(","));
+        for off in [
+            "--no-extensions",
+            "--no-skills",
+            "--no-prompt-templates",
+            "--no-context-files",
+        ] {
+            assert!(args.contains(&off.to_owned()), "{off}");
+        }
         assert!(args.contains(&"--no-session".to_owned()));
         assert_eq!(after(&args, "--mode"), "json");
         let ext_path = after(&args, "-e");
