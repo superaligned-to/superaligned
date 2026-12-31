@@ -88,7 +88,7 @@ pub const CATALOG_STATEMENTS: [&str; 9] = [
 
 pub const ADVISORY_XACT_LOCK: &str = "select pg_advisory_xact_lock(hashtextextended($1, 0))";
 
-const TRY_ADVISORY_LOCK: &str = "select pg_try_advisory_lock(hashtextextended($1, 0))";
+pub(crate) const TRY_ADVISORY_LOCK: &str = "select pg_try_advisory_lock(hashtextextended($1, 0))";
 
 const ADVISORY_UNLOCK: &str = "select pg_advisory_unlock(hashtextextended($1, 0))";
 

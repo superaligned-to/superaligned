@@ -1845,6 +1845,8 @@ mod tests {
         revisions_delay: Duration,
         read_delay: Duration,
         reads: AtomicUsize,
+        asking: AtomicUsize,
+        most_asking: AtomicUsize,
     }
 
     impl SlowRevisions {
@@ -1858,6 +1860,8 @@ mod tests {
                 revisions_delay,
                 read_delay,
                 reads: AtomicUsize::new(0),
+                asking: AtomicUsize::new(0),
+                most_asking: AtomicUsize::new(0),
             })
         }
     }
@@ -1923,9 +1927,12 @@ mod tests {
             self.inner.graph_revision().await
         }
         async fn revisions(&self) -> Result<(Option<String>, Option<i64>), StoreError> {
+            let asking = self.asking.fetch_add(1, Ordering::AcqRel) + 1;
+            self.most_asking.fetch_max(asking, Ordering::AcqRel);
             if !self.revisions_delay.is_zero() {
                 tokio::time::sleep(self.revisions_delay).await;
             }
+            self.asking.fetch_sub(1, Ordering::AcqRel);
             self.inner.revisions().await
         }
         async fn graph_stats(&self) -> Result<crate::core::graph::types::GraphStats, StoreError> {
@@ -1961,7 +1968,6 @@ mod tests {
         assert_eq!(slow.reads.load(Ordering::Acquire), 1);
 
         let k = 8usize;
-        let fresh_started = std::time::Instant::now();
         let mut set = tokio::task::JoinSet::new();
         for _ in 0..k {
             let (p, slow) = (Arc::clone(&p), Arc::clone(&slow));
@@ -1974,15 +1980,15 @@ mod tests {
                     .unwrap_or_else(|e| panic!("{e}")),
             );
         }
-        let fresh_elapsed = fresh_started.elapsed();
         for got in &fresh_got {
             assert!(Arc::ptr_eq(&first, got));
             assert_eq!(got.rev, first.rev);
         }
         assert_eq!(slow.reads.load(Ordering::Acquire), 1);
-        assert!(
-            fresh_elapsed < Duration::from_millis(300),
-            "fresh concurrent gets serialized: {fresh_elapsed:?}"
+        assert_eq!(
+            slow.most_asking.swap(0, Ordering::AcqRel),
+            k,
+            "fresh concurrent gets serialized"
         );
 
         slow.reads.store(0, Ordering::Release);
@@ -1990,7 +1996,6 @@ mod tests {
             .inner
             .write_memory(mem("mem-000000a2", "team", "beta", "svc"))
             .await);
-        let stale_started = std::time::Instant::now();
         let mut set2 = tokio::task::JoinSet::new();
         for _ in 0..k {
             let (p, slow) = (Arc::clone(&p), Arc::clone(&slow));
@@ -2003,7 +2008,6 @@ mod tests {
                     .unwrap_or_else(|e| panic!("{e}")),
             );
         }
-        let stale_elapsed = stale_started.elapsed();
         let rebuilt = &stale_got[0];
         assert!(has(rebuilt, "mem-000000a2"));
         assert!(!Arc::ptr_eq(&first, rebuilt));
@@ -2016,9 +2020,10 @@ mod tests {
             1,
             "concurrent stale gets should share a single rebuild"
         );
-        assert!(
-            stale_elapsed < Duration::from_millis(450),
-            "stale concurrent gets serialized rebuilds: {stale_elapsed:?}"
+        assert_eq!(
+            slow.most_asking.load(Ordering::Acquire),
+            k,
+            "stale concurrent gets serialized"
         );
 
         slow.reads.store(0, Ordering::Release);
