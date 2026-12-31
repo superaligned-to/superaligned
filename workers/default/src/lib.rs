@@ -27,6 +27,10 @@ pub mod scrub;
 pub mod space;
 pub mod usefulness;
 
+#[cfg(all(test, unix))]
+#[path = "../tests/fake/mod.rs"]
+mod fake;
+
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::io::Read as _;

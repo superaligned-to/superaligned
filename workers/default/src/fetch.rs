@@ -1653,15 +1653,10 @@ mod tests {
 
     #[cfg(unix)]
     fn program(name: &str, body: &str) -> (PathBuf, String) {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let dir = std::env::temp_dir().join(format!("sa-fetch-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
         let bin = dir.join(name);
-        std::fs::write(&bin, format!("#!/bin/sh\ndir=$(dirname \"$0\")\n{body}"))
-            .unwrap_or_else(|e| panic!("{e}"));
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
-            .unwrap_or_else(|e| panic!("{e}"));
+        crate::fake::program(&bin, &format!("#!/bin/sh\ndir=$(dirname \"$0\")\n{body}"));
         (dir, bin.to_string_lossy().into_owned())
     }
 

@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+#[cfg(unix)]
+mod fake;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -2217,8 +2220,6 @@ async fn document_with_passes_explicit_agent_and_session_surfaces_delivered_play
 #[cfg(unix)]
 #[tokio::test]
 async fn antigravity_probe_uses_stream_json_stdin_without_bare_p_flag_and_surfaces_result_errors() {
-    use std::os::unix::fs::PermissionsExt;
-
     let router = Router::new()
         .route(
             "/mcp",
@@ -2270,9 +2271,7 @@ async fn antigravity_probe_uses_stream_json_stdin_without_bare_p_flag_and_surfac
         "printf '%s\\n' '{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"tool\",\"state\":\"DONE\",\"tool_name\":\"schema_get\"}}'\n",
         "printf '%s\\n' '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"ok\"}}'\n"
     );
-    std::fs::write(&ok_bin, ok_script).unwrap_or_else(|e| panic!("write script: {e}"));
-    std::fs::set_permissions(&ok_bin, std::fs::Permissions::from_mode(0o755))
-        .unwrap_or_else(|e| panic!("chmod: {e}"));
+    fake::program(&ok_bin, ok_script);
 
     let cfg_ok = WorkerConfig {
         server_url: base_url.clone(),
@@ -2324,9 +2323,7 @@ async fn antigravity_probe_uses_stream_json_stdin_without_bare_p_flag_and_surfac
         "printf '%s\\n' '{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"invalid model selection\"}}'\n",
         "exit 0\n"
     );
-    std::fs::write(&err_bin, err_script).unwrap_or_else(|e| panic!("write err script: {e}"));
-    std::fs::set_permissions(&err_bin, std::fs::Permissions::from_mode(0o755))
-        .unwrap_or_else(|e| panic!("chmod: {e}"));
+    fake::program(&err_bin, err_script);
 
     let mut cfg_err = cfg_ok;
     cfg_err.provider = InferenceProvider::Harness {

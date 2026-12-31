@@ -1,3 +1,6 @@
+#[cfg(unix)]
+mod fake;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -301,8 +304,6 @@ async fn the_graph_tools_client_shares_the_session() {
 #[cfg(unix)]
 #[tokio::test]
 async fn an_agent_never_sees_the_session_and_goes_on_after_a_new_login() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     use superaligned_worker::buffer::Buffer;
     use superaligned_worker::config::{HarnessKind, InferenceProvider};
     use superaligned_worker::{Worker, flush};
@@ -321,9 +322,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     cloud.accept("first");
     sign_in(&home, &url, "first", now_secs() + 3600);
     let bin = home.join("claude");
-    std::fs::write(&bin, AGENT).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
-        .unwrap_or_else(|e| panic!("{e}"));
+    fake::program(&bin, AGENT);
     let mut cfg = config(&home);
     cfg.provider = InferenceProvider::Harness {
         kind: HarnessKind::ClaudeCode,
@@ -685,8 +684,6 @@ mod learning {
     #[cfg(unix)]
     #[tokio::test]
     async fn the_stored_problem_names_the_provider_and_holds_no_agent_output() {
-        use std::os::unix::fs::PermissionsExt as _;
-
         use superaligned_worker::config::HarnessKind;
 
         for (script, exit) in [
@@ -698,10 +695,7 @@ mod learning {
         ] {
             let mut s = Setup::new().await;
             let bin = s.home.join("claude");
-            std::fs::write(&bin, format!("#!/bin/sh\n{script}\n"))
-                .unwrap_or_else(|e| panic!("{e}"));
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
-                .unwrap_or_else(|e| panic!("{e}"));
+            crate::fake::program(&bin, &format!("#!/bin/sh\n{script}\n"));
             let mut cfg = s.cfg.clone();
             cfg.token = Bearer::None;
             cfg.provider = InferenceProvider::Harness {

@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+#[cfg(unix)]
+mod fake;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -434,8 +437,6 @@ async fn sessions_wait_while_the_network_is_away_and_are_learned_after_it() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_session_waits_for_a_limit_the_network_or_a_sign_in_of_the_agent() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let url = spawn(&Mock::default(), Vec::new()).await;
     for (says, told) in [
         (
@@ -455,16 +456,11 @@ async fn a_session_waits_for_a_limit_the_network_or_a_sign_in_of_the_agent() {
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
         let bin = dir.join("claude");
         let runs = dir.join("runs");
-        std::fs::write(
-            &bin,
-            format!(
-                "#!/bin/sh\necho run >> '{}'\ncat > /dev/null\necho \"{says}\" >&2\nexit 1\n",
-                runs.display()
-            ),
-        )
-        .unwrap_or_else(|e| panic!("{e}"));
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
-            .unwrap_or_else(|e| panic!("{e}"));
+        let text = format!(
+            "#!/bin/sh\necho run >> '{}'\ncat > /dev/null\necho \"{says}\" >&2\nexit 1\n",
+            runs.display()
+        );
+        fake::program(&bin, &text);
         let provider = InferenceProvider::Harness {
             kind: HarnessKind::ClaudeCode,
             model: None,
@@ -496,8 +492,6 @@ async fn a_session_waits_for_a_limit_the_network_or_a_sign_in_of_the_agent() {
 
 #[cfg(unix)]
 fn with_agent(url: &str, sessions: &[(&str, &str)]) -> (PathBuf, Buffer, Worker) {
-    use std::os::unix::fs::PermissionsExt as _;
-
     const AGENT: &str = r#"#!/bin/sh
 text=$(cat)
 dir=$(dirname "$0")
@@ -517,9 +511,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     let dir = tmp();
     std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
     let bin = dir.join("claude");
-    std::fs::write(&bin, AGENT).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
-        .unwrap_or_else(|e| panic!("{e}"));
+    fake::program(&bin, AGENT);
     let provider = InferenceProvider::Harness {
         kind: HarnessKind::ClaudeCode,
         model: None,
@@ -766,8 +758,6 @@ async fn a_model_learns_each_part_of_a_session_for_its_own_space() {
 #[cfg(unix)]
 #[tokio::test]
 async fn an_agent_cli_gets_the_relay_and_not_the_server() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     const AGENT: &str = r#"#!/bin/sh
 cat >/dev/null
 dir=$(dirname "$0")
@@ -783,9 +773,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     let dir = tmp();
     std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
     let bin = dir.join("claude");
-    std::fs::write(&bin, AGENT).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
-        .unwrap_or_else(|e| panic!("{e}"));
+    fake::program(&bin, AGENT);
     let provider = InferenceProvider::Harness {
         kind: HarnessKind::ClaudeCode,
         model: None,

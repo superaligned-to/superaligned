@@ -132,7 +132,6 @@ async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
 #[cfg(all(test, unix))]
 mod tests {
     use std::collections::BTreeMap;
-    use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
     use axum::routing::post;
@@ -222,9 +221,7 @@ mod tests {
 
         let write_script = |name: &str, body: &str| -> String {
             let p = dir.join(name);
-            std::fs::write(&p, body).unwrap_or_else(|e| panic!("{e}"));
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755))
-                .unwrap_or_else(|e| panic!("{e}"));
+            crate::fake::program(&p, body);
             p.to_string_lossy().into_owned()
         };
 

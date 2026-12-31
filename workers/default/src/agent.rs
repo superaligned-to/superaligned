@@ -4137,21 +4137,13 @@ mod tests {
 
     #[cfg(unix)]
     fn program(name: &str, script: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = std::env::temp_dir().join(format!(
             "superaligned-{name}-ut-{}",
             uuid::Uuid::new_v4().simple()
         ));
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        let text = dir.join("text");
-        std::fs::write(&text, format!("#!/bin/sh\ndir=$(dirname \"$0\")\n{script}"))
-            .and_then(|()| std::fs::set_permissions(&text, std::fs::Permissions::from_mode(0o755)))
-            .unwrap_or_else(|e| panic!("{e}"));
-        let copied = aclp_hooks::process::command("cp")
-            .args([&text, &dir.join(name)])
-            .status();
-        assert!(copied.is_ok_and(|s| s.success()));
+        let text = format!("#!/bin/sh\ndir=$(dirname \"$0\")\n{script}");
+        crate::fake::program(&dir.join(name), &text);
         dir
     }
 
