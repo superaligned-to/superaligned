@@ -19,7 +19,7 @@ const CHANGED_EDGES: &str = "with changed as (\
 select id from edges where revision_from > $1 and revision_from <= $2 \
 union select id from edges where revision_to > $1 and revision_to <= $2\
 ), \
-page as (select id from changed order by id collate \"C\" limit $3 offset $4) \
+page as (select id from changed where $5::text is null or id collate \"C\" > $5 order by id collate \"C\" limit $3 offset $4) \
 select e.id, e.type, e.src, e.dst, e.properties::text, e.valid_at, e.invalid_at, e.provenance::text, page.id as changed_id \
 from page left join edges e on e.id = page.id and e.revision_from between 0 and $2 \
 and (e.revision_to is null or e.revision_to < 0 or e.revision_to > $2) \
@@ -354,9 +354,10 @@ impl PostgresStorage {
         rev: i64,
         limit: usize,
         offset: usize,
+        after: Option<&str>,
     ) -> Result<Changes<Edge>, StoreError> {
         self.backend
-            .changes_between(CHANGED_EDGES, edge_of, [since, rev], limit, offset)
+            .changes_between(CHANGED_EDGES, edge_of, [since, rev], limit, offset, after)
             .await
     }
 

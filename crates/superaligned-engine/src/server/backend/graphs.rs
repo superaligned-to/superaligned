@@ -1095,29 +1095,34 @@ pub(super) async fn handle(b: &ServiceBackend, c: &Call<'_>) -> Option<Result<Ou
                 let revision = parse_revision_param(c.url.get("revision"))?;
                 let limit = parse_limit_param(c.url.get("limit"))?;
                 let offset = parse_offset_param(c.url.get("offset"))?;
+                let after = c.url.get("after").filter(|id| !id.is_empty());
                 let svc = b.graph_service(graph_name).await?;
                 let st = svc.storage();
                 let cur = checked_revision(st, revision).await?;
                 let rev = revision.unwrap_or(cur);
-                let (rows, removed, has_more): (Vec<Value>, _, _) = match kind {
+                let (rows, removed, next_after): (Vec<Value>, _, _) = match kind {
                     "nodes" => st
-                        .changed_nodes(since, rev, limit, offset)
+                        .changed_nodes(since, rev, limit, offset, after)
                         .await
-                        .map(|c| (c.rows.iter().map(node_json).collect(), c.removed, c.has_more)),
+                        .map(|c| (c.rows.iter().map(node_json).collect(), c.removed, c.next_after)),
                     "edges" => st
-                        .changed_edges(since, rev, limit, offset)
+                        .changed_edges(since, rev, limit, offset, after)
                         .await
-                        .map(|c| (c.rows.iter().map(edge_json).collect(), c.removed, c.has_more)),
+                        .map(|c| (c.rows.iter().map(edge_json).collect(), c.removed, c.next_after)),
                     _ => return Err(Fail::range("kind must be nodes or edges")),
                 }
                 .map_err(|e| fault(Fault::from(e)))?;
-                Ok(Out::Json(json!({
+                let mut out = json!({
                     "graph": graph_name,
                     "revision": rev,
                     kind: rows,
                     "removed": removed,
-                    "has_more": has_more,
-                })))
+                    "has_more": next_after.is_some(),
+                });
+                if let Some(id) = next_after {
+                    out["next_after"] = Value::String(id);
+                }
+                Ok(Out::Json(out))
             }
             .await
         }

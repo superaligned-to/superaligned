@@ -783,7 +783,7 @@ async fn a_reader_that_follows_the_changes_ends_with_the_same_graph() {
     assert!(ok(storage.erase_node(&bob.id).await));
     let rev = ok(storage.revision().await);
 
-    let all = ok(storage.changed_nodes(since, rev, 10, 0).await);
+    let all = ok(storage.changed_nodes(since, rev, 10, 0, None).await);
     let ids = |rows: &[Node]| rows.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
     let sorted = |mut ids: Vec<String>| {
         ids.sort();
@@ -801,27 +801,27 @@ async fn a_reader_that_follows_the_changes_ends_with_the_same_graph() {
         all.removed,
         sorted(vec![bob.id.clone(), cat.id.clone(), brief.id.clone()])
     );
-    assert!(!all.has_more);
+    assert!(all.next_after.is_none());
 
     let mut paged = (Vec::new(), Vec::new());
     for offset in [0, 2, 4] {
-        let page = ok(storage.changed_nodes(since, rev, 2, offset).await);
-        assert_eq!(page.has_more, offset < 4);
+        let page = ok(storage.changed_nodes(since, rev, 2, offset, None).await);
+        assert_eq!(page.next_after.is_some(), offset < 4);
         paged.0.extend(ids(&page.rows));
         paged.1.extend(page.removed);
     }
     assert_eq!(paged, (ids(&all.rows), all.removed));
 
-    let edges = ok(storage.changed_edges(since, rev, 10, 0).await);
+    let edges = ok(storage.changed_edges(since, rev, 10, 0, None).await);
     assert!(edges.rows.is_empty());
     assert_eq!(edges.removed, vec![gone.id.clone()]);
-    let first = ok(storage.changed_edges(0, since, 10, 0).await);
+    let first = ok(storage.changed_edges(0, since, 10, 0, None).await);
     assert_eq!(
         first.rows.iter().map(|e| &e.id).collect::<Vec<_>>(),
         [&gone.id]
     );
 
-    let quiet = ok(storage.changed_nodes(rev, rev, 10, 0).await);
-    assert!(quiet.rows.is_empty() && quiet.removed.is_empty() && !quiet.has_more);
+    let quiet = ok(storage.changed_nodes(rev, rev, 10, 0, None).await);
+    assert!(quiet.rows.is_empty() && quiet.removed.is_empty() && quiet.next_after.is_none());
     finish(&url, &schema, store).await;
 }

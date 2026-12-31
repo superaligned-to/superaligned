@@ -1,5 +1,7 @@
 #![recursion_limit = "256"]
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 use superaligned_engine::core::access::token_hash;
 use superaligned_engine::core::compat::Env;
@@ -2329,6 +2331,269 @@ async fn old_ontology_routes_fields_tools_and_scope_still_work() {
         assert_eq!(got["error"]["message"], conflict, "{name}: {got}");
         assert_eq!(got["error"]["data"]["code"], "invalid_request");
     }
+
+    live.stop().await;
+}
+
+struct Held {
+    nodes: BTreeMap<String, Value>,
+    edges: BTreeMap<String, Value>,
+    revision: u64,
+}
+
+async fn get_ok(port: u16, target: &str) -> Value {
+    let (st, v, _) = req(port, "GET", target, None, None).await;
+    assert_eq!(st, 200, "{target}: {v}");
+    v
+}
+
+async fn post_ok(port: u16, target: &str, body: Value) -> Value {
+    let (st, v, _) = req(port, "POST", target, Some(&body), None).await;
+    assert_eq!(st, 200, "{target}: {v}");
+    v
+}
+
+async fn apply_ok(port: u16, operations: Value) -> Vec<String> {
+    let body = json!({ "operations": operations });
+    let v = post_ok(port, "/v1/graphs/default/apply", body).await;
+    v["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| r["id"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+fn rows_of(v: &Value) -> Vec<Value> {
+    v.as_array().cloned().unwrap_or_default()
+}
+
+fn text_of(v: &Value) -> String {
+    v.as_str().unwrap_or_else(|| panic!("{v}")).to_owned()
+}
+
+async fn list_at(port: u16, kind: &str, revision: u64) -> BTreeMap<String, Value> {
+    let mut out = BTreeMap::new();
+    let mut offset = 0;
+    loop {
+        let target =
+            format!("/v1/graphs/default/{kind}?revision={revision}&limit=4&offset={offset}");
+        let page = get_ok(port, &target).await;
+        assert_eq!(page["revision"], revision, "{page}");
+        for row in rows_of(&page[kind]) {
+            out.insert(text_of(&row["id"]), row);
+        }
+        let Some(next) = page["next_offset"].as_u64() else {
+            return out;
+        };
+        offset = next;
+    }
+}
+
+async fn full_load(port: u16) -> Held {
+    let stats = get_ok(port, "/v1/graphs/default/stats").await;
+    let revision = stats["revision"].as_u64().unwrap_or_default();
+    Held {
+        nodes: list_at(port, "nodes", revision).await,
+        edges: list_at(port, "edges", revision).await,
+        revision,
+    }
+}
+
+async fn catch_up(port: u16, held: &mut Held) -> (BTreeMap<String, Value>, Vec<String>) {
+    let mut changed = BTreeMap::new();
+    let mut gone = Vec::new();
+    let mut revision = String::new();
+    for kind in ["nodes", "edges"] {
+        let mut after = String::new();
+        loop {
+            let target = format!(
+                "/v1/internal/graphs/default/changes?kind={kind}&since={}&limit=3{revision}{after}",
+                held.revision
+            );
+            let page = get_ok(port, &target).await;
+            revision = format!("&revision={}", page["revision"]);
+            let copy = if kind == "nodes" {
+                &mut held.nodes
+            } else {
+                &mut held.edges
+            };
+            for row in rows_of(&page[kind]) {
+                changed.insert(text_of(&row["id"]), row.clone());
+                copy.insert(text_of(&row["id"]), row);
+            }
+            for id in rows_of(&page["removed"]) {
+                copy.remove(&text_of(&id));
+                gone.push(text_of(&id));
+            }
+            let Some(next) = page["next_after"].as_str() else {
+                assert_eq!(page["has_more"], false, "{page}");
+                break;
+            };
+            after = format!("&after={next}");
+        }
+    }
+    held.edges.retain(|_, e| {
+        ![&e["from"], &e["to"], &e["properties"]["origin"]]
+            .iter()
+            .any(|id| id.as_str().is_some_and(|id| gone.iter().any(|g| g == id)))
+    });
+    let full = full_load(port).await;
+    assert_eq!(held.nodes, full.nodes);
+    assert_eq!(held.edges, full.edges);
+    assert!(
+        gone.iter()
+            .all(|id| !full.nodes.contains_key(id) && !full.edges.contains_key(id))
+    );
+    held.revision = full.revision;
+    (changed, gone)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_copy_plus_the_changes_equals_a_full_load() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let first = apply_ok(
+        port,
+        json!([
+            {"op": "add_node", "ref_id": "t", "type": "turn", "properties": {"session": "s", "content": "cited turn"}},
+            {"op": "add_node", "type": "turn", "properties": {"session": "s", "content": "turn that nothing cites"}},
+            {"op": "add_node", "ref_id": "ann", "type": "person", "properties": {"name": "Ann"}},
+            {"op": "add_node", "ref_id": "atlas", "type": "project", "properties": {"name": "Atlas"}},
+            {"op": "add_edge", "type": "depends_on", "from": "ann", "to": "atlas"},
+            {"op": "write", "ref_id": "queue", "content": "Atlas uses redis as its job queue", "category": "fact", "entity_ref": "Atlas", "structured_attributes": {"job_queue": "redis"}, "valid_at": "2026-01-01T00:00:00Z"},
+            {"op": "write", "ref_id": "office", "content": "The Atlas office opens at eight", "category": "fact", "entity_ref": "office_hours"},
+            {"op": "write", "ref_id": "secret", "content": "The Atlas vault is in room nine", "category": "fact", "entity_ref": "vault_room"},
+            {"op": "add_edge", "type": "source", "from": "secret", "to": "t"},
+            {"op": "add_edge", "type": "co_occurs", "from": "queue", "to": "office"}
+        ]),
+    )
+    .await;
+    let (person, depends_on, queue, office, secret) =
+        (&first[2], &first[4], &first[5], &first[6], &first[7]);
+
+    let mut held = full_load(port).await;
+    assert!(!held.nodes.is_empty() && !held.edges.is_empty());
+    let (changed, gone) = catch_up(port, &mut held).await;
+    assert!(changed.is_empty() && gone.is_empty());
+
+    let start = held.revision;
+    let written = apply_ok(
+        port,
+        json!([
+            {"op": "write", "content": "Atlas ships on Fridays", "category": "fact", "entity_ref": "Atlas"},
+            {"op": "write", "content": "Atlas stores its files in Lisbon", "category": "fact", "entity_ref": "file_store"}
+        ]),
+    )
+    .await;
+    assert_eq!(list_at(port, "nodes", start).await, held.nodes);
+    assert_eq!(list_at(port, "edges", start).await, held.edges);
+    let (changed, _) = catch_up(port, &mut held).await;
+    assert!(written.iter().all(|id| changed.contains_key(id)));
+
+    let newer = apply_ok(
+        port,
+        json!([
+            {"op": "write", "content": "Atlas uses postgres as its job queue", "category": "fact", "entity_ref": "Atlas", "structured_attributes": {"job_queue": "postgres"}, "valid_at": "2026-06-01T00:00:00Z", "condition": "supersede_by_key"}
+        ]),
+    )
+    .await;
+    let (changed, gone) = catch_up(port, &mut held).await;
+    assert_eq!(
+        changed[queue]["properties"]["supersededBy"], newer[0],
+        "{changed:?}"
+    );
+    assert!(changed[queue]["invalid_at"].is_string(), "{changed:?}");
+    assert!(!gone.contains(queue));
+
+    apply_ok(
+        port,
+        json!([{"op": "retract", "target_id": office, "cause": "direct", "reason": "it closed"}]),
+    )
+    .await;
+    let (changed, gone) = catch_up(port, &mut held).await;
+    assert!(changed[office]["invalid_at"].is_string(), "{changed:?}");
+    assert!(!gone.contains(office));
+
+    apply_ok(
+        port,
+        json!([{"op": "set_edge", "id": depends_on, "type": "depends_on", "from": person, "to": first[3], "properties": {"role": "lead"}}]),
+    )
+    .await;
+    let (changed, _) = catch_up(port, &mut held).await;
+    assert_eq!(changed[depends_on]["properties"]["role"], "lead");
+
+    let target = format!("/v1/graphs/default/nodes/{secret}");
+    let (st, v, _) = req(port, "DELETE", &target, None, None).await;
+    assert_eq!(st, 200, "{v}");
+    let (_, gone) = catch_up(port, &mut held).await;
+    assert!(gone.contains(secret));
+
+    for end in [".", "!", ""] {
+        apply_ok(
+            port,
+            json!([{"op": "write", "content": format!("The team moves to Berlin on Monday{end}"), "category": "fact", "entity_ref": "team_move"}]),
+        )
+        .await;
+    }
+    catch_up(port, &mut held).await;
+    let merged = post_ok(port, "/v1/internal/graphs/default/consolidate", json!({})).await;
+    assert_eq!(merged["duplicateClustersMerged"], 1, "{merged}");
+    let (changed, _) = catch_up(port, &mut held).await;
+    assert!(!changed.is_empty());
+
+    let cleaned = post_ok(port, "/v1/graphs/default/gc", json!({"dry_run": false})).await;
+    assert_eq!(cleaned["co_occurs_edges_removed"], 1, "{cleaned}");
+    let (_, gone) = catch_up(port, &mut held).await;
+    assert!(gone.contains(&first[1]) && gone.contains(&first[9]));
+
+    apply_ok(
+        port,
+        json!([{"op": "close_node", "id": person}, {"op": "add_node", "type": "person", "properties": {"name": "Bob"}}]),
+    )
+    .await;
+    let (_, gone) = catch_up(port, &mut held).await;
+    assert!(gone.contains(person) && gone.contains(depends_on));
+
+    live.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_node_erased_between_two_pages_of_changes_hides_no_other_node() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let people: Vec<Value> = (0..5)
+        .map(|n| json!({"op": "add_node", "type": "person", "properties": {"name": format!("Person {n}")}}))
+        .collect();
+    let mut ids = apply_ok(port, json!(people)).await;
+    ids.sort();
+
+    let base = "/v1/internal/graphs/default/changes?since=0&limit=2";
+    let first = get_ok(port, base).await;
+    let mut seen: Vec<String> = rows_of(&first["nodes"])
+        .iter()
+        .map(|n| text_of(&n["id"]))
+        .collect();
+    assert_eq!(seen, ids[..2]);
+    let target = format!("/v1/graphs/default/nodes/{}", ids[0]);
+    let (st, v, _) = req(port, "DELETE", &target, None, None).await;
+    assert_eq!(st, 200, "{v}");
+
+    let mut page = first;
+    while page["has_more"] == true {
+        let after = seen.last().unwrap_or_else(|| panic!("{page}"));
+        assert_eq!(page["next_after"], json!(after));
+        page = get_ok(
+            port,
+            &format!("{base}&revision={}&after={after}", page["revision"]),
+        )
+        .await;
+        assert!(page["nodes"].as_array().is_some_and(|n| !n.is_empty()));
+        seen.extend(rows_of(&page["nodes"]).iter().map(|n| text_of(&n["id"])));
+        assert!(seen.len() <= ids.len(), "{seen:?}");
+    }
+    assert_eq!(seen, ids);
+    assert!(page.get("next_after").is_none(), "{page}");
 
     live.stop().await;
 }

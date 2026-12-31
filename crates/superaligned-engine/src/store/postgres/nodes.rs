@@ -143,7 +143,7 @@ select id from nodes where revision_from > $1 and revision_from <= $2 \
 union select id from nodes where revision_to > $1 and revision_to <= $2 \
 union select id from node_tombstones where erased_at_revision > $1 and erased_at_revision <= $2\
 ), \
-page as (select id from changed order by id collate \"C\" limit $3 offset $4) \
+page as (select id from changed where $5::text is null or id collate \"C\" > $5 order by id collate \"C\" limit $3 offset $4) \
 select n.id, n.type, n.properties::text, n.content, n.valid_at, n.invalid_at, n.provenance::text, page.id as changed_id \
 from page left join nodes n on n.id = page.id and n.revision_from between 0 and $2 \
 and (n.revision_to is null or n.revision_to < 0 or n.revision_to > $2) \
@@ -159,7 +159,7 @@ const AT_REVISION: &str = "revision_from >= 0 and revision_from <= $1 and (revis
 pub struct Changes<T> {
     pub rows: Vec<T>,
     pub removed: Vec<String>,
-    pub has_more: bool,
+    pub next_after: Option<String>,
 }
 
 pub(super) fn ordered_by_id(table: &str, columns: &str, conds: &str, page: &str) -> String {
@@ -181,6 +181,7 @@ impl Backend {
         [since, rev]: [i64; 2],
         limit: usize,
         offset: usize,
+        after: Option<&str>,
     ) -> Result<Changes<T>, StoreError> {
         let cap = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
         let skip = i64::try_from(offset).unwrap_or(i64::MAX);
@@ -188,13 +189,16 @@ impl Backend {
             .work_client()
             .await?
             .client()
-            .query(sql, &[&since, &rev, &cap, &skip])
+            .query(sql, &[&since, &rev, &cap, &skip, &after])
             .await
             .map_err(store_error)?;
         let mut out = Changes {
             rows: Vec::new(),
             removed: Vec::new(),
-            has_more: found.len() > limit,
+            next_after: found
+                .get(limit)
+                .and(found.iter().take(limit).next_back())
+                .map(|row| row.get("changed_id")),
         };
         for row in found.iter().take(limit) {
             if row.get::<_, Option<String>>(0).is_some() {
@@ -500,9 +504,10 @@ select id, revision_from from nodes where {} order by {order}id collate \"C\" li
         rev: i64,
         limit: usize,
         offset: usize,
+        after: Option<&str>,
     ) -> Result<Changes<Node>, StoreError> {
         self.backend
-            .changes_between(CHANGED_NODES, node_of, [since, rev], limit, offset)
+            .changes_between(CHANGED_NODES, node_of, [since, rev], limit, offset, after)
             .await
     }
 
