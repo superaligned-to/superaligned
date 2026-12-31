@@ -31,7 +31,8 @@ pub const TOOLS: [&str; 9] = [
     "emit_event",
 ];
 
-const REPEAT_AFTER: Duration = Duration::from_secs(1);
+pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(60);
+pub(crate) const REPEAT_AFTER: Duration = Duration::from_secs(1);
 const UNFINISHED: &str = "mcp batch: the program ended before the save was answered";
 
 #[derive(Clone, Debug, Default)]
@@ -156,7 +157,7 @@ impl Mcp {
     pub fn new(server_url: &str, token: Bearer) -> Result<Self, String> {
         let http = reqwest::Client::builder()
             .tls_backend_preconfigured(crate::tls_config())
-            .timeout(Duration::from_secs(60))
+            .timeout(ANSWER_WITHIN)
             .build()
             .map_err(|e| format!("build mcp http client: {e}"))?;
         Ok(Self {

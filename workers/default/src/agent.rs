@@ -63,6 +63,7 @@ const MAX_STDOUT_SNIPPET_CHARS: usize = 400;
 const MAX_STDERR_SNIPPET_CHARS: usize = 2_000;
 const MAX_ERROR_JSON_DEPTH: usize = 4;
 const RATE_LIMIT_TRIES: u32 = 10;
+const CLAUDE_WAITS_MS: u64 = 180_000;
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(300);
@@ -659,7 +660,7 @@ pub fn command(
     let mut cmd = aclp_hooks::process::tokio_command(&program);
     match kind {
         HarnessKind::ClaudeCode => {
-            let mut server = json!({"type": "http", "url": mcp_url});
+            let mut server = json!({"type": "http", "url": mcp_url, "timeout": CLAUDE_WAITS_MS});
             if let Some(t) = token {
                 server["headers"] = json!({"Authorization": format!("Bearer {t}")});
             }
@@ -3034,8 +3035,10 @@ mod tests {
         .unwrap_or_default();
         assert_eq!(
             cfg,
-            json!({"mcpServers": {"superaligned": {"type": "http", "url": "http://127.0.0.1:8787/mcp", "headers": {"Authorization": "Bearer tok"}}}})
+            json!({"mcpServers": {"superaligned": {"type": "http", "url": "http://127.0.0.1:8787/mcp", "timeout": 180_000, "headers": {"Authorization": "Bearer tok"}}}})
         );
+        let two_tries = crate::mcp::ANSWER_WITHIN * 2 + crate::mcp::REPEAT_AFTER;
+        assert!(two_tries < Duration::from_millis(180_000));
         assert!(!args.iter().any(|a| a.contains("tok\"") || a == "tok"));
         assert_eq!(env(&envs, "SUPERALIGNED_TOKEN"), Some(&None));
         assert_eq!(env(&envs, "SUPERALIGNED_WORKER_TOKEN"), Some(&None));
