@@ -40,6 +40,7 @@ pub const MAX_CHARS: usize = 24_000;
 pub const MAX_ROUNDS: usize = 24;
 pub const WRITE_NOW: &str = "You are almost out of tool rounds. Write what you found worth keeping with batch now, passing the session_key and agent you were given, then reply with one short line. If nothing is worth keeping, reply without calling tools.";
 const OWN_SERVER: &str = "superaligned_worker";
+const MAX_PATH_BYTES: usize = 4096;
 const PLASMA_KEY_ENV: &str = "PLASMA_GATEWAY_KEY";
 #[cfg(unix)]
 const TIED: &str = r#"exec 3<&0
@@ -469,22 +470,42 @@ fn normalize_windows_copilot_prompt<'a>(program: &Path, prompt: &'a str) -> Cow<
     }
 }
 
+fn ends_with_a_file(text: &str) -> bool {
+    let near = &text[text.floor_char_boundary(text.len().saturating_sub(MAX_PATH_BYTES))..];
+    near.match_indices('/').any(|(i, _)| {
+        let path = &near[i..];
+        Path::new(path).is_file() || Path::new(&path.replace('\\', "")).is_file()
+    })
+}
+
 fn without_pictures(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for line in text.split_inclusive('\n') {
-        let mut in_path = false;
-        let mut prev = ' ';
-        for (i, c) in line.char_indices() {
-            in_path |= c == '/' && !prev.is_alphanumeric() && prev != ':' && prev != '/';
-            prev = c;
-            out.push(c);
-            let is_picture = [".png", ".jpg", ".jpeg"].iter().any(|ext| {
-                line.get(i..i + ext.len())
-                    .is_some_and(|s| s.eq_ignore_ascii_case(ext))
-            });
-            if in_path && is_picture {
-                out.push(' ');
-            }
+    for (i, c) in text.char_indices() {
+        out.push(c);
+        let end = [".png", ".jpg", ".jpeg"].iter().find_map(|ext| {
+            let end = i + ext.len();
+            let is_same = text.get(i..end)?.eq_ignore_ascii_case(ext);
+            is_same.then_some(end)
+        });
+        if end.is_some_and(|end| ends_with_a_file(&text[..end])) {
+            out.push(' ');
+        }
+    }
+    out
+}
+
+fn in_recipe(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in json!(text).to_string().chars() {
+        match c {
+            '{'
+            | '\u{7f}'..='\u{9f}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{feff}'
+            | '\u{fffe}'
+            | '\u{ffff}' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            _ => out.push(c),
         }
     }
     out
@@ -501,9 +522,7 @@ fn goose_recipe(url: &str, token: Option<&str>, prompt: &str) -> String {
     if let Some(t) = token {
         server["headers"] = json!({"Authorization": format!("Bearer {t}")});
     }
-    let text = json!(without_pictures(prompt))
-        .to_string()
-        .replace('{', r"\u007b");
+    let text = in_recipe(&without_pictures(prompt));
     format!(
         r#"{{"version":"1.0.0","title":"{SERVER}","description":"{SERVER}","extensions":[{server}],"prompt":{text}}}"#
     )
@@ -3350,23 +3369,15 @@ mod tests {
                 "headers": {"Authorization": "Bearer tok"},
             }])
         );
+        let odd = "\u{7f}\u{80}\u{85}\u{9f}\u{2028}\u{2029}\u{feff}\u{fffe}\u{ffff}";
+        let text = format!("\0\u{1b}[31mé\u{a0}\u{1f600}{odd}");
+        let raw = goose_recipe("u", None, &text);
+        assert!(!raw.contains(|c| c < ' ' || odd.contains(c)), "{raw:?}");
+        assert!(raw.contains("é\u{a0}\u{1f600}"), "{raw:?}");
+        let recipe: Value = serde_json::from_str(&raw).unwrap_or_default();
+        assert_eq!(recipe["prompt"], text);
         let open: Value = serde_json::from_str(&goose_recipe("u", None, "a")).unwrap_or_default();
         assert_eq!(open["extensions"][0]["headers"], Value::Null);
-    }
-
-    #[test]
-    fn the_path_of_a_picture_is_broken_and_other_names_stay() {
-        for (text, want) in [
-            ("see /a/b.png here", "see /a/b. png here"),
-            ("\"/a b/c d.JPG\" '/x.jpeg'", "\"/a b/c d. JPG\" '/x. jpeg'"),
-            ("/a/b.png\nc.png", "/a/b. png\nc.png"),
-            ("icons/logo.png", "icons/logo.png"),
-            ("https://example.com/a.png", "https://example.com/a.png"),
-            ("/é.png é", "/é. png é"),
-            ("/a/b.txt", "/a/b.txt"),
-        ] {
-            assert_eq!(without_pictures(text), want);
-        }
     }
 
     #[test]
@@ -4081,6 +4092,47 @@ esac
                     assert!(args.is_empty(), "{args:?}");
                 }
             }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn goose_gets_no_path_of_a_picture_and_other_text_as_it_was() {
+        let dir = program(
+            "goose",
+            r#"while [ $# -gt 0 ]; do [ "$1" = --recipe ] && cp "$2" "$dir/recipe"; shift; done
+"#,
+        );
+        let bin = dir.join("goose").to_string_lossy().into_owned();
+        let at = dir.join("é b").to_string_lossy().into_owned();
+        std::fs::create_dir_all(&at).unwrap_or_else(|e| panic!("{e}"));
+        for name in ["c.PNG", "c.jpg", "c.jpeg", "c.txt"] {
+            std::fs::write(dir.join("é b").join(name), "").unwrap_or_else(|e| panic!("{e}"));
+        }
+        let escaped = at.replace(' ', r"\ ");
+        for (text, want) in [
+            (
+                format!("see {at}/c.PNG here"),
+                format!("see {at}/c. PNG here"),
+            ),
+            (format!("\"{at}/c.jpg\""), format!("\"{at}/c. jpg\"")),
+            (format!("'{at}/c.jpeg'"), format!("'{at}/c. jpeg'")),
+            (format!("{escaped}/c.PNG"), format!("{escaped}/c. PNG")),
+            (
+                format!("{at}/c.txt and assets/icon.PNG"),
+                format!("{at}/c.txt and assets/icon.PNG"),
+            ),
+            (
+                format!("{at}/gone.png https://example.com/a.png"),
+                format!("{at}/gone.png https://example.com/a.png"),
+            ),
+        ] {
+            let res = harness(HarnessKind::Goose, Some(&bin), None, &mcp(None), &text).await;
+            assert!(res.is_ok(), "{res:?}");
+            let raw = std::fs::read_to_string(dir.join("recipe")).unwrap_or_default();
+            let recipe: Value = serde_json::from_str(&raw).unwrap_or_default();
+            assert_eq!(recipe["prompt"], want);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
