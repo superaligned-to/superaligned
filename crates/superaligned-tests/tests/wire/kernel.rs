@@ -1445,3 +1445,94 @@ async fn a_repeat_gets_the_first_answer_after_the_memory_was_changed_closed_or_e
     }
     live.stop().await;
 }
+
+async fn refusal(port: u16, way: &str, body: &Value) -> Value {
+    if way == APPLY {
+        let res = req(port, None, "POST", APPLY, Some(body.clone())).await;
+        let answer: Value = serde_json::from_str(&res.body).unwrap_or_default();
+        return answer["error"]["code"].clone();
+    }
+    let args = json!({"name": way, "arguments": body});
+    mcp_raw(port, None, "tools/call", args).await["error"]["data"]["code"].clone()
+}
+
+#[tokio::test]
+async fn a_short_update_never_shares_its_answer_with_a_set_node() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let mut seen = Vec::new();
+    let mut wanted = Vec::new();
+    for way in ["batch", APPLY] {
+        for short_first in [true, false] {
+            let key = format!("{way} {short_first}");
+            let made = json!({"type": "person", "name": key});
+            let made = mcp_call(port, None, "entity_create", made).await;
+            let id = made["results"][0]["id"].as_str().unwrap_or_default();
+            let short = json!({"id": id, "type": "person", "idempotency_key": key});
+            let op = json!({"op": "set_node", "id": id, "type": "person"});
+            let bare = json!({"operations": [op], "idempotency_key": key});
+            let (first, second, props) = if short_first {
+                (("update", &short), (way, &bare), json!({"name": key}))
+            } else {
+                ((way, &bare), ("update", &short), json!({}))
+            };
+
+            assert_eq!(refusal(port, first.0, first.1).await, Value::Null, "{key}");
+            let code = refusal(port, second.0, second.1).await;
+            let node = format!("/v1/graphs/default/nodes/{id}");
+            let node = json_ok(port, None, "GET", &node, None).await;
+            seen.push((key.clone(), code, node["properties"].clone()));
+            wanted.push((key, json!("conflict"), props));
+        }
+    }
+    assert_eq!(seen, wanted);
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn a_short_correct_never_shares_its_answer_with_its_batch_form() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    for way in ["batch", APPLY] {
+        for short_first in [true, false] {
+            let key = format!("{way} {short_first}");
+            let made = json!({"content": format!("Ada {key} tea"), "type": "preference"});
+            let made = mcp_call(port, None, "remember", made).await;
+            let id = made["results"][0]["id"].as_str().unwrap_or_default();
+            let content = format!("Ada {key} coffee");
+            let short =
+                json!({"id": id, "content": content, "reason": "new", "idempotency_key": key});
+            let bare = json!({
+                "operations": [
+                    {
+                        "op": "write",
+                        "ref_id": "c1",
+                        "content": content,
+                        "origin": "explicit",
+                        "status": "active",
+                        "supersedes": [id],
+                        "supersession_cause": "correction",
+                        "retraction_reason": "new",
+                    },
+                    {"op": "add_edge", "type": "corrects", "from": "c1", "to": id},
+                ],
+                "idempotency_key": key,
+            });
+            let mut full = bare.clone();
+            full["operations"][0]["category"] = json!("preference");
+            let (first, second) = if short_first {
+                (("correct", &short), (way, &full))
+            } else {
+                ((way, &full), ("correct", &short))
+            };
+
+            assert_eq!(refusal(port, way, &bare).await, "invalid_request", "{key}");
+            assert_eq!(refusal(port, first.0, first.1).await, Value::Null, "{key}");
+            let before = saved(port).await;
+            assert_eq!(refusal(port, way, &bare).await, "invalid_request", "{key}");
+            assert_eq!(refusal(port, second.0, second.1).await, "conflict", "{key}");
+            assert_eq!(saved(port).await, before, "{key}");
+        }
+    }
+    live.stop().await;
+}

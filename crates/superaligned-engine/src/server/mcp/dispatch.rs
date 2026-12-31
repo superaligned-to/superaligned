@@ -1049,8 +1049,9 @@ async fn run_update<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_
         }
         let graph = graph.as_deref();
         let body = |op| apply_body(vec![Value::Object(op)], idempotency_key.clone(), None);
-        let asked = body(op.clone());
+        let mut asked = body(op.clone());
         if !left_out.is_empty() {
+            asked["left_out"] = json!(left_out);
             if let Some(answer) = backend.answered(principal, graph, &asked).await? {
                 return Ok(answer);
             }
