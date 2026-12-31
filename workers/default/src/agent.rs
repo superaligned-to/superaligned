@@ -472,6 +472,21 @@ fn normalize_windows_copilot_prompt<'a>(program: &Path, prompt: &'a str) -> Cow<
     }
 }
 
+fn without_mentions(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (i, c) in text.char_indices() {
+        out.push(c);
+        let mut next = text[i + c.len_utf8()..].chars();
+        let first = next.next();
+        let is_path = first.is_some_and(|n| "/\\~.\"'$%".contains(n));
+        let is_drive = first.is_some_and(|n| n.is_ascii_alphabetic()) && next.next() == Some(':');
+        if c == '@' && (is_path || is_drive) {
+            out.push(' ');
+        }
+    }
+    out
+}
+
 fn copilot_prompt<'a>(program: &Path, prompt: &'a str) -> Cow<'a, str> {
     #[cfg(windows)]
     {
@@ -702,7 +717,11 @@ pub fn command(
                 "--additional-mcp-config",
             ])
             .arg(format!("@{}", p.display()))
-            .args(["--allow-tool", SERVER]);
+            .args(["--allow-tool", SERVER, "--no-custom-instructions"])
+            .arg(format!(
+                "--available-tools={}",
+                TOOLS.map(|t| format!("{SERVER}-{t}")).join(",")
+            ));
         }
     }
     if let Some(m) = model {
@@ -1798,7 +1817,8 @@ async fn spawn_once(
     }
     if kind == HarnessKind::Copilot {
         let program = PathBuf::from(cmd.as_std().get_program());
-        let arg = copilot_prompt(&program, prompt);
+        let text = without_mentions(prompt);
+        let arg = copilot_prompt(&program, &text);
         cmd.arg("-p").arg(arg.as_ref());
     }
     let mut child = cmd.spawn().map_err(|e| format!("spawn {name}: {e}"))?;
@@ -2842,6 +2862,13 @@ mod tests {
         assert_eq!(args[0], "copilot");
         assert!(args.contains(&"--disable-builtin-mcps".to_owned()));
         assert_eq!(after(&args, "--allow-tool"), "superaligned");
+        assert!(args.contains(&"--no-custom-instructions".to_owned()));
+        let offered = args
+            .iter()
+            .find_map(|a| a.strip_prefix("--available-tools="))
+            .unwrap_or_default();
+        assert!(offered.split(',').all(|t| t.starts_with("superaligned-")));
+        assert_eq!(offered.split(',').count(), TOOLS.len());
         assert!(after(&args, "--additional-mcp-config").starts_with('@'));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3021,6 +3048,24 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_mention_of_a_file_is_broken_and_other_uses_of_the_sign_stay() {
+        for (text, want) in [
+            ("see @/a/b.png", "see @ /a/b.png"),
+            ("(@~/x) @./y @../z", "(@ ~/x) @ ./y @ ../z"),
+            ("@\"/a b/c\" @'/a'", "@ \"/a b/c\" @ '/a'"),
+            ("@$HOME/x @%APPDATA%", "@ $HOME/x @ %APPDATA%"),
+            (r"@C:\x.png @\\host\x", r"@ C:\x.png @ \\host\x"),
+            ("@@/a", "@@ /a"),
+            (
+                "rob@example.com @types/node é@",
+                "rob@example.com @types/node é@",
+            ),
+        ] {
+            assert_eq!(without_mentions(text), want);
+        }
     }
 
     #[test]
