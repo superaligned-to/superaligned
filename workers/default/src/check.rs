@@ -3,7 +3,7 @@ use aclp_hooks::cloud::{learning, learning_off, learning_settings_url};
 use crate::Worker;
 use crate::agent::{CHECK, called, extract_harness_output_hint, redact_secrets};
 use crate::cloud::Cloud;
-use crate::config::{InferenceProvider, WorkerConfig};
+use crate::config::{HarnessKind, InferenceProvider, WorkerConfig};
 use crate::mcp::{REQUIRED_TOOLS, SCHEMA_TOOLS};
 
 #[must_use]
@@ -48,6 +48,8 @@ async fn verify_cloud(cfg: &WorkerConfig) -> Result<String, String> {
             .unwrap_or("the connected AI provider")
     ))
 }
+
+const AMP_WARNING: &str = "; it is not proven that Amp is limited to these tools: tools on Amp's own servers may still run and see the text of a session";
 
 pub async fn probe(cfg: &WorkerConfig) -> Result<String, String> {
     let res = verify(cfg).await;
@@ -113,7 +115,18 @@ async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
         }
         return Err("the agent finished without calling schema_get".to_owned());
     };
-    Ok(format!("the agent called {tool} at {}", w.agent.mcp.url))
+    let is_amp = matches!(
+        w.agent.provider,
+        InferenceProvider::Harness {
+            kind: HarnessKind::Amp,
+            ..
+        }
+    );
+    let warning = if is_amp { AMP_WARNING } else { "" };
+    Ok(format!(
+        "the agent called {tool} at {}{warning}",
+        w.agent.mcp.url
+    ))
 }
 
 #[cfg(all(test, unix))]
@@ -128,7 +141,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-    use crate::config::{DEFAULT_GRAPH, DEFAULT_LISTEN_ADDRESS, HarnessKind};
+    use crate::config::{DEFAULT_GRAPH, DEFAULT_LISTEN_ADDRESS};
     use crate::mcp::TOOLS;
 
     async fn mock_mcp_server() -> String {

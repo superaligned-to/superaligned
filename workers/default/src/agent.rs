@@ -584,6 +584,54 @@ fn copilot_prompt<'a>(program: &Path, prompt: &'a str) -> Cow<'a, str> {
     }
 }
 
+const AMP_PLUGIN: &str = r#"export default function (amp) {
+  amp.on('tool.call', async (event) =>
+    event.tool.startsWith('mcp__superaligned__')
+      ? { action: 'allow' }
+      : { action: 'reject-and-continue', message: 'Only the superaligned tools may be used.' },
+  )
+}
+"#;
+
+fn amp_settings(env: &aclp_hooks::HookEnv, mcp_url: &str) -> Result<Value, String> {
+    let mut cfg = json!({
+        "amp.mcpPermissions": [
+            {"matches": {"url": mcp_url}, "action": "allow"},
+            {"matches": {"url": "*"}, "action": "reject"},
+            {"matches": {"command": "*"}, "action": "reject"},
+        ],
+        "amp.tools.disable": ["builtin:*"],
+        "amp.skills.disableClaudeCodeSkills": true,
+        "amp.skills.disableGlobalAgentsSkills": true,
+        "amp.updates.mode": "disabled",
+    });
+    let dir = env.xdg_config_dir().join("amp");
+    let person = env.resolve_env_path("AMP_SETTINGS_FILE").or_else(|| {
+        ["settings.json", "settings.jsonc"]
+            .map(|name| dir.join(name))
+            .into_iter()
+            .find(|p| p.exists())
+    });
+    let Some(path) = person else {
+        return Ok(cfg);
+    };
+    let unread = || {
+        format!(
+            "{} could not be read, so the worker does not know which Amp server you use",
+            path.display()
+        )
+    };
+    let raw = std::fs::read_to_string(&path).map_err(|_| unread())?;
+    let own: Value =
+        serde_json::from_str(&aclp_hooks::files::strip_jsonc(&raw)).map_err(|_| unread())?;
+    for key in ["amp.url", "amp.proxy"] {
+        if let Some(val) = own.get(key) {
+            cfg[key] = val.clone();
+        }
+    }
+    Ok(cfg)
+}
+
 fn no_proxy() -> String {
     let own = ["no_proxy", "NO_PROXY"]
         .into_iter()
@@ -786,22 +834,15 @@ pub fn command(
             }
             let p = dir.join("mcp.json");
             write_private_file(&p, &json!({SERVER: server}).to_string())?;
-            write_private_file(
-                &dir.join(".amp").join("settings.json"),
-                &json!({
-                    "amp.tools.disable": ["builtin:*"],
-                    "amp.skills.disableClaudeCodeSkills": true,
-                    "amp.skills.disableGlobalAgentsSkills": true,
-                })
-                .to_string(),
-            )?;
-            cmd.args([
-                "-x",
-                "--stream-json",
-                "--dangerously-allow-all",
-                "--mcp-config",
-            ])
-            .arg(&p);
+            let settings = dir.join("settings.json");
+            let cfg = amp_settings(&aclp_hooks::HookEnv::current(), mcp_url)?;
+            write_private_file(&settings, &cfg.to_string())?;
+            write_private_file(&dir.join(".amp/plugins/only-memory.ts"), AMP_PLUGIN)?;
+            cmd.args(["-x", "--stream-json", "--no-ide"])
+                .args(["--plugin-ready-timeout", "30", "--settings-file"])
+                .arg(&settings)
+                .arg("--mcp-config")
+                .arg(&p);
         }
         HarnessKind::Goose => {
             cmd.args(["run", "--no-session", "--output-format", "stream-json"])
@@ -3106,9 +3147,12 @@ mod tests {
 
         let (args, _envs, dir) = built(HarnessKind::Amp, None);
         assert_eq!(&args[..3], ["amp", "-x", "--stream-json"]);
+        assert!(!args.iter().any(|a| a.contains("dangerously")));
         assert!(PathBuf::from(after(&args, "--mcp-config")).is_file());
-        let settings = std::fs::read_to_string(dir.join(".amp/settings.json")).unwrap_or_default();
-        assert!(settings.contains("builtin:*"), "{settings}");
+        assert!(PathBuf::from(after(&args, "--settings-file")).is_file());
+        assert_eq!(after(&args, "--plugin-ready-timeout"), "30");
+        let plugin = std::fs::read_to_string(dir.join(".amp/plugins/only-memory.ts"));
+        assert!(plugin.is_ok_and(|p| p.contains("startsWith('mcp__superaligned__')")));
         let _ = std::fs::remove_dir_all(&dir);
 
         let (args, envs, dir) = built(HarnessKind::Goose, Some("tok"));
@@ -4175,6 +4219,48 @@ esac
             "@ /a/b.png @ c/../../../a.png @ c\u{85}/../a.png @types/node rob@example.com"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn amp_keeps_the_server_of_the_person_and_no_other_mcp_server() {
+        let home = std::env::temp_dir().join(format!(
+            "superaligned-amp-ut-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let dir = home.join(".config/amp");
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let env = aclp_hooks::HookEnv::with_paths(&home, &home);
+        let put = |name: &str, text: &str| {
+            std::fs::write(dir.join(name), text).unwrap_or_else(|e| panic!("{e}"));
+        };
+        let url = "http://127.0.0.1:1/mcp";
+        let plain = amp_settings(&env, url).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(plain["amp.url"], Value::Null);
+        assert_eq!(
+            plain["amp.mcpPermissions"],
+            json!([
+                {"matches": {"url": url}, "action": "allow"},
+                {"matches": {"url": "*"}, "action": "reject"},
+                {"matches": {"command": "*"}, "action": "reject"},
+            ])
+        );
+        put(
+            "settings.jsonc",
+            r#"{ // mine
+  "amp.url": "https://amp.example.com", "amp.proxy": "http://p:1",
+  "amp.dangerouslyAllowAll": true, "amp.mcpServers": {"mine": {"command": "x"}},
+}"#,
+        );
+        let own = amp_settings(&env, url).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(own["amp.url"], "https://amp.example.com");
+        assert_eq!(own["amp.proxy"], "http://p:1");
+        for key in ["amp.dangerouslyAllowAll", "amp.mcpServers"] {
+            assert_eq!(own[key], Value::Null, "{key}");
+        }
+        assert_eq!(own["amp.mcpPermissions"], plain["amp.mcpPermissions"]);
+        put("settings.json", "{ broken");
+        assert!(amp_settings(&env, url).is_err_and(|e| e.contains("which Amp server you use")));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
