@@ -155,7 +155,6 @@ jobs:
 
       - name: Create the version tags
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           server_sources=()
@@ -170,16 +169,21 @@ jobs:
           for f in digests/worker/*; do
             worker_sources+=("$WORKER_IMAGE@sha256:$(basename "$f")")
           done
-          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref')"
-          newest="$(sed -nE 's#^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' <<< "$tags" | sort -V | tail -n 1)"
-          latest=()
-          if [[ "$TAG" == "$newest" ]]; then
-            latest=(--tag "$WORKER_IMAGE:latest")
-          fi
           docker buildx imagetools create \
             --tag "$WORKER_IMAGE:${TAG#v}" \
-            "${latest[@]}" \
             "${worker_sources[@]}"
+
+      - name: Move the worker tag latest to the highest release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref')"
+          newest="$(sed -nE 's#^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$#\1#p' <<< "$tags" | sort -V | tail -n 1)"
+          if [[ "$TAG" == "$newest" ]]; then
+            docker buildx imagetools create --tag "$WORKER_IMAGE:latest" "$WORKER_IMAGE:${TAG#v}"
+          fi
 
       - name: Record the digests
         env:
