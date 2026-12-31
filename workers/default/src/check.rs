@@ -275,6 +275,22 @@ mod tests {
             "{err_plain}"
         );
 
+        let called = write_script(
+            "called.sh",
+            "#!/bin/sh\nprintf '%s\\n' '{\"type\":\"tool_use\",\"tool\":\"superaligned_schema_get\",\"name\":\"mcp__superaligned__schema_get\"}'\n",
+        );
+        for kind in [HarnessKind::OpenCode, HarnessKind::Amp] {
+            let mut cfg = harness_cfg(&url, called.clone(), dir.clone());
+            cfg.provider = InferenceProvider::Harness {
+                kind,
+                model: Some("m".to_owned()),
+                bin: Some(called.clone()),
+            };
+            let says = probe(&cfg).await.unwrap_or_else(|e| panic!("{e}"));
+            let is_amp = kind == HarnessKind::Amp;
+            assert_eq!(says.contains("not proven that Amp is limited"), is_amp);
+        }
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
