@@ -2,8 +2,6 @@ use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use aclp_hooks::cloud::{Bearer, validate_endpoint_url};
@@ -263,12 +261,12 @@ fn backoff(fails: u32, max: Duration) -> Duration {
         .min(max)
 }
 
-async fn quiet(calls: &AtomicUsize) {
-    let mut seen = calls.load(Ordering::Relaxed);
+async fn quiet(mcp: &Mcp) {
+    let mut seen = mcp.calls().done;
     let mut minutes = 0;
     while minutes < QUIET_MINUTES {
         tokio::time::sleep(SECOND * 60).await;
-        let n = calls.load(Ordering::Relaxed);
+        let n = mcp.calls().done;
         minutes = if n == seen { minutes + 1 } else { 0 };
         seen = n;
     }
@@ -528,14 +526,14 @@ impl<'a> Fetch<'a> {
             url: format!("{}/v1/worker/mcp?session={session}", self.cfg.url),
             token: Bearer::Key(self.cfg.token.clone()),
             space: None,
-            done: Arc::default(),
+            calls: Default::default(),
         };
         let res = tokio::select! {
             res = self.ask_model(&a, &mcp) => res,
-            () = quiet(&mcp.done) => Err(if self.limited() { LIMITED } else { QUIET }.to_owned()),
+            () = quiet(&mcp) => Err(if self.limited() { LIMITED } else { QUIET }.to_owned()),
             never = self.beat() => match never {},
         };
-        let used = mcp.done.load(Ordering::Relaxed) > 0;
+        let used = mcp.calls().done > 0;
         self.works |= used;
         let wait = match res.and_then(|_| used.then_some(()).ok_or_else(|| UNREAD.to_owned())) {
             Ok(()) => {
@@ -706,7 +704,8 @@ pub async fn start(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Mutex, PoisonError};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex, PoisonError};
 
     use axum::Json;
     use axum::Router;
@@ -1277,16 +1276,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_answer_cut_off_after_a_tool_call_is_not_finished() {
+    async fn an_answer_cut_off_after_the_memories_were_saved_is_finished() {
         let script = vec![("chat", 1, Reply::Normal), ("chat", 1, said("", "length"))];
         begins(
-            &run_until(1, script, "release").await,
+            &run_until(1, script, "finish").await,
             &[
                 "next true null",
                 "chat",
                 "tool s1 \"batch\"",
                 "chat",
-                "release \"s1\" \"failed\"",
+                "finish \"s1\" null",
             ],
         );
     }

@@ -749,7 +749,13 @@ pub(crate) async fn relayed_harness(
     prompt: &str,
 ) -> Result<String, String> {
     let dir = agent_dir()?;
-    spawn_in_space(kind, bin, model, mcp, prompt, &dir.0).await
+    let res = spawn_in_space(kind, bin, model, mcp, prompt, &dir.0).await;
+    if let Some(err) = mcp.calls().lost {
+        return Err(err);
+    }
+    let out = res?;
+    mcp.ended(is_mute(kind, &out));
+    Ok(out)
 }
 
 pub(crate) async fn harness(
@@ -759,12 +765,85 @@ pub(crate) async fn harness(
     mcp: &Mcp,
     prompt: &str,
 ) -> Result<String, String> {
-    let dir = agent_dir()?;
     if mcp.space.is_some() {
-        spawn_in_space(kind, bin, model, mcp, prompt, &dir.0).await
-    } else {
-        spawn(kind, bin, model, mcp, prompt, &dir.0).await
+        return relayed_harness(kind, bin, model, &mcp.fresh(), prompt).await;
     }
+    let dir = agent_dir()?;
+    let out = spawn(kind, bin, model, mcp, prompt, &dir.0).await?;
+    if lost_save(kind, &out) {
+        return Err(format!("{} could not save its last batch", kind.as_str()));
+    }
+    Ok(out)
+}
+
+fn is_mute(kind: HarnessKind, out: &str) -> bool {
+    let last = out
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|ev| match kind {
+            HarnessKind::ClaudeCode if ev["type"] == "result" => Some(ev["result"].clone()),
+            HarnessKind::Codex if ev["item"]["type"] == "agent_message" => {
+                Some(ev["item"]["text"].clone())
+            }
+            _ => None,
+        })
+        .next_back();
+    last.is_none_or(|t| t.as_str().is_none_or(|t| t.trim().is_empty()))
+}
+
+fn never_arrived(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    [
+        "error posting to endpoint",
+        "econn",
+        "socket connection",
+        "unable to connect",
+        "fetch failed",
+        "transport send error",
+        "request failed",
+        "timed out",
+        "-32000",
+        "-32001",
+        "-32603",
+    ]
+    .iter()
+    .any(|k| lower.contains(k))
+}
+
+fn lost_save(kind: HarnessKind, out: &str) -> bool {
+    let batch = format!("mcp__{SERVER}__batch");
+    let mut asked = Vec::new();
+    let mut saved = false;
+    let mut lost = None;
+    for line in out.lines() {
+        let Ok(ev) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let mut results = Vec::new();
+        if kind == HarnessKind::ClaudeCode {
+            for part in ev["message"]["content"].as_array().into_iter().flatten() {
+                if part["type"] == "tool_use" && part["name"] == batch.as_str() {
+                    asked.push(part["id"].clone());
+                } else if part["type"] == "tool_result" && asked.contains(&part["tool_use_id"]) {
+                    results.push((part["is_error"] == true).then(|| part["content"].to_string()));
+                }
+            }
+        }
+        let item = &ev["item"];
+        if kind == HarnessKind::Codex
+            && ev["type"] == "item.completed"
+            && item["type"] == "mcp_tool_call"
+            && item["server"] == SERVER
+            && item["tool"] == "batch"
+        {
+            results.push((item["status"] == "failed").then(|| item["error"].to_string()));
+        }
+        for err in results {
+            saved |= err.is_none();
+            lost = err;
+        }
+    }
+    lost.is_some_and(|e| !saved || never_arrived(&e))
 }
 
 async fn spawn_in_space(
@@ -1792,18 +1871,24 @@ pub(crate) fn out_of_credit(body: &str) -> bool {
     .any(|k| lower.contains(k))
 }
 
-fn answered(name: &str, reason: &Value, refusal: &Value, log: String) -> Result<String, String> {
-    let reason = reason.as_str().unwrap_or_default();
-    let cut = matches!(
-        reason,
-        "length" | "content_filter" | "max_tokens" | "model_context_window_exceeded" | "refusal"
-    );
-    let declined = refusal.as_str().is_some_and(|r| !r.trim().is_empty());
-    if cut || declined {
-        let why = if cut { reason } else { "refusal" };
-        return Err(format!("{name} stopped before the end: {why}"));
+fn has_words(text: &Value) -> bool {
+    match text {
+        Value::String(s) => !s.trim().is_empty(),
+        Value::Array(parts) => parts.iter().any(|p| has_words(&p["text"])),
+        _ => false,
     }
-    Ok(log)
+}
+
+fn answered(name: &str, reason: &Value, refusal: &Value, log: String) -> Result<String, String> {
+    if refusal.as_str().is_some_and(|r| !r.trim().is_empty()) {
+        return Err(format!("{name} stopped before the end: refusal"));
+    }
+    let saved = log.lines().any(|l| l == "batch");
+    match reason.as_str().unwrap_or_default() {
+        "" | "stop" | "end_turn" | "stop_sequence" | "tool_calls" | "tool_use" => Ok(log),
+        "length" | "max_tokens" if saved => Ok(log),
+        cut => Err(format!("{name} stopped before the end: {cut}")),
+    }
 }
 
 fn retry_hint(body: &str) -> Option<Duration> {
@@ -1984,6 +2069,7 @@ pub async fn chat_with_prompt(
             .ok_or_else(|| "llm response has no choices[0].message".to_owned())?;
         let calls = msg["tool_calls"].as_array().cloned().unwrap_or_default();
         if calls.is_empty() {
+            mcp.ended(!has_words(&msg["content"]));
             return answered(
                 "llm",
                 &raw["choices"][0]["finish_reason"],
@@ -2183,6 +2269,7 @@ pub async fn anthropic_with_prompt(
             .cloned()
             .collect();
         if calls.is_empty() {
+            mcp.ended(!content.iter().any(|b| has_words(&b["text"])));
             return answered("anthropic", &raw["stop_reason"], &Value::Null, log);
         }
         msgs.push(json!({"role": "assistant", "content": content}));
@@ -3530,6 +3617,130 @@ mod tests {
                 .err()
                 .unwrap_or_else(|| panic!("expected top-level error object to fail"));
         assert_eq!(err, "amp failed: upstream gateway unreachable");
+    }
+
+    #[test]
+    fn a_batch_that_did_not_arrive_is_seen_in_the_stream_of_the_program() {
+        let claude = |id: &str, err: Option<&str>| {
+            let used = json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": "mcp__superaligned__batch", "input": {}}]}});
+            let got = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "is_error": err.is_some(), "content": err.unwrap_or("ok")}]}});
+            format!("{used}\n{got}\n")
+        };
+        let codex = |_: &str, err: Option<&str>| {
+            let status = if err.is_some() { "failed" } else { "completed" };
+            let item = json!({"id": "i", "type": "mcp_tool_call", "server": "superaligned", "tool": "batch", "error": err.map(|m| json!({"message": m})), "status": status});
+            format!("{}\n", json!({"type": "item.completed", "item": item}))
+        };
+        let away = r#"Error POSTing to endpoint: {"error":"down"}"#;
+        let away_codex =
+            "tool call error: Transport send error: unexpected server response: HTTP 503";
+        let wrong = "operations[0]: unknown type";
+        for (kind, line, away) in [
+            (
+                HarnessKind::ClaudeCode,
+                &claude as &dyn Fn(&str, Option<&str>) -> String,
+                away,
+            ),
+            (HarnessKind::Codex, &codex, away_codex),
+        ] {
+            let run = |errs: &[Option<&str>]| {
+                let out: String = errs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, e)| line(&format!("t{i}"), *e))
+                    .collect();
+                lost_save(kind, &out)
+            };
+            assert!(!run(&[]), "{kind:?}");
+            assert!(!run(&[None]), "{kind:?}");
+            assert!(run(&[Some(away)]), "{kind:?}");
+            assert!(run(&[None, Some(away)]), "{kind:?}");
+            assert!(!run(&[Some(away), None]), "{kind:?}");
+            assert!(run(&[Some(wrong)]), "{kind:?}");
+            assert!(!run(&[None, Some(wrong)]), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_ends_without_a_word_is_seen() {
+        let (claude, codex) = (HarnessKind::ClaudeCode, HarnessKind::Codex);
+        for (kind, out, mute) in [
+            (claude, r#"{"type":"result","result":"Saved."}"#, false),
+            (claude, r#"{"type":"result","result":" "}"#, true),
+            (claude, "", true),
+            (
+                codex,
+                r#"{"type":"item.completed","item":{"type":"agent_message","text":"Saved."}}"#,
+                false,
+            ),
+            (codex, r#"{"type":"turn.completed"}"#, true),
+        ] {
+            assert_eq!(is_mute(kind, out), mute, "{out}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_program_that_exits_well_after_a_lost_batch_has_not_learned() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-agent-lost-ut-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let bin = dir.join("claude");
+        std::fs::write(
+            &bin,
+            r#"#!/bin/sh
+cat >/dev/null
+echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu1","name":"mcp__superaligned__batch","input":{}}]}}'
+echo '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"Error POSTing to endpoint: {\"error\":\"down\"}","is_error":true,"tool_use_id":"tu1"}]}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
+"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let bin = bin.to_string_lossy();
+        let res = harness(
+            HarnessKind::ClaudeCode,
+            Some(&bin),
+            None,
+            &mcp(None),
+            "hello",
+        )
+        .await;
+        assert_eq!(
+            res,
+            Err("claude-code could not save its last batch".to_owned())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_known_end_counts_and_a_cut_closing_line_only_after_a_save() {
+        let end = |reason: Value, log: &str| {
+            answered("llm", &reason, &Value::Null, log.to_owned()).is_ok()
+        };
+        for reason in [
+            "stop",
+            "end_turn",
+            "stop_sequence",
+            "tool_calls",
+            "tool_use",
+        ] {
+            assert!(end(json!(reason), ""), "{reason}");
+        }
+        assert!(end(Value::Null, ""));
+        for reason in ["length", "max_tokens"] {
+            assert!(!end(json!(reason), "schema_get\n"), "{reason}");
+            assert!(end(json!(reason), "schema_get\nbatch\n"), "{reason}");
+        }
+        for reason in ["refusal", "content_filter", "pause_turn", "new"] {
+            assert!(!end(json!(reason), "batch\n"), "{reason}");
+        }
+        assert!(answered("llm", &json!("stop"), &json!("No."), "batch\n".to_owned()).is_err());
     }
 
     #[test]

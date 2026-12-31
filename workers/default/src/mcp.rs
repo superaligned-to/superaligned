@@ -1,5 +1,4 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use aclp_hooks::cloud::Bearer;
@@ -32,13 +31,21 @@ pub const TOOLS: [&str; 9] = [
     "emit_event",
 ];
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Calls {
+    pub(crate) done: usize,
+    pub(crate) saved: bool,
+    pub(crate) lost: Option<String>,
+    pub(crate) mute: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Mcp {
     pub(crate) http: reqwest::Client,
     pub url: String,
     pub token: Bearer,
     pub(crate) space: Option<String>,
-    pub(crate) done: Arc<AtomicUsize>,
+    pub(crate) calls: Arc<Mutex<Calls>>,
 }
 
 pub(crate) struct RpcError {
@@ -72,8 +79,45 @@ impl Mcp {
             url: format!("{}/mcp", server_url.trim_end_matches('/')),
             token,
             space: None,
-            done: Arc::default(),
+            calls: Arc::default(),
         })
+    }
+
+    pub(crate) fn fresh(&self) -> Self {
+        Self {
+            calls: Arc::default(),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn calls(&self) -> Calls {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn ended(&self, mute: bool) {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .mute = mute;
+    }
+
+    fn count(&self, name: &str, out: &Result<(String, bool), String>) {
+        let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        let save = name == "batch";
+        match out {
+            Ok((_, true)) => {
+                calls.done += 1;
+                if save {
+                    calls.saved = true;
+                    calls.lost = None;
+                }
+            }
+            Err(e) if save => calls.lost = Some(e.clone()),
+            _ => {}
+        }
     }
 
     #[must_use]
@@ -166,10 +210,12 @@ impl Mcp {
         name: &str,
         args: Value,
     ) -> Result<(String, bool), String> {
-        match &self.space {
+        let out = match &self.space {
             Some(id) => space::call(self, id, name, args).await,
             None => self.call_tool(name, args).await,
-        }
+        };
+        self.count(name, &out);
+        out
     }
 
     pub(crate) async fn call_tool(
@@ -195,7 +241,6 @@ impl Mcp {
         if res["isError"] == true {
             Ok((format!("error: {text}"), false))
         } else {
-            self.done.fetch_add(1, Ordering::Relaxed);
             Ok((text.to_owned(), true))
         }
     }
