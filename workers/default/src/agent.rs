@@ -10,7 +10,7 @@ use aclp_hooks::http::failure_text;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 use tokio::time::Instant;
 
 use crate::buffer::Turn;
@@ -40,7 +40,16 @@ pub const MAX_CHARS: usize = 24_000;
 pub const MAX_ROUNDS: usize = 24;
 pub const WRITE_NOW: &str = "You are almost out of tool rounds. Write what you found worth keeping with batch now, passing the session_key and agent you were given, then reply with one short line. If nothing is worth keeping, reply without calling tools.";
 const OWN_SERVER: &str = "superaligned_worker";
-const OWN_AGENT: &str = "superaligned-worker";
+const PLASMA_KEY_ENV: &str = "PLASMA_GATEWAY_KEY";
+#[cfg(unix)]
+const TIED: &str = r#"exec 3<&0
+"$@" </dev/null 3<&- &
+pid=$!
+(read -r _ <&3; kill "$pid"; sleep 5; kill -9 "$pid") >/dev/null 2>&1 &
+wait "$pid"
+code=$?
+kill $! 2>/dev/null
+exit $code"#;
 const TIMEOUT: Duration = Duration::from_secs(600);
 const TOKEN_ENV: &str = "SUPERALIGNED_MCP_TOKEN";
 const MAX_ERROR_CHARS: usize = 500;
@@ -49,7 +58,7 @@ const MAX_STDERR_SNIPPET_CHARS: usize = 2_000;
 const MAX_ERROR_JSON_DEPTH: usize = 4;
 const RATE_LIMIT_TRIES: u32 = 10;
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
-const CODEX_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
+const EXIT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(300);
 pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
 const ANTHROPIC_MAX_TOKENS: u32 = 16_000;
@@ -230,24 +239,6 @@ export default async function (pi) {{
     )
 }
 
-fn plasma_config_toml(url: &str, authenticated: bool) -> String {
-    let url = serde_json::to_string(url).unwrap_or_else(|_| "\"\"".to_owned());
-    let tools: Vec<String> = TOOLS
-        .iter()
-        .map(|t| serde_json::to_string(t).unwrap_or_else(|_| format!("\"{t}\"")))
-        .collect();
-    let mut out = format!(
-        "[mcp.{SERVER}]\nurl = {url}\ntools = [{}]\n",
-        tools.join(", ")
-    );
-    if authenticated {
-        out.push_str(&format!(
-            "\n[mcp.{SERVER}.headers]\nAuthorization = \"Bearer ${{{TOKEN_ENV}}}\"\n"
-        ));
-    }
-    out
-}
-
 fn matches_named_tool_event(out: &str, tool: &str) -> bool {
     let names = [SERVER, OWN_SERVER]
         .into_iter()
@@ -348,7 +339,7 @@ fn opencode_code_mode_called(out: &str, tool: &str) -> bool {
 pub fn called(provider: &InferenceProvider, out: &str, tool: &str) -> bool {
     match provider {
         InferenceProvider::Harness {
-            kind: HarnessKind::ClaudeCode | HarnessKind::Plasma,
+            kind: HarnessKind::ClaudeCode,
             ..
         } => out.contains(&format!("\"name\":\"mcp__{SERVER}__{tool}\"")),
         InferenceProvider::Harness {
@@ -701,20 +692,14 @@ pub fn command(
             }
         }
         HarnessKind::Plasma => {
-            let cfg = dir.join(".plasma").join("config.toml");
-            write_private_file(&cfg, &plasma_config_toml(mcp_url, token.is_some()))?;
-            let tools = TOOLS.map(|t| format!("mcp__{SERVER}__{t}")).join(", ");
-            write_private_file(
-                &dir.join(format!(".plasma/agents/{OWN_AGENT}.md")),
-                &format!(
-                    "---\nname: {OWN_AGENT}\ndescription: {OWN_AGENT}\ntools: {tools}\n---\nFollow the message.\n"
-                ),
-            )?;
-            cmd.args(["run", "--dir"])
-                .arg(dir)
-                .args(["--archived", "--json"]);
-            if let Some(t) = token {
-                cmd.env(TOKEN_ENV, t);
+            #[cfg(unix)]
+            {
+                cmd = aclp_hooks::process::tokio_command("sh");
+                cmd.args(["-c", TIED, "sh"]).arg(&program);
+            }
+            cmd.args(["serve", "--port", "0", "--dir"]).arg(dir);
+            if let Some(key) = token {
+                cmd.env(PLASMA_KEY_ENV, key);
             }
         }
         HarnessKind::Cursor => {
@@ -791,11 +776,8 @@ pub fn command(
     if let Some(m) = model {
         cmd.arg("--model").arg(m);
     }
-    match kind {
-        HarnessKind::Codex | HarnessKind::Plasma => {
-            cmd.arg("-");
-        }
-        _ => {}
+    if kind == HarnessKind::Codex {
+        cmd.arg("-");
     }
     for k in STRIPPED {
         cmd.env_remove(k);
@@ -806,7 +788,7 @@ pub fn command(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(cfg!(windows) || kind != HarnessKind::Plasma);
     Ok(cmd)
 }
 
@@ -851,7 +833,7 @@ pub(crate) async fn harness(
     mcp: &Mcp,
     prompt: &str,
 ) -> Result<String, String> {
-    if mcp.space.is_some() || kind == HarnessKind::Plasma {
+    if mcp.space.is_some() {
         let own = mcp.fresh();
         let res = relayed_harness(kind, bin, model, &own, prompt).await;
         mcp.add_done(own.calls().done);
@@ -1935,7 +1917,7 @@ async fn codex_skills_off(program: &std::ffi::OsStr, dir: &Path) -> Result<Strin
     .flatten()
     .ok_or_else(failed)?;
     drop(stdin);
-    let _ = tokio::time::timeout(CODEX_EXIT_TIMEOUT, child.wait()).await;
+    let _ = tokio::time::timeout(EXIT_TIMEOUT, child.wait()).await;
     let names: BTreeSet<String> = answer
         .iter()
         .flat_map(|at| at["skills"].as_array().into_iter().flatten())
@@ -2044,10 +2026,6 @@ async fn spawn_once(
                 let payload = antigravity_stdin_payload(prompt);
                 let _ = stdin.write_all(payload.as_bytes()).await;
             }
-            HarnessKind::Plasma => {
-                let text = format!("@{OWN_AGENT} {prompt}");
-                let _ = stdin.write_all(text.as_bytes()).await;
-            }
             _ => {
                 let _ = stdin.write_all(prompt.as_bytes()).await;
             }
@@ -2061,6 +2039,83 @@ async fn spawn_once(
     Ok(mcp.token.is_current(token.as_deref()).then(|| {
         evaluate_harness_output(name, out.status, &out.stdout, &out.stderr, token.as_deref())
     }))
+}
+
+async fn plasma_address(child: &mut Child) -> Result<String, String> {
+    let mut lines =
+        BufReader::new(child.stderr.take().ok_or("plasma has no error output")?).lines();
+    let mut said = String::new();
+    while let Some(line) = lines
+        .next_line()
+        .await
+        .map_err(|e| format!("read plasma: {e}"))?
+    {
+        if let Some((_, url)) = line.split_once(" listening on ") {
+            let url = url.trim().to_owned();
+            tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+            return Ok(url);
+        }
+        said.push_str(&line);
+        said.push('\n');
+    }
+    let said = redact_secrets(&tail_snippet(&said, MAX_STDERR_SNIPPET_CHARS), None);
+    Err(format!(
+        "plasma serve did not start: {}",
+        crate::scrub::scrub_text(&said)
+    ))
+}
+
+async fn plasma(
+    bin: Option<&str>,
+    model: Option<&str>,
+    mcp: &Mcp,
+    graph: &str,
+    system_prompt: &str,
+    task: &str,
+) -> Result<String, String> {
+    let dir = agent_dir()?;
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    let http = reqwest::Client::builder()
+        .tls_backend_preconfigured(crate::tls_config())
+        .no_proxy()
+        .timeout(TIMEOUT)
+        .build()
+        .map_err(|e| format!("build plasma client: {e}"))?;
+    let mut child = command(HarnessKind::Plasma, bin, model, "", Some(&key), &dir.0)?
+        .stdout(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("spawn plasma: {e}"))?;
+    let run = async {
+        let url = tokio::time::timeout(LIST_TIMEOUT, plasma_address(&mut child))
+            .await
+            .map_err(|_| "plasma serve did not start in time".to_owned())??;
+        let model = model.unwrap_or_default();
+        chat_with_prompt(
+            &http,
+            &url,
+            model,
+            Some(&key),
+            mcp,
+            graph,
+            system_prompt,
+            task,
+        )
+        .await
+    };
+    let res = tokio::time::timeout(TIMEOUT, run)
+        .await
+        .unwrap_or_else(|_| Err("plasma timed out".to_owned()));
+    drop(child.stdin.take());
+    if cfg!(windows) {
+        let _ = child.start_kill();
+    }
+    let _ = tokio::time::timeout(EXIT_TIMEOUT, child.wait()).await;
+    res.map_err(|e| {
+        if e.contains("`model` is required") {
+            return "plasma has no model set; choose one in Plasma, or name one with `superaligned config learning`".to_owned();
+        }
+        e
+    })
 }
 
 pub async fn chat(
@@ -2675,6 +2730,14 @@ impl Agent {
                 )
                 .await
             }
+            InferenceProvider::Harness {
+                kind: HarnessKind::Plasma,
+                model,
+                bin,
+            } => {
+                let (bin, model) = (bin.as_deref(), model.as_deref());
+                plasma(bin, model, &self.mcp, graph, &sys_prompt, &task).await
+            }
             InferenceProvider::Harness { kind, model, bin } => {
                 let prompt = format!("{sys_prompt}\n\n{task}");
                 harness(*kind, bin.as_deref(), model.as_deref(), &self.mcp, &prompt).await
@@ -3024,38 +3087,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         let (args, envs, dir) = built(HarnessKind::Plasma, Some("secret-token-value"));
-        assert_eq!(&args[..2], ["plasma", "run"]);
-        assert!(args.contains(&"--archived".to_owned()));
-        assert!(args.contains(&"--json".to_owned()));
-        assert_eq!(args.last().map(String::as_str), Some("-"));
-        let plasma_cfg =
-            std::fs::read_to_string(dir.join(".plasma/config.toml")).unwrap_or_default();
-        assert!(plasma_cfg.contains("[mcp.superaligned]"), "{plasma_cfg}");
-        let own = std::fs::read_to_string(dir.join(".plasma/agents/superaligned-worker.md"))
-            .unwrap_or_default();
-        let tools = own
-            .lines()
-            .find_map(|l| l.strip_prefix("tools: "))
-            .unwrap_or_default();
-        assert_eq!(tools.split(", ").count(), TOOLS.len(), "{own}");
-        assert!(
-            tools
-                .split(", ")
-                .all(|t| t.starts_with("mcp__superaligned__")),
-            "{own}"
-        );
-        assert!(
-            plasma_cfg.contains("Authorization = \"Bearer ${SUPERALIGNED_MCP_TOKEN}\""),
-            "{plasma_cfg}"
-        );
-        assert!(
-            !plasma_cfg.contains("secret-token-value"),
-            "token must not be on disk"
-        );
+        let own = args.iter().position(|a| a == "plasma").unwrap_or_default();
+        assert_eq!(args[own + 1], "serve");
+        assert!(!args.iter().any(|a| a.contains("secret-token-value")));
         assert_eq!(
-            env(&envs, TOKEN_ENV),
+            env(&envs, PLASMA_KEY_ENV),
             Some(&Some("secret-token-value".to_owned()))
         );
+        assert_eq!(std::fs::read_dir(&dir).map_or(1, Iterator::count), 0);
         let _ = std::fs::remove_dir_all(&dir);
 
         let (args, _envs, dir) = built(HarnessKind::Cursor, Some("tok"));
@@ -3141,11 +3180,7 @@ mod tests {
             r#"{"type":"tool_execution_start","toolName":"schema_get"}"#,
             t
         ));
-        assert!(called(
-            &h(HarnessKind::Plasma),
-            r#"{"type":"session.tool.input.started","data":{"id":"1","name":"mcp__superaligned__schema_get"}}"#,
-            t
-        ));
+        assert!(called(&h(HarnessKind::Plasma), "schema_get\nbatch\n", t));
         assert!(called(
             &h(HarnessKind::Antigravity),
             r#"{"type":"tool_use","name":"schema_get"}"#,
@@ -4188,76 +4223,129 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     }
 
     #[cfg(unix)]
-    #[tokio::test]
-    async fn a_batch_of_plasma_is_counted_although_its_stream_does_not_show_it() {
-        use std::os::unix::fs::PermissionsExt;
-
-        for up in [true, false] {
-            let app = axum::Router::new().route(
-                "/mcp",
-                axum::routing::post(move |axum::Json(req): axum::Json<Value>| async move {
-                    let status = if up { 200 } else { 503 };
-                    let doc = json!({"jsonrpc": "2.0", "id": req["id"], "result": {"content": []}});
-                    let code = axum::http::StatusCode::from_u16(status).unwrap_or_default();
-                    (code, axum::Json(doc))
-                }),
-            );
-            let listener = TcpListener::bind("127.0.0.1:0")
-                .await
-                .unwrap_or_else(|e| panic!("{e}"));
-            let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
-            tokio::spawn(async move {
-                let _ = axum::serve(listener, app).await;
-            });
-            let dir = std::env::temp_dir().join(format!(
-                "superaligned-agent-plasma-ut-{}",
-                uuid::Uuid::new_v4().simple()
-            ));
-            std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-            let bin = dir.join("plasma");
-            std::fs::write(
-                &bin,
-                r#"#!/bin/sh
-dir=$(dirname "$0")
-cat >"$dir/text"
-{ grep '^url' .plasma/config.toml; echo "token = \"$SUPERALIGNED_MCP_TOKEN\""; } >"$dir/tmp"
-mv "$dir/tmp" "$dir/mcp"
-while [ ! -e "$dir/called" ]; do sleep 0.02; done
-echo '{"type":"run.finished","outcome":"succeeded"}'
-"#,
-            )
-            .unwrap_or_else(|e| panic!("{e}"));
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
-                .unwrap_or_else(|e| panic!("{e}"));
-            let mcp =
-                Mcp::new(&format!("http://{addr}"), Bearer::None).unwrap_or_else(|e| panic!("{e}"));
-            let call = async {
-                while !dir.join("mcp").exists() {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-                let raw = std::fs::read_to_string(dir.join("mcp")).unwrap_or_default();
-                let mut vals = raw.split('"').skip(1).step_by(2);
-                let (url, key) = (vals.next().unwrap_or_default(), vals.next());
-                let _ = mcp
-                    .http
-                    .post(url)
-                    .bearer_auth(key.unwrap_or_default())
-                    .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "batch", "arguments": {}}}))
-                    .send()
-                    .await;
-                let _ = std::fs::write(dir.join("called"), "");
-            };
-            let bin = bin.to_string_lossy();
-            let (res, ()) = tokio::join!(
-                harness(HarnessKind::Plasma, Some(&bin), None, &mcp, "hello"),
-                call
-            );
-            assert_eq!(res.is_ok(), up, "{res:?}");
-            assert_eq!(mcp.calls().done, usize::from(up));
-            let text = std::fs::read_to_string(dir.join("text")).unwrap_or_default();
-            assert_eq!(text, "@superaligned-worker hello");
-            let _ = std::fs::remove_dir_all(&dir);
+    async fn is_gone(pid: &str) -> bool {
+        for _ in 0..200 {
+            let alive = std::process::Command::new("kill")
+                .args(["-0", pid])
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            if !alive {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        false
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn plasma_only_serves_the_model_and_always_ends() {
+        type Seen = std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>;
+
+        async fn serve(
+            axum::extract::State(seen): axum::extract::State<Seen>,
+            headers: axum::http::HeaderMap,
+            axum::Json(req): axum::Json<Value>,
+        ) -> Result<axum::Json<Value>, axum::http::StatusCode> {
+            if req["method"] == "tools/list" {
+                let tools = ["batch", "delete_everything"].map(|n| json!({"name": n}));
+                return Ok(axum::Json(json!({"id": 1, "result": {"tools": tools}})));
+            }
+            if req["method"] == "tools/call" {
+                return Ok(axum::Json(json!({"id": 1, "result": {"content": []}})));
+            }
+            let auth = headers.get("authorization").and_then(|v| v.to_str().ok());
+            let turn = req["messages"].as_array().map_or(0, Vec::len);
+            let task = req["messages"][1]["content"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            seen.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((auth.unwrap_or_default().to_owned(), req));
+            if task.contains("reject") {
+                return Err(axum::http::StatusCode::BAD_REQUEST);
+            }
+            if task.contains("hang") {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+            let call = json!({"id": "c", "type": "function", "function": {"name": "batch", "arguments": "{}"}});
+            let msg = match turn {
+                2 => json!({"role": "assistant", "content": null, "tool_calls": [call]}),
+                _ => json!({"role": "assistant", "content": "Saved."}),
+            };
+            Ok(axum::Json(
+                json!({"choices": [{"message": msg, "finish_reason": "stop"}]}),
+            ))
+        }
+
+        let seen = Seen::default();
+        let app = axum::Router::new()
+            .route("/mcp", axum::routing::post(serve))
+            .route("/v1/chat/completions", axum::routing::post(serve))
+            .with_state(seen.clone());
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let dir = program(
+            "plasma",
+            &format!(
+                r#"[ -e "$dir/broken" ] && {{ echo "plasma: unknown provider" >&2; exit 1; }}
+echo "$*" >"$dir/args"
+echo $$ >"$dir/pid"
+echo "Bearer $PLASMA_GATEWAY_KEY" >"$dir/key"
+echo "plasma gateway (openai-chat) listening on http://{addr}/v1" >&2
+exec sleep 600
+"#
+            ),
+        );
+        let bin = dir.join("plasma").to_string_lossy().into_owned();
+        let read = |name: &str| {
+            let text = std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+            text.trim_end().to_owned()
+        };
+        let mcp =
+            Mcp::new(&format!("http://{addr}"), Bearer::None).unwrap_or_else(|e| panic!("{e}"));
+
+        let res = plasma(Some(&bin), Some("acme/m#high"), &mcp, "g", "sys", "learn").await;
+        assert_eq!(res, Ok("batch\n".to_owned()));
+        assert!(is_gone(&read("pid")).await);
+        assert!(read("args").ends_with("--model acme/m#high"));
+        let asked = std::mem::take(&mut *seen.lock().unwrap_or_else(PoisonError::into_inner));
+        assert_eq!(asked.len(), 2);
+        for (auth, req) in &asked {
+            assert_eq!(*auth, read("key"));
+            assert!(auth.len() > 30);
+            assert_eq!(req["model"], "acme/m#high");
+            assert_eq!(req["tools"].as_array().map(Vec::len), Some(1));
+        }
+
+        let res = plasma(Some(&bin), None, &mcp, "g", "sys", "reject").await;
+        assert!(res.is_err_and(|e| e.contains("400")));
+        assert!(is_gone(&read("pid")).await);
+
+        let _ = std::fs::remove_file(dir.join("pid"));
+        let run = plasma(Some(&bin), None, &mcp, "g", "sys", "hang");
+        let asked = async {
+            while seen.lock().unwrap_or_else(PoisonError::into_inner).len() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::select! {
+            res = run => panic!("{res:?}"),
+            () = asked => {}
+        }
+        assert!(is_gone(&read("pid")).await);
+
+        std::fs::write(dir.join("broken"), "").unwrap_or_else(|e| panic!("{e}"));
+        let res = plasma(Some(&bin), None, &mcp, "g", "sys", "learn").await;
+        assert!(res.is_err_and(|e| e.contains("unknown provider")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -4430,7 +4518,6 @@ echo '{"type":"run.finished","outcome":"succeeded"}'
             HarnessKind::OpenCode,
             HarnessKind::Antigravity,
             HarnessKind::Pi,
-            HarnessKind::Plasma,
             HarnessKind::Cursor,
             HarnessKind::Amp,
             HarnessKind::Goose,

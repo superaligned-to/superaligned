@@ -3,7 +3,7 @@ use aclp_hooks::cloud::{learning, learning_off, learning_settings_url};
 use crate::Worker;
 use crate::agent::{CHECK, called, extract_harness_output_hint, redact_secrets};
 use crate::cloud::Cloud;
-use crate::config::{HarnessKind, InferenceProvider, WorkerConfig};
+use crate::config::{InferenceProvider, WorkerConfig};
 use crate::mcp::{REQUIRED_TOOLS, SCHEMA_TOOLS};
 
 #[must_use]
@@ -99,19 +99,6 @@ async fn verify(cfg: &WorkerConfig) -> Result<String, String> {
         .agent
         .run(graph, "This is a connectivity check.", CHECK)
         .await?;
-    let is_plasma = matches!(
-        w.agent.provider,
-        InferenceProvider::Harness {
-            kind: HarnessKind::Plasma,
-            ..
-        }
-    );
-    if is_plasma && w.agent.mcp.calls().done > 0 {
-        return Ok(format!(
-            "the agent used the graph tools at {}",
-            w.agent.mcp.url
-        ));
-    }
     let Some(tool) = SCHEMA_TOOLS
         .iter()
         .find(|name| called(&w.agent.provider, &out, name))
@@ -141,7 +128,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
-    use crate::config::{DEFAULT_GRAPH, DEFAULT_LISTEN_ADDRESS};
+    use crate::config::{DEFAULT_GRAPH, DEFAULT_LISTEN_ADDRESS, HarnessKind};
     use crate::mcp::TOOLS;
 
     async fn mock_mcp_server() -> String {
