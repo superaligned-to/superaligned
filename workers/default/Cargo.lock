@@ -1671,6 +1671,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "icu_normalizer",
  "reqwest",
  "rustls",
  "rustls-native-certs",

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use aclp_hooks::cloud::Bearer;
 use aclp_hooks::http::failure_text;
+use icu_normalizer::ComposingNormalizerBorrowed;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
@@ -494,6 +495,16 @@ fn without_pictures(text: &str) -> String {
     out
 }
 
+fn as_goose_reads(text: &str) -> String {
+    let kept: String = text
+        .chars()
+        .filter(|c| !('\u{e0000}'..='\u{e007f}').contains(c))
+        .collect();
+    ComposingNormalizerBorrowed::new_nfc()
+        .normalize(&kept)
+        .into_owned()
+}
+
 fn in_recipe(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in json!(text).to_string().chars() {
@@ -522,7 +533,7 @@ fn goose_recipe(url: &str, token: Option<&str>, prompt: &str) -> String {
     if let Some(t) = token {
         server["headers"] = json!({"Authorization": format!("Bearer {t}")});
     }
-    let text = in_recipe(&without_pictures(prompt));
+    let text = in_recipe(&without_pictures(&as_goose_reads(prompt)));
     format!(
         r#"{{"version":"1.0.0","title":"{SERVER}","description":"{SERVER}","extensions":[{server}],"prompt":{text}}}"#
     )
@@ -4018,6 +4029,18 @@ esac
                 format!("see {at}/c. PNG here"),
             ),
             (format!("\"{at}/c.jpg\""), format!("\"{at}/c. jpg\"")),
+            (
+                format!("{at}/\u{e0041}c.P\u{e007f}NG"),
+                format!("{at}/c. PNG"),
+            ),
+            (
+                format!("{}/c.PNG", at.replace('é', "e\u{301}")),
+                format!("{at}/c. PNG"),
+            ),
+            (
+                format!("{}/c.PNG", at.replace('é', "e\u{e0001}\u{301}")),
+                format!("{at}/c. PNG"),
+            ),
             (format!("'{at}/c.jpeg'"), format!("'{at}/c. jpeg'")),
             (format!("{escaped}/c.PNG"), format!("{escaped}/c. PNG")),
             (
