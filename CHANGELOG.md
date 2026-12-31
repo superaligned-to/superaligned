@@ -2,6 +2,19 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.56] - 2026-12-31
+
+### Changes
+
+- **worker:** OpenCode and Pi no longer read your own rule files when the worker learns with them, and OpenCode no longer gets the text of your own `build` agent. With Goose, the model sees only the names of your skills, not their descriptions or texts, except for a skill whose name has a vertical bar between spaces, a line break or a space at the end. An older Goose without `goose skills list` still shows them all
+- **worker:** A run with Goose stops when `goose skills list` fails, except in an older Goose that does not have this command
+
+### Fixes
+
+- **worker:** A save whose answer gets lost is sent once more with the same key and stored once. Before, the session ran again and memories could be stored twice. When the second answer is lost too, this can still happen
+- **worker:** A save is no longer refused because the model used the same key in another session. Before, such a save could be missing, in some cases without a word
+- **cli:** `superaligned init` and `config learning` keep the old worker configuration beside the new one when a saved API key would go, and print where it is. Before, the key was lost
+
 ## [0.6.55] - 2026-12-31
 
 ### Features
