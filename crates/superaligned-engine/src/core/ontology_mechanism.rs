@@ -182,6 +182,8 @@ pub enum FoldOp {
         prop: String,
         #[serde(default = "default_inc_delta")]
         delta: i64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        per_session: bool,
     },
     Set {
         prop: String,
@@ -370,6 +372,7 @@ pub fn synthesize_composite_signals(spec: &CompositeSchema) -> Vec<SignalSpec> {
         FoldOp::Inc {
             prop: "failure_count".to_owned(),
             delta: 1,
+            per_session: true,
         },
         FoldOp::Set {
             prop: "last_agent".to_owned(),
@@ -404,10 +407,12 @@ pub fn synthesize_composite_signals(spec: &CompositeSchema) -> Vec<SignalSpec> {
         FoldOp::Inc {
             prop: "failure_count".to_owned(),
             delta: 1,
+            per_session: true,
         },
         FoldOp::Inc {
             prop: "success_count".to_owned(),
             delta: 1,
+            per_session: true,
         },
         FoldOp::Set {
             prop: "last_verified_at".to_owned(),
@@ -449,6 +454,7 @@ pub fn synthesize_composite_signals(spec: &CompositeSchema) -> Vec<SignalSpec> {
                 FoldOp::Inc {
                     prop: "success_count".to_owned(),
                     delta: 1,
+                    per_session: true,
                 },
                 FoldOp::Set {
                     prop: "last_verified_at".to_owned(),
@@ -889,7 +895,7 @@ mod tests {
             .ops
             .iter()
             .filter_map(|op| match op {
-                FoldOp::Inc { prop, delta } => Some((prop.as_str(), *delta)),
+                FoldOp::Inc { prop, delta, .. } => Some((prop.as_str(), *delta)),
                 _ => None,
             })
             .collect();

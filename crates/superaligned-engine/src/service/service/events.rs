@@ -556,16 +556,25 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 }
 
                 let mut node_modified = false;
+                let mut session_counts = Map::new();
                 let root_ws = prop_str(&node.properties, "workspace")
                     .or_else(|| ctx.workspace.map(str::to_owned));
 
                 for sig in applicable {
                     for op in &sig.ops {
                         match op {
-                            FoldOp::Inc { prop, delta } => {
+                            FoldOp::Inc {
+                                prop,
+                                delta,
+                                per_session,
+                            } => {
                                 let next = prop_i64(&node.properties, prop).saturating_add(*delta);
                                 node.properties.insert(prop.clone(), Value::from(next));
                                 node_modified = true;
+                                if *per_session {
+                                    let n = prop_i64(&session_counts, prop).saturating_add(*delta);
+                                    session_counts.insert(prop.clone(), Value::from(n));
+                                }
                             }
                             FoldOp::Set {
                                 prop,
@@ -836,6 +845,11 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                     }
                 }
 
+                if !session_counts.is_empty() {
+                    self.replace_session_counts(&mut node, session_counts, &ctx)
+                        .await?;
+                }
+
                 if node_modified {
                     node.provenance
                         .insert("updated_at".to_owned(), Value::String(now_iso.clone()));
@@ -900,6 +914,42 @@ impl<S: StorageLike + 'static> MemoryService<S> {
                 usage_changed: usage_bumps.into_ids(),
             },
         ))
+    }
+
+    async fn replace_session_counts(
+        &self,
+        node: &mut Node,
+        counts: Map<String, Value>,
+        ctx: &FoldContext<'_>,
+    ) -> Result<(), Fault> {
+        let Some(session) = ctx
+            .session_key
+            .filter(|s| s.strip_prefix("playbook:") != Some(node.id.as_str()))
+        else {
+            return Ok(());
+        };
+        let key = format!(
+            "{}\u{0}session_counts\u{0}{}\u{0}{session}\u{0}{}",
+            ctx.namespace,
+            ctx.actor.origin().principal,
+            node.id
+        );
+        let prev: Map<String, Value> = self
+            .storage
+            .idem_get(&key)
+            .await?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        for prop in prev.keys() {
+            let cur = prop_i64(&node.properties, prop);
+            let back = prop_i64(&prev, prop).min(cur.max(0));
+            node.properties
+                .insert(prop.clone(), Value::from(cur.saturating_sub(back)));
+        }
+        self.storage
+            .idem_put(&key, &Value::Object(counts).to_string())
+            .await?;
+        Ok(())
     }
 
     async fn write_signal_memory(

@@ -71,6 +71,11 @@ fn auth_extra() -> Value {
 
 async fn start(extra: Value) -> (Booted, TempDir) {
     let dir = temp_dir("wire-playbooks-");
+    let live = start_on(&dir, extra).await;
+    (live, dir)
+}
+
+async fn start_on(dir: &TempDir, extra: Value) -> Booted {
     let mut raw = json!({
         "database_url": dir.database_url(),
         "listen_address": "127.0.0.1",
@@ -79,7 +84,7 @@ async fn start(extra: Value) -> (Booted, TempDir) {
         raw[k] = v.clone();
     }
     let cfg = parse_config(&raw, &Env::new()).unwrap_or_else(|e| panic!("{e:?}"));
-    let live = boot(
+    boot(
         cfg,
         BootOpts {
             port: Some(0),
@@ -87,8 +92,7 @@ async fn start(extra: Value) -> (Booted, TempDir) {
         },
     )
     .await
-    .unwrap_or_else(|e| panic!("{e}"));
-    (live, dir)
+    .unwrap_or_else(|e| panic!("{e}"))
 }
 
 async fn req(
@@ -4450,6 +4454,320 @@ async fn playbook_report_appends_step_recovery_deduped_capped_and_preserves_coun
         json!("Second"),
         "{task_node}"
     );
+
+    live.stop().await;
+}
+
+async fn add_playbook(port: u16, token: Option<&str>, graph: &str, name: &str) -> String {
+    let created = json_ok(
+        port,
+        token,
+        "POST",
+        &format!("/v1/graphs/{graph}/apply"),
+        Some(json!({
+            "operations": [
+                { "op": "add_node", "ref_id": "pb", "type": "playbook", "properties": { "name": name } },
+                {
+                    "op": "add_node",
+                    "ref_id": "s1",
+                    "type": "step",
+                    "properties": { "title": "Check", "action": "make check", "order": 1 }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb", "to": "s1" }
+            ]
+        })),
+    )
+    .await;
+    created["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("playbook id: {created}"))
+        .to_owned()
+}
+
+async fn report(
+    port: u16,
+    token: Option<&str>,
+    graph: &str,
+    id: &str,
+    outcome: &str,
+    session: Option<&str>,
+) -> (i64, i64) {
+    let res = json_ok(
+        port,
+        token,
+        "POST",
+        &format!("/v1/internal/graphs/{graph}/playbooks/{id}/report"),
+        Some(json!({ "outcome": outcome, "sessionKey": session })),
+    )
+    .await;
+    outcome_counts(&res["playbook"])
+}
+
+fn outcome_counts(pb: &Value) -> (i64, i64) {
+    let n = |key: &str| pb[key].as_i64().unwrap_or_else(|| panic!("{key}: {pb}"));
+    (n("successCount"), n("failureCount"))
+}
+
+#[tokio::test]
+async fn a_session_counts_one_outcome_per_playbook() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let pb = add_playbook(port, None, "default", "Release the engine").await;
+    let other = add_playbook(port, None, "default", "Rotate the keys").await;
+
+    let s1 = Some("s1");
+    assert_eq!(
+        report(port, None, "default", &pb, "succeeded", s1).await,
+        (1, 0)
+    );
+    assert_eq!(
+        report(port, None, "default", &pb, "succeeded", s1).await,
+        (1, 0)
+    );
+    let tool = mcp_call(
+        port,
+        None,
+        "playbook_report",
+        json!({ "id": pb, "outcome": "succeeded", "session_key": "s1" }),
+    )
+    .await;
+    assert_eq!(outcome_counts(&tool["playbook"]), (1, 0), "{tool}");
+    let event = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/events",
+        Some(json!({ "kind": "playbook.succeeded", "targets": [pb], "sessionKey": "s1" })),
+    )
+    .await;
+    assert_eq!(event["event"]["kind"], json!("playbook.succeeded"));
+
+    let s2 = Some("s2");
+    for (outcome, want) in [
+        ("failed", (1, 1)),
+        ("failed", (1, 1)),
+        ("succeeded", (2, 0)),
+        ("recovered", (2, 1)),
+        ("stale", (2, 1)),
+        ("recovered", (2, 1)),
+        ("failed", (1, 1)),
+        ("succeeded", (2, 0)),
+    ] {
+        assert_eq!(
+            report(port, None, "default", &pb, outcome, s2).await,
+            want,
+            "{outcome}"
+        );
+    }
+
+    assert_eq!(
+        report(port, None, "default", &other, "failed", s1).await,
+        (0, 1)
+    );
+    assert_eq!(
+        report(port, None, "default", &pb, "succeeded", None).await,
+        (3, 0)
+    );
+    assert_eq!(
+        report(port, None, "default", &pb, "succeeded", None).await,
+        (4, 0)
+    );
+
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "operations": [{
+                "op": "set_node",
+                "id": pb,
+                "type": "playbook",
+                "properties": { "name": "Release the engine", "success_count": 0 }
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(
+        report(port, None, "default", &pb, "failed", s1).await,
+        (0, 1)
+    );
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn one_session_key_counts_apart_for_each_user_and_graph() {
+    let (live, _dir) = start(auth_extra()).await;
+    let port = live.port();
+    let (ada, bob) = (Some(ADMIN_TOK), Some(ALPHA_RW_TOK));
+    for graph in ["alpha", "beta"] {
+        let _ = json_ok(
+            port,
+            ada,
+            "POST",
+            "/v1/graphs",
+            Some(json!({ "name": graph, "schema": "default" })),
+        )
+        .await;
+    }
+    let pb = add_playbook(port, ada, "alpha", "Release the engine").await;
+    let twin = add_playbook(port, ada, "beta", "Release the engine").await;
+
+    let s = Some("s1");
+    assert_eq!(
+        report(port, ada, "alpha", &pb, "succeeded", s).await,
+        (1, 0)
+    );
+    assert_eq!(report(port, bob, "alpha", &pb, "failed", s).await, (1, 1));
+    assert_eq!(report(port, ada, "beta", &twin, "failed", s).await, (0, 1));
+    assert_eq!(report(port, ada, "alpha", &pb, "failed", s).await, (0, 2));
+    assert_eq!(
+        report(port, bob, "alpha", &pb, "succeeded", s).await,
+        (1, 1)
+    );
+    assert_eq!(report(port, ada, "beta", &twin, "failed", s).await, (0, 1));
+
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn reports_at_the_same_time_count_once_per_session() {
+    let (live, dir) = start(json!({})).await;
+    let port = live.port();
+    let pb = add_playbook(port, None, "default", "Release the engine").await;
+    let twin = start_on(&dir, json!({})).await;
+    let ports = [port, twin.port()];
+
+    let send = async |jobs: Vec<(&'static str, String)>| {
+        let mut set = tokio::task::JoinSet::new();
+        for (i, (outcome, session)) in jobs.into_iter().enumerate() {
+            let pb = pb.clone();
+            let port = ports[i % 2];
+            set.spawn(
+                async move { report(port, None, "default", &pb, outcome, Some(&session)).await },
+            );
+        }
+        set.join_all().await;
+    };
+
+    send((0..12).map(|_| ("succeeded", "same".to_owned())).collect()).await;
+    assert_eq!(
+        report(port, None, "default", &pb, "succeeded", Some("same")).await,
+        (1, 0)
+    );
+
+    send(
+        (0..12)
+            .map(|i| ("succeeded", format!("own-{}", i / 2)))
+            .collect(),
+    )
+    .await;
+    assert_eq!(
+        report(port, None, "default", &pb, "succeeded", Some("same")).await,
+        (7, 0)
+    );
+
+    send(
+        (0..12)
+            .map(|i| {
+                let outcome = if i % 3 == 0 { "failed" } else { "succeeded" };
+                (outcome, "mixed".to_owned())
+            })
+            .collect(),
+    )
+    .await;
+    let (ok, bad) = report(port, None, "default", &pb, "succeeded", Some("same")).await;
+    assert_eq!(ok + bad, 8, "{ok} succeeded, {bad} failed");
+
+    twin.stop().await;
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn only_a_per_session_inc_counts_once_per_session() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({ "name": "onto_guide", "schema": "metamodel" })),
+    )
+    .await;
+    let once = json!({ "op": "inc", "prop": "readers", "delta": 1, "per_session": true });
+    let every = json!({ "op": "inc", "prop": "reads", "delta": 1 });
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/onto_guide/schema/import",
+        Some(json!({
+            "name": "guides",
+            "node_types": [
+                { "name": "fact", "kind": "category", "fallback": true },
+                {
+                    "name": "guide",
+                    "properties": [
+                        { "name": "name", "value_type": "string", "required": true },
+                        { "name": "reads", "value_type": "integer" },
+                        { "name": "readers", "value_type": "integer" }
+                    ]
+                }
+            ],
+            "edge_types": [{ "name": "about", "domain": ["fact"], "range": ["guide"] }],
+            "signals": [{ "kind": "guide.read", "target_types": ["guide"], "ops": [every, once] }]
+        })),
+    )
+    .await;
+    let exported = json_ok(port, None, "GET", "/v1/graphs/onto_guide/schema", None).await;
+    assert_eq!(
+        exported["signals"][0]["ops"],
+        json!([every, once]),
+        "{exported}"
+    );
+    let _ = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs",
+        Some(json!({ "name": "guides", "schema": { "graph": "onto_guide" } })),
+    )
+    .await;
+    let created = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/guides/apply",
+        Some(json!({
+            "operations": [{ "op": "add_node", "type": "guide", "properties": { "name": "Setup" } }]
+        })),
+    )
+    .await;
+    let id = created["results"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("guide id: {created}"));
+    for session in ["s1", "s1", "s2", "s1"] {
+        let _ = json_ok(
+            port,
+            None,
+            "POST",
+            "/v1/graphs/guides/events",
+            Some(json!({ "kind": "guide.read", "targets": [id], "sessionKey": session })),
+        )
+        .await;
+    }
+    let node = json_ok(
+        port,
+        None,
+        "GET",
+        &format!("/v1/graphs/guides/nodes/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(node["properties"]["reads"], json!(4), "{node}");
+    assert_eq!(node["properties"]["readers"], json!(2), "{node}");
 
     live.stop().await;
 }
