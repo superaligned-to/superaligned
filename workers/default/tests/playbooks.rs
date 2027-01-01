@@ -2622,7 +2622,6 @@ async fn aclp_session_start_delivers_workspace_rules_and_playbooks_across_harnes
     std::fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display()))
         .unwrap_or_else(|e| panic!("write .git: {e}"));
 
-    let recalls: Arc<Mutex<Vec<Value>>> = Arc::default();
     let engine_router = Router::new()
         .route(
             "/v1/internal/graphs/{graph}/playbooks",
@@ -2678,23 +2677,17 @@ async fn aclp_session_start_delivers_workspace_rules_and_playbooks_across_harnes
         )
         .route(
             "/v1/graphs/{graph}/recalls",
-            post(
-                |State(log): State<Arc<Mutex<Vec<Value>>>>, Json(body): Json<Value>| async move {
-                    if let Ok(mut items) = log.lock() {
-                        items.push(body);
-                    }
-                    Json(json!({
-                        "context": "",
-                        "truncated": false,
-                        "includedMemories": [],
-                        "omitted": [],
-                        "settings": {},
-                        "memories": []
-                    }))
-                },
-            ),
-        )
-        .with_state(Arc::clone(&recalls));
+            post(|Json(_body): Json<Value>| async move {
+                Json(json!({
+                    "context": "",
+                    "truncated": false,
+                    "includedMemories": [],
+                    "omitted": [],
+                    "settings": {},
+                    "memories": []
+                }))
+            }),
+        );
     let eng_listener = TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|e| panic!("bind engine: {e}"));
@@ -2804,53 +2797,67 @@ async fn aclp_session_start_delivers_workspace_rules_and_playbooks_across_harnes
     )
     .await;
     assert_eq!(oc_start.exit_code, 0, "{:?}", oc_start.stderr);
-
-    let before_prompt = recalls.lock().map(|v| v.len()).unwrap_or(0);
-    let oc_prompt = aclp_hooks::run::run_hook(
-        "opencode",
-        "prompt",
-        &json!({"sessionID": "oc-fresh", "text": "Check billing migrations", "cwd": "/tmp"})
-            .to_string(),
-        aclp_hooks::run::RunOptions {
-            env: Some(env.clone()),
-            dispatch: aclp_hooks::run::DispatchOptions::default(),
-        },
-    )
-    .await;
-    assert_eq!(oc_prompt.exit_code, 0, "{:?}", oc_prompt.stderr);
-    let oc_recalls: Vec<Value> = recalls
-        .lock()
-        .map(|v| v[before_prompt..].to_vec())
-        .unwrap_or_default();
+    let oc_parsed: Value = serde_json::from_str(oc_start.stdout.as_deref().unwrap_or_default())
+        .unwrap_or_else(|e| panic!("opencode invalid JSON: {e}"));
+    let oc_ctx = oc_parsed["context"].as_str().unwrap_or_default();
     assert!(
-        oc_recalls.iter().any(|b| {
-            b["prompt"]
-                .as_str()
-                .is_some_and(|q| q.contains("Check billing migrations"))
-                && b["workspace"].as_str() == Some("billing")
-        }),
-        "expected opencode prompt recall to inherit billing workspace from session.started: {oc_recalls:?}"
+        oc_ctx.contains("Saved rules for `billing` and global ones. Follow them in this session:"),
+        "opencode: {oc_ctx}"
+    );
+    assert!(
+        oc_ctx.contains("Always run billing migration dry-run first."),
+        "opencode: {oc_ctx}"
+    );
+    assert!(
+        oc_ctx.contains("Playbooks for `billing` and global:"),
+        "opencode: {oc_ctx}"
+    );
+    assert!(oc_ctx.contains("- Deploy Billing"), "opencode: {oc_ctx}");
+    assert!(
+        oc_ctx.contains("- Ship A Release [global]"),
+        "opencode: {oc_ctx}"
     );
 
-    let tmp_out = aclp_hooks::run::run_hook(
-        "claude-code",
-        "SessionStart",
-        &json!({"session_id": "cc-tmp", "cwd": "/tmp"}).to_string(),
-        aclp_hooks::run::RunOptions {
-            env: Some(env),
-            dispatch: aclp_hooks::run::DispatchOptions::default(),
-        },
-    )
-    .await;
-    assert_eq!(tmp_out.exit_code, 0, "{:?}", tmp_out.stderr);
-    let tmp_parsed: Value = serde_json::from_str(tmp_out.stdout.as_deref().unwrap_or_default())
-        .unwrap_or_else(|e| panic!("tmp invalid JSON: {e}"));
-    let tmp_ctx = tmp_parsed
-        .pointer("/hookSpecificOutput/additionalContext")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    assert!(!tmp_ctx.contains("`tmp`"), "generic /tmp leaked: {tmp_ctx}");
-    assert!(tmp_ctx.contains("Saved global rules."), "{tmp_ctx}");
+    let repos_parent = home.join("repos");
+    let other_repo = repos_parent.join("other");
+    std::fs::create_dir_all(other_repo.join(".git"))
+        .unwrap_or_else(|e| panic!("mkdir other .git: {e}"));
+    for (sid, generic_cwd, forbidden) in [
+        ("cc-tmp", "/tmp".to_owned(), "`tmp`"),
+        ("cc-home", home.to_string_lossy().into_owned(), "`home`"),
+        (
+            "cc-repos",
+            repos_parent.to_string_lossy().into_owned(),
+            "`repos`",
+        ),
+    ] {
+        let generic_out = aclp_hooks::run::run_hook(
+            "claude-code",
+            "SessionStart",
+            &json!({"session_id": sid, "cwd": generic_cwd}).to_string(),
+            aclp_hooks::run::RunOptions {
+                env: Some(env.clone()),
+                dispatch: aclp_hooks::run::DispatchOptions::default(),
+            },
+        )
+        .await;
+        assert_eq!(generic_out.exit_code, 0, "{sid}: {:?}", generic_out.stderr);
+        let generic_parsed: Value =
+            serde_json::from_str(generic_out.stdout.as_deref().unwrap_or_default())
+                .unwrap_or_else(|e| panic!("{sid} invalid JSON: {e}"));
+        let generic_ctx = generic_parsed
+            .pointer("/hookSpecificOutput/additionalContext")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        assert!(
+            !generic_ctx.contains(forbidden),
+            "generic {generic_cwd} leaked {forbidden}: {generic_ctx}"
+        );
+        assert!(
+            generic_ctx.contains("Saved global rules."),
+            "{sid}: {generic_ctx}"
+        );
+    }
 
     let _ = stop_tx.send(());
     let _ = serve_task.await;

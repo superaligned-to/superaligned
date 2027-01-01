@@ -769,19 +769,49 @@ pub fn workspace_changed_message(
 ) -> Option<HookMessage> {
     let sc = structured_content?.as_object()?;
     let cwd = trimmed_str(sc.get("cwd"))?;
+    let name = trimmed_str(sc.get("repo"))?;
     let path = file_uri_to_path(&cwd)?;
     let uri = url::Url::from_file_path(Path::new(&path)).ok()?.to_string();
-    let name = trimmed_str(sc.get("repo"));
     Some(HookMessage::new(
         AclpEvent::WorkspaceChanged(WorkspaceChangedParams {
             session_id: Some(session_id.to_owned()),
             run_id: None,
             agent_id: agent_id.map(str::to_owned),
-            workspace: WorkspaceRef { uri, name },
+            workspace: WorkspaceRef {
+                uri,
+                name: Some(name),
+            },
             change: WorkspaceChange::Opened,
         }),
         false,
     ))
+}
+
+#[must_use]
+pub fn session_start_messages(
+    session_id: String,
+    agent_id: Option<String>,
+    reason: Option<String>,
+    structured_content: Option<&Value>,
+    guarded: bool,
+) -> Vec<HookMessage> {
+    let mut out = Vec::with_capacity(2);
+    if let Some(ws) =
+        workspace_changed_message(&session_id, agent_id.as_deref(), structured_content)
+    {
+        out.push(ws);
+    }
+    out.push(HookMessage::new(
+        AclpEvent::SessionStarted(SessionStartedParams {
+            session_id,
+            run_id: None,
+            agent_id,
+            reason,
+            parent_session_id: None,
+        }),
+        guarded,
+    ));
+    out
 }
 
 #[must_use]
@@ -796,27 +826,13 @@ pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<Hook
     };
 
     match event {
-        Canonical::SessionStart => {
-            let mut out = Vec::with_capacity(2);
-            if let Some(ws) = workspace_changed_message(
-                &session_id,
-                h.agent_id.as_deref(),
-                h.structured_content.as_ref(),
-            ) {
-                out.push(ws);
-            }
-            out.push(HookMessage::new(
-                AclpEvent::SessionStarted(SessionStartedParams {
-                    session_id,
-                    run_id: None,
-                    agent_id: h.agent_id,
-                    reason: h.reason,
-                    parent_session_id: None,
-                }),
-                false,
-            ));
-            out
-        }
+        Canonical::SessionStart => session_start_messages(
+            session_id,
+            h.agent_id,
+            h.reason,
+            h.structured_content.as_ref(),
+            false,
+        ),
         Canonical::SessionEnd => vec![HookMessage::new(
             AclpEvent::SessionEnded(SessionEndedParams {
                 session_id,
@@ -1451,18 +1467,37 @@ mod tests {
         assert!(expected_uri.contains("my%20repo"), "{expected_uri}");
         assert_eq!(val["workspace"]["name"], "my repo");
 
-        let ws_tmp = workspace_changed_message(
-            "s-tmp",
-            None,
-            extract_workspace_structured(&json!({ "cwd": "/tmp" }), Some(&env)).as_ref(),
-        )
-        .unwrap_or_else(|| panic!("expected workspace_changed for /tmp"));
-        let tmp_val = ws_tmp
-            .event
-            .to_value()
-            .unwrap_or_else(|e| panic!("serialize failed: {e}"));
-        assert_eq!(tmp_val["workspace"]["uri"], "file:///tmp");
-        assert!(tmp_val["workspace"].get("name").is_none(), "{tmp_val}");
+        assert!(
+            workspace_changed_message(
+                "s-tmp",
+                None,
+                extract_workspace_structured(&json!({ "cwd": "/tmp" }), Some(&env)).as_ref(),
+            )
+            .is_none()
+        );
+        assert!(
+            workspace_changed_message(
+                "s-home",
+                None,
+                extract_workspace_structured(&json!({ "cwd": home.to_string_lossy() }), Some(&env))
+                    .as_ref(),
+            )
+            .is_none()
+        );
+        let repos_parent = home.join("repos");
+        make_fake_repo(&repos_parent.join("other"));
+        assert!(
+            workspace_changed_message(
+                "s-parent",
+                None,
+                extract_workspace_structured(
+                    &json!({ "cwd": repos_parent.to_string_lossy() }),
+                    Some(&env),
+                )
+                .as_ref(),
+            )
+            .is_none()
+        );
 
         assert!(workspace_changed_message("s-rel", None, Some(&json!({ "cwd": "rel" }))).is_none());
         assert!(workspace_changed_message("s-empty", None, None).is_none());
@@ -1493,6 +1528,18 @@ mod tests {
                 HarnessId::Opencode,
                 "session.started",
                 json!({ "sessionID": "oc-1", "cwd": wt.to_string_lossy() }),
+                true,
+            ),
+            (
+                HarnessId::Pi,
+                "session_start",
+                json!({ "sessionId": "pi-1", "cwd": wt.to_string_lossy() }),
+                false,
+            ),
+            (
+                HarnessId::Omp,
+                "session_start",
+                json!({ "sessionId": "omp-1", "cwd": wt.to_string_lossy() }),
                 false,
             ),
         ] {

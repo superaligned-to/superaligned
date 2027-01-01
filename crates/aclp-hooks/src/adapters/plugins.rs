@@ -32,10 +32,16 @@ const OPENCODE_PLUGIN_BODY: &str = r#"export default {
     const answers = new Map();
     const delivered = new Set();
     const cwd = ctx?.location?.directory ?? ctx?.directory ?? process.cwd();
+    const queueContext = (sessionID, text) => {
+      if (!text) return;
+      const prev = context.get(sessionID);
+      context.set(sessionID, prev ? `${prev}\n\n${text}` : text);
+    };
     const start = async (sessionID) => {
       if (started.has(sessionID)) return;
       started.add(sessionID);
-      await invokeHook("session.started", { sessionID, cwd });
+      const reply = await invokeHook("session.started", { sessionID, cwd });
+      queueContext(sessionID, reply?.context);
     };
     await ctx?.session?.hook?.("prompt", async (input) => {
       const sessionID = input?.sessionID;
@@ -43,7 +49,7 @@ const OPENCODE_PLUGIN_BODY: &str = r#"export default {
       await start(sessionID);
       const reply = await invokeHook("prompt", { sessionID, text: input?.prompt?.text, cwd });
       if (reply?.blocked) throw new Error(`ACLP blocked this prompt: ${reply.blocked}`);
-      if (reply?.context) context.set(sessionID, reply.context);
+      queueContext(sessionID, reply?.context);
     });
     await ctx?.session?.hook?.("context", async (input) => {
       const sessionID = input?.sessionID;

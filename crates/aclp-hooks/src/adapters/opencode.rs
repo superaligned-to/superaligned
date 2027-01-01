@@ -3,14 +3,14 @@ use std::path::PathBuf;
 use aclp::events::{
     ContentBlock, ContextCompactionRequestedParams, Failure, InputSubmittedParams,
     ObservedToolCall, ProposedToolCall, RunCompletion, RunFinishedParams, SessionEndedParams,
-    SessionStartedParams, ToolCompletion, ToolFinishedParams, ToolRequestedParams,
+    ToolCompletion, ToolFinishedParams, ToolRequestedParams,
 };
 use serde_json::{Map, Value};
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    extract_assistant_text, extract_workspace_structured, model_finished_text_with, non_empty_str,
-    output_payload, plugin_render, workspace_changed_message,
+    extract_assistant_text, extract_workspace_structured, format_context, model_finished_text_with,
+    non_empty_str, output_payload, plugin_render, session_start_messages,
 };
 use crate::adapters::plugins::opencode_plugin_file;
 use crate::edits::MANAGED;
@@ -129,23 +129,8 @@ impl Adapter for OpencodeAdapter {
         let call_id = non_empty_str(obj.get("id"));
         match event {
             "session.started" => {
-                let mut msgs = Vec::with_capacity(2);
                 let structured = extract_workspace_structured(payload, env);
-                if let Some(ws) = workspace_changed_message(&session_id, None, structured.as_ref())
-                {
-                    msgs.push(ws);
-                }
-                msgs.push(HookMessage::new(
-                    AclpEvent::SessionStarted(SessionStartedParams {
-                        session_id,
-                        run_id: None,
-                        agent_id: None,
-                        reason: None,
-                        parent_session_id: None,
-                    }),
-                    false,
-                ));
-                msgs
+                session_start_messages(session_id, None, None, structured.as_ref(), true)
             }
             "session.compacting" => {
                 let reason =
@@ -288,6 +273,14 @@ impl Adapter for OpencodeAdapter {
     }
 
     fn render(&self, event: &str, outcome: &Outcome, _payload: Option<&Value>) -> HookOutput {
+        if event == "session.started" {
+            let context = format_context(outcome);
+            if context.is_empty() {
+                return HookOutput::ok();
+            }
+            let body = serde_json::json!({ "context": context });
+            return HookOutput::stdout(format!("{body}\n"));
+        }
         plugin_render(event, "prompt", "tool.before", outcome)
     }
 }

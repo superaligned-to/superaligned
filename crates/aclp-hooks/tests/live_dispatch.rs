@@ -1412,3 +1412,69 @@ async fn session_start_flushes_workspace_changed_before_session_started() {
         out.stdout
     );
 }
+
+#[tokio::test]
+async fn session_start_shares_timeout_budget_with_workspace_flush() {
+    use tokio::io::AsyncReadExt as _;
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind failed: {e}"));
+    let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_srv = Arc::clone(&seen);
+
+    let srv = tokio::spawn(async move {
+        let Ok((mut sock, _)) = listener.accept().await else {
+            return;
+        };
+        let mut buf = vec![0u8; 16_384];
+        let n = sock.read(&mut buf).await.unwrap_or(0);
+        let raw = String::from_utf8_lossy(&buf[..n]);
+        let body_in = raw.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+        let rpc: Value = serde_json::from_str(body_in).unwrap_or(Value::Null);
+        if let Ok(mut list) = seen_srv.lock() {
+            list.push(rpc["method"].as_str().unwrap_or_default().to_owned());
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    });
+
+    let env = TempEnv::new("ws-shared-deadline");
+    add_server(
+        &env.env,
+        ServerEntry {
+            name: "superaligned".to_owned(),
+            endpoint: format!("http://{addr}/aclp"),
+            harnesses: HarnessScope::All,
+            events: vec!["workspace.changed".to_owned(), "session.started".to_owned()],
+            requests: vec!["session.started".to_owned()],
+            auth: ServerAuth::None,
+            on_error: None,
+        },
+    )
+    .unwrap_or_else(|e| panic!("add server failed: {e}"));
+
+    let started = std::time::Instant::now();
+    let out = run_hook(
+        "claude-code",
+        "SessionStart",
+        r#"{"session_id":"s-timeout","cwd":"/work/orbit"}"#,
+        RunOptions {
+            env: Some(env.env.clone()),
+            dispatch: DispatchOptions {
+                request_timeout_ms: Some(500),
+                ..DispatchOptions::default()
+            },
+        },
+    )
+    .await;
+    let elapsed = started.elapsed();
+    assert_eq!(out.exit_code, 0, "{:?}", out.stderr);
+    assert!(
+        elapsed < std::time::Duration::from_millis(900),
+        "exceeded single timeout budget: {elapsed:?}"
+    );
+    srv.abort();
+    let methods = seen.lock().map(|l| l.clone()).unwrap_or_default();
+    assert_eq!(methods, vec!["workspace.changed"]);
+}

@@ -3022,6 +3022,7 @@ pub(super) fn harness_supports_session_context(harness: aclp_hooks::HarnessId) -
             | aclp_hooks::HarnessId::Openhands
             | aclp_hooks::HarnessId::Continue
             | aclp_hooks::HarnessId::Antigravity
+            | aclp_hooks::HarnessId::Opencode
     )
 }
 
@@ -4878,7 +4879,8 @@ fn callbacks(
     schema: &ResultSchema<ContextReply>,
     tool_schema: &ResultSchema<ToolGuardReply>,
 ) -> Callbacks {
-    let (start, input, tool_req, tool_done, reply, compact, end) = (
+    let (start, input, tool_req, tool_done, reply, moved, compact, end) = (
+        Arc::clone(hooks),
         Arc::clone(hooks),
         Arc::clone(hooks),
         Arc::clone(hooks),
@@ -4959,7 +4961,10 @@ fn callbacks(
             reply.on_model_finished(&params, None, client_scope(&ctx));
             async { Ok::<_, Infallible>(()) }
         })
-        .notification(move |_: WorkspaceChangedParams| async { Ok::<_, Infallible>(()) })
+        .notification(move |params: WorkspaceChangedParams| {
+            moved.on_workspace_changed(&params);
+            async { Ok::<_, Infallible>(()) }
+        })
         .notification_with(
             move |params: ContextCompactionRequestedParams, ctx: CallContext| {
                 compact.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
@@ -6576,6 +6581,7 @@ mod tests {
             "SessionStart",
             "sessionStart",
             "session.start",
+            "session.started",
             "session_start",
             "initialize",
         ];
