@@ -248,7 +248,9 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
     }
     if !has_config {
         if command == "connect" || command == "install" {
-            return install::run_install(None, rest, sys);
+            let mut res = install::run_install(None, rest, sys);
+            install::append_readiness_warning(None, rest, sys, &mut res).await;
+            return res;
         }
         if command == "doctor" {
             return doctor::run_harness_doctor(sys);
@@ -275,7 +277,11 @@ async fn run_bound(
     sys: &Sys,
 ) -> CommandResult {
     match command {
-        "connect" | "install" => install::run_install(Some(cfg), rest, sys),
+        "connect" | "install" => {
+            let mut res = install::run_install(Some(cfg), rest, sys);
+            install::append_readiness_warning(Some(cfg), rest, sys, &mut res).await;
+            res
+        }
         "serve" => {
             let path = config_file(&sys.cwd, &sys.home, config_path);
             serve::run_serve(cfg, rest, &path, &sys.home).await

@@ -891,6 +891,7 @@ mod tests {
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
                 home: h.s(),
+                ..InstallOpts::default()
             };
             for _ in 0..2 {
                 connect(&opts, &env).unwrap_or_else(|e| panic!("{harness}: {e}"));
@@ -924,6 +925,7 @@ mod tests {
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
                 home: h.s(),
+                ..InstallOpts::default()
             },
             &env,
         )
@@ -975,6 +977,7 @@ mod tests {
                     url: "http://127.0.0.1:8787".to_owned(),
                     token: Some("tok_1".to_owned()),
                     home: h.s(),
+                    ..InstallOpts::default()
                 },
                 &env,
             )
@@ -1044,6 +1047,7 @@ mod tests {
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
                 home: h.s(),
+                ..InstallOpts::default()
             },
             &env,
         )
@@ -1225,6 +1229,7 @@ mod tests {
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: Some("tok_1".to_owned()),
                 home: h.s(),
+                ..InstallOpts::default()
             },
             &env,
         )

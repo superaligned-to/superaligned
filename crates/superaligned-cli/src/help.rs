@@ -563,6 +563,7 @@ pub fn page(topic: &str) -> Option<Page> {
                     ("--json", "With --list: print JSON"),
                     ("--tools-only", "Add the memory tools, no hooks"),
                     ("--no-rules", "Do not write the rules file"),
+                    ("--remote-oauth", "Use direct HTTP + OAuth for cloud"),
                     ("--dry-run", "Show the changes, write nothing"),
                     URL_ROW,
                     ("--aclp-url <url>", "URL of the background worker"),
@@ -575,7 +576,7 @@ pub fn page(topic: &str) -> Option<Page> {
                 ],
             )],
             note: Some(
-                "With Superaligned Cloud no token is written: agents sign in on their own or go through `superaligned mcp <agent>`. For your own server SUPERALIGNED_TOKEN is written as a header.",
+                "With Superaligned Cloud no token is written: agents go through `superaligned mcp <agent>` using your `superaligned login` session (or direct HTTP + OAuth with --remote-oauth). For your own server SUPERALIGNED_TOKEN is written as a header.",
             ),
             example: Some("superaligned connect --all"),
             footer: None,

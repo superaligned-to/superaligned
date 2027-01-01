@@ -15,8 +15,141 @@ use crate::result::CommandResult;
 use crate::sys::Sys;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const ERR_PARSE: i64 = -32700;
 const ERR_SERVER: i64 = -32000;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum McpProbe {
+    Ready,
+    Unauthorized(String),
+    Failed(String),
+}
+
+async fn send_probe_rpc(
+    http: &reqwest::Client,
+    endpoint: &str,
+    token: &Bearer,
+    session_id: Option<&str>,
+    payload: &Value,
+) -> Result<(Option<String>, Value), McpProbe> {
+    let body = serde_json::to_string(payload).map_err(|e| McpProbe::Failed(e.to_string()))?;
+    let mut req = http
+        .post(endpoint)
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .timeout(PROBE_TIMEOUT)
+        .body(body);
+    if let Some(sid) = session_id {
+        req = req.header("Mcp-Session-Id", sid);
+    }
+    let res = token.send(req).await.map_err(|e| {
+        if e == crate::cloud::SESSION_ENDED {
+            McpProbe::Unauthorized(e)
+        } else {
+            McpProbe::Failed(format!("MCP server unreachable ({endpoint}): {e}"))
+        }
+    })?;
+    let next_session = res
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let status = res.status();
+    let content_type = res
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let text = res.text().await.unwrap_or_default();
+    if matches!(
+        status,
+        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
+    ) {
+        let parsed = serde_json::from_str::<Value>(text.trim()).unwrap_or(Value::Null);
+        return Err(McpProbe::Unauthorized(extract_http_error_detail(
+            &parsed,
+            status.as_u16(),
+            &text,
+        )));
+    }
+    if !status.is_success() {
+        let parsed = serde_json::from_str::<Value>(text.trim()).unwrap_or(Value::Null);
+        return Err(McpProbe::Failed(extract_http_error_detail(
+            &parsed,
+            status.as_u16(),
+            &text,
+        )));
+    }
+    let rpc: Value = if content_type.contains("text/event-stream") {
+        let frames = parse_sse_messages(&text);
+        let Some(found) = frames
+            .into_iter()
+            .filter_map(|f| serde_json::from_str::<Value>(&f).ok())
+            .rev()
+            .find(is_jsonrpc_response)
+        else {
+            return Err(McpProbe::Failed(format!(
+                "MCP SSE response contained no JSON-RPC payload (HTTP {})",
+                status.as_u16()
+            )));
+        };
+        found
+    } else {
+        serde_json::from_str(text.trim())
+            .map_err(|e| McpProbe::Failed(format!("invalid MCP JSON response: {e}")))?
+    };
+    if let Some(err) = rpc.get("error") {
+        let msg = err
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| err.to_string(), str::to_owned);
+        return Err(McpProbe::Failed(format!("MCP JSON-RPC error: {msg}")));
+    }
+    if rpc.get("result").is_none() {
+        return Err(McpProbe::Failed("MCP response missing result".to_owned()));
+    }
+    Ok((next_session, rpc))
+}
+
+pub async fn probe_mcp(endpoint: &str, token: &Bearer) -> McpProbe {
+    let http = match client() {
+        Ok(c) => c,
+        Err(e) => return McpProbe::Failed(e),
+    };
+    let init = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-03-26",
+            "capabilities": {},
+            "clientInfo": {
+                "name": "superaligned-cli",
+                "version": env!("CARGO_PKG_VERSION"),
+            }
+        }
+    });
+    let (session_id, _) = match send_probe_rpc(&http, endpoint, token, None, &init).await {
+        Ok(v) => v,
+        Err(p) => return p,
+    };
+    let list = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/list",
+        "params": {}
+    });
+    match send_probe_rpc(&http, endpoint, token, session_id.as_deref(), &list).await {
+        Ok(_) => McpProbe::Ready,
+        Err(p) => p,
+    }
+}
 
 pub fn mcp_usage() -> Vec<String> {
     crate::help::for_topic("mcp")
@@ -1212,6 +1345,137 @@ mod tests {
                 !req.contains("remember"),
                 "blocked write notification or call leaked upstream: {req}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn probe_mcp_handles_json_sse_session_unauthorized_and_rpc_errors() {
+        let json_srv = start_mock_mcp(|_, body| {
+            let rpc: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+            let id = rpc.get("id").cloned().unwrap_or(Value::Null);
+            let method = rpc
+                .get("method")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let result = if method == "initialize" {
+                json!({"protocolVersion": "2025-03-26", "capabilities": {"tools": {}}})
+            } else {
+                json!({"tools": [{"name": "recall"}]})
+            };
+            (
+                200,
+                "application/json",
+                None,
+                json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string(),
+            )
+        })
+        .await;
+        assert_eq!(
+            probe_mcp(&json_srv.url, &Bearer::None).await,
+            McpProbe::Ready
+        );
+
+        let sse_srv = start_mock_mcp(|headers, body| {
+            let rpc: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+            let id = rpc.get("id").cloned().unwrap_or(Value::Null);
+            let method = rpc
+                .get("method")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if method == "initialize" {
+                let frame = json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {"protocolVersion": "2025-03-26", "capabilities": {}}
+                })
+                .to_string();
+                return (
+                    200,
+                    "text/event-stream",
+                    Some("probe-sess-42"),
+                    format!("event: message\ndata: {frame}\n\n"),
+                );
+            }
+            if !headers
+                .to_ascii_lowercase()
+                .contains("mcp-session-id: probe-sess-42")
+            {
+                return (
+                    400,
+                    "application/json",
+                    None,
+                    r#"{"error":"missing session id"}"#.to_owned(),
+                );
+            }
+            let frame = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {"tools": []}
+            })
+            .to_string();
+            (
+                200,
+                "text/event-stream",
+                None,
+                format!("event: message\ndata: {frame}\n\n"),
+            )
+        })
+        .await;
+        assert_eq!(
+            probe_mcp(&sse_srv.url, &Bearer::Key("tok".to_owned())).await,
+            McpProbe::Ready
+        );
+
+        let unauth_srv = start_mock_mcp(|_, _| {
+            (
+                401,
+                "application/json",
+                None,
+                r#"{"error":"unauthorized"}"#.to_owned(),
+            )
+        })
+        .await;
+        match probe_mcp(&unauth_srv.url, &Bearer::None).await {
+            McpProbe::Unauthorized(detail) => {
+                assert!(detail.contains("401"), "{detail}");
+                assert!(detail.contains("unauthorized"), "{detail}");
+            }
+            other => panic!("expected Unauthorized, got {other:?}"),
+        }
+
+        let rpc_err_srv = start_mock_mcp(|_, body| {
+            let rpc: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+            let id = rpc.get("id").cloned().unwrap_or(Value::Null);
+            let method = rpc
+                .get("method")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if method == "initialize" {
+                return (
+                    200,
+                    "application/json",
+                    None,
+                    json!({"jsonrpc": "2.0", "id": id, "result": {}}).to_string(),
+                );
+            }
+            (
+                200,
+                "application/json",
+                None,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": {"code": -32000, "message": "tools unavailable"}
+                })
+                .to_string(),
+            )
+        })
+        .await;
+        match probe_mcp(&rpc_err_srv.url, &Bearer::None).await {
+            McpProbe::Failed(detail) => {
+                assert!(detail.contains("tools unavailable"), "{detail}");
+            }
+            other => panic!("expected Failed, got {other:?}"),
         }
     }
 }

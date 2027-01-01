@@ -79,6 +79,7 @@ struct ConnectArgs {
     server: Option<String>,
     token: Option<String>,
     cloud: bool,
+    remote_oauth: bool,
     has_credentials: bool,
     aclp_url: String,
     server_name: String,
@@ -95,7 +96,7 @@ fn resolve_connect_args(
     let parsed = parse_long(
         rest,
         &["--url", "--aclp-url", "--server-name"],
-        &["--dry-run", "--tools-only", "--no-rules"],
+        &["--dry-run", "--tools-only", "--no-rules", "--remote-oauth"],
     )?;
     let env_settings = read_settings(&sys.env);
     let stored = crate::cloud::load(&sys.home);
@@ -134,10 +135,12 @@ fn resolve_connect_args(
     let dry = parsed.iter().any(|(k, _)| k == "--dry-run");
     let mcp_only = parsed.iter().any(|(k, _)| k == "--tools-only");
     let no_instructions = parsed.iter().any(|(k, _)| k == "--no-rules");
+    let remote_oauth = parsed.iter().any(|(k, _)| k == "--remote-oauth");
     Ok(ConnectArgs {
         server,
         token,
         cloud,
+        remote_oauth,
         has_credentials,
         aclp_url,
         server_name,
@@ -145,6 +148,83 @@ fn resolve_connect_args(
         no_instructions,
         dry,
     })
+}
+
+pub async fn append_readiness_warning(
+    cfg: Option<&Config>,
+    argv: &[String],
+    sys: &Sys,
+    res: &mut CommandResult,
+) {
+    if res.exit_code != 0
+        || argv.is_empty()
+        || has(argv, "--help")
+        || has(argv, "-h")
+        || has(argv, "--list")
+        || has(argv, "--dry-run")
+        || has(argv, "--remote-oauth")
+    {
+        return;
+    }
+    if !res.out.iter().any(|l| l.starts_with("local service: ")) {
+        return;
+    }
+    let Some(first) = argv.first().map(String::as_str) else {
+        return;
+    };
+    let rest: Vec<String> = if first == "--all" || argv.iter().any(|a| a == "--all") {
+        argv.iter()
+            .filter(|a| a.as_str() != "--all")
+            .cloned()
+            .collect()
+    } else {
+        argv[1..].to_vec()
+    };
+    let Ok(args) = resolve_connect_args(cfg, &rest, sys) else {
+        return;
+    };
+    let Some(ref server) = args.server else {
+        return;
+    };
+    if args.cloud && !args.has_credentials {
+        res.out.push(format!(
+            "warning: Superaligned Cloud is not authenticated for {server}; run `superaligned login`."
+        ));
+        return;
+    }
+    let Ok(endpoint) = mcp_endpoint_url(server) else {
+        return;
+    };
+    let token = if args.cloud {
+        Bearer::following(&sys.home, server)
+    } else if let Some(ref t) = args.token {
+        Bearer::Key(t.clone())
+    } else {
+        Bearer::None
+    };
+    match crate::commands::mcp::probe_mcp(&endpoint, &token).await {
+        crate::commands::mcp::McpProbe::Ready => {}
+        crate::commands::mcp::McpProbe::Unauthorized(detail) => {
+            let fix = if args.cloud {
+                "run `superaligned login`"
+            } else {
+                "set SUPERALIGNED_TOKEN or run `superaligned start`"
+            };
+            res.out.push(format!(
+                "warning: MCP readiness check failed ({detail}); {fix}."
+            ));
+        }
+        crate::commands::mcp::McpProbe::Failed(detail) => {
+            let fix = if args.cloud {
+                "run `superaligned login` or check your connection"
+            } else {
+                "run `superaligned start`"
+            };
+            res.out.push(format!(
+                "warning: MCP readiness check failed ({detail}); {fix}."
+            ));
+        }
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -321,6 +401,7 @@ fn connect_one(
             push_unique_notes(notes, &res.notes);
         }
         if !args.has_credentials
+            && !args.remote_oauth
             && let Some(server) = &args.server
             && let Ok(url) = url::Url::parse(server)
             && url.host_str().is_some_and(|h| !is_loopback_host(h))
@@ -424,6 +505,7 @@ fn install_all_with(
                     url: server,
                     token: args.token.clone(),
                     home: sys.home.clone(),
+                    remote_oauth: args.remote_oauth,
                 },
                 &sys.env,
             )
@@ -498,6 +580,7 @@ fn install_inner(
                 url: server.clone(),
                 token: args.token.clone(),
                 home: sys.home.clone(),
+                remote_oauth: args.remote_oauth,
             },
             &sys.env,
         )
@@ -1799,6 +1882,7 @@ mod tests {
                         url: "http://127.0.0.1:8787".to_owned(),
                         token: None,
                         home: sys.home.clone(),
+                        ..InstallOpts::default()
                     },
                     &sys.env,
                 )
@@ -2156,7 +2240,6 @@ mod tests {
         const KEY: &str = "sa_pat_old_key";
         const ACCESS: &str = "cloud-access-token";
         const REFRESH: &str = "cloud-refresh-token";
-        let bridged = ["plasma", "roo-code", "continue", "zeroclaw", "picoclaw"];
 
         for harness in all_connectable_harnesses() {
             let mut sys = home(&format!("cloud-{harness}"));
@@ -2229,9 +2312,9 @@ mod tests {
             if writes_mcp {
                 let path = mcp_config_path_in(harness, &sys.home, &sys.env);
                 let raw = std::fs::read_to_string(&path).unwrap_or_default();
-                let bridge = bridged.contains(&harness);
                 let url = "https://platform.superaligned.to/mcp?tools=core";
-                assert_eq!(raw.contains(url), !bridge, "{harness}: {raw}");
+                assert!(!raw.contains(url), "{harness}: {raw}");
+                assert!(raw.contains("mcp"), "{harness}: {raw}");
                 assert!(!raw.contains("memory.example"), "{harness}: {raw}");
                 let doctor = run_harness_doctor(&sys);
                 let found = [doctor.out, doctor.err].concat().join("\n");
@@ -2410,11 +2493,36 @@ mod tests {
         let cloud_doc: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap_or_default())
                 .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cloud_doc["mcp"]["servers"]["superaligned"]["type"], "local");
+        let cmd = cloud_doc["mcp"]["servers"]["superaligned"]["command"]
+            .as_array()
+            .unwrap_or_else(|| panic!("expected command array: {cloud_doc}"));
+        assert_eq!(cmd[1], "mcp");
+        assert_eq!(cmd[2], "opencode");
+        assert_eq!(cmd[3], "--url");
+        assert_eq!(cmd[4], "https://platform.superaligned.to");
+        assert!(cloud_doc["mcp"]["servers"].get("sibling").is_some());
+
+        let cloud_oauth = run_install(
+            None,
+            &args(&[
+                "opencode",
+                "--url",
+                "https://platform.superaligned.to",
+                "--remote-oauth",
+            ]),
+            &sys,
+        );
+        assert_eq!(cloud_oauth.exit_code, 0, "{:?}", cloud_oauth.err);
+        assert!(!cloud_oauth.out.join("\n").contains("superaligned login"));
+        let cloud_oauth_doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap_or_default())
+                .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
-            cloud_doc["mcp"]["servers"]["superaligned"],
+            cloud_oauth_doc["mcp"]["servers"]["superaligned"],
             serde_json::json!({"type": "remote", "url": "https://platform.superaligned.to/mcp?tools=core"})
         );
-        assert!(cloud_doc["mcp"]["servers"].get("sibling").is_some());
+        assert!(cloud_oauth_doc["mcp"]["servers"].get("sibling").is_some());
 
         let off = run_uninstall(&args(&["opencode"]), &sys);
         assert_eq!(off.exit_code, 0, "{:?}", off.err);
@@ -2647,5 +2755,90 @@ mod tests {
         assert!(!claude_dir.join("rules").join("superaligned.md").exists());
 
         let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn readiness_warning_reports_unauthorized_and_skips_dry_run_and_remote_oauth() {
+        let srv = crate::commands::test_http::serve(|req| {
+            if req
+                .to_ascii_lowercase()
+                .contains("authorization: bearer ok-tok")
+            {
+                let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+                let rpc: serde_json::Value =
+                    serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
+                let id = rpc.get("id").cloned().unwrap_or(serde_json::Value::Null);
+                return (
+                    200,
+                    serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {}}).to_string(),
+                );
+            }
+            (401, r#"{"error":"unauthorized"}"#.to_owned())
+        })
+        .await;
+
+        let sys = home("readiness");
+        let argv = args(&["cursor", "--url", &srv.url]);
+        let mut res = run_install(None, &argv, &sys);
+        assert_eq!(res.exit_code, 0, "{:?}", res.err);
+        append_readiness_warning(None, &argv, &sys, &mut res).await;
+        let text = res.out.join("\n");
+        assert!(
+            text.contains("warning: MCP readiness check failed"),
+            "{text}"
+        );
+        assert!(text.contains("SUPERALIGNED_TOKEN"), "{text}");
+
+        let mut ok_sys = home("readiness-ok");
+        ok_sys
+            .env
+            .insert("SUPERALIGNED_TOKEN".to_owned(), "ok-tok".to_owned());
+        let mut ok_res = run_install(None, &argv, &ok_sys);
+        append_readiness_warning(None, &argv, &ok_sys, &mut ok_res).await;
+        assert!(
+            !ok_res.out.join("\n").contains("warning: MCP readiness"),
+            "{:?}",
+            ok_res.out
+        );
+
+        let dry_argv = args(&["cursor", "--url", &srv.url, "--dry-run"]);
+        let mut dry_res = run_install(None, &dry_argv, &sys);
+        append_readiness_warning(None, &dry_argv, &sys, &mut dry_res).await;
+        assert!(
+            !dry_res.out.join("\n").contains("warning: MCP readiness"),
+            "{:?}",
+            dry_res.out
+        );
+
+        let oauth_argv = args(&[
+            "cursor",
+            "--url",
+            "https://platform.superaligned.to",
+            "--remote-oauth",
+        ]);
+        let mut oauth_res = run_install(None, &oauth_argv, &sys);
+        assert!(!oauth_res.out.join("\n").contains("`superaligned login`"));
+        append_readiness_warning(None, &oauth_argv, &sys, &mut oauth_res).await;
+        let oauth_text = oauth_res.out.join("\n");
+        assert!(
+            !oauth_text.contains("warning: MCP readiness")
+                && !oauth_text.contains("warning: Superaligned Cloud"),
+            "{oauth_text}"
+        );
+
+        let cloud_argv = args(&["cursor", "--url", "https://platform.superaligned.to"]);
+        let mut cloud_res = run_install(None, &cloud_argv, &sys);
+        append_readiness_warning(None, &cloud_argv, &sys, &mut cloud_res).await;
+        assert!(
+            cloud_res
+                .out
+                .join("\n")
+                .contains("run `superaligned login`"),
+            "{:?}",
+            cloud_res.out
+        );
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+        let _ = std::fs::remove_dir_all(&ok_sys.home);
     }
 }

@@ -88,6 +88,12 @@ fn unquote_scalar(raw: &str) -> Value {
     if trimmed.is_empty() {
         return Value::Null;
     }
+    if trimmed.starts_with('[')
+        && trimmed.ends_with(']')
+        && let Ok(arr @ Value::Array(_)) = serde_json::from_str::<Value>(trimmed)
+    {
+        return arr;
+    }
     if trimmed.starts_with('"')
         && trimmed.ends_with('"')
         && trimmed.len() >= 2
@@ -548,6 +554,55 @@ mod tests {
                 "{label}: file was mutated"
             );
         }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn yaml_parses_inline_json_arrays_and_deduplicates_bridged_goose_and_hermes() {
+        let dir = std::env::temp_dir().join(format!("sa-yaml-bridge-{}", uuid::Uuid::new_v4()));
+        let _ = fs::create_dir_all(&dir);
+
+        for (harness, section) in [("goose", "extensions"), ("hermes", "mcp_servers")] {
+            let path = dir.join(format!("{harness}.yaml"));
+            let p = path.to_string_lossy().into_owned();
+            let entry = json!({
+                "command": "/usr/local/bin/superaligned",
+                "args": ["mcp", harness]
+            });
+            let doc = render_yaml_doc(section, "superaligned", &entry);
+            fs::write(&path, &doc).unwrap_or_else(|e| panic!("{e}"));
+
+            let parsed = registered_yaml(&doc, &[section]);
+            assert_eq!(parsed.len(), 1, "{harness}: {doc}");
+            assert_eq!(parsed[0].0, "superaligned");
+            assert_eq!(parsed[0].1, entry);
+            assert!(
+                crate::harness::install::reaches_cloud_in_raw(
+                    harness,
+                    &doc,
+                    "https://platform.superaligned.to"
+                ),
+                "{harness}: {doc}"
+            );
+
+            let again = merge_yaml_doc(&p, &doc, &[section]).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(again, doc, "{harness}");
+            assert_eq!(again.matches("superaligned:").count(), 1, "{harness}");
+
+            let removed = remove_yaml_at(&p, &[section], true).unwrap_or_else(|e| panic!("{e}"));
+            assert!(removed, "{harness}");
+            assert!(!path.exists(), "{harness}");
+        }
+
+        assert_eq!(
+            unquote_scalar("[\"mcp\", \"hermes\"]"),
+            json!(["mcp", "hermes"])
+        );
+        assert_eq!(
+            unquote_scalar("[not valid json]"),
+            Value::String("[not valid json]".to_owned())
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

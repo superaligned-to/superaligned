@@ -478,6 +478,7 @@ mod tests {
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
                 home: home.to_string_lossy().into_owned(),
+                ..InstallOpts::default()
             },
             &env,
         )

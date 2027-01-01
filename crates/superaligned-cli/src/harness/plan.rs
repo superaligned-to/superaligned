@@ -34,7 +34,12 @@ pub const HARNESS_IDS: [&str; 24] = [
     "omp",
 ];
 
-const BRIDGED: [&str; 5] = ["plasma", "roo-code", "continue", "zeroclaw", "picoclaw"];
+const BRIDGE_ONLY: [&str; 5] = ["plasma", "roo-code", "continue", "zeroclaw", "picoclaw"];
+
+#[must_use]
+pub fn uses_bridge(harness: &str, remote_oauth: bool) -> bool {
+    !remote_oauth || BRIDGE_ONLY.contains(&harness)
+}
 
 #[must_use]
 pub fn is_harness_id(raw: &str) -> bool {
@@ -90,6 +95,7 @@ pub struct InstallOpts {
     pub url: String,
     pub token: Option<String>,
     pub home: String,
+    pub remote_oauth: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -325,6 +331,15 @@ fn bridge_entry(harness: &str, url: Option<&str>) -> Value {
     if let Some(url) = url {
         args.extend([s("--url"), s(url)]);
     }
+    if harness == "opencode" {
+        let mut command = Vec::with_capacity(args.len() + 1);
+        command.push(s(&mcp_binary_path()));
+        command.extend(args);
+        return obj(vec![
+            ("type", s("local")),
+            ("command", Value::Array(command)),
+        ]);
+    }
     let mut entries = vec![
         ("command", s(&mcp_binary_path())),
         ("args", Value::Array(args)),
@@ -340,7 +355,7 @@ fn bridge_entry(harness: &str, url: Option<&str>) -> Value {
 
 fn cloud_entry(opts: &InstallOpts, mcp_url: &str) -> Value {
     let harness = opts.harness.as_str();
-    if BRIDGED.contains(&harness) {
+    if uses_bridge(harness, opts.remote_oauth) {
         let in_use = active(&opts.home).is_some_and(|p| same_cloud_origin(&p.url, &opts.url));
         return bridge_entry(harness, (!in_use).then_some(opts.url.as_str()));
     }
@@ -367,9 +382,11 @@ pub enum CloudLogin {
 }
 
 #[must_use]
-pub fn cloud_login(harness: &str) -> CloudLogin {
+pub fn cloud_login_for(harness: &str, remote_oauth: bool) -> CloudLogin {
+    if uses_bridge(harness, remote_oauth) {
+        return CloudLogin::Session;
+    }
     match harness {
-        h if BRIDGED.contains(&h) => CloudLogin::Session,
         "claude-code" => CloudLogin::Command("/mcp".to_owned()),
         "copilot-cli" => CloudLogin::Command(format!("/mcp auth {MCP_NAME}")),
         "omp" => CloudLogin::Command(format!("/mcp reauth {MCP_NAME}")),
@@ -381,8 +398,13 @@ pub fn cloud_login(harness: &str) -> CloudLogin {
     }
 }
 
-fn cloud_note(harness: &str) -> String {
-    match cloud_login(harness) {
+#[must_use]
+pub fn cloud_login(harness: &str) -> CloudLogin {
+    cloud_login_for(harness, false)
+}
+
+fn cloud_note(harness: &str, remote_oauth: bool) -> String {
+    match cloud_login_for(harness, remote_oauth) {
         CloudLogin::Session => format!(
             "{harness} reaches Superaligned Cloud through `superaligned mcp {harness}`, which uses your `superaligned login` session."
         ),
@@ -575,7 +597,7 @@ pub fn plan_for_env(opts: &InstallOpts, env: &Env) -> Result<InstallPlan, Instal
     }
     let key = mcp_key(&opts.harness);
     let entry = if cloud {
-        notes.push(cloud_note(&opts.harness));
+        notes.push(cloud_note(&opts.harness, opts.remote_oauth));
         cloud_entry(opts, &mcp_url)
     } else {
         mcp_entry(&opts.harness, &mcp_url, opts.token.as_deref())
@@ -624,6 +646,7 @@ mod tests {
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: token.map(str::to_owned),
                 home: "/home/test".to_owned(),
+                ..InstallOpts::default()
             },
             &Env::default(),
         )
@@ -801,6 +824,7 @@ mod tests {
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
                 home: r"C:\Users\alice".to_owned(),
+                ..InstallOpts::default()
             },
             &Env::default(),
         )
@@ -813,6 +837,7 @@ mod tests {
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
                 home: r"\\fileserver\profiles\alice".to_owned(),
+                ..InstallOpts::default()
             },
             &Env::default(),
         )
@@ -1131,6 +1156,122 @@ mod tests {
                 home_dir_from_vars(vars, Platform::Linux),
                 "unix mismatch for {vars:?}"
             );
+        }
+    }
+
+    #[test]
+    fn cloud_defaults_to_stdio_bridge_and_remote_oauth_selects_http_except_bridge_only() {
+        let cloud_url = "https://platform.superaligned.to";
+        let cloud_mcp = "https://platform.superaligned.to/mcp?tools=core";
+        let env = Env::default();
+
+        for (h, expected_oauth_login) in [
+            ("claude-code", CloudLogin::Command("/mcp".to_owned())),
+            ("opencode", CloudLogin::Browser),
+            (
+                "codex",
+                CloudLogin::Command("codex mcp login superaligned".to_owned()),
+            ),
+            ("antigravity", CloudLogin::Browser),
+        ] {
+            assert!(uses_bridge(h, false), "{h}");
+            assert!(!uses_bridge(h, true), "{h}");
+            assert_eq!(cloud_login(h), CloudLogin::Session, "{h}");
+            assert_eq!(cloud_login_for(h, false), CloudLogin::Session, "{h}");
+            assert_eq!(cloud_login_for(h, true), expected_oauth_login, "{h}");
+
+            let bridged = plan_for_env(
+                &InstallOpts {
+                    harness: h.to_owned(),
+                    url: cloud_url.to_owned(),
+                    home: "/home/nonexistent-test".to_owned(),
+                    remote_oauth: false,
+                    ..InstallOpts::default()
+                },
+                &env,
+            )
+            .unwrap_or_else(|e| panic!("{h}: {e}"));
+            let raw = &bridged.targets[0].contents;
+            assert!(
+                bridged
+                    .notes
+                    .iter()
+                    .any(|n| n.contains(&format!("superaligned mcp {h}"))),
+                "{h}: {:?}",
+                bridged.notes
+            );
+            let doc: Value = if is_toml_harness(h) {
+                superaligned_engine::core::toml_json::parse(raw)
+                    .unwrap_or_else(|e| panic!("{h}: {e}"))
+            } else {
+                serde_json::from_str(raw).unwrap_or_else(|e| panic!("{h}: {e}"))
+            };
+            let entry = &mcp_key(h).iter().fold(&doc, |acc, k| &acc[*k])["superaligned"];
+            if h == "opencode" {
+                assert_eq!(entry["type"], "local", "{entry}");
+                let cmd = entry["command"]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("expected command array: {entry}"));
+                assert_eq!(cmd[1], "mcp");
+                assert_eq!(cmd[2], "opencode");
+                assert_eq!(cmd[3], "--url");
+                assert_eq!(cmd[4], cloud_url);
+                assert!(entry.get("args").is_none(), "{entry}");
+            } else {
+                assert!(entry.get("command").is_some(), "{h}: {entry}");
+                assert_eq!(
+                    entry["args"],
+                    serde_json::json!(["mcp", h, "--url", cloud_url]),
+                    "{h}: {entry}"
+                );
+            }
+
+            let oauth = plan_for_env(
+                &InstallOpts {
+                    harness: h.to_owned(),
+                    url: cloud_url.to_owned(),
+                    home: "/home/nonexistent-test".to_owned(),
+                    remote_oauth: true,
+                    ..InstallOpts::default()
+                },
+                &env,
+            )
+            .unwrap_or_else(|e| panic!("{h}: {e}"));
+            let oauth_raw = &oauth.targets[0].contents;
+            assert!(oauth_raw.contains(cloud_mcp), "{h}: {oauth_raw}");
+            assert!(
+                oauth
+                    .notes
+                    .iter()
+                    .any(|n| n.contains("signs in to Superaligned Cloud on its own")),
+                "{h}: {:?}",
+                oauth.notes
+            );
+
+            let local = plan_for_env(
+                &InstallOpts {
+                    harness: h.to_owned(),
+                    url: "http://127.0.0.1:8787".to_owned(),
+                    home: "/home/nonexistent-test".to_owned(),
+                    remote_oauth: false,
+                    ..InstallOpts::default()
+                },
+                &env,
+            )
+            .unwrap_or_else(|e| panic!("{h}: {e}"));
+            assert!(
+                local.targets[0]
+                    .contents
+                    .contains("http://127.0.0.1:8787/mcp?tools=core"),
+                "{h}: {}",
+                local.targets[0].contents
+            );
+        }
+
+        for h in BRIDGE_ONLY {
+            assert!(uses_bridge(h, false), "{h}");
+            assert!(uses_bridge(h, true), "{h}");
+            assert_eq!(cloud_login_for(h, true), CloudLogin::Session, "{h}");
         }
     }
 }

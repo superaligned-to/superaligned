@@ -823,10 +823,7 @@ mod tests {
     #[test]
     fn sign_in_steps_name_only_agents_that_sign_in_themselves() {
         let steps = sign_in_steps(["claude-code", "codex", "cursor", "plasma", "pi"]);
-        let names: Vec<&str> = steps.iter().map(|(name, _)| *name).collect();
-        assert_eq!(names, ["Claude Code", "Codex", "Cursor"]);
-        assert_eq!(steps[0].1, "/mcp");
-        assert_eq!(steps[1].1, "codex mcp login superaligned");
+        assert!(steps.is_empty(), "{steps:?}");
     }
 
     #[test]
@@ -933,10 +930,10 @@ mod tests {
         assert_eq!(first_cloud.exit_code, 0, "{:?}", first_cloud.err);
         assert_eq!(me_hits.load(Ordering::SeqCst), 1);
         assert!(
-            first_cloud
+            !first_cloud
                 .out
                 .iter()
-                .any(|l| l.ends_with("Claude Code: /mcp | Codex: codex mcp login superaligned")),
+                .any(|l| l.starts_with("sign in once in each agent")),
             "{:?}",
             first_cloud.out
         );
@@ -955,11 +952,15 @@ mod tests {
 
         let claude_cloud = std::fs::read_to_string(&claude_path).unwrap_or_default();
         assert!(!claude_cloud.contains("sa_pat_once"), "{claude_cloud}");
-        assert!(claude_cloud.contains(&stub.url), "{claude_cloud}");
+        assert!(claude_cloud.contains("\"mcp\""), "{claude_cloud}");
+        assert!(claude_cloud.contains("\"claude-code\""), "{claude_cloud}");
+        assert!(!claude_cloud.contains(&stub.url), "{claude_cloud}");
 
         let codex_cloud = std::fs::read_to_string(&codex_path).unwrap_or_default();
         assert!(!codex_cloud.contains("sa_pat_once"), "{codex_cloud}");
-        assert!(codex_cloud.contains(&stub.url), "{codex_cloud}");
+        assert!(codex_cloud.contains("\"mcp\""), "{codex_cloud}");
+        assert!(codex_cloud.contains("\"codex\""), "{codex_cloud}");
+        assert!(!codex_cloud.contains(&stub.url), "{codex_cloud}");
 
         assert_eq!(roo_entry()["args"][0], "mcp", "{}", roo_entry());
 
@@ -1024,7 +1025,12 @@ mod tests {
         assert_eq!(roo_entry()["args"], json!(["mcp", "roo-code"]));
         let claude_cloud_again = std::fs::read_to_string(&claude_path).unwrap_or_default();
         assert!(
-            claude_cloud_again.contains(&stub.url),
+            claude_cloud_again.contains("\"mcp\"")
+                && claude_cloud_again.contains("\"claude-code\""),
+            "{claude_cloud_again}"
+        );
+        assert!(
+            !claude_cloud_again.contains(&stub.url),
             "{claude_cloud_again}"
         );
         assert!(
@@ -1397,7 +1403,7 @@ mod tests {
 
             let claude_after = std::fs::read_to_string(&claude_path).unwrap_or_default();
             assert!(
-                claude_after.contains("https://platform.superaligned.to/mcp"),
+                claude_after.contains("\"mcp\"") && claude_after.contains("\"claude-code\""),
                 "{claude_after}"
             );
             assert!(
@@ -1407,7 +1413,7 @@ mod tests {
 
             let codex_after = std::fs::read_to_string(&codex_path).unwrap_or_default();
             assert!(
-                codex_after.contains("https://platform.superaligned.to/mcp"),
+                codex_after.contains("\"mcp\"") && codex_after.contains("\"codex\""),
                 "{codex_after}"
             );
             assert!(
@@ -1476,9 +1482,13 @@ mod tests {
                         worker.contains(&format!("server_url = \"{url}\"")),
                         "{worker}"
                     );
-                    for path in [&claude_path, &codex_path] {
+                    for (id, path) in [("claude-code", &claude_path), ("codex", &codex_path)] {
                         let raw = std::fs::read_to_string(path).unwrap_or_default();
-                        assert!(raw.contains(&format!("\"{mcp_url}\"")), "{raw}");
+                        assert!(
+                            raw.contains("\"mcp\"") && raw.contains(&format!("\"{id}\"")),
+                            "{id}: {raw}"
+                        );
+                        assert!(!raw.contains(url), "{id}: {raw}");
                     }
                 }
                 let _ = std::fs::remove_dir_all(&sys.home);
@@ -1514,14 +1524,25 @@ mod tests {
         )
         .unwrap_or_else(|e| panic!("{e}"));
 
-        for moved in [true, false] {
+        for _moved in [true, false] {
             let res = run_use(&strs(&["cloud"]), None, &sys).await;
             assert_eq!(res.exit_code, 0, "{:?}", res.err);
-            let asked = res.out.iter().any(|l| {
-                l.starts_with("sign in once in each agent")
-                    && l.contains("codex mcp login superaligned")
-            });
-            assert_eq!(asked, moved, "{:?}", res.out);
+            assert!(
+                !res.out
+                    .iter()
+                    .any(|l| l.starts_with("sign in once in each agent")),
+                "{:?}",
+                res.out
+            );
+            let codex_after = std::fs::read_to_string(&codex_path).unwrap_or_default();
+            assert!(
+                codex_after.contains("\"mcp\"") && codex_after.contains("\"codex\""),
+                "{codex_after}"
+            );
+            assert!(
+                !codex_after.contains("app.superaligned.to"),
+                "{codex_after}"
+            );
         }
         let _ = std::fs::remove_dir_all(&sys.home);
     }
