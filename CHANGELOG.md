@@ -2,6 +2,13 @@
 
 All notable changes to Superaligned. Generated from conventional commits with `git cliff -o CHANGELOG.md`.
 
+## [0.6.58] - 2027-01-01
+
+### Fixes
+
+- **memory:** A recall waits at most 2.5 seconds for a query embedding and then falls back to keyword search while the provider call keeps running, so a model that is still loading is ready for a later prompt
+- **cli:** Setup, import and doctor messages now say learning instead of extraction
+
 ## [0.6.57] - 2026-12-31
 
 ### Fixes
