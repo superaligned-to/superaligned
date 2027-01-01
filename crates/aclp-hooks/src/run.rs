@@ -372,14 +372,14 @@ async fn send_to_server(
     auth: Result<Option<String>, String>,
     timeout: Duration,
 ) -> ServerRunResult {
-    if timeout.is_zero() {
-        return setup_failure(server, wanted, "timed out".to_owned());
-    }
-
     let auth_header = match auth {
         Ok(header) => header,
         Err(reason) => return setup_failure(server, wanted, reason),
     };
+
+    if timeout.is_zero() {
+        return setup_failure(server, wanted, "timed out".to_owned());
+    }
 
     let failures: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let failure_sink = Arc::clone(&failures);

@@ -204,10 +204,10 @@ fi
 rm -rf "${tmp}"
 trap - EXIT
 
-if [ -e "${HOME}/.superaligned/cloud.json" ] || [ -e "${HOME}/.superaligned/config.toml" ] || [ -e config.toml ]; then
+if [ -e "${HOME}/.superaligned/cloud.json" ]; then
   "${INSTALL_DIR}/superaligned" service restart >/dev/null 2>&1 || true
-  echo "updated existing Superaligned installation; existing configuration preserved."
-  echo "run '${INSTALL_DIR}/superaligned status' to verify (or '${INSTALL_DIR}/superaligned init --cloud' to switch to Personal Cloud)."
+  echo "updated existing Superaligned Cloud installation; existing configuration preserved."
+  echo "run '${INSTALL_DIR}/superaligned status' to verify."
   exit 0
 fi
 

@@ -211,17 +211,13 @@ if ($noPrompt -eq '1' -or $noPrompt.Equals('true', [System.StringComparison]::Or
 }
 
 $homeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
-$hasExisting = (Test-Path -LiteralPath (Join-Path $homeDir '.superaligned\cloud.json')) -or
-  (Test-Path -LiteralPath (Join-Path $homeDir '.superaligned\config.toml')) -or
-  (Test-Path -LiteralPath 'config.toml')
-
-if ($hasExisting) {
+if (Test-Path -LiteralPath (Join-Path $homeDir '.superaligned\cloud.json')) {
   try {
     & (Join-Path $installDir 'superaligned.exe') service restart *> $null
   } catch {
   }
-  Write-Output 'updated existing Superaligned installation; existing configuration preserved.'
-  Write-Output "run 'superaligned status' to verify (or 'superaligned init --cloud' to switch to Personal Cloud)."
+  Write-Output 'updated existing Superaligned Cloud installation; existing configuration preserved.'
+  Write-Output "run 'superaligned status' to verify."
   return
 }
 
