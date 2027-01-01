@@ -10,7 +10,7 @@ use aclp_hooks::{
 pub const SERVER: &str = "superaligned";
 const LEGACY_SERVER: &str = "bfm";
 
-pub const EVENTS: [&str; 7] = [
+pub const EVENTS: [&str; 8] = [
     "session.started",
     "session.ended",
     "input.submitted",
@@ -18,6 +18,7 @@ pub const EVENTS: [&str; 7] = [
     "tool.finished",
     "model.finished",
     "context.compaction.requested",
+    "workspace.changed",
 ];
 
 pub const REQUESTS: [&str; 4] = [
@@ -320,7 +321,7 @@ mod tests {
             entry.requests,
             REQUESTS.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()
         );
-        assert!(!entry.events.iter().any(|e| e == "workspace.changed"));
+        assert!(entry.events.iter().any(|e| e == "workspace.changed"));
 
         let again = install(&env, &rt, "claude-code", "127.0.0.1", 9123, None, false)
             .unwrap_or_else(|e| panic!("{e}"));

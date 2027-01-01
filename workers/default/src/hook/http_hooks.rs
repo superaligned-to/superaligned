@@ -727,6 +727,9 @@ async fn handle_native_hook(
                 hooks.set_session_harness(&params.session_id, harness);
                 hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
             }
+            AclpEvent::WorkspaceChanged(params) => {
+                hooks.on_workspace_changed(params);
+            }
         }
     }
 

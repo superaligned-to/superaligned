@@ -3022,6 +3022,7 @@ pub(super) fn harness_supports_session_context(harness: aclp_hooks::HarnessId) -
             | aclp_hooks::HarnessId::Openhands
             | aclp_hooks::HarnessId::Continue
             | aclp_hooks::HarnessId::Antigravity
+            | aclp_hooks::HarnessId::Opencode
     )
 }
 
@@ -6580,6 +6581,7 @@ mod tests {
             "SessionStart",
             "sessionStart",
             "session.start",
+            "session.started",
             "session_start",
             "initialize",
         ];

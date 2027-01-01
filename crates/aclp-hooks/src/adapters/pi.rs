@@ -3,15 +3,16 @@ use std::path::PathBuf;
 use aclp::events::{
     ContentBlock, ContextCompactionRequestedParams, Failure, InputSubmittedParams, ModelCompletion,
     ModelFinishedParams, ModelOutput, ModelRef, ObservedToolCall, ProposedToolCall, RunCompletion,
-    RunFinishedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
-    ToolFinishedParams, ToolRequestedParams, Usage,
+    RunFinishedParams, SessionEndedParams, ToolCompletion, ToolFinishedParams, ToolRequestedParams,
+    Usage,
 };
 use serde_json::{Map, Number, Value};
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     extract_assistant_text, extract_content_text, extract_workspace_structured,
-    model_finished_text_with, non_empty_str, output_payload, plugin_render, trimmed_str,
+    model_finished_text_with, non_empty_str, output_payload, plugin_render, session_start_messages,
+    trimmed_str,
 };
 use crate::adapters::plugins::pi_extension_file;
 use crate::paths::HookEnv;
@@ -89,16 +90,10 @@ fn map_pi(event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessag
     let tool = non_empty_str(obj.get("toolName"));
     let call_id = non_empty_str(obj.get("toolCallId"));
     match event {
-        "session_start" => vec![HookMessage::new(
-            AclpEvent::SessionStarted(SessionStartedParams {
-                session_id,
-                run_id: None,
-                agent_id: None,
-                reason: None,
-                parent_session_id: None,
-            }),
-            false,
-        )],
+        "session_start" => {
+            let structured = extract_workspace_structured(payload, env);
+            session_start_messages(session_id, None, None, structured.as_ref(), false)
+        }
         "session_shutdown" => vec![HookMessage::new(
             AclpEvent::SessionEnded(SessionEndedParams {
                 session_id,

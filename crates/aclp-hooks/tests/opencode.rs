@@ -38,6 +38,10 @@ const until = async (n) => {
 
 const sessionID = "ses_1";
 await hooks.prompt({ sessionID, prompt: { text: "Which port?" } });
+const systemOut = [];
+await hooks.context({ sessionID, system: systemOut });
+assert.equal(systemOut.length, 1);
+assert.equal(systemOut[0].text, "Session boot.\n\nTurn recall.");
 await hooks["execute.after"]({
   sessionID,
   id: "t1",
@@ -106,7 +110,7 @@ fn the_opencode_plugin_sends_each_answer_once_with_the_folder_of_the_session() {
     let root = std::env::temp_dir().join(format!("aclp-opencode-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap_or_else(|e| panic!("{e}"));
     let bin = root.join("hook");
-    let script = "#!/bin/sh\nprintf '{\"event\":\"%s\",\"payload\":%s}\\n' \"$2\" \"$(cat)\" >> calls\necho '{}'\n";
+    let script = "#!/bin/sh\nprintf '{\"event\":\"%s\",\"payload\":%s}\\n' \"$2\" \"$(cat)\" >> calls\ncase \"$2\" in\n  session.started) echo '{\"context\":\"Session boot.\"}' ;;\n  prompt) echo '{\"context\":\"Turn recall.\"}' ;;\n  *) echo '{}' ;;\nesac\n";
     fs::write(&bin, script).unwrap_or_else(|e| panic!("{e}"));
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap_or_else(|e| panic!("{e}"));
     let js = opencode_plugin_file(&HookRuntime::stable(bin.to_string_lossy(), "aclp-mcp"));

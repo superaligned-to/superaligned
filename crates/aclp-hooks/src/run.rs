@@ -205,6 +205,7 @@ fn notify_event(client: &Client, event: &AclpEvent) -> Result<(), ClientError> {
         AclpEvent::AgentStarted(p) => client.notify(p),
         AclpEvent::AgentFinished(p) => client.notify(p),
         AclpEvent::RunFinished(p) => client.notify(p),
+        AclpEvent::WorkspaceChanged(p) => client.notify(p),
     }
 }
 
@@ -224,6 +225,7 @@ async fn request_context(
         AclpEvent::AgentStarted(p) => client.request(p, schema).await,
         AclpEvent::AgentFinished(p) => client.request(p, schema).await,
         AclpEvent::RunFinished(p) => client.request(p, schema).await,
+        AclpEvent::WorkspaceChanged(p) => client.request(p, schema).await,
     }
 }
 
@@ -358,8 +360,57 @@ async fn send_to_server(
     let mut blocked: Option<String> = None;
     let mut denied = false;
 
+    let shared_deadline = Instant::now() + timeout;
     for message in wanted {
         let is_request = message.guarded && server.requests.iter().any(|r| r == message.method());
+        if matches!(message.event, AclpEvent::SessionStarted(_)) {
+            let remaining = shared_deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                if is_request {
+                    record_request_failure(
+                        &server,
+                        ClientError::Deadline.to_string(),
+                        &mut blocked,
+                        &failures,
+                    );
+                } else if let Ok(mut list) = failures.lock() {
+                    list.push(ClientError::Deadline.to_string());
+                }
+                continue;
+            }
+            match tokio::time::timeout(remaining, client.flush()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(flush_err)) => {
+                    let timed_out = flush_err
+                        .failures()
+                        .iter()
+                        .any(|e| matches!(e, ClientError::Deadline));
+                    if let Ok(mut list) = failures.lock() {
+                        list.extend(flush_err.failures().iter().map(ToString::to_string));
+                    }
+                    if timed_out {
+                        if is_request && server.on_error == Some(OnError::Deny) && blocked.is_none()
+                        {
+                            blocked = Some(format!("{}: {}", server.name, ClientError::Deadline));
+                        }
+                        continue;
+                    }
+                }
+                Err(_) => {
+                    if is_request {
+                        record_request_failure(
+                            &server,
+                            ClientError::Deadline.to_string(),
+                            &mut blocked,
+                            &failures,
+                        );
+                    } else if let Ok(mut list) = failures.lock() {
+                        list.push(ClientError::Deadline.to_string());
+                    }
+                    continue;
+                }
+            }
+        }
         if !is_request {
             if let Err(err) = notify_event(&client, &message.event)
                 && let Ok(mut list) = failures.lock()
@@ -384,22 +435,39 @@ async fn send_to_server(
                     }
                 }
             }
-            other => match request_context(&client, other, &ctx.context_schema).await {
-                Ok(reply) => {
-                    context.extend(reply.context.into_iter().map(|c| c.content));
-                    warnings.extend(
-                        reply
-                            .warnings
-                            .into_iter()
-                            .map(|w| w.trim().to_owned())
-                            .filter(|w| !w.is_empty()),
-                    );
-                    notices.extend(reply.notices);
+            other => {
+                let res = if matches!(other, AclpEvent::SessionStarted(_)) {
+                    let remaining = shared_deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        Err(ClientError::Deadline)
+                    } else {
+                        tokio::time::timeout(
+                            remaining,
+                            request_context(&client, other, &ctx.context_schema),
+                        )
+                        .await
+                        .unwrap_or(Err(ClientError::Deadline))
+                    }
+                } else {
+                    request_context(&client, other, &ctx.context_schema).await
+                };
+                match res {
+                    Ok(reply) => {
+                        context.extend(reply.context.into_iter().map(|c| c.content));
+                        warnings.extend(
+                            reply
+                                .warnings
+                                .into_iter()
+                                .map(|w| w.trim().to_owned())
+                                .filter(|w| !w.is_empty()),
+                        );
+                        notices.extend(reply.notices);
+                    }
+                    Err(err) => {
+                        record_request_failure(&server, err.to_string(), &mut blocked, &failures)
+                    }
                 }
-                Err(err) => {
-                    record_request_failure(&server, err.to_string(), &mut blocked, &failures)
-                }
-            },
+            }
         }
     }
 

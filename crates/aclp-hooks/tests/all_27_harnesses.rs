@@ -303,8 +303,10 @@ fn all_24_lifecycle_and_observe_harnesses_and_3_mcp_hosts_map_and_render() {
             covered_mcp += 1;
             let init_msgs =
                 adapter.map_event("initialize", &json!({ "session_id": "mcp-1" }), Some(&env));
-            assert_eq!(init_msgs.len(), 1, "{harness} initialize");
-            assert_eq!(init_msgs[0].method(), "session.started");
+            assert_eq!(init_msgs.len(), 2, "{harness} initialize");
+            assert_eq!(init_msgs[0].method(), "workspace.changed");
+            assert!(!init_msgs[0].guarded, "{harness} workspace.changed guarded");
+            assert_eq!(init_msgs[1].method(), "session.started");
 
             let ctx_msgs = adapter.map_event(
                 "context",

@@ -8,6 +8,7 @@ use aclp::events::{
     AgentFinishedParams, AgentStartedParams, ContextCompactionRequestedParams,
     InputSubmittedParams, ModelFinishedParams, RunCompletion, RunFinishedParams,
     SessionEndedParams, SessionStartedParams, ToolFinishedParams, ToolRequestedParams,
+    WorkspaceChangedParams,
 };
 use aclp::{Callbacks, Client, ClientOptions, Server, ServerOptions};
 use aclp_hooks::adapters::command::{LIVE_LOOP_GUIDANCE, MAX_OUTPUT_BYTES, format_context};
@@ -61,6 +62,7 @@ async fn send_over_aclp(client: &Client, event: &AclpEvent) {
         AclpEvent::AgentStarted(p) => client.notify(p),
         AclpEvent::AgentFinished(p) => client.notify(p),
         AclpEvent::RunFinished(p) => client.notify(p),
+        AclpEvent::WorkspaceChanged(p) => client.notify(p),
     };
     if let Err(err) = res {
         panic!("ACLP client rejected {}: {err}", event.method());
@@ -86,6 +88,7 @@ fn all_events_callbacks(seen: Arc<Mutex<Vec<&'static str>>>) -> Callbacks {
     let s8 = record("agent.started");
     let s9 = record("agent.finished");
     let s10 = record("run.finished");
+    let s11 = record("workspace.changed");
 
     Callbacks::new()
         .notification(move |_: SessionStartedParams| {
@@ -126,6 +129,10 @@ fn all_events_callbacks(seen: Arc<Mutex<Vec<&'static str>>>) -> Callbacks {
         })
         .notification(move |_: RunFinishedParams| {
             s10();
+            async { Ok::<_, Infallible>(()) }
+        })
+        .notification(move |_: WorkspaceChangedParams| {
+            s11();
             async { Ok::<_, Infallible>(()) }
         })
 }
@@ -475,7 +482,10 @@ fn claude_code_and_codex_transcript_usage_and_clipping_match_spec() {
         let msgs = claude.map_event(event, payload, None);
         mapped.insert(event, msgs.iter().map(|m| m.method()).collect());
     }
-    assert_eq!(mapped["SessionStart"], vec!["session.started"]);
+    assert_eq!(
+        mapped["SessionStart"],
+        vec!["workspace.changed", "session.started"]
+    );
     assert_eq!(mapped["UserPromptSubmit"], vec!["input.submitted"]);
     assert_eq!(mapped["PreToolUse"], vec!["tool.requested"]);
     assert_eq!(mapped["PostToolUse"], vec!["tool.finished"]);
@@ -813,8 +823,11 @@ fn antigravity_session_start_and_invocation_num_render_strict_schema() {
         }),
         None,
     );
-    assert_eq!(ss_msgs.len(), 1);
-    assert!(ss_msgs[0].guarded);
+    assert_eq!(ss_msgs.len(), 2);
+    assert_eq!(ss_msgs[0].method(), "workspace.changed");
+    assert!(!ss_msgs[0].guarded);
+    assert_eq!(ss_msgs[1].method(), "session.started");
+    assert!(ss_msgs[1].guarded);
 
     let no_prompt_inv1 = ag.map_event(
         "PreInvocation",

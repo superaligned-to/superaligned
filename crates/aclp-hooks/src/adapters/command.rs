@@ -6,7 +6,7 @@ use aclp::events::{
     ContextCompactionRequestedParams, Failure, InputSubmittedParams, ModelCompletion,
     ModelFinishedParams, ModelOutput, ObservedToolCall, Payload, ProposedToolCall, RunCompletion,
     RunFinishedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
-    ToolFinishedParams, ToolRequestedParams,
+    ToolFinishedParams, ToolRequestedParams, WorkspaceChange, WorkspaceChangedParams, WorkspaceRef,
 };
 use serde_json::{Map, Value, json};
 
@@ -762,6 +762,59 @@ pub fn output_payload(value: Option<&Value>, structured_content: Option<Value>) 
 }
 
 #[must_use]
+pub fn workspace_changed_message(
+    session_id: &str,
+    agent_id: Option<&str>,
+    structured_content: Option<&Value>,
+) -> Option<HookMessage> {
+    let sc = structured_content?.as_object()?;
+    let cwd = trimmed_str(sc.get("cwd"))?;
+    let name = trimmed_str(sc.get("repo"))?;
+    let path = file_uri_to_path(&cwd)?;
+    let uri = url::Url::from_file_path(Path::new(&path)).ok()?.to_string();
+    Some(HookMessage::new(
+        AclpEvent::WorkspaceChanged(WorkspaceChangedParams {
+            session_id: Some(session_id.to_owned()),
+            run_id: None,
+            agent_id: agent_id.map(str::to_owned),
+            workspace: WorkspaceRef {
+                uri,
+                name: Some(name),
+            },
+            change: WorkspaceChange::Opened,
+        }),
+        false,
+    ))
+}
+
+#[must_use]
+pub fn session_start_messages(
+    session_id: String,
+    agent_id: Option<String>,
+    reason: Option<String>,
+    structured_content: Option<&Value>,
+    guarded: bool,
+) -> Vec<HookMessage> {
+    let mut out = Vec::with_capacity(2);
+    if let Some(ws) =
+        workspace_changed_message(&session_id, agent_id.as_deref(), structured_content)
+    {
+        out.push(ws);
+    }
+    out.push(HookMessage::new(
+        AclpEvent::SessionStarted(SessionStartedParams {
+            session_id,
+            run_id: None,
+            agent_id,
+            reason,
+            parent_session_id: None,
+        }),
+        guarded,
+    ));
+    out
+}
+
+#[must_use]
 pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<HookMessage> {
     let Some(session_id) = h.session_id else {
         return Vec::new();
@@ -773,16 +826,13 @@ pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<Hook
     };
 
     match event {
-        Canonical::SessionStart => vec![HookMessage::new(
-            AclpEvent::SessionStarted(SessionStartedParams {
-                session_id,
-                run_id: None,
-                agent_id: h.agent_id,
-                reason: h.reason,
-                parent_session_id: None,
-            }),
+        Canonical::SessionStart => session_start_messages(
+            session_id,
+            h.agent_id,
+            h.reason,
+            h.structured_content.as_ref(),
             false,
-        )],
+        ),
         Canonical::SessionEnd => vec![HookMessage::new(
             AclpEvent::SessionEnded(SessionEndedParams {
                 session_id,
@@ -1376,6 +1426,136 @@ mod tests {
             file_uri_to_path("C:\\work\\atlas").as_deref(),
             Some("C:\\work\\atlas")
         );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn workspace_changed_message_and_session_start_ordering_across_harnesses() {
+        let base = temp_test_dir("ws-changed");
+        let home = base.join("home");
+        let repo = home.join("repos").join("my repo");
+        let nested = repo.join("apps").join("web");
+        let wt = home.join("repos").join(".wt").join("END-6180");
+        make_fake_repo(&repo);
+        if let Err(err) = fs::create_dir_all(&nested) {
+            panic!("mkdir nested failed: {err}");
+        }
+        make_fake_worktree(&repo, &wt, "END-6180");
+        let env = HookEnv::with_paths(&home, &home);
+
+        let ws_nested = workspace_changed_message(
+            "s-1",
+            Some("agent-1"),
+            extract_workspace_structured(&json!({ "cwd": nested.to_string_lossy() }), Some(&env))
+                .as_ref(),
+        )
+        .unwrap_or_else(|| panic!("expected workspace_changed message"));
+        assert!(!ws_nested.guarded);
+        assert_eq!(ws_nested.method(), "workspace.changed");
+        let val = ws_nested
+            .event
+            .to_value()
+            .unwrap_or_else(|e| panic!("serialize failed: {e}"));
+        let expected_uri = url::Url::from_file_path(&nested)
+            .unwrap_or_else(|()| panic!("from_file_path failed"))
+            .to_string();
+        assert_eq!(val["sessionId"], "s-1");
+        assert_eq!(val["agentId"], "agent-1");
+        assert_eq!(val["change"], "opened");
+        assert_eq!(val["workspace"]["uri"], expected_uri);
+        assert!(expected_uri.contains("my%20repo"), "{expected_uri}");
+        assert_eq!(val["workspace"]["name"], "my repo");
+
+        assert!(
+            workspace_changed_message(
+                "s-tmp",
+                None,
+                extract_workspace_structured(&json!({ "cwd": "/tmp" }), Some(&env)).as_ref(),
+            )
+            .is_none()
+        );
+        assert!(
+            workspace_changed_message(
+                "s-home",
+                None,
+                extract_workspace_structured(&json!({ "cwd": home.to_string_lossy() }), Some(&env))
+                    .as_ref(),
+            )
+            .is_none()
+        );
+        let repos_parent = home.join("repos");
+        make_fake_repo(&repos_parent.join("other"));
+        assert!(
+            workspace_changed_message(
+                "s-parent",
+                None,
+                extract_workspace_structured(
+                    &json!({ "cwd": repos_parent.to_string_lossy() }),
+                    Some(&env),
+                )
+                .as_ref(),
+            )
+            .is_none()
+        );
+
+        assert!(workspace_changed_message("s-rel", None, Some(&json!({ "cwd": "rel" }))).is_none());
+        assert!(workspace_changed_message("s-empty", None, None).is_none());
+
+        let expected_wt_uri = url::Url::from_file_path(&wt)
+            .unwrap_or_else(|()| panic!("from_file_path failed"))
+            .to_string();
+        for (harness, event, payload, expect_started_guarded) in [
+            (
+                HarnessId::Antigravity,
+                "SessionStart",
+                json!({ "conversationId": "ag-1", "workspacePaths": [wt.to_string_lossy()] }),
+                true,
+            ),
+            (
+                HarnessId::ClaudeCode,
+                "SessionStart",
+                json!({ "session_id": "cc-1", "cwd": wt.to_string_lossy() }),
+                true,
+            ),
+            (
+                HarnessId::Codex,
+                "SessionStart",
+                json!({ "session_id": "cx-1", "cwd": wt.to_string_lossy() }),
+                true,
+            ),
+            (
+                HarnessId::Opencode,
+                "session.started",
+                json!({ "sessionID": "oc-1", "cwd": wt.to_string_lossy() }),
+                true,
+            ),
+            (
+                HarnessId::Pi,
+                "session_start",
+                json!({ "sessionId": "pi-1", "cwd": wt.to_string_lossy() }),
+                false,
+            ),
+            (
+                HarnessId::Omp,
+                "session_start",
+                json!({ "sessionId": "omp-1", "cwd": wt.to_string_lossy() }),
+                false,
+            ),
+        ] {
+            let msgs = adapter_for(harness).map_event(event, &payload, Some(&env));
+            assert_eq!(msgs.len(), 2, "{harness} {msgs:?}");
+            assert_eq!(msgs[0].method(), "workspace.changed", "{harness}");
+            assert!(!msgs[0].guarded, "{harness}");
+            let ws_val = msgs[0]
+                .event
+                .to_value()
+                .unwrap_or_else(|e| panic!("serialize failed: {e}"));
+            assert_eq!(ws_val["workspace"]["uri"], expected_wt_uri, "{harness}");
+            assert_eq!(ws_val["workspace"]["name"], "my repo", "{harness}");
+            assert_eq!(msgs[1].method(), "session.started", "{harness}");
+            assert_eq!(msgs[1].guarded, expect_started_guarded, "{harness}");
+        }
 
         let _ = fs::remove_dir_all(&base);
     }
