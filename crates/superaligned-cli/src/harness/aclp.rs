@@ -10,9 +10,10 @@ use aclp_hooks::{
 use serde_json::Value;
 use superaligned_engine::core::compat::{Env, state_dir};
 
-use super::install::disconnect;
+use super::install::{disconnect, ensure_codex_hooks_feature_in_file};
+use super::instructions::RefreshReport;
 use super::openclaw_cli;
-use super::plan::{HARNESS_IDS, is_harness_id};
+use super::plan::{HARNESS_IDS, is_harness_id, mcp_config_path_in};
 use crate::commands::hook::hook_env_from_sys;
 use crate::harness::settings::{env_trimmed, read_worker_token};
 use crate::install_paths::mcp_binary_path;
@@ -603,6 +604,102 @@ pub fn prune_harness_from_registry(
     Ok(true)
 }
 
+fn refresh_worker_server_entry(env: &HookEnv, report: &mut RefreshReport) {
+    let existing = match find_server(env, DEFAULT_ACLP_SERVER_NAME) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return,
+        Err(e) => {
+            report.warnings.push(format!(
+                "warning: could not read ACLP registry at {}: {e}",
+                env.registry_path().display()
+            ));
+            return;
+        }
+    };
+    let mut updated = existing.clone();
+    push_unique(&mut updated.events, &WORKER_ACLP_EVENTS);
+    push_unique(&mut updated.requests, &WORKER_ACLP_REQUESTS);
+    if updated == existing {
+        return;
+    }
+    match add_server(env, updated) {
+        Ok(_) => report.refreshed.push(format!(
+            "aclp server ({DEFAULT_ACLP_SERVER_NAME}): {}",
+            env.registry_path().display()
+        )),
+        Err(e) => report.warnings.push(format!(
+            "warning: could not refresh ACLP server {DEFAULT_ACLP_SERVER_NAME}: {e}"
+        )),
+    }
+}
+
+#[must_use]
+pub fn refresh_installed_hooks(sys: &Sys) -> RefreshReport {
+    let mut report = RefreshReport::default();
+    let env = hook_env_from_sys(sys);
+    let opts = plan_options(&env);
+
+    match aclp_hooks::refresh_opencode_plugin(&env) {
+        Ok(Some(path)) => report
+            .refreshed
+            .push(format!("aclp hook (opencode): {}", path.display())),
+        Ok(None) => {}
+        Err(e) => report
+            .warnings
+            .push(format!("warning: could not refresh opencode plugin: {e}")),
+    }
+
+    refresh_worker_server_entry(&env, &mut report);
+
+    for &harness in &ALL_HARNESSES {
+        if matches!(harness, HarnessId::Opencode | HarnessId::Openclaw) {
+            continue;
+        }
+        if !matches!(
+            adapter_for(harness).support(),
+            Support::Lifecycle | Support::Observe
+        ) {
+            continue;
+        }
+        let p = plan(harness, &env, &opts);
+        if !has_installed_hook(&p) {
+            continue;
+        }
+        match install(&p) {
+            Ok(changes) => {
+                for c in changes {
+                    if c.action != ChangeAction::Unchanged {
+                        report.refreshed.push(format!(
+                            "aclp hook ({}): {}",
+                            harness.as_str(),
+                            c.path.display()
+                        ));
+                    }
+                    if let Some(note) = backup_note(&c) {
+                        report.warnings.push(format!("warning: {note}"));
+                    }
+                }
+            }
+            Err(e) => report.warnings.push(format!(
+                "warning: could not refresh {} hooks: {e}",
+                harness.as_str()
+            )),
+        }
+        if harness == HarnessId::Codex {
+            let codex_cfg = mcp_config_path_in("codex", &sys.home, &sys.env);
+            match ensure_codex_hooks_feature_in_file(&codex_cfg, false) {
+                Ok((true, _)) => report
+                    .refreshed
+                    .push(format!("codex [features] hooks = true ({codex_cfg})")),
+                Ok((false, note)) if note.starts_with("warning:") => report.warnings.push(note),
+                Ok((false, _)) => {}
+                Err(e) => report.warnings.push(format!("warning: {}", e.0)),
+            }
+        }
+    }
+    report
+}
+
 #[must_use]
 pub fn is_hook_installed(harness: HarnessId, sys: &Sys) -> bool {
     let (_, p) = plan_for_sys(harness, sys);
@@ -837,6 +934,166 @@ mod tests {
                 "tool.finished".to_owned(),
             ]
         );
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn refresh_installed_hooks_upgrades_opencode_hooks_codex_and_servers_json() {
+        let sys = temp_sys("refresh-hooks");
+        let env = hook_env_from_sys(&sys);
+
+        let oc_plugin_path = Path::new(&sys.home)
+            .join(".config")
+            .join("opencode")
+            .join("plugins")
+            .join("aclp.js");
+        let cur_oc = aclp_hooks::adapters::plugins::opencode_plugin_file(&HookRuntime::stable(
+            env.hook_binary_path().to_string_lossy().into_owned(),
+            mcp_binary_path(),
+        ));
+        let (oc_head, _) = cur_oc
+            .split_once("export default")
+            .unwrap_or_else(|| panic!("expected export default"));
+        std::fs::create_dir_all(oc_plugin_path.parent().unwrap_or(Path::new(&sys.home)))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&oc_plugin_path, format!("{oc_head}export default {{}};\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let claude_settings = Path::new(&sys.home).join(".claude").join("settings.json");
+        std::fs::create_dir_all(claude_settings.parent().unwrap_or(Path::new(&sys.home)))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(
+            &claude_settings,
+            json!({
+                "hooks": {
+                    "Stop": [
+                        { "hooks": [{ "type": "command", "command": "/usr/local/bin/superaligned hook claude-code Stop" }] },
+                        { "hooks": [{ "type": "command", "command": "/bin/echo user-hook" }] }
+                    ]
+                }
+            })
+            .to_string(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let (_, codex_plan) = plan_for_sys(HarnessId::Codex, &sys);
+        install(&codex_plan).unwrap_or_else(|e| panic!("{e}"));
+        let codex_cfg = mcp_config_path_in("codex", &sys.home, &sys.env);
+        std::fs::write(&codex_cfg, "model = \"gpt-5\"\n").unwrap_or_else(|e| panic!("{e}"));
+
+        add_server(
+            &env,
+            ServerEntry {
+                name: "other-tool".to_owned(),
+                endpoint: "http://127.0.0.1:9999/aclp".to_owned(),
+                harnesses: HarnessScope::All,
+                events: vec!["session.started".to_owned()],
+                requests: vec![],
+                auth: ServerAuth::None,
+                on_error: None,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        add_server(
+            &env,
+            ServerEntry {
+                name: "superaligned".to_owned(),
+                endpoint: "http://127.0.0.1:8788/aclp".to_owned(),
+                harnesses: HarnessScope::Only(vec![HarnessId::ClaudeCode, HarnessId::Codex]),
+                events: vec!["session.started".to_owned(), "input.submitted".to_owned()],
+                requests: vec!["session.started".to_owned()],
+                auth: ServerAuth::Token,
+                on_error: Some(aclp_hooks::OnError::Allow),
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let first = refresh_installed_hooks(&sys);
+        assert!(first.warnings.is_empty(), "{first:?}");
+        assert!(
+            first.refreshed.iter().any(|l| l.contains("opencode")),
+            "{first:?}"
+        );
+        assert!(
+            first.refreshed.iter().any(|l| l.contains("claude-code")),
+            "{first:?}"
+        );
+        assert!(
+            first
+                .refreshed
+                .iter()
+                .any(|l| l.contains("codex [features] hooks = true")),
+            "{first:?}"
+        );
+        assert!(
+            first
+                .refreshed
+                .iter()
+                .any(|l| l.contains("aclp server (superaligned)")),
+            "{first:?}"
+        );
+
+        assert_eq!(
+            std::fs::read_to_string(&oc_plugin_path).unwrap_or_default(),
+            cur_oc
+        );
+        let claude_after = std::fs::read_to_string(&claude_settings).unwrap_or_default();
+        assert!(claude_after.contains("aclp-hook"), "{claude_after}");
+        assert!(claude_after.contains("user-hook"), "{claude_after}");
+        let codex_cfg_after = std::fs::read_to_string(&codex_cfg).unwrap_or_default();
+        assert!(codex_cfg_after.contains("model = \"gpt-5\""));
+        assert!(codex_cfg_after.contains("hooks = true"));
+
+        let sa = find_server(&env, "superaligned")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("expected superaligned server"));
+        assert!(sa.events.contains(&"workspace.changed".to_owned()));
+        assert_eq!(sa.auth, ServerAuth::Token);
+        assert_eq!(sa.on_error, Some(aclp_hooks::OnError::Allow));
+        let other = find_server(&env, "other-tool")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("expected other-tool server"));
+        assert_eq!(other.events, vec!["session.started".to_owned()]);
+
+        let second = refresh_installed_hooks(&sys);
+        assert!(second.refreshed.is_empty(), "{second:?}");
+        assert!(second.warnings.is_empty(), "{second:?}");
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn refresh_installed_hooks_skips_missing_or_unrelated_registry() {
+        let sys = temp_sys("refresh-hooks-no-sa");
+        let env = hook_env_from_sys(&sys);
+
+        let r1 = refresh_installed_hooks(&sys);
+        assert!(r1.refreshed.is_empty(), "{r1:?}");
+        assert!(r1.warnings.is_empty(), "{r1:?}");
+        assert!(!env.registry_path().exists());
+
+        add_server(
+            &env,
+            ServerEntry {
+                name: "other-tool".to_owned(),
+                endpoint: "http://127.0.0.1:9999/aclp".to_owned(),
+                harnesses: HarnessScope::All,
+                events: vec!["session.started".to_owned()],
+                requests: vec![],
+                auth: ServerAuth::None,
+                on_error: None,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let before = std::fs::read_to_string(env.registry_path()).unwrap_or_default();
+        let r2 = refresh_installed_hooks(&sys);
+        assert!(r2.refreshed.is_empty(), "{r2:?}");
+        assert!(r2.warnings.is_empty(), "{r2:?}");
+        assert_eq!(
+            std::fs::read_to_string(env.registry_path()).unwrap_or_default(),
+            before
+        );
+
         let _ = std::fs::remove_dir_all(&sys.home);
     }
 }

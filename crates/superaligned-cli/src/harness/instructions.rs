@@ -640,6 +640,147 @@ pub fn installed(
     out
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RefreshReport {
+    pub refreshed: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+fn read_if_exists(harness: &str, path: &str, warnings: &mut Vec<String>) -> Option<String> {
+    match fs::read_to_string(path) {
+        Ok(raw) => Some(raw),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            warnings.push(format!(
+                "warning: could not read {harness} instructions at {path}: {e}"
+            ));
+            None
+        }
+    }
+}
+
+fn refresh_managed_file(
+    harness: &str,
+    path: &str,
+    expected: &str,
+    label: &str,
+    is_managed: impl FnOnce(&str) -> bool,
+    report: &mut RefreshReport,
+) {
+    let Some(raw) = read_if_exists(harness, path, &mut report.warnings) else {
+        return;
+    };
+    if !is_managed(&raw) {
+        report.warnings.push(format!(
+            "warning: skipped custom {harness} {label} at {path}: not managed by superaligned"
+        ));
+        return;
+    }
+    if raw == expected {
+        return;
+    }
+    match write_file(path, expected, 0o644) {
+        Ok(()) => report
+            .refreshed
+            .push(format!("{label} ({harness}): {path}")),
+        Err(e) => report.warnings.push(format!(
+            "warning: could not refresh {harness} {label} at {path}: {e}"
+        )),
+    }
+}
+
+#[must_use]
+pub fn refresh_installed(home: &str, env: &Env) -> RefreshReport {
+    let mut report = RefreshReport::default();
+    let standalone = standalone_markdown();
+    let cursor = cursor_mdc();
+    let plugin_manifest = antigravity_plugin_json();
+    let block = fenced_block();
+
+    for &harness in &INSTRUCTION_HARNESS_IDS {
+        let Some(spec) = target_spec(harness, home, env) else {
+            continue;
+        };
+        match spec {
+            TargetSpec::StandaloneMarkdown { path } => {
+                refresh_managed_file(
+                    harness,
+                    &path,
+                    &standalone,
+                    "instructions",
+                    |raw| raw.contains(MANAGED_HEADER),
+                    &mut report,
+                );
+            }
+            TargetSpec::CursorMdc { path } => {
+                refresh_managed_file(
+                    harness,
+                    &path,
+                    &cursor,
+                    "instructions",
+                    |raw| raw.contains(MANAGED_HEADER),
+                    &mut report,
+                );
+            }
+            TargetSpec::AntigravityPlugin {
+                plugin_json,
+                rules_md,
+            } => {
+                refresh_managed_file(
+                    harness,
+                    &plugin_json,
+                    &plugin_manifest,
+                    "plugin manifest",
+                    is_managed_antigravity_plugin,
+                    &mut report,
+                );
+                refresh_managed_file(
+                    harness,
+                    &rules_md,
+                    &standalone,
+                    "instructions",
+                    |raw| raw.contains(MANAGED_HEADER),
+                    &mut report,
+                );
+            }
+            TargetSpec::OpencodeRule {
+                rule_md,
+                config_json: _,
+            } => {
+                refresh_managed_file(
+                    harness,
+                    &rule_md,
+                    &standalone,
+                    "instructions",
+                    |raw| raw.contains(MANAGED_HEADER),
+                    &mut report,
+                );
+            }
+            TargetSpec::FencedMarkdown { path } => {
+                let Some(raw) = read_if_exists(harness, &path, &mut report.warnings) else {
+                    continue;
+                };
+                if !has_fenced_block(&raw) {
+                    continue;
+                }
+                let merged = merge_fenced_block(&raw, &block);
+                if merged == raw {
+                    continue;
+                }
+                match write_file(&path, &merged, 0o644) {
+                    Ok(()) => report
+                        .refreshed
+                        .push(format!("instructions ({harness}): {path}")),
+                    Err(e) => report.warnings.push(format!(
+                        "warning: could not refresh {harness} instructions at {path}: {e}"
+                    )),
+                }
+            }
+        }
+    }
+    report
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1082,5 +1223,188 @@ mod tests {
                 path: "/home/alice/.config/goose/.goosehints".to_owned(),
             })
         );
+    }
+
+    #[test]
+    fn refresh_installed_upgrades_stale_rules_preserves_user_content_and_skips_custom_files() {
+        let home = temp_dir("refresh");
+        let env = Env::default();
+        let stale_dec25 = format!(
+            "{MANAGED_HEADER}\n\n# Superaligned Memory\n\n- Call `recall` (pass `workspace`) when entering an unfamiliar area.\n"
+        );
+        let stale_cursor = format!("{CURSOR_FRONTMATTER}\n\n{stale_dec25}");
+
+        let claude_path = path_join(&[&home, ".claude", "rules", "superaligned.md"]);
+        write_file(&claude_path, &stale_dec25, 0o644).unwrap_or_else(|e| panic!("{e}"));
+
+        let cursor_path = path_join(&[&home, ".cursor", "rules", "superaligned.mdc"]);
+        write_file(&cursor_path, &stale_cursor, 0o644).unwrap_or_else(|e| panic!("{e}"));
+
+        let ag_plugin = path_join(&[
+            &home,
+            ".gemini",
+            "config",
+            "plugins",
+            "superaligned",
+            "plugin.json",
+        ]);
+        let ag_rules = path_join(&[
+            &home,
+            ".gemini",
+            "config",
+            "plugins",
+            "superaligned",
+            "rules",
+            "AGENTS.md",
+        ]);
+        write_file(
+            &ag_plugin,
+            "{\n  \"name\": \"superaligned\",\n  \"version\": \"0.1.0\",\n  \"description\": \"old\"\n}\n",
+            0o644,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        write_file(&ag_rules, &stale_dec25, 0o644).unwrap_or_else(|e| panic!("{e}"));
+
+        let oc_rule = path_join(&[&home, ".config", "opencode", "rules", "superaligned.md"]);
+        let oc_cfg = path_join(&[&home, ".config", "opencode", "opencode.json"]);
+        let oc_cfg_raw = "{\n  // keep comment\n  \"model\": \"test/m\",\n}\n";
+        write_file(&oc_rule, &stale_dec25, 0o644).unwrap_or_else(|e| panic!("{e}"));
+        write_file(&oc_cfg, oc_cfg_raw, 0o600).unwrap_or_else(|e| panic!("{e}"));
+
+        let codex_path = path_join(&[&home, ".codex", "AGENTS.md"]);
+        let codex_raw = format!(
+            "# Top User Rules\n\nKeep me.\n\n{FENCE_START}\n{stale_dec25}{FENCE_END}\n\n# Bottom User Rules\n\nKeep me too.\n"
+        );
+        write_file(&codex_path, &codex_raw, 0o644).unwrap_or_else(|e| panic!("{e}"));
+
+        let plasma_path = path_join(&[&home, ".plasma", "APPEND.md"]);
+        let plasma_raw = format!("# Plasma\n\n{FENCE_START}\n{stale_dec25}{FENCE_END}\n");
+        write_file(&plasma_path, &plasma_raw, 0o644).unwrap_or_else(|e| panic!("{e}"));
+
+        let roo_custom = path_join(&[&home, ".roo", "rules", "superaligned.md"]);
+        let roo_raw = "# My custom roo rules\n";
+        write_file(&roo_custom, roo_raw, 0o644).unwrap_or_else(|e| panic!("{e}"));
+
+        let copilot_custom = path_join(&[&home, ".copilot", "copilot-instructions.md"]);
+        let copilot_raw = "# My personal copilot instructions\n";
+        write_file(&copilot_custom, copilot_raw, 0o644).unwrap_or_else(|e| panic!("{e}"));
+
+        let first = refresh_installed(&home, &env);
+        assert!(
+            first.refreshed.iter().any(|l| l.contains("claude-code")),
+            "{first:?}"
+        );
+        assert!(
+            first.refreshed.iter().any(|l| l.contains("cursor")),
+            "{first:?}"
+        );
+        assert!(
+            first
+                .refreshed
+                .iter()
+                .any(|l| l.contains("plugin manifest (antigravity)")),
+            "{first:?}"
+        );
+        assert!(
+            first
+                .refreshed
+                .iter()
+                .any(|l| l.contains("instructions (antigravity)")),
+            "{first:?}"
+        );
+        assert!(
+            first.refreshed.iter().any(|l| l.contains("opencode")),
+            "{first:?}"
+        );
+        assert!(
+            first.refreshed.iter().any(|l| l.contains("codex")),
+            "{first:?}"
+        );
+        assert!(
+            first.refreshed.iter().any(|l| l.contains("plasma")),
+            "{first:?}"
+        );
+        assert!(
+            first
+                .warnings
+                .iter()
+                .any(|w| w.contains("roo-code") && w.contains("custom")),
+            "{first:?}"
+        );
+        assert!(
+            !first.warnings.iter().any(|w| w.contains("copilot-cli")),
+            "{first:?}"
+        );
+
+        for p in [
+            &claude_path,
+            &cursor_path,
+            &ag_rules,
+            &oc_rule,
+            &codex_path,
+            &plasma_path,
+        ] {
+            let content = fs::read_to_string(p).unwrap_or_default();
+            assert!(!content.contains("pass `workspace`"), "{p}: {content}");
+            assert!(
+                content.contains("pass the repository name as `project`"),
+                "{p}: {content}"
+            );
+        }
+
+        let ag_doc: Value =
+            serde_json::from_str(&fs::read_to_string(&ag_plugin).unwrap_or_default())
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(ag_doc["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(fs::read_to_string(&oc_cfg).unwrap_or_default(), oc_cfg_raw);
+        let codex_after = fs::read_to_string(&codex_path).unwrap_or_default();
+        assert!(codex_after.starts_with("# Top User Rules\n\nKeep me.\n\n"));
+        assert!(codex_after.ends_with("\n\n# Bottom User Rules\n\nKeep me too.\n"));
+        assert!(
+            fs::read_to_string(&plasma_path)
+                .unwrap_or_default()
+                .starts_with("# Plasma\n\n")
+        );
+        assert_eq!(fs::read_to_string(&roo_custom).unwrap_or_default(), roo_raw);
+        assert_eq!(
+            fs::read_to_string(&copilot_custom).unwrap_or_default(),
+            copilot_raw
+        );
+
+        let second = refresh_installed(&home, &env);
+        assert!(second.refreshed.is_empty(), "{second:?}");
+        assert_eq!(second.warnings.len(), 1, "{second:?}");
+        assert!(second.warnings[0].contains("roo-code"), "{second:?}");
+
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refresh_installed_warns_without_failing_on_unwritable_path() {
+        let home = temp_dir("unwritable");
+        let env = Env::default();
+        let rules_dir = path_join(&[&home, ".claude", "rules"]);
+        let claude_path = path_join(&[&rules_dir, "superaligned.md"]);
+        let stale = format!("{MANAGED_HEADER}\n\nold\n");
+        write_file(&claude_path, &stale, 0o644).unwrap_or_else(|e| panic!("{e}"));
+        crate::platform::set_mode(Path::new(&rules_dir), 0o555).unwrap_or_else(|e| panic!("{e}"));
+
+        let probe_writable = fs::write(Path::new(&rules_dir).join(".probe"), b"").is_ok();
+        if !probe_writable {
+            let report = refresh_installed(&home, &env);
+            assert!(report.refreshed.is_empty(), "{report:?}");
+            assert!(
+                report
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains("claude-code") && w.contains("could not refresh")),
+                "{report:?}"
+            );
+            assert_eq!(fs::read_to_string(&claude_path).unwrap_or_default(), stale);
+        }
+
+        let _ = crate::platform::set_mode(Path::new(&rules_dir), 0o755);
+        let _ = fs::remove_dir_all(&home);
     }
 }

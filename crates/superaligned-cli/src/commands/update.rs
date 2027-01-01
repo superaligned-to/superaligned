@@ -609,6 +609,10 @@ pub async fn run_update_with(
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let hook_warning = refresh_hook_binary(&installed_path, sys, exe_suffix);
+    let rule_refresh = crate::harness::instructions::refresh_installed(&sys.home, &sys.env);
+    let hook_refresh = crate::harness::aclp::refresh_installed_hooks(sys);
+    let mut refreshed = rule_refresh.refreshed;
+    refreshed.extend(hook_refresh.refreshed);
     if prov.provenance == Provenance::Desktop
         && let Some(marker) = prov.marker_path.as_deref()
     {
@@ -628,6 +632,8 @@ pub async fn run_update_with(
     };
     let service_restarted = matches!(restart, ServiceRestart::Restarted);
     let mut warnings: Vec<String> = hook_warning.into_iter().collect();
+    warnings.extend(rule_refresh.warnings);
+    warnings.extend(hook_refresh.warnings);
     if let ServiceRestart::Failed(msg) = restart {
         warnings.push(format!(
             "warning: could not restart background service: {msg}"
@@ -645,6 +651,7 @@ pub async fn run_update_with(
             json!(installed_path.to_string_lossy().into_owned()),
         );
         obj.insert("service_restarted".to_owned(), json!(service_restarted));
+        obj.insert("refreshed".to_owned(), json!(refreshed));
         if !warnings.is_empty() {
             obj.insert("warning".to_owned(), json!(warnings.join("; ")));
         }
@@ -655,6 +662,9 @@ pub async fn run_update_with(
         release.version,
         installed_path.display()
     )];
+    for item in &refreshed {
+        out.push(format!("refreshed {item}"));
+    }
     if service_restarted {
         out.push("restarted background service".to_owned());
     }
