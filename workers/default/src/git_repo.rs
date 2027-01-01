@@ -1,6 +1,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const CACHE_MAX_ENTRIES: usize = 512;
+const CACHE_TTL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoIdentity {
@@ -8,8 +12,13 @@ pub struct RepoIdentity {
     pub origin: Option<String>,
 }
 
-fn cache() -> &'static Mutex<HashMap<PathBuf, Option<RepoIdentity>>> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<RepoIdentity>>>> = OnceLock::new();
+struct CachedIdentity {
+    identity: RepoIdentity,
+    cached_at: Instant,
+}
+
+fn cache() -> &'static Mutex<HashMap<PathBuf, CachedIdentity>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedIdentity>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -18,30 +27,50 @@ pub fn resolve(path: &Path) -> Option<RepoIdentity> {
     if !path.is_absolute() {
         return None;
     }
+    let key = aclp_hooks::adapters::command::normalize_fs_path(path);
     if let Ok(c) = cache().lock()
-        && let Some(hit) = c.get(path)
+        && let Some(hit) = c.get(&key)
+        && hit.cached_at.elapsed() < CACHE_TTL
     {
-        return hit.clone();
+        return Some(hit.identity.clone());
     }
-    let found = discover(path);
+    let found = discover(&key)?;
     if let Ok(mut c) = cache().lock() {
-        c.insert(path.to_path_buf(), found.clone());
+        if c.len() >= CACHE_MAX_ENTRIES && !c.contains_key(&key) {
+            c.clear();
+        }
+        c.insert(
+            key,
+            CachedIdentity {
+                identity: found.clone(),
+                cached_at: Instant::now(),
+            },
+        );
     }
-    found
+    Some(found)
+}
+
+#[must_use]
+pub fn is_static_generic_dir(path: &Path) -> bool {
+    let home = aclp_hooks::adapters::command::resolve_home(None);
+    aclp_hooks::adapters::command::is_static_generic_dir(path, home.as_deref())
 }
 
 #[must_use]
 pub fn is_generic_dir(path: &Path) -> bool {
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
+    let home = aclp_hooks::adapters::command::resolve_home(None);
     aclp_hooks::adapters::command::is_generic_dir(path, home.as_deref())
 }
 
 #[must_use]
 pub fn canonical_name(path: &Path) -> Option<String> {
+    if is_static_generic_dir(path) {
+        return None;
+    }
     let repo = resolve(path)?;
+    if is_static_generic_dir(&repo.root) {
+        return None;
+    }
     aclp_hooks::adapters::command::path_basename(&repo.root.to_string_lossy())
 }
 
@@ -170,6 +199,23 @@ mod tests {
             Some("superaligned")
         );
         assert_eq!(canonical_name(&wt).as_deref(), Some("superaligned"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_does_not_cache_none_when_repo_is_initialized_later() {
+        let base = std::env::temp_dir().join(format!("sa-gitrepo-fresh-{}", uuid::Uuid::new_v4()));
+        let repo = base.join("new-repo");
+        std::fs::create_dir_all(&repo).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(resolve(&repo), None);
+        std::fs::create_dir_all(repo.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            resolve(&repo),
+            Some(RepoIdentity {
+                root: repo.clone(),
+                origin: None,
+            })
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }

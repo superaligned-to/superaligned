@@ -6,8 +6,8 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, MapOptions, claude_input, extract_assistant_text, extract_content_text,
-    extract_workspace_structured, format_context, merge_structured_content, non_empty_str,
-    path_basename, plugin_render, to_messages, trimmed_str,
+    extract_workspace_structured, file_uri_to_path, format_context, merge_structured_content,
+    non_empty_str, plugin_render, resolve_repo_override, to_messages, trimmed_str,
 };
 use crate::adapters::plugins::{hermes_python_module, hermes_yaml};
 use crate::error::HookError;
@@ -87,7 +87,7 @@ fn openclaw_peer(obj: &Map<String, Value>) -> Option<String> {
         .or_else(|| trimmed_str(openclaw_field(obj, "conversationId")))
 }
 
-fn openclaw_structured_content(obj: &Map<String, Value>) -> Option<Value> {
+fn openclaw_structured_content(obj: &Map<String, Value>, env: Option<&HookEnv>) -> Option<Value> {
     let mut map = Map::new();
 
     let session_key = trimmed_str(openclaw_field(obj, "sessionKey"));
@@ -136,9 +136,9 @@ fn openclaw_structured_content(obj: &Map<String, Value>) -> Option<Value> {
         }
     }
 
-    if repo.is_none() {
-        repo = cwd.as_deref().and_then(path_basename);
-    }
+    cwd = cwd.and_then(|raw| file_uri_to_path(&raw));
+
+    repo = resolve_repo_override(cwd.as_deref(), repo, env);
 
     if let Some(v) = agent_id {
         map.insert("agentId".to_owned(), Value::String(v));
@@ -215,7 +215,7 @@ fn openclaw_normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
         agent_transcript: None,
         assistant_message: None,
         structured_content: merge_structured_content(
-            openclaw_structured_content(obj),
+            openclaw_structured_content(obj, env),
             extract_workspace_structured(payload, env),
         ),
     }
@@ -268,7 +268,7 @@ fn openclaw_model_output(payload: &Value, env: Option<&HookEnv>) -> Option<HookM
                     content: vec![ContentBlock::Text { text }],
                     calls: None,
                     structured_content: merge_structured_content(
-                        openclaw_structured_content(obj),
+                        openclaw_structured_content(obj, env),
                         extract_workspace_structured(payload, env),
                     ),
                 }),
@@ -602,5 +602,89 @@ impl Adapter for HermesAdapter {
             }
         };
         HookOutput::stdout(format!("{body}\n"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::*;
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn openclaw_structured_content_resolves_subdir_worktree_and_override() {
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let base = std::env::temp_dir().join(format!("aclp-oc-ws-{}-{id}", std::process::id()));
+        let home = base.join("home");
+        let repo = home.join("repos").join("superaligned");
+        let nested = repo.join("apps").join("web");
+        let wt = home.join("repos").join(".dk-squads-wt").join("END-5988");
+        let wt_git = repo.join(".git").join("worktrees").join("END-5988");
+        if let Err(err) = fs::create_dir_all(&wt_git) {
+            panic!("mkdir wt_git failed: {err}");
+        }
+        if let Err(err) = fs::create_dir_all(&nested) {
+            panic!("mkdir nested failed: {err}");
+        }
+        if let Err(err) = fs::create_dir_all(&wt) {
+            panic!("mkdir wt failed: {err}");
+        }
+        if let Err(err) = fs::write(wt_git.join("commondir"), "../..\n") {
+            panic!("write commondir failed: {err}");
+        }
+        if let Err(err) = fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display())) {
+            panic!("write .git failed: {err}");
+        }
+
+        let env = HookEnv::with_paths(&home, &home);
+        let payload_nested = json!({ "cwd": nested.to_string_lossy() });
+        let Some(obj_nested) = payload_nested.as_object() else {
+            panic!("expected object");
+        };
+        assert_eq!(
+            openclaw_structured_content(obj_nested, Some(&env)),
+            Some(json!({
+                "cwd": nested.to_string_lossy(),
+                "repo": "superaligned"
+            }))
+        );
+
+        let payload_wt = json!({ "cwd": wt.to_string_lossy(), "repo": "END-5988" });
+        let Some(obj_wt) = payload_wt.as_object() else {
+            panic!("expected object");
+        };
+        assert_eq!(
+            openclaw_structured_content(obj_wt, Some(&env)),
+            Some(json!({
+                "cwd": wt.to_string_lossy(),
+                "repo": "superaligned"
+            }))
+        );
+
+        let payload_override = json!({ "cwd": nested.to_string_lossy(), "repo": "custom-alias" });
+        let Some(obj_override) = payload_override.as_object() else {
+            panic!("expected object");
+        };
+        assert_eq!(
+            openclaw_structured_content(obj_override, Some(&env)),
+            Some(json!({
+                "cwd": nested.to_string_lossy(),
+                "repo": "custom-alias"
+            }))
+        );
+
+        let payload_home = json!({ "cwd": home.to_string_lossy() });
+        let Some(obj_home) = payload_home.as_object() else {
+            panic!("expected object");
+        };
+        assert_eq!(
+            openclaw_structured_content(obj_home, Some(&env)),
+            Some(json!({ "cwd": home.to_string_lossy() }))
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

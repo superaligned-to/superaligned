@@ -330,7 +330,8 @@ pub fn extract_assistant_text(payload: &Value) -> Option<String> {
 
 const GENERIC_DIRS: &[&str] = &["/", "/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"];
 
-fn normalize_path(path: &Path) -> PathBuf {
+#[must_use]
+pub fn normalize_fs_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for component in path.components() {
         match component {
@@ -344,6 +345,61 @@ fn normalize_path(path: &Path) -> PathBuf {
     out
 }
 
+fn decode_hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_bytes(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (
+                decode_hex_nibble(bytes[i + 1]),
+                decode_hex_nibble(bytes[i + 2]),
+            )
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
+}
+
+#[must_use]
+pub fn file_uri_to_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(parsed) = url::Url::parse(trimmed) {
+        if parsed.scheme().eq_ignore_ascii_case("file") {
+            if let Ok(path) = parsed.to_file_path() {
+                return Some(path.to_string_lossy().into_owned());
+            }
+            let raw_path = parsed.path();
+            if !raw_path.is_empty() {
+                return Some(percent_decode_bytes(raw_path));
+            }
+            return None;
+        }
+        if parsed.scheme().len() > 1 {
+            return None;
+        }
+    }
+    Some(trimmed.to_owned())
+}
+
 fn common_dir_of(dir: &Path, dot_git_file: &Path) -> Option<PathBuf> {
     let raw = std::fs::read_to_string(dot_git_file).ok()?;
     let gitdir = raw
@@ -353,9 +409,9 @@ fn common_dir_of(dir: &Path, dot_git_file: &Path) -> Option<PathBuf> {
     if gitdir.is_empty() {
         return None;
     }
-    let gitdir = normalize_path(&dir.join(gitdir));
+    let gitdir = normalize_fs_path(&dir.join(gitdir));
     match std::fs::read_to_string(gitdir.join("commondir")) {
-        Ok(c) if !c.trim().is_empty() => Some(normalize_path(&gitdir.join(c.trim()))),
+        Ok(c) if !c.trim().is_empty() => Some(normalize_fs_path(&gitdir.join(c.trim()))),
         _ => Some(gitdir),
     }
 }
@@ -365,7 +421,7 @@ pub fn git_common_dir(path: &Path) -> Option<(PathBuf, PathBuf)> {
     if !path.is_absolute() {
         return None;
     }
-    let normalized = normalize_path(path);
+    let normalized = normalize_fs_path(path);
     normalized.ancestors().find_map(|dir| {
         let dot_git = dir.join(".git");
         let common = if dot_git.is_dir() {
@@ -386,6 +442,15 @@ pub fn git_common_dir(path: &Path) -> Option<(PathBuf, PathBuf)> {
     })
 }
 
+fn is_windows_drive_root(target: &Path) -> bool {
+    let raw = target.to_string_lossy();
+    let bytes = raw.as_bytes();
+    matches!(bytes.len(), 2 | 3)
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes.len() == 2 || bytes[2] == b'\\' || bytes[2] == b'/')
+}
+
 fn has_multiple_git_children(dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
@@ -404,27 +469,45 @@ fn has_multiple_git_children(dir: &Path) -> bool {
 }
 
 #[must_use]
-pub fn is_generic_dir(path: &Path, home: Option<&Path>) -> bool {
-    let target = normalize_path(path);
-    if target.as_os_str().is_empty() {
+pub fn is_static_generic_dir(path: &Path, home: Option<&Path>) -> bool {
+    let target = normalize_fs_path(path);
+    if target.as_os_str().is_empty() || (!target.is_absolute() && !is_windows_drive_root(&target)) {
         return false;
     }
-    if GENERIC_DIRS.iter().any(|g| target == Path::new(g)) {
+    if is_windows_drive_root(&target) || GENERIC_DIRS.iter().any(|g| target == Path::new(g)) {
+        return true;
+    }
+    let tmp = normalize_fs_path(&std::env::temp_dir());
+    if !tmp.as_os_str().is_empty() && tmp.is_absolute() && target == tmp {
         return true;
     }
     if let Some(h) = home {
-        let norm_home = normalize_path(h);
+        let norm_home = normalize_fs_path(h);
         if !norm_home.as_os_str().is_empty() && norm_home != Path::new(".") && target == norm_home {
             return true;
         }
     }
-    has_multiple_git_children(&target)
+    false
+}
+
+#[must_use]
+pub fn is_generic_dir(path: &Path, home: Option<&Path>) -> bool {
+    if is_static_generic_dir(path, home) {
+        return true;
+    }
+    let target = normalize_fs_path(path);
+    target.is_absolute() && has_multiple_git_children(&target)
 }
 
 #[must_use]
 pub fn resolve_workspace_repo(cwd: &str, home: Option<&Path>) -> Option<String> {
     let path = Path::new(cwd);
-    if let Some((root, _)) = git_common_dir(path) {
+    if is_static_generic_dir(path, home) {
+        return None;
+    }
+    if let Some((root, _)) = git_common_dir(path)
+        && !is_static_generic_dir(&root, home)
+    {
         return path_basename(&root.to_string_lossy());
     }
     if is_generic_dir(path, home) {
@@ -433,17 +516,45 @@ pub fn resolve_workspace_repo(cwd: &str, home: Option<&Path>) -> Option<String> 
     path_basename(cwd)
 }
 
-fn env_home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-}
-
-fn resolve_home(env: Option<&HookEnv>) -> Option<PathBuf> {
+#[must_use]
+pub fn resolve_home(env: Option<&HookEnv>) -> Option<PathBuf> {
     env.map(|e| e.home.clone())
         .filter(|h| !h.as_os_str().is_empty() && h.as_path() != Path::new("."))
-        .or_else(env_home)
+        .or_else(|| {
+            let platform = Platform::current();
+            let vars: BTreeMap<String, String> = std::env::vars()
+                .map(|(k, v)| {
+                    if platform == Platform::Windows {
+                        (k.to_ascii_uppercase(), v)
+                    } else {
+                        (k, v)
+                    }
+                })
+                .collect();
+            crate::paths::home_dir_from_vars(&vars, platform)
+        })
+}
+
+#[must_use]
+pub fn resolve_repo_override(
+    cwd: Option<&str>,
+    repo: Option<String>,
+    env: Option<&HookEnv>,
+) -> Option<String> {
+    let Some(cwd_str) = cwd else {
+        return repo;
+    };
+    let base_name = path_basename(cwd_str);
+    let should_resolve = match &repo {
+        None => true,
+        Some(r) => base_name.as_deref() == Some(r.as_str()),
+    };
+    if should_resolve {
+        let home = resolve_home(env);
+        resolve_workspace_repo(cwd_str, home.as_deref())
+    } else {
+        repo
+    }
 }
 
 #[must_use]
@@ -521,17 +632,9 @@ pub fn extract_workspace_structured(payload: &Value, env: Option<&HookEnv>) -> O
             .filter(|s| !s.is_empty());
     }
 
-    if let Some(cwd_str) = cwd.as_deref() {
-        let base_name = path_basename(cwd_str);
-        let should_resolve = match &repo {
-            None => true,
-            Some(r) => base_name.as_deref() == Some(r.as_str()),
-        };
-        if should_resolve {
-            let home = resolve_home(env);
-            repo = resolve_workspace_repo(cwd_str, home.as_deref());
-        }
-    }
+    cwd = cwd.and_then(|raw| file_uri_to_path(&raw));
+
+    repo = resolve_repo_override(cwd.as_deref(), repo, env);
 
     let mut map = Map::new();
     if let Some(c) = cwd {
@@ -1205,6 +1308,62 @@ mod tests {
                 "cwd": wt.to_string_lossy(),
                 "repo": "superaligned"
             }))
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn static_generic_dir_blocks_home_dotfiles_repo_and_decodes_file_uris() {
+        let base = temp_test_dir("home-dotfiles");
+        let home = base.join("home");
+        let repos = home.join("repos");
+        let repo_a = repos.join("alpha");
+        let repo_b = repos.join("beta");
+        let scratch = home.join("scratch");
+        make_fake_repo(&home);
+        make_fake_repo(&repo_a);
+        make_fake_repo(&repo_b);
+        if let Err(err) = fs::create_dir_all(&scratch) {
+            panic!("mkdir scratch failed: {err}");
+        }
+
+        assert!(is_static_generic_dir(Path::new("C:\\"), Some(&home)));
+        assert!(is_static_generic_dir(Path::new("D:/"), Some(&home)));
+        assert!(is_static_generic_dir(&std::env::temp_dir(), Some(&home)));
+        assert!(!is_generic_dir(Path::new("relative/dir"), Some(&home)));
+        assert_eq!(
+            resolve_workspace_repo(&home.to_string_lossy(), Some(&home)),
+            None
+        );
+        assert_eq!(
+            resolve_workspace_repo(&repos.to_string_lossy(), Some(&home)),
+            None
+        );
+        assert_eq!(
+            resolve_workspace_repo(&scratch.to_string_lossy(), Some(&home)).as_deref(),
+            Some("scratch")
+        );
+        assert_eq!(
+            resolve_workspace_repo(&repo_a.to_string_lossy(), Some(&home)).as_deref(),
+            Some("alpha")
+        );
+
+        let spaced = base.join("my repo");
+        make_fake_repo(&spaced);
+        let uri = format!("file://{}", spaced.to_string_lossy().replace(' ', "%20"));
+        let env = HookEnv::with_paths(&home, &home);
+        assert_eq!(
+            extract_workspace_structured(&json!({ "workspace": { "uri": uri } }), Some(&env)),
+            Some(json!({
+                "cwd": spaced.to_string_lossy(),
+                "repo": "my repo"
+            }))
+        );
+        assert_eq!(file_uri_to_path("https://example.com/repo"), None);
+        assert_eq!(
+            file_uri_to_path("C:\\work\\atlas").as_deref(),
+            Some("C:\\work\\atlas")
         );
 
         let _ = fs::remove_dir_all(&base);
