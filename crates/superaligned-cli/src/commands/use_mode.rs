@@ -23,9 +23,7 @@ use crate::commands::service::{restart_worker_or_migrate, services_installed};
 use crate::commands::tool::DEFAULT_URL;
 use crate::commands::worker::{check_worker_learns_in_cloud, load_worker_config_summary_in};
 use crate::harness::aclp::{is_hook_installed, worker_config_path};
-use crate::harness::detect::display_name;
 use crate::harness::instructions;
-use crate::harness::plan::{CloudLogin, cloud_login, is_harness_id};
 use crate::install_paths::{default_url, normalize_server_url};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
@@ -55,7 +53,6 @@ pub(crate) struct CloudSwitchOutcome {
     pub profile: CloudProfile,
     pub out: Vec<String>,
     pub reconnected: Vec<String>,
-    pub was_active: bool,
 }
 
 pub(crate) struct LocalSwitchOutcome {
@@ -301,37 +298,6 @@ fn reconnect_harnesses(
     (reconnected, warnings)
 }
 
-pub(crate) fn sign_in_steps<'a>(
-    ids: impl IntoIterator<Item = &'a str>,
-) -> Vec<(&'static str, String)> {
-    ids.into_iter()
-        .filter(|id| is_harness_id(id))
-        .filter_map(|id| {
-            let how = match cloud_login(id) {
-                CloudLogin::Session => return None,
-                CloudLogin::Command(login) => login,
-                CloudLogin::Browser => "approve it in the browser when it asks".to_owned(),
-            };
-            Some((display_name(id)?, how))
-        })
-        .collect()
-}
-
-fn sign_in_line(outcome: &CloudSwitchOutcome) -> Option<String> {
-    let steps = sign_in_steps(outcome.reconnected.iter().map(String::as_str));
-    if outcome.was_active || steps.is_empty() {
-        return None;
-    }
-    let steps: Vec<String> = steps
-        .into_iter()
-        .map(|(name, how)| format!("{name}: {how}"))
-        .collect();
-    Some(format!(
-        "sign in once in each agent, if you have not yet: {}",
-        steps.join(" | ")
-    ))
-}
-
 async fn restart_worker_line(mode: &str, explicit_config: Option<&str>, sys: &Sys) -> String {
     if !services_installed(sys).1 {
         return format!("worker: -> {mode}");
@@ -389,7 +355,6 @@ pub(crate) async fn switch_to_cloud(
     };
 
     let active_before = existing.as_ref().is_some_and(|p| p.active);
-    let was_active = existing.is_some_and(|p| p.active && cloud::same_origin(&p.url, &profile.url));
     let undo = |mut res: CommandResult| {
         if let Err(e) = cloud::set_active(&sys.home, active_before) {
             res.err.push(e);
@@ -455,7 +420,6 @@ pub(crate) async fn switch_to_cloud(
         profile,
         out,
         reconnected,
-        was_active,
     })
 }
 
@@ -689,7 +653,6 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                 if !outcome.reconnected.is_empty() {
                     lines.push(format!("reconnected: {}", outcome.reconnected.join(", ")));
                 }
-                lines.extend(sign_in_line(&outcome));
                 lines.extend(outcome.out);
                 return CommandResult::ok(lines);
             }
@@ -722,7 +685,6 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                     serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
                 return CommandResult::ok(vec![text]);
             }
-            let sign_in = sign_in_line(&outcome);
             let mut lines = Vec::new();
             let mut trailing = Vec::new();
             for line in outcome.out {
@@ -739,7 +701,6 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
             if !outcome.reconnected.is_empty() {
                 lines.push(format!("reconnected: {}", outcome.reconnected.join(", ")));
             }
-            lines.extend(sign_in);
             lines.extend(trailing);
             CommandResult::ok(lines)
         }
@@ -818,12 +779,6 @@ mod tests {
             "listen_port = {port}\ndatabase_url = \"postgres://postgres@127.0.0.1:5432/superaligned\"\n"
         );
         std::fs::write(dir.join("config.toml"), body).unwrap_or_else(|e| panic!("{e}"));
-    }
-
-    #[test]
-    fn sign_in_steps_name_only_agents_that_sign_in_themselves() {
-        let steps = sign_in_steps(["claude-code", "codex", "cursor", "plasma", "pi"]);
-        assert!(steps.is_empty(), "{steps:?}");
     }
 
     #[test]

@@ -23,7 +23,7 @@ use crate::commands::init_wizard::{
 #[cfg(unix)]
 use crate::commands::use_mode::{
     CloudSwitchOptions, connected_harnesses, is_loopback_url_reachable, local_target_for,
-    sign_in_steps, switch_to_cloud,
+    switch_to_cloud,
 };
 #[cfg(unix)]
 use crate::commands::worker::{cloud_not_ready, load_worker_config_summary_for};
@@ -328,7 +328,6 @@ pub(crate) async fn run(profile: &CloudProfile, setup: &CloudSetup, sys: &Sys) -
         .iter()
         .map(|id| display_name(id).unwrap_or(id))
         .collect();
-    let mut signing_in = if moved.was_active { Vec::new() } else { kept };
     if !profile.active && !agents.is_empty() {
         let _ = log::success(format!("Moved to the cloud: {}", agents.join(", ")));
     }
@@ -341,7 +340,6 @@ pub(crate) async fn run(profile: &CloudProfile, setup: &CloudSetup, sys: &Sys) -
         let name = display_name(id).unwrap_or(id);
         if res.exit_code == 0 {
             agents.push(name);
-            signing_in.push(id);
         } else {
             let _ = log::warn(format!("Could not connect {name}: {}", res.err.join("; ")));
         }
@@ -380,16 +378,6 @@ pub(crate) async fn run(profile: &CloudProfile, setup: &CloudSetup, sys: &Sys) -
         let _ = log::step(START_WORKER);
     } else if !has_service && (!profile.active || plan.provider.is_some()) {
         let _ = log::warn("Restart superaligned-worker so it uses the cloud.");
-    }
-    let steps: Vec<String> = sign_in_steps(signing_in)
-        .into_iter()
-        .map(|(name, how)| format!("{name:<14} {how}"))
-        .collect();
-    if !steps.is_empty() {
-        let _ = log::info(format!(
-            "Sign in once in each agent, if you have not yet\n{}",
-            steps.join("\n")
-        ));
     }
     let changed = !profile.active || !plan.harnesses.is_empty();
     let _ = outro(if agents.is_empty() || !changed {

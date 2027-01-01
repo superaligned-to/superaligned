@@ -171,7 +171,7 @@ fn own_command_args(entry: &Value) -> Option<Vec<&str>> {
     let typed = f
         .get("type")
         .is_none_or(|t| matches!(t.as_str(), Some("stdio" | "local")));
-    let argv: Vec<&str> = match (f.get("command"), f.get("args")) {
+    let argv: Vec<&str> = match (f.get("command").or_else(|| f.get("cmd")), f.get("args")) {
         (Some(Value::String(c)), Some(Value::Array(a))) => std::iter::once(c.as_str())
             .chain(a.iter().filter_map(Value::as_str))
             .collect(),

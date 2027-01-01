@@ -18,6 +18,7 @@ use crate::harness::instructions;
 use crate::harness::openclaw_cli;
 use crate::harness::plan::{
     InstallOpts, InstallPlan, is_harness_id, mcp_config_path_in, mcp_endpoint_url, plan_for_env,
+    uses_bridge,
 };
 use crate::harness::settings::read_settings;
 use crate::install_paths::{default_url, normalize_server_url};
@@ -28,16 +29,38 @@ pub fn install_usage() -> Vec<String> {
     crate::help::for_topic("connect")
 }
 
+pub async fn run_connect(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandResult {
+    let (mut res, readiness) = run_install_planned(cfg, argv, sys);
+    if res.exit_code == 0
+        && let Some(target) = readiness
+        && let Some(warning) = readiness_warning(&target, &sys.home).await
+    {
+        res.out.push(warning);
+    }
+    res
+}
+
 pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandResult {
+    run_install_planned(cfg, argv, sys).0
+}
+
+fn run_install_planned(
+    cfg: Option<&Config>,
+    argv: &[String],
+    sys: &Sys,
+) -> (CommandResult, Option<ReadinessTarget>) {
     if has(argv, "--help") || has(argv, "-h") {
-        return ok(install_usage());
+        return (ok(install_usage()), None);
     }
     let Some(first) = argv.first().map(String::as_str) else {
-        return CommandResult {
-            exit_code: 1,
-            out: install_usage(),
-            err: Vec::new(),
-        };
+        return (
+            CommandResult {
+                exit_code: 1,
+                out: install_usage(),
+                err: Vec::new(),
+            },
+            None,
+        );
     };
     if first == "--list" || (first.starts_with('-') && argv.iter().any(|a| a == "--list")) {
         let rest: Vec<String> = argv
@@ -45,10 +68,13 @@ pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandR
             .filter(|a| a.as_str() != "--list")
             .cloned()
             .collect();
-        return match list_harnesses(&rest, sys) {
-            Ok(r) => r,
-            Err(e) => fail(vec![e]),
-        };
+        return (
+            match list_harnesses(&rest, sys) {
+                Ok(r) => r,
+                Err(e) => fail(vec![e]),
+            },
+            None,
+        );
     }
     if first == "--all" || (first.starts_with('-') && argv.iter().any(|a| a == "--all")) {
         let rest: Vec<String> = argv
@@ -56,9 +82,11 @@ pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandR
             .filter(|a| a.as_str() != "--all")
             .cloned()
             .collect();
-        return match install_all(cfg, &rest, sys) {
-            Ok(r) => r,
-            Err(e) => fail(vec![e]),
+        let path = crate::platform::cli_search_path(&sys.home, &sys.env);
+        let apps = crate::platform::app_dirs(&sys.home);
+        return match install_all_planned(cfg, &rest, sys, &apps, &path) {
+            Ok(pair) => pair,
+            Err(e) => (fail(vec![e]), None),
         };
     }
     if !is_supported_harness(first) {
@@ -67,12 +95,20 @@ pub fn run_install(cfg: Option<&Config>, argv: &[String], sys: &Sys) -> CommandR
             all_connectable_harnesses().join(", ")
         )];
         e.extend(install_usage());
-        return fail(e);
+        return (fail(e), None);
     }
-    match install_inner(cfg, first, &argv[1..], sys) {
-        Ok(r) => r,
-        Err(e) => fail(vec![e]),
+    match install_inner_planned(cfg, first, &argv[1..], sys) {
+        Ok(pair) => pair,
+        Err(e) => (fail(vec![e]), None),
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ReadinessTarget {
+    server: String,
+    cloud: bool,
+    token: Option<String>,
+    has_credentials: bool,
 }
 
 struct ConnectArgs {
@@ -86,6 +122,17 @@ struct ConnectArgs {
     mcp_only: bool,
     no_instructions: bool,
     dry: bool,
+}
+
+impl ConnectArgs {
+    fn readiness_target(&self) -> Option<ReadinessTarget> {
+        Some(ReadinessTarget {
+            server: self.server.clone()?,
+            cloud: self.cloud,
+            token: self.token.clone(),
+            has_credentials: self.has_credentials,
+        })
+    }
 }
 
 fn resolve_connect_args(
@@ -150,79 +197,39 @@ fn resolve_connect_args(
     })
 }
 
-pub async fn append_readiness_warning(
-    cfg: Option<&Config>,
-    argv: &[String],
-    sys: &Sys,
-    res: &mut CommandResult,
-) {
-    if res.exit_code != 0
-        || argv.is_empty()
-        || has(argv, "--help")
-        || has(argv, "-h")
-        || has(argv, "--list")
-        || has(argv, "--dry-run")
-        || has(argv, "--remote-oauth")
-    {
-        return;
+async fn readiness_warning(target: &ReadinessTarget, home: &str) -> Option<String> {
+    if target.cloud && !target.has_credentials {
+        return None;
     }
-    if !res.out.iter().any(|l| l.starts_with("local service: ")) {
-        return;
-    }
-    let Some(first) = argv.first().map(String::as_str) else {
-        return;
-    };
-    let rest: Vec<String> = if first == "--all" || argv.iter().any(|a| a == "--all") {
-        argv.iter()
-            .filter(|a| a.as_str() != "--all")
-            .cloned()
-            .collect()
-    } else {
-        argv[1..].to_vec()
-    };
-    let Ok(args) = resolve_connect_args(cfg, &rest, sys) else {
-        return;
-    };
-    let Some(ref server) = args.server else {
-        return;
-    };
-    if args.cloud && !args.has_credentials {
-        res.out.push(format!(
-            "warning: Superaligned Cloud is not authenticated for {server}; run `superaligned login`."
-        ));
-        return;
-    }
-    let Ok(endpoint) = mcp_endpoint_url(server) else {
-        return;
-    };
-    let token = if args.cloud {
-        Bearer::following(&sys.home, server)
-    } else if let Some(ref t) = args.token {
+    let endpoint = mcp_endpoint_url(&target.server).ok()?;
+    let token = if target.cloud {
+        Bearer::following(home, &target.server)
+    } else if let Some(ref t) = target.token {
         Bearer::Key(t.clone())
     } else {
         Bearer::None
     };
     match crate::commands::mcp::probe_mcp(&endpoint, &token).await {
-        crate::commands::mcp::McpProbe::Ready => {}
+        crate::commands::mcp::McpProbe::Ready => None,
         crate::commands::mcp::McpProbe::Unauthorized(detail) => {
-            let fix = if args.cloud {
+            let fix = if target.cloud {
                 "run `superaligned login`"
             } else {
                 "set SUPERALIGNED_TOKEN or run `superaligned start`"
             };
-            res.out.push(format!(
+            Some(format!(
                 "warning: MCP readiness check failed ({detail}); {fix}."
-            ));
+            ))
         }
         crate::commands::mcp::McpProbe::Failed(detail) => {
-            let fix = if args.cloud {
+            let fix = if target.cloud {
                 "run `superaligned login` or check your connection"
             } else {
                 "run `superaligned start`"
             };
-            res.out.push(format!(
+            Some(format!(
                 "warning: MCP readiness check failed ({detail}); {fix}."
-            ));
+            ))
         }
     }
 }
@@ -312,10 +319,8 @@ fn list_harnesses(rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
     Ok(ok(lines))
 }
 
-fn install_all(cfg: Option<&Config>, rest: &[String], sys: &Sys) -> Result<CommandResult, String> {
-    let path = crate::platform::cli_search_path(&sys.home, &sys.env);
-    let apps = crate::platform::app_dirs(&sys.home);
-    install_all_with(cfg, rest, sys, &apps, &path)
+fn installs_mcp_config(harness: &str, mcp_only: bool) -> bool {
+    is_harness_id(harness) && (mcp_only || harness != "openclaw")
 }
 
 fn detect_connectable(
@@ -401,7 +406,7 @@ fn connect_one(
             push_unique_notes(notes, &res.notes);
         }
         if !args.has_credentials
-            && !args.remote_oauth
+            && (!args.cloud || uses_bridge(harness, args.remote_oauth))
             && let Some(server) = &args.server
             && let Ok(url) = url::Url::parse(server)
             && url.host_str().is_some_and(|h| !is_loopback_host(h))
@@ -459,17 +464,13 @@ fn connect_one(
     Ok(())
 }
 
-fn installs_mcp_config(harness: &str, mcp_only: bool) -> bool {
-    is_harness_id(harness) && (mcp_only || harness != "openclaw")
-}
-
-fn install_all_with(
+fn install_all_planned(
     cfg: Option<&Config>,
     rest: &[String],
     sys: &Sys,
     apps: &[PathBuf],
     path: &str,
-) -> Result<CommandResult, String> {
+) -> Result<(CommandResult, Option<ReadinessTarget>), String> {
     let args = resolve_connect_args(cfg, rest, sys)?;
     let detected = detect_connectable(sys, apps, path, args.mcp_only);
     if detected.is_empty() {
@@ -478,10 +479,13 @@ fn install_all_with(
             .as_deref()
             .and_then(|s| mcp_endpoint_url(s).ok())
             .unwrap_or_else(|| "http://127.0.0.1:8787/mcp?tools=core".to_owned());
-        return Ok(ok(vec![
-            "no supported agents found".to_owned(),
-            format!("configure your MCP client manually with Streamable HTTP URL: {mcp_url}"),
-        ]));
+        return Ok((
+            ok(vec![
+                "no supported agents found".to_owned(),
+                format!("configure your MCP client manually with Streamable HTTP URL: {mcp_url}"),
+            ]),
+            None,
+        ));
     }
     let needs_mcp_url = detected
         .iter()
@@ -489,7 +493,7 @@ fn install_all_with(
     if needs_mcp_url && args.server.is_none() {
         let mut e = vec!["--url is required when no config file is present".to_owned()];
         e.extend(install_usage());
-        return Ok(fail(e));
+        return Ok((fail(e), None));
     }
 
     let mut planned: Vec<(&'static str, Option<InstallPlan>)> = Vec::with_capacity(detected.len());
@@ -520,6 +524,7 @@ fn install_all_with(
     let mut out = Vec::new();
     let mut notes = Vec::new();
     let mut any_aclp = false;
+    let mut needs_readiness = false;
     for (harness, mcp_plan) in &planned {
         if *harness == "openclaw"
             && !args.mcp_only
@@ -530,6 +535,9 @@ fn install_all_with(
         }
         if !args.mcp_only && HarnessId::parse(harness).is_some() {
             any_aclp = true;
+        }
+        if mcp_plan.is_some() && (!args.cloud || uses_bridge(harness, args.remote_oauth)) {
+            needs_readiness = true;
         }
         connect_one(harness, mcp_plan.as_ref(), &args, sys, &mut out, &mut notes)?;
     }
@@ -550,29 +558,46 @@ fn install_all_with(
         out.push(String::new());
         out.extend(notes.iter().map(|n| format!("  {n}")));
     }
-    Ok(ok(out))
+    let readiness = (!args.dry && needs_readiness)
+        .then(|| args.readiness_target())
+        .flatten();
+    Ok((ok(out), readiness))
 }
 
-fn install_inner(
+#[cfg(test)]
+fn install_all_with(
+    cfg: Option<&Config>,
+    rest: &[String],
+    sys: &Sys,
+    apps: &[PathBuf],
+    path: &str,
+) -> Result<CommandResult, String> {
+    install_all_planned(cfg, rest, sys, apps, path).map(|(res, _)| res)
+}
+
+fn install_inner_planned(
     cfg: Option<&Config>,
     harness: &str,
     rest: &[String],
     sys: &Sys,
-) -> Result<CommandResult, String> {
+) -> Result<(CommandResult, Option<ReadinessTarget>), String> {
     let args = resolve_connect_args(cfg, rest, sys)?;
     let has_mcp = is_harness_id(harness);
     let install_mcp = installs_mcp_config(harness, args.mcp_only);
     let has_aclp = HarnessId::parse(harness).is_some();
     if args.mcp_only && !has_mcp {
-        return Ok(fail(vec![format!(
-            "{harness} has no MCP config target; omit --tools-only to install ACLP hooks"
-        )]));
+        return Ok((
+            fail(vec![format!(
+                "{harness} has no MCP config target; omit --tools-only to install ACLP hooks"
+            )]),
+            None,
+        ));
     }
     let mcp_plan = if install_mcp {
         let Some(ref server) = args.server else {
             let mut e = vec!["--url is required when no config file is present".to_owned()];
             e.extend(install_usage());
-            return Ok(fail(e));
+            return Ok((fail(e), None));
         };
         let plan = plan_for_env(
             &InstallOpts {
@@ -610,7 +635,11 @@ fn install_inner(
         out.push(String::new());
         out.extend(notes.iter().map(|n| format!("  {n}")));
     }
-    Ok(ok(out))
+    let readiness =
+        (!args.dry && install_mcp && (!args.cloud || uses_bridge(harness, args.remote_oauth)))
+            .then(|| args.readiness_target())
+            .flatten();
+    Ok((ok(out), readiness))
 }
 
 #[cfg(test)]
@@ -2779,9 +2808,8 @@ mod tests {
 
         let sys = home("readiness");
         let argv = args(&["cursor", "--url", &srv.url]);
-        let mut res = run_install(None, &argv, &sys);
+        let res = run_connect(None, &argv, &sys).await;
         assert_eq!(res.exit_code, 0, "{:?}", res.err);
-        append_readiness_warning(None, &argv, &sys, &mut res).await;
         let text = res.out.join("\n");
         assert!(
             text.contains("warning: MCP readiness check failed"),
@@ -2793,8 +2821,7 @@ mod tests {
         ok_sys
             .env
             .insert("SUPERALIGNED_TOKEN".to_owned(), "ok-tok".to_owned());
-        let mut ok_res = run_install(None, &argv, &ok_sys);
-        append_readiness_warning(None, &argv, &ok_sys, &mut ok_res).await;
+        let ok_res = run_connect(None, &argv, &ok_sys).await;
         assert!(
             !ok_res.out.join("\n").contains("warning: MCP readiness"),
             "{:?}",
@@ -2802,8 +2829,7 @@ mod tests {
         );
 
         let dry_argv = args(&["cursor", "--url", &srv.url, "--dry-run"]);
-        let mut dry_res = run_install(None, &dry_argv, &sys);
-        append_readiness_warning(None, &dry_argv, &sys, &mut dry_res).await;
+        let dry_res = run_connect(None, &dry_argv, &sys).await;
         assert!(
             !dry_res.out.join("\n").contains("warning: MCP readiness"),
             "{:?}",
@@ -2816,26 +2842,44 @@ mod tests {
             "https://platform.superaligned.to",
             "--remote-oauth",
         ]);
-        let mut oauth_res = run_install(None, &oauth_argv, &sys);
-        assert!(!oauth_res.out.join("\n").contains("`superaligned login`"));
-        append_readiness_warning(None, &oauth_argv, &sys, &mut oauth_res).await;
+        let oauth_res = run_connect(None, &oauth_argv, &sys).await;
         let oauth_text = oauth_res.out.join("\n");
+        assert!(!oauth_text.contains("`superaligned login`"), "{oauth_text}");
         assert!(
             !oauth_text.contains("warning: MCP readiness")
                 && !oauth_text.contains("warning: Superaligned Cloud"),
             "{oauth_text}"
         );
 
+        let bridge_only_oauth_argv = args(&[
+            "roo-code",
+            "--url",
+            "https://platform.superaligned.to",
+            "--remote-oauth",
+        ]);
+        let (bridge_only_res, bridge_only_target) =
+            run_install_planned(None, &bridge_only_oauth_argv, &sys);
+        assert!(bridge_only_target.is_some());
+        let bo_text = bridge_only_res.out.join("\n");
+        assert_eq!(
+            bo_text.matches("no Superaligned Cloud credentials").count(),
+            1,
+            "{bo_text}"
+        );
+
         let cloud_argv = args(&["cursor", "--url", "https://platform.superaligned.to"]);
-        let mut cloud_res = run_install(None, &cloud_argv, &sys);
-        append_readiness_warning(None, &cloud_argv, &sys, &mut cloud_res).await;
+        let cloud_res = run_connect(None, &cloud_argv, &sys).await;
+        let cloud_text = cloud_res.out.join("\n");
+        assert_eq!(
+            cloud_text
+                .matches("no Superaligned Cloud credentials")
+                .count(),
+            1,
+            "{cloud_text}"
+        );
         assert!(
-            cloud_res
-                .out
-                .join("\n")
-                .contains("run `superaligned login`"),
-            "{:?}",
-            cloud_res.out
+            !cloud_text.contains("warning: MCP readiness"),
+            "{cloud_text}"
         );
 
         let _ = std::fs::remove_dir_all(&sys.home);
