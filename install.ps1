@@ -1,4 +1,21 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+function Invoke-Download {
+  param(
+    [Parameter(Mandatory = $true)][string]$Uri,
+    [Parameter(Mandatory = $true)][string]$OutFile
+  )
+  for ($attempt = 1; $attempt -le 3; $attempt++) {
+    try {
+      Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri $Uri -OutFile $OutFile
+      return
+    } catch {
+      if ($attempt -eq 3) { throw }
+      Start-Sleep -Seconds $attempt
+    }
+  }
+}
 
 try {
   [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
@@ -59,7 +76,7 @@ function Install-Binary {
 $arch = try {
   [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
 } catch {
-  $env:PROCESSOR_ARCHITECTURE
+  if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 }
 switch -Regex ($arch) {
   '^Arm64$|^ARM64$' { $target = 'windows-aarch64' }
@@ -72,7 +89,7 @@ $workerInstalled = $false
 
 try {
   $checksumsPath = Join-Path $tmp 'checksums.txt'
-  Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/checksums.txt" -OutFile $checksumsPath
+  Invoke-Download -Uri "$baseUrl/checksums.txt" -OutFile $checksumsPath
 
   $sums = @{}
   foreach ($line in Get-Content -Path $checksumsPath) {
@@ -100,7 +117,7 @@ try {
 
   $expected = $sums[$archive]
   $archivePath = Join-Path $tmp $archive
-  Invoke-WebRequest -UseBasicParsing -Uri "$baseUrl/$archive" -OutFile $archivePath
+  Invoke-Download -Uri "$baseUrl/$archive" -OutFile $archivePath
 
   $actual = (Get-FileHash -Path $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
   if ($actual -ne $expected) {
@@ -187,11 +204,33 @@ if ($workerInstalled) {
 }
 
 if ($noPrompt -eq '1' -or $noPrompt.Equals('true', [System.StringComparison]::OrdinalIgnoreCase)) {
-  Write-Output "skipping init (SUPERALIGNED_NO_PROMPT=$noPrompt); run: $(Join-Path $installDir 'superaligned.exe') init --yes"
+  Write-Output "skipping init (SUPERALIGNED_NO_PROMPT=$noPrompt)"
+  Write-Output "  Superaligned Cloud (free during early access): $(Join-Path $installDir 'superaligned.exe') init --cloud"
+  Write-Output "  Local on this computer:                        $(Join-Path $installDir 'superaligned.exe') init"
   return
 }
 
-& (Join-Path $installDir 'superaligned.exe') init --yes --connect
+$homeDir = if ($env:USERPROFILE) { $env:USERPROFILE } else { $HOME }
+$hasExisting = (Test-Path -LiteralPath (Join-Path $homeDir '.superaligned\cloud.json')) -or
+  (Test-Path -LiteralPath (Join-Path $homeDir '.superaligned\config.toml')) -or
+  (Test-Path -LiteralPath 'config.toml')
+
+if ($hasExisting) {
+  try {
+    & (Join-Path $installDir 'superaligned.exe') service restart *> $null
+  } catch {
+  }
+  Write-Output 'updated existing Superaligned installation; existing configuration preserved.'
+  Write-Output "run 'superaligned status' to verify (or 'superaligned init --cloud' to switch to Personal Cloud)."
+  return
+}
+
+$isInteractive = (-not $env:CI) -and (-not [Console]::IsInputRedirected) -and (-not [Console]::IsOutputRedirected)
+if ($isInteractive) {
+  & (Join-Path $installDir 'superaligned.exe') init
+} else {
+  & (Join-Path $installDir 'superaligned.exe') init --yes --connect
+}
 if ($LASTEXITCODE -ne 0) {
   throw "superaligned init failed with exit code $LASTEXITCODE"
 }

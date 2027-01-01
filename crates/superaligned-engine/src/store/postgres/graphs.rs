@@ -414,7 +414,29 @@ impl Graphs {
         };
         let stored_schema: Option<String> = row.get(5);
         let schema = self.effective_schema(name, stored_schema.as_deref())?;
-        let store = self.sibling(name, schema).await?;
+        let store = if schema == self.default.schema() {
+            let base = self.default.backend();
+            let backend = Arc::new(Backend {
+                pool: Arc::clone(&base.pool),
+                schema,
+                owns_pool: false,
+                closed: AtomicBool::new(false),
+                graph: name.to_owned(),
+                identity: base.identity.clone(),
+                key_turns: std::sync::Mutex::new(HashMap::new()),
+                locked: Arc::clone(&base.locked),
+                changes: crate::store::changes::ChangeLog::default(),
+                ontology: std::sync::RwLock::new(None),
+                idem_pruned: std::sync::Mutex::new(None),
+                embedded: tokio::sync::Mutex::new(None),
+                counted: tokio::sync::Mutex::new(None),
+            });
+            PostgresStore {
+                storage: PostgresStorage { backend },
+            }
+        } else {
+            self.sibling(name, schema).await?
+        };
         *open = Some(store.clone());
         Ok(Some(store))
     }

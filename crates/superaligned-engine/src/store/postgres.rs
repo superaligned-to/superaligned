@@ -225,6 +225,18 @@ impl rustls::client::danger::ServerCertVerifier for UnverifiedCertificates {
     }
 }
 
+static NATIVE_ROOTS: std::sync::OnceLock<Arc<rustls::RootCertStore>> = std::sync::OnceLock::new();
+
+fn native_roots() -> Arc<rustls::RootCertStore> {
+    Arc::clone(NATIVE_ROOTS.get_or_init(|| {
+        let mut roots = rustls::RootCertStore::empty();
+        for certificate in rustls_native_certs::load_native_certs().certs {
+            let _ = roots.add(certificate);
+        }
+        Arc::new(roots)
+    }))
+}
+
 fn tls_config(verified: bool, rootcert: Option<&Path>) -> Result<rustls::ClientConfig, StoreError> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider)
@@ -233,8 +245,8 @@ fn tls_config(verified: bool, rootcert: Option<&Path>) -> Result<rustls::ClientC
             StoreError::message(format!("could not build the TLS configuration: {error}"))
         })?;
     let config = if verified {
-        let mut roots = rustls::RootCertStore::empty();
         if let Some(path) = rootcert {
+            let mut roots = rustls::RootCertStore::empty();
             let bad = |err: String| {
                 StoreError::message(format!(
                     "could not load sslrootcert {}: {err}",
@@ -249,12 +261,12 @@ fn tls_config(verified: bool, rootcert: Option<&Path>) -> Result<rustls::ClientC
             if roots.is_empty() {
                 return Err(bad("no certificates found".to_owned()));
             }
+            builder.with_root_certificates(roots).with_no_client_auth()
         } else {
-            for certificate in rustls_native_certs::load_native_certs().certs {
-                let _ = roots.add(certificate);
-            }
+            builder
+                .with_root_certificates(native_roots())
+                .with_no_client_auth()
         }
-        builder.with_root_certificates(roots).with_no_client_auth()
     } else {
         builder
             .dangerous()

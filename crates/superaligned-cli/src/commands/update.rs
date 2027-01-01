@@ -324,7 +324,7 @@ impl ServiceRestartOps for RealServiceRestartOps {
     }
 
     async fn install_cloud_worker(&self, sys: &Sys) -> CommandResult {
-        service::run_cloud_worker_service(&["install".to_owned()], sys).await
+        service::run_cloud_worker_service_as(&["install".to_owned()], sys, &self.exe).await
     }
 
     async fn install_local_service(

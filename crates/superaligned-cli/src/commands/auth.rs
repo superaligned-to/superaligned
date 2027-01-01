@@ -493,17 +493,16 @@ pub async fn run_login(argv: &[String], sys: &Sys) -> CommandResult {
 
 fn has_browser(env: &Env) -> bool {
     let set = |key: &str| env.get(key).is_some_and(|v| !v.trim().is_empty());
-    if set("SSH_CONNECTION") || set("SSH_TTY") {
+    if set("SSH_CONNECTION") || set("SSH_TTY") || set("WSL_DISTRO_NAME") || set("WSL_INTEROP") {
         return false;
     }
     !cfg!(target_os = "linux") || set("DISPLAY") || set("WAYLAND_DISPLAY")
 }
 
-fn show_browser(url: &str, launch_browser: bool) {
-    if launch_browser {
-        let _ = open_browser(url);
-    }
+fn show_browser(url: &str, launch_browser: bool) -> bool {
+    let opened = launch_browser && open_browser(url);
     eprintln!("Open this URL in your browser to sign in:\n  {url}");
+    opened
 }
 
 async fn bind_loopback() -> Result<(TcpListener, u16), String> {
@@ -538,7 +537,12 @@ async fn cloud_login(base_url: &str, label: &str, browser: bool) -> Result<Cloud
         && let Some(device_url) = &server.device_authorization
     {
         let res = if browser {
-            oauth_browser_login(&server, label, true, LOOPBACK_TIMEOUT).await
+            match oauth_browser_login(&server, label, true, LOOPBACK_TIMEOUT, true).await {
+                Err(OauthError::Failed(ref msg)) if msg == BROWSER_UNAVAILABLE => {
+                    oauth_device_login(&server, device_url, label, Duration::from_secs(1)).await
+                }
+                other => other,
+            }
         } else {
             oauth_device_login(&server, device_url, label, Duration::from_secs(1)).await
         };
@@ -569,11 +573,14 @@ async fn cloud_login(base_url: &str, label: &str, browser: bool) -> Result<Cloud
     browser_pkce_login(base_url, label, browser, LOOPBACK_TIMEOUT).await
 }
 
+const BROWSER_UNAVAILABLE: &str = "browser unavailable";
+
 async fn oauth_browser_login(
     server: &AuthServer,
     label: &str,
     launch_browser: bool,
     timeout: Duration,
+    require_browser: bool,
 ) -> Result<TokenSet, OauthError> {
     let (listener, port) = bind_loopback().await.map_err(OauthError::Failed)?;
     let redirect_uri = format!("http://127.0.0.1:{port}/callback");
@@ -592,7 +599,10 @@ async fn oauth_browser_login(
         .append_pair("code_challenge", &pkce_challenge(&verifier))
         .append_pair("code_challenge_method", "S256")
         .append_pair("device_name", label);
-    show_browser(authorize.as_str(), launch_browser);
+    let opened = show_browser(authorize.as_str(), launch_browser);
+    if require_browser && !opened {
+        return Err(OauthError::Failed(BROWSER_UNAVAILABLE.to_owned()));
+    }
     let code = await_loopback_code(
         listener,
         &state,
@@ -693,7 +703,7 @@ async fn browser_pkce_login(
         .append_pair("state", &state)
         .append_pair("challenge", &challenge)
         .append_pair("name", label);
-    show_browser(authorize.as_str(), launch_browser);
+    let _ = show_browser(authorize.as_str(), launch_browser);
     let code = await_loopback_code(listener, &state, None, base_url, timeout)
         .await
         .map_err(login_failure)?;
@@ -1071,6 +1081,15 @@ pub async fn run_status(
         format!("provider: {provider_display}"),
         format!("agents: {agents_display}"),
     ];
+    if mode == "cloud" {
+        let origin = base_url.trim_end_matches('/');
+        out.push(format!("dashboard: {origin}/graphs/{graph}"));
+    } else if stored_cloud.is_none() && healthy {
+        out.push(
+            "cloud: run `superaligned init --cloud` for free cross-device sync & web Graph"
+                .to_owned(),
+        );
+    }
     if let Some(report) = &learning {
         out.extend(report.lines());
     }

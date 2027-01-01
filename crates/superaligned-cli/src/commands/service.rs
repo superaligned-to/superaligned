@@ -1495,6 +1495,11 @@ fn cloud_lines(url: &str, sys: &Sys) -> Vec<String> {
 }
 
 pub async fn run_cloud_worker_service(argv: &[String], sys: &Sys) -> CommandResult {
+    let exe = crate::install_paths::hook_binary_path();
+    run_cloud_worker_service_as(argv, sys, &exe).await
+}
+
+pub async fn run_cloud_worker_service_as(argv: &[String], sys: &Sys, exe: &str) -> CommandResult {
     if let Some(early) = check_args(argv) {
         return early;
     }
@@ -1507,12 +1512,12 @@ pub async fn run_cloud_worker_service(argv: &[String], sys: &Sys) -> CommandResu
     let cloud_url = profile.url;
     let sub = argv.first().map(String::as_str);
     let mut done = if cfg!(target_os = "macos") {
-        run_cloud_worker_service_with(argv, &cloud_url, &real_ctx(sys)).await
+        run_cloud_worker_service_with(argv, &cloud_url, &real_ctx_for(sys, exe.to_owned())).await
     } else if cfg!(target_os = "linux") {
-        let linux = super::systemd::real_ctx(sys);
+        let linux = super::systemd::real_ctx_for(sys, exe.to_owned());
         super::systemd::run_cloud_worker(sub, &cloud_url, &linux).await
     } else if cfg!(target_os = "windows") {
-        let win = super::windows_service::real_ctx(sys);
+        let win = super::windows_service::real_ctx_for(sys, exe.to_owned());
         super::windows_service::run_cloud_worker(sub, &cloud_url, &win).await
     } else {
         return CommandResult::fail(vec![

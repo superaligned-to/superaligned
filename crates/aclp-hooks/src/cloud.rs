@@ -27,7 +27,7 @@ pub const LEARNING_NEEDS_CLOUD: &str = "provider cloud works only with Superalig
 pub const LEARNING_OFF: &str = "Superaligned Cloud does not learn from sessions in local memory";
 pub const LEARNING_OFF_FIX: &str = "choose a model on this computer with `superaligned config learning`, or run `superaligned use cloud`";
 const REFRESH_LEEWAY_SECS: u64 = 300;
-const HTTP_TIMEOUT: Duration = Duration::from_secs(20);
+const HTTP_TIMEOUT: Duration = Duration::from_secs(8);
 const LEARNING_TIMEOUT: Duration = Duration::from_secs(5);
 const LOCK_TIMEOUT: Duration = Duration::from_secs(50);
 const LOCK_POLL: Duration = Duration::from_millis(25);
@@ -622,7 +622,19 @@ async fn refresh(
     }
 }
 
-async fn refresh_in_background(url: &str, rejected: Option<&str>) -> Result<(), String> {
+fn refresh_lock_busy(home: &Path) -> bool {
+    let path = cloud_config_path(home).with_file_name("cloud.lock");
+    let Ok(file) = OpenOptions::new().write(true).open(&path) else {
+        return false;
+    };
+    matches!(file.try_lock(), Err(TryLockError::WouldBlock))
+}
+
+async fn refresh_in_background(
+    home: &Path,
+    url: &str,
+    rejected: Option<&str>,
+) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("refresh your cloud session: {e}");
     let exe = std::env::current_exe().map_err(failed)?;
     let mut cmd = tokio_command(&exe);
@@ -630,6 +642,8 @@ async fn refresh_in_background(url: &str, rejected: Option<&str>) -> Result<(), 
         cmd.arg("hook");
     }
     cmd.args([REFRESH_SESSION, url])
+        .env("HOME", home)
+        .env("USERPROFILE", home)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
@@ -748,18 +762,33 @@ impl Bearer {
         rejected: Option<&str>,
         limit: Duration,
     ) -> Result<Option<String>, String> {
-        if !matches!(self, Self::Cloud { .. }) {
+        let Self::Cloud { home, .. } = self else {
             return Ok(self.stored());
-        }
+        };
         let Some(profile) = self.profile() else {
             return Ok(None);
         };
         if let Some(done) = profile.usable_token(rejected, 0) {
             return done.map(Some);
         }
-        let refreshed = tokio::time::timeout(limit, refresh_in_background(&profile.url, rejected))
-            .await
-            .map_err(|_| "timed out while refreshing your cloud session".to_owned())?;
+        if limit.is_zero() {
+            return Err("timed out while refreshing your cloud session".to_owned());
+        }
+        if refresh_lock_busy(home) {
+            let wait_home = home.clone();
+            let _ = tokio::task::spawn_blocking(move || lock_within(&wait_home, limit)).await;
+            let Some(profile) = self.profile() else {
+                return Ok(None);
+            };
+            return match profile.usable_token(rejected, 0) {
+                Some(done) => done.map(Some),
+                None => Err("timed out while refreshing your cloud session".to_owned()),
+            };
+        }
+        let refreshed =
+            tokio::time::timeout(limit, refresh_in_background(home, &profile.url, rejected))
+                .await
+                .map_err(|_| "timed out while refreshing your cloud session".to_owned())?;
         let Some(profile) = self.profile() else {
             return Ok(None);
         };

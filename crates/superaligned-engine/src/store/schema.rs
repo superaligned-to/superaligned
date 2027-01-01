@@ -517,7 +517,32 @@ pub(crate) async fn rename_legacy(client: &Client) -> Result<(), StoreError> {
     Ok(())
 }
 
+const CATALOG_READY_QUERY: &str = "select
+  exists(select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'graphs' and column_name = 'is_default')
+  and exists(select 1 from information_schema.columns where table_schema = current_schema() and table_name = 'graphs' and column_name = 'schema_name')
+  and to_regclass('token_grants') is not null
+  and exists(select 1 from pg_indexes where schemaname = current_schema() and indexname = 'graphs_single_default')
+  and exists(select 1 from graphs where is_default)";
+
 pub(crate) async fn install_catalog(client: &Client) -> Result<(), StoreError> {
+    let ready: bool = client
+        .query_one(
+            "select to_regclass('graphs') is not null and to_regclass('token_grants') is not null",
+            &[],
+        )
+        .await
+        .map_err(store_error)?
+        .get(0);
+    if ready {
+        let complete: bool = client
+            .query_one(CATALOG_READY_QUERY, &[])
+            .await
+            .map_err(store_error)?
+            .get(0);
+        if complete {
+            return Ok(());
+        }
+    }
     for statement in CATALOG_STATEMENTS {
         run(client, statement).await?;
     }

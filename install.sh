@@ -105,14 +105,19 @@ archive="superaligned-${target}.tar.gz"
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 
-curl -fsSL "${BASE_URL}/${archive}" -o "${tmp}/${archive}"
-curl -fsSL "${BASE_URL}/checksums.txt" -o "${tmp}/checksums.txt"
+curl_get() {
+  curl -fsSL --retry 3 --retry-delay 1 --connect-timeout 15 --max-time 300 "$1" -o "$2"
+}
+
+curl_get "${BASE_URL}/checksums.txt" "${tmp}/checksums.txt"
 
 expected="$(awk -v f="${archive}" '$2 == f || $2 == "*" f { print $1; exit }' "${tmp}/checksums.txt")"
 if [ -z "${expected}" ]; then
   echo "checksums.txt has no entry for ${archive}; refusing to install." >&2
   exit 1
 fi
+
+curl_get "${BASE_URL}/${archive}" "${tmp}/${archive}"
 
 actual="$(sha256_of "${tmp}/${archive}")"
 if [ "${actual}" != "${expected}" ]; then
@@ -137,21 +142,74 @@ if [ "${worker_installed}" = "1" ]; then
 else
   echo "installed ${INSTALL_DIR}/superaligned"
 fi
+
+persist_path() {
+  shell_name="$(basename "${SHELL:-}")"
+  case "${shell_name}" in
+    fish)
+      rc="${XDG_CONFIG_HOME:-${HOME}/.config}/fish/config.fish"
+      line="fish_add_path \"${INSTALL_DIR}\""
+      ;;
+    zsh)
+      rc="${ZDOTDIR:-${HOME}}/.zshrc"
+      line="export PATH=\"${INSTALL_DIR}:\$PATH\""
+      ;;
+    bash)
+      if [ -f "${HOME}/.bashrc" ]; then
+        rc="${HOME}/.bashrc"
+      else
+        rc="${HOME}/.bash_profile"
+      fi
+      line="export PATH=\"${INSTALL_DIR}:\$PATH\""
+      ;;
+    *)
+      rc="${HOME}/.profile"
+      line="export PATH=\"${INSTALL_DIR}:\$PATH\""
+      ;;
+  esac
+  if [ -f "${rc}" ] && grep -Fq "${INSTALL_DIR}" "${rc}" 2>/dev/null; then
+    return 0
+  fi
+  rc_dir="$(dirname "${rc}")"
+  if mkdir -p "${rc_dir}" 2>/dev/null && printf '\n%s\n' "${line}" >> "${rc}" 2>/dev/null; then
+    echo "added ${INSTALL_DIR} to ${rc}"
+    return 0
+  fi
+  return 1
+}
+
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*)
     ;;
   *)
-    echo "to use superaligned in this shell, run: export PATH=\"${INSTALL_DIR}:\$PATH\"" >&2
+    persist_path || true
+    case "$(basename "${SHELL:-}")" in
+      fish)
+        echo "to use superaligned in this shell, run: fish_add_path \"${INSTALL_DIR}\"" >&2
+        ;;
+      *)
+        echo "to use superaligned in this shell, run: export PATH=\"${INSTALL_DIR}:\$PATH\"" >&2
+        ;;
+    esac
     ;;
 esac
 
 if [ "${skip_init}" = "1" ]; then
-  echo "skipping init (SUPERALIGNED_NO_PROMPT=${NO_PROMPT}); run: ${INSTALL_DIR}/superaligned init"
+  echo "skipping init (SUPERALIGNED_NO_PROMPT=${NO_PROMPT})"
+  echo "  Superaligned Cloud (free during early access): ${INSTALL_DIR}/superaligned init --cloud"
+  echo "  Local on this computer:                        ${INSTALL_DIR}/superaligned init"
   exit 0
 fi
 
 rm -rf "${tmp}"
 trap - EXIT
+
+if [ -e "${HOME}/.superaligned/cloud.json" ] || [ -e "${HOME}/.superaligned/config.toml" ] || [ -e config.toml ]; then
+  "${INSTALL_DIR}/superaligned" service restart >/dev/null 2>&1 || true
+  echo "updated existing Superaligned installation; existing configuration preserved."
+  echo "run '${INSTALL_DIR}/superaligned status' to verify (or '${INSTALL_DIR}/superaligned init --cloud' to switch to Personal Cloud)."
+  exit 0
+fi
 
 if [ ! -t 1 ]; then
   exec "${INSTALL_DIR}/superaligned" init --yes --connect

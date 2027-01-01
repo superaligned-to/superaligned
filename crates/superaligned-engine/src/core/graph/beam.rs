@@ -110,7 +110,9 @@ pub fn search_bounded<G: Graph>(
     cancel: &dyn Fn() -> bool,
 ) -> Result<(Hits<G>, WalkSummary), Cancelled> {
     let mut best: BTreeMap<G::Id, Hit<G::Id, G::Label>> = BTreeMap::new();
+    let mut seed_ids: std::collections::BTreeSet<G::Id> = std::collections::BTreeSet::new();
     for seed in seeds {
+        seed_ids.insert(seed.id.clone());
         let prior = best.get(&seed.id);
         if prior.is_none_or(|prior| prior.score < seed.score) {
             best.insert(
@@ -135,7 +137,7 @@ pub fn search_bounded<G: Graph>(
 
     let mut hop = 0usize;
     while hop < opts.max_hops && !frontier.is_empty() && !stopped_by_max_edges {
-        let mut next: Vec<Hit<G::Id, G::Label>> = Vec::new();
+        let mut next_map: BTreeMap<G::Id, Hit<G::Id, G::Label>> = BTreeMap::new();
         let mut culled = 0usize;
 
         for (pos, cur) in frontier.iter().enumerate() {
@@ -186,14 +188,15 @@ pub fn search_bounded<G: Graph>(
                     via: Some(e.label),
                     from: Some(cur.id.clone()),
                 };
-                best.insert(e.to, reached.clone());
-                next.push(reached);
+                best.insert(e.to.clone(), reached.clone());
+                next_map.insert(e.to, reached);
             }
             if stopped_by_max_edges {
                 break;
             }
         }
 
+        let mut next: Vec<Hit<G::Id, G::Label>> = next_map.into_values().collect();
         next.sort_by(by_score_then_id);
         let sorted_len = next.len();
         next.truncate(opts.beam_width);
@@ -220,7 +223,7 @@ pub fn search_bounded<G: Graph>(
     let mut hits: Vec<Hit<G::Id, G::Label>> = best
         .into_values()
         .filter(|h| g.emits(&h.id))
-        .filter(|h| h.hops == 0 || !seeds.iter().any(|s| s.id == h.id))
+        .filter(|h| h.hops == 0 || !seed_ids.contains(&h.id))
         .collect();
     hits.sort_by(by_score_then_id);
 

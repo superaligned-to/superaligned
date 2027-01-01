@@ -642,50 +642,55 @@ impl Bm25Index {
             return Vec::new();
         }
         let n = (self.alive - (matching - admitted.len())) as f64;
-        let mut is_admitted = vec![false; self.docs.len()];
-        for &i in &admitted {
-            is_admitted[i] = true;
+        let admitted_count = admitted.len();
+        let candidate_count = admitted_count + replaced.len();
+        let mut slot_of: HashMap<usize, usize> = HashMap::with_capacity(candidate_count);
+        for (slot, &i) in admitted.iter().enumerate() {
+            slot_of.insert(i, slot);
         }
-        let mut is_scored = is_admitted.clone();
-        for &(i, _) in &replaced {
-            is_scored[i] = true;
+        for (offset, &(i, _)) in replaced.iter().enumerate() {
+            slot_of.insert(i, admitted_count + offset);
         }
         let idf_rare = (1.0 + (n - 0.5) / 1.5).ln();
         let idf_pair = (1.0 + (n - 1.5) / 2.5).ln();
         let anchor_idf = (RARE_ANCHOR_RATIO * idf_rare).min(idf_pair);
         let mut total_query_idf = 0.0_f64;
         let mut known_terms = 0;
-        let mut bm25: Vec<f64> = vec![0.0; self.docs.len()];
-        let mut matched_idf: Vec<f64> = vec![0.0; self.docs.len()];
-        let mut matched: Vec<usize> = vec![0; self.docs.len()];
-        let mut top_idf: Vec<f64> = vec![0.0; self.docs.len()];
+        let mut bm25: Vec<f64> = vec![0.0; candidate_count];
+        let mut matched_idf: Vec<f64> = vec![0.0; candidate_count];
+        let mut matched: Vec<usize> = vec![0; candidate_count];
+        let mut top_idf: Vec<f64> = vec![0.0; candidate_count];
+        let mut term_hits: Vec<(usize, usize, usize)> = Vec::new();
         for term in &terms {
-            let list: Vec<(usize, _)> = self
-                .postings
-                .get(&term.stem)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|&(i, _)| is_scored[i])
-                .collect();
-            let df = list.iter().filter(|&&(i, _)| is_admitted[i]).count();
+            term_hits.clear();
+            let mut df = 0usize;
+            if let Some(postings) = self.postings.get(&term.stem) {
+                for &(i, tf) in postings {
+                    if let Some(&slot) = slot_of.get(&i) {
+                        if slot < admitted_count {
+                            df += 1;
+                        }
+                        term_hits.push((i, slot, tf));
+                    }
+                }
+            }
             known_terms += usize::from(df > 0);
             let eff_df = (df as f64).max(1.0);
             let idf = (1.0 + (n - eff_df + 0.5) / (eff_df + 0.5)).ln();
             total_query_idf += idf;
-            for (i, tf) in list {
+            for &(i, slot, tf) in &term_hits {
                 let norm = if self.avg_length == 0.0 {
                     1.0
                 } else {
                     self.docs[i].length as f64 / self.avg_length
                 };
                 let weight = self.form_weight(term, i);
-                bm25[i] += weight
+                bm25[slot] += weight
                     * idf
                     * ((tf as f64 * (K1 + 1.0)) / (tf as f64 + K1 * (1.0 - B + B * norm)));
-                matched_idf[i] += weight * idf;
-                matched[i] += 1;
-                top_idf[i] = top_idf[i].max(weight * idf);
+                matched_idf[slot] += weight * idf;
+                matched[slot] += 1;
+                top_idf[slot] = top_idf[slot].max(weight * idf);
             }
         }
         let scale = (idf_rare / 3.0).clamp(0.0, 1.0);
@@ -693,15 +698,16 @@ impl Bm25Index {
         let has_replaced = !replaced.is_empty();
         let mut scored: Vec<ScoredHit> = admitted
             .into_iter()
-            .map(|i| (i, self.docs[i].id.as_str()))
-            .chain(replaced)
-            .filter_map(|(i, id)| {
-                let raw_bm25 = bm25[i];
+            .map(|i| self.docs[i].id.as_str())
+            .chain(replaced.into_iter().map(|(_, id)| id))
+            .enumerate()
+            .filter_map(|(slot, id)| {
+                let raw_bm25 = bm25[slot];
                 if raw_bm25 <= 0.0 {
                     return None;
                 }
                 let coverage = if total_query_idf > 0.0 {
-                    (matched_idf[i] / total_query_idf).clamp(0.0, 1.0)
+                    (matched_idf[slot] / total_query_idf).clamp(0.0, 1.0)
                 } else {
                     0.0
                 };
@@ -713,7 +719,7 @@ impl Bm25Index {
                 };
                 let relevance = if terms.len() == 1 {
                     let rarity = if idf_rare > 0.0 {
-                        (matched_idf[i] / idf_rare).clamp(0.0, 1.0)
+                        (matched_idf[slot] / idf_rare).clamp(0.0, 1.0)
                     } else {
                         0.0
                     };
@@ -724,18 +730,19 @@ impl Bm25Index {
                 } else {
                     let sat = score_units / (score_units + 1.8);
                     let blended = ((1.0 - scale) * coverage + scale * sat).clamp(0.0, 1.0);
-                    if matched[i] * 2 > terms.len() && matched[i] >= known_terms {
+                    if matched[slot] * 2 > terms.len() && matched[slot] >= known_terms {
                         blended.max(coverage)
                     } else {
                         blended
                     }
                 };
-                let anchored =
-                    terms.len() == 1 || matched[i] >= anchor_terms || top_idf[i] >= anchor_idf;
+                let anchored = terms.len() == 1
+                    || matched[slot] >= anchor_terms
+                    || top_idf[slot] >= anchor_idf;
                 let relevance = if anchored {
                     relevance
                 } else {
-                    relevance * matched[i] as f64 / terms.len() as f64
+                    relevance * matched[slot] as f64 / terms.len() as f64
                 };
                 Some(ScoredHit {
                     id: id.to_owned(),
@@ -743,7 +750,7 @@ impl Bm25Index {
                     bm25: raw_bm25,
                     coverage,
                     relevance,
-                    matched_words: matched[i],
+                    matched_words: matched[slot],
                 })
             })
             .collect();

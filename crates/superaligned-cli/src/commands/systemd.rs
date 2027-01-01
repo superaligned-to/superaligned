@@ -186,7 +186,10 @@ pub fn detect_loaded<O: Ops>(c: &Linux<'_, O>) -> (bool, bool, bool) {
     let worker_unit = c.worker_unit_path();
     let is_active = |u: &str| {
         let active = systemctl(c, &["is-active", u]);
-        active.status == Some(0) && active.stdout.trim() == "active"
+        matches!(
+            active.stdout.trim(),
+            "active" | "activating" | "reloading" | "failed"
+        )
     };
     let srv_new = Path::new(&unit).exists() && is_active(UNIT);
     let srv_legacy = is_active(LEGACY_UNIT) || (srv_new && unit_uses_legacy_binary(&unit));
