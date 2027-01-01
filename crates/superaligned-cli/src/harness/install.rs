@@ -171,7 +171,7 @@ fn own_command_args(entry: &Value) -> Option<Vec<&str>> {
     let typed = f
         .get("type")
         .is_none_or(|t| matches!(t.as_str(), Some("stdio" | "local")));
-    let argv: Vec<&str> = match (f.get("command"), f.get("args")) {
+    let argv: Vec<&str> = match (f.get("command").or_else(|| f.get("cmd")), f.get("args")) {
         (Some(Value::String(c)), Some(Value::Array(a))) => std::iter::once(c.as_str())
             .chain(a.iter().filter_map(Value::as_str))
             .collect(),
@@ -891,6 +891,7 @@ mod tests {
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
                 home: h.s(),
+                ..InstallOpts::default()
             };
             for _ in 0..2 {
                 connect(&opts, &env).unwrap_or_else(|e| panic!("{harness}: {e}"));
@@ -924,6 +925,7 @@ mod tests {
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
                 home: h.s(),
+                ..InstallOpts::default()
             },
             &env,
         )
@@ -975,6 +977,7 @@ mod tests {
                     url: "http://127.0.0.1:8787".to_owned(),
                     token: Some("tok_1".to_owned()),
                     home: h.s(),
+                    ..InstallOpts::default()
                 },
                 &env,
             )
@@ -1044,6 +1047,7 @@ mod tests {
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
                 home: h.s(),
+                ..InstallOpts::default()
             },
             &env,
         )
@@ -1225,6 +1229,7 @@ mod tests {
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: Some("tok_1".to_owned()),
                 home: h.s(),
+                ..InstallOpts::default()
             },
             &env,
         )
@@ -1303,6 +1308,7 @@ mod tests {
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
                 home: h.s(),
+                ..InstallOpts::default()
             },
             &env,
         )
@@ -1347,6 +1353,7 @@ mod tests {
                 url: "http://127.0.0.1:8787".to_owned(),
                 token: None,
                 home: h.s(),
+                ..InstallOpts::default()
             },
             &env,
         )

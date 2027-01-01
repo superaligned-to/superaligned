@@ -23,9 +23,7 @@ use crate::commands::service::{restart_worker_or_migrate, services_installed};
 use crate::commands::tool::DEFAULT_URL;
 use crate::commands::worker::{check_worker_learns_in_cloud, load_worker_config_summary_in};
 use crate::harness::aclp::{is_hook_installed, worker_config_path};
-use crate::harness::detect::display_name;
 use crate::harness::instructions;
-use crate::harness::plan::{CloudLogin, cloud_login, is_harness_id};
 use crate::install_paths::{default_url, normalize_server_url};
 use crate::private_file::write_private;
 use crate::result::CommandResult;
@@ -55,7 +53,6 @@ pub(crate) struct CloudSwitchOutcome {
     pub profile: CloudProfile,
     pub out: Vec<String>,
     pub reconnected: Vec<String>,
-    pub was_active: bool,
 }
 
 pub(crate) struct LocalSwitchOutcome {
@@ -301,37 +298,6 @@ fn reconnect_harnesses(
     (reconnected, warnings)
 }
 
-pub(crate) fn sign_in_steps<'a>(
-    ids: impl IntoIterator<Item = &'a str>,
-) -> Vec<(&'static str, String)> {
-    ids.into_iter()
-        .filter(|id| is_harness_id(id))
-        .filter_map(|id| {
-            let how = match cloud_login(id) {
-                CloudLogin::Session => return None,
-                CloudLogin::Command(login) => login,
-                CloudLogin::Browser => "approve it in the browser when it asks".to_owned(),
-            };
-            Some((display_name(id)?, how))
-        })
-        .collect()
-}
-
-fn sign_in_line(outcome: &CloudSwitchOutcome) -> Option<String> {
-    let steps = sign_in_steps(outcome.reconnected.iter().map(String::as_str));
-    if outcome.was_active || steps.is_empty() {
-        return None;
-    }
-    let steps: Vec<String> = steps
-        .into_iter()
-        .map(|(name, how)| format!("{name}: {how}"))
-        .collect();
-    Some(format!(
-        "sign in once in each agent, if you have not yet: {}",
-        steps.join(" | ")
-    ))
-}
-
 async fn restart_worker_line(mode: &str, explicit_config: Option<&str>, sys: &Sys) -> String {
     if !services_installed(sys).1 {
         return format!("worker: -> {mode}");
@@ -389,7 +355,6 @@ pub(crate) async fn switch_to_cloud(
     };
 
     let active_before = existing.as_ref().is_some_and(|p| p.active);
-    let was_active = existing.is_some_and(|p| p.active && cloud::same_origin(&p.url, &profile.url));
     let undo = |mut res: CommandResult| {
         if let Err(e) = cloud::set_active(&sys.home, active_before) {
             res.err.push(e);
@@ -455,7 +420,6 @@ pub(crate) async fn switch_to_cloud(
         profile,
         out,
         reconnected,
-        was_active,
     })
 }
 
@@ -689,7 +653,6 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                 if !outcome.reconnected.is_empty() {
                     lines.push(format!("reconnected: {}", outcome.reconnected.join(", ")));
                 }
-                lines.extend(sign_in_line(&outcome));
                 lines.extend(outcome.out);
                 return CommandResult::ok(lines);
             }
@@ -722,7 +685,6 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
                     serde_json::to_string_pretty(&payload).unwrap_or_else(|_| payload.to_string());
                 return CommandResult::ok(vec![text]);
             }
-            let sign_in = sign_in_line(&outcome);
             let mut lines = Vec::new();
             let mut trailing = Vec::new();
             for line in outcome.out {
@@ -739,7 +701,6 @@ pub async fn run_use(argv: &[String], explicit_config: Option<&str>, sys: &Sys) 
             if !outcome.reconnected.is_empty() {
                 lines.push(format!("reconnected: {}", outcome.reconnected.join(", ")));
             }
-            lines.extend(sign_in);
             lines.extend(trailing);
             CommandResult::ok(lines)
         }
@@ -818,15 +779,6 @@ mod tests {
             "listen_port = {port}\ndatabase_url = \"postgres://postgres@127.0.0.1:5432/superaligned\"\n"
         );
         std::fs::write(dir.join("config.toml"), body).unwrap_or_else(|e| panic!("{e}"));
-    }
-
-    #[test]
-    fn sign_in_steps_name_only_agents_that_sign_in_themselves() {
-        let steps = sign_in_steps(["claude-code", "codex", "cursor", "plasma", "pi"]);
-        let names: Vec<&str> = steps.iter().map(|(name, _)| *name).collect();
-        assert_eq!(names, ["Claude Code", "Codex", "Cursor"]);
-        assert_eq!(steps[0].1, "/mcp");
-        assert_eq!(steps[1].1, "codex mcp login superaligned");
     }
 
     #[test]
@@ -933,10 +885,10 @@ mod tests {
         assert_eq!(first_cloud.exit_code, 0, "{:?}", first_cloud.err);
         assert_eq!(me_hits.load(Ordering::SeqCst), 1);
         assert!(
-            first_cloud
+            !first_cloud
                 .out
                 .iter()
-                .any(|l| l.ends_with("Claude Code: /mcp | Codex: codex mcp login superaligned")),
+                .any(|l| l.starts_with("sign in once in each agent")),
             "{:?}",
             first_cloud.out
         );
@@ -955,11 +907,15 @@ mod tests {
 
         let claude_cloud = std::fs::read_to_string(&claude_path).unwrap_or_default();
         assert!(!claude_cloud.contains("sa_pat_once"), "{claude_cloud}");
-        assert!(claude_cloud.contains(&stub.url), "{claude_cloud}");
+        assert!(claude_cloud.contains("\"mcp\""), "{claude_cloud}");
+        assert!(claude_cloud.contains("\"claude-code\""), "{claude_cloud}");
+        assert!(!claude_cloud.contains(&stub.url), "{claude_cloud}");
 
         let codex_cloud = std::fs::read_to_string(&codex_path).unwrap_or_default();
         assert!(!codex_cloud.contains("sa_pat_once"), "{codex_cloud}");
-        assert!(codex_cloud.contains(&stub.url), "{codex_cloud}");
+        assert!(codex_cloud.contains("\"mcp\""), "{codex_cloud}");
+        assert!(codex_cloud.contains("\"codex\""), "{codex_cloud}");
+        assert!(!codex_cloud.contains(&stub.url), "{codex_cloud}");
 
         assert_eq!(roo_entry()["args"][0], "mcp", "{}", roo_entry());
 
@@ -1024,7 +980,12 @@ mod tests {
         assert_eq!(roo_entry()["args"], json!(["mcp", "roo-code"]));
         let claude_cloud_again = std::fs::read_to_string(&claude_path).unwrap_or_default();
         assert!(
-            claude_cloud_again.contains(&stub.url),
+            claude_cloud_again.contains("\"mcp\"")
+                && claude_cloud_again.contains("\"claude-code\""),
+            "{claude_cloud_again}"
+        );
+        assert!(
+            !claude_cloud_again.contains(&stub.url),
             "{claude_cloud_again}"
         );
         assert!(
@@ -1397,7 +1358,7 @@ mod tests {
 
             let claude_after = std::fs::read_to_string(&claude_path).unwrap_or_default();
             assert!(
-                claude_after.contains("https://platform.superaligned.to/mcp"),
+                claude_after.contains("\"mcp\"") && claude_after.contains("\"claude-code\""),
                 "{claude_after}"
             );
             assert!(
@@ -1407,7 +1368,7 @@ mod tests {
 
             let codex_after = std::fs::read_to_string(&codex_path).unwrap_or_default();
             assert!(
-                codex_after.contains("https://platform.superaligned.to/mcp"),
+                codex_after.contains("\"mcp\"") && codex_after.contains("\"codex\""),
                 "{codex_after}"
             );
             assert!(
@@ -1476,9 +1437,13 @@ mod tests {
                         worker.contains(&format!("server_url = \"{url}\"")),
                         "{worker}"
                     );
-                    for path in [&claude_path, &codex_path] {
+                    for (id, path) in [("claude-code", &claude_path), ("codex", &codex_path)] {
                         let raw = std::fs::read_to_string(path).unwrap_or_default();
-                        assert!(raw.contains(&format!("\"{mcp_url}\"")), "{raw}");
+                        assert!(
+                            raw.contains("\"mcp\"") && raw.contains(&format!("\"{id}\"")),
+                            "{id}: {raw}"
+                        );
+                        assert!(!raw.contains(url), "{id}: {raw}");
                     }
                 }
                 let _ = std::fs::remove_dir_all(&sys.home);
@@ -1514,14 +1479,25 @@ mod tests {
         )
         .unwrap_or_else(|e| panic!("{e}"));
 
-        for moved in [true, false] {
+        for _moved in [true, false] {
             let res = run_use(&strs(&["cloud"]), None, &sys).await;
             assert_eq!(res.exit_code, 0, "{:?}", res.err);
-            let asked = res.out.iter().any(|l| {
-                l.starts_with("sign in once in each agent")
-                    && l.contains("codex mcp login superaligned")
-            });
-            assert_eq!(asked, moved, "{:?}", res.out);
+            assert!(
+                !res.out
+                    .iter()
+                    .any(|l| l.starts_with("sign in once in each agent")),
+                "{:?}",
+                res.out
+            );
+            let codex_after = std::fs::read_to_string(&codex_path).unwrap_or_default();
+            assert!(
+                codex_after.contains("\"mcp\"") && codex_after.contains("\"codex\""),
+                "{codex_after}"
+            );
+            assert!(
+                !codex_after.contains("app.superaligned.to"),
+                "{codex_after}"
+            );
         }
         let _ = std::fs::remove_dir_all(&sys.home);
     }

@@ -83,29 +83,27 @@ fn is_blank_or_comment(line: &str) -> bool {
     t.is_empty() || t.starts_with('#')
 }
 
-fn unquote_scalar(raw: &str) -> Value {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Value::Null;
+fn parse_entry_value(lines: &[&str], _entry_indent: usize) -> Value {
+    let Some(min_indent) = lines
+        .iter()
+        .filter(|l| !is_blank_or_comment(l))
+        .map(|l| indent_of(l))
+        .min()
+    else {
+        return Value::Object(Map::new());
+    };
+    let mut dedented = String::new();
+    for line in lines {
+        if is_blank_or_comment(line) {
+            dedented.push('\n');
+            continue;
+        }
+        dedented.push_str(&line[min_indent.min(line.len())..]);
+        dedented.push('\n');
     }
-    if trimmed.starts_with('"')
-        && trimmed.ends_with('"')
-        && trimmed.len() >= 2
-        && let Ok(s) = serde_json::from_str::<String>(trimmed)
-    {
-        return Value::String(s);
-    }
-    if trimmed.starts_with('\'') && trimmed.ends_with('\'') && trimmed.len() >= 2 {
-        return Value::String(trimmed[1..trimmed.len() - 1].replace("''", "'"));
-    }
-    let bare = trimmed
-        .split_once(" #")
-        .map_or(trimmed, |(before, _)| before.trim_end());
-    match bare {
-        "true" => Value::Bool(true),
-        "false" => Value::Bool(false),
-        "null" | "~" => Value::Null,
-        other => Value::String(other.to_owned()),
+    match serde_yaml_ng::from_str::<Value>(&dedented) {
+        Ok(val @ Value::Object(_)) => val,
+        _ => Value::Object(Map::new()),
     }
 }
 
@@ -134,30 +132,6 @@ struct YamlEntry {
     start: usize,
     end: usize,
     value: Value,
-}
-
-fn parse_entry_value(lines: &[&str], entry_indent: usize) -> Value {
-    let mut map = Map::new();
-    let field_indent = lines
-        .iter()
-        .filter(|l| !is_blank_or_comment(l))
-        .map(|l| indent_of(l))
-        .filter(|&ind| ind > entry_indent)
-        .min();
-    let Some(fi) = field_indent else {
-        return Value::Object(map);
-    };
-    for line in lines {
-        if is_blank_or_comment(line) || indent_of(line) != fi {
-            continue;
-        }
-        if let Some((k, rest)) = parse_mapping_key(line.trim_start())
-            && !rest.is_empty()
-        {
-            map.insert(k.to_owned(), unquote_scalar(rest));
-        }
-    }
-    Value::Object(map)
 }
 
 fn find_section(
@@ -547,6 +521,82 @@ mod tests {
                 bad,
                 "{label}: file was mutated"
             );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn yaml_parses_flow_and_block_sequences_for_bridged_goose_and_hermes() {
+        let dir = std::env::temp_dir().join(format!("sa-yaml-bridge-{}", uuid::Uuid::new_v4()));
+        let _ = fs::create_dir_all(&dir);
+
+        let goose_entry = json!({
+            "enabled": true,
+            "name": "superaligned",
+            "type": "stdio",
+            "cmd": "/usr/local/bin/superaligned",
+            "args": ["mcp", "goose"]
+        });
+        let hermes_entry = json!({
+            "command": "/usr/local/bin/superaligned",
+            "args": ["mcp", "hermes"]
+        });
+
+        for (harness, section, entry, variants) in [
+            (
+                "goose",
+                "extensions",
+                goose_entry,
+                vec![
+                    "extensions:\n  superaligned:\n    enabled: true\n    name: superaligned\n    type: stdio\n    cmd: \"/usr/local/bin/superaligned\"\n    args: [mcp, goose] # flow\n".to_owned(),
+                    "extensions:\n  superaligned:\n    enabled: true\n    name: superaligned\n    type: stdio\n    cmd: \"/usr/local/bin/superaligned\"\n    args:\n      - mcp\n      - goose\n".to_owned(),
+                ],
+            ),
+            (
+                "hermes",
+                "mcp_servers",
+                hermes_entry,
+                vec![
+                    "mcp_servers:\n  superaligned:\n    command: \"/usr/local/bin/superaligned\"\n    args: [mcp, hermes] # flow\n".to_owned(),
+                    "mcp_servers:\n  superaligned:\n    command: \"/usr/local/bin/superaligned\"\n    args:\n      - mcp\n      - hermes\n".to_owned(),
+                ],
+            ),
+        ] {
+            let rendered = render_yaml_doc(section, "superaligned", &entry);
+            let mut all_variants = vec![rendered.clone()];
+            all_variants.extend(variants);
+
+            for (idx, doc) in all_variants.iter().enumerate() {
+                let path = dir.join(format!("{harness}-{idx}.yaml"));
+                let p = path.to_string_lossy().into_owned();
+                fs::write(&path, doc).unwrap_or_else(|e| panic!("{e}"));
+
+                let parsed = registered_yaml(doc, &[section]);
+                assert_eq!(parsed.len(), 1, "{harness}-{idx}: {doc}");
+                assert_eq!(parsed[0].0, "superaligned");
+                assert_eq!(parsed[0].1, entry, "{harness}-{idx}");
+                assert!(
+                    crate::harness::install::reaches_cloud_in_raw(
+                        harness,
+                        doc,
+                        "https://platform.superaligned.to"
+                    ),
+                    "{harness}-{idx}: {doc}"
+                );
+
+                let merged =
+                    merge_yaml_doc(&p, &rendered, &[section]).unwrap_or_else(|e| panic!("{e}"));
+                assert_eq!(
+                    merged.matches("superaligned:").count(),
+                    1,
+                    "{harness}-{idx}: {merged}"
+                );
+
+                let removed = remove_yaml_at(&p, &[section], true).unwrap_or_else(|e| panic!("{e}"));
+                assert!(removed, "{harness}-{idx}");
+                assert!(!path.exists(), "{harness}-{idx}");
+            }
         }
 
         let _ = fs::remove_dir_all(&dir);
