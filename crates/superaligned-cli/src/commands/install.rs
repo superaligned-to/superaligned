@@ -13,7 +13,7 @@ use crate::harness::aclp::{
     resolve_aclp_url_with_env, validate_server_name,
 };
 use crate::harness::detect::{detect_all, detect_harness, display_name};
-use crate::harness::install::{apply, is_registered_in_raw};
+use crate::harness::install::{apply, ensure_codex_hooks_feature_in_file, is_registered_in_raw};
 use crate::harness::instructions;
 use crate::harness::openclaw_cli;
 use crate::harness::plan::{
@@ -335,31 +335,31 @@ fn connect_one(
     }
 
     if let Some(hid) = aclp_target {
-        if args.dry {
-            let (lines, hook_notes) = preview_connect_with_openclaw(
-                hid,
-                &args.server_name,
-                &args.aclp_url,
-                openclaw_cfg,
-                sys,
-            );
-            for line in lines {
-                out.push(format!("  {line}"));
-            }
-            push_unique_notes(notes, &hook_notes);
+        let (lines, mut hook_notes) = if args.dry {
+            preview_connect_with_openclaw(hid, &args.server_name, &args.aclp_url, openclaw_cfg, sys)
         } else {
-            let (lines, hook_notes) = apply_connect_with_openclaw(
-                hid,
-                &args.server_name,
-                &args.aclp_url,
-                openclaw_cfg,
-                sys,
-            )?;
-            for line in lines {
-                out.push(format!("  {line}"));
-            }
-            push_unique_notes(notes, &hook_notes);
+            apply_connect_with_openclaw(hid, &args.server_name, &args.aclp_url, openclaw_cfg, sys)?
+        };
+        for line in lines {
+            out.push(format!("  {line}"));
         }
+        if hid == HarnessId::Codex {
+            let codex_cfg_path = mcp_config_path_in("codex", &sys.home, &sys.env);
+            let (changed, codex_note) =
+                ensure_codex_hooks_feature_in_file(&codex_cfg_path, args.dry).map_err(|e| e.0)?;
+            if changed {
+                let label = if args.dry {
+                    "enable [features] hooks = true"
+                } else {
+                    "enabled [features] hooks = true"
+                };
+                out.push(format!("  {codex_cfg_path} ({label})"));
+            }
+            let generic_codex_notes = aclp_hooks::adapters::standard::CODEX.notes;
+            hook_notes.retain(|n| !generic_codex_notes.contains(&n.as_str()));
+            hook_notes.push(codex_note);
+        }
+        push_unique_notes(notes, &hook_notes);
     }
 
     if !args.no_instructions && instructions::supports_instructions(harness) {
@@ -1296,6 +1296,122 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(&codex_agents).unwrap_or_default(),
             "# User Codex Rules\n"
+        );
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn connect_codex_gates_features_hooks_to_hook_install_and_deduplicates_notes() {
+        let sys = home("codex-hooks");
+        let codex_cfg = Path::new(&sys.home).join(".codex").join("config.toml");
+        std::fs::create_dir_all(codex_cfg.parent().unwrap_or_else(|| panic!("codex parent")))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&codex_cfg, "# mine\nmodel = \"o3\"\n").unwrap_or_else(|e| panic!("{e}"));
+        let generic_codex_notes = aclp_hooks::adapters::standard::CODEX.notes;
+
+        let tools_only = run_install(
+            None,
+            &args(&["codex", "--url", "http://127.0.0.1:8787", "--tools-only"]),
+            &sys,
+        );
+        assert_eq!(tools_only.exit_code, 0, "{:?}", tools_only.err);
+        let tools_only_raw = std::fs::read_to_string(&codex_cfg).unwrap_or_default();
+        assert!(!tools_only_raw.contains("[features]"), "{tools_only_raw}");
+        let tools_only_text = tools_only.out.join("\n");
+        assert!(!tools_only_text.contains("/hooks"), "{tools_only_text}");
+        assert!(!tools_only_text.contains("features"), "{tools_only_text}");
+
+        let dry = run_install(
+            None,
+            &args(&["codex", "--url", "http://127.0.0.1:8787", "--dry-run"]),
+            &sys,
+        );
+        assert_eq!(dry.exit_code, 0, "{:?}", dry.err);
+        let dry_raw = std::fs::read_to_string(&codex_cfg).unwrap_or_default();
+        assert!(!dry_raw.contains("[features]"), "{dry_raw}");
+        let dry_text = dry.out.join("\n");
+        assert!(
+            dry_text.contains("would enable [features] hooks = true"),
+            "{dry_text}"
+        );
+        assert!(
+            generic_codex_notes.iter().all(|n| !dry_text.contains(n)),
+            "{dry_text}"
+        );
+
+        let full = run_install(
+            None,
+            &args(&["codex", "--url", "http://127.0.0.1:8787"]),
+            &sys,
+        );
+        assert_eq!(full.exit_code, 0, "{:?}", full.err);
+        let full_raw = std::fs::read_to_string(&codex_cfg).unwrap_or_default();
+        let full_doc = superaligned_engine::core::toml_json::parse(&full_raw)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(full_doc["features"]["hooks"], true);
+        let full_text = full.out.join("\n");
+        assert!(
+            full_text.contains("enabled [features] hooks = true"),
+            "{full_text}"
+        );
+        assert!(full_text.contains("/hooks"), "{full_text}");
+        assert!(
+            generic_codex_notes.iter().all(|n| !full_text.contains(n)),
+            "{full_text}"
+        );
+        assert_eq!(
+            full_text
+                .lines()
+                .filter(|l| l.contains("/hooks") && !l.contains("hooks.json"))
+                .count(),
+            1,
+            "{full_text}"
+        );
+
+        let disabled = "# mine\n[features]\nhooks = false\n";
+        std::fs::write(&codex_cfg, disabled).unwrap_or_else(|e| panic!("{e}"));
+        let dry_disabled = run_install(
+            None,
+            &args(&["codex", "--url", "http://127.0.0.1:8787", "--dry-run"]),
+            &sys,
+        );
+        assert_eq!(dry_disabled.exit_code, 0, "{:?}", dry_disabled.err);
+        assert_eq!(
+            std::fs::read_to_string(&codex_cfg).unwrap_or_default(),
+            disabled
+        );
+        let dry_disabled_text = dry_disabled.out.join("\n");
+        assert!(
+            dry_disabled_text.contains("codex features enable hooks"),
+            "{dry_disabled_text}"
+        );
+        assert!(
+            generic_codex_notes
+                .iter()
+                .all(|n| !dry_disabled_text.contains(n)),
+            "{dry_disabled_text}"
+        );
+
+        let non_table = "features = true\n";
+        std::fs::write(&codex_cfg, non_table).unwrap_or_else(|e| panic!("{e}"));
+        let dry_nt = run_install(
+            None,
+            &args(&["codex", "--url", "http://127.0.0.1:8787", "--dry-run"]),
+            &sys,
+        );
+        assert_eq!(dry_nt.exit_code, 0, "{:?}", dry_nt.err);
+        assert_eq!(
+            std::fs::read_to_string(&codex_cfg).unwrap_or_default(),
+            non_table
+        );
+        assert!(
+            dry_nt
+                .out
+                .join("\n")
+                .contains("codex features enable hooks"),
+            "{:?}",
+            dry_nt.out
         );
 
         let _ = std::fs::remove_dir_all(&sys.home);
