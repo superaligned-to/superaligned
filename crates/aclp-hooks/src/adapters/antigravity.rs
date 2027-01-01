@@ -159,7 +159,9 @@ impl Adapter for AntigravityAdapter {
             "SessionStart" => {
                 let mut msgs = to_messages(Canonical::SessionStart, input, opts);
                 for msg in &mut msgs {
-                    msg.guarded = true;
+                    if matches!(msg.event, AclpEvent::SessionStarted(_)) {
+                        msg.guarded = true;
+                    }
                 }
                 msgs
             }

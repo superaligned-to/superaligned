@@ -22,7 +22,7 @@ pub const DEFAULT_ACLP_SERVER_NAME: &str = "superaligned";
 const LEGACY_ACLP_SERVER_NAME: &str = "bfm";
 pub const DEFAULT_ACLP_PORT: u16 = 8788;
 
-pub const WORKER_ACLP_EVENTS: [&str; 7] = [
+pub const WORKER_ACLP_EVENTS: [&str; 8] = [
     "session.started",
     "session.ended",
     "input.submitted",
@@ -30,6 +30,7 @@ pub const WORKER_ACLP_EVENTS: [&str; 7] = [
     "tool.finished",
     "model.finished",
     "context.compaction.requested",
+    "workspace.changed",
 ];
 
 pub const WORKER_ACLP_REQUESTS: [&str; 4] = [

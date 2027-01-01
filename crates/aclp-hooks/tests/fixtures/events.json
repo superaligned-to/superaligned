@@ -119,7 +119,7 @@
         "is_background_agent": false,
         "workspace_roots": ["/w"]
       },
-      "methods": ["session.started"]
+      "methods": ["workspace.changed", "session.started"]
     },
     {
       "event": "beforeSubmitPrompt",
@@ -218,7 +218,7 @@
         "source": "new",
         "initialPrompt": "hi"
       },
-      "methods": ["session.started"]
+      "methods": ["workspace.changed", "session.started"]
     },
     {
       "event": "userPromptTransformed",
@@ -454,7 +454,7 @@
     {
       "event": "initialize",
       "payload": { "session_id": "m-1" },
-      "methods": ["session.started"]
+      "methods": ["workspace.changed", "session.started"]
     },
     {
       "event": "context",
@@ -504,7 +504,7 @@
         "modelName": "auto",
         "cwd": "/w"
       },
-      "methods": ["session.started"]
+      "methods": ["workspace.changed", "session.started"]
     },
     {
       "event": "PreInvocation",
@@ -579,7 +579,7 @@
         "hook_event_name": "SessionStart",
         "source": "startup"
       },
-      "methods": ["session.started"]
+      "methods": ["workspace.changed", "session.started"]
     },
     {
       "event": "UserPromptSubmit",
@@ -643,7 +643,7 @@
         "hook_event_name": "SessionStart",
         "source": "startup"
       },
-      "methods": ["session.started"]
+      "methods": ["workspace.changed", "session.started"]
     },
     {
       "event": "UserPromptSubmit",

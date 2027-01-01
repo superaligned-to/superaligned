@@ -205,6 +205,7 @@ fn notify_event(client: &Client, event: &AclpEvent) -> Result<(), ClientError> {
         AclpEvent::AgentStarted(p) => client.notify(p),
         AclpEvent::AgentFinished(p) => client.notify(p),
         AclpEvent::RunFinished(p) => client.notify(p),
+        AclpEvent::WorkspaceChanged(p) => client.notify(p),
     }
 }
 
@@ -224,6 +225,7 @@ async fn request_context(
         AclpEvent::AgentStarted(p) => client.request(p, schema).await,
         AclpEvent::AgentFinished(p) => client.request(p, schema).await,
         AclpEvent::RunFinished(p) => client.request(p, schema).await,
+        AclpEvent::WorkspaceChanged(p) => client.request(p, schema).await,
     }
 }
 
@@ -360,6 +362,12 @@ async fn send_to_server(
 
     for message in wanted {
         let is_request = message.guarded && server.requests.iter().any(|r| r == message.method());
+        if matches!(message.event, AclpEvent::SessionStarted(_))
+            && let Err(flush_err) = client.flush().await
+            && let Ok(mut list) = failures.lock()
+        {
+            list.extend(flush_err.failures().iter().map(ToString::to_string));
+        }
         if !is_request {
             if let Err(err) = notify_event(&client, &message.event)
                 && let Ok(mut list) = failures.lock()

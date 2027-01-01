@@ -10,7 +10,8 @@ use crate::adapters::command::{
 use crate::paths::HookEnv;
 use crate::transcript::UsageRecord;
 use crate::types::{
-    Edit, HarnessId, HookMessage, HookOutput, HooksEdit, Outcome, Plan, PlanOptions, Support,
+    AclpEvent, Edit, HarnessId, HookMessage, HookOutput, HooksEdit, Outcome, Plan, PlanOptions,
+    Support,
 };
 
 pub struct HookAdapter {
@@ -105,7 +106,9 @@ impl Adapter for HookAdapter {
             )
         {
             for msg in &mut msgs {
-                msg.guarded = true;
+                if !matches!(msg.event, AclpEvent::WorkspaceChanged(_)) {
+                    msg.guarded = true;
+                }
             }
         }
         msgs

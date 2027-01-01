@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use aclp::events::{
     AgentFinishedParams, AgentStartedParams, ContextCompactionRequestedParams,
     InputSubmittedParams, ModelFinishedParams, RunFinishedParams, SessionEndedParams,
-    SessionStartedParams, ToolFinishedParams, ToolRequestedParams,
+    SessionStartedParams, ToolFinishedParams, ToolRequestedParams, WorkspaceChangedParams,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -197,6 +197,7 @@ pub enum AclpEvent {
     AgentStarted(AgentStartedParams),
     AgentFinished(AgentFinishedParams),
     RunFinished(RunFinishedParams),
+    WorkspaceChanged(WorkspaceChangedParams),
 }
 
 impl AclpEvent {
@@ -213,6 +214,7 @@ impl AclpEvent {
             Self::AgentStarted(_) => "agent.started",
             Self::AgentFinished(_) => "agent.finished",
             Self::RunFinished(_) => "run.finished",
+            Self::WorkspaceChanged(_) => "workspace.changed",
         }
     }
 
@@ -228,6 +230,7 @@ impl AclpEvent {
             Self::AgentStarted(p) => serde_json::to_value(p)?,
             Self::AgentFinished(p) => serde_json::to_value(p)?,
             Self::RunFinished(p) => serde_json::to_value(p)?,
+            Self::WorkspaceChanged(p) => serde_json::to_value(p)?,
         };
         Ok(val)
     }

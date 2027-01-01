@@ -4878,8 +4878,7 @@ fn callbacks(
     schema: &ResultSchema<ContextReply>,
     tool_schema: &ResultSchema<ToolGuardReply>,
 ) -> Callbacks {
-    let (start, input, tool_req, tool_done, reply, moved, compact, end) = (
-        Arc::clone(hooks),
+    let (start, input, tool_req, tool_done, reply, compact, end) = (
         Arc::clone(hooks),
         Arc::clone(hooks),
         Arc::clone(hooks),
@@ -4960,10 +4959,7 @@ fn callbacks(
             reply.on_model_finished(&params, None, client_scope(&ctx));
             async { Ok::<_, Infallible>(()) }
         })
-        .notification(move |params: WorkspaceChangedParams| {
-            moved.on_workspace_changed(&params);
-            async { Ok::<_, Infallible>(()) }
-        })
+        .notification(move |_: WorkspaceChangedParams| async { Ok::<_, Infallible>(()) })
         .notification_with(
             move |params: ContextCompactionRequestedParams, ctx: CallContext| {
                 compact.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));

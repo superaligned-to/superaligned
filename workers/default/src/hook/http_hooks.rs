@@ -727,6 +727,9 @@ async fn handle_native_hook(
                 hooks.set_session_harness(&params.session_id, harness);
                 hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
             }
+            AclpEvent::WorkspaceChanged(params) => {
+                hooks.on_workspace_changed(params);
+            }
         }
     }
 
@@ -831,9 +834,24 @@ async fn handle_readyz(hooks: &Hooks) -> Response<Full<Bytes>> {
     }
 }
 
+fn parse_workspace_changed_notification(
+    body: &[u8],
+) -> Option<aclp::events::WorkspaceChangedParams> {
+    let msg: Value = serde_json::from_slice(body).ok()?;
+    let obj = msg.as_object()?;
+    if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+        || obj.contains_key("id")
+        || obj.get("method").and_then(Value::as_str) != Some("workspace.changed")
+    {
+        return None;
+    }
+    serde_json::from_value(obj.get("params")?.clone()).ok()
+}
+
 async fn forward_to_aclp(
     req: Request<Incoming>,
     internal_addr: SocketAddr,
+    hooks: Option<&Hooks>,
 ) -> Response<Full<Bytes>> {
     let method = req.method().clone();
     let path_and_query = req
@@ -852,6 +870,7 @@ async fn forward_to_aclp(
         Ok(bytes) => bytes,
         Err((status, msg)) => return error_response(status, msg),
     };
+    let saved_body = (hooks.is_some() && method == Method::POST).then(|| body_bytes.clone());
 
     let Ok(stream) = TcpStream::connect(internal_addr).await else {
         return error_response(StatusCode::BAD_GATEWAY, "internal aclp server unavailable");
@@ -893,6 +912,13 @@ async fn forward_to_aclp(
         }
     };
 
+    if status == StatusCode::ACCEPTED
+        && let (Some(h), Some(raw)) = (hooks, saved_body)
+        && let Some(params) = parse_workspace_changed_notification(&raw)
+    {
+        h.on_workspace_changed(&params);
+    }
+
     let mut out = Response::builder().status(status);
     for (k, v) in resp_headers {
         out = out.header(k, v);
@@ -933,13 +959,13 @@ async fn route(
         return Ok(handle_retry(&hooks));
     }
     if path == "/.well-known/aclp" {
-        return Ok(forward_to_aclp(req, internal_addr).await);
+        return Ok(forward_to_aclp(req, internal_addr, None).await);
     }
     if path == "/aclp" {
         if !is_authorized(&req, hooks.meta.aclp_token.as_deref()) {
             return Ok(error_response(StatusCode::UNAUTHORIZED, "unauthorized"));
         }
-        return Ok(forward_to_aclp(req, internal_addr).await);
+        return Ok(forward_to_aclp(req, internal_addr, Some(&hooks)).await);
     }
     if let Some(rest) = path.strip_prefix("/aclp/hooks/") {
         let harness = rest.strip_suffix('/').unwrap_or(rest);

@@ -2607,3 +2607,252 @@ async fn disabled_playbook_index_sends_no_session_start_index_or_recall() {
     );
     assert!(graphs.is_empty(), "{graphs:?}");
 }
+
+#[tokio::test]
+async fn aclp_session_start_delivers_workspace_rules_and_playbooks_across_harnesses() {
+    let dir = tmp_dir("aclp-session-start-ws");
+    let home = dir.join("home");
+    let repo = home.join("repos").join("billing");
+    let wt = home.join("repos").join(".wt").join("END-6180");
+    let wt_git = repo.join(".git").join("worktrees").join("END-6180");
+    std::fs::create_dir_all(&wt_git).unwrap_or_else(|e| panic!("mkdir wt_git: {e}"));
+    std::fs::create_dir_all(&wt).unwrap_or_else(|e| panic!("mkdir wt: {e}"));
+    std::fs::write(wt_git.join("commondir"), "../..\n")
+        .unwrap_or_else(|e| panic!("write commondir: {e}"));
+    std::fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display()))
+        .unwrap_or_else(|e| panic!("write .git: {e}"));
+
+    let recalls: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let engine_router = Router::new()
+        .route(
+            "/v1/internal/graphs/{graph}/playbooks",
+            get(
+                |Path(graph): Path<String>, axum::extract::RawQuery(q): axum::extract::RawQuery| async move {
+                    let qs = q.unwrap_or_default();
+                    let items = if graph == DEFAULT_GRAPH && qs.contains("workspace=billing") {
+                        vec![json!({"id": "pb_b", "name": "Deploy Billing", "lifecycle": "active"})]
+                    } else if graph == DEFAULT_GRAPH && !qs.contains("workspace=") {
+                        vec![json!({"id": "pb_g", "name": "Ship A Release", "lifecycle": "active"})]
+                    } else {
+                        Vec::new()
+                    };
+                    Json(json!({"graph": graph, "enabled": true, "playbooks": items}))
+                },
+            ),
+        )
+        .route(
+            "/v1/graphs/{graph}/query",
+            post(|Path(graph): Path<String>, Json(body): Json<Value>| async move {
+                let kind = body["type"].as_str().unwrap_or_default();
+                let ws = body["where"]["workspace"].as_str().unwrap_or_default();
+                let nodes = if graph == DEFAULT_GRAPH && kind == "principle" && ws == "billing" {
+                    vec![json!({
+                        "id": "rule_b",
+                        "type": "principle",
+                        "content": "Always run billing migration dry-run first.",
+                        "properties": {
+                            "status": "active",
+                            "origin": "explicit",
+                            "workspace": "billing",
+                            "importance": {"score": 0.9},
+                            "observedAt": "2026-11-10T10:00:00.000Z"
+                        }
+                    })]
+                } else if graph == DEFAULT_GRAPH && kind == "principle" && ws.is_empty() {
+                    vec![json!({
+                        "id": "rule_g",
+                        "type": "principle",
+                        "content": "Keep global commits concise.",
+                        "properties": {
+                            "status": "active",
+                            "origin": "explicit",
+                            "importance": {"score": 0.8},
+                            "observedAt": "2026-11-09T10:00:00.000Z"
+                        }
+                    })]
+                } else {
+                    Vec::new()
+                };
+                Json(json!({"graph": graph, "revision": 1, "nodes": nodes, "has_more": false}))
+            }),
+        )
+        .route(
+            "/v1/graphs/{graph}/recalls",
+            post(
+                |State(log): State<Arc<Mutex<Vec<Value>>>>, Json(body): Json<Value>| async move {
+                    if let Ok(mut items) = log.lock() {
+                        items.push(body);
+                    }
+                    Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "includedMemories": [],
+                        "omitted": [],
+                        "settings": {},
+                        "memories": []
+                    }))
+                },
+            ),
+        )
+        .with_state(Arc::clone(&recalls));
+    let eng_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind engine: {e}"));
+    let eng_addr = eng_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    tokio::spawn(async move {
+        let _ = axum::serve(eng_listener, engine_router).await;
+    });
+
+    let mut cfg = index_cfg(format!("http://{eng_addr}"), dir.join("state"));
+    cfg.session_rules = true;
+    cfg.playbook_index = true;
+    let aclp_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind aclp: {e}"));
+    let aclp_addr = aclp_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let serve_task = tokio::spawn(superaligned_worker::serve(cfg, aclp_listener, async {
+        let _ = stop_rx.await;
+    }));
+
+    let env = aclp_hooks::HookEnv::with_paths(&home, &home);
+    aclp_hooks::add_server(
+        &env,
+        aclp_hooks::ServerEntry {
+            name: "superaligned".to_owned(),
+            endpoint: format!("http://{aclp_addr}/aclp"),
+            harnesses: aclp_hooks::HarnessScope::All,
+            events: superaligned_worker::install::EVENTS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            requests: superaligned_worker::install::REQUESTS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            auth: aclp_hooks::ServerAuth::None,
+            on_error: None,
+        },
+    )
+    .unwrap_or_else(|e| panic!("add server: {e}"));
+
+    let wt_str = wt.to_string_lossy().into_owned();
+    for (harness, event, payload, pointer) in [
+        (
+            "antigravity",
+            "SessionStart",
+            json!({"conversationId": "ag-fresh", "workspacePaths": [wt_str]}),
+            "/injectSteps/0/systemMessage/systemMessage",
+        ),
+        (
+            "claude-code",
+            "SessionStart",
+            json!({"session_id": "cc-fresh", "cwd": wt_str}),
+            "/hookSpecificOutput/additionalContext",
+        ),
+        (
+            "codex",
+            "SessionStart",
+            json!({"session_id": "cx-fresh", "cwd": wt_str}),
+            "/hookSpecificOutput/additionalContext",
+        ),
+    ] {
+        let out = aclp_hooks::run::run_hook(
+            harness,
+            event,
+            &payload.to_string(),
+            aclp_hooks::run::RunOptions {
+                env: Some(env.clone()),
+                dispatch: aclp_hooks::run::DispatchOptions::default(),
+            },
+        )
+        .await;
+        assert_eq!(out.exit_code, 0, "{harness}: {:?}", out.stderr);
+        let parsed: Value = serde_json::from_str(out.stdout.as_deref().unwrap_or_default())
+            .unwrap_or_else(|e| panic!("{harness} invalid JSON: {e}"));
+        let ctx = parsed
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        assert!(
+            ctx.contains("Saved rules for `billing` and global ones. Follow them in this session:"),
+            "{harness}: {ctx}"
+        );
+        assert!(
+            ctx.contains("Always run billing migration dry-run first."),
+            "{harness}: {ctx}"
+        );
+        assert!(
+            ctx.contains("Playbooks for `billing` and global:"),
+            "{harness}: {ctx}"
+        );
+        assert!(ctx.contains("- Deploy Billing"), "{harness}: {ctx}");
+        assert!(
+            ctx.contains("- Ship A Release [global]"),
+            "{harness}: {ctx}"
+        );
+    }
+
+    let oc_start = aclp_hooks::run::run_hook(
+        "opencode",
+        "session.started",
+        &json!({"sessionID": "oc-fresh", "cwd": wt_str}).to_string(),
+        aclp_hooks::run::RunOptions {
+            env: Some(env.clone()),
+            dispatch: aclp_hooks::run::DispatchOptions::default(),
+        },
+    )
+    .await;
+    assert_eq!(oc_start.exit_code, 0, "{:?}", oc_start.stderr);
+
+    let before_prompt = recalls.lock().map(|v| v.len()).unwrap_or(0);
+    let oc_prompt = aclp_hooks::run::run_hook(
+        "opencode",
+        "prompt",
+        &json!({"sessionID": "oc-fresh", "text": "Check billing migrations", "cwd": "/tmp"})
+            .to_string(),
+        aclp_hooks::run::RunOptions {
+            env: Some(env.clone()),
+            dispatch: aclp_hooks::run::DispatchOptions::default(),
+        },
+    )
+    .await;
+    assert_eq!(oc_prompt.exit_code, 0, "{:?}", oc_prompt.stderr);
+    let oc_recalls: Vec<Value> = recalls
+        .lock()
+        .map(|v| v[before_prompt..].to_vec())
+        .unwrap_or_default();
+    assert!(
+        oc_recalls.iter().any(|b| {
+            b["prompt"]
+                .as_str()
+                .is_some_and(|q| q.contains("Check billing migrations"))
+                && b["workspace"].as_str() == Some("billing")
+        }),
+        "expected opencode prompt recall to inherit billing workspace from session.started: {oc_recalls:?}"
+    );
+
+    let tmp_out = aclp_hooks::run::run_hook(
+        "claude-code",
+        "SessionStart",
+        &json!({"session_id": "cc-tmp", "cwd": "/tmp"}).to_string(),
+        aclp_hooks::run::RunOptions {
+            env: Some(env),
+            dispatch: aclp_hooks::run::DispatchOptions::default(),
+        },
+    )
+    .await;
+    assert_eq!(tmp_out.exit_code, 0, "{:?}", tmp_out.stderr);
+    let tmp_parsed: Value = serde_json::from_str(tmp_out.stdout.as_deref().unwrap_or_default())
+        .unwrap_or_else(|e| panic!("tmp invalid JSON: {e}"));
+    let tmp_ctx = tmp_parsed
+        .pointer("/hookSpecificOutput/additionalContext")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    assert!(!tmp_ctx.contains("`tmp`"), "generic /tmp leaked: {tmp_ctx}");
+    assert!(tmp_ctx.contains("Saved global rules."), "{tmp_ctx}");
+
+    let _ = stop_tx.send(());
+    let _ = serve_task.await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

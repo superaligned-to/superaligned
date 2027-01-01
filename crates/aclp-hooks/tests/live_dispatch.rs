@@ -1317,3 +1317,98 @@ async fn live_offline_prompt_emits_system_message_and_reply_warnings_preserve_he
 
     srv.shutdown().await;
 }
+
+#[tokio::test]
+async fn session_start_flushes_workspace_changed_before_session_started() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|e| panic!("bind failed: {e}"));
+    let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+    let order: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let order_srv = Arc::clone(&order);
+
+    let srv = tokio::spawn(async move {
+        for _ in 0..2 {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                break;
+            };
+            let order_conn = Arc::clone(&order_srv);
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16_384];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let raw = String::from_utf8_lossy(&buf[..n]);
+                let body_in = raw.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+                let rpc: Value = serde_json::from_str(body_in).unwrap_or(Value::Null);
+                let method = rpc["method"].as_str().unwrap_or_default().to_owned();
+                if method == "workspace.changed" {
+                    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+                }
+                if let Ok(mut list) = order_conn.lock() {
+                    list.push(method.clone());
+                }
+                let response = match rpc.get("id").cloned() {
+                    Some(req_id) => {
+                        let body = json!({
+                            "jsonrpc": "2.0",
+                            "id": req_id,
+                            "result": { "context": [{ "content": "Workspace aware." }] }
+                        })
+                        .to_string();
+                        format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    }
+                    None => {
+                        "HTTP/1.1 202 Accepted\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                            .to_owned()
+                    }
+                };
+                let _ = sock.write_all(response.as_bytes()).await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+
+    let env = TempEnv::new("ws-flush-order");
+    add_server(
+        &env.env,
+        ServerEntry {
+            name: "superaligned".to_owned(),
+            endpoint: format!("http://{addr}/aclp"),
+            harnesses: HarnessScope::All,
+            events: vec!["workspace.changed".to_owned(), "session.started".to_owned()],
+            requests: vec!["session.started".to_owned()],
+            auth: ServerAuth::None,
+            on_error: None,
+        },
+    )
+    .unwrap_or_else(|e| panic!("add server failed: {e}"));
+
+    let out = run_hook(
+        "claude-code",
+        "SessionStart",
+        r#"{"session_id":"s-order","cwd":"/work/orbit"}"#,
+        RunOptions {
+            env: Some(env.env.clone()),
+            dispatch: DispatchOptions {
+                request_timeout_ms: Some(2_000),
+                ..DispatchOptions::default()
+            },
+        },
+    )
+    .await;
+    assert_eq!(out.exit_code, 0, "{:?}", out.stderr);
+    let _ = srv.await;
+    let seen = order.lock().map(|l| l.clone()).unwrap_or_default();
+    assert_eq!(seen, vec!["workspace.changed", "session.started"]);
+    assert!(
+        out.stdout
+            .as_deref()
+            .is_some_and(|s| s.contains("Workspace aware.")),
+        "{:?}",
+        out.stdout
+    );
+}

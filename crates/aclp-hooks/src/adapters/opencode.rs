@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     extract_assistant_text, extract_workspace_structured, model_finished_text_with, non_empty_str,
-    output_payload, plugin_render,
+    output_payload, plugin_render, workspace_changed_message,
 };
 use crate::adapters::plugins::opencode_plugin_file;
 use crate::edits::MANAGED;
@@ -128,16 +128,25 @@ impl Adapter for OpencodeAdapter {
         let tool = non_empty_str(obj.get("tool"));
         let call_id = non_empty_str(obj.get("id"));
         match event {
-            "session.started" => vec![HookMessage::new(
-                AclpEvent::SessionStarted(SessionStartedParams {
-                    session_id,
-                    run_id: None,
-                    agent_id: None,
-                    reason: None,
-                    parent_session_id: None,
-                }),
-                false,
-            )],
+            "session.started" => {
+                let mut msgs = Vec::with_capacity(2);
+                let structured = extract_workspace_structured(payload, env);
+                if let Some(ws) = workspace_changed_message(&session_id, None, structured.as_ref())
+                {
+                    msgs.push(ws);
+                }
+                msgs.push(HookMessage::new(
+                    AclpEvent::SessionStarted(SessionStartedParams {
+                        session_id,
+                        run_id: None,
+                        agent_id: None,
+                        reason: None,
+                        parent_session_id: None,
+                    }),
+                    false,
+                ));
+                msgs
+            }
             "session.compacting" => {
                 let reason =
                     non_empty_str(obj.get("reason")).or_else(|| non_empty_str(obj.get("trigger")));
