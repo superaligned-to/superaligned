@@ -1163,3 +1163,320 @@ async fn update_restart_does_not_install_cloud_worker_when_cloud_inactive() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn update_refreshes_stale_rules_opencode_plugin_and_servers_json() {
+    let root = temp_dir("refresh-all");
+    let home = root.join("home");
+    let bin_dir = root.join("bin");
+    fs::create_dir_all(&home).unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("{e}"));
+
+    let main_bin = bin_dir.join("superaligned");
+    write_exec_script(&main_bin, "#!/bin/sh\necho \"superaligned 0.2.1\"\n");
+
+    let target = host_target();
+    let (os, arch) = host_os_arch();
+    let archive_name = format!("superaligned-{target}.tar.gz");
+    let (archive_bytes, archive_sha) = make_release_archive(&root, "0.9.6", false);
+    let manifest = json!({
+        "version": "0.9.6",
+        "tag": "v0.9.6",
+        "assets": {
+            target: { "file": archive_name, "sha256": archive_sha }
+        }
+    })
+    .to_string();
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/latest.json".to_owned(),
+        (200, "application/json", manifest.into_bytes()),
+    );
+    routes.insert(
+        format!("/{archive_name}"),
+        (200, "application/gzip", archive_bytes),
+    );
+    let base_url = start_bytes_server(routes).await;
+    let sys = sys_for(&home, Some(&base_url));
+    let hook_env = crate::commands::hook::hook_env_from_sys(&sys);
+
+    let stale = format!(
+        "{}\n\n# Superaligned Memory\n\n- Call `recall` (pass `workspace`) when entering an unfamiliar area.\n",
+        crate::harness::instructions::MANAGED_HEADER
+    );
+    let claude_rule = home.join(".claude/rules/superaligned.md");
+    let ag_manifest = home.join(".gemini/config/plugins/superaligned/plugin.json");
+    let ag_rule = home.join(".gemini/config/plugins/superaligned/rules/AGENTS.md");
+    let codex_agents = home.join(".codex/AGENTS.md");
+    let oc_rule = home.join(".config/opencode/rules/superaligned.md");
+    let oc_cfg = home.join(".config/opencode/opencode.json");
+    let oc_plugin = home.join(".config/opencode/plugins/aclp.js");
+    let custom_roo = home.join(".roo/rules/superaligned.md");
+
+    for p in [
+        &claude_rule,
+        &ag_manifest,
+        &ag_rule,
+        &codex_agents,
+        &oc_rule,
+        &oc_cfg,
+        &oc_plugin,
+        &custom_roo,
+    ] {
+        fs::create_dir_all(p.parent().unwrap_or(&home)).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    fs::write(&claude_rule, &stale).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &ag_manifest,
+        "{\n  \"name\": \"superaligned\",\n  \"version\": \"0.0.1\"\n}\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&ag_rule, &stale).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        &codex_agents,
+        format!(
+            "# User Rules\n\n{}\n{stale}{}\n\n# Tail\n",
+            crate::harness::instructions::FENCE_START,
+            crate::harness::instructions::FENCE_END
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&oc_rule, &stale).unwrap_or_else(|e| panic!("{e}"));
+    let oc_cfg_raw = "{\n  // untouched\n  \"model\": \"local\"\n}\n";
+    fs::write(&oc_cfg, oc_cfg_raw).unwrap_or_else(|e| panic!("{e}"));
+
+    let cur_oc =
+        aclp_hooks::adapters::plugins::opencode_plugin_file(&aclp_hooks::HookRuntime::stable(
+            hook_env.hook_binary_path().to_string_lossy().into_owned(),
+            crate::install_paths::mcp_binary_path(),
+        ));
+    let (oc_head, _) = cur_oc
+        .split_once("export default")
+        .unwrap_or_else(|| panic!("expected export default"));
+    fs::write(&oc_plugin, format!("{oc_head}export default {{}};\n"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&custom_roo, "# Custom user file\n").unwrap_or_else(|e| panic!("{e}"));
+
+    aclp_hooks::add_server(
+        &hook_env,
+        aclp_hooks::ServerEntry {
+            name: "superaligned".to_owned(),
+            endpoint: "http://127.0.0.1:8788/aclp".to_owned(),
+            harnesses: aclp_hooks::HarnessScope::Only(vec![aclp_hooks::HarnessId::Opencode]),
+            events: vec!["session.started".to_owned()],
+            requests: vec!["session.started".to_owned()],
+            auth: aclp_hooks::ServerAuth::None,
+            on_error: None,
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    aclp_hooks::add_server(
+        &hook_env,
+        aclp_hooks::ServerEntry {
+            name: "unrelated".to_owned(),
+            endpoint: "http://127.0.0.1:9001/aclp".to_owned(),
+            harnesses: aclp_hooks::HarnessScope::All,
+            events: vec!["session.started".to_owned()],
+            requests: vec![],
+            auth: aclp_hooks::ServerAuth::None,
+            on_error: None,
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let rt = UpdateRuntime {
+        current_version: "0.2.1".to_owned(),
+        exe: main_bin.clone(),
+        os,
+        arch,
+        github_api_url: format!("{base_url}/api"),
+        windows_rename_dance: false,
+        service_hook: ServiceHook::Stub(|| ServiceRestart::NotLoaded),
+    };
+
+    let res = run_update_with(&strs(&["--no-restart", "--json"]), None, &sys, &rt).await;
+    assert_eq!(res.exit_code, 0, "{:?}", res.err);
+    let doc: Value = serde_json::from_str(&res.out[0]).unwrap_or(Value::Null);
+    let refreshed = doc["refreshed"]
+        .as_array()
+        .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+        .unwrap_or_default();
+    assert!(
+        refreshed.iter().any(|l| l.contains("claude-code")),
+        "{refreshed:?}"
+    );
+    assert!(
+        refreshed.iter().any(|l| l.contains("antigravity")),
+        "{refreshed:?}"
+    );
+    assert!(
+        refreshed.iter().any(|l| l.contains("codex")),
+        "{refreshed:?}"
+    );
+    assert!(
+        refreshed.iter().any(|l| l.contains("opencode")),
+        "{refreshed:?}"
+    );
+    assert!(
+        refreshed
+            .iter()
+            .any(|l| l.contains("aclp server (superaligned)")),
+        "{refreshed:?}"
+    );
+    let warning = doc["warning"].as_str().unwrap_or("");
+    assert!(warning.contains("roo-code"), "{warning}");
+
+    for p in [&claude_rule, &ag_rule, &codex_agents, &oc_rule] {
+        let body = fs::read_to_string(p).unwrap_or_default();
+        assert!(
+            !body.contains("pass `workspace`"),
+            "{}: {body}",
+            p.display()
+        );
+        assert!(body.contains("pass the repository name as `project`"));
+    }
+    let codex_body = fs::read_to_string(&codex_agents).unwrap_or_default();
+    assert!(codex_body.starts_with("# User Rules\n\n"));
+    assert!(codex_body.ends_with("\n\n# Tail\n"));
+    assert_eq!(fs::read_to_string(&oc_cfg).unwrap_or_default(), oc_cfg_raw);
+    assert_eq!(fs::read_to_string(&oc_plugin).unwrap_or_default(), cur_oc);
+    assert_eq!(
+        fs::read_to_string(&custom_roo).unwrap_or_default(),
+        "# Custom user file\n"
+    );
+    let sa_srv = aclp_hooks::find_server(&hook_env, "superaligned")
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("expected superaligned server"));
+    assert!(sa_srv.events.contains(&"workspace.changed".to_owned()));
+    let unrelated = aclp_hooks::find_server(&hook_env, "unrelated")
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap_or_else(|| panic!("expected unrelated server"));
+    assert_eq!(unrelated.events, vec!["session.started".to_owned()]);
+
+    let again = run_update_with(&strs(&["--force", "--no-restart"]), None, &sys, &rt).await;
+    assert_eq!(again.exit_code, 0, "{:?}", again.err);
+    assert!(
+        !again.out.iter().any(|l| l.starts_with("refreshed ")),
+        "{:?}",
+        again.out
+    );
+    assert!(
+        again.err.iter().any(|w| w.contains("roo-code")),
+        "{:?}",
+        again.err
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn update_uses_newly_installed_binary_for_refresh_only() {
+    let root = temp_dir("refresh-new-bin");
+    let home = root.join("home");
+    let bin_dir = root.join("bin");
+    fs::create_dir_all(&home).unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("{e}"));
+
+    let main_bin = bin_dir.join("superaligned");
+    write_exec_script(&main_bin, "#!/bin/sh\necho \"superaligned 0.2.1\"\n");
+
+    let stage = root.join("stage-new");
+    fs::create_dir_all(&stage).unwrap_or_else(|e| panic!("{e}"));
+    write_exec_script(
+        &stage.join("superaligned"),
+        "#!/bin/sh\nif [ \"$1\" = \"update\" ] && [ \"$2\" = \"--refresh-only\" ] && [ \"$3\" = \"--json\" ]; then\n  echo '{\"refreshed\":[\"instructions (new-bin): /tmp/new\"],\"warnings\":[\"warning: from new binary\"]}'\n  exit 0\nfi\necho \"superaligned 0.9.7\"\n",
+    );
+    write_exec_script(
+        &stage.join("superaligned-worker"),
+        "#!/bin/sh\necho \"superaligned-worker 0.9.7\"\n",
+    );
+    write_exec_script(
+        &stage.join("aclp-hook"),
+        "#!/bin/sh\necho \"aclp-hook 0.9.7\"\n",
+    );
+    let archive = root.join("new-bin.tar.gz");
+    let status = crate::platform::command("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&stage)
+        .arg("superaligned")
+        .arg("superaligned-worker")
+        .arg("aclp-hook")
+        .status()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(status.success());
+    let archive_sha = sha256_file(&archive).unwrap_or_else(|e| panic!("{e}"));
+    let archive_bytes = fs::read(&archive).unwrap_or_else(|e| panic!("{e}"));
+
+    let target = host_target();
+    let (os, arch) = host_os_arch();
+    let archive_name = format!("superaligned-{target}.tar.gz");
+    let manifest = json!({
+        "version": "0.9.7",
+        "tag": "v0.9.7",
+        "assets": {
+            target: { "file": archive_name, "sha256": archive_sha }
+        }
+    })
+    .to_string();
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/latest.json".to_owned(),
+        (200, "application/json", manifest.into_bytes()),
+    );
+    routes.insert(
+        format!("/{archive_name}"),
+        (200, "application/gzip", archive_bytes),
+    );
+    let base_url = start_bytes_server(routes).await;
+    let sys = sys_for(&home, Some(&base_url));
+
+    let stale = format!(
+        "{}\n\n- Call `recall` (pass `workspace`).\n",
+        crate::harness::instructions::MANAGED_HEADER
+    );
+    let claude_rule = home.join(".claude/rules/superaligned.md");
+    fs::create_dir_all(claude_rule.parent().unwrap_or(&home)).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&claude_rule, &stale).unwrap_or_else(|e| panic!("{e}"));
+
+    let rt = UpdateRuntime {
+        current_version: "0.2.1".to_owned(),
+        exe: main_bin,
+        os,
+        arch,
+        github_api_url: format!("{base_url}/api"),
+        windows_rename_dance: false,
+        service_hook: ServiceHook::Stub(|| ServiceRestart::NotLoaded),
+    };
+
+    let res = run_update_with(&strs(&["--no-restart", "--json"]), None, &sys, &rt).await;
+    assert_eq!(res.exit_code, 0, "{:?}", res.err);
+    let doc: Value = serde_json::from_str(&res.out[0]).unwrap_or(Value::Null);
+    assert_eq!(
+        doc["refreshed"],
+        json!(["instructions (new-bin): /tmp/new"])
+    );
+    assert_eq!(doc["warning"], json!("warning: from new binary"));
+    assert_eq!(fs::read_to_string(&claude_rule).unwrap_or_default(), stale);
+
+    let direct = run_refresh_only(&sys, true);
+    assert_eq!(direct.exit_code, 0, "{:?}", direct.err);
+    let direct_doc: Value = serde_json::from_str(&direct.out[0]).unwrap_or(Value::Null);
+    assert!(
+        direct_doc["refreshed"].as_array().is_some_and(|a| a
+            .iter()
+            .any(|v| v.as_str().is_some_and(|s| s.contains("claude-code")))),
+        "{direct_doc}"
+    );
+    assert!(
+        fs::read_to_string(&claude_rule)
+            .unwrap_or_default()
+            .contains("pass the repository name as `project`")
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

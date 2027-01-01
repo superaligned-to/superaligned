@@ -446,6 +446,69 @@ fn refresh_hook_binary(installed_path: &Path, sys: &Sys, exe_suffix: &str) -> Op
         .map(|e| format!("warning: could not refresh the aclp-hook binary: {e}"))
 }
 
+fn refresh_in_process(sys: &Sys) -> crate::harness::instructions::RefreshReport {
+    let mut report = crate::harness::instructions::refresh_installed(&sys.home, &sys.env);
+    let hooks = crate::harness::aclp::refresh_installed_hooks(sys);
+    report.refreshed.extend(hooks.refreshed);
+    report.warnings.extend(hooks.warnings);
+    report
+}
+
+fn run_refresh_only(sys: &Sys, json_out: bool) -> CommandResult {
+    let report = refresh_in_process(sys);
+    if json_out {
+        let line = serde_json::to_string(&report)
+            .unwrap_or_else(|_| "{\"refreshed\":[],\"warnings\":[]}".to_owned());
+        return CommandResult::ok(vec![line]);
+    }
+    let out = report
+        .refreshed
+        .iter()
+        .map(|item| format!("refreshed {item}"))
+        .collect();
+    CommandResult {
+        exit_code: 0,
+        out,
+        err: report.warnings,
+    }
+}
+
+fn refresh_with_installed_binary(
+    installed_path: &Path,
+    sys: &Sys,
+) -> crate::harness::instructions::RefreshReport {
+    let mut cmd = crate::platform::command(installed_path);
+    cmd.args(["update", "--refresh-only", "--json"])
+        .current_dir(&sys.cwd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .env_clear();
+    if let Some(path) = std::env::var_os("PATH") {
+        cmd.env("PATH", path);
+    }
+    #[cfg(windows)]
+    for key in ["SystemRoot", "WINDIR"] {
+        if let Some(val) = std::env::var_os(key) {
+            cmd.env(key, val);
+        }
+    }
+    cmd.envs(&sys.env).env("HOME", &sys.home);
+    #[cfg(windows)]
+    cmd.env("USERPROFILE", &sys.home);
+    let Ok(output) = cmd.output() else {
+        return refresh_in_process(sys);
+    };
+    if !output.status.success() {
+        return refresh_in_process(sys);
+    }
+    let Ok(stdout) = String::from_utf8(output.stdout) else {
+        return refresh_in_process(sys);
+    };
+    serde_json::from_str::<crate::harness::instructions::RefreshReport>(stdout.trim())
+        .unwrap_or_else(|_| refresh_in_process(sys))
+}
+
 fn format_check_result(
     current: &SemVer,
     latest: &SemVer,
@@ -493,7 +556,13 @@ pub async fn run_update_with(
     let parsed = match parse_long(
         argv,
         &["--version"],
-        &["--check", "--force", "--no-restart", "--json"],
+        &[
+            "--check",
+            "--force",
+            "--no-restart",
+            "--json",
+            "--refresh-only",
+        ],
     ) {
         Ok(p) => p,
         Err(e) => {
@@ -502,10 +571,13 @@ pub async fn run_update_with(
             return CommandResult::fail(err);
         }
     };
+    let json_out = parsed.iter().any(|(k, _)| k == "--json");
+    if parsed.iter().any(|(k, _)| k == "--refresh-only") {
+        return run_refresh_only(sys, json_out);
+    }
     let check_only = parsed.iter().any(|(k, _)| k == "--check");
     let force = parsed.iter().any(|(k, _)| k == "--force");
     let no_restart = parsed.iter().any(|(k, _)| k == "--no-restart");
-    let json_out = parsed.iter().any(|(k, _)| k == "--json");
     let requested_version = match last_of(&parsed, "--version") {
         Some(raw) => match SemVer::parse(raw) {
             Ok(v) => Some(v),
@@ -609,6 +681,8 @@ pub async fn run_update_with(
         Err(e) => return CommandResult::fail(vec![e]),
     };
     let hook_warning = refresh_hook_binary(&installed_path, sys, exe_suffix);
+    let refresh_report = refresh_with_installed_binary(&installed_path, sys);
+    let refreshed = refresh_report.refreshed;
     if prov.provenance == Provenance::Desktop
         && let Some(marker) = prov.marker_path.as_deref()
     {
@@ -628,6 +702,7 @@ pub async fn run_update_with(
     };
     let service_restarted = matches!(restart, ServiceRestart::Restarted);
     let mut warnings: Vec<String> = hook_warning.into_iter().collect();
+    warnings.extend(refresh_report.warnings);
     if let ServiceRestart::Failed(msg) = restart {
         warnings.push(format!(
             "warning: could not restart background service: {msg}"
@@ -645,6 +720,7 @@ pub async fn run_update_with(
             json!(installed_path.to_string_lossy().into_owned()),
         );
         obj.insert("service_restarted".to_owned(), json!(service_restarted));
+        obj.insert("refreshed".to_owned(), json!(refreshed));
         if !warnings.is_empty() {
             obj.insert("warning".to_owned(), json!(warnings.join("; ")));
         }
@@ -655,6 +731,9 @@ pub async fn run_update_with(
         release.version,
         installed_path.display()
     )];
+    for item in &refreshed {
+        out.push(format!("refreshed {item}"));
+    }
     if service_restarted {
         out.push("restarted background service".to_owned());
     }
