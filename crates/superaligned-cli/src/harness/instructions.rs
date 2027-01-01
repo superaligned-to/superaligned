@@ -33,7 +33,7 @@ const INSTRUCTIONS_BODY: &str = "# Superaligned Memory
 - Skip `recall` for greetings and small edits; use `search` for file names, ticket numbers and error texts.
 - Call `remember` when the user states a preference, rule, or architecture decision, or after solving a hard bug; call `correct` when memory disagrees with code or the user.
 - When a playbook is injected or listed, load and follow its steps, then call `playbook_report` with the outcome (`succeeded`, `failed`, or `recovered`).
-Tools: recall(query, project?), search(query), get(id), list(type?, project?), remember(text, type?, project?), correct(id, text), forget(id), playbook_report(id, outcome).";
+- Tools: recall(query, project?), search(query), get(id), list(type?, project?), remember(text, type?, project?), correct(id, text), forget(id), playbook_report(id, outcome).";
 
 const CURSOR_FRONTMATTER: &str = "---\ndescription: Use Superaligned persistent memory tools and injected context\nalwaysApply: true\n---";
 
@@ -667,7 +667,7 @@ mod tests {
             "`remember`",
             "`correct`",
             "`playbook_report`",
-            "Tools: recall(query, project?), search(query), get(id), list(type?, project?), remember(text, type?, project?), correct(id, text), forget(id), playbook_report(id, outcome).",
+            "- Tools: recall(query, project?), search(query), get(id), list(type?, project?), remember(text, type?, project?), correct(id, text), forget(id), playbook_report(id, outcome).",
             "preference, rule, or architecture decision",
             "after solving a hard bug",
             "memory disagrees with code or the user",
