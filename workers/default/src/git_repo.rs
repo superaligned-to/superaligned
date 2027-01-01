@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,55 +30,27 @@ pub fn resolve(path: &Path) -> Option<RepoIdentity> {
     found
 }
 
+#[must_use]
+pub fn is_generic_dir(path: &Path) -> bool {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    aclp_hooks::adapters::command::is_generic_dir(path, home.as_deref())
+}
+
+#[must_use]
+pub fn canonical_name(path: &Path) -> Option<String> {
+    let repo = resolve(path)?;
+    aclp_hooks::adapters::command::path_basename(&repo.root.to_string_lossy())
+}
+
 fn discover(path: &Path) -> Option<RepoIdentity> {
-    path.ancestors().find_map(|dir| {
-        let dot_git = dir.join(".git");
-        let common = if dot_git.is_dir() {
-            dot_git
-        } else if dot_git.is_file() {
-            common_dir_of(dir, &dot_git)?
-        } else {
-            return None;
-        };
-        let root = if common.file_name().is_some_and(|n| n == ".git") {
-            common
-                .parent()
-                .map_or_else(|| dir.to_path_buf(), Path::to_path_buf)
-        } else {
-            dir.to_path_buf()
-        };
-        Some(RepoIdentity {
-            root,
-            origin: read_origin(&common),
-        })
+    let (root, common) = aclp_hooks::adapters::command::git_common_dir(path)?;
+    Some(RepoIdentity {
+        root,
+        origin: read_origin(&common),
     })
-}
-
-fn common_dir_of(dir: &Path, dot_git_file: &Path) -> Option<PathBuf> {
-    let raw = std::fs::read_to_string(dot_git_file).ok()?;
-    let gitdir = raw
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("gitdir:"))?
-        .trim();
-    let gitdir = normalize(&dir.join(gitdir));
-    match std::fs::read_to_string(gitdir.join("commondir")) {
-        Ok(c) if !c.trim().is_empty() => Some(normalize(&gitdir.join(c.trim()))),
-        _ => Some(gitdir),
-    }
-}
-
-fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for c in path.components() {
-        match c {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 fn read_origin(common: &Path) -> Option<String> {
@@ -167,6 +139,37 @@ mod tests {
         assert_eq!(resolve(&repo), want);
         assert_eq!(resolve(&base), None);
         assert_eq!(resolve(Path::new("relative/dir")), None);
+        assert_eq!(canonical_name(&wt.join("src")).as_deref(), Some("repo"));
+        assert_eq!(canonical_name(&repo).as_deref(), Some("repo"));
+        assert_eq!(canonical_name(&base), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn canonical_name_and_generic_dir_handle_nested_worktrees_and_multi_repo_parents() {
+        let base = std::env::temp_dir().join(format!("sa-gitrepo-gen-{}", uuid::Uuid::new_v4()));
+        let repos = base.join("repos");
+        let repo_a = repos.join("superaligned");
+        let repo_b = repos.join("second");
+        let wt = repos.join(".dk-squads-wt").join("END-5988");
+        let wt_git = repo_a.join(".git/worktrees/END-5988");
+        std::fs::create_dir_all(&wt_git).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(repo_a.join("apps/web")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(repo_b.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(&wt).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(wt_git.join("commondir"), "../..\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display()))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        assert!(is_generic_dir(Path::new("/tmp")));
+        assert!(is_generic_dir(Path::new("/var/tmp")));
+        assert!(is_generic_dir(&repos));
+        assert!(!is_generic_dir(&repo_a));
+        assert_eq!(
+            canonical_name(&repo_a.join("apps/web")).as_deref(),
+            Some("superaligned")
+        );
+        assert_eq!(canonical_name(&wt).as_deref(), Some("superaligned"));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

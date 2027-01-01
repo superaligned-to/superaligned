@@ -312,10 +312,70 @@ fn uri_to_path(uri: &str) -> Option<String> {
     Some(trimmed.to_owned())
 }
 
+fn is_strict_subdir(parent: &str, child: &str) -> bool {
+    let p = normalized_path(parent);
+    let c = normalized_path(child);
+    if p == c || p.is_empty() || c.is_empty() {
+        return false;
+    }
+    if p == "/" {
+        return c.starts_with('/');
+    }
+    c.strip_prefix(&p).is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn resolve_workspace_name(path: Option<&str>, explicit_name: Option<&str>) -> Option<String> {
+    let explicit = explicit_name.map(str::trim).filter(|s| !s.is_empty());
+    let Some(raw_path) = path.map(str::trim).filter(|s| !s.is_empty()) else {
+        return explicit.map(str::to_owned);
+    };
+    let path_base = base(raw_path);
+    if let Some(name) = explicit
+        && path_base != Some(name)
+    {
+        return Some(name.to_owned());
+    }
+    let fs_path = std::path::Path::new(raw_path);
+    if let Some(repo) = crate::git_repo::resolve(fs_path) {
+        return base(&repo.root.to_string_lossy()).map(str::to_owned);
+    }
+    if crate::git_repo::is_generic_dir(fs_path) {
+        return None;
+    }
+    explicit.or(path_base).map(str::to_owned)
+}
+
 impl Workspace {
     pub(super) fn merge(&mut self, incoming: Self) {
+        let old_repo = self
+            .path
+            .as_deref()
+            .and_then(|p| crate::git_repo::resolve(std::path::Path::new(p)));
+        let new_repo = incoming
+            .path
+            .as_deref()
+            .and_then(|p| crate::git_repo::resolve(std::path::Path::new(p)));
+        let same_git_root = matches!(
+            (&old_repo, &new_repo),
+            (Some(old), Some(new)) if old.root == new.root
+        );
+        let same_or_no_git_root =
+            old_repo.as_ref().map(|r| &r.root) == new_repo.as_ref().map(|r| &r.root);
+        let incoming_is_basename = incoming
+            .path
+            .as_deref()
+            .and_then(base)
+            .is_some_and(|b| b == incoming.name);
+        let subdir_with_basename = match (&self.path, &incoming.path) {
+            (Some(old), Some(new)) => {
+                same_or_no_git_root && incoming_is_basename && is_strict_subdir(old, new)
+            }
+            _ => false,
+        };
         let switched_path = match (&self.path, &incoming.path) {
-            (Some(old), Some(new)) => !same_path(old, new),
+            (Some(old), Some(new)) => {
+                !same_path(old, new) && !same_git_root && !subdir_with_basename
+            }
             (Some(old), None) => {
                 !incoming.name.is_empty()
                     && incoming.name != self.name
@@ -324,19 +384,16 @@ impl Workspace {
             _ => false,
         };
         if !incoming.name.is_empty() {
-            let incoming_is_basename = incoming
-                .path
-                .as_deref()
-                .and_then(base)
-                .is_some_and(|b| b == incoming.name);
             let existing_is_explicit = self
                 .path
                 .as_deref()
                 .and_then(base)
                 .is_some_and(|b| b != self.name);
-            if switched_path
-                || !(self.path.is_some() && incoming_is_basename && existing_is_explicit)
-            {
+            let keep_existing =
+                (self.path.is_some() && incoming_is_basename && existing_is_explicit)
+                    || (same_git_root && incoming_is_basename && self.name != incoming.name)
+                    || subdir_with_basename;
+            if switched_path || !keep_existing {
                 self.name = incoming.name;
             }
         }
@@ -357,10 +414,10 @@ impl Workspace {
         let path = field(v, "cwd")
             .or_else(|| field(v, "root"))
             .map(str::to_owned);
-        let name = field(v, "repo").or_else(|| path.as_deref().and_then(base))?;
+        let name = resolve_workspace_name(path.as_deref(), field(v, "repo"))?;
 
         Some(Self {
-            name: name.to_owned(),
+            name,
             path,
             branch: field(v, "branch").map(str::to_owned),
         })
@@ -445,9 +502,13 @@ impl Workspace {
             }
         }
 
-        let top_name = name
-            .or_else(|| path.as_deref().and_then(base).map(str::to_owned))
-            .or_else(|| raw_uri_fallback.and_then(base).map(str::to_owned));
+        let top_name = resolve_workspace_name(path.as_deref(), name.as_deref()).or_else(|| {
+            if path.is_none() {
+                raw_uri_fallback.and_then(base).map(str::to_owned)
+            } else {
+                None
+            }
+        });
         let top_ws = top_name.map(|resolved_name| Self {
             name: resolved_name,
             path,
@@ -1467,5 +1528,149 @@ mod tests {
         let sec = sessions.recent_context_snapshot("s-sec");
         assert_eq!(sec.len(), 1);
         assert!(!sec[0].1.contains("sk-proj-1234567890"), "{sec:?}");
+    }
+
+    #[test]
+    fn workspace_resolves_git_roots_worktrees_generic_dirs_and_overrides() {
+        let base = std::env::temp_dir().join(format!("sa-session-ws-{}", uuid::Uuid::new_v4()));
+        let repos = base.join("repos");
+        let repo = repos.join("superaligned");
+        let second = repos.join("other");
+        let nested = repo.join("apps").join("web");
+        let wt = repos.join(".dk-squads-wt").join("END-5988");
+        let wt_git = repo.join(".git").join("worktrees").join("END-5988");
+        std::fs::create_dir_all(&wt_git).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(&nested).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(second.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(&wt).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(wt_git.join("commondir"), "../..\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display()))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(
+            Workspace::from_structured(&json!({ "cwd": nested.to_string_lossy() })),
+            Some(Workspace {
+                name: "superaligned".to_owned(),
+                path: Some(nested.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+        assert_eq!(
+            Workspace::from_structured(&json!({ "cwd": wt.to_string_lossy(), "repo": "END-5988" })),
+            Some(Workspace {
+                name: "superaligned".to_owned(),
+                path: Some(wt.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+        assert_eq!(
+            Workspace::from_structured(
+                &json!({ "cwd": nested.to_string_lossy(), "repo": "custom-alias" })
+            ),
+            Some(Workspace {
+                name: "custom-alias".to_owned(),
+                path: Some(nested.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+        assert_eq!(
+            Workspace::from_structured(&json!({ "cwd": repos.to_string_lossy() })),
+            None
+        );
+        assert_eq!(Workspace::from_structured(&json!({ "cwd": "/tmp" })), None);
+        assert_eq!(
+            Workspace::from_structured(&json!({ "cwd": "/var/tmp" })),
+            None
+        );
+
+        assert_eq!(
+            Workspace::from_hook_payload(&json!({ "cwd": nested.to_string_lossy() })),
+            Some(Workspace {
+                name: "superaligned".to_owned(),
+                path: Some(nested.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+        assert_eq!(
+            Workspace::from_hook_payload(&json!({ "cwd": wt.to_string_lossy() })),
+            Some(Workspace {
+                name: "superaligned".to_owned(),
+                path: Some(wt.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+        assert_eq!(
+            Workspace::from_hook_payload(
+                &json!({ "cwd": nested.to_string_lossy(), "repo": "custom-alias" })
+            ),
+            Some(Workspace {
+                name: "custom-alias".to_owned(),
+                path: Some(nested.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+        assert_eq!(
+            Workspace::from_hook_payload(&json!({ "workspace": { "path": "/tmp" } })),
+            None
+        );
+        assert_eq!(
+            Workspace::from_hook_payload(&json!({ "cwd": repos.to_string_lossy() })),
+            None
+        );
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            let home_str = home.to_string_lossy().into_owned();
+            assert_eq!(
+                Workspace::from_structured(&json!({ "cwd": home_str })),
+                None
+            );
+            assert_eq!(
+                Workspace::from_hook_payload(&json!({ "cwd": home_str })),
+                None
+            );
+        }
+
+        let mut ws = Workspace {
+            name: "superaligned".to_owned(),
+            path: Some(repo.to_string_lossy().into_owned()),
+            branch: Some("main".to_owned()),
+        };
+        ws.merge(Workspace {
+            name: "web".to_owned(),
+            path: Some(nested.to_string_lossy().into_owned()),
+            branch: None,
+        });
+        assert_eq!(ws.name, "superaligned");
+        assert_eq!(ws.branch.as_deref(), Some("main"));
+
+        ws.merge(Workspace {
+            name: "END-5988".to_owned(),
+            path: Some(wt.to_string_lossy().into_owned()),
+            branch: None,
+        });
+        assert_eq!(ws.name, "superaligned");
+        assert_eq!(ws.branch.as_deref(), Some("main"));
+
+        ws.merge(Workspace {
+            name: "other".to_owned(),
+            path: Some(second.to_string_lossy().into_owned()),
+            branch: None,
+        });
+        assert_eq!(ws.name, "other");
+        assert_eq!(ws.branch, None);
+
+        let mut non_git = Workspace {
+            name: "atlas".to_owned(),
+            path: Some("/nonexistent/atlas".to_owned()),
+            branch: Some("feat".to_owned()),
+        };
+        non_git.merge(Workspace {
+            name: "web".to_owned(),
+            path: Some("/nonexistent/atlas/apps/web".to_owned()),
+            branch: None,
+        });
+        assert_eq!(non_git.name, "atlas");
+        assert_eq!(non_git.branch.as_deref(), Some("feat"));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

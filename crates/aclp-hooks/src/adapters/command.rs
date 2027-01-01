@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use aclp::events::{
     AgentFinishedParams, AgentRef, AgentStartedParams, ContentBlock,
@@ -328,6 +328,124 @@ pub fn extract_assistant_text(payload: &Value) -> Option<String> {
         })
 }
 
+const GENERIC_DIRS: &[&str] = &["/", "/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"];
+
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn common_dir_of(dir: &Path, dot_git_file: &Path) -> Option<PathBuf> {
+    let raw = std::fs::read_to_string(dot_git_file).ok()?;
+    let gitdir = raw
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("gitdir:"))?
+        .trim();
+    if gitdir.is_empty() {
+        return None;
+    }
+    let gitdir = normalize_path(&dir.join(gitdir));
+    match std::fs::read_to_string(gitdir.join("commondir")) {
+        Ok(c) if !c.trim().is_empty() => Some(normalize_path(&gitdir.join(c.trim()))),
+        _ => Some(gitdir),
+    }
+}
+
+#[must_use]
+pub fn git_common_dir(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let normalized = normalize_path(path);
+    normalized.ancestors().find_map(|dir| {
+        let dot_git = dir.join(".git");
+        let common = if dot_git.is_dir() {
+            dot_git
+        } else if dot_git.is_file() {
+            common_dir_of(dir, &dot_git)?
+        } else {
+            return None;
+        };
+        let root = if common.file_name().is_some_and(|n| n == ".git") {
+            common
+                .parent()
+                .map_or_else(|| dir.to_path_buf(), Path::to_path_buf)
+        } else {
+            dir.to_path_buf()
+        };
+        Some((root, common))
+    })
+}
+
+fn has_multiple_git_children(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let mut count = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() && path.join(".git").exists() {
+            count += 1;
+            if count >= 2 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[must_use]
+pub fn is_generic_dir(path: &Path, home: Option<&Path>) -> bool {
+    let target = normalize_path(path);
+    if target.as_os_str().is_empty() {
+        return false;
+    }
+    if GENERIC_DIRS.iter().any(|g| target == Path::new(g)) {
+        return true;
+    }
+    if let Some(h) = home {
+        let norm_home = normalize_path(h);
+        if !norm_home.as_os_str().is_empty() && norm_home != Path::new(".") && target == norm_home {
+            return true;
+        }
+    }
+    has_multiple_git_children(&target)
+}
+
+#[must_use]
+pub fn resolve_workspace_repo(cwd: &str, home: Option<&Path>) -> Option<String> {
+    let path = Path::new(cwd);
+    if let Some((root, _)) = git_common_dir(path) {
+        return path_basename(&root.to_string_lossy());
+    }
+    if is_generic_dir(path, home) {
+        return None;
+    }
+    path_basename(cwd)
+}
+
+fn env_home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+fn resolve_home(env: Option<&HookEnv>) -> Option<PathBuf> {
+    env.map(|e| e.home.clone())
+        .filter(|h| !h.as_os_str().is_empty() && h.as_path() != Path::new("."))
+        .or_else(env_home)
+}
+
 #[must_use]
 pub fn path_basename(raw: &str) -> Option<String> {
     raw.split(['/', '\\'])
@@ -403,8 +521,16 @@ pub fn extract_workspace_structured(payload: &Value, env: Option<&HookEnv>) -> O
             .filter(|s| !s.is_empty());
     }
 
-    if repo.is_none() {
-        repo = cwd.as_deref().and_then(path_basename);
+    if let Some(cwd_str) = cwd.as_deref() {
+        let base_name = path_basename(cwd_str);
+        let should_resolve = match &repo {
+            None => true,
+            Some(r) => base_name.as_deref() == Some(r.as_str()),
+        };
+        if should_resolve {
+            let home = resolve_home(env);
+            repo = resolve_workspace_repo(cwd_str, home.as_deref());
+        }
     }
 
     let mut map = Map::new();
@@ -908,5 +1034,179 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn temp_test_dir(label: &str) -> PathBuf {
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("aclp-cmd-{label}-{}-{id}", std::process::id()));
+        if let Err(err) = fs::create_dir_all(&dir) {
+            panic!("mkdir failed: {err}");
+        }
+        dir
+    }
+
+    fn make_fake_repo(path: &Path) {
+        if let Err(err) = fs::create_dir_all(path.join(".git")) {
+            panic!("mkdir .git failed: {err}");
+        }
+    }
+
+    fn make_fake_worktree(repo: &Path, wt: &Path, name: &str) {
+        let wt_git = repo.join(".git").join("worktrees").join(name);
+        if let Err(err) = fs::create_dir_all(&wt_git) {
+            panic!("mkdir worktree git dir failed: {err}");
+        }
+        if let Err(err) = fs::create_dir_all(wt) {
+            panic!("mkdir worktree failed: {err}");
+        }
+        if let Err(err) = fs::write(wt_git.join("commondir"), "../..\n") {
+            panic!("write commondir failed: {err}");
+        }
+        if let Err(err) = fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display())) {
+            panic!("write .git file failed: {err}");
+        }
+    }
+
+    #[test]
+    fn git_common_dir_resolves_repo_subdir_and_linked_worktree() {
+        let base = temp_test_dir("common-dir");
+        let repo = base.join("superaligned");
+        let nested = repo.join("apps").join("web");
+        let wt = base.join(".dk-squads-wt").join("END-5988");
+        make_fake_repo(&repo);
+        if let Err(err) = fs::create_dir_all(&nested) {
+            panic!("mkdir nested failed: {err}");
+        }
+        make_fake_worktree(&repo, &wt, "END-5988");
+        let wt_nested = wt.join("crates").join("aclp-hooks");
+        if let Err(err) = fs::create_dir_all(&wt_nested) {
+            panic!("mkdir wt nested failed: {err}");
+        }
+
+        let want = Some((repo.clone(), repo.join(".git")));
+        assert_eq!(git_common_dir(&repo), want);
+        assert_eq!(git_common_dir(&nested), want);
+        assert_eq!(git_common_dir(&wt), want);
+        assert_eq!(git_common_dir(&wt_nested), want);
+        assert_eq!(git_common_dir(&nested.join("..").join("web")), want);
+        assert_eq!(git_common_dir(&base), None);
+        assert_eq!(git_common_dir(Path::new("relative/path")), None);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_workspace_repo_handles_git_roots_generic_dirs_and_overrides() {
+        let base = temp_test_dir("resolve-ws");
+        let home = base.join("home");
+        let repos = home.join("repos");
+        let repo_a = repos.join("superaligned");
+        let repo_b = repos.join("other");
+        let nested = repo_a.join("apps").join("web");
+        let wt = repos.join(".dk-squads-wt").join("END-5988");
+        let scratch = base.join("scratch");
+
+        make_fake_repo(&repo_a);
+        make_fake_repo(&repo_b);
+        if let Err(err) = fs::create_dir_all(&nested) {
+            panic!("mkdir nested failed: {err}");
+        }
+        if let Err(err) = fs::create_dir_all(&scratch) {
+            panic!("mkdir scratch failed: {err}");
+        }
+        make_fake_worktree(&repo_a, &wt, "END-5988");
+
+        assert!(is_generic_dir(Path::new("/"), Some(&home)));
+        assert!(is_generic_dir(Path::new("/tmp"), Some(&home)));
+        assert!(is_generic_dir(Path::new("/tmp/"), Some(&home)));
+        assert!(is_generic_dir(Path::new("/private/tmp"), Some(&home)));
+        assert!(is_generic_dir(Path::new("/var/tmp"), Some(&home)));
+        assert!(is_generic_dir(Path::new("/private/var/tmp"), Some(&home)));
+        assert!(is_generic_dir(&home, Some(&home)));
+        assert!(is_generic_dir(&repos, Some(&home)));
+        assert!(!is_generic_dir(&scratch, Some(&home)));
+        assert!(!is_generic_dir(&repo_a, Some(&home)));
+
+        assert_eq!(
+            resolve_workspace_repo(&repo_a.to_string_lossy(), Some(&home)).as_deref(),
+            Some("superaligned")
+        );
+        assert_eq!(
+            resolve_workspace_repo(&nested.to_string_lossy(), Some(&home)).as_deref(),
+            Some("superaligned")
+        );
+        assert_eq!(
+            resolve_workspace_repo(&wt.to_string_lossy(), Some(&home)).as_deref(),
+            Some("superaligned")
+        );
+        assert_eq!(
+            resolve_workspace_repo(&home.to_string_lossy(), Some(&home)),
+            None
+        );
+        assert_eq!(resolve_workspace_repo("/tmp", Some(&home)), None);
+        assert_eq!(resolve_workspace_repo("/var/tmp", Some(&home)), None);
+        assert_eq!(
+            resolve_workspace_repo(&repos.to_string_lossy(), Some(&home)),
+            None
+        );
+        assert_eq!(
+            resolve_workspace_repo(&scratch.to_string_lossy(), Some(&home)).as_deref(),
+            Some("scratch")
+        );
+
+        let env = HookEnv::with_paths(&home, &home);
+        assert_eq!(
+            extract_workspace_structured(&json!({ "cwd": home.to_string_lossy() }), Some(&env)),
+            Some(json!({ "cwd": home.to_string_lossy() }))
+        );
+        assert_eq!(
+            extract_workspace_structured(&json!({ "cwd": repos.to_string_lossy() }), Some(&env)),
+            Some(json!({ "cwd": repos.to_string_lossy() }))
+        );
+        assert_eq!(
+            extract_workspace_structured(&json!({ "cwd": "/tmp" }), Some(&env)),
+            Some(json!({ "cwd": "/tmp" }))
+        );
+        assert_eq!(
+            extract_workspace_structured(&json!({ "cwd": "/var/tmp" }), Some(&env)),
+            Some(json!({ "cwd": "/var/tmp" }))
+        );
+        assert_eq!(
+            extract_workspace_structured(&json!({ "cwd": nested.to_string_lossy() }), Some(&env)),
+            Some(json!({
+                "cwd": nested.to_string_lossy(),
+                "repo": "superaligned"
+            }))
+        );
+        assert_eq!(
+            extract_workspace_structured(
+                &json!({ "cwd": nested.to_string_lossy(), "repo": "web" }),
+                Some(&env)
+            ),
+            Some(json!({
+                "cwd": nested.to_string_lossy(),
+                "repo": "superaligned"
+            }))
+        );
+        assert_eq!(
+            extract_workspace_structured(
+                &json!({ "cwd": nested.to_string_lossy(), "repo": "custom-alias" }),
+                Some(&env)
+            ),
+            Some(json!({
+                "cwd": nested.to_string_lossy(),
+                "repo": "custom-alias"
+            }))
+        );
+        assert_eq!(
+            extract_workspace_structured(&json!({ "cwd": wt.to_string_lossy() }), Some(&env)),
+            Some(json!({
+                "cwd": wt.to_string_lossy(),
+                "repo": "superaligned"
+            }))
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
