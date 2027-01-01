@@ -1,6 +1,10 @@
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const CACHE_MAX_ENTRIES: usize = 512;
+const CACHE_TTL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoIdentity {
@@ -8,8 +12,13 @@ pub struct RepoIdentity {
     pub origin: Option<String>,
 }
 
-fn cache() -> &'static Mutex<HashMap<PathBuf, Option<RepoIdentity>>> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<RepoIdentity>>>> = OnceLock::new();
+struct CachedIdentity {
+    identity: RepoIdentity,
+    cached_at: Instant,
+}
+
+fn cache() -> &'static Mutex<HashMap<PathBuf, CachedIdentity>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedIdentity>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -18,67 +27,35 @@ pub fn resolve(path: &Path) -> Option<RepoIdentity> {
     if !path.is_absolute() {
         return None;
     }
+    let key = aclp_hooks::adapters::command::normalize_fs_path(path);
     if let Ok(c) = cache().lock()
-        && let Some(hit) = c.get(path)
+        && let Some(hit) = c.get(&key)
+        && hit.cached_at.elapsed() < CACHE_TTL
     {
-        return hit.clone();
+        return Some(hit.identity.clone());
     }
-    let found = discover(path);
+    let found = discover(&key)?;
     if let Ok(mut c) = cache().lock() {
-        c.insert(path.to_path_buf(), found.clone());
+        if c.len() >= CACHE_MAX_ENTRIES && !c.contains_key(&key) {
+            c.clear();
+        }
+        c.insert(
+            key,
+            CachedIdentity {
+                identity: found.clone(),
+                cached_at: Instant::now(),
+            },
+        );
     }
-    found
+    Some(found)
 }
 
 fn discover(path: &Path) -> Option<RepoIdentity> {
-    path.ancestors().find_map(|dir| {
-        let dot_git = dir.join(".git");
-        let common = if dot_git.is_dir() {
-            dot_git
-        } else if dot_git.is_file() {
-            common_dir_of(dir, &dot_git)?
-        } else {
-            return None;
-        };
-        let root = if common.file_name().is_some_and(|n| n == ".git") {
-            common
-                .parent()
-                .map_or_else(|| dir.to_path_buf(), Path::to_path_buf)
-        } else {
-            dir.to_path_buf()
-        };
-        Some(RepoIdentity {
-            root,
-            origin: read_origin(&common),
-        })
+    let (root, common) = aclp_hooks::adapters::command::git_common_dir(path)?;
+    Some(RepoIdentity {
+        root,
+        origin: read_origin(&common),
     })
-}
-
-fn common_dir_of(dir: &Path, dot_git_file: &Path) -> Option<PathBuf> {
-    let raw = std::fs::read_to_string(dot_git_file).ok()?;
-    let gitdir = raw
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("gitdir:"))?
-        .trim();
-    let gitdir = normalize(&dir.join(gitdir));
-    match std::fs::read_to_string(gitdir.join("commondir")) {
-        Ok(c) if !c.trim().is_empty() => Some(normalize(&gitdir.join(c.trim()))),
-        _ => Some(gitdir),
-    }
-}
-
-fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for c in path.components() {
-        match c {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 fn read_origin(common: &Path) -> Option<String> {
@@ -167,6 +144,23 @@ mod tests {
         assert_eq!(resolve(&repo), want);
         assert_eq!(resolve(&base), None);
         assert_eq!(resolve(Path::new("relative/dir")), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_does_not_cache_none_when_repo_is_initialized_later() {
+        let base = std::env::temp_dir().join(format!("sa-gitrepo-fresh-{}", uuid::Uuid::new_v4()));
+        let repo = base.join("new-repo");
+        std::fs::create_dir_all(&repo).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(resolve(&repo), None);
+        std::fs::create_dir_all(repo.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            resolve(&repo),
+            Some(RepoIdentity {
+                root: repo.clone(),
+                origin: None,
+            })
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 }

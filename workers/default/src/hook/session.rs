@@ -213,7 +213,8 @@ pub(super) fn effective_workspace(
 }
 
 fn base(path: &str) -> Option<&str> {
-    path.rsplit(['/', '\\']).find(|part| !part.is_empty())
+    path.rsplit(['/', '\\'])
+        .find(|part| !part.is_empty() && *part != "." && *part != "..")
 }
 
 fn field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -261,61 +262,83 @@ fn first_non_empty_array_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     })
 }
 
-fn decode_hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
+fn is_strict_subdir(parent: &str, child: &str) -> bool {
+    let p_str = normalized_path(parent);
+    let c_str = normalized_path(child);
+    if p_str.is_empty() || c_str.is_empty() {
+        return false;
     }
+    let p = aclp_hooks::adapters::command::normalize_fs_path(std::path::Path::new(&p_str));
+    let c = aclp_hooks::adapters::command::normalize_fs_path(std::path::Path::new(&c_str));
+    if p == c || p.as_os_str().is_empty() || c.as_os_str().is_empty() {
+        return false;
+    }
+    c.starts_with(&p)
 }
 
-fn percent_decode_path(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (
-                decode_hex_nibble(bytes[i + 1]),
-                decode_hex_nibble(bytes[i + 2]),
-            )
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
+fn non_generic_git_root(path: &str, home: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    let fs_path = std::path::Path::new(path);
+    if aclp_hooks::adapters::command::is_static_generic_dir(fs_path, home) {
+        return None;
     }
-    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
+    let repo = crate::git_repo::resolve(fs_path)?;
+    if aclp_hooks::adapters::command::is_static_generic_dir(&repo.root, home) {
+        return None;
+    }
+    Some(repo.root)
 }
 
-fn uri_to_path(uri: &str) -> Option<String> {
-    let trimmed = uri.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Ok(parsed) = url::Url::parse(trimmed) {
-        if parsed.scheme() == "file" {
-            if let Ok(path) = parsed.to_file_path() {
-                return Some(path.to_string_lossy().into_owned());
-            }
-            let raw_path = parsed.path();
-            if !raw_path.is_empty() {
-                return Some(percent_decode_path(raw_path));
-            }
-        }
-        return None;
-    }
-    Some(trimmed.to_owned())
+fn resolve_workspace_name(path: Option<&str>, explicit_name: Option<&str>) -> Option<String> {
+    let Some(raw_path) = path.map(str::trim).filter(|s| !s.is_empty()) else {
+        return explicit_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+    };
+    aclp_hooks::adapters::command::resolve_workspace_name_with(raw_path, explicit_name, None, |p| {
+        crate::git_repo::resolve(p).map(|r| r.root)
+    })
 }
 
 impl Workspace {
     pub(super) fn merge(&mut self, incoming: Self) {
+        let home = aclp_hooks::paths::current_home_dir();
+        self.merge_with_home(incoming, home.as_deref());
+    }
+
+    fn merge_with_home(&mut self, incoming: Self, home: Option<&std::path::Path>) {
+        let old_root = self
+            .path
+            .as_deref()
+            .and_then(|p| non_generic_git_root(p, home));
+        let new_root = incoming
+            .path
+            .as_deref()
+            .and_then(|p| non_generic_git_root(p, home));
+        let same_git_root = matches!((&old_root, &new_root), (Some(old), Some(new)) if old == new);
+        let canonical = if same_git_root {
+            new_root
+                .as_ref()
+                .and_then(|r| aclp_hooks::adapters::command::path_basename(&r.to_string_lossy()))
+        } else {
+            None
+        };
+        let same_or_no_git_root = old_root == new_root;
+        let incoming_is_basename = incoming
+            .path
+            .as_deref()
+            .and_then(base)
+            .is_some_and(|b| b == incoming.name);
+        let subdir_with_basename = match (&self.path, &incoming.path) {
+            (Some(old), Some(new)) => {
+                same_or_no_git_root && incoming_is_basename && is_strict_subdir(old, new)
+            }
+            _ => false,
+        };
         let switched_path = match (&self.path, &incoming.path) {
-            (Some(old), Some(new)) => !same_path(old, new),
+            (Some(old), Some(new)) => {
+                !same_path(old, new) && !same_git_root && !subdir_with_basename
+            }
             (Some(old), None) => {
                 !incoming.name.is_empty()
                     && incoming.name != self.name
@@ -324,24 +347,30 @@ impl Workspace {
             _ => false,
         };
         if !incoming.name.is_empty() {
-            let incoming_is_basename = incoming
-                .path
-                .as_deref()
-                .and_then(base)
-                .is_some_and(|b| b == incoming.name);
             let existing_is_explicit = self
                 .path
                 .as_deref()
                 .and_then(base)
                 .is_some_and(|b| b != self.name);
-            if switched_path
-                || !(self.path.is_some() && incoming_is_basename && existing_is_explicit)
-            {
+            let keep_existing = if same_git_root {
+                let incoming_is_canonical = canonical.as_deref() == Some(incoming.name.as_str());
+                if incoming_is_canonical {
+                    existing_is_explicit
+                } else {
+                    incoming_is_basename
+                }
+            } else {
+                (self.path.is_some() && incoming_is_basename && existing_is_explicit)
+                    || subdir_with_basename
+            };
+            if switched_path || !keep_existing {
                 self.name = incoming.name;
             }
         }
         if let Some(path) = incoming.path {
-            self.path = Some(path);
+            if !subdir_with_basename {
+                self.path = Some(path);
+            }
         } else if switched_path {
             self.path = None;
         }
@@ -356,11 +385,11 @@ impl Workspace {
     pub(super) fn from_structured(v: &Value) -> Option<Self> {
         let path = field(v, "cwd")
             .or_else(|| field(v, "root"))
-            .map(str::to_owned);
-        let name = field(v, "repo").or_else(|| path.as_deref().and_then(base))?;
+            .and_then(aclp_hooks::adapters::command::file_uri_to_path);
+        let name = resolve_workspace_name(path.as_deref(), field(v, "repo"))?;
 
         Some(Self {
-            name: name.to_owned(),
+            name,
             path,
             branch: field(v, "branch").map(str::to_owned),
         })
@@ -368,15 +397,17 @@ impl Workspace {
 
     #[must_use]
     pub(super) fn from_ref(uri: &str, name: Option<&str>) -> Option<Self> {
-        let path = uri_to_path(uri);
-        let name = name
-            .map(str::trim)
-            .filter(|n| !n.is_empty())
-            .or_else(|| path.as_deref().and_then(base))
-            .or_else(|| base(uri))?;
+        let path = aclp_hooks::adapters::command::file_uri_to_path(uri);
+        let name = resolve_workspace_name(path.as_deref(), name).or_else(|| {
+            if path.is_none() {
+                base(uri).map(str::to_owned)
+            } else {
+                None
+            }
+        })?;
 
         Some(Self {
-            name: name.to_owned(),
+            name,
             path,
             branch: None,
         })
@@ -407,7 +438,7 @@ impl Workspace {
                     .filter(|ti| ti.is_object())
                     .and_then(|ti| field(ti, "cwd"))
             })
-            .map(str::to_owned);
+            .and_then(aclp_hooks::adapters::command::file_uri_to_path);
         let mut name = field(v, "repo").map(str::to_owned);
         let mut branch = field(v, "branch").map(str::to_owned);
         let mut raw_uri_fallback: Option<&str> = None;
@@ -417,10 +448,7 @@ impl Workspace {
                 let is_path = !s.starts_with("openclaw:") && (s.contains('/') || s.contains('\\'));
                 if is_path {
                     if path.is_none() {
-                        path = Some(s.to_owned());
-                    }
-                    if name.is_none() {
-                        name = base(s).map(str::to_owned);
+                        path = aclp_hooks::adapters::command::file_uri_to_path(s);
                     }
                 } else if name.is_none() {
                     name = Some(s.to_owned());
@@ -429,13 +457,15 @@ impl Workspace {
                 if branch.is_none() {
                     branch = field(raw_ws, "branch").map(str::to_owned);
                 }
+                let ws_cwd_or_root = field(raw_ws, "cwd").or_else(|| field(raw_ws, "root"));
                 let ws_uri = field(raw_ws, "uri").or_else(|| field(raw_ws, "path"));
-                raw_uri_fallback = ws_uri;
                 if path.is_none() {
-                    path = field(raw_ws, "cwd")
-                        .or_else(|| field(raw_ws, "root"))
-                        .map(str::to_owned)
-                        .or_else(|| ws_uri.and_then(uri_to_path));
+                    if let Some(raw_path) = ws_cwd_or_root {
+                        path = aclp_hooks::adapters::command::file_uri_to_path(raw_path);
+                    } else if let Some(uri) = ws_uri {
+                        raw_uri_fallback = Some(uri);
+                        path = aclp_hooks::adapters::command::file_uri_to_path(uri);
+                    }
                 }
                 if name.is_none() {
                     name = field(raw_ws, "repo")
@@ -445,9 +475,13 @@ impl Workspace {
             }
         }
 
-        let top_name = name
-            .or_else(|| path.as_deref().and_then(base).map(str::to_owned))
-            .or_else(|| raw_uri_fallback.and_then(base).map(str::to_owned));
+        let top_name = resolve_workspace_name(path.as_deref(), name.as_deref()).or_else(|| {
+            if path.is_none() {
+                raw_uri_fallback.and_then(base).map(str::to_owned)
+            } else {
+                None
+            }
+        });
         let top_ws = top_name.map(|resolved_name| Self {
             name: resolved_name,
             path,
@@ -1314,8 +1348,9 @@ mod tests {
         );
 
         assert_eq!(
-            percent_decode_path("/Users/alice/my%20repo"),
-            "/Users/alice/my repo"
+            aclp_hooks::adapters::command::file_uri_to_path("file:///Users/alice/my%20repo")
+                .as_deref(),
+            Some("/Users/alice/my repo")
         );
         let percent_uri = json!({
             "workspace": {"uri": "file:///Users/alice/my%20repo"}
@@ -1467,5 +1502,266 @@ mod tests {
         let sec = sessions.recent_context_snapshot("s-sec");
         assert_eq!(sec.len(), 1);
         assert!(!sec[0].1.contains("sk-proj-1234567890"), "{sec:?}");
+    }
+
+    #[test]
+    fn workspace_resolves_git_roots_worktrees_generic_dirs_and_overrides() {
+        let base = std::env::temp_dir().join(format!("sa-session-ws-{}", uuid::Uuid::new_v4()));
+        let repos = base.join("repos");
+        let repo = repos.join("superaligned");
+        let second = repos.join("other");
+        let nested = repo.join("apps").join("web");
+        let wt = repos.join(".dk-squads-wt").join("END-5988");
+        let wt_git = repo.join(".git").join("worktrees").join("END-5988");
+        std::fs::create_dir_all(&wt_git).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(&nested).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(second.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(&wt).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(wt_git.join("commondir"), "../..\n").unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display()))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        assert_eq!(
+            Workspace::from_structured(&json!({ "cwd": nested.to_string_lossy() })),
+            Some(Workspace {
+                name: "superaligned".to_owned(),
+                path: Some(nested.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+        assert_eq!(
+            Workspace::from_structured(&json!({ "cwd": wt.to_string_lossy(), "repo": "END-5988" })),
+            Some(Workspace {
+                name: "superaligned".to_owned(),
+                path: Some(wt.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+        assert_eq!(
+            Workspace::from_structured(
+                &json!({ "cwd": nested.to_string_lossy(), "repo": "custom-alias" })
+            ),
+            Some(Workspace {
+                name: "custom-alias".to_owned(),
+                path: Some(nested.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+        assert_eq!(
+            Workspace::from_structured(&json!({ "cwd": repos.to_string_lossy() })),
+            None
+        );
+        assert_eq!(Workspace::from_structured(&json!({ "cwd": "/tmp" })), None);
+        assert_eq!(
+            Workspace::from_structured(&json!({ "cwd": "/var/tmp" })),
+            None
+        );
+
+        assert_eq!(
+            Workspace::from_hook_payload(&json!({ "cwd": nested.to_string_lossy() })),
+            Some(Workspace {
+                name: "superaligned".to_owned(),
+                path: Some(nested.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+        assert_eq!(
+            Workspace::from_hook_payload(&json!({ "cwd": wt.to_string_lossy() })),
+            Some(Workspace {
+                name: "superaligned".to_owned(),
+                path: Some(wt.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+        assert_eq!(
+            Workspace::from_hook_payload(
+                &json!({ "cwd": nested.to_string_lossy(), "repo": "custom-alias" })
+            ),
+            Some(Workspace {
+                name: "custom-alias".to_owned(),
+                path: Some(nested.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+        assert_eq!(
+            Workspace::from_hook_payload(&json!({ "workspace": { "path": "/tmp" } })),
+            None
+        );
+        assert_eq!(
+            Workspace::from_hook_payload(&json!({ "cwd": repos.to_string_lossy() })),
+            None
+        );
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            let home_str = home.to_string_lossy().into_owned();
+            assert_eq!(
+                Workspace::from_structured(&json!({ "cwd": home_str })),
+                None
+            );
+            assert_eq!(
+                Workspace::from_hook_payload(&json!({ "cwd": home_str })),
+                None
+            );
+        }
+
+        let mut ws = Workspace {
+            name: "superaligned".to_owned(),
+            path: Some(repo.to_string_lossy().into_owned()),
+            branch: Some("main".to_owned()),
+        };
+        ws.merge(Workspace {
+            name: "web".to_owned(),
+            path: Some(nested.to_string_lossy().into_owned()),
+            branch: None,
+        });
+        assert_eq!(ws.name, "superaligned");
+        assert_eq!(ws.branch.as_deref(), Some("main"));
+
+        ws.merge(Workspace {
+            name: "END-5988".to_owned(),
+            path: Some(wt.to_string_lossy().into_owned()),
+            branch: None,
+        });
+        assert_eq!(ws.name, "superaligned");
+        assert_eq!(ws.branch.as_deref(), Some("main"));
+
+        ws.merge(Workspace {
+            name: "other".to_owned(),
+            path: Some(second.to_string_lossy().into_owned()),
+            branch: None,
+        });
+        assert_eq!(ws.name, "other");
+        assert_eq!(ws.branch, None);
+
+        let mut non_git = Workspace {
+            name: "atlas".to_owned(),
+            path: Some("/nonexistent/atlas".to_owned()),
+            branch: Some("feat".to_owned()),
+        };
+        non_git.merge(Workspace {
+            name: "web".to_owned(),
+            path: Some("/nonexistent/atlas/apps/web".to_owned()),
+            branch: None,
+        });
+        assert_eq!(non_git.name, "atlas");
+        assert_eq!(non_git.path.as_deref(), Some("/nonexistent/atlas"));
+        assert_eq!(non_git.branch.as_deref(), Some("feat"));
+        non_git.merge(Workspace {
+            name: "api".to_owned(),
+            path: Some("/nonexistent/atlas/apps/api".to_owned()),
+            branch: None,
+        });
+        assert_eq!(non_git.name, "atlas");
+        assert_eq!(non_git.path.as_deref(), Some("/nonexistent/atlas"));
+        assert_eq!(non_git.branch.as_deref(), Some("feat"));
+
+        let mut upgradable = Workspace {
+            name: "web".to_owned(),
+            path: Some(nested.to_string_lossy().into_owned()),
+            branch: Some("main".to_owned()),
+        };
+        upgradable.merge(Workspace {
+            name: "superaligned".to_owned(),
+            path: Some(repo.to_string_lossy().into_owned()),
+            branch: None,
+        });
+        assert_eq!(upgradable.name, "superaligned");
+        assert_eq!(upgradable.branch.as_deref(), Some("main"));
+
+        let mut custom = Workspace {
+            name: "custom-alias".to_owned(),
+            path: Some(nested.to_string_lossy().into_owned()),
+            branch: Some("main".to_owned()),
+        };
+        custom.merge(Workspace {
+            name: "superaligned".to_owned(),
+            path: Some(repo.to_string_lossy().into_owned()),
+            branch: None,
+        });
+        assert_eq!(custom.name, "custom-alias");
+        custom.merge(Workspace {
+            name: "END-5988".to_owned(),
+            path: Some(wt.to_string_lossy().into_owned()),
+            branch: None,
+        });
+        assert_eq!(custom.name, "custom-alias");
+        assert_eq!(custom.branch.as_deref(), Some("main"));
+
+        let fake_home = base.join("dotfiles-home");
+        let fake_a = fake_home.join("scratch-a");
+        let fake_b = fake_home.join("scratch-b");
+        std::fs::create_dir_all(fake_home.join(".git")).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(&fake_a).unwrap_or_else(|e| panic!("{e}"));
+        std::fs::create_dir_all(&fake_b).unwrap_or_else(|e| panic!("{e}"));
+        let mut scratch_ws = Workspace {
+            name: "scratch-a".to_owned(),
+            path: Some(fake_a.to_string_lossy().into_owned()),
+            branch: Some("dotfiles-main".to_owned()),
+        };
+        scratch_ws.merge_with_home(
+            Workspace {
+                name: "scratch-b".to_owned(),
+                path: Some(fake_b.to_string_lossy().into_owned()),
+                branch: None,
+            },
+            Some(&fake_home),
+        );
+        assert_eq!(scratch_ws.name, "scratch-b");
+        assert_eq!(
+            scratch_ws.path.as_deref(),
+            Some(fake_b.to_string_lossy().as_ref())
+        );
+        assert_eq!(scratch_ws.branch, None);
+
+        assert_eq!(
+            Workspace::from_hook_payload(&json!({ "cwd": "file:///tmp" })),
+            None
+        );
+        assert_eq!(
+            Workspace::from_hook_payload(&json!({
+                "workspacePaths": [format!("file://{}", nested.to_string_lossy())]
+            })),
+            Some(Workspace {
+                name: "superaligned".to_owned(),
+                path: Some(nested.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+
+        assert_eq!(
+            Workspace::from_ref(&format!("file://{}", nested.to_string_lossy()), None),
+            Some(Workspace {
+                name: "superaligned".to_owned(),
+                path: Some(nested.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+        assert_eq!(Workspace::from_ref("file:///tmp", None), None);
+
+        assert_eq!(
+            Workspace::from_hook_payload(&json!({
+                "cwd": nested.to_string_lossy(),
+                "workspace": "/other/dir"
+            })),
+            Some(Workspace {
+                name: "superaligned".to_owned(),
+                path: Some(nested.to_string_lossy().into_owned()),
+                branch: None,
+            })
+        );
+
+        assert!(!is_strict_subdir(
+            "/nonexistent/atlas",
+            "/nonexistent/atlas/apps/.."
+        ));
+        assert!(!is_strict_subdir(
+            "/nonexistent/atlas",
+            "/nonexistent/atlas/apps/../../other"
+        ));
+        assert!(is_strict_subdir(
+            "/nonexistent/atlas",
+            "/nonexistent/atlas/./apps/web"
+        ));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

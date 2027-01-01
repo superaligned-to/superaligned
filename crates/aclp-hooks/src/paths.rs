@@ -199,9 +199,11 @@ fn lookup_var<'a>(
     None
 }
 
-#[must_use]
-pub fn home_dir_from_vars(vars: &BTreeMap<String, String>, platform: Platform) -> Option<PathBuf> {
-    let non_empty = |k: &str| lookup_var(vars, k, platform);
+fn home_dir_with<F>(platform: Platform, lookup: F) -> Option<PathBuf>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let non_empty = |k: &str| lookup(k).filter(|v| !v.trim().is_empty());
     if platform == Platform::Windows {
         if let Some(profile) = non_empty("USERPROFILE") {
             return Some(PathBuf::from(profile));
@@ -215,6 +217,18 @@ pub fn home_dir_from_vars(vars: &BTreeMap<String, String>, platform: Platform) -
         return Some(PathBuf::from(home));
     }
     non_empty("USERPROFILE").map(PathBuf::from)
+}
+
+#[must_use]
+pub fn home_dir_from_vars(vars: &BTreeMap<String, String>, platform: Platform) -> Option<PathBuf> {
+    home_dir_with(platform, |k| {
+        lookup_var(vars, k, platform).map(str::to_owned)
+    })
+}
+
+#[must_use]
+pub fn current_home_dir() -> Option<PathBuf> {
+    home_dir_with(Platform::current(), |k| std::env::var(k).ok())
 }
 
 fn home_from_vars(vars: &BTreeMap<String, String>, platform: Platform) -> PathBuf {
