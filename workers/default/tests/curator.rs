@@ -218,6 +218,7 @@ fn base_cfg(engine_url: &str, dir: &std::path::Path) -> WorkerConfig {
         aclp_port: 0,
         aclp_token: None,
         allow_dm_in_groups: false,
+        capture_subagents: false,
         capture_tools: Vec::new(),
         state_dir: dir.to_path_buf(),
         idle_flush: Duration::from_secs(600),
@@ -1566,6 +1567,7 @@ async fn clear_session_during_in_flight_run_drops_stale_and_runs_post_clear_trig
         isolated_group_ws: None,
         agent: None,
         agent_id: None,
+        agent_type: None,
         query: "pre-clear query".to_owned(),
         recent_context: Vec::new(),
         already_injected: std::collections::HashSet::new(),
@@ -1582,6 +1584,7 @@ async fn clear_session_during_in_flight_run_drops_stale_and_runs_post_clear_trig
         isolated_group_ws: None,
         agent: None,
         agent_id: None,
+        agent_type: None,
         query: "post-clear query".to_owned(),
         recent_context: Vec::new(),
         already_injected: std::collections::HashSet::new(),
@@ -1640,6 +1643,7 @@ async fn clear_session_during_in_flight_run_drops_stale_and_runs_post_clear_trig
         isolated_group_ws: None,
         agent: None,
         agent_id: None,
+        agent_type: None,
         query: q.to_owned(),
         recent_context: Vec::new(),
         already_injected: std::collections::HashSet::new(),
@@ -1774,6 +1778,7 @@ async fn curator_parses_think_and_prose_wrapped_json_tracks_errors_and_honors_al
         isolated_group_ws: None,
         agent: None,
         agent_id: None,
+        agent_type: None,
         query: "Postgres setup".to_owned(),
         recent_context: Vec::new(),
         already_injected: std::collections::HashSet::new(),
@@ -1820,6 +1825,7 @@ async fn curator_parses_think_and_prose_wrapped_json_tracks_errors_and_honors_al
         isolated_group_ws: None,
         agent: None,
         agent_id: None,
+        agent_type: None,
         query: "clippy rules".to_owned(),
         recent_context: Vec::new(),
         already_injected: std::collections::HashSet::new(),
@@ -1836,6 +1842,7 @@ async fn curator_parses_think_and_prose_wrapped_json_tracks_errors_and_honors_al
         isolated_group_ws: None,
         agent: None,
         agent_id: None,
+        agent_type: None,
         query: "trigger 400 error".to_owned(),
         recent_context: Vec::new(),
         already_injected: std::collections::HashSet::new(),
@@ -1903,6 +1910,7 @@ async fn curator_replaces_rewritten_rules_with_source_text_and_dedups_by_text() 
         isolated_group_ws: None,
         agent: None,
         agent_id: None,
+        agent_type: None,
         query: "file tickets for the injection findings".to_owned(),
         recent_context: vec![(
             "assistant".to_owned(),
@@ -2513,6 +2521,79 @@ async fn role_scoped_brief_memories_never_reach_the_orchestrating_session() {
         .unwrap_or_default();
     assert!(sent.contains("mem-rule"), "{sent}");
     assert!(!sent.contains("mem-brief"), "{sent}");
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn subagents_receive_recall_without_spooling_and_filter_task_and_role_memories() {
+    let engine = mock_engine(vec![
+        json!({"id": "mem-shared", "content": "Use pnpm for every script in superaligned."}),
+        json!({
+            "id": "mem-task-other",
+            "content": "One-off END-9999 task brief for another session.",
+            "scope": "task",
+            "threadId": "cc-other",
+            "sourceSessions": ["cc-other"]
+        }),
+        json!({
+            "id": "mem-role-rev",
+            "content": "Reviewer checklist: verify tests and report findings.",
+            "category": "principle",
+            "tags": ["role:reviewer"]
+        }),
+    ])
+    .await;
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.session_dedup = false;
+    cfg.session_instructions = false;
+    cfg.session_rules = false;
+    let live = start(cfg).await;
+    let http = test_http();
+
+    let res = http
+        .post(format!("{}/aclp/hooks/claude-code", live.base_url))
+        .json(&json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "cc-rev-child",
+            "parent_session_id": "cc-parent",
+            "agent_id": "af8a52806d25aaf77",
+            "agent_type": "Reviewer",
+            "cwd": "/Users/alice/repos/superaligned",
+            "prompt": "Review the changes and verify scripts."
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+    let body: Value = res.json().await.unwrap_or_else(|e| panic!("{e}"));
+    let ctx = body["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(ctx.contains("Use pnpm for every script"), "{body}");
+    assert!(ctx.contains("Reviewer checklist"), "{body}");
+    assert!(!ctx.contains("END-9999"), "{body}");
+
+    let recalls: Vec<Value> = engine
+        .calls
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(path, _)| path.ends_with("/recalls"))
+        .map(|(_, b)| b.clone())
+        .collect();
+    assert!(
+        recalls
+            .iter()
+            .any(|b| b["agent"] == "claude-code" && b["agentId"] == "Reviewer"),
+        "expected harness in agent and role in agentId: {recalls:?}"
+    );
+    let spool = std::fs::read_to_string(dir.join("spool.jsonl")).unwrap_or_default();
+    assert!(
+        spool.trim().is_empty(),
+        "subagent prompt must not enter spool.jsonl by default: {spool}"
+    );
 
     halt(live).await;
     let _ = std::fs::remove_dir_all(&dir);

@@ -12,8 +12,8 @@ use tokio::sync::Semaphore;
 
 use crate::config::{CuratorConfig, CuratorMode};
 use crate::hook::{
-    admits_role, apply_recall_workspace_scope, filter_group_memories, filter_other_group_memories,
-    truncate_chars,
+    admits_role_for, admits_task_scope, apply_recall_workspace_scope, filter_group_memories,
+    filter_other_group_memories, truncate_chars,
 };
 
 const MAX_SESSIONS: usize = 1024;
@@ -504,6 +504,7 @@ pub struct CuratorTrigger {
     pub isolated_group_ws: Option<String>,
     pub agent: Option<String>,
     pub agent_id: Option<String>,
+    pub agent_type: Option<String>,
     pub query: String,
     pub recent_context: Vec<(String, String)>,
     pub already_injected: HashSet<String>,
@@ -1256,6 +1257,15 @@ impl CuratorInner {
         {
             req = req.agent(agent);
         }
+        if let Some(role) = trigger
+            .agent_type
+            .as_deref()
+            .or(trigger.agent_id.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            req = req.agent_id(role);
+        }
         if let Some(mr) = self.min_relevance {
             req = req.min_relevance(mr);
         }
@@ -1295,7 +1305,17 @@ impl CuratorInner {
                 !id.is_empty()
                     && !m.content.trim().is_empty()
                     && !trigger.already_injected.contains(id)
-                    && admits_role(&m.tags, trigger.agent_id.as_deref())
+                    && admits_task_scope(
+                        m.scope.as_deref(),
+                        m.thread_id.as_deref(),
+                        &m.source_sessions,
+                        &trigger.session_id,
+                    )
+                    && admits_role_for(
+                        &m.tags,
+                        trigger.agent_id.as_deref(),
+                        trigger.agent_type.as_deref(),
+                    )
             })
             .collect();
         let (candidates, dropped_stale) = filter_stale_candidates(
@@ -1819,6 +1839,7 @@ mod tests {
             isolated_group_ws: None,
             agent: None,
             agent_id: None,
+            agent_type: None,
             query: "check status".to_owned(),
             recent_context: Vec::new(),
             already_injected: HashSet::new(),

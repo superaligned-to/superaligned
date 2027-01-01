@@ -90,6 +90,7 @@ fn copilot_normalize(
             .or_else(|| non_empty_str(obj.get("stopReason"))),
         agent_id: None,
         agent_type: non_empty_str(obj.get("agentName")),
+        parent_session_id: None,
         transcript: non_empty_str(obj.get("transcriptPath"))
             .or_else(|| non_empty_str(obj.get("transcript_path"))),
         agent_transcript: None,

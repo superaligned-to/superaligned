@@ -220,6 +220,7 @@ fn openclaw_normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
             .or_else(|| non_empty_str(openclaw_field(obj, "trigger"))),
         agent_id: openclaw_agent_id(obj),
         agent_type: None,
+        parent_session_id: None,
         transcript: None,
         agent_transcript: None,
         assistant_message: None,

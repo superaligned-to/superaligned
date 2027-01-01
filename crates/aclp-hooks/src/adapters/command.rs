@@ -92,6 +92,7 @@ pub struct HookInput {
     pub reason: Option<String>,
     pub agent_id: Option<String>,
     pub agent_type: Option<String>,
+    pub parent_session_id: Option<String>,
     pub transcript: Option<String>,
     pub agent_transcript: Option<String>,
     pub assistant_message: Option<String>,
@@ -648,6 +649,85 @@ pub fn extract_workspace_structured(payload: &Value, env: Option<&HookEnv>) -> O
 }
 
 #[must_use]
+pub fn extract_parent_session_id(payload: &Value) -> Option<String> {
+    let obj = payload.as_object()?;
+    for key in [
+        "parent_session_id",
+        "parentSessionId",
+        "parentConversationId",
+        "parent_conversation_id",
+    ] {
+        if let Some(val) = trimmed_str(obj.get(key)) {
+            return Some(val);
+        }
+    }
+    None
+}
+
+fn truthy_env_flag(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+#[must_use]
+pub fn detect_subagent(payload: &Value, env: Option<&HookEnv>) -> (bool, Option<String>) {
+    let parent_session_id = extract_parent_session_id(payload);
+    if parent_session_id.is_some() {
+        return (true, parent_session_id);
+    }
+    if env
+        .and_then(|e| e.var("SUPERALIGNED_SUBAGENT"))
+        .is_some_and(truthy_env_flag)
+    {
+        return (true, None);
+    }
+    let Some(obj) = payload.as_object() else {
+        return (false, None);
+    };
+    let explicit_subagent = ["is_subagent", "isSubagent", "subagent"]
+        .iter()
+        .find_map(|k| obj.get(*k).and_then(Value::as_bool));
+    if explicit_subagent == Some(false) {
+        return (false, None);
+    }
+    if explicit_subagent == Some(true) {
+        return (true, None);
+    }
+    let explicit_top_level = ["is_top_level", "isTopLevel", "top_level", "topLevel"]
+        .iter()
+        .find_map(|k| obj.get(*k).and_then(Value::as_bool));
+    if explicit_top_level == Some(true) {
+        return (false, None);
+    }
+    if explicit_top_level == Some(false) {
+        return (true, None);
+    }
+    let named_subagent = trimmed_str(obj.get("subagent")).is_some();
+    let typed_subagent = trimmed_str(obj.get("agent_type"))
+        .or_else(|| trimmed_str(obj.get("agentType")))
+        .is_some()
+        && (trimmed_str(obj.get("agent_id")).is_some()
+            || trimmed_str(obj.get("agentId")).is_some());
+    (named_subagent || typed_subagent, None)
+}
+
+#[must_use]
+pub fn extract_subagent_structured(payload: &Value, env: Option<&HookEnv>) -> Option<Value> {
+    let (is_subagent, parent_session_id) = detect_subagent(payload, env);
+    if !is_subagent && parent_session_id.is_none() {
+        return None;
+    }
+    let mut map = Map::new();
+    map.insert("isSubagent".to_owned(), Value::Bool(true));
+    if let Some(parent) = parent_session_id {
+        map.insert("parentSessionId".to_owned(), Value::String(parent));
+    }
+    Some(Value::Object(map))
+}
+
+#[must_use]
 pub fn merge_structured_content(base: Option<Value>, fallback: Option<Value>) -> Option<Value> {
     match (base, fallback) {
         (Some(Value::Object(mut b)), Some(Value::Object(f))) => {
@@ -706,6 +786,7 @@ pub fn claude_input(payload: &Value) -> HookInput {
             .or_else(|| non_empty_str(obj.get("reason"))),
         agent_id: non_empty_str(obj.get("agent_id")),
         agent_type: non_empty_str(obj.get("agent_type")),
+        parent_session_id: extract_parent_session_id(payload),
         transcript: non_empty_str(obj.get("transcript_path"))
             .or_else(|| non_empty_str(obj.get("transcriptPath"))),
         agent_transcript: non_empty_str(obj.get("agent_transcript_path"))
@@ -801,13 +882,16 @@ pub fn session_start_messages(
     {
         out.push(ws);
     }
+    let parent_session_id = structured_content
+        .and_then(Value::as_object)
+        .and_then(|m| trimmed_str(m.get("parentSessionId")));
     out.push(HookMessage::new(
         AclpEvent::SessionStarted(SessionStartedParams {
             session_id,
             run_id: None,
             agent_id,
             reason,
-            parent_session_id: None,
+            parent_session_id,
         }),
         guarded,
     ));
@@ -826,13 +910,24 @@ pub fn to_messages(event: Canonical, h: HookInput, opts: MapOptions) -> Vec<Hook
     };
 
     match event {
-        Canonical::SessionStart => session_start_messages(
-            session_id,
-            h.agent_id,
-            h.reason,
-            h.structured_content.as_ref(),
-            false,
-        ),
+        Canonical::SessionStart => {
+            let mut msgs = session_start_messages(
+                session_id,
+                h.agent_id,
+                h.reason,
+                h.structured_content.as_ref(),
+                false,
+            );
+            if h.parent_session_id.is_some()
+                && let Some(HookMessage {
+                    event: AclpEvent::SessionStarted(params),
+                    ..
+                }) = msgs.last_mut()
+            {
+                params.parent_session_id = h.parent_session_id;
+            }
+            msgs
+        }
         Canonical::SessionEnd => vec![HookMessage::new(
             AclpEvent::SessionEnded(SessionEndedParams {
                 session_id,
@@ -1558,5 +1653,131 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn subagent_detection_forwards_parent_and_ignores_bare_agent_id_and_parent_events() {
+        let ag = adapter_for(HarnessId::Antigravity);
+        let ag_start = ag.map_event(
+            "SessionStart",
+            &json!({
+                "conversationId": "ag-child",
+                "parentConversationId": "ag-parent",
+                "workspacePaths": ["/work/superaligned"]
+            }),
+            None,
+        );
+        let started = ag_start
+            .iter()
+            .find_map(|m| match &m.event {
+                AclpEvent::SessionStarted(p) => Some(p),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected Antigravity SessionStarted"));
+        assert_eq!(started.parent_session_id.as_deref(), Some("ag-parent"));
+
+        let ag_prompt = ag.map_event(
+            "PreInvocation",
+            &json!({
+                "conversationId": "ag-child",
+                "parentConversationId": "ag-parent",
+                "lastUserInput": "Review this diff"
+            }),
+            None,
+        );
+        let sc = match &ag_prompt[0].event {
+            AclpEvent::InputSubmitted(p) => p.structured_content.as_ref(),
+            other => panic!("expected InputSubmitted, got {other:?}"),
+        }
+        .unwrap_or_else(|| panic!("expected structured_content"));
+        assert_eq!(sc["isSubagent"], true);
+        assert_eq!(sc["parentSessionId"], "ag-parent");
+
+        let claude = adapter_for(HarnessId::ClaudeCode);
+        let cc_start = claude.map_event(
+            "SessionStart",
+            &json!({
+                "session_id": "cc-child",
+                "parent_session_id": "cc-parent"
+            }),
+            None,
+        );
+        let cc_started = cc_start
+            .iter()
+            .find_map(|m| match &m.event {
+                AclpEvent::SessionStarted(p) => Some(p),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected Claude SessionStarted"));
+        assert_eq!(cc_started.parent_session_id.as_deref(), Some("cc-parent"));
+
+        let env = HookEnv::with_paths("/home/u", "/work/superaligned")
+            .with_var("SUPERALIGNED_SUBAGENT", "1");
+        let env_prompt = claude.map_event(
+            "UserPromptSubmit",
+            &json!({ "session_id": "cc-env", "prompt": "Check tests" }),
+            Some(&env),
+        );
+        let env_sc = match &env_prompt[0].event {
+            AclpEvent::InputSubmitted(p) => p.structured_content.as_ref(),
+            other => panic!("expected InputSubmitted, got {other:?}"),
+        }
+        .unwrap_or_else(|| panic!("expected structured_content"));
+        assert_eq!(env_sc["isSubagent"], true);
+        assert!(env_sc.get("parentSessionId").is_none());
+
+        assert_eq!(
+            detect_subagent(&json!({ "session_id": "oc-dm", "agent_id": "main" }), None),
+            (false, None)
+        );
+        assert_eq!(
+            detect_subagent(
+                &json!({ "session_id": "cc-sub-no-cwd", "agent_id": "af8a52806d25aaf77" }),
+                None
+            ),
+            (false, None)
+        );
+        assert_eq!(
+            detect_subagent(
+                &json!({ "session_id": "cc-explicit", "is_subagent": false, "agent_id": "a", "agent_type": "reviewer" }),
+                None
+            ),
+            (false, None)
+        );
+        assert_eq!(
+            detect_subagent(
+                &json!({ "session_id": "cc-top", "is_top_level": false }),
+                None
+            ),
+            (true, None)
+        );
+        assert_eq!(
+            detect_subagent(
+                &json!({ "session_id": "cc-typed", "agent_id": "a1", "agent_type": "reviewer" }),
+                None
+            ),
+            (true, None)
+        );
+
+        let bare_prompt = claude.map_event(
+            "UserPromptSubmit",
+            &json!({ "session_id": "cc-main", "agent_id": "main", "prompt": "Hello" }),
+            None,
+        );
+        let bare_sc = match &bare_prompt[0].event {
+            AclpEvent::InputSubmitted(p) => p.structured_content.as_ref(),
+            other => panic!("expected InputSubmitted, got {other:?}"),
+        };
+        assert!(
+            bare_sc.and_then(|v| v.get("isSubagent")).is_none(),
+            "bare agent_id must not tag main session as subagent: {bare_sc:?}"
+        );
+
+        let sub_start = claude.map_event(
+            "SubagentStart",
+            &json!({ "session_id": "cc-parent", "agent_id": "child-1", "agent_type": "reviewer" }),
+            None,
+        );
+        assert!(matches!(sub_start[0].event, AclpEvent::AgentStarted(_)));
     }
 }

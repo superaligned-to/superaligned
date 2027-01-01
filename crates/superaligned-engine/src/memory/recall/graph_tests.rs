@@ -1715,6 +1715,7 @@ fn relations_and_openclaw_group_scoping_exclude_candidate_and_untagged_leaks() {
             entities: None,
             scope_index: Some(&scope_index),
             vocab: &crate::memory::FIXTURE,
+            admit: None,
         },
         &ask,
         ranking,

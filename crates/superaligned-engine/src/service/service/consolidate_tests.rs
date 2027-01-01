@@ -169,6 +169,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -197,6 +198,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -253,6 +255,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -322,6 +325,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -359,6 +363,7 @@ async fn explicit_vs_inferred_corroboration_supersession_and_contradictions() {
             as_of: Some("2026-03-01T00:00:00.000Z".to_owned()),
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -519,6 +524,7 @@ async fn consolidation_merges_duplicates_promotes_candidates_links_contradiction
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -545,6 +551,7 @@ async fn consolidation_merges_duplicates_promotes_candidates_links_contradiction
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -570,6 +577,7 @@ async fn consolidation_merges_duplicates_promotes_candidates_links_contradiction
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -683,6 +691,7 @@ async fn graph_stored_principal_anchors_first_person_cofounder_recall_end_to_end
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -716,6 +725,7 @@ async fn graph_stored_principal_anchors_first_person_cofounder_recall_end_to_end
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -984,7 +994,7 @@ async fn procedure_from_one_observed_command_stays_hidden_until_corroborated() {
         Some("active")
     );
 
-    let recall_ids = |prompt: &'static str| {
+    let recall_ids = |prompt: &'static str, agent_id: Option<&'static str>| {
         let svc = &svc;
         let access = &access;
         let graph = &graph;
@@ -1003,6 +1013,7 @@ async fn procedure_from_one_observed_command_stays_hidden_until_corroborated() {
                     as_of: None,
                     principal: None,
                     agent: Some("claude-code".to_owned()),
+                    agent_id: agent_id.map(str::to_owned),
                 },
             )
             .await
@@ -1011,12 +1022,17 @@ async fn procedure_from_one_observed_command_stays_hidden_until_corroborated() {
         }
     };
 
-    let hidden = recall_ids("worktree builds cargo target dir varco").await;
+    let hidden = recall_ids("worktree builds cargo target dir varco", None).await;
     assert!(
         hidden.iter().all(|m| m.id != ids[0]),
         "a procedure observed once must not be recalled for injection: {hidden:?}"
     );
-    let briefs = recall_ids("reviewer subagents read-only edit files").await;
+    let untyped_briefs = recall_ids("reviewer subagents read-only edit files", None).await;
+    assert!(
+        untyped_briefs.iter().all(|m| m.id != ids[2]),
+        "role memory must not leak without matching agent_id: {untyped_briefs:?}"
+    );
+    let briefs = recall_ids("reviewer subagents read-only edit files", Some("reviewer")).await;
     let brief = briefs
         .iter()
         .find(|m| m.id == ids[2])
@@ -1041,7 +1057,7 @@ async fn procedure_from_one_observed_command_stays_hidden_until_corroborated() {
     )
     .await
     .unwrap_or_else(|e| panic!("{e}"));
-    let promoted = recall_ids("worktree builds cargo target dir varco").await;
+    let promoted = recall_ids("worktree builds cargo target dir varco", None).await;
     assert!(
         promoted.iter().any(|m| m.id == ids[0]),
         "corroborated procedure must be recalled: {promoted:?}"

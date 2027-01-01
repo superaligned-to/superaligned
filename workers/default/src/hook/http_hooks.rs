@@ -612,9 +612,22 @@ async fn handle_native_hook(
         );
     };
 
+    let is_subagent_lifecycle = matches!(
+        event.as_str(),
+        "SubagentStart"
+            | "SubagentStop"
+            | "subagentStart"
+            | "subagentStop"
+            | "subagent_start"
+            | "subagent_stop"
+    );
     let workspace = Workspace::from_hook_payload(&payload);
     let fallback_sid = session_id_from_payload(&payload);
-    let scope = scope_for_harness(harness_id, &payload, fallback_sid.as_deref());
+    let scope = if is_subagent_lifecycle {
+        None
+    } else {
+        scope_for_harness(harness_id, &payload, fallback_sid.as_deref())
+    };
     let (adapter, mut effective_payload) = select_adapter_and_payload(harness_id, &event, &payload);
     let capture_only = is_capture_only_request(query.as_deref(), &payload)
         || adapter.support() != Support::Lifecycle;
@@ -721,11 +734,16 @@ async fn handle_native_hook(
             }
             AclpEvent::AgentStarted(params) => {
                 hooks.set_session_harness(&params.session_id, harness);
-                hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
+                hooks.record_session_metadata(&params.session_id, workspace.clone(), None);
+                hooks.record_child_agent(
+                    &params.session_id,
+                    params.agent.id.as_deref(),
+                    params.agent.name.as_deref(),
+                );
             }
             AclpEvent::AgentFinished(params) => {
                 hooks.set_session_harness(&params.session_id, harness);
-                hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
+                hooks.record_session_metadata(&params.session_id, workspace.clone(), None);
             }
             AclpEvent::WorkspaceChanged(params) => {
                 hooks.on_workspace_changed(params);

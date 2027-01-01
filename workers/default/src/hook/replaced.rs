@@ -13,7 +13,7 @@ use superaligned::GraphView;
 use superaligned::graphs::{GraphNodeRecord, NodeQuery, QueryOrder};
 use tokio::time::{Instant, timeout_at};
 
-use super::{Hooks, USER_LEVEL_CATEGORIES, admits_role, is_synthetic_harness_payload, prompt};
+use super::{Hooks, USER_LEVEL_CATEGORIES, admits_role_for, is_synthetic_harness_payload, prompt};
 use crate::space::admits;
 
 const FILE: &str = "replaced.json";
@@ -161,6 +161,7 @@ impl Seen {
 struct Viewer {
     workspace: Option<String>,
     agent_id: Option<String>,
+    agent_type: Option<String>,
     space: Option<String>,
 }
 
@@ -201,7 +202,8 @@ impl Viewer {
             .collect();
         let of_workspace = text(node, "workspace");
         if of_workspace.is_some_and(|w| w.starts_with("openclaw:group:"))
-            || !admits_role(&tags, self.agent_id.as_deref())
+            || text(node, "scope").is_some_and(|s| s.eq_ignore_ascii_case("task"))
+            || !admits_role_for(&tags, self.agent_id.as_deref(), self.agent_type.as_deref())
             || !admits(tags.iter().map(String::as_str), self.space.as_deref())
         {
             return false;
@@ -328,6 +330,7 @@ impl Hooks {
         let viewer = Viewer {
             workspace: scope.workspace.filter(|_| self.meta.strict_workspace),
             agent_id: self.sessions.agent_id(session),
+            agent_type: self.sessions.agent_type(session),
             space: self.sessions.space(session),
         };
         let known = self.replaced.snapshot();
