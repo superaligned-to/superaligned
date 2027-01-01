@@ -189,6 +189,15 @@ fn openclaw_error_text(value: Option<&Value>) -> Option<String> {
     }
 }
 
+fn merge_openclaw_structured(base: Option<Value>, mut fallback: Option<Value>) -> Option<Value> {
+    if let (Some(Value::Object(b)), Some(Value::Object(f))) = (&base, &mut fallback)
+        && b.contains_key("cwd")
+    {
+        f.remove("repo");
+    }
+    merge_structured_content(base, fallback)
+}
+
 fn openclaw_normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
     let Some(obj) = payload.as_object() else {
         return HookInput::default();
@@ -214,7 +223,7 @@ fn openclaw_normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
         transcript: None,
         agent_transcript: None,
         assistant_message: None,
-        structured_content: merge_structured_content(
+        structured_content: merge_openclaw_structured(
             openclaw_structured_content(obj, env),
             extract_workspace_structured(payload, env),
         ),
@@ -267,7 +276,7 @@ fn openclaw_model_output(payload: &Value, env: Option<&HookEnv>) -> Option<HookM
                 output: Some(ModelOutput {
                     content: vec![ContentBlock::Text { text }],
                     calls: None,
-                    structured_content: merge_structured_content(
+                    structured_content: merge_openclaw_structured(
                         openclaw_structured_content(obj, env),
                         extract_workspace_structured(payload, env),
                     ),
@@ -684,6 +693,25 @@ mod tests {
             openclaw_structured_content(obj_home, Some(&env)),
             Some(json!({ "cwd": home.to_string_lossy() }))
         );
+
+        let other_repo = home.join("repos").join("other");
+        if let Err(err) = fs::create_dir_all(other_repo.join(".git")) {
+            panic!("mkdir other_repo failed: {err}");
+        }
+        let env_other = HookEnv::with_paths(&home, &other_repo);
+        let ctx_tmp = json!({
+            "sessionId": "oc-generic",
+            "prompt": "hi",
+            "ctx": { "cwd": "/tmp" }
+        });
+        let msgs = OPENCLAW.map_event("before_prompt_build", &ctx_tmp, Some(&env_other));
+        assert_eq!(msgs.len(), 1);
+        match &msgs[0].event {
+            AclpEvent::InputSubmitted(p) => {
+                assert_eq!(p.structured_content, Some(json!({ "cwd": "/tmp" })));
+            }
+            other => panic!("expected InputSubmitted, got {other:?}"),
+        }
 
         let _ = fs::remove_dir_all(&base);
     }

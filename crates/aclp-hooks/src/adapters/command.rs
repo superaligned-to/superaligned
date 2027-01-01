@@ -336,9 +336,15 @@ pub fn normalize_fs_path(path: &Path) -> PathBuf {
     for component in path.components() {
         match component {
             Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                Some(Component::ParentDir | Component::CurDir) | None => {
+                    out.push(Component::ParentDir);
+                }
+            },
             other => out.push(other),
         }
     }
@@ -468,13 +474,11 @@ fn has_multiple_git_children(dir: &Path) -> bool {
     false
 }
 
-#[must_use]
-pub fn is_static_generic_dir(path: &Path, home: Option<&Path>) -> bool {
-    let target = normalize_fs_path(path);
-    if target.as_os_str().is_empty() || (!target.is_absolute() && !is_windows_drive_root(&target)) {
+fn is_static_generic_normalized(target: &Path, home: Option<&Path>) -> bool {
+    if target.as_os_str().is_empty() || (!target.is_absolute() && !is_windows_drive_root(target)) {
         return false;
     }
-    if is_windows_drive_root(&target) || GENERIC_DIRS.iter().any(|g| target == Path::new(g)) {
+    if is_windows_drive_root(target) || GENERIC_DIRS.iter().any(|g| target == Path::new(g)) {
         return true;
     }
     let tmp = normalize_fs_path(&std::env::temp_dir());
@@ -491,52 +495,57 @@ pub fn is_static_generic_dir(path: &Path, home: Option<&Path>) -> bool {
 }
 
 #[must_use]
-pub fn is_generic_dir(path: &Path, home: Option<&Path>) -> bool {
-    if is_static_generic_dir(path, home) {
-        return true;
-    }
+pub fn is_static_generic_dir(path: &Path, home: Option<&Path>) -> bool {
     let target = normalize_fs_path(path);
-    target.is_absolute() && has_multiple_git_children(&target)
+    is_static_generic_normalized(&target, home)
 }
 
-#[must_use]
-pub fn resolve_workspace_repo(cwd: &str, home: Option<&Path>) -> Option<String> {
-    let path = Path::new(cwd);
-    if is_static_generic_dir(path, home) {
-        return None;
-    }
-    if let Some((root, _)) = git_common_dir(path)
-        && !is_static_generic_dir(&root, home)
-    {
-        return path_basename(&root.to_string_lossy());
-    }
-    if is_generic_dir(path, home) {
-        return None;
-    }
-    path_basename(cwd)
-}
-
-#[must_use]
-pub fn resolve_home(env: Option<&HookEnv>) -> Option<PathBuf> {
+fn resolve_home(env: Option<&HookEnv>) -> Option<PathBuf> {
     env.map(|e| e.home.clone())
         .filter(|h| !h.as_os_str().is_empty() && h.as_path() != Path::new("."))
-        .or_else(|| {
-            let platform = Platform::current();
-            let vars: BTreeMap<String, String> = std::env::vars()
-                .map(|(k, v)| {
-                    if platform == Platform::Windows {
-                        (k.to_ascii_uppercase(), v)
-                    } else {
-                        (k, v)
-                    }
-                })
-                .collect();
-            crate::paths::home_dir_from_vars(&vars, platform)
-        })
+        .or_else(crate::paths::current_home_dir)
 }
 
 #[must_use]
-pub fn resolve_repo_override(
+pub fn resolve_workspace_name_with(
+    cwd: &str,
+    explicit: Option<&str>,
+    env: Option<&HookEnv>,
+    git_root: impl FnOnce(&Path) -> Option<PathBuf>,
+) -> Option<String> {
+    let explicit = explicit.map(str::trim).filter(|s| !s.is_empty());
+    let raw_cwd = cwd.trim();
+    if raw_cwd.is_empty() {
+        return explicit.map(str::to_owned);
+    }
+    let base_name = path_basename(raw_cwd);
+    if let Some(name) = explicit
+        && base_name.as_deref() != Some(name)
+    {
+        return Some(name.to_owned());
+    }
+    let normalized = normalize_fs_path(Path::new(raw_cwd));
+    let home = resolve_home(env);
+    let home_norm = home
+        .as_deref()
+        .map(normalize_fs_path)
+        .filter(|h| !h.as_os_str().is_empty() && h.as_path() != Path::new("."));
+    if is_static_generic_normalized(&normalized, home_norm.as_deref()) {
+        return None;
+    }
+    if let Some(root) = git_root(&normalized) {
+        let root_norm = normalize_fs_path(&root);
+        if !is_static_generic_normalized(&root_norm, home_norm.as_deref()) {
+            return path_basename(&root_norm.to_string_lossy());
+        }
+    }
+    if normalized.is_absolute() && has_multiple_git_children(&normalized) {
+        return None;
+    }
+    explicit.map(str::to_owned).or(base_name)
+}
+
+pub(crate) fn resolve_repo_override(
     cwd: Option<&str>,
     repo: Option<String>,
     env: Option<&HookEnv>,
@@ -544,17 +553,9 @@ pub fn resolve_repo_override(
     let Some(cwd_str) = cwd else {
         return repo;
     };
-    let base_name = path_basename(cwd_str);
-    let should_resolve = match &repo {
-        None => true,
-        Some(r) => base_name.as_deref() == Some(r.as_str()),
-    };
-    if should_resolve {
-        let home = resolve_home(env);
-        resolve_workspace_repo(cwd_str, home.as_deref())
-    } else {
-        repo
-    }
+    resolve_workspace_name_with(cwd_str, repo.as_deref(), env, |p| {
+        git_common_dir(p).map(|(r, _)| r)
+    })
 }
 
 #[must_use]
@@ -1199,6 +1200,11 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    fn resolve_with_home(cwd: &str, home: &Path) -> Option<String> {
+        let env = HookEnv::with_paths(home, home);
+        resolve_workspace_name_with(cwd, None, Some(&env), |p| git_common_dir(p).map(|(r, _)| r))
+    }
+
     #[test]
     fn resolve_workspace_repo_handles_git_roots_generic_dirs_and_overrides() {
         let base = temp_test_dir("resolve-ws");
@@ -1220,41 +1226,40 @@ mod tests {
         }
         make_fake_worktree(&repo_a, &wt, "END-5988");
 
-        assert!(is_generic_dir(Path::new("/"), Some(&home)));
-        assert!(is_generic_dir(Path::new("/tmp"), Some(&home)));
-        assert!(is_generic_dir(Path::new("/tmp/"), Some(&home)));
-        assert!(is_generic_dir(Path::new("/private/tmp"), Some(&home)));
-        assert!(is_generic_dir(Path::new("/var/tmp"), Some(&home)));
-        assert!(is_generic_dir(Path::new("/private/var/tmp"), Some(&home)));
-        assert!(is_generic_dir(&home, Some(&home)));
-        assert!(is_generic_dir(&repos, Some(&home)));
-        assert!(!is_generic_dir(&scratch, Some(&home)));
-        assert!(!is_generic_dir(&repo_a, Some(&home)));
+        assert!(is_static_generic_dir(Path::new("/"), Some(&home)));
+        assert!(is_static_generic_dir(Path::new("/tmp"), Some(&home)));
+        assert!(is_static_generic_dir(Path::new("/tmp/"), Some(&home)));
+        assert!(is_static_generic_dir(
+            Path::new("/private/tmp"),
+            Some(&home)
+        ));
+        assert!(is_static_generic_dir(Path::new("/var/tmp"), Some(&home)));
+        assert!(is_static_generic_dir(
+            Path::new("/private/var/tmp"),
+            Some(&home)
+        ));
+        assert!(is_static_generic_dir(&home, Some(&home)));
+        assert!(!is_static_generic_dir(&scratch, Some(&home)));
+        assert!(!is_static_generic_dir(&repo_a, Some(&home)));
 
         assert_eq!(
-            resolve_workspace_repo(&repo_a.to_string_lossy(), Some(&home)).as_deref(),
+            resolve_with_home(&repo_a.to_string_lossy(), &home).as_deref(),
             Some("superaligned")
         );
         assert_eq!(
-            resolve_workspace_repo(&nested.to_string_lossy(), Some(&home)).as_deref(),
+            resolve_with_home(&nested.to_string_lossy(), &home).as_deref(),
             Some("superaligned")
         );
         assert_eq!(
-            resolve_workspace_repo(&wt.to_string_lossy(), Some(&home)).as_deref(),
+            resolve_with_home(&wt.to_string_lossy(), &home).as_deref(),
             Some("superaligned")
         );
+        assert_eq!(resolve_with_home(&home.to_string_lossy(), &home), None);
+        assert_eq!(resolve_with_home("/tmp", &home), None);
+        assert_eq!(resolve_with_home("/var/tmp", &home), None);
+        assert_eq!(resolve_with_home(&repos.to_string_lossy(), &home), None);
         assert_eq!(
-            resolve_workspace_repo(&home.to_string_lossy(), Some(&home)),
-            None
-        );
-        assert_eq!(resolve_workspace_repo("/tmp", Some(&home)), None);
-        assert_eq!(resolve_workspace_repo("/var/tmp", Some(&home)), None);
-        assert_eq!(
-            resolve_workspace_repo(&repos.to_string_lossy(), Some(&home)),
-            None
-        );
-        assert_eq!(
-            resolve_workspace_repo(&scratch.to_string_lossy(), Some(&home)).as_deref(),
+            resolve_with_home(&scratch.to_string_lossy(), &home).as_deref(),
             Some("scratch")
         );
 
@@ -1331,21 +1336,27 @@ mod tests {
         assert!(is_static_generic_dir(Path::new("C:\\"), Some(&home)));
         assert!(is_static_generic_dir(Path::new("D:/"), Some(&home)));
         assert!(is_static_generic_dir(&std::env::temp_dir(), Some(&home)));
-        assert!(!is_generic_dir(Path::new("relative/dir"), Some(&home)));
         assert_eq!(
-            resolve_workspace_repo(&home.to_string_lossy(), Some(&home)),
-            None
+            resolve_with_home("relative/dir", &home).as_deref(),
+            Some("dir")
         );
         assert_eq!(
-            resolve_workspace_repo(&repos.to_string_lossy(), Some(&home)),
-            None
+            normalize_fs_path(Path::new("../atlas/web")),
+            PathBuf::from("../atlas/web")
         );
         assert_eq!(
-            resolve_workspace_repo(&scratch.to_string_lossy(), Some(&home)).as_deref(),
+            normalize_fs_path(Path::new("../../a/../b")),
+            PathBuf::from("../../b")
+        );
+        assert_eq!(normalize_fs_path(Path::new("/..")), PathBuf::from("/"));
+        assert_eq!(resolve_with_home(&home.to_string_lossy(), &home), None);
+        assert_eq!(resolve_with_home(&repos.to_string_lossy(), &home), None);
+        assert_eq!(
+            resolve_with_home(&scratch.to_string_lossy(), &home).as_deref(),
             Some("scratch")
         );
         assert_eq!(
-            resolve_workspace_repo(&repo_a.to_string_lossy(), Some(&home)).as_deref(),
+            resolve_with_home(&repo_a.to_string_lossy(), &home).as_deref(),
             Some("alpha")
         );
 

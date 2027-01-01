@@ -50,30 +50,6 @@ pub fn resolve(path: &Path) -> Option<RepoIdentity> {
     Some(found)
 }
 
-#[must_use]
-pub fn is_static_generic_dir(path: &Path) -> bool {
-    let home = aclp_hooks::adapters::command::resolve_home(None);
-    aclp_hooks::adapters::command::is_static_generic_dir(path, home.as_deref())
-}
-
-#[must_use]
-pub fn is_generic_dir(path: &Path) -> bool {
-    let home = aclp_hooks::adapters::command::resolve_home(None);
-    aclp_hooks::adapters::command::is_generic_dir(path, home.as_deref())
-}
-
-#[must_use]
-pub fn canonical_name(path: &Path) -> Option<String> {
-    if is_static_generic_dir(path) {
-        return None;
-    }
-    let repo = resolve(path)?;
-    if is_static_generic_dir(&repo.root) {
-        return None;
-    }
-    aclp_hooks::adapters::command::path_basename(&repo.root.to_string_lossy())
-}
-
 fn discover(path: &Path) -> Option<RepoIdentity> {
     let (root, common) = aclp_hooks::adapters::command::git_common_dir(path)?;
     Some(RepoIdentity {
@@ -168,37 +144,6 @@ mod tests {
         assert_eq!(resolve(&repo), want);
         assert_eq!(resolve(&base), None);
         assert_eq!(resolve(Path::new("relative/dir")), None);
-        assert_eq!(canonical_name(&wt.join("src")).as_deref(), Some("repo"));
-        assert_eq!(canonical_name(&repo).as_deref(), Some("repo"));
-        assert_eq!(canonical_name(&base), None);
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn canonical_name_and_generic_dir_handle_nested_worktrees_and_multi_repo_parents() {
-        let base = std::env::temp_dir().join(format!("sa-gitrepo-gen-{}", uuid::Uuid::new_v4()));
-        let repos = base.join("repos");
-        let repo_a = repos.join("superaligned");
-        let repo_b = repos.join("second");
-        let wt = repos.join(".dk-squads-wt").join("END-5988");
-        let wt_git = repo_a.join(".git/worktrees/END-5988");
-        std::fs::create_dir_all(&wt_git).unwrap_or_else(|e| panic!("{e}"));
-        std::fs::create_dir_all(repo_a.join("apps/web")).unwrap_or_else(|e| panic!("{e}"));
-        std::fs::create_dir_all(repo_b.join(".git")).unwrap_or_else(|e| panic!("{e}"));
-        std::fs::create_dir_all(&wt).unwrap_or_else(|e| panic!("{e}"));
-        std::fs::write(wt_git.join("commondir"), "../..\n").unwrap_or_else(|e| panic!("{e}"));
-        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", wt_git.display()))
-            .unwrap_or_else(|e| panic!("{e}"));
-
-        assert!(is_generic_dir(Path::new("/tmp")));
-        assert!(is_generic_dir(Path::new("/var/tmp")));
-        assert!(is_generic_dir(&repos));
-        assert!(!is_generic_dir(&repo_a));
-        assert_eq!(
-            canonical_name(&repo_a.join("apps/web")).as_deref(),
-            Some("superaligned")
-        );
-        assert_eq!(canonical_name(&wt).as_deref(), Some("superaligned"));
         let _ = std::fs::remove_dir_all(&base);
     }
 
