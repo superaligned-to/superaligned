@@ -651,6 +651,9 @@ pub fn refresh_installed_hooks(sys: &Sys) -> RefreshReport {
 
     refresh_worker_server_entry(&env, &mut report);
 
+    let hook_binary_present = env.hook_binary_path().is_file();
+    let mut warned_missing_hook_binary = false;
+
     for &harness in &ALL_HARNESSES {
         if matches!(harness, HarnessId::Opencode | HarnessId::Openclaw) {
             continue;
@@ -663,6 +666,16 @@ pub fn refresh_installed_hooks(sys: &Sys) -> RefreshReport {
         }
         let p = plan(harness, &env, &opts);
         if !has_installed_hook(&p) {
+            continue;
+        }
+        if !hook_binary_present {
+            if !warned_missing_hook_binary {
+                report.warnings.push(format!(
+                    "warning: aclp-hook binary not found at {}; skipped refreshing harness hook configs",
+                    env.hook_binary_path().display()
+                ));
+                warned_missing_hook_binary = true;
+            }
             continue;
         }
         match install(&p) {
@@ -942,6 +955,11 @@ mod tests {
         let sys = temp_sys("refresh-hooks");
         let env = hook_env_from_sys(&sys);
 
+        let hook_bin = env.hook_binary_path();
+        std::fs::create_dir_all(hook_bin.parent().unwrap_or(Path::new(&sys.home)))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&hook_bin, b"").unwrap_or_else(|e| panic!("{e}"));
+
         let oc_plugin_path = Path::new(&sys.home)
             .join(".config")
             .join("opencode")
@@ -1093,6 +1111,95 @@ mod tests {
             std::fs::read_to_string(env.registry_path()).unwrap_or_default(),
             before
         );
+
+        let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[test]
+    fn refresh_installed_hooks_skips_hook_rewrites_when_hook_binary_is_missing() {
+        let sys = temp_sys("refresh-hooks-no-bin");
+        let env = hook_env_from_sys(&sys);
+        assert!(!env.hook_binary_path().is_file());
+
+        let oc_plugin_path = Path::new(&sys.home)
+            .join(".config")
+            .join("opencode")
+            .join("plugins")
+            .join("aclp.js");
+        let cur_oc = aclp_hooks::adapters::plugins::opencode_plugin_file(&HookRuntime::stable(
+            env.hook_binary_path().to_string_lossy().into_owned(),
+            mcp_binary_path(),
+        ));
+        let (oc_head, _) = cur_oc
+            .split_once("export default")
+            .unwrap_or_else(|| panic!("expected export default"));
+        std::fs::create_dir_all(oc_plugin_path.parent().unwrap_or(Path::new(&sys.home)))
+            .unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(&oc_plugin_path, format!("{oc_head}export default {{}};\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
+
+        let claude_settings = Path::new(&sys.home).join(".claude").join("settings.json");
+        std::fs::create_dir_all(claude_settings.parent().unwrap_or(Path::new(&sys.home)))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let legacy_claude = json!({
+            "hooks": {
+                "Stop": [
+                    { "hooks": [{ "type": "command", "command": "/usr/local/bin/superaligned hook claude-code Stop" }] }
+                ]
+            }
+        })
+        .to_string();
+        std::fs::write(&claude_settings, &legacy_claude).unwrap_or_else(|e| panic!("{e}"));
+
+        add_server(
+            &env,
+            ServerEntry {
+                name: "superaligned".to_owned(),
+                endpoint: "http://127.0.0.1:8788/aclp".to_owned(),
+                harnesses: HarnessScope::Only(vec![HarnessId::ClaudeCode]),
+                events: vec!["session.started".to_owned()],
+                requests: vec!["session.started".to_owned()],
+                auth: ServerAuth::None,
+                on_error: None,
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let report = refresh_installed_hooks(&sys);
+        assert!(
+            report.refreshed.iter().any(|l| l.contains("opencode")),
+            "{report:?}"
+        );
+        assert!(
+            report
+                .refreshed
+                .iter()
+                .any(|l| l.contains("aclp server (superaligned)")),
+            "{report:?}"
+        );
+        assert!(
+            !report.refreshed.iter().any(|l| l.contains("claude-code")),
+            "{report:?}"
+        );
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains("aclp-hook binary not found")),
+            "{report:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&claude_settings).unwrap_or_default(),
+            legacy_claude
+        );
+        assert_eq!(
+            std::fs::read_to_string(&oc_plugin_path).unwrap_or_default(),
+            cur_oc
+        );
+        let sa = find_server(&env, "superaligned")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .unwrap_or_else(|| panic!("expected superaligned server"));
+        assert!(sa.events.contains(&"workspace.changed".to_owned()));
 
         let _ = std::fs::remove_dir_all(&sys.home);
     }

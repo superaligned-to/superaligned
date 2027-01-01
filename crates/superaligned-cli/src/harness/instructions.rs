@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use superaligned_engine::core::compat::{Env, env_value_for};
 
@@ -640,19 +641,24 @@ pub fn installed(
     out
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefreshReport {
     pub refreshed: Vec<String>,
     pub warnings: Vec<String>,
 }
 
-fn read_if_exists(harness: &str, path: &str, warnings: &mut Vec<String>) -> Option<String> {
+fn read_if_exists(
+    harness: &str,
+    path: &str,
+    label: &str,
+    warnings: &mut Vec<String>,
+) -> Option<String> {
     match fs::read_to_string(path) {
         Ok(raw) => Some(raw),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => {
             warnings.push(format!(
-                "warning: could not read {harness} instructions at {path}: {e}"
+                "warning: could not read {harness} {label} at {path}: {e}"
             ));
             None
         }
@@ -667,7 +673,7 @@ fn refresh_managed_file(
     is_managed: impl FnOnce(&str) -> bool,
     report: &mut RefreshReport,
 ) {
-    let Some(raw) = read_if_exists(harness, path, &mut report.warnings) else {
+    let Some(raw) = read_if_exists(harness, path, label, &mut report.warnings) else {
         return;
     };
     if !is_managed(&raw) {
@@ -702,7 +708,8 @@ pub fn refresh_installed(home: &str, env: &Env) -> RefreshReport {
             continue;
         };
         match spec {
-            TargetSpec::StandaloneMarkdown { path } => {
+            TargetSpec::StandaloneMarkdown { path }
+            | TargetSpec::OpencodeRule { rule_md: path, .. } => {
                 refresh_managed_file(
                     harness,
                     &path,
@@ -743,24 +750,18 @@ pub fn refresh_installed(home: &str, env: &Env) -> RefreshReport {
                     &mut report,
                 );
             }
-            TargetSpec::OpencodeRule {
-                rule_md,
-                config_json: _,
-            } => {
-                refresh_managed_file(
-                    harness,
-                    &rule_md,
-                    &standalone,
-                    "instructions",
-                    |raw| raw.contains(MANAGED_HEADER),
-                    &mut report,
-                );
-            }
             TargetSpec::FencedMarkdown { path } => {
-                let Some(raw) = read_if_exists(harness, &path, &mut report.warnings) else {
+                let Some(raw) =
+                    read_if_exists(harness, &path, "instructions", &mut report.warnings)
+                else {
                     continue;
                 };
                 if !has_fenced_block(&raw) {
+                    if raw.contains(FENCE_START) || raw.contains(FENCE_END) {
+                        report.warnings.push(format!(
+                            "warning: skipped {harness} instructions at {path}: malformed superaligned fence markers"
+                        ));
+                    }
                     continue;
                 }
                 let merged = merge_fenced_block(&raw, &block);
@@ -1405,6 +1406,59 @@ mod tests {
         }
 
         let _ = crate::platform::set_mode(Path::new(&rules_dir), 0o755);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn refresh_installed_warns_without_modifying_malformed_fences() {
+        let home = temp_dir("malformed-fence");
+        let env = Env::default();
+
+        let codex_path = path_join(&[&home, ".codex", "AGENTS.md"]);
+        let orphaned = format!("# User Rules\n{FENCE_START}\nKeep me.\n");
+        write_file(&codex_path, &orphaned, 0o644).unwrap_or_else(|e| panic!("{e}"));
+
+        let goose_path = path_join(&[
+            &goose_config_dir_for(&home, &env, cfg!(windows)),
+            ".goosehints",
+        ]);
+        let reversed = format!("{FENCE_END}\n# Reversed\n{FENCE_START}\n");
+        write_file(&goose_path, &reversed, 0o644).unwrap_or_else(|e| panic!("{e}"));
+
+        let copilot_path = path_join(&[&home, ".copilot", "copilot-instructions.md"]);
+        let plain = "# Ordinary user file\n";
+        write_file(&copilot_path, plain, 0o644).unwrap_or_else(|e| panic!("{e}"));
+
+        let report = refresh_installed(&home, &env);
+        assert!(report.refreshed.is_empty(), "{report:?}");
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains("codex") && w.contains("malformed")),
+            "{report:?}"
+        );
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| w.contains("goose") && w.contains("malformed")),
+            "{report:?}"
+        );
+        assert!(
+            !report.warnings.iter().any(|w| w.contains("copilot-cli")),
+            "{report:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(&codex_path).unwrap_or_default(),
+            orphaned
+        );
+        assert_eq!(
+            fs::read_to_string(&goose_path).unwrap_or_default(),
+            reversed
+        );
+        assert_eq!(fs::read_to_string(&copilot_path).unwrap_or_default(), plain);
+
         let _ = fs::remove_dir_all(&home);
     }
 }

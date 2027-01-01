@@ -1370,3 +1370,113 @@ async fn update_refreshes_stale_rules_opencode_plugin_and_servers_json() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn update_uses_newly_installed_binary_for_refresh_only() {
+    let root = temp_dir("refresh-new-bin");
+    let home = root.join("home");
+    let bin_dir = root.join("bin");
+    fs::create_dir_all(&home).unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(&bin_dir).unwrap_or_else(|e| panic!("{e}"));
+
+    let main_bin = bin_dir.join("superaligned");
+    write_exec_script(&main_bin, "#!/bin/sh\necho \"superaligned 0.2.1\"\n");
+
+    let stage = root.join("stage-new");
+    fs::create_dir_all(&stage).unwrap_or_else(|e| panic!("{e}"));
+    write_exec_script(
+        &stage.join("superaligned"),
+        "#!/bin/sh\nif [ \"$1\" = \"update\" ] && [ \"$2\" = \"--refresh-only\" ] && [ \"$3\" = \"--json\" ]; then\n  echo '{\"refreshed\":[\"instructions (new-bin): /tmp/new\"],\"warnings\":[\"warning: from new binary\"]}'\n  exit 0\nfi\necho \"superaligned 0.9.7\"\n",
+    );
+    write_exec_script(
+        &stage.join("superaligned-worker"),
+        "#!/bin/sh\necho \"superaligned-worker 0.9.7\"\n",
+    );
+    write_exec_script(
+        &stage.join("aclp-hook"),
+        "#!/bin/sh\necho \"aclp-hook 0.9.7\"\n",
+    );
+    let archive = root.join("new-bin.tar.gz");
+    let status = crate::platform::command("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&stage)
+        .arg("superaligned")
+        .arg("superaligned-worker")
+        .arg("aclp-hook")
+        .status()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(status.success());
+    let archive_sha = sha256_file(&archive).unwrap_or_else(|e| panic!("{e}"));
+    let archive_bytes = fs::read(&archive).unwrap_or_else(|e| panic!("{e}"));
+
+    let target = host_target();
+    let (os, arch) = host_os_arch();
+    let archive_name = format!("superaligned-{target}.tar.gz");
+    let manifest = json!({
+        "version": "0.9.7",
+        "tag": "v0.9.7",
+        "assets": {
+            target: { "file": archive_name, "sha256": archive_sha }
+        }
+    })
+    .to_string();
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/latest.json".to_owned(),
+        (200, "application/json", manifest.into_bytes()),
+    );
+    routes.insert(
+        format!("/{archive_name}"),
+        (200, "application/gzip", archive_bytes),
+    );
+    let base_url = start_bytes_server(routes).await;
+    let sys = sys_for(&home, Some(&base_url));
+
+    let stale = format!(
+        "{}\n\n- Call `recall` (pass `workspace`).\n",
+        crate::harness::instructions::MANAGED_HEADER
+    );
+    let claude_rule = home.join(".claude/rules/superaligned.md");
+    fs::create_dir_all(claude_rule.parent().unwrap_or(&home)).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&claude_rule, &stale).unwrap_or_else(|e| panic!("{e}"));
+
+    let rt = UpdateRuntime {
+        current_version: "0.2.1".to_owned(),
+        exe: main_bin,
+        os,
+        arch,
+        github_api_url: format!("{base_url}/api"),
+        windows_rename_dance: false,
+        service_hook: ServiceHook::Stub(|| ServiceRestart::NotLoaded),
+    };
+
+    let res = run_update_with(&strs(&["--no-restart", "--json"]), None, &sys, &rt).await;
+    assert_eq!(res.exit_code, 0, "{:?}", res.err);
+    let doc: Value = serde_json::from_str(&res.out[0]).unwrap_or(Value::Null);
+    assert_eq!(
+        doc["refreshed"],
+        json!(["instructions (new-bin): /tmp/new"])
+    );
+    assert_eq!(doc["warning"], json!("warning: from new binary"));
+    assert_eq!(fs::read_to_string(&claude_rule).unwrap_or_default(), stale);
+
+    let direct = run_refresh_only(&sys, true);
+    assert_eq!(direct.exit_code, 0, "{:?}", direct.err);
+    let direct_doc: Value = serde_json::from_str(&direct.out[0]).unwrap_or(Value::Null);
+    assert!(
+        direct_doc["refreshed"].as_array().is_some_and(|a| a
+            .iter()
+            .any(|v| v.as_str().is_some_and(|s| s.contains("claude-code")))),
+        "{direct_doc}"
+    );
+    assert!(
+        fs::read_to_string(&claude_rule)
+            .unwrap_or_default()
+            .contains("pass the repository name as `project`")
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
