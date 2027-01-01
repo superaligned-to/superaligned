@@ -430,12 +430,61 @@ pub(crate) fn backup_jsonc(target: &str) -> Result<String, InstallError> {
     ))
 }
 
-fn apply_target(t: &InstallTarget) -> Result<Option<String>, InstallError> {
+fn ensure_codex_hooks_feature(raw: &str) -> Result<(String, String), InstallError> {
+    let mut doc: toml_edit::DocumentMut = raw.parse().map_err(|e: toml_edit::TomlError| {
+        InstallError(format!("could not update Codex [features] hooks: {e}"))
+    })?;
+    if let Some(features_item) = doc.get_mut("features") {
+        let Some(features) = features_item.as_table_like_mut() else {
+            return Ok((
+                raw.to_owned(),
+                "warning: Codex `features` is not a table and was left unchanged; run `codex features enable hooks` and approve hooks via /hooks before they run.".to_owned(),
+            ));
+        };
+        if let Some(hooks_item) = features.get("hooks") {
+            return match hooks_item.as_bool() {
+                Some(true) => Ok((
+                    raw.to_owned(),
+                    "Codex [features] hooks = true is enabled; run /hooks in Codex to review and approve hooks before they run.".to_owned(),
+                )),
+                Some(false) => Ok((
+                    raw.to_owned(),
+                    "warning: Codex [features] hooks is explicitly set to false and was left unchanged; run `codex features enable hooks` and approve hooks via /hooks to enable them.".to_owned(),
+                )),
+                None => Ok((
+                    raw.to_owned(),
+                    "warning: Codex [features] hooks is not a boolean and was left unchanged; run `codex features enable hooks` and approve hooks via /hooks to enable them.".to_owned(),
+                )),
+            };
+        }
+        features.insert("hooks", toml_edit::value(true));
+        return Ok((
+            doc.to_string(),
+            "enabled [features] hooks = true in Codex config; run /hooks in Codex to review and approve hooks before they run.".to_owned(),
+        ));
+    }
+    let mut features = toml_edit::Table::new();
+    features.insert("hooks", toml_edit::value(true));
+    doc.insert("features", toml_edit::Item::Table(features));
+    Ok((
+        doc.to_string(),
+        "enabled [features] hooks = true in Codex config; run /hooks in Codex to review and approve hooks before they run.".to_owned(),
+    ))
+}
+
+fn apply_target(t: &InstallTarget, harness: &str) -> Result<Option<String>, InstallError> {
     let key = match t.merge {
         Merge::Toml(key) => {
-            let out = merge_toml_mcp(&t.path, &t.contents, key)?;
+            let mut out = merge_toml_mcp(&t.path, &t.contents, key)?;
+            let note = if harness == "codex" {
+                let (updated, codex_note) = ensure_codex_hooks_feature(&out)?;
+                out = updated;
+                Some(codex_note)
+            } else {
+                None
+            };
             write_atomic(&t.path, &out, t.mode)?;
-            return Ok(None);
+            return Ok(note);
         }
         Merge::Yaml(key) => {
             let out = merge_yaml_doc(&t.path, &t.contents, key)?;
@@ -472,7 +521,7 @@ pub fn apply(plan: &InstallPlan) -> Result<ApplyResult, InstallError> {
     let mut written = Vec::new();
     let mut notes = Vec::new();
     for t in &plan.targets {
-        if let Some(n) = apply_target(t)? {
+        if let Some(n) = apply_target(t, &plan.harness)? {
             notes.push(n);
         }
         written.push(t.path.clone());
@@ -1178,5 +1227,99 @@ mod tests {
         assert_eq!(doc["theme"], "dark");
         assert!(doc["mcpServers"]["superaligned"].is_object(), "{doc}");
         assert_eq!(crate::platform::mode(Path::new(&real)), Some(0o600));
+    }
+
+    #[test]
+    fn codex_hooks_feature_is_inserted_idempotently_and_preserves_comments() {
+        let raw = "# my codex config\nmodel = \"o3\"\n\n[mcp_servers.superaligned]\nurl = \"http://127.0.0.1:8787/mcp?tools=core\"\n";
+        let (updated, note) = ensure_codex_hooks_feature(raw).unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            updated.starts_with("# my codex config\nmodel = \"o3\"\n"),
+            "{updated}"
+        );
+        assert!(note.contains("[features] hooks = true"), "{note}");
+        assert!(note.contains("/hooks"), "{note}");
+        let doc =
+            superaligned_engine::core::toml_json::parse(&updated).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc["features"]["hooks"], true);
+
+        let (again, note_again) =
+            ensure_codex_hooks_feature(&updated).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(again, updated);
+        assert!(
+            note_again.contains("[features] hooks = true"),
+            "{note_again}"
+        );
+        assert!(note_again.contains("/hooks"), "{note_again}");
+    }
+
+    #[test]
+    fn codex_hooks_feature_preserves_existing_features_and_respects_explicit_false() {
+        let with_other = "# keep\n[features]\nshell_tool = true\n";
+        let (updated, note) =
+            ensure_codex_hooks_feature(with_other).unwrap_or_else(|e| panic!("{e}"));
+        assert!(updated.starts_with("# keep\n"), "{updated}");
+        assert!(note.contains("/hooks"), "{note}");
+        let doc =
+            superaligned_engine::core::toml_json::parse(&updated).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc["features"]["shell_tool"], true);
+        assert_eq!(doc["features"]["hooks"], true);
+
+        let disabled = "# keep\n[features]\nhooks = false\n";
+        let (kept, warn) = ensure_codex_hooks_feature(disabled).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(kept, disabled);
+        assert!(warn.contains("codex features enable hooks"), "{warn}");
+        assert!(warn.contains("/hooks"), "{warn}");
+    }
+
+    #[test]
+    fn codex_apply_sets_features_hooks_without_touching_plasma() {
+        let h = Home::new();
+        let env = Env::default();
+        let codex_path = PathBuf::from(mcp_config_path_in("codex", &h.s(), &env));
+        let _ = fs::create_dir_all(codex_path.parent().unwrap_or(Path::new(".")));
+        let _ = fs::write(&codex_path, "# codex\nmodel = \"o3\"\n");
+
+        let codex_res = connect(
+            &InstallOpts {
+                harness: "codex".to_owned(),
+                url: "http://127.0.0.1:8787".to_owned(),
+                token: None,
+                home: h.s(),
+            },
+            &env,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let codex_raw = fs::read_to_string(&codex_path).unwrap_or_default();
+        let codex_doc = superaligned_engine::core::toml_json::parse(&codex_raw)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(codex_doc["features"]["hooks"], true);
+        assert!(
+            codex_res
+                .notes
+                .iter()
+                .any(|n| n.contains("[features] hooks = true") && n.contains("/hooks")),
+            "{:?}",
+            codex_res.notes
+        );
+
+        let plasma_res = connect(
+            &InstallOpts {
+                harness: "plasma".to_owned(),
+                url: "http://127.0.0.1:8787".to_owned(),
+                token: None,
+                home: h.s(),
+            },
+            &env,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let plasma_path = mcp_config_path_in("plasma", &h.s(), &env);
+        let plasma_raw = fs::read_to_string(&plasma_path).unwrap_or_default();
+        assert!(!plasma_raw.contains("[features]"), "{plasma_raw}");
+        assert!(
+            !plasma_res.notes.iter().any(|n| n.contains("features")),
+            "{:?}",
+            plasma_res.notes
+        );
     }
 }

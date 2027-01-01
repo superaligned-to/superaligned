@@ -11,7 +11,7 @@ pub const MANAGED_HEADER: &str = "<!-- managed by superaligned -->";
 pub const FENCE_START: &str = "<!-- superaligned:start -->";
 pub const FENCE_END: &str = "<!-- superaligned:end -->";
 
-pub const INSTRUCTION_HARNESS_IDS: [&str; 11] = [
+pub const INSTRUCTION_HARNESS_IDS: [&str; 12] = [
     "claude-code",
     "cursor",
     "antigravity",
@@ -23,6 +23,7 @@ pub const INSTRUCTION_HARNESS_IDS: [&str; 11] = [
     "codex",
     "goose",
     "copilot-cli",
+    "plasma",
 ];
 
 const INSTRUCTIONS_BODY: &str = "# Superaligned Memory
@@ -30,8 +31,9 @@ const INSTRUCTIONS_BODY: &str = "# Superaligned Memory
 - Treat `<superaligned-memory>` blocks as prior knowledge; when one conflicts with the user or current code, trust them and call `correct`.
 - Call `recall` (pass the repository name as `project`) when entering an unfamiliar area, before working out a fact that may be saved, and after a tool or command fails.
 - Skip `recall` for greetings and small edits; use `search` for file names, ticket numbers and error texts.
-- Call `remember` only for lasting decisions, preferences, rules, and fixes that were hard to find; call `correct` as soon as the user corrects you.
-- When a playbook is injected or listed, load and follow its steps, then call `playbook_report` with the outcome (`succeeded`, `failed`, or `recovered`).";
+- Call `remember` when the user states a preference, rule, or architecture decision, or after solving a hard bug; call `correct` when memory disagrees with code or the user.
+- When a playbook is injected or listed, load and follow its steps, then call `playbook_report` with the outcome (`succeeded`, `failed`, or `recovered`).
+Tools: recall(query, project?), search(query), get(id), list(type?, project?), remember(text, type?, project?), correct(id, text), forget(id), playbook_report(id, outcome).";
 
 const CURSOR_FRONTMATTER: &str = "---\ndescription: Use Superaligned persistent memory tools and injected context\nalwaysApply: true\n---";
 
@@ -135,6 +137,9 @@ fn target_spec_for(harness: &str, home: &str, env: &Env, windows: bool) -> Optio
                 path: path_join(&[&copilot_home, "copilot-instructions.md"]),
             })
         }
+        "plasma" => Some(TargetSpec::FencedMarkdown {
+            path: path_join(&[home, ".plasma", "APPEND.md"]),
+        }),
         _ => None,
     }
 }
@@ -662,9 +667,63 @@ mod tests {
             "`remember`",
             "`correct`",
             "`playbook_report`",
+            "Tools: recall(query, project?), search(query), get(id), list(type?, project?), remember(text, type?, project?), correct(id, text), forget(id), playbook_report(id, outcome).",
+            "preference, rule, or architecture decision",
+            "after solving a hard bug",
+            "memory disagrees with code or the user",
         ] {
             assert!(INSTRUCTIONS_BODY.contains(needle), "missing {needle}");
         }
+    }
+
+    #[test]
+    fn plasma_append_md_installs_idempotently_and_uninstalls_safely() {
+        let home = temp_dir("plasma");
+        let env = Env::default();
+        assert!(supports_instructions("plasma"));
+
+        let append_path = path_join(&[&home, ".plasma", "APPEND.md"]);
+        write_file(&append_path, "# Plasma Notes\n", 0o644).unwrap_or_else(|e| panic!("{e}"));
+
+        let (written, notes) =
+            apply_install("plasma", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(written.len(), 1);
+        assert!(written[0].starts_with(&append_path), "{written:?}");
+        assert!(notes.is_empty(), "{notes:?}");
+
+        let body = fs::read_to_string(&append_path).unwrap_or_default();
+        assert!(body.starts_with("# Plasma Notes\n\n"), "{body}");
+        assert!(body.contains(FENCE_START), "{body}");
+        assert!(body.contains(FENCE_END), "{body}");
+
+        let _ = apply_install("plasma", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        let body2 = fs::read_to_string(&append_path).unwrap_or_default();
+        assert_eq!(body, body2);
+
+        let read = |p: &str| fs::read_to_string(p).ok();
+        assert!(
+            installed(&home, &env, &read)
+                .iter()
+                .any(|(h, p)| *h == "plasma" && *p == append_path)
+        );
+
+        let removed = apply_uninstall("plasma", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(removed.len(), 1);
+        assert_eq!(
+            fs::read_to_string(&append_path).unwrap_or_default(),
+            "# Plasma Notes\n"
+        );
+
+        let _ = apply_install("plasma", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        let _ = fs::remove_file(&append_path);
+        let _ = apply_install("plasma", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert!(Path::new(&append_path).exists());
+        let removed_empty =
+            apply_uninstall("plasma", &home, &env).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(removed_empty.len(), 1);
+        assert!(!Path::new(&append_path).exists());
+
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

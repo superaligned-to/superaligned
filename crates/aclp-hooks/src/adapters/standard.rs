@@ -236,7 +236,9 @@ pub static CODEX: HookAdapter = HookAdapter {
     normalize: claude_input,
     usage: Some(codex_turn_usage),
     render_fn: render_standard,
-    notes: &["Codex asks you to review and trust new hooks (/hooks) before they run."],
+    notes: &[
+        "Codex requires [features] hooks = true (or `codex features enable hooks`) in ~/.codex/config.toml and interactive /hooks review/trust approval before hooks run.",
+    ],
 };
 
 pub static DEVIN_CLI: HookAdapter = HookAdapter {
