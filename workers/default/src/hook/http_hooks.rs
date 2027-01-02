@@ -706,13 +706,15 @@ async fn handle_native_hook(
             }
             AclpEvent::ToolFinished(params) => {
                 hooks.set_session_harness(&params.session_id, harness);
-                let reply = hooks.on_tool_finished(
-                    params,
-                    workspace.clone(),
-                    scope.clone(),
-                    allow_tool_drain,
-                    allow_curate,
-                );
+                let reply = hooks
+                    .on_tool_finished(
+                        params,
+                        workspace.clone(),
+                        scope.clone(),
+                        allow_tool_drain,
+                        allow_curate,
+                    )
+                    .await;
                 outcome
                     .context
                     .extend(reply.context.into_iter().map(|c| c.content));

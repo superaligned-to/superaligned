@@ -9,6 +9,8 @@ const MAX_DELIVERED_PLAYBOOKS: usize = 64;
 const MAX_DELIVERED_SUMMARY_CHARS: usize = 240;
 const MAX_RECENT_CONTEXT: usize = 6;
 const MAX_RECENT_CONTEXT_CHARS: usize = 400;
+const MAX_ERROR_SIGNATURES: usize = 128;
+const MAX_PENDING_FAILURE_RECALLS: usize = 16;
 pub(super) const CLEARLY_HIGHER_SCORE_RATIO: f64 = 1.25;
 
 const FILLER: [&str; 36] = [
@@ -647,6 +649,177 @@ pub(super) fn prompt_hash(prompt: &str) -> u64 {
     h.finish()
 }
 
+fn is_uuid_token(tok: &str) -> bool {
+    let mut parts = tok.split('-');
+    let lens = [8usize, 4, 4, 4, 12];
+    for len in lens {
+        let Some(part) = parts.next() else {
+            return false;
+        };
+        if part.len() != len || !part.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return false;
+        }
+    }
+    parts.next().is_none()
+}
+
+fn is_hex_hash_token(tok: &str) -> bool {
+    if let Some(rest) = tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X")) {
+        return !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    tok.len() >= 8
+        && tok.bytes().all(|b| b.is_ascii_hexdigit())
+        && tok.bytes().any(|b| b.is_ascii_digit())
+}
+
+fn is_timestamp_token(tok: &str) -> bool {
+    let b = tok.as_bytes();
+    if b.len() >= 19
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && matches!(b[10], b'T' | b't' | b' ')
+        && b[13] == b':'
+        && b[16] == b':'
+        && b[0..4].iter().all(u8::is_ascii_digit)
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[8..10].iter().all(u8::is_ascii_digit)
+        && b[11..13].iter().all(u8::is_ascii_digit)
+        && b[14..16].iter().all(u8::is_ascii_digit)
+        && b[17..19].iter().all(u8::is_ascii_digit)
+    {
+        return true;
+    }
+    b.len() >= 8
+        && b[2] == b':'
+        && b[5] == b':'
+        && b[0..2].iter().all(u8::is_ascii_digit)
+        && b[3..5].iter().all(u8::is_ascii_digit)
+        && b[6..8].iter().all(u8::is_ascii_digit)
+}
+
+fn is_date_token(tok: &str) -> bool {
+    let b = tok.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[0..4].iter().all(u8::is_ascii_digit)
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[8..10].iter().all(u8::is_ascii_digit)
+}
+
+fn is_duration_token(tok: &str) -> bool {
+    let lower = tok.to_ascii_lowercase();
+    for suffix in ["ns", "us", "µs", "ms", "s", "m", "h"] {
+        if let Some(prefix) = lower.strip_suffix(suffix)
+            && !prefix.is_empty()
+            && prefix.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            && prefix.bytes().any(|b| b.is_ascii_digit())
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn strip_line_col(tok: &str) -> &str {
+    let mut cur = tok;
+    for _ in 0..2 {
+        if let Some((head, tail)) = cur.rsplit_once(':')
+            && !head.is_empty()
+            && !tail.is_empty()
+            && tail.bytes().all(|b| b.is_ascii_digit())
+        {
+            cur = head;
+        } else {
+            break;
+        }
+    }
+    cur
+}
+
+fn normalize_error_value(trimmed: &str) -> String {
+    if is_timestamp_token(trimmed) || is_date_token(trimmed) {
+        return "<ts>".to_owned();
+    }
+    if is_uuid_token(trimmed) {
+        return "<uuid>".to_owned();
+    }
+    if is_hex_hash_token(trimmed) {
+        return "<hash>".to_owned();
+    }
+    if is_duration_token(trimmed) {
+        return "<num>".to_owned();
+    }
+    let no_line = strip_line_col(trimmed);
+    let collapsed = if no_line.contains('/') || no_line.contains('\\') {
+        base(no_line).unwrap_or(no_line)
+    } else {
+        no_line
+    };
+    if collapsed.len() >= 2 && collapsed.bytes().all(|b| b.is_ascii_digit()) {
+        return "<num>".to_owned();
+    }
+    if is_uuid_token(collapsed) {
+        return "<uuid>".to_owned();
+    }
+    if is_hex_hash_token(collapsed) {
+        return "<hash>".to_owned();
+    }
+    collapsed.to_ascii_lowercase()
+}
+
+fn normalize_error_token(raw: &str) -> String {
+    let trimmed = raw.trim_matches(|c: char| {
+        matches!(
+            c,
+            '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '"' | '\'' | '`'
+        )
+    });
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if let Some((k, v)) = trimmed.split_once('=')
+        && !k.is_empty()
+        && !v.is_empty()
+    {
+        return format!("{}={}", k.to_ascii_lowercase(), normalize_error_value(v));
+    }
+    normalize_error_value(trimmed)
+}
+
+#[must_use]
+pub(super) fn error_signature(tool: &str, error: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let scrubbed = crate::scrub::scrub_text(error);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    tool.trim().to_ascii_lowercase().hash(&mut h);
+    '\n'.hash(&mut h);
+    let mut first = true;
+    for tok in scrubbed.split_whitespace().take(64) {
+        let norm = normalize_error_token(tok);
+        if norm.is_empty() {
+            continue;
+        }
+        if !first {
+            ' '.hash(&mut h);
+        }
+        norm.hash(&mut h);
+        first = false;
+    }
+    h.finish()
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct PendingFailureItem {
+    pub item: superaligned::aclp::ContextItem,
+    pub is_playbook: bool,
+    pub fingerprint: u64,
+    pub score: Option<f64>,
+    pub summary: Option<String>,
+    pub scope: crate::curator::CuratorScope,
+    pub space: Option<String>,
+}
+
 #[derive(Default)]
 struct Session {
     workspace: Option<Workspace>,
@@ -658,6 +831,9 @@ struct Session {
     turn: u64,
     injected: HashMap<String, Injected>,
     injected_order: VecDeque<String>,
+    error_signatures: HashSet<u64>,
+    error_signature_order: VecDeque<u64>,
+    pending_failure_recalls: VecDeque<PendingFailureItem>,
     delivered_playbook_ids: Vec<String>,
     delivered_playbook_summaries: Vec<String>,
     has_tool_failure: bool,
@@ -1061,11 +1237,78 @@ impl Sessions {
             .is_some_and(|s| s.has_tool_failure)
     }
 
+    pub(super) fn record_error_signature(&self, session: &str, sig: u64) -> bool {
+        self.with(session, |s| {
+            if s.error_signatures.contains(&sig) {
+                return false;
+            }
+            while s.error_signature_order.len() >= MAX_ERROR_SIGNATURES {
+                if let Some(evicted) = s.error_signature_order.pop_front() {
+                    s.error_signatures.remove(&evicted);
+                }
+            }
+            s.error_signatures.insert(sig);
+            s.error_signature_order.push_back(sig);
+            true
+        })
+    }
+
+    pub(super) fn queue_pending_failure_recalls(
+        &self,
+        session: &str,
+        items: impl IntoIterator<Item = PendingFailureItem>,
+    ) {
+        self.with(session, |s| {
+            for entry in items {
+                if let Some(id) = entry.item.id.as_deref() {
+                    s.pending_failure_recalls.retain(|existing| {
+                        !(existing.is_playbook == entry.is_playbook
+                            && existing.item.id.as_deref() == Some(id))
+                    });
+                }
+                while s.pending_failure_recalls.len() >= MAX_PENDING_FAILURE_RECALLS {
+                    s.pending_failure_recalls.pop_front();
+                }
+                s.pending_failure_recalls.push_back(entry);
+            }
+        });
+    }
+
+    pub(super) fn drain_pending_failure_recalls(
+        &self,
+        session: &str,
+        current_scope: &crate::curator::CuratorScope,
+        current_space: Option<&str>,
+    ) -> Vec<PendingFailureItem> {
+        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(s) = map.get_mut(session) else {
+            return Vec::new();
+        };
+        std::mem::take(&mut s.pending_failure_recalls)
+            .into_iter()
+            .filter(|entry| {
+                entry.scope == *current_scope && entry.space.as_deref() == current_space
+            })
+            .collect()
+    }
+
+    pub(super) fn clear_failure_state(&self, session: &str) {
+        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(s) = map.get_mut(session) {
+            s.error_signatures.clear();
+            s.error_signature_order.clear();
+            s.pending_failure_recalls.clear();
+        }
+    }
+
     pub(super) fn clear_injected(&self, session: &str) {
         let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(s) = map.get_mut(session) {
             s.injected.clear();
             s.injected_order.clear();
+            s.error_signatures.clear();
+            s.error_signature_order.clear();
+            s.pending_failure_recalls.clear();
             s.oriented = false;
         }
     }
@@ -2011,5 +2254,107 @@ mod tests {
         .unwrap_or_else(|| panic!("expected scope"));
         assert!(!child_evt.is_subagent);
         assert_eq!(child_evt.agent_type.as_deref(), Some("reviewer"));
+    }
+
+    #[test]
+    fn error_signature_normalizes_volatiles_and_is_bounded_per_session() {
+        let s1 = error_signature(
+            "Bash",
+            "2026-11-22T19:44:22Z failed at /tmp/run-1111/build.rs:12:4 after 120ms id=a1b2c3d4-e5f6-7890-abcd-ef1234567890 sha=deadbeef0123",
+        );
+        let s2 = error_signature(
+            "bash",
+            "2026-11-23T08:01:02Z failed at /tmp/run-2222/build.rs:99:18 after 45ms id=11111111-2222-3333-4444-555555555555 sha=0x99887766",
+        );
+        let s3 = error_signature("bash", "error[E0308]: mismatched types in src/lib.rs");
+        let s4 = error_signature("bash", "error[E0425]: cannot find value in src/lib.rs");
+        assert_eq!(s1, s2);
+        assert_ne!(s1, s3);
+        assert_ne!(s3, s4);
+
+        let sessions = Sessions::default();
+        assert!(sessions.record_error_signature("s1", s1));
+        assert!(!sessions.record_error_signature("s1", s2));
+        assert!(sessions.record_error_signature("s2", s1));
+        for i in 0..MAX_ERROR_SIGNATURES {
+            let _ = sessions.record_error_signature("s1", i as u64 + 1);
+        }
+        assert!(sessions.record_error_signature("s1", s1));
+        sessions.clear_injected("s1");
+        assert!(sessions.record_error_signature("s1", 1));
+    }
+
+    #[test]
+    fn pending_failure_queue_checks_scope_space_bounds_and_clears() {
+        let sessions = Sessions::default();
+        let scope_a = crate::curator::CuratorScope {
+            graph: "g1".to_owned(),
+            workspace: Some("alpha".to_owned()),
+            isolated_group_ws: None,
+        };
+        let scope_b = crate::curator::CuratorScope {
+            graph: "g1".to_owned(),
+            workspace: Some("beta".to_owned()),
+            isolated_group_ws: None,
+        };
+        let make = |id: &str, scope: &crate::curator::CuratorScope, space: Option<&str>| {
+            PendingFailureItem {
+                item: superaligned::aclp::ContextItem::with_id(id.to_owned(), format!("hint {id}")),
+                is_playbook: false,
+                fingerprint: 1,
+                score: Some(1.0),
+                summary: None,
+                scope: scope.clone(),
+                space: space.map(str::to_owned),
+            }
+        };
+
+        sessions.queue_pending_failure_recalls(
+            "s1",
+            (0..(MAX_PENDING_FAILURE_RECALLS + 4)).map(|i| make(&format!("m{i}"), &scope_a, None)),
+        );
+        let drained = sessions.drain_pending_failure_recalls("s1", &scope_a, None);
+        assert_eq!(drained.len(), MAX_PENDING_FAILURE_RECALLS);
+        assert_eq!(drained[0].item.id.as_deref(), Some("m4"));
+        assert!(
+            sessions
+                .drain_pending_failure_recalls("s1", &scope_a, None)
+                .is_empty()
+        );
+
+        sessions.queue_pending_failure_recalls("s1", [make("m-a", &scope_a, Some("team"))]);
+        assert!(
+            sessions
+                .drain_pending_failure_recalls("s1", &scope_b, Some("team"))
+                .is_empty()
+        );
+
+        sessions.queue_pending_failure_recalls("s1", [make("m-sp", &scope_a, Some("team"))]);
+        assert!(
+            sessions
+                .drain_pending_failure_recalls("s1", &scope_a, Some("other"))
+                .is_empty()
+        );
+
+        sessions.queue_pending_failure_recalls("s1", [make("m-clr", &scope_a, None)]);
+        sessions.clear_injected("s1");
+        assert!(
+            sessions
+                .drain_pending_failure_recalls("s1", &scope_a, None)
+                .is_empty()
+        );
+
+        sessions.queue_pending_failure_recalls("s1", [make("m-end", &scope_a, None)]);
+        sessions.end("s1");
+        assert!(
+            sessions
+                .drain_pending_failure_recalls("s1", &scope_a, None)
+                .is_empty()
+        );
+
+        sessions.queue_pending_failure_recalls("s1", [make("m-dup", &scope_a, None)]);
+        sessions.queue_pending_failure_recalls("s1", [make("m-dup", &scope_a, None)]);
+        let deduped = sessions.drain_pending_failure_recalls("s1", &scope_a, None);
+        assert_eq!(deduped.len(), 1);
     }
 }
