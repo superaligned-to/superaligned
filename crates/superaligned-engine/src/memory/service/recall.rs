@@ -89,6 +89,8 @@ pub struct RecalledMemory {
     pub code_paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub code_symbols: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 fn relation_json(rel: &RecalledRelation) -> Value {
@@ -157,6 +159,9 @@ fn recalled_memory_json(mem: &RecalledMemory) -> Value {
                 Value::Array(v.iter().cloned().map(Value::String).collect()),
             );
         }
+    }
+    if mem.pinned {
+        fields.insert("pinned".to_owned(), Value::Bool(true));
     }
     Value::Object(fields)
 }
@@ -691,6 +696,7 @@ pub async fn recall<S: StorageLike + 'static>(
                     relations: result.relations.get(&m.id).cloned().unwrap_or_default(),
                     code_paths: anchors.paths,
                     code_symbols: anchors.symbols,
+                    pinned: file.frontmatter.get("pinned") == Some(&Value::Bool(true)),
                 })
             })
             .collect()

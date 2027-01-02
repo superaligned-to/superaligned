@@ -595,6 +595,74 @@ async fn doctor_report_surfaces_health_passthrough_and_failed_spool_warnings() {
     let _ = std::fs::remove_dir_all(&sys.home);
 }
 
+#[tokio::test]
+async fn ignored_memories_surface_offline_in_worker_status_and_doctor() {
+    let sys = temp_sys("ignored-memories");
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    let state_dir = sa_dir.join("worker");
+    std::fs::create_dir_all(&state_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        "server_url = \"http://127.0.0.1:8787\"\naclp_port = 1\nprovider = \"passthrough\"\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let now = chrono::Utc::now().timestamp();
+    let payload = serde_json::json!({
+        "items": {
+            "m-noise": {
+                "injected_count": 25,
+                "used_count": 0,
+                "cooldown_started_at": now,
+                "label": "unused global rule",
+                "workspace": "billing",
+                "pinned": false
+            },
+            "m-pin": {
+                "injected_count": 50,
+                "used_count": 0,
+                "cooldown_started_at": now,
+                "label": "pinned rule",
+                "workspace": null,
+                "pinned": true
+            }
+        }
+    });
+    std::fs::write(
+        state_dir.join("usefulness.json"),
+        serde_json::to_string(&payload).unwrap_or_else(|e| panic!("{e}")),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let verbose = run_worker(&["status".to_owned(), "--verbose".to_owned()], None, &sys).await;
+    assert_eq!(verbose.exit_code, 0, "{:?}", verbose.err);
+    let verbose_text = verbose.out.join("\n");
+    assert!(verbose_text.contains("ignored memories:"), "{verbose_text}");
+    assert!(verbose_text.contains("m-noise"), "{verbose_text}");
+    assert!(verbose_text.contains("25x injected"), "{verbose_text}");
+    assert!(!verbose_text.contains("m-pin"), "{verbose_text}");
+
+    let as_json = run_worker(&["status".to_owned(), "--json".to_owned()], None, &sys).await;
+    assert_eq!(as_json.exit_code, 0, "{:?}", as_json.err);
+    let doc: serde_json::Value =
+        serde_json::from_str(&as_json.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+    let items = doc["ignored_memories"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected ignored_memories: {doc}"));
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["id"], "m-noise");
+    assert_eq!(items[0]["cooling_down"], true);
+
+    let doc_lines = doctor_report_in(&sys.home, &sys.env).await;
+    assert!(
+        doc_lines
+            .iter()
+            .any(|l| l.contains("chronically ignored memory")),
+        "{doc_lines:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
 #[test]
 fn version_mismatch_warning_fires_only_when_versions_differ() {
     assert_eq!(

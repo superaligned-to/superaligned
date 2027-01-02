@@ -1263,3 +1263,18 @@ async fn doctor_fix_preserves_self_hosted_key_and_respects_env_url_precedence() 
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn doctor_classifies_chronically_ignored_warning_as_warn() {
+    let mut output = DoctorOutput::new();
+    output.push_legacy_out([
+        "worker: warning: 2 chronically ignored memory(ies) with 0 reuse (run `superaligned status --verbose` to inspect)".to_owned(),
+    ]);
+    let res = output.into_command_result(Vec::new(), true);
+    assert_eq!(res.exit_code, 0);
+    let doc: serde_json::Value =
+        serde_json::from_str(&res.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(doc["checks"][0]["name"], "ignored_memories");
+    assert_eq!(doc["checks"][0]["status"], "warn");
+    assert_eq!(doc["warnings"].as_array().map(Vec::len), Some(1));
+}

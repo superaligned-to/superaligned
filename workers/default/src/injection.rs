@@ -86,6 +86,7 @@ impl DropReason {
 pub struct Injection {
     items: Vec<InjectedItem>,
     dropped: BTreeMap<(ItemKind, DropReason), Vec<String>>,
+    pinned_ids: HashSet<String>,
     degraded: bool,
     recall_ms: Option<u64>,
 }
@@ -125,6 +126,16 @@ impl Injection {
     #[must_use]
     pub fn delivered(&self) -> &[InjectedItem] {
         &self.items
+    }
+
+    pub fn mark_pinned(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.pinned_ids
+            .extend(ids.into_iter().filter(|id| !id.trim().is_empty()));
+    }
+
+    #[must_use]
+    pub fn pinned_ids(&self) -> &HashSet<String> {
+        &self.pinned_ids
     }
 
     pub fn drop_ids(

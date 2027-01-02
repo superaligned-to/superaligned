@@ -794,6 +794,9 @@ async fn handle_native_hook(
 fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
     let stats = hooks.buf.stats();
     let curator = hooks.curator.metrics_snapshot();
+    let ignored_memories = hooks
+        .usefulness
+        .top_ignored(10, crate::usefulness::now_secs());
     json_response(
         StatusCode::OK,
         &json!({
@@ -806,6 +809,7 @@ fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
             "spool_turns": stats.spool_turns,
             "failed_turns": stats.failed_turns,
             "recall_failures": hooks.recent_recall_failures(None),
+            "ignored_memories": ignored_memories,
             "features": {
                 "curator": curator.mode,
                 "mid_turn_injection": hooks.meta.mid_turn_injection,
@@ -1374,5 +1378,56 @@ mod tests {
             }
             other => panic!("expected ToolFinished, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn healthz_exposes_canonical_ignored_memories_array() {
+        let dir = std::env::temp_dir().join(format!(
+            "sa-healthz-ignored-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let (hooks, _) = super::super::tests::make_test_hooks(&dir);
+        let now = crate::usefulness::now_secs();
+        let items = vec![crate::injection::InjectedItem {
+            id: "m-ign".to_owned(),
+            kind: crate::injection::ItemKind::Memory,
+            tokens: 4,
+            content: "noisy content".to_owned(),
+        }];
+        for i in 0..crate::usefulness::IGNORED_MIN_INJECTIONS {
+            hooks.usefulness.record_injected_with_meta(
+                &format!("hz-{i}"),
+                &items,
+                Some("ops"),
+                &std::collections::HashSet::new(),
+                now,
+            );
+        }
+        let resp = handle_healthz(&hooks);
+        assert_eq!(resp.status(), StatusCode::OK);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap_or_else(|e| panic!("{e}"));
+        let body = rt
+            .block_on(resp.into_body().collect())
+            .unwrap_or_else(|e| panic!("{e}"))
+            .to_bytes();
+        let parsed: Value = serde_json::from_slice(&body).unwrap_or_else(|e| panic!("{e}"));
+        let arr = parsed["ignored_memories"]
+            .as_array()
+            .unwrap_or_else(|| panic!("expected ignored_memories array: {parsed}"));
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["id"], "m-ign");
+        assert_eq!(arr[0]["label"], "noisy content");
+        assert_eq!(
+            arr[0]["injected_count"],
+            crate::usefulness::IGNORED_MIN_INJECTIONS
+        );
+        assert_eq!(arr[0]["used_count"], 0);
+        assert_eq!(arr[0]["workspace"], "ops");
+        assert_eq!(arr[0]["cooling_down"], true);
+        assert_eq!(arr[0]["penalty_factor"], 0.25);
+        assert_eq!(arr[0]["pinned"], false);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

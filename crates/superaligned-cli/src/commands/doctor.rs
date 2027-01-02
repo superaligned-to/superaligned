@@ -257,6 +257,8 @@ fn classify_legacy_check(line: &str, status: &'static str) -> DoctorCheck {
         "spool_stalled"
     } else if lower.contains("embeddings fallback warning") {
         "worker_embeddings"
+    } else if lower.contains("chronically ignored") {
+        "ignored_memories"
     } else if lower.starts_with("storage:") {
         "storage"
     } else if lower.starts_with("server:") {

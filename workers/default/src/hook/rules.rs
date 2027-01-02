@@ -173,6 +173,7 @@ fn rule_of(node: GraphNodeRecord, reader: Reader<'_>) -> Option<Rule> {
     if !is_rule || content.is_empty() {
         return None;
     }
+    let pinned = props.get("pinned").and_then(Value::as_bool) == Some(true);
     let memory: RecalledMemory = serde_json::from_value(json!({
         "id": node.id,
         "content": content.split_whitespace().collect::<Vec<_>>().join(" "),
@@ -180,6 +181,7 @@ fn rule_of(node: GraphNodeRecord, reader: Reader<'_>) -> Option<Rule> {
         "entityRef": text(props, "entityRef"),
         "workspace": text(props, "workspace"),
         "tags": props.get("tags").cloned().unwrap_or_else(|| json!([])),
+        "pinned": pinned,
     }))
     .ok()?;
     let has_space = memory.tags.iter().any(|tag| space::is_space_tag(tag));
@@ -227,6 +229,25 @@ pub(super) fn choose(
     });
     rules.truncate(MAX_CANDIDATES);
     rules
+}
+
+pub(super) fn suppress_cooling_down(
+    rules: Vec<Rule>,
+    usefulness: &crate::usefulness::UsefulnessTracker,
+    now_secs: i64,
+) -> (Vec<Rule>, Vec<String>) {
+    let mut kept = Vec::new();
+    let mut suppressed = Vec::new();
+    for rule in rules {
+        if !rule.memory.pinned
+            && usefulness.penalty_factor(&rule.memory.id, rule.memory.pinned, now_secs) < 1.0
+        {
+            suppressed.push(rule.memory.id);
+        } else {
+            kept.push(rule);
+        }
+    }
+    (kept, suppressed)
 }
 
 pub(super) fn render(
@@ -388,5 +409,54 @@ mod tests {
             &fact_foreign,
             Some("designkit")
         ));
+    }
+
+    #[test]
+    fn suppress_cooling_down_drops_ignored_rules_and_exempts_pinned_rules() {
+        let make_node = |id: &str, pinned: bool| -> GraphNodeRecord {
+            serde_json::from_value(json!({
+                "id": id,
+                "type": "principle",
+                "content": format!("Rule {id}"),
+                "properties": {
+                    "status": "active",
+                    "pinned": pinned
+                }
+            }))
+            .unwrap_or_else(|e| panic!("{e}"))
+        };
+        let chosen = choose(
+            [make_node("r-noisy", false), make_node("r-pinned", true)],
+            Reader::default(),
+        );
+        let tracker = crate::usefulness::UsefulnessTracker::new();
+        let now = crate::usefulness::now_secs();
+        let items = vec![
+            crate::injection::InjectedItem {
+                id: "r-noisy".to_owned(),
+                kind: crate::injection::ItemKind::Memory,
+                tokens: 5,
+                content: "Rule r-noisy".to_owned(),
+            },
+            crate::injection::InjectedItem {
+                id: "r-pinned".to_owned(),
+                kind: crate::injection::ItemKind::Memory,
+                tokens: 5,
+                content: "Rule r-pinned".to_owned(),
+            },
+        ];
+        for i in 0..crate::usefulness::IGNORED_MIN_INJECTIONS {
+            tracker.record_injected_with_meta(
+                &format!("s-{i}"),
+                &items,
+                None,
+                &HashSet::new(),
+                now,
+            );
+        }
+        let (kept, suppressed) = suppress_cooling_down(chosen, &tracker, now);
+        assert_eq!(suppressed, vec!["r-noisy".to_owned()]);
+        let kept_ids: Vec<&str> = kept.iter().map(|r| r.memory.id.as_str()).collect();
+        assert_eq!(kept_ids, vec!["r-pinned"]);
     }
 }

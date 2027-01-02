@@ -399,6 +399,8 @@ pub struct RecalledMemory {
     pub code_paths: Vec<String>,
     #[serde(default)]
     pub code_symbols: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -523,5 +525,15 @@ mod tests {
         assert_eq!(pb.lifecycle, "stale");
         assert_eq!(pb.stale_reason.as_deref(), Some("Dependency changed"));
         assert_eq!(pb.context, "[PLAYBOOK: Deploy Prod | STALE]");
+        assert!(!minimal.pinned);
+        assert!(!enriched.pinned);
+
+        let pinned: RecalledMemory = serde_json::from_value(serde_json::json!({
+            "id": "m3",
+            "content": "always keep",
+            "pinned": true
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(pinned.pinned);
     }
 }

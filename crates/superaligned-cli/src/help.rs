@@ -690,6 +690,7 @@ pub fn page(topic: &str) -> Option<Page> {
                 "Options",
                 &[
                     ("--logs", "Print the log of the background worker"),
+                    ("--verbose", "Show chronically ignored memories"),
                     ("--lines <n>", "With --logs: how many lines (default: 50)"),
                     ("--all", "With --logs: print the whole log"),
                     URL_ROW,

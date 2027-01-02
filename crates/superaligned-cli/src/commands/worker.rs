@@ -54,8 +54,9 @@ mod diagnostics;
 mod learning;
 pub(crate) use diagnostics::read_tail_bounded;
 pub use diagnostics::{
-    RoutedGraphState, RoutedGraphStatus, SpoolHealth, WorkerLogSummary, inspect_routed_graphs,
-    inspect_spool_health, inspect_spool_health_for, inspect_worker_log, spool_warnings,
+    IgnoredMemory, RoutedGraphState, RoutedGraphStatus, SpoolHealth, WorkerLogSummary,
+    format_ignored_memories, ignored_memories_warning, inspect_routed_graphs, inspect_spool_health,
+    inspect_spool_health_for, inspect_worker_log, load_ignored_memories_offline, spool_warnings,
 };
 pub use learning::{LearningReport, LearningState, UNTIL_FIXED, cloud_state, learning_report};
 
@@ -192,6 +193,8 @@ pub struct WorkerHealth {
     pub failed_turns: Option<usize>,
     #[serde(default)]
     pub recall_failures: Option<u64>,
+    #[serde(default)]
+    pub ignored_memories: Option<Vec<IgnoredMemory>>,
     #[serde(default)]
     pub features: Option<WorkerHealthFeatures>,
     #[serde(default)]
@@ -607,6 +610,17 @@ pub(crate) async fn check_worker_learns_in_cloud(sys: &Sys) -> Result<(), String
     ))
 }
 
+pub(crate) fn resolve_ignored_memories(
+    health: Option<&WorkerHealth>,
+    state_dir: &Path,
+) -> Vec<IgnoredMemory> {
+    health
+        .and_then(|h| h.ignored_memories.clone())
+        .unwrap_or_else(|| {
+            load_ignored_memories_offline(state_dir, 10, chrono::Utc::now().timestamp())
+        })
+}
+
 pub async fn doctor_report(home: &str) -> Vec<String> {
     doctor_report_in(home, &Env::new()).await
 }
@@ -702,6 +716,10 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
     if let Some(warn) = diagnostics::worker_embeddings_warning(&log_summary, true) {
         out.push(warn);
     }
+    let ignored = resolve_ignored_memories(health.as_ref(), &cfg.state_dir);
+    if let Some(warn) = diagnostics::ignored_memories_warning(&ignored, true) {
+        out.push(warn);
+    }
     out
 }
 
@@ -739,7 +757,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(worker_status_usage());
     }
-    let parsed = match parse_long(argv, &[], &["--json"]) {
+    let parsed = match parse_long(argv, &[], &["--json", "--verbose"]) {
         Ok(p) => p,
         Err(e) => {
             let mut err = vec![e];
@@ -748,6 +766,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
         }
     };
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
+    let verbose = parsed.iter().any(|(k, _)| k == "--verbose");
     let cfg = match load_worker_config_summary_for(sys) {
         Ok(c) => c,
         Err(e) => return CommandResult::fail(vec![e]),
@@ -758,6 +777,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
     };
     let endpoint = cfg.aclp_endpoint();
     let health = probe_worker_healthz(&endpoint, cfg.aclp_token.as_deref()).await;
+    let ignored_memories = resolve_ignored_memories(health.as_ref().ok(), &cfg.state_dir);
     let spool = inspect_spool(&cfg.state_dir);
     let default_log_path = worker_log_path(&sys.home);
     let log_summary = inspect_worker_log(&sys.home, &cfg.state_dir.to_string_lossy());
@@ -859,6 +879,7 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
             "failed_sessions": spool.failed_sessions,
             "failed_turns": spool.failed_turns,
             "recall_failures": health.as_ref().ok().and_then(|h| h.recall_failures),
+            "ignored_memories": ignored_memories,
             "log_path": log_path,
             "routed_graphs": routed_graphs.as_deref().unwrap_or(&[]),
             "log_errors": log_summary.error_count,
@@ -972,6 +993,15 @@ async fn run_status(argv: &[String], sys: &Sys) -> CommandResult {
         ));
     }
     if let Some(warn) = diagnostics::worker_log_warning(&log_summary, false) {
+        out.push(warn);
+    }
+    if verbose && !ignored_memories.is_empty() {
+        out.push("ignored memories:".to_owned());
+        out.extend(diagnostics::format_ignored_memories(
+            &ignored_memories,
+            "  ",
+        ));
+    } else if let Some(warn) = diagnostics::ignored_memories_warning(&ignored_memories, false) {
         out.push(warn);
     }
     for h in &missing_hooks {

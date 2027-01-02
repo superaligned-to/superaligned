@@ -98,6 +98,7 @@ describe('documented examples', () => {
         relations: [{ edge: 'depends_on', target: 'm1', targetLabel: 'storage layer' }],
         codePaths: ['src/db.ts'],
         codeSymbols: ['openPool'],
+        pinned: true,
       }),
     ).toEqual({
       id: 'm2',
@@ -111,6 +112,7 @@ describe('documented examples', () => {
       relations: [{ edge: 'depends_on', target: 'm1', targetLabel: 'storage layer' }],
       codePaths: ['src/db.ts'],
       codeSymbols: ['openPool'],
+      pinned: true,
     })
   })
 
