@@ -1,10 +1,15 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const SESSIONS: usize = 1024;
 const MAX_INJECTED_IDS: usize = 512;
+const DEDUP_FILE: &str = "session-dedup.json";
+const DEDUP_TTL_SECS: i64 = 48 * 60 * 60;
 const MAX_DELIVERED_PLAYBOOKS: usize = 64;
 const MAX_DELIVERED_SUMMARY_CHARS: usize = 240;
 const MAX_RECENT_CONTEXT: usize = 6;
@@ -846,6 +851,9 @@ struct Session {
     last_turn: Option<(String, String)>,
     last_prompt_hash: Option<u64>,
     turn: u64,
+    pretool_injections: usize,
+    updated_at: i64,
+    last_touch_seq: u64,
     injected: HashMap<String, Injected>,
     injected_order: VecDeque<String>,
     error_signatures: HashSet<u64>,
@@ -866,26 +874,263 @@ impl Session {
         self.pending_failure_recalls.clear();
         self.failure_generation = self.failure_generation.wrapping_add(1);
     }
+
+    fn has_persisted_state(&self) -> bool {
+        !self.injected.is_empty() || self.pretool_injections > 0
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct PersistedState {
+    #[serde(default)]
+    sessions: HashMap<String, PersistedSession>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct PersistedSession {
+    #[serde(default)]
+    updated_at: i64,
+    #[serde(default)]
+    turn: u64,
+    #[serde(default)]
+    pretool_injections: usize,
+    #[serde(default)]
+    injected: Vec<PersistedInjected>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PersistedInjected {
+    id: String,
+    #[serde(default)]
+    turn: u64,
+    #[serde(default)]
+    fingerprint: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    score: Option<f64>,
 }
 
 #[derive(Default)]
-pub(super) struct Sessions(Mutex<HashMap<String, Session>>);
+struct Inner {
+    map: HashMap<String, Session>,
+    next_seq: u64,
+}
+
+fn now_unix() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+fn is_expired(updated_at: i64, now: i64) -> bool {
+    updated_at <= 0 || now.saturating_sub(updated_at) >= DEDUP_TTL_SECS
+}
+
+fn prune_expired(map: &mut HashMap<String, Session>, now: i64) {
+    map.retain(|_, s| !(s.has_persisted_state() && is_expired(s.updated_at, now)));
+}
+
+fn evict_oldest(map: &mut HashMap<String, Session>) {
+    if let Some(oldest_key) = map
+        .iter()
+        .min_by_key(|(k, s)| (s.last_touch_seq, k.as_str()))
+        .map(|(k, _)| k.clone())
+    {
+        map.remove(&oldest_key);
+    }
+}
+
+fn snapshot_state(map: &HashMap<String, Session>) -> PersistedState {
+    let mut sessions = HashMap::new();
+    for (id, s) in map {
+        if !s.has_persisted_state() {
+            continue;
+        }
+        let mut injected = Vec::with_capacity(s.injected_order.len());
+        for mid in &s.injected_order {
+            if let Some(mark) = s.injected.get(mid) {
+                injected.push(PersistedInjected {
+                    id: mid.clone(),
+                    turn: mark.turn,
+                    fingerprint: mark.fingerprint,
+                    score: stored_score(mark.score),
+                });
+            }
+        }
+        sessions.insert(
+            id.clone(),
+            PersistedSession {
+                updated_at: s.updated_at,
+                turn: s.turn,
+                pretool_injections: s.pretool_injections,
+                injected,
+            },
+        );
+    }
+    PersistedState { sessions }
+}
+
+fn write_persisted(path: &Path, state: &PersistedState) {
+    let tmp = path.with_extension("json.tmp");
+    let saved = serde_json::to_vec(state)
+        .map_err(std::io::Error::from)
+        .and_then(|body| crate::buffer::create_private(&tmp)?.write_all(&body))
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if let Err(e) = saved {
+        crate::log_line!("superaligned-worker: write {}: {e}", path.display());
+    }
+}
+
+fn load_persisted(path: &Path, now: i64) -> (Inner, bool) {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                crate::log_line!("superaligned-worker: read {}: {e}", path.display());
+            }
+            return (Inner::default(), false);
+        }
+    };
+    let parsed: PersistedState = match serde_json::from_str(&raw) {
+        Ok(p) => p,
+        Err(e) => {
+            crate::log_line!("superaligned-worker: parse {}: {e}", path.display());
+            return (Inner::default(), false);
+        }
+    };
+    let mut loaded: Vec<(String, PersistedSession)> = parsed
+        .sessions
+        .into_iter()
+        .filter(|(id, _)| !id.trim().is_empty())
+        .collect();
+    let total = loaded.len();
+    loaded.retain(|(_, s)| !is_expired(s.updated_at, now));
+    let mut pruned = loaded.len() < total;
+    loaded.sort_by(|a, b| {
+        a.1.updated_at
+            .cmp(&b.1.updated_at)
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    if loaded.len() > SESSIONS {
+        let extra = loaded.len() - SESSIONS;
+        loaded.drain(..extra);
+        pruned = true;
+    }
+    let mut inner = Inner::default();
+    for (id, saved) in loaded {
+        let mut s = Session {
+            turn: saved.turn,
+            pretool_injections: saved.pretool_injections,
+            updated_at: saved.updated_at,
+            ..Session::default()
+        };
+        for item in saved.injected {
+            let mid = item.id.trim();
+            if mid.is_empty() || s.injected.contains_key(mid) {
+                continue;
+            }
+            while s.injected_order.len() >= MAX_INJECTED_IDS {
+                if let Some(evicted) = s.injected_order.pop_front() {
+                    s.injected.remove(&evicted);
+                }
+            }
+            let owned = mid.to_owned();
+            s.injected.insert(
+                owned.clone(),
+                Injected {
+                    turn: item.turn,
+                    fingerprint: item.fingerprint,
+                    score: stored_score(item.score),
+                },
+            );
+            s.injected_order.push_back(owned);
+        }
+        if !s.has_persisted_state() {
+            pruned = true;
+            continue;
+        }
+        inner.next_seq = inner.next_seq.wrapping_add(1);
+        s.last_touch_seq = inner.next_seq;
+        inner.map.insert(id, s);
+    }
+    (inner, pruned)
+}
+
+pub(super) struct Sessions {
+    state: Mutex<Inner>,
+    persist_lock: Mutex<()>,
+    dedup_path: Option<PathBuf>,
+}
+
+impl Default for Sessions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl Sessions {
-    fn with<T>(&self, id: &str, f: impl FnOnce(&mut Session) -> T) -> T {
-        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-
-        if map.len() >= SESSIONS && !map.contains_key(id) {
-            map.clear();
+    #[must_use]
+    pub(super) fn new() -> Self {
+        Self {
+            state: Mutex::new(Inner::default()),
+            persist_lock: Mutex::new(()),
+            dedup_path: None,
         }
+    }
 
-        let entry = map.entry(id.to_owned()).or_default();
+    pub(super) fn open(state_dir: &Path) -> Self {
+        Self::open_at(state_dir, now_unix())
+    }
+
+    fn open_at(state_dir: &Path, now: i64) -> Self {
+        let path = state_dir.join(DEDUP_FILE);
+        let (inner, pruned) = load_persisted(&path, now);
+        let sessions = Self {
+            state: Mutex::new(inner),
+            persist_lock: Mutex::new(()),
+            dedup_path: Some(path),
+        };
+        if pruned {
+            sessions.persist(now);
+        }
+        sessions
+    }
+
+    fn persist(&self, now: i64) {
+        let Some(path) = self.dedup_path.as_ref() else {
+            return;
+        };
+        let _guard = self
+            .persist_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let snapshot = {
+            let mut inner = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            prune_expired(&mut inner.map, now);
+            snapshot_state(&inner.map)
+        };
+        write_persisted(path, &snapshot);
+    }
+
+    fn with<T>(&self, id: &str, f: impl FnOnce(&mut Session) -> T) -> T {
+        let mut inner = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if inner.map.len() >= SESSIONS && !inner.map.contains_key(id) {
+            prune_expired(&mut inner.map, now_unix());
+            while inner.map.len() >= SESSIONS {
+                evict_oldest(&mut inner.map);
+            }
+        }
+        inner.next_seq = inner.next_seq.wrapping_add(1);
+        let seq = inner.next_seq;
+        let entry = inner.map.entry(id.to_owned()).or_default();
+        entry.last_touch_seq = seq;
         if entry.scope.is_none()
             && let Some(parsed) = SessionScope::from_session_key(id)
         {
             entry.scope = Some(parsed);
         }
         f(entry)
+    }
+
+    fn lock_map(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(super) fn set_workspace(&self, id: &str, workspace: Option<Workspace>) {
@@ -919,12 +1164,7 @@ impl Sessions {
     }
 
     pub(super) fn harness(&self, id: &str) -> Option<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(id)?
-            .harness
-            .clone()
+        self.lock_map().map.get(id)?.harness.clone()
     }
 
     pub(super) fn set_space(&self, id: &str, space: &str) -> bool {
@@ -939,17 +1179,12 @@ impl Sessions {
     }
 
     pub(super) fn space(&self, id: &str) -> Option<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(id)?
-            .space
-            .clone()
+        self.lock_map().map.get(id)?.space.clone()
     }
 
     pub(super) fn effective_workspace(&self, id: &str) -> Option<String> {
-        let map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let (ws, mut scope) = match map.get(id) {
+        let inner = self.lock_map();
+        let (ws, mut scope) = match inner.map.get(id) {
             Some(s) => (s.workspace.as_ref(), s.scope.clone()),
             None => (None, SessionScope::from_session_key(id)),
         };
@@ -966,9 +1201,8 @@ impl Sessions {
     }
 
     pub(super) fn workspace_path(&self, id: &str) -> Option<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_map()
+            .map
             .get(id)?
             .workspace
             .as_ref()?
@@ -977,17 +1211,16 @@ impl Sessions {
     }
 
     pub(super) fn agent_id(&self, id: &str) -> Option<String> {
-        let map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        match map.get(id) {
+        let inner = self.lock_map();
+        match inner.map.get(id) {
             Some(s) => s.scope.as_ref().and_then(|sc| sc.agent_id.clone()),
             None => SessionScope::from_session_key(id).and_then(|sc| sc.agent_id),
         }
     }
 
     pub(super) fn agent_type(&self, id: &str) -> Option<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_map()
+            .map
             .get(id)?
             .scope
             .as_ref()?
@@ -1000,9 +1233,8 @@ impl Sessions {
     }
 
     pub(super) fn is_subagent(&self, id: &str) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_map()
+            .map
             .get(id)
             .and_then(|s| s.scope.as_ref())
             .is_some_and(|sc| sc.is_subagent || sc.parent_session_id.is_some())
@@ -1043,8 +1275,8 @@ impl Sessions {
     }
 
     pub(super) fn is_group(&self, id: &str) -> bool {
-        let map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        match map.get(id) {
+        let inner = self.lock_map();
+        match inner.map.get(id) {
             Some(s) => s.scope.as_ref().is_some_and(SessionScope::is_group_chat),
             None => SessionScope::from_session_key(id)
                 .as_ref()
@@ -1076,36 +1308,60 @@ impl Sessions {
     }
 
     pub(super) fn contains(&self, id: &str) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains_key(id)
+        self.lock_map().map.contains_key(id)
     }
 
     pub(super) fn end(&self, id: &str) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(id);
+        let removed = self.lock_map().map.remove(id);
+        if removed.is_some_and(|s| s.has_persisted_state()) {
+            self.persist(now_unix());
+        }
     }
 
     #[cfg(test)]
     pub(super) fn was_injected(&self, session: &str, id: &str) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_map()
+            .map
             .get(session)
             .is_some_and(|s| s.injected.contains_key(id))
     }
 
     pub(super) fn next_turn(&self, session: &str) {
-        self.with(session, |s| s.turn = s.turn.saturating_add(1));
+        let should_persist = self.with(session, |s| {
+            s.turn = s.turn.saturating_add(1);
+            if s.has_persisted_state() {
+                s.updated_at = now_unix();
+                true
+            } else {
+                false
+            }
+        });
+        if should_persist {
+            self.persist(now_unix());
+        }
+    }
+
+    pub(super) fn pretool_injections(&self, session: &str) -> usize {
+        self.lock_map()
+            .map
+            .get(session)
+            .map_or(0, |s| s.pretool_injections)
+    }
+
+    pub(super) fn record_pretool_injection(&self, session: &str) -> usize {
+        let now = now_unix();
+        let count = self.with(session, |s| {
+            s.pretool_injections = s.pretool_injections.saturating_add(1);
+            s.updated_at = now;
+            s.pretool_injections
+        });
+        self.persist(now);
+        count
     }
 
     pub(super) fn injected_ids(&self, session: &str, window: u64) -> HashSet<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_map()
+            .map
             .get(session)
             .map_or_else(HashSet::new, |s| {
                 s.injected
@@ -1117,9 +1373,8 @@ impl Sessions {
     }
 
     pub(super) fn injected_changed(&self, session: &str, id: &str, fp: u64) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_map()
+            .map
             .get(session)
             .and_then(|s| s.injected.get(id))
             .is_some_and(|mark| mark.fingerprint != 0 && mark.fingerprint != fp)
@@ -1134,9 +1389,8 @@ impl Sessions {
         let Some(current) = stored_score(score) else {
             return false;
         };
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_map()
+            .map
             .get(session)
             .and_then(|s| s.injected.get(id))
             .and_then(|mark| mark.score)
@@ -1148,7 +1402,17 @@ impl Sessions {
         session: &str,
         ids: impl IntoIterator<Item = (String, u64, Option<f64>)>,
     ) {
-        self.with(session, |s| {
+        self.mark_injected_at(session, ids, now_unix());
+    }
+
+    fn mark_injected_at(
+        &self,
+        session: &str,
+        ids: impl IntoIterator<Item = (String, u64, Option<f64>)>,
+        now: i64,
+    ) {
+        let changed = self.with(session, |s| {
+            let mut changed = false;
             for (raw, fp, score) in ids {
                 let id = raw.trim();
                 if id.is_empty() {
@@ -1165,6 +1429,7 @@ impl Sessions {
                         score: shown.into_iter().chain(mark.score).reduce(f64::max),
                         ..mark
                     };
+                    changed = true;
                     continue;
                 }
                 while s.injected_order.len() >= MAX_INJECTED_IDS {
@@ -1175,8 +1440,16 @@ impl Sessions {
                 let owned = id.to_owned();
                 s.injected.insert(owned.clone(), mark);
                 s.injected_order.push_back(owned);
+                changed = true;
             }
+            if changed {
+                s.updated_at = now;
+            }
+            changed
         });
+        if changed {
+            self.persist(now);
+        }
     }
 
     pub(super) fn mark_delivered_playbooks(
@@ -1203,17 +1476,15 @@ impl Sessions {
     }
 
     pub(super) fn delivered_playbook_ids(&self, session: &str) -> Vec<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_map()
+            .map
             .get(session)
             .map_or_else(Vec::new, |s| s.delivered_playbook_ids.clone())
     }
 
     pub(super) fn has_delivered_playbooks(&self, session: &str) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_map()
+            .map
             .get(session)
             .is_some_and(|s| !s.delivered_playbook_ids.is_empty())
     }
@@ -1246,9 +1517,8 @@ impl Sessions {
     }
 
     pub(super) fn delivered_playbook_summaries(&self, session: &str) -> Vec<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_map()
+            .map
             .get(session)
             .map_or_else(Vec::new, |s| s.delivered_playbook_summaries.clone())
     }
@@ -1260,9 +1530,8 @@ impl Sessions {
     }
 
     pub(super) fn has_recent_tool_failure(&self, session: &str) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_map()
+            .map
             .get(session)
             .is_some_and(|s| s.has_tool_failure)
     }
@@ -1284,9 +1553,8 @@ impl Sessions {
     }
 
     pub(super) fn failure_generation(&self, session: &str) -> u64 {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_map()
+            .map
             .get(session)
             .map_or(0, |s| s.failure_generation)
     }
@@ -1298,8 +1566,8 @@ impl Sessions {
         expected_context: &PendingFailureContext,
         items: impl IntoIterator<Item = PendingFailureItem>,
     ) -> bool {
-        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(s) = map.get_mut(session) else {
+        let mut inner = self.lock_map();
+        let Some(s) = inner.map.get_mut(session) else {
             return false;
         };
         if s.failure_generation != expected_generation
@@ -1345,8 +1613,8 @@ impl Sessions {
         session: &str,
         current_context: &PendingFailureContext,
     ) -> Vec<PendingFailureItem> {
-        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(s) = map.get_mut(session) else {
+        let mut inner = self.lock_map();
+        let Some(s) = inner.map.get_mut(session) else {
             return Vec::new();
         };
         std::mem::take(&mut s.pending_failure_recalls)
@@ -1356,19 +1624,31 @@ impl Sessions {
     }
 
     pub(super) fn clear_failure_state(&self, session: &str) {
-        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(s) = map.get_mut(session) {
+        let mut inner = self.lock_map();
+        if let Some(s) = inner.map.get_mut(session) {
             s.clear_failure_state();
         }
     }
 
     pub(super) fn clear_injected(&self, session: &str) {
-        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(s) = map.get_mut(session) {
-            s.injected.clear();
-            s.injected_order.clear();
-            s.clear_failure_state();
-            s.oriented = false;
+        let changed = {
+            let mut inner = self.lock_map();
+            if let Some(s) = inner.map.get_mut(session) {
+                let had_injected = !s.injected.is_empty();
+                s.injected.clear();
+                s.injected_order.clear();
+                s.clear_failure_state();
+                s.oriented = false;
+                if had_injected && s.has_persisted_state() {
+                    s.updated_at = now_unix();
+                }
+                had_injected
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.persist(now_unix());
         }
     }
 
@@ -1399,9 +1679,8 @@ impl Sessions {
     }
 
     pub(super) fn recent_context_snapshot(&self, session: &str) -> Vec<(String, String)> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.lock_map()
+            .map
             .get(session)
             .map_or_else(Vec::new, |s| s.recent_context.iter().cloned().collect())
     }
@@ -2524,5 +2803,163 @@ mod tests {
         ));
         let deduped = sessions.drain_pending_failure_recalls("s2", &ctx_a);
         assert_eq!(deduped.len(), 1);
+    }
+
+    #[test]
+    fn persisted_dedup_survives_reopen_prunes_48h_and_recovers_from_corrupt_file() {
+        let dir = std::env::temp_dir().join(format!("sa-session-dedup-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let t0 = 1_700_000_000_i64;
+        let path = dir.join(DEDUP_FILE);
+
+        {
+            let sessions = Sessions::open_at(&dir, t0);
+            sessions.next_turn("s-live");
+            sessions.mark_injected_at("s-live", [("mem-1".to_owned(), 42, Some(0.9))], t0);
+            sessions.next_turn("s-live");
+            assert_eq!(sessions.record_pretool_injection("s-live"), 1);
+            assert_eq!(sessions.record_pretool_injection("s-live"), 2);
+            sessions.mark_injected_at(
+                "s-old",
+                [("mem-old".to_owned(), 7, Some(1.0))],
+                t0 - DEDUP_TTL_SECS,
+            );
+        }
+
+        assert!(path.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        {
+            let reopened = Sessions::open_at(&dir, t0 + 3600);
+            assert!(reopened.was_injected("s-live", "mem-1"));
+            assert!(!reopened.was_injected("s-old", "mem-old"));
+            assert!(reopened.injected_changed("s-live", "mem-1", 99));
+            assert!(!reopened.injected_changed("s-live", "mem-1", 42));
+            assert!(reopened.injected_score_allows_reshow("s-live", "mem-1", Some(1.2)));
+            assert!(!reopened.injected_score_allows_reshow("s-live", "mem-1", Some(1.0)));
+            assert_eq!(reopened.pretool_injections("s-live"), 2);
+            assert!(reopened.injected_ids("s-live", 2).contains("mem-1"));
+            assert!(!reopened.injected_ids("s-live", 1).contains("mem-1"));
+            reopened.clear_injected("s-live");
+        }
+
+        {
+            let after_clear = Sessions::open_at(&dir, t0 + 7200);
+            assert!(!after_clear.was_injected("s-live", "mem-1"));
+            assert_eq!(after_clear.pretool_injections("s-live"), 2);
+            after_clear.end("s-live");
+        }
+
+        {
+            let after_end = Sessions::open_at(&dir, t0 + 7200);
+            assert_eq!(after_end.pretool_injections("s-live"), 0);
+            assert!(!after_end.was_injected("s-live", "mem-1"));
+        }
+
+        let boundary = Sessions::open_at(&dir, t0);
+        boundary.mark_injected_at("s-ttl", [("m-ttl".to_owned(), 1, None)], t0);
+        drop(boundary);
+        let still_alive = Sessions::open_at(&dir, t0 + DEDUP_TTL_SECS - 1);
+        assert!(still_alive.was_injected("s-ttl", "m-ttl"));
+        drop(still_alive);
+        let expired = Sessions::open_at(&dir, t0 + DEDUP_TTL_SECS);
+        assert!(!expired.was_injected("s-ttl", "m-ttl"));
+
+        std::fs::write(&path, "{not valid json").unwrap_or_else(|e| panic!("{e}"));
+        let recovered = Sessions::open_at(&dir, t0);
+        assert!(!recovered.was_injected("s-ttl", "m-ttl"));
+        recovered.mark_injected_at("s-ok", [("m-ok".to_owned(), 3, None)], t0);
+        drop(recovered);
+        let reloaded = Sessions::open_at(&dir, t0);
+        assert!(reloaded.was_injected("s-ok", "m-ok"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sessions_cap_evicts_oldest_without_clearing_active_entries() {
+        let dir = std::env::temp_dir().join(format!("sa-session-cap-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let now = now_unix();
+        let base = now - (SESSIONS as i64 + 60);
+        let mut persisted = HashMap::new();
+        for i in 0..SESSIONS {
+            persisted.insert(
+                format!("s-{i}"),
+                PersistedSession {
+                    updated_at: base + i as i64,
+                    turn: 1,
+                    pretool_injections: 0,
+                    injected: vec![PersistedInjected {
+                        id: format!("m-{i}"),
+                        turn: 0,
+                        fingerprint: 1,
+                        score: None,
+                    }],
+                },
+            );
+        }
+        persisted.insert(
+            "s-zero".to_owned(),
+            PersistedSession {
+                updated_at: 0,
+                turn: 1,
+                pretool_injections: 0,
+                injected: vec![PersistedInjected {
+                    id: "m-zero".to_owned(),
+                    turn: 0,
+                    fingerprint: 1,
+                    score: None,
+                }],
+            },
+        );
+        persisted.insert(
+            "s-overflow".to_owned(),
+            PersistedSession {
+                updated_at: base - 10,
+                turn: 1,
+                pretool_injections: 0,
+                injected: vec![PersistedInjected {
+                    id: "m-overflow".to_owned(),
+                    turn: 0,
+                    fingerprint: 1,
+                    score: None,
+                }],
+            },
+        );
+        write_persisted(
+            &dir.join(DEDUP_FILE),
+            &PersistedState {
+                sessions: persisted,
+            },
+        );
+
+        let sessions = Sessions::open_at(&dir, now);
+        assert!(!sessions.contains("s-zero"));
+        assert!(!sessions.contains("s-overflow"));
+        assert!(sessions.contains("s-0"));
+        assert!(sessions.contains(&format!("s-{}", SESSIONS - 1)));
+
+        sessions.set_harness("s-active", Some("claude-code"));
+        assert!(!sessions.contains("s-0"));
+        assert!(sessions.contains("s-1"));
+        assert!(sessions.contains("s-active"));
+
+        sessions.mark_injected_at("s-new", [("m-new".to_owned(), 1, None)], now);
+        assert!(!sessions.contains("s-1"));
+        assert!(sessions.contains("s-active"));
+        assert!(sessions.contains("s-new"));
+        assert!(sessions.was_injected("s-new", "m-new"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

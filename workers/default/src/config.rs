@@ -20,6 +20,7 @@ pub const DEFAULT_INJECT_MAX_TOKENS: usize = 300;
 pub const DEFAULT_INJECT_MIN_SCORE: f64 = 0.85;
 pub const DEFAULT_INJECT_PLAYBOOK_MAX_TOKENS: usize = 600;
 pub const DEFAULT_SESSION_DEDUP_TURNS: u64 = 0;
+pub const DEFAULT_PRETOOL_MAX_INJECTIONS: usize = 8;
 pub const DEFAULT_CURATOR_TIMEOUT_MS: u64 = 8_000;
 pub const DEFAULT_CURATOR_MAX_ITEMS: usize = 3;
 pub const DEFAULT_CURATOR_MAX_TOKENS: usize = 450;
@@ -255,6 +256,7 @@ pub struct WorkerConfig {
     pub mid_turn_injection: bool,
     pub session_dedup: bool,
     pub session_dedup_turns: u64,
+    pub pretool_max_injections: usize,
     pub session_instructions: bool,
     pub session_rules: bool,
     pub strict_workspace: bool,
@@ -375,6 +377,7 @@ struct WorkerFileConfig {
     mid_turn_injection: Option<bool>,
     session_dedup: Option<bool>,
     session_dedup_turns: Option<u64>,
+    pretool_max_injections: Option<usize>,
     session_instructions: Option<bool>,
     session_rules: Option<bool>,
     strict_workspace: Option<bool>,
@@ -560,9 +563,9 @@ fn positive<T: std::str::FromStr + PartialEq + Default>(
         .ok_or_else(|| format!("{flag} takes a positive integer, got {raw:?}"))
 }
 
-fn non_negative_u64(flag: &str, raw: &str) -> Result<u64, String> {
+fn non_negative<T: std::str::FromStr>(flag: &str, raw: &str) -> Result<T, String> {
     raw.trim()
-        .parse::<u64>()
+        .parse::<T>()
         .map_err(|_| format!("{flag} takes a non-negative integer, got {raw:?}"))
 }
 
@@ -910,7 +913,13 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         .session_dedup_turns
         .unwrap_or(DEFAULT_SESSION_DEDUP_TURNS);
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_SESSION_DEDUP_TURNS").cloned()) {
-        session_dedup_turns = non_negative_u64("SUPERALIGNED_SESSION_DEDUP_TURNS", &raw)?;
+        session_dedup_turns = non_negative("SUPERALIGNED_SESSION_DEDUP_TURNS", &raw)?;
+    }
+    let mut pretool_max_injections = file_cfg
+        .pretool_max_injections
+        .unwrap_or(DEFAULT_PRETOOL_MAX_INJECTIONS);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_PRETOOL_MAX_INJECTIONS").cloned()) {
+        pretool_max_injections = non_negative("SUPERALIGNED_PRETOOL_MAX_INJECTIONS", &raw)?;
     }
     let mut session_instructions = file_cfg.session_instructions.unwrap_or(true);
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_SESSION_INSTRUCTIONS").cloned()) {
@@ -1130,9 +1139,15 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
                 )?;
             }
             "--session-dedup-turns" => {
-                session_dedup_turns = non_negative_u64(
+                session_dedup_turns = non_negative(
                     "--session-dedup-turns",
                     &next_val(&mut i, "--session-dedup-turns")?,
+                )?;
+            }
+            "--pretool-max-injections" => {
+                pretool_max_injections = non_negative(
+                    "--pretool-max-injections",
+                    &next_val(&mut i, "--pretool-max-injections")?,
                 )?;
             }
             "--mid-turn-injection" => {
@@ -1227,7 +1242,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
                 )?;
             }
             "--curator-min-interval-ms" => {
-                curator_min_interval_ms = non_negative_u64(
+                curator_min_interval_ms = non_negative(
                     "--curator-min-interval-ms",
                     &next_val(&mut i, "--curator-min-interval-ms")?,
                 )?;
@@ -1409,6 +1424,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         mid_turn_injection,
         session_dedup,
         session_dedup_turns,
+        pretool_max_injections,
         session_instructions,
         session_rules,
         strict_workspace,
@@ -1536,6 +1552,7 @@ pub fn usage() -> &'static str {
        --mid-turn-injection <BOOL>      Enable mid-turn outbox injection on tool/re-invocation hooks (env: SUPERALIGNED_MID_TURN_INJECTION, default: true)\n  \
        --session-dedup <BOOL>           Deduplicate injected memory IDs per session (env: SUPERALIGNED_SESSION_DEDUP, default: true)\n  \
        --session-dedup-turns <N>        Allow re-injecting an unchanged memory or playbook after N prompts, 0 = never (env: SUPERALIGNED_SESSION_DEDUP_TURNS, default: 0)\n  \
+       --pretool-max-injections <N>     Max non-empty PreToolUse injections per session, 0 = unlimited (env: SUPERALIGNED_PRETOOL_MAX_INJECTIONS, default: 8)\n  \
        --strict-workspace <BOOL>        Restrict recall to the active workspace (env: SUPERALIGNED_STRICT_WORKSPACE, default: true)\n  \
        --include-playbooks <BOOL>       Include matched schema composite playbooks during recall (env: SUPERALIGNED_INCLUDE_PLAYBOOKS, default: true)\n  \
        --playbook-index <BOOL>          Inject a compact index of active playbooks and workspace decisions at session start (env: SUPERALIGNED_PLAYBOOK_INDEX, default: true)\n  \
@@ -2445,6 +2462,10 @@ main = "personal_main"
         assert!((defaults.inject_min_score - DEFAULT_INJECT_MIN_SCORE).abs() < f64::EPSILON);
         assert_eq!(defaults.inject_playbook_max_tokens, 600);
         assert_eq!(defaults.session_dedup_turns, 0);
+        assert_eq!(
+            defaults.pretool_max_injections,
+            DEFAULT_PRETOOL_MAX_INJECTIONS
+        );
         assert!(defaults.mid_turn_injection);
         assert!(defaults.session_dedup);
         assert!(defaults.strict_workspace);
@@ -2490,6 +2511,7 @@ inject_max_tokens = 900
 inject_min_score = 1.1
 inject_playbook_max_tokens = 700
 session_dedup_turns = 12
+pretool_max_injections = 4
 mid_turn_injection = false
 session_dedup = false
 strict_workspace = false
@@ -2518,6 +2540,7 @@ candidate_limit = 12
         assert!((toml_cfg.inject_min_score - 1.1).abs() < f64::EPSILON);
         assert_eq!(toml_cfg.inject_playbook_max_tokens, 700);
         assert_eq!(toml_cfg.session_dedup_turns, 12);
+        assert_eq!(toml_cfg.pretool_max_injections, 4);
         assert!(!toml_cfg.mid_turn_injection);
         assert!(!toml_cfg.session_dedup);
         assert!(!toml_cfg.strict_workspace);
@@ -2562,6 +2585,10 @@ candidate_limit = 12
                 "6".to_owned(),
             ),
             (
+                "SUPERALIGNED_PRETOOL_MAX_INJECTIONS".to_owned(),
+                "3".to_owned(),
+            ),
+            (
                 "SUPERALIGNED_STRICT_WORKSPACE".to_owned(),
                 "true".to_owned(),
             ),
@@ -2593,6 +2620,7 @@ candidate_limit = 12
         assert!((env_cfg.inject_min_score - 1.25).abs() < f64::EPSILON);
         assert_eq!(env_cfg.inject_playbook_max_tokens, 800);
         assert_eq!(env_cfg.session_dedup_turns, 6);
+        assert_eq!(env_cfg.pretool_max_injections, 3);
         assert!(env_cfg.mid_turn_injection);
         assert!(env_cfg.session_dedup);
         assert!(env_cfg.strict_workspace);
@@ -2624,6 +2652,8 @@ candidate_limit = 12
                 "300",
                 "--session-dedup-turns",
                 "0",
+                "--pretool-max-injections",
+                "0",
                 "--strict-workspace",
                 "false",
                 "--min-relevance",
@@ -2648,6 +2678,7 @@ candidate_limit = 12
         assert!(cli_cfg.inject_min_score.abs() < f64::EPSILON);
         assert_eq!(cli_cfg.inject_playbook_max_tokens, 300);
         assert_eq!(cli_cfg.session_dedup_turns, 0);
+        assert_eq!(cli_cfg.pretool_max_injections, 0);
         assert!(!cli_cfg.mid_turn_injection);
         assert!(!cli_cfg.session_dedup);
         assert!(!cli_cfg.strict_workspace);
