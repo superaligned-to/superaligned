@@ -104,6 +104,47 @@ pub(super) fn matches_workspace(memory: &RecalledMemory, workspace: Option<&str>
         .all(is_here)
 }
 
+pub(crate) fn admits_constraint_workspace(
+    memory: &RecalledMemory,
+    workspace: Option<&str>,
+) -> bool {
+    if !memory
+        .category
+        .as_deref()
+        .is_some_and(|c| CONSTRAINT_CATEGORIES.contains(&c))
+    {
+        return true;
+    }
+    let active = workspace.map(str::trim).filter(|s| !s.is_empty());
+    let is_here = |name: &str| active.is_some_and(|ws| is_same_name(name, ws));
+    if let Some(name) = memory.entity_ref.as_deref().and_then(project_ref)
+        && !is_here(name)
+    {
+        return false;
+    }
+    if !memory
+        .tags
+        .iter()
+        .filter_map(|tag| project_ref(tag))
+        .all(is_here)
+    {
+        return false;
+    }
+    let is_cross_workspace_scope = memory.scope.as_deref().is_some_and(|s| {
+        let trimmed = s.trim();
+        trimmed.eq_ignore_ascii_case("user") || trimmed.eq_ignore_ascii_case("org")
+    });
+    if is_cross_workspace_scope {
+        return true;
+    }
+    memory
+        .workspace
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .is_none_or(is_here)
+}
+
 fn is_local(memory: &RecalledMemory, workspace: Option<&str>) -> Option<bool> {
     if !matches_workspace(memory, workspace) {
         return None;
@@ -270,5 +311,82 @@ mod tests {
         assert!(matches_workspace(&tag_matching, Some("designkit")));
         assert!(!matches_workspace(&tag_matching, Some("endurance")));
         assert!(!matches_workspace(&tag_matching, None));
+    }
+
+    #[test]
+    fn admits_constraint_workspace_exempts_user_and_org_scope_unless_bound_to_foreign_project() {
+        let scoped = |ws: Option<&str>,
+                      entity_ref: Option<&str>,
+                      tags: &[&str],
+                      scope: Option<&str>,
+                      category: Option<&str>|
+         -> RecalledMemory {
+            serde_json::from_value(json!({
+                "id": "m1",
+                "content": "rule",
+                "category": category,
+                "workspace": ws,
+                "entityRef": entity_ref,
+                "tags": tags,
+                "scope": scope,
+            }))
+            .unwrap_or_else(|e| panic!("{e}"))
+        };
+
+        let user_ws = scoped(
+            Some("endurance"),
+            None,
+            &[],
+            Some("USER"),
+            Some("preference"),
+        );
+        assert!(admits_constraint_workspace(&user_ws, Some("designkit")));
+        assert!(admits_constraint_workspace(&user_ws, None));
+
+        let org_ws = scoped(Some("endurance"), None, &[], Some("org"), Some("principle"));
+        assert!(admits_constraint_workspace(&org_ws, Some("designkit")));
+        assert!(admits_constraint_workspace(&org_ws, None));
+
+        let user_foreign_ref = scoped(
+            Some("endurance"),
+            Some("project:endurance"),
+            &[],
+            Some("user"),
+            Some("correction"),
+        );
+        assert!(!admits_constraint_workspace(
+            &user_foreign_ref,
+            Some("designkit")
+        ));
+        assert!(!admits_constraint_workspace(&user_foreign_ref, None));
+        assert!(admits_constraint_workspace(
+            &user_foreign_ref,
+            Some("endurance")
+        ));
+
+        let org_foreign_tag = scoped(
+            None,
+            None,
+            &["project:endurance"],
+            Some("org"),
+            Some("preference"),
+        );
+        assert!(!admits_constraint_workspace(
+            &org_foreign_tag,
+            Some("designkit")
+        ));
+        assert!(!admits_constraint_workspace(&org_foreign_tag, None));
+
+        let fact_foreign = scoped(
+            Some("endurance"),
+            Some("project:endurance"),
+            &[],
+            None,
+            Some("fact"),
+        );
+        assert!(admits_constraint_workspace(
+            &fact_foreign,
+            Some("designkit")
+        ));
     }
 }

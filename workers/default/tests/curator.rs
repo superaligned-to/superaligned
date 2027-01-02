@@ -3248,6 +3248,22 @@ async fn strict_workspace_blocks_cross_project_constraints() {
             "matches": ["edit"]
         }),
         json!({
+            "id": "mem-user-scope",
+            "category": "preference",
+            "content": "USERSCOPERULE shared pointer.",
+            "workspace": "endurance",
+            "scope": "user",
+            "matches": ["edit"]
+        }),
+        json!({
+            "id": "mem-org-scope",
+            "category": "principle",
+            "content": "ORGSCOPERULE shared org rule.",
+            "workspace": "endurance",
+            "scope": "org",
+            "matches": ["edit"]
+        }),
+        json!({
             "id": "mem-endurance-ws",
             "category": "principle",
             "content": "ENDURANCEWS Endurance project rules via workspace.",
@@ -3259,12 +3275,14 @@ async fn strict_workspace_blocks_cross_project_constraints() {
             "category": "preference",
             "content": "ENDURANCEREF Endurance project rules via entityRef.",
             "entityRef": "project:endurance",
+            "scope": "user",
             "matches": ["edit"]
         }),
         json!({
             "id": "mem-endurance-tag",
             "category": "correction",
             "content": "ENDURANCETAG Endurance project rules via tag.",
+            "scope": "org",
             "tags": ["project:endurance"],
             "matches": ["edit"]
         }),
@@ -3313,12 +3331,16 @@ async fn strict_workspace_blocks_cross_project_constraints() {
     .await;
     assert!(dk.contains("GLOBALRULE"), "{dk}");
     assert!(dk.contains("DESIGNKITRULE"), "{dk}");
+    assert!(dk.contains("USERSCOPERULE"), "{dk}");
+    assert!(dk.contains("ORGSCOPERULE"), "{dk}");
     assert!(!dk.contains("ENDURANCEWS"), "{dk}");
     assert!(!dk.contains("ENDURANCEREF"), "{dk}");
     assert!(!dk.contains("ENDURANCETAG"), "{dk}");
 
     let generic = call_pre(live.base_url.clone(), "s-generic", "/tmp").await;
     assert!(generic.contains("GLOBALRULE"), "{generic}");
+    assert!(generic.contains("USERSCOPERULE"), "{generic}");
+    assert!(generic.contains("ORGSCOPERULE"), "{generic}");
     assert!(!generic.contains("DESIGNKITRULE"), "{generic}");
     assert!(!generic.contains("ENDURANCEWS"), "{generic}");
     assert!(!generic.contains("ENDURANCEREF"), "{generic}");
@@ -3347,4 +3369,76 @@ async fn strict_workspace_blocks_cross_project_constraints() {
     assert!(loose.contains("ENDURANCETAG"), "{loose}");
     halt(live_loose).await;
     let _ = std::fs::remove_dir_all(&dir_loose);
+}
+
+#[tokio::test]
+async fn inline_child_pre_tool_use_does_not_consume_parent_cap_or_seen() {
+    let engine = mock_engine(vec![json!({
+        "id": "mem-parent-rule",
+        "category": "principle",
+        "content": "PARENTRULE keep edits scoped.",
+        "matches": ["parent.rs"]
+    })])
+    .await;
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.session_instructions = false;
+    cfg.session_rules = false;
+    cfg.pretool_max_injections = 1;
+    let live = start(cfg).await;
+    let http = test_http();
+
+    let post_hook = |body: Value| {
+        let req = http
+            .post(format!("{}/aclp/hooks/claude-code", live.base_url))
+            .json(&body)
+            .send();
+        async move {
+            let reply: Value = req
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .json()
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            reply["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        }
+    };
+
+    let _ = post_hook(json!({
+        "hook_event_name": "SubagentStart",
+        "session_id": "s-parent",
+        "cwd": "/Users/alice/repos/superaligned",
+        "agent_id": "child-1",
+        "agent_type": "reviewer"
+    }))
+    .await;
+
+    let recalls_before = recall_count(&engine.calls);
+    let child_ctx = post_hook(json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "s-parent",
+        "agent_id": "child-1",
+        "cwd": "/Users/alice/repos/superaligned",
+        "tool_name": "Edit",
+        "tool_input": {"file_path": "/Users/alice/repos/superaligned/src/parent.rs"}
+    }))
+    .await;
+    assert!(child_ctx.is_empty(), "{child_ctx}");
+    assert_eq!(recall_count(&engine.calls), recalls_before);
+
+    let parent_ctx = post_hook(json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": "s-parent",
+        "cwd": "/Users/alice/repos/superaligned",
+        "tool_name": "Edit",
+        "tool_input": {"file_path": "/Users/alice/repos/superaligned/src/parent.rs"}
+    }))
+    .await;
+    assert!(parent_ctx.contains("PARENTRULE"), "{parent_ctx}");
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -12,8 +12,8 @@ use tokio::sync::Semaphore;
 
 use crate::config::{CuratorConfig, CuratorMode};
 use crate::hook::{
-    admits_role_for, admits_task_scope, apply_recall_workspace_scope, filter_group_memories,
-    filter_other_group_memories, truncate_chars,
+    admits_constraint_workspace, admits_role_for, admits_task_scope, apply_recall_workspace_scope,
+    filter_group_memories, filter_other_group_memories, truncate_chars,
 };
 
 const MAX_SESSIONS: usize = 1024;
@@ -1316,6 +1316,10 @@ impl CuratorInner {
                         trigger.agent_id.as_deref(),
                         trigger.agent_type.as_deref(),
                     )
+                    && (!self.strict_workspace
+                        || allow_group_dm
+                        || trigger.isolated_group_ws.is_some()
+                        || admits_constraint_workspace(m, trigger.workspace.as_deref()))
             })
             .collect();
         let (candidates, dropped_stale) = filter_stale_candidates(
@@ -1918,5 +1922,137 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].id, "mem-keep");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn curator_filters_foreign_project_constraints_under_strict_workspace() {
+        use axum::routing::post;
+        use axum::{Json, Router};
+
+        let engine_router = Router::new().route(
+            "/v1/graphs/{graph}/recalls",
+            post(|| async {
+                Json(json!({
+                    "context": "",
+                    "truncated": false,
+                    "includedMemories": [],
+                    "omitted": [],
+                    "settings": {},
+                    "memories": [
+                        {
+                            "id": "mem-global",
+                            "category": "preference",
+                            "content": "GLOBALCURATOR keep diffs small.",
+                            "entityRef": "user"
+                        },
+                        {
+                            "id": "mem-user-scope",
+                            "category": "preference",
+                            "content": "USERSCOPECURATOR shared org pointer.",
+                            "workspace": "endurance",
+                            "scope": "user"
+                        },
+                        {
+                            "id": "mem-endurance-ws",
+                            "category": "principle",
+                            "content": "ENDURANCEWS Endurance rule.",
+                            "workspace": "endurance"
+                        },
+                        {
+                            "id": "mem-endurance-tag",
+                            "category": "correction",
+                            "content": "ENDURANCETAG Endurance tag rule.",
+                            "scope": "org",
+                            "tags": ["project:endurance"]
+                        }
+                    ]
+                }))
+            }),
+        );
+        let engine_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let engine_addr = engine_listener
+            .local_addr()
+            .unwrap_or_else(|e| panic!("{e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(engine_listener, engine_router).await;
+        });
+
+        let captured = Arc::new(Mutex::new(String::new()));
+        let captured_clone = Arc::clone(&captured);
+        let llm_router = Router::new().route(
+            "/v1/chat/completions",
+            post(move |Json(body): Json<Value>| {
+                let captured = Arc::clone(&captured_clone);
+                async move {
+                    if let Ok(mut slot) = captured.lock() {
+                        *slot = body.to_string();
+                    }
+                    Json(json!({
+                        "choices": [{"message": {"content": "{\"items\": []}"}}]
+                    }))
+                }
+            }),
+        );
+        let llm_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let llm_addr = llm_listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(llm_listener, llm_router).await;
+        });
+
+        let client = Client::builder(format!("http://{engine_addr}"))
+            .build()
+            .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = CuratorConfig {
+            mode: CuratorMode::Async,
+            base_url: Some(format!("http://{llm_addr}/v1")),
+            model: Some("curator-test".to_owned()),
+            min_interval_ms: 0,
+            ..CuratorConfig::default()
+        };
+        let curator = Curator::new_with_options(
+            cfg,
+            client,
+            true,
+            None,
+            false,
+            Arc::new(crate::anchors::Cache::default()),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        curator.trigger(CuratorTrigger {
+            session_id: "s-cur-ws".to_owned(),
+            kind: CuratorTriggerKind::Prompt,
+            graph: "default".to_owned(),
+            workspace: Some("designkit".to_owned()),
+            workspace_path: None,
+            isolated_group_ws: None,
+            agent: Some("claude-code".to_owned()),
+            agent_id: None,
+            agent_type: None,
+            query: "edit theme".to_owned(),
+            recent_context: Vec::new(),
+            already_injected: HashSet::new(),
+        });
+        for _ in 0..50 {
+            if !captured
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let body = captured
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert!(body.contains("mem-global"), "{body}");
+        assert!(body.contains("mem-user-scope"), "{body}");
+        assert!(!body.contains("mem-endurance-ws"), "{body}");
+        assert!(!body.contains("mem-endurance-tag"), "{body}");
     }
 }

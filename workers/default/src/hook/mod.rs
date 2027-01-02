@@ -34,6 +34,7 @@ mod rules;
 mod session;
 pub mod usage;
 
+pub(crate) use rules::admits_constraint_workspace;
 use session::{SessionScope, Sessions, Workspace};
 pub(crate) use session::{admits_role_for, admits_task_scope};
 
@@ -4112,12 +4113,9 @@ impl Hooks {
                 .cloned(),
         );
         if self.meta.strict_workspace && !allow_group_dm && scope.isolated_group_ws.is_none() {
-            let (ws_ok, ws_off): (Vec<_>, Vec<_>) = memories.into_iter().partition(|m| {
-                !m.category
-                    .as_deref()
-                    .is_some_and(|c| CONSTRAINT_CATEGORIES.contains(&c))
-                    || rules::matches_workspace(m, scope.workspace.as_deref())
-            });
+            let (ws_ok, ws_off): (Vec<_>, Vec<_>) = memories
+                .into_iter()
+                .partition(|m| rules::admits_constraint_workspace(m, scope.workspace.as_deref()));
             memories = ws_ok;
             inj.drop_ids(
                 ItemKind::Memory,
@@ -5066,7 +5064,7 @@ impl Hooks {
         allow_drain: bool,
     ) -> ToolGuardReply {
         let id = params.session_id.as_str();
-        let _ = self.record_event_metadata_checking_child(
+        let child_event = self.record_event_metadata_checking_child(
             id,
             workspace,
             scope,
@@ -5077,7 +5075,7 @@ impl Hooks {
             self.usefulness
                 .record_tool(id, &params.call.name, Some(&params.call.arguments));
         }
-        if !allow_drain || !self.meta.mid_turn_injection {
+        if child_event || !allow_drain || !self.meta.mid_turn_injection {
             return ToolGuardReply::default();
         }
         let pretool_cap = self.meta.pretool_max_injections;
@@ -5439,7 +5437,6 @@ impl Hooks {
     fn on_session_ended(&self, params: &SessionEndedParams) {
         self.emit_usage(&params.session_id, true);
         self.emit_usefulness(&params.session_id);
-        self.sessions.clear_injected(&params.session_id);
         self.sessions.end(&params.session_id);
         self.curator.clear_session(&params.session_id);
         self.buf.end(&params.session_id);

@@ -563,15 +563,9 @@ fn positive<T: std::str::FromStr + PartialEq + Default>(
         .ok_or_else(|| format!("{flag} takes a positive integer, got {raw:?}"))
 }
 
-fn non_negative_u64(flag: &str, raw: &str) -> Result<u64, String> {
+fn non_negative<T: std::str::FromStr>(flag: &str, raw: &str) -> Result<T, String> {
     raw.trim()
-        .parse::<u64>()
-        .map_err(|_| format!("{flag} takes a non-negative integer, got {raw:?}"))
-}
-
-fn non_negative_usize(flag: &str, raw: &str) -> Result<usize, String> {
-    raw.trim()
-        .parse::<usize>()
+        .parse::<T>()
         .map_err(|_| format!("{flag} takes a non-negative integer, got {raw:?}"))
 }
 
@@ -919,13 +913,13 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         .session_dedup_turns
         .unwrap_or(DEFAULT_SESSION_DEDUP_TURNS);
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_SESSION_DEDUP_TURNS").cloned()) {
-        session_dedup_turns = non_negative_u64("SUPERALIGNED_SESSION_DEDUP_TURNS", &raw)?;
+        session_dedup_turns = non_negative("SUPERALIGNED_SESSION_DEDUP_TURNS", &raw)?;
     }
     let mut pretool_max_injections = file_cfg
         .pretool_max_injections
         .unwrap_or(DEFAULT_PRETOOL_MAX_INJECTIONS);
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_PRETOOL_MAX_INJECTIONS").cloned()) {
-        pretool_max_injections = non_negative_usize("SUPERALIGNED_PRETOOL_MAX_INJECTIONS", &raw)?;
+        pretool_max_injections = non_negative("SUPERALIGNED_PRETOOL_MAX_INJECTIONS", &raw)?;
     }
     let mut session_instructions = file_cfg.session_instructions.unwrap_or(true);
     if let Some(raw) = non_empty(env.get("SUPERALIGNED_SESSION_INSTRUCTIONS").cloned()) {
@@ -1145,13 +1139,13 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
                 )?;
             }
             "--session-dedup-turns" => {
-                session_dedup_turns = non_negative_u64(
+                session_dedup_turns = non_negative(
                     "--session-dedup-turns",
                     &next_val(&mut i, "--session-dedup-turns")?,
                 )?;
             }
             "--pretool-max-injections" => {
-                pretool_max_injections = non_negative_usize(
+                pretool_max_injections = non_negative(
                     "--pretool-max-injections",
                     &next_val(&mut i, "--pretool-max-injections")?,
                 )?;
@@ -1248,7 +1242,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
                 )?;
             }
             "--curator-min-interval-ms" => {
-                curator_min_interval_ms = non_negative_u64(
+                curator_min_interval_ms = non_negative(
                     "--curator-min-interval-ms",
                     &next_val(&mut i, "--curator-min-interval-ms")?,
                 )?;

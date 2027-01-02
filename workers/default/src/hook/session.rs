@@ -920,17 +920,17 @@ fn now_unix() -> i64 {
 }
 
 fn is_expired(updated_at: i64, now: i64) -> bool {
-    updated_at > 0 && now.saturating_sub(updated_at) >= DEDUP_TTL_SECS
+    updated_at <= 0 || now.saturating_sub(updated_at) >= DEDUP_TTL_SECS
 }
 
 fn prune_expired(map: &mut HashMap<String, Session>, now: i64) {
-    map.retain(|_, s| !is_expired(s.updated_at, now));
+    map.retain(|_, s| !(s.has_persisted_state() && is_expired(s.updated_at, now)));
 }
 
 fn evict_oldest(map: &mut HashMap<String, Session>) {
     if let Some(oldest_key) = map
         .iter()
-        .min_by_key(|(k, s)| (s.updated_at, s.last_touch_seq, k.as_str()))
+        .min_by_key(|(k, s)| (s.last_touch_seq, k.as_str()))
         .map(|(k, _)| k.clone())
     {
         map.remove(&oldest_key);
@@ -1003,13 +1003,14 @@ fn load_persisted(path: &Path, now: i64) -> (Inner, bool) {
     let total = loaded.len();
     loaded.retain(|(_, s)| !is_expired(s.updated_at, now));
     let mut pruned = loaded.len() < total;
+    loaded.sort_by(|a, b| {
+        a.1.updated_at
+            .cmp(&b.1.updated_at)
+            .then_with(|| a.0.cmp(&b.0))
+    });
     if loaded.len() > SESSIONS {
-        loaded.sort_by(|a, b| {
-            b.1.updated_at
-                .cmp(&a.1.updated_at)
-                .then_with(|| a.0.cmp(&b.0))
-        });
-        loaded.truncate(SESSIONS);
+        let extra = loaded.len() - SESSIONS;
+        loaded.drain(..extra);
         pruned = true;
     }
     let mut inner = Inner::default();
@@ -2886,24 +2887,79 @@ mod tests {
 
     #[test]
     fn sessions_cap_evicts_oldest_without_clearing_active_entries() {
-        let sessions = Sessions::new();
-        let base = now_unix() - (SESSIONS as i64 + 60);
+        let dir = std::env::temp_dir().join(format!("sa-session-cap-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let now = now_unix();
+        let base = now - (SESSIONS as i64 + 60);
+        let mut persisted = HashMap::new();
         for i in 0..SESSIONS {
-            sessions.mark_injected_at(
-                &format!("s-{i}"),
-                [(format!("m-{i}"), 1, None)],
-                base + i as i64,
+            persisted.insert(
+                format!("s-{i}"),
+                PersistedSession {
+                    updated_at: base + i as i64,
+                    turn: 1,
+                    pretool_injections: 0,
+                    injected: vec![PersistedInjected {
+                        id: format!("m-{i}"),
+                        turn: 0,
+                        fingerprint: 1,
+                        score: None,
+                    }],
+                },
             );
         }
-        sessions.mark_injected_at(
-            "s-new",
-            [("m-new".to_owned(), 1, None)],
-            base + SESSIONS as i64,
+        persisted.insert(
+            "s-zero".to_owned(),
+            PersistedSession {
+                updated_at: 0,
+                turn: 1,
+                pretool_injections: 0,
+                injected: vec![PersistedInjected {
+                    id: "m-zero".to_owned(),
+                    turn: 0,
+                    fingerprint: 1,
+                    score: None,
+                }],
+            },
         );
+        persisted.insert(
+            "s-overflow".to_owned(),
+            PersistedSession {
+                updated_at: base - 10,
+                turn: 1,
+                pretool_injections: 0,
+                injected: vec![PersistedInjected {
+                    id: "m-overflow".to_owned(),
+                    turn: 0,
+                    fingerprint: 1,
+                    score: None,
+                }],
+            },
+        );
+        write_persisted(
+            &dir.join(DEDUP_FILE),
+            &PersistedState {
+                sessions: persisted,
+            },
+        );
+
+        let sessions = Sessions::open_at(&dir, now);
+        assert!(!sessions.contains("s-zero"));
+        assert!(!sessions.contains("s-overflow"));
+        assert!(sessions.contains("s-0"));
+        assert!(sessions.contains(&format!("s-{}", SESSIONS - 1)));
+
+        sessions.set_harness("s-active", Some("claude-code"));
         assert!(!sessions.contains("s-0"));
         assert!(sessions.contains("s-1"));
-        assert!(sessions.contains(&format!("s-{}", SESSIONS - 1)));
+        assert!(sessions.contains("s-active"));
+
+        sessions.mark_injected_at("s-new", [("m-new".to_owned(), 1, None)], now);
+        assert!(!sessions.contains("s-1"));
+        assert!(sessions.contains("s-active"));
         assert!(sessions.contains("s-new"));
         assert!(sessions.was_injected("s-new", "m-new"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
