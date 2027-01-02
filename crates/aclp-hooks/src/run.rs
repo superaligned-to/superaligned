@@ -11,7 +11,7 @@ use crate::adapters::adapter_for;
 use crate::cloud::Bearer;
 use crate::credentials::read_file_credential;
 use crate::error::HookError;
-use crate::health::record_health;
+use crate::health::{load_health, record_health};
 use crate::hook_log::{HookLogEntry, HookRunOutcome, log_hook};
 use crate::paths::{HookEnv, Platform};
 use crate::registry::{OnError, ServerAuth, ServerEntry, servers_for_harness};
@@ -49,6 +49,7 @@ pub const MIN_TIMEOUT_MS: u64 = 500;
 pub const HARNESS_MARGIN_MS: u64 = 1_000;
 pub const MAX_CONTEXT_BYTES: usize = 32_768;
 pub const MAX_STDIN_BYTES: usize = 4 * 1024 * 1024;
+const CIRCUIT_OPEN_SECS: i64 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContextItem {
@@ -244,11 +245,12 @@ struct ServerDispatchContext {
     env: HookEnv,
     info: ClientInfo,
     messages: Arc<[HookMessage]>,
-    context_schema: ResultSchema<ContextReply>,
-    tool_schema: ResultSchema<ToolGuardReply>,
+    context_schema: Option<ResultSchema<ContextReply>>,
+    tool_schema: Option<ResultSchema<ToolGuardReply>>,
     notify_timeout_ms: u64,
     request_timeout_ms: u64,
     read_only: bool,
+    health: Arc<BTreeMap<String, crate::health::HealthEntry>>,
 }
 
 fn record_request_failure(
@@ -282,6 +284,33 @@ fn setup_failure(server: ServerEntry, wanted: &[&HookMessage], reason: String) -
     }
 }
 
+fn circuit_open(
+    health: &BTreeMap<String, crate::health::HealthEntry>,
+    server: &str,
+) -> Option<String> {
+    let entry = health.get(server)?;
+    if entry.ok {
+        return None;
+    }
+    let err = entry.error.as_deref()?;
+    let at = chrono::DateTime::parse_from_rfc3339(&entry.at).ok()?;
+    let age = chrono::Utc::now().signed_duration_since(at.with_timezone(&chrono::Utc));
+    if age.num_seconds() < 0 || age.num_seconds() >= CIRCUIT_OPEN_SECS {
+        return None;
+    }
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("connection refused")
+        || lower.contains("connect")
+        || lower.contains("dns")
+        || lower.contains("unreachable")
+    {
+        return Some(err.to_owned());
+    }
+    None
+}
+
 async fn run_for_server(
     ctx: ServerDispatchContext,
     server: ServerEntry,
@@ -299,19 +328,42 @@ async fn run_for_server(
         return None;
     }
 
-    let limit = Duration::from_millis(ctx.request_timeout_ms);
-    let auth = resolve_authorization(&ctx.env, &server, None, limit).await;
-    let res = send_to_server(&ctx, server.clone(), &wanted, auth.clone()).await;
+    let has_guarded = wanted
+        .iter()
+        .any(|m| m.guarded && server.requests.iter().any(|r| r == m.method()));
+    if !has_guarded && let Some(prev) = circuit_open(&ctx.health, &server.name) {
+        return Some(setup_failure(
+            server,
+            &wanted,
+            format!("skipped (recent error: {prev})"),
+        ));
+    }
+
+    let budget_ms = if has_guarded {
+        ctx.request_timeout_ms
+    } else {
+        ctx.notify_timeout_ms
+    };
+    let deadline = Instant::now() + Duration::from_millis(budget_ms);
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+
+    let auth = resolve_authorization(&ctx.env, &server, None, remaining()).await;
+    let res = send_to_server(&ctx, server.clone(), &wanted, auth.clone(), remaining()).await;
     let refused = ClientError::Status(401).to_string();
     let Ok(Some(old)) = auth else {
         return Some(res);
     };
-    if res.failure.as_ref() != Some(&refused) {
+    if res.failure.as_ref() != Some(&refused) || remaining().is_zero() {
         return Some(res);
     }
-    match resolve_authorization(&ctx.env, &server, Some(&old), limit).await {
+    match resolve_authorization(&ctx.env, &server, Some(&old), remaining()).await {
         Ok(Some(next)) if next == old => Some(res),
-        next => Some(send_to_server(&ctx, server, &wanted, next).await),
+        next => {
+            if remaining().is_zero() {
+                return Some(res);
+            }
+            Some(send_to_server(&ctx, server, &wanted, next, remaining()).await)
+        }
     }
 }
 
@@ -320,20 +372,16 @@ async fn send_to_server(
     server: ServerEntry,
     wanted: &[&HookMessage],
     auth: Result<Option<String>, String>,
+    timeout: Duration,
 ) -> ServerRunResult {
-    let has_guarded = wanted
-        .iter()
-        .any(|m| m.guarded && server.requests.iter().any(|r| r == m.method()));
-    let timeout = Duration::from_millis(if has_guarded {
-        ctx.request_timeout_ms
-    } else {
-        ctx.notify_timeout_ms
-    });
-
     let auth_header = match auth {
         Ok(header) => header,
         Err(reason) => return setup_failure(server, wanted, reason),
     };
+
+    if timeout.is_zero() {
+        return setup_failure(server, wanted, "timed out".to_owned());
+    }
 
     let failures: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let failure_sink = Arc::clone(&failures);
@@ -421,7 +469,16 @@ async fn send_to_server(
         }
         match &message.event {
             AclpEvent::ToolRequested(params) => {
-                match client.request(params, &ctx.tool_schema).await {
+                let Some(tool_schema) = &ctx.tool_schema else {
+                    record_request_failure(
+                        &server,
+                        "missing tool guard schema".to_owned(),
+                        &mut blocked,
+                        &failures,
+                    );
+                    continue;
+                };
+                match client.request(params, tool_schema).await {
                     Ok(reply) if reply.decision == Some(ToolDecision::Deny) => {
                         let detail = reply.reason.unwrap_or_else(|| "denied".to_owned());
                         denied = true;
@@ -436,6 +493,15 @@ async fn send_to_server(
                 }
             }
             other => {
+                let Some(context_schema) = &ctx.context_schema else {
+                    record_request_failure(
+                        &server,
+                        "missing context schema".to_owned(),
+                        &mut blocked,
+                        &failures,
+                    );
+                    continue;
+                };
                 let res = if matches!(other, AclpEvent::SessionStarted(_)) {
                     let remaining = shared_deadline.saturating_duration_since(Instant::now());
                     if remaining.is_zero() {
@@ -443,13 +509,13 @@ async fn send_to_server(
                     } else {
                         tokio::time::timeout(
                             remaining,
-                            request_context(&client, other, &ctx.context_schema),
+                            request_context(&client, other, context_schema),
                         )
                         .await
                         .unwrap_or(Err(ClientError::Deadline))
                     }
                 } else {
-                    request_context(&client, other, &ctx.context_schema).await
+                    request_context(&client, other, context_schema).await
                 };
                 match res {
                     Ok(reply) => {
@@ -524,15 +590,38 @@ pub async fn dispatch(
         return Ok(Outcome::default());
     }
 
+    let needs_tool_schema = filtered.iter().any(|m| {
+        m.guarded
+            && matches!(m.event, AclpEvent::ToolRequested(_))
+            && servers
+                .iter()
+                .any(|s| s.requests.iter().any(|r| r == m.method()))
+    });
+    let needs_context_schema = filtered.iter().any(|m| {
+        m.guarded
+            && !matches!(m.event, AclpEvent::ToolRequested(_))
+            && servers
+                .iter()
+                .any(|s| s.requests.iter().any(|r| r == m.method()))
+    });
     let base_ctx = ServerDispatchContext {
         env: env.clone(),
         info: client_info(harness, opts.harness_version.as_deref()),
         messages: Arc::from(filtered),
-        context_schema: context_result_schema()?,
-        tool_schema: tool_guard_result_schema()?,
+        context_schema: if needs_context_schema {
+            Some(context_result_schema()?)
+        } else {
+            None
+        },
+        tool_schema: if needs_tool_schema {
+            Some(tool_guard_result_schema()?)
+        } else {
+            None
+        },
         notify_timeout_ms: deadline(opts.notify_timeout_ms, NOTIFY_TIMEOUT_MS, opts),
         request_timeout_ms: deadline(opts.request_timeout_ms, REQUEST_TIMEOUT_MS, opts),
         read_only,
+        health: Arc::new(load_health(env).unwrap_or_default()),
     };
     let event = opts
         .event

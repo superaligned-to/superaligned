@@ -493,7 +493,7 @@ pub async fn run_login(argv: &[String], sys: &Sys) -> CommandResult {
 
 fn has_browser(env: &Env) -> bool {
     let set = |key: &str| env.get(key).is_some_and(|v| !v.trim().is_empty());
-    if set("SSH_CONNECTION") || set("SSH_TTY") {
+    if set("SSH_CONNECTION") || set("SSH_TTY") || set("WSL_DISTRO_NAME") || set("WSL_INTEROP") {
         return false;
     }
     !cfg!(target_os = "linux") || set("DISPLAY") || set("WAYLAND_DISPLAY")
@@ -1082,6 +1082,15 @@ pub async fn run_status(
         format!("provider: {provider_display}"),
         format!("agents: {agents_display}"),
     ];
+    if mode == "cloud" {
+        let origin = base_url.trim_end_matches('/');
+        out.push(format!("dashboard: {origin}/graphs/{graph}"));
+    } else if stored_cloud.is_none() && healthy {
+        out.push(
+            "cloud: run `superaligned init --cloud` for free cross-device sync & web Graph"
+                .to_owned(),
+        );
+    }
     if let Some(report) = &learning {
         out.extend(report.lines());
     }

@@ -532,6 +532,7 @@ fn install_all_planned(
 
     let mut out = Vec::new();
     let mut notes = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
     let mut any_aclp = false;
     let mut needs_readiness = false;
     for (harness, mcp_plan) in &planned {
@@ -542,20 +543,32 @@ fn install_all_planned(
             out.push(format!("skipped openclaw: {e}"));
             continue;
         }
-        if !args.mcp_only && HarnessId::parse(harness).is_some() {
-            any_aclp = true;
+        let has_aclp = !args.mcp_only && HarnessId::parse(harness).is_some();
+        match connect_one(harness, mcp_plan.as_ref(), &args, sys, &mut out, &mut notes) {
+            Ok(()) => {
+                if has_aclp {
+                    any_aclp = true;
+                }
+                if mcp_plan.is_some() && (!args.cloud || uses_bridge(harness, args.remote_oauth)) {
+                    needs_readiness = true;
+                }
+            }
+            Err(e) => {
+                failed.push(format!("{harness}: {e}"));
+            }
         }
-        if mcp_plan.is_some() && (!args.cloud || uses_bridge(harness, args.remote_oauth)) {
-            needs_readiness = true;
-        }
-        connect_one(harness, mcp_plan.as_ref(), &args, sys, &mut out, &mut notes)?;
     }
 
     out.push(String::new());
     if let Some(ref server) = args.server
         && needs_mcp_url
     {
-        out.push(format!("local service: {server}"));
+        let label = if args.cloud {
+            "cloud service"
+        } else {
+            "local service"
+        };
+        out.push(format!("{label}: {server}"));
     }
     if any_aclp {
         out.push(format!(
@@ -566,6 +579,16 @@ fn install_all_planned(
     if !notes.is_empty() {
         out.push(String::new());
         out.extend(notes.iter().map(|n| format!("  {n}")));
+    }
+    if !failed.is_empty() {
+        return Ok((
+            CommandResult {
+                exit_code: 1,
+                out,
+                err: failed,
+            },
+            None,
+        ));
     }
     let readiness = (!args.dry && needs_readiness)
         .then(|| args.readiness_target())

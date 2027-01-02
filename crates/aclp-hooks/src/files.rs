@@ -31,6 +31,19 @@ pub fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<(), HookErr
 }
 
 pub fn write_atomic_bytes(path: &Path, content: &[u8], mode: u32) -> Result<(), HookError> {
+    write_atomic_bytes_inner(path, content, mode, true)
+}
+
+pub fn write_atomic_fast(path: &Path, content: &str, mode: u32) -> Result<(), HookError> {
+    write_atomic_bytes_inner(path, content.as_bytes(), mode, false)
+}
+
+fn write_atomic_bytes_inner(
+    path: &Path,
+    content: &[u8],
+    mode: u32,
+    sync: bool,
+) -> Result<(), HookError> {
     let resolved = match fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() => fs::canonicalize(path)?,
         _ => path.to_path_buf(),
@@ -45,7 +58,7 @@ pub fn write_atomic_bytes(path: &Path, content: &[u8], mode: u32) -> Result<(), 
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = temp_sibling(path, std::process::id(), seq);
 
-    if let Err(err) = write_temp(&tmp, content, mode) {
+    if let Err(err) = write_temp(&tmp, content, mode, sync) {
         let _ = fs::remove_file(&tmp);
         return Err(err);
     }
@@ -159,7 +172,7 @@ fn is_retryable_replace_error(err: &std::io::Error) -> bool {
     )
 }
 
-fn write_temp(tmp: &Path, content: &[u8], mode: u32) -> Result<(), HookError> {
+fn write_temp(tmp: &Path, content: &[u8], mode: u32, sync: bool) -> Result<(), HookError> {
     use std::io::Write as _;
 
     #[cfg(unix)]
@@ -172,7 +185,9 @@ fn write_temp(tmp: &Path, content: &[u8], mode: u32) -> Result<(), HookError> {
             .mode(mode)
             .open(tmp)?;
         file.write_all(content)?;
-        file.sync_all()?;
+        if sync {
+            file.sync_all()?;
+        }
         fs::set_permissions(tmp, fs::Permissions::from_mode(mode))?;
         Ok(())
     }
@@ -185,7 +200,9 @@ fn write_temp(tmp: &Path, content: &[u8], mode: u32) -> Result<(), HookError> {
             .create_new(true)
             .open(tmp)?;
         file.write_all(content)?;
-        file.sync_all()?;
+        if sync {
+            file.sync_all()?;
+        }
         Ok(())
     }
 }
@@ -403,6 +420,12 @@ pub fn write_json(path: &Path, value: &impl Serialize, mode: u32) -> Result<(), 
     let mut rendered = serde_json::to_string_pretty(value)?;
     rendered.push('\n');
     write_atomic(path, &rendered, mode)
+}
+
+pub fn write_json_fast(path: &Path, value: &impl Serialize, mode: u32) -> Result<(), HookError> {
+    let mut rendered = serde_json::to_string_pretty(value)?;
+    rendered.push('\n');
+    write_atomic_fast(path, &rendered, mode)
 }
 
 pub fn write_json_config(

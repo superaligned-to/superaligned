@@ -640,7 +640,7 @@ impl<'a> Fetch<'a> {
                     self.problem = Some(reason);
                 }
                 match reason {
-                    Reason::NoModel => {
+                    Reason::NoModel | Reason::NoCredit | Reason::KeyRefused => {
                         self.hold = Some(Instant::now() + backoff(self.fails, MAX_WAIT));
                         wait
                     }

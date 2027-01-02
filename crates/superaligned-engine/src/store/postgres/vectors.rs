@@ -344,6 +344,27 @@ impl Pgvector {
         {
             return Ok(());
         }
+        let exists: bool = client
+            .query_one(
+                "select exists(
+                    select 1
+                    from pg_class c
+                    join pg_namespace n on n.oid = c.relnamespace
+                    join pg_index i on i.indexrelid = c.oid
+                    where n.nspname = $1 and c.relname = $2 and i.indisvalid
+                )",
+                &[&schema, &name],
+            )
+            .await
+            .map_err(store_error)?
+            .get(0);
+        if exists {
+            self.hnsw
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(key);
+            return Ok(());
+        }
         let sql = format!(
             "create index if not exists {name} on memory_embeddings using hnsw ((emb::{ty}) {vs}.halfvec_cosine_ops) where model_id = {m}",
             ty = self.ty(dims),

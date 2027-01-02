@@ -1492,7 +1492,14 @@ pub async fn run_init(argv: &[String], config_path: Option<&str>, sys: &Sys) -> 
                 }
             }
             if connect {
-                connect_local_harnesses(port, no_instructions, sys, &mut out);
+                if crate::cloud::active(&sys.home).is_some() {
+                    out.push(
+                        "keeping Superaligned Cloud active (pass --force to rewire harnesses locally)"
+                            .to_owned(),
+                    );
+                } else {
+                    connect_local_harnesses(port, no_instructions, sys, &mut out);
+                }
             }
             if let Some(ref emb) = embeddings_choice {
                 out.extend(crate::commands::embeddings::choice_status(emb, false).await);

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::error::HookError;
-use crate::files::{read_json_object, write_json};
+use crate::files::{read_json_object, write_json_fast};
 use crate::paths::HookEnv;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,5 +72,5 @@ pub fn record_health(
     for (name, entry) in health {
         doc.insert(name, serde_json::to_value(entry)?);
     }
-    write_json(&env.health_path(), &doc, 0o600)
+    write_json_fast(&env.health_path(), &doc, 0o600)
 }

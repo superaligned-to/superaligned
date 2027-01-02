@@ -8,7 +8,6 @@
 </p>
 
 <p align="center">
-  <a href="#install"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/get-started-dark.svg"><img src="assets/readme/get-started-light.svg" height="40" alt="Get started" align="absmiddle"></picture></a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
   <a href="https://superaligned.to/docs"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/docs-dark.svg"><img src="assets/readme/docs-light.svg" height="16" alt="" align="absmiddle"></picture> Docs</a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
   <a href="https://superaligned.to/blog"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/blog-dark.svg"><img src="assets/readme/blog-light.svg" height="16" alt="" align="absmiddle"></picture> Blog</a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
   <a href="https://github.com/superaligned-to/superaligned/discussions"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/discussions-dark.svg"><img src="assets/readme/discussions-light.svg" height="16" alt="" align="absmiddle"></picture> Discussions</a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
