@@ -53,8 +53,8 @@ const CLOUD_SINCE: &str = "0.6.32";
 mod diagnostics;
 mod learning;
 pub use diagnostics::{
-    RoutedGraphState, RoutedGraphStatus, WorkerLogSummary, inspect_routed_graphs,
-    inspect_worker_log,
+    RoutedGraphState, RoutedGraphStatus, SpoolHealth, WorkerLogSummary, inspect_routed_graphs,
+    inspect_spool_health, inspect_worker_log, spool_warnings,
 };
 pub use learning::{LearningReport, LearningState, UNTIL_FIXED, cloud_state, learning_report};
 
@@ -687,8 +687,13 @@ pub async fn doctor_report_in(home: &str, env: &Env) -> Vec<String> {
             .await,
         );
     }
+    let spool_health = inspect_spool_health(&cfg.state_dir, chrono::Utc::now());
+    out.extend(diagnostics::spool_warnings(&spool_health, true));
     let log_summary = inspect_worker_log(home, &cfg.state_dir.to_string_lossy());
     if let Some(warn) = diagnostics::worker_log_warning(&log_summary, true) {
+        out.push(warn);
+    }
+    if let Some(warn) = diagnostics::worker_embeddings_warning(&log_summary, true) {
         out.push(warn);
     }
     out

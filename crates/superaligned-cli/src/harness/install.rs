@@ -207,7 +207,7 @@ fn is_legacy_key(key: &str) -> bool {
     matches!(key, "bfm" | "memory") || key.starts_with("bfm-local")
 }
 
-fn http_mcp_url(entry: &Value) -> Option<url::Url> {
+pub(crate) fn http_mcp_url(entry: &Value) -> Option<url::Url> {
     let f = entry.as_object()?;
     if f.contains_key("command") || f.contains_key("cmd") {
         return None;
@@ -254,7 +254,31 @@ pub(crate) fn servers_at<'a>(doc: &'a Obj, key: &[&str]) -> Option<&'a Obj> {
     o.get(*last)?.as_object()
 }
 
-fn registered_in_raw(harness: &str, raw: &str) -> Vec<(String, Value)> {
+pub(crate) fn mcp_bearer_token(entry: &Value) -> Option<String> {
+    let f = entry.as_object()?;
+    for key in ["headers", "http_headers"] {
+        let Some(headers) = f.get(key).and_then(Value::as_object) else {
+            continue;
+        };
+        for (hk, hv) in headers {
+            if !hk.eq_ignore_ascii_case("authorization") {
+                continue;
+            }
+            let Some(raw) = hv.as_str().map(str::trim) else {
+                continue;
+            };
+            if raw.len() >= 7 && raw[..7].eq_ignore_ascii_case("bearer ") {
+                let tok = raw[7..].trim();
+                if !tok.is_empty() {
+                    return Some(tok.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn registered_in_raw(harness: &str, raw: &str) -> Vec<(String, Value)> {
     if is_yaml_harness(harness) {
         return registered_yaml(raw, mcp_key(harness));
     }

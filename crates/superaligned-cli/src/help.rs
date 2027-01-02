@@ -703,15 +703,16 @@ pub fn page(topic: &str) -> Option<Page> {
             footer: None,
         },
         "doctor" | "worker check" | "worker retry" => Page {
-            usage: &["doctor [--fix]", "doctor --retry"],
+            usage: &["doctor [--fix] [--json]", "doctor --retry"],
             about: "Check the database, the server, the background service, the model used for learning and the connected agents.",
             sections: &[(
                 "Options",
                 &[
                     (
                         "--fix",
-                        "Install PostgreSQL files that are missing and create or update the database",
+                        "Repair stale rules, missing MCP entries, hook configs, and database schema",
                     ),
+                    JSON_ROW,
                     ("--retry", "Try conversations again that could not be saved"),
                     CONFIG_ROW,
                     HELP_ROW,

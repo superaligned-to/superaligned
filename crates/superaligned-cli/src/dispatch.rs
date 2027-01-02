@@ -244,14 +244,14 @@ pub async fn main_fn(argv: &[String], sys: &Sys) -> CommandResult {
         return service::run_cloud_worker_service(rest, sys).await;
     }
     if command == "doctor" && is_cloud && !(has_config && has(rest, "--fix")) {
-        return doctor::run_cloud_doctor(sys).await;
+        return doctor::run_cloud_doctor_cli(rest, sys).await;
     }
     if !has_config {
         if command == "connect" || command == "install" {
             return install::run_connect(None, rest, sys).await;
         }
         if command == "doctor" {
-            return doctor::run_harness_doctor(sys);
+            return doctor::run_harness_doctor_cli(rest, sys).await;
         }
     }
     let cfg = match load_config_file(&config_path, &sys.env, true) {

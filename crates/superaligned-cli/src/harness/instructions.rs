@@ -641,6 +641,97 @@ pub fn installed(
     out
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StaleInstruction {
+    pub harness: &'static str,
+    pub path: String,
+    pub kind: &'static str,
+}
+
+#[must_use]
+pub(crate) fn stale_installed(
+    home: &str,
+    env: &Env,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Vec<StaleInstruction> {
+    let mut out = Vec::new();
+    let standalone = standalone_markdown();
+    let cursor = cursor_mdc();
+    let plugin_manifest = antigravity_plugin_json();
+    let block = fenced_block();
+
+    for &harness in &INSTRUCTION_HARNESS_IDS {
+        let Some(spec) = target_spec(harness, home, env) else {
+            continue;
+        };
+        match spec {
+            TargetSpec::StandaloneMarkdown { path }
+            | TargetSpec::OpencodeRule { rule_md: path, .. } => {
+                if let Some(raw) = read(&path)
+                    && raw.contains(MANAGED_HEADER)
+                    && raw != standalone
+                {
+                    out.push(StaleInstruction {
+                        harness,
+                        path,
+                        kind: "instructions",
+                    });
+                }
+            }
+            TargetSpec::CursorMdc { path } => {
+                if let Some(raw) = read(&path)
+                    && raw.contains(MANAGED_HEADER)
+                    && raw != cursor
+                {
+                    out.push(StaleInstruction {
+                        harness,
+                        path,
+                        kind: "instructions",
+                    });
+                }
+            }
+            TargetSpec::AntigravityPlugin {
+                plugin_json,
+                rules_md,
+            } => {
+                if let Some(raw) = read(&plugin_json)
+                    && is_managed_antigravity_plugin(&raw)
+                    && raw != plugin_manifest
+                {
+                    out.push(StaleInstruction {
+                        harness,
+                        path: plugin_json,
+                        kind: "plugin manifest",
+                    });
+                }
+                if let Some(raw) = read(&rules_md)
+                    && raw.contains(MANAGED_HEADER)
+                    && raw != standalone
+                {
+                    out.push(StaleInstruction {
+                        harness,
+                        path: rules_md,
+                        kind: "instructions",
+                    });
+                }
+            }
+            TargetSpec::FencedMarkdown { path } => {
+                if let Some(raw) = read(&path)
+                    && has_fenced_block(&raw)
+                    && merge_fenced_block(&raw, &block) != raw
+                {
+                    out.push(StaleInstruction {
+                        harness,
+                        path,
+                        kind: "instructions",
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefreshReport {
     pub refreshed: Vec<String>,

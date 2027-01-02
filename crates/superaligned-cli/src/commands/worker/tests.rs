@@ -1730,3 +1730,131 @@ async fn check_warns_when_a_routed_graph_is_starved_by_the_default_graph() {
 
     let _ = std::fs::remove_dir_all(&sys.home);
 }
+
+#[test]
+fn spool_health_flags_backlog_over_50_and_stall_over_one_hour() {
+    let sys = temp_sys("spool-health");
+    let state = Path::new(&sys.home).join("state");
+    std::fs::create_dir_all(&state).unwrap_or_else(|e| panic!("{e}"));
+    let now = chrono::DateTime::parse_from_rfc3339("2027-01-02T12:00:00Z")
+        .unwrap_or_else(|e| panic!("{e}"))
+        .to_utc();
+
+    let fifty: String = (0..50)
+        .map(|i| {
+            format!(
+                r#"{{"session":"s{i}","id":"t{i}","role":"user","content":"hi","at":"2027-01-02T11:30:00Z"}}"#
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(state.join("spool.jsonl"), format!("{fifty}\n"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ok = inspect_spool_health(&state, now);
+    assert_eq!(ok.waiting_sessions, 50);
+    assert!(!ok.backlog);
+    assert!(!ok.stalled);
+    assert!(spool_warnings(&ok, true).is_empty());
+
+    let fifty_one = format!(
+        "{fifty}\n{}\n",
+        r#"{"session":"s50","id":"t50","role":"user","content":"hi","at":"2027-01-02T09:00:00Z"}"#
+    );
+    std::fs::write(state.join("spool.jsonl"), fifty_one).unwrap_or_else(|e| panic!("{e}"));
+    let bad = inspect_spool_health(&state, now);
+    assert_eq!(bad.waiting_sessions, 51);
+    assert!(bad.backlog);
+    assert!(bad.stalled);
+    let warns = spool_warnings(&bad, true).join("\n");
+    assert!(
+        warns.contains("worker: warning: learning queue backlog has 51 waiting session(s)"),
+        "{warns}"
+    );
+    assert!(
+        warns.contains("worker: warning: learning queue stalled for 180m"),
+        "{warns}"
+    );
+
+    std::fs::write(
+        state.join("learning.json"),
+        r#"{"last_learned_at":"2027-01-02T11:45:00Z"}"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let draining = inspect_spool_health(&state, now);
+    assert!(draining.backlog);
+    assert!(
+        !draining.stalled,
+        "recent last_learned_at means worker is draining: {draining:?}"
+    );
+
+    std::fs::write(
+        state.join("learning.json"),
+        r#"{"last_learned_at":"2027-01-02T10:00:00Z"}"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let stalled_after_learn = inspect_spool_health(&state, now);
+    assert!(stalled_after_learn.stalled);
+    assert_eq!(stalled_after_learn.stalled_secs, Some(7200));
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
+
+#[tokio::test]
+async fn worker_log_and_doctor_report_embeddings_fallback_and_queue_warnings() {
+    let sys = temp_sys("embeddings-warn");
+    let sa_dir = Path::new(&sys.home).join(".superaligned");
+    let spool_dir = sa_dir.join("worker");
+    std::fs::create_dir_all(&spool_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        sa_dir.join("worker.toml"),
+        "server_url = \"http://127.0.0.1:1\"\naclp_port = 1\n",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let log_file = worker_log_path(&sys.home);
+    if let Some(parent) = Path::new(&log_file).parent() {
+        std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("{e}"));
+    }
+    std::fs::write(
+        &log_file,
+        concat!(
+            "superaligned-worker: embeddings backend unreachable; using BM25\n",
+            "superaligned: embeddings backend slow or unreachable; recall is keyword-only (BM25)\n"
+        ),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let summary = inspect_worker_log(&sys.home, &spool_dir.to_string_lossy());
+    assert_eq!(summary.embeddings_warning_count, 2, "{summary:?}");
+    let warn = diagnostics::worker_embeddings_warning(&summary, true).unwrap_or_default();
+    assert!(
+        warn.contains("has 2 embeddings fallback warning(s)")
+            && warn.contains("keyword-only (BM25)"),
+        "{warn}"
+    );
+
+    let old_ts = (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339();
+    let lines: String = (0..52)
+        .map(|i| {
+            format!(
+                r#"{{"session":"q{i}","id":"t{i}","role":"user","content":"x","at":"{old_ts}"}}"#
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(spool_dir.join("spool.jsonl"), format!("{lines}\n"))
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let report = doctor_report_in(&sys.home, &sys.env).await.join("\n");
+    assert!(
+        report.contains("learning queue backlog has 52 waiting session(s)"),
+        "{report}"
+    );
+    assert!(report.contains("learning queue stalled"), "{report}");
+    assert!(
+        report.contains("embeddings fallback warning(s)"),
+        "{report}"
+    );
+
+    let _ = std::fs::remove_dir_all(&sys.home);
+}
