@@ -6,8 +6,9 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, MapOptions, claude_input, extract_assistant_text, extract_content_text,
-    extract_workspace_structured, file_uri_to_path, format_context, merge_structured_content,
-    non_empty_str, plugin_render, resolve_repo_override, to_messages, trimmed_str,
+    extract_hook_structured, extract_hook_structured_for, file_uri_to_path, format_context,
+    merge_structured_content, non_empty_str, plugin_render, resolve_repo_override, to_messages,
+    trimmed_str,
 };
 use crate::adapters::plugins::{hermes_python_module, hermes_yaml};
 use crate::error::HookError;
@@ -225,7 +226,7 @@ fn openclaw_normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
         assistant_message: None,
         structured_content: merge_openclaw_structured(
             openclaw_structured_content(obj, env),
-            extract_workspace_structured(payload, env),
+            extract_hook_structured(payload, env),
         ),
     }
 }
@@ -278,7 +279,7 @@ fn openclaw_model_output(payload: &Value, env: Option<&HookEnv>) -> Option<HookM
                     calls: None,
                     structured_content: merge_openclaw_structured(
                         openclaw_structured_content(obj, env),
-                        extract_workspace_structured(payload, env),
+                        extract_hook_structured(payload, env),
                     ),
                 }),
             },
@@ -577,7 +578,7 @@ impl Adapter for HermesAdapter {
         }
         input.structured_content = merge_structured_content(
             input.structured_content,
-            extract_workspace_structured(payload, env),
+            extract_hook_structured_for(canonical, payload, env),
         );
         to_messages(
             canonical,

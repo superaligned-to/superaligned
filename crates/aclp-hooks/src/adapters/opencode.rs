@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    extract_assistant_text, extract_workspace_structured, format_context, model_finished_text_with,
+    extract_assistant_text, extract_hook_structured, format_context, model_finished_text_with,
     non_empty_str, output_payload, plugin_render, session_start_messages,
 };
 use crate::adapters::plugins::opencode_plugin_file;
@@ -129,7 +129,7 @@ impl Adapter for OpencodeAdapter {
         let call_id = non_empty_str(obj.get("id"));
         match event {
             "session.started" => {
-                let structured = extract_workspace_structured(payload, env);
+                let structured = extract_hook_structured(payload, env);
                 session_start_messages(session_id, None, None, structured.as_ref(), true)
             }
             "session.compacting" => {
@@ -165,7 +165,7 @@ impl Adapter for OpencodeAdapter {
                         run_id: None,
                         agent_id: None,
                         content: vec![ContentBlock::Text { text }],
-                        structured_content: extract_workspace_structured(payload, env),
+                        structured_content: extract_hook_structured(payload, env),
                     }),
                     true,
                 )]
@@ -185,7 +185,7 @@ impl Adapter for OpencodeAdapter {
                         session_id,
                         None,
                         text,
-                        extract_workspace_structured(payload, env),
+                        extract_hook_structured(payload, env),
                     )],
                     None => Vec::new(),
                 }
@@ -205,7 +205,7 @@ impl Adapter for OpencodeAdapter {
                         session_id,
                         None,
                         text,
-                        extract_workspace_structured(payload, env),
+                        extract_hook_structured(payload, env),
                     ));
                 }
                 out
@@ -238,7 +238,7 @@ impl Adapter for OpencodeAdapter {
                     return Vec::new();
                 };
                 let status = obj.get("status").and_then(Value::as_str);
-                let structured = extract_workspace_structured(payload, env);
+                let structured = extract_hook_structured(payload, env);
                 let outcome = if status.is_none() || status == Some("completed") {
                     ToolCompletion::Succeeded {
                         output: output_payload(obj.get("output"), structured),

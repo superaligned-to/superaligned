@@ -235,6 +235,69 @@ pub struct PackDeps<'a> {
     pub entities: Option<&'a EntityIndex>,
     pub scope_index: Option<&'a ScopeIndex>,
     pub vocab: &'a Vocabulary,
+    pub admit: Option<&'a dyn Fn(&MemoryFile) -> bool>,
+}
+
+#[must_use]
+pub fn written_in_session(file: &MemoryFile, session: &str) -> bool {
+    let fm = &file.frontmatter;
+    fm.get("threadId")
+        .and_then(Value::as_str)
+        .is_some_and(|t| t.trim() == session)
+        || fm
+            .get("sources")
+            .and_then(Value::as_array)
+            .is_some_and(|sources| {
+                sources.iter().any(|src| {
+                    src.get("sessionKey")
+                        .and_then(Value::as_str)
+                        .is_some_and(|k| k.trim() == session)
+                })
+            })
+}
+
+#[must_use]
+pub fn admits_task_scope(file: &MemoryFile, session_key: Option<&str>) -> bool {
+    let is_task = file
+        .frontmatter
+        .scope()
+        .is_some_and(|s| s.trim().eq_ignore_ascii_case("task"));
+    if !is_task {
+        return true;
+    }
+    let Some(session) = session_key.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    written_in_session(file, session)
+}
+
+fn normalize_role_token(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .split_once(':')
+        .filter(|(k, _)| k.eq_ignore_ascii_case("role"))
+        .map_or(trimmed, |(_, v)| v.trim());
+    (!stripped.is_empty()).then_some(stripped)
+}
+
+#[must_use]
+pub fn admits_role(file: &MemoryFile, agent_id: Option<&str>) -> bool {
+    let caller = agent_id.and_then(normalize_role_token);
+    let Some(tags) = file.frontmatter.get("tags").and_then(Value::as_array) else {
+        return true;
+    };
+    let mut roles = tags
+        .iter()
+        .filter_map(Value::as_str)
+        .filter_map(|t| {
+            t.trim()
+                .split_once(':')
+                .filter(|(k, _)| k.eq_ignore_ascii_case("role"))
+                .map(|(_, v)| v.trim())
+                .filter(|r| !r.is_empty())
+        })
+        .peekable();
+    roles.peek().is_none() || roles.any(|r| caller.is_some_and(|c| c.eq_ignore_ascii_case(r)))
 }
 
 fn with_neighbours(
@@ -740,6 +803,7 @@ pub fn recall(
         entities: deps.entities,
         scope_index: Some(&scope_index),
         vocab: deps.vocab,
+        admit: None,
     };
     Ok(pack(&deps, request, ranking, sources))
 }
@@ -919,6 +983,7 @@ pub fn pack(
             .id()
             .is_some_and(|id| blocked_ids.contains(id))
             || file.frontmatter.status() == Some(MemoryStatus::Candidate)
+            || deps.admit.is_some_and(|pred| !pred(file))
         {
             return false;
         }
@@ -977,6 +1042,7 @@ pub fn pack(
         if (!id.is_empty() && blocked_ids.contains(id))
             || (file.frontmatter.status() == Some(MemoryStatus::Candidate)
                 && !scored_ids.contains(id))
+            || deps.admit.is_some_and(|pred| !pred(file))
         {
             return false;
         }
@@ -1207,6 +1273,7 @@ pub fn pack_without_context(
         if (!id.is_empty() && blocked_ids.contains(id))
             || (file.frontmatter.status() == Some(MemoryStatus::Candidate)
                 && !scored_ids.contains(id))
+            || deps.admit.is_some_and(|pred| !pred(file))
         {
             return false;
         }
@@ -1494,6 +1561,7 @@ fn pack_without_context_skips_entity_scan_and_preserves_memories_relations_and_b
             entities: Some(&index),
             scope_index: None,
             vocab: &crate::memory::FIXTURE,
+            admit: None,
         },
         &req,
         ranking.clone(),
@@ -1528,6 +1596,7 @@ fn pack_without_context_skips_entity_scan_and_preserves_memories_relations_and_b
             entities: Some(&index),
             scope_index: None,
             vocab: &crate::memory::FIXTURE,
+            admit: None,
         },
         &tight_req,
         ranking,
@@ -1608,6 +1677,7 @@ fn pack_without_context_honors_derived_substitution_and_thread_neighbours() {
         entities: None,
         scope_index: None,
         vocab: &crate::memory::FIXTURE,
+        admit: None,
     };
     let substituted = pack_without_context(&deps, &req, ranking.clone());
     let sub_ids: Vec<&str> = substituted

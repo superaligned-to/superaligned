@@ -5,8 +5,9 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, HookSpec, MapOptions, claude_input, extract_assistant_text,
-    extract_workspace_structured, fail_open, flat, format_context, hook_line,
-    merge_structured_content, non_empty_str, spec_timeout_ms, to_messages,
+    extract_hook_structured, extract_hook_structured_for, extract_workspace_structured, fail_open,
+    flat, format_context, hook_line, merge_structured_content, non_empty_str, spec_timeout_ms,
+    to_messages,
 };
 use crate::paths::HookEnv;
 use crate::types::{
@@ -175,9 +176,14 @@ impl Adapter for CopilotCliAdapter {
         } else {
             canonical
         };
+        let mut input = copilot_normalize(obj, payload, env);
+        input.structured_content = merge_structured_content(
+            input.structured_content,
+            extract_hook_structured_for(resolved, payload, env),
+        );
         to_messages(
             resolved,
-            copilot_normalize(obj, payload, env),
+            input,
             MapOptions {
                 guarded: true,
                 usage: None,
@@ -319,7 +325,7 @@ impl Adapter for KiroCliAdapter {
         }
         input.structured_content = merge_structured_content(
             input.structured_content,
-            extract_workspace_structured(payload, env),
+            extract_hook_structured(payload, env),
         );
         to_messages(
             canonical,

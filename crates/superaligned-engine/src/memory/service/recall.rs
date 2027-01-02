@@ -4,7 +4,7 @@ use std::time::Instant;
 use crate::core::access::{Permit, Read};
 use crate::core::code_anchor::{CodeAnchors, code_anchors};
 use crate::core::json::num;
-use crate::core::rank::{DroppedCandidate, Ranked, Ranking, SAVED_TURN, SavedTurns};
+use crate::core::rank::{DroppedCandidate, Ranked, Ranking, SAVED_TURN, SavedTurns, diversify};
 use crate::core::source::MemorySource;
 use crate::core::temporal::{iso_instant, parse_as_of_timestamp};
 use crate::core::types::MemoryFile;
@@ -19,8 +19,9 @@ use serde_json::{Map, Value};
 
 use crate::memory::ctxpack::estimate_tokens;
 use crate::memory::recall::{
-    PackDeps, RecallRequest, RecallResult, RecalledRelation, SOURCE_RADIUS, cap_of,
-    channels::plan_channels, mmr_depth, pack, pack_without_context, seed_width, weights,
+    PackDeps, RecallRequest, RecallResult, RecalledRelation, SOURCE_RADIUS, admits_role,
+    admits_task_scope, cap_of, channels::plan_channels, mmr_depth, pack, pack_without_context,
+    seed_width, weights, written_in_session,
 };
 
 use super::recall_json::recall_json;
@@ -40,6 +41,7 @@ pub struct RecallIn {
     pub workspace: Option<String>,
     pub principal: Option<String>,
     pub agent: Option<String>,
+    pub agent_id: Option<String>,
 }
 
 impl RecallIn {
@@ -55,6 +57,7 @@ impl RecallIn {
             workspace: None,
             principal: None,
             agent: None,
+            agent_id: None,
         }
     }
 }
@@ -70,6 +73,12 @@ pub struct RecalledMemory {
     pub entity_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_sessions: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -104,6 +113,24 @@ fn recalled_memory_json(mem: &RecalledMemory) -> Value {
     }
     if let Some(workspace) = &mem.workspace {
         fields.insert("workspace".to_owned(), Value::String(workspace.clone()));
+    }
+    if let Some(scope) = &mem.scope {
+        fields.insert("scope".to_owned(), Value::String(scope.clone()));
+    }
+    if let Some(thread_id) = &mem.thread_id {
+        fields.insert("threadId".to_owned(), Value::String(thread_id.clone()));
+    }
+    if !mem.source_sessions.is_empty() {
+        fields.insert(
+            "sourceSessions".to_owned(),
+            Value::Array(
+                mem.source_sessions
+                    .iter()
+                    .cloned()
+                    .map(Value::String)
+                    .collect(),
+            ),
+        );
     }
     if let Some(agent) = &mem.agent {
         fields.insert("agent".to_owned(), Value::String(agent.clone()));
@@ -207,28 +234,55 @@ impl RecallOut {
     }
 }
 
-fn written_in(file: &MemoryFile, session: &str) -> bool {
-    let fm = &file.frontmatter;
-    fm.get("threadId")
-        .and_then(Value::as_str)
-        .is_some_and(|t| t.trim() == session)
-        || fm
-            .get("sources")
-            .and_then(Value::as_array)
-            .is_some_and(|sources| {
-                sources.iter().any(|src| {
-                    src.get("sessionKey")
-                        .and_then(Value::as_str)
-                        .is_some_and(|k| k.trim() == session)
-                })
-            })
+fn scope_role_rejection(
+    file: &MemoryFile,
+    session_key: Option<&str>,
+    agent_id: Option<&str>,
+) -> Option<&'static str> {
+    if !admits_task_scope(file, session_key) {
+        return Some("task_scope");
+    }
+    if !admits_role(file, agent_id) {
+        return Some("role_scope");
+    }
+    None
+}
+
+fn filter_ranking_scope_and_role(
+    ranking: &mut Ranking,
+    session_key: Option<&str>,
+    agent_id: Option<&str>,
+    mmr_lambda: f64,
+    depth: i64,
+) {
+    let mut dropped_ids: HashSet<String> = HashSet::new();
+    let before_picked = ranking.picked.len();
+    for list in [&mut ranking.ranked, &mut ranking.picked] {
+        list.retain(|r| {
+            let Some(reason) = scope_role_rejection(&r.file, session_key, agent_id) else {
+                return true;
+            };
+            if let Some(id) = r.file.frontmatter.id()
+                && dropped_ids.insert(id.to_owned())
+            {
+                ranking.dropped.push(DroppedCandidate {
+                    id: id.to_owned(),
+                    reason: reason.to_owned(),
+                });
+            }
+            false
+        });
+    }
+    if ranking.picked.len() < before_picked && ranking.ranked.len() > ranking.picked.len() {
+        ranking.picked = diversify(&ranking.ranked, mmr_lambda, depth);
+    }
 }
 
 fn drop_same_session(ranking: &mut Ranking, session: &str) -> Vec<String> {
     let mut gone: BTreeSet<String> = BTreeSet::new();
     for list in [&mut ranking.ranked, &mut ranking.picked] {
         list.retain(|r| {
-            if !written_in(&r.file, session) {
+            if !written_in_session(&r.file, session) {
                 return true;
             }
             if let Some(id) = r.file.frontmatter.id() {
@@ -422,9 +476,22 @@ pub async fn recall<S: StorageLike + 'static>(
     if let Some(task) = task_ranked {
         add_task_ranking(&mut ranking, task.ranking, limit);
     }
+    let agent_id_trimmed = req
+        .agent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let depth = mmr_depth(limit, rreq.budget_tokens);
     let own_session = session_key_trimmed.filter(|_| req.overrides.exclude_same_session);
     let mut same_session_ids =
         own_session.map_or_else(Vec::new, |session| drop_same_session(&mut ranking, session));
+    filter_ranking_scope_and_role(
+        &mut ranking,
+        session_key_trimmed,
+        agent_id_trimmed,
+        settings.mmr_lambda,
+        depth,
+    );
     if ranking.picked.is_empty() && ranking.dropped.iter().any(|d| d.reason == SAVED_TURN) {
         let everything = RankIn {
             saved_turns: SavedTurns::Keep,
@@ -434,6 +501,13 @@ pub async fn recall<S: StorageLike + 'static>(
         if let Some(session) = own_session {
             same_session_ids = drop_same_session(&mut ranking, session);
         }
+        filter_ranking_scope_and_role(
+            &mut ranking,
+            session_key_trimmed,
+            agent_id_trimmed,
+            settings.mmr_lambda,
+            depth,
+        );
     }
     let include_context = req.overrides.include_context.unwrap_or(true);
     let sources = if include_context && req.overrides.include_source.unwrap_or(true) {
@@ -470,6 +544,9 @@ pub async fn recall<S: StorageLike + 'static>(
             .max(0);
     }
     let mut result = {
+        let scope_role_admit = |file: &MemoryFile| {
+            scope_role_rejection(file, session_key_trimmed, agent_id_trimmed).is_none()
+        };
         let pack_deps = PackDeps {
             source: &proj.snap,
             graph: Some(proj.graph()),
@@ -477,6 +554,7 @@ pub async fn recall<S: StorageLike + 'static>(
             entities: include_context.then(|| proj.entity_index()),
             scope_index: Some(proj.scope_index()),
             vocab: svc.vocab(),
+            admit: Some(&scope_role_admit),
         };
         if include_context {
             pack(&pack_deps, &pack_req, ranking, sources.as_deref())
@@ -583,6 +661,21 @@ pub async fn recall<S: StorageLike + 'static>(
                         .map(str::to_owned),
                     entity_ref: field("entityRef"),
                     workspace: field("workspace"),
+                    scope: field("scope"),
+                    thread_id: field("threadId"),
+                    source_sessions: {
+                        let mut seen = HashSet::new();
+                        file.frontmatter
+                            .get("sources")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|src| src.get("sessionKey").and_then(Value::as_str))
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty() && seen.insert((*s).to_owned()))
+                            .map(str::to_owned)
+                            .collect()
+                    },
                     agent: field("agent"),
                     tags: file
                         .frontmatter
@@ -1244,5 +1337,201 @@ mod tests {
         assert_eq!(shared.len(), 5);
         assert_eq!(shared[..4], own);
         assert_eq!(shared[4], "push");
+    }
+
+    #[tokio::test]
+    async fn task_scope_and_role_tags_isolate_across_hits_neighbors_entities_and_saved_turns() {
+        let storage = Arc::new(MockRecallStorage::new(vec![
+            make_mem(
+                "task-a",
+                "staging migration deploy window is card END-1",
+                &[
+                    ("scope", Value::String("task".to_owned())),
+                    ("threadId", Value::String("sess-a".to_owned())),
+                    ("entityRef", Value::String("svc-staging".to_owned())),
+                ],
+            ),
+            make_mem(
+                "task-src",
+                "staging migration deploy checklist from source session",
+                &[
+                    ("scope", Value::String("task".to_owned())),
+                    ("sources", serde_json::json!([{"sessionKey": "sess-src"}])),
+                    ("entityRef", Value::String("svc-staging".to_owned())),
+                ],
+            ),
+            make_mem(
+                "role-rev",
+                "staging migration deploy reviewer checklist read only",
+                &[
+                    ("tags", serde_json::json!(["role:reviewer"])),
+                    ("entityRef", Value::String("svc-staging".to_owned())),
+                    (
+                        "links",
+                        serde_json::json!([{"kind": "supports", "targetId": "task-a"}]),
+                    ),
+                ],
+            ),
+            make_mem(
+                "shared",
+                "staging migration deploy uses postgres",
+                &[
+                    ("entityRef", Value::String("svc-staging".to_owned())),
+                    (
+                        "links",
+                        serde_json::json!([{"kind": "supports", "targetId": "task-a"}]),
+                    ),
+                ],
+            ),
+        ]));
+        let cfg =
+            parse_config(&Value::Object(Map::new()), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        let svc = MemoryService::open(ServiceDeps::new(cfg, Arc::clone(&storage)))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let access = Access::full("test");
+        let graph = GraphName::default();
+
+        let run = async |session: Option<&str>, agent_id: Option<&str>, agent: Option<&str>| {
+            let mut req = RecallIn::new("staging migration deploy");
+            req.session_key = session.map(|s| Value::String(s.to_owned()));
+            req.agent_id = agent_id.map(str::to_owned);
+            req.agent = agent.map(str::to_owned);
+            req.with_memories = true;
+            req.overrides.include_context = Some(true);
+            recall(
+                &svc,
+                access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+                &req,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"))
+        };
+
+        let missing_session = run(None, None, Some("reviewer")).await;
+        let missing_ids: Vec<&str> = missing_session
+            .result
+            .included_memories
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert!(missing_ids.contains(&"shared"), "{missing_ids:?}");
+        assert!(!missing_ids.contains(&"task-a"), "{missing_ids:?}");
+        assert!(!missing_ids.contains(&"task-src"), "{missing_ids:?}");
+        assert!(!missing_ids.contains(&"role-rev"), "{missing_ids:?}");
+        assert!(!missing_session.result.context.contains("END-1"));
+        assert!(
+            !missing_session
+                .result
+                .context
+                .contains("reviewer checklist")
+        );
+
+        let other_session = run(Some("sess-b"), Some("builder"), Some("claude-code")).await;
+        let other_ids: Vec<&str> = other_session
+            .result
+            .included_memories
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert!(other_ids.contains(&"shared"), "{other_ids:?}");
+        assert!(!other_ids.contains(&"task-a"), "{other_ids:?}");
+        assert!(!other_ids.contains(&"task-src"), "{other_ids:?}");
+        assert!(!other_ids.contains(&"role-rev"), "{other_ids:?}");
+
+        let origin_a = run(Some("sess-a"), Some("Reviewer"), Some("claude-code")).await;
+        let origin_ids: Vec<&str> = origin_a
+            .result
+            .included_memories
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert!(origin_ids.contains(&"task-a"), "{origin_ids:?}");
+        assert!(origin_ids.contains(&"role-rev"), "{origin_ids:?}");
+        assert!(!origin_ids.contains(&"task-src"), "{origin_ids:?}");
+        let json = origin_a.to_json();
+        let task_mem = json["memories"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|m| m["id"] == "task-a"))
+            .unwrap_or_else(|| panic!("expected task-a in JSON: {json}"));
+        assert_eq!(task_mem["scope"], "task");
+        assert_eq!(task_mem["threadId"], "sess-a");
+
+        let origin_src = run(Some("sess-src"), None, None).await;
+        let src_ids: Vec<&str> = origin_src
+            .result
+            .included_memories
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect();
+        assert!(src_ids.contains(&"task-src"), "{src_ids:?}");
+        assert!(!src_ids.contains(&"task-a"), "{src_ids:?}");
+        let src_json = origin_src.to_json();
+        let src_mem = src_json["memories"]
+            .as_array()
+            .and_then(|arr| arr.iter().find(|m| m["id"] == "task-src"))
+            .unwrap_or_else(|| panic!("expected task-src in JSON: {src_json}"));
+        assert_eq!(src_mem["scope"], "task");
+        assert_eq!(src_mem["sourceSessions"], serde_json::json!(["sess-src"]));
+
+        let saved_turn_storage = Arc::new(MockRecallStorage::new(vec![make_mem(
+            "saved-task",
+            "User asked: deploy migration hotfix END-99?",
+            &[
+                ("category", Value::String("episode".to_owned())),
+                ("origin", Value::String("conversation".to_owned())),
+                ("scope", Value::String("task".to_owned())),
+                ("threadId", Value::String("sess-a".to_owned())),
+                (
+                    "structuredAttributes",
+                    serde_json::json!({"role": "user", "raw": true}),
+                ),
+            ],
+        )]));
+        let cfg2 =
+            parse_config(&Value::Object(Map::new()), &Env::new()).unwrap_or_else(|e| panic!("{e}"));
+        let svc2 = MemoryService::open(ServiceDeps::new(cfg2, Arc::clone(&saved_turn_storage)))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mut ask_other = RecallIn::new("deploy migration hotfix END-99");
+        ask_other.session_key = Some(Value::String("sess-b".to_owned()));
+        let leaked = recall(
+            &svc2,
+            access.permit(&graph).unwrap_or_else(|e| panic!("{e}")),
+            &ask_other,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            leaked.result.included_memories.is_empty(),
+            "saved-turn fallback must not leak task memory: {:?}",
+            leaked.result.included_memories
+        );
+    }
+
+    #[test]
+    fn admits_role_handles_utf8_tags_empty_role_and_caller_prefix() {
+        let utf8 = make_mem(
+            "m-utf8",
+            "multibyte tags",
+            &[("tags", serde_json::json!(["日本語", "ab🚀c"]))],
+        );
+        assert!(admits_role(&utf8, None));
+        assert!(admits_role(&utf8, Some("reviewer")));
+
+        let empty_role = make_mem(
+            "m-empty",
+            "malformed empty role",
+            &[("tags", serde_json::json!(["role:"]))],
+        );
+        assert!(admits_role(&empty_role, None));
+
+        let reviewer = make_mem(
+            "m-rev",
+            "reviewer only",
+            &[("tags", serde_json::json!(["ROLE:reviewer"]))],
+        );
+        assert!(admits_role(&reviewer, Some("role:reviewer")));
+        assert!(admits_role(&reviewer, Some("ROLE:Reviewer")));
+        assert!(!admits_role(&reviewer, Some("role:builder")));
+        assert!(!admits_role(&reviewer, Some("role:")));
     }
 }

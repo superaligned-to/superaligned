@@ -2,8 +2,8 @@ use serde_json::{Value, json};
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    Canonical, HookSpec, MapOptions, claude_input, extract_workspace_structured, grouped,
-    hook_line, merge_structured_content, non_empty_str, quote_arg, spec_timeout_ms, to_messages,
+    Canonical, HookSpec, MapOptions, claude_input, extract_hook_structured, grouped, hook_line,
+    merge_structured_content, non_empty_str, quote_arg, spec_timeout_ms, to_messages,
 };
 use crate::edits::MANAGED;
 use crate::paths::{HookEnv, Platform};
@@ -144,7 +144,7 @@ impl Adapter for GooseAdapter {
         }
         input.structured_content = merge_structured_content(
             input.structured_content,
-            extract_workspace_structured(payload, env),
+            extract_hook_structured(payload, env),
         );
         to_messages(
             canonical,
@@ -234,7 +234,7 @@ impl Adapter for CrushAdapter {
         let mut input = claude_input(payload);
         input.structured_content = merge_structured_content(
             input.structured_content,
-            extract_workspace_structured(payload, env),
+            extract_hook_structured(payload, env),
         );
         to_messages(
             canonical,

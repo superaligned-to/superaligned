@@ -1576,6 +1576,7 @@ async fn batch_confirm_keeps_a_dormant_memory_and_clears_dormant_reason() {
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -1859,10 +1860,11 @@ async fn task_scoped_writes_auto_expire_and_can_be_ended_early_via_update_lifecy
             workspace: None,
             with_memories: true,
             overrides: crate::memory::service::RecallOverrides::default(),
-            session_key: None,
+            session_key: Some(Value::String("sess-task-1".to_owned())),
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -2740,6 +2742,7 @@ async fn the_same_text_is_kept_once_for_each_space() {
                 as_of: closed.then(|| "2026-04-15T00:00:00.000Z".to_owned()),
                 principal: None,
                 agent: None,
+                agent_id: None,
             },
         )
         .await

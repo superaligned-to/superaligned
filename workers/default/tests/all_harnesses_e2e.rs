@@ -1124,6 +1124,7 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
         aclp_port: 0,
         aclp_token: None,
         allow_dm_in_groups: false,
+        capture_subagents: false,
         capture_tools: Vec::new(),
         state_dir: dir.clone(),
         idle_flush: Duration::from_millis(250),

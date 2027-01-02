@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    Canonical, MapOptions, claude_input, extract_workspace_structured, merge_structured_content,
+    Canonical, MapOptions, claude_input, extract_hook_structured, merge_structured_content,
     to_messages,
 };
 use crate::paths::{HookEnv, Platform};
@@ -38,7 +38,7 @@ fn map_mcp(event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessa
     let mut input = claude_input(payload);
     input.structured_content = merge_structured_content(
         input.structured_content,
-        extract_workspace_structured(payload, env),
+        extract_hook_structured(payload, env),
     );
     to_messages(
         canonical,

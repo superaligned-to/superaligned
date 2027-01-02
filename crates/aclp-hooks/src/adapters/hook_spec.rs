@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    Canonical, HookInput, HookSpec, MapOptions, command_handler, extract_workspace_structured,
+    Canonical, HookInput, HookSpec, MapOptions, command_handler, extract_hook_structured_for,
     grouped, merge_structured_content, spec_timeout_ms, to_messages,
 };
 use crate::paths::HookEnv;
@@ -89,7 +89,7 @@ impl Adapter for HookAdapter {
         }
         input.structured_content = merge_structured_content(
             input.structured_content,
-            extract_workspace_structured(payload, env),
+            extract_hook_structured_for(canonical, payload, env),
         );
         let mut msgs = to_messages(
             canonical,

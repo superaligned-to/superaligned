@@ -144,6 +144,7 @@ pub(super) fn recall_in(body: &Value) -> Result<RecallIn, Fail> {
         workspace: opt_str_field(obj, "workspace")?,
         principal: opt_str_field(obj, "principal")?,
         agent: opt_str_field(obj, "agent")?,
+        agent_id: opt_str_field(obj, "agentId")?,
         prompt: obj.get("prompt").cloned(),
         session_key,
         overrides: RecallOverrides {
@@ -532,6 +533,20 @@ mod tests {
         }
         assert!(recall_in(&serde_json::json!({"prompt": "hi", "limit": 0})).is_ok());
         assert!(recall_in(&serde_json::json!({"prompt": "hi", "sessionKey": null})).is_ok());
+        assert_eq!(
+            recall_in(&serde_json::json!({"prompt": "hi", "agentId": "reviewer"}))
+                .unwrap_or_else(|e| panic!("{e:?}"))
+                .agent_id
+                .as_deref(),
+            Some("reviewer")
+        );
+        assert_eq!(
+            recall_in(&serde_json::json!({"prompt": "hi", "agentId": 42}))
+                .err()
+                .unwrap_or_else(|| panic!("expected range failure for numeric agentId"))
+                .status,
+            400
+        );
         assert_eq!(
             recall_in(&serde_json::json!({"prompt": "hi", "taskContext": "record"}))
                 .unwrap_or_else(|e| panic!("{e:?}"))

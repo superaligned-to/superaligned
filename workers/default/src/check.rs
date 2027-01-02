@@ -186,6 +186,7 @@ mod tests {
             aclp_port: 0,
             aclp_token: None,
             allow_dm_in_groups: false,
+            capture_subagents: false,
             capture_tools: Vec::new(),
             state_dir,
             idle_flush: Duration::from_secs(1),

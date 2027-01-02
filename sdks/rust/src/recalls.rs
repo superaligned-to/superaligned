@@ -58,6 +58,8 @@ pub struct Recall {
     #[serde(skip_serializing_if = "Option::is_none")]
     agent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     channels: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     context_tags: Option<BTreeMap<String, String>>,
@@ -94,6 +96,7 @@ impl Recall {
             strict_workspace: None,
             principal: None,
             agent: None,
+            agent_id: None,
             channels: None,
             context_tags: None,
             task_context: None,
@@ -251,6 +254,12 @@ impl Recall {
     }
 
     #[must_use]
+    pub fn agent_id(mut self, agent_id: impl Into<String>) -> Self {
+        self.agent_id = Some(agent_id.into());
+        self
+    }
+
+    #[must_use]
     pub fn channels(mut self, channels: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.channels = Some(channels.into_iter().map(Into::into).collect());
         self
@@ -374,6 +383,12 @@ pub struct RecalledMemory {
     pub entity_ref: Option<String>,
     #[serde(default)]
     pub workspace: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    #[serde(default)]
+    pub source_sessions: Vec<String>,
     #[serde(default)]
     pub agent: Option<String>,
     #[serde(default)]

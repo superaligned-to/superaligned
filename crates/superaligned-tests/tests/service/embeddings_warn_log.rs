@@ -132,6 +132,7 @@ async fn query_embedding_timeout_fail_open_logs_warn_with_elapsed_ms() {
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await

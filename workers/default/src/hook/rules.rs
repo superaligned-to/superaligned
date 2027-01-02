@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use superaligned::RecalledMemory;
 use superaligned::graphs::{GraphNodeRecord, NodeQuery, QueryOrder};
 
-use super::session::admits_role;
+use super::session::admits_role_for;
 use super::{CONSTRAINT_CATEGORIES, format_recalled_memory};
 use crate::curator::estimate_tokens;
 use crate::space;
@@ -22,6 +22,7 @@ const CLOSE: &str = "</superaligned-memory>";
 pub(super) struct Reader<'a> {
     pub workspace: Option<&'a str>,
     pub agent_id: Option<&'a str>,
+    pub agent_type: Option<&'a str>,
     pub space: Option<&'a str>,
 }
 
@@ -95,7 +96,7 @@ fn rule_of(node: GraphNodeRecord, reader: Reader<'_>) -> Option<Rule> {
     let is_rule = CONSTRAINT_CATEGORIES.contains(&node.kind.as_str())
         && text(props, "status") == Some("active")
         && text(props, "origin") != Some("inferred")
-        && text(props, "scope") != Some("task")
+        && !text(props, "scope").is_some_and(|s| s.eq_ignore_ascii_case("task"))
         && props.get("archived").and_then(Value::as_bool) != Some(true);
     let content = node.content.as_deref().map(str::trim).unwrap_or_default();
     if !is_rule || content.is_empty() {
@@ -112,7 +113,7 @@ fn rule_of(node: GraphNodeRecord, reader: Reader<'_>) -> Option<Rule> {
     .ok()?;
     let has_space = memory.tags.iter().any(|tag| space::is_space_tag(tag));
     let tags = memory.tags.iter().map(String::as_str);
-    let is_admitted = admits_role(&memory.tags, reader.agent_id)
+    let is_admitted = admits_role_for(&memory.tags, reader.agent_id, reader.agent_type)
         && space::admits(tags, reader.space)
         && (reader.space.is_some() || !has_space);
     if !is_admitted {

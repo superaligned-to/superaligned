@@ -243,6 +243,7 @@ pub struct WorkerConfig {
     pub aclp_port: u16,
     pub aclp_token: Option<String>,
     pub allow_dm_in_groups: bool,
+    pub capture_subagents: bool,
     pub capture_tools: Vec<String>,
     pub state_dir: PathBuf,
     pub idle_flush: Duration,
@@ -361,6 +362,7 @@ struct WorkerFileConfig {
     aclp_port: Option<u16>,
     aclp_token: Option<String>,
     allow_dm_in_groups: Option<bool>,
+    capture_subagents: Option<bool>,
     capture_tools: Vec<String>,
     state_dir: Option<String>,
     idle_flush_ms: Option<u64>,
@@ -845,6 +847,10 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
     )
     .or_else(|| non_empty(file_cfg.aclp_token));
     let mut allow_dm_in_groups = file_cfg.allow_dm_in_groups.unwrap_or(false);
+    let mut capture_subagents = file_cfg.capture_subagents.unwrap_or(false);
+    if let Some(raw) = non_empty(env.get("SUPERALIGNED_CAPTURE_SUBAGENTS").cloned()) {
+        capture_subagents = parse_bool_flag("SUPERALIGNED_CAPTURE_SUBAGENTS", &raw)?;
+    }
     let mut state_dir =
         non_empty(file_cfg.state_dir).unwrap_or_else(|| DEFAULT_STATE_DIR.to_owned());
     let mut idle_ms = file_cfg.idle_flush_ms.unwrap_or(DEFAULT_IDLE_FLUSH_MS);
@@ -1047,6 +1053,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
             "--check" => check = true,
             "--dry-run" if install => dry = true,
             "--allow-dm-in-groups" => allow_dm_in_groups = true,
+            "--capture-subagents" => capture_subagents = true,
             "--config" => {
                 let _ = next_val(&mut i, "--config")?;
             }
@@ -1390,6 +1397,7 @@ pub fn parse_args(args: &[String], env: &BTreeMap<String, String>) -> Result<Par
         aclp_port,
         aclp_token,
         allow_dm_in_groups,
+        capture_subagents,
         capture_tools,
         state_dir: expand(&state_dir, env),
         idle_flush: Duration::from_millis(idle_ms),
@@ -1512,6 +1520,7 @@ pub fn usage() -> &'static str {
        --port <PORT>                    ACLP listener port (alias: --aclp-port, default: 8788)\n  \
        --aclp-token <TOKEN>             Optional bearer token required on /aclp and /aclp/hooks/* (env: SUPERALIGNED_WORKER_TOKEN)\n  \
        --allow-dm-in-groups             Allow DM memories to be recalled in group chats (default: false)\n  \
+       --capture-subagents              Capture turns from detected subagent sessions (env: SUPERALIGNED_CAPTURE_SUBAGENTS, default: false)\n  \
        --state-dir <DIR>                Session spool directory (default: ~/.superaligned/worker)\n  \
        --idle-flush-ms <MS>             Extract a session after this much quiet (default: 30000)\n  \
        --concurrency <N>                Maximum concurrent extraction jobs (env: SUPERALIGNED_WORKER_MAX_CONCURRENCY, default: 4 harness, 8 api)\n  \
@@ -2044,6 +2053,7 @@ instructions = "Extract incidents and affected services."
         assert_eq!(cfg.aclp_port, DEFAULT_ACLP_PORT);
         assert_eq!(cfg.aclp_token.as_deref(), Some("worker-secret-tok"));
         assert!(!cfg.allow_dm_in_groups);
+        assert!(!cfg.capture_subagents);
         assert_eq!(cfg.default_graph, "ops");
         assert_eq!(
             cfg.state_dir,
@@ -2084,6 +2094,7 @@ instructions = "Extract incidents and affected services."
 aclp_listen_address = "0.0.0.0"
 aclp_token = "file-tok"
 allow_dm_in_groups = false
+capture_subagents = true
 capture_tools = ["deploy_prod"]
 
 [workspaces]
@@ -2103,6 +2114,7 @@ main = "personal_main"
         assert_eq!(cfg.aclp_listen_address, "0.0.0.0");
         assert_eq!(cfg.aclp_token.as_deref(), Some("file-tok"));
         assert!(!cfg.allow_dm_in_groups);
+        assert!(cfg.capture_subagents);
         assert_eq!(cfg.capture_tools, vec!["deploy_prod"]);
         assert_eq!(
             router.graph_for_scoped(Some("work"), Some("/Users/alice/work/repo"), Some("repo")),
@@ -2644,6 +2656,23 @@ candidate_limit = 12
         assert!(!cli_cfg.usefulness_signal);
         assert_eq!(cli_cfg.curator.mode, CuratorMode::Async);
         assert_eq!(cli_cfg.curator.min_interval_ms, 0);
+
+        let mut env_sub = env.clone();
+        env_sub.insert(
+            "SUPERALIGNED_CAPTURE_SUBAGENTS".to_owned(),
+            "true".to_owned(),
+        );
+        let Ok(ParseOutcome::Run(sub_env_cfg)) = parse_args(&[], &env_sub) else {
+            panic!("expected Run");
+        };
+        assert!(sub_env_cfg.capture_subagents);
+
+        let Ok(ParseOutcome::Run(sub_cli_cfg)) =
+            parse_args(&["--capture-subagents".to_owned()], &env)
+        else {
+            panic!("expected Run");
+        };
+        assert!(sub_cli_cfg.capture_subagents);
         let _ = std::fs::remove_dir_all(&dir_full);
 
         for raw in ["off", "false", "0"] {

@@ -502,6 +502,7 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -533,6 +534,7 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -559,6 +561,7 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -588,6 +591,7 @@ async fn hybrid_recall_recovers_paraphrases_rejects_lexical_traps_and_fails_open
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -684,6 +688,7 @@ async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_ve
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -713,6 +718,7 @@ async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_ve
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -789,6 +795,7 @@ async fn external_backfill_invalidates_empty_cache_and_lifecycle_evicts_stale_ve
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -1065,6 +1072,7 @@ async fn qwen3_zero_word_overlap_and_cross_lingual_recall_with_default_threshold
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -1092,6 +1100,7 @@ async fn qwen3_zero_word_overlap_and_cross_lingual_recall_with_default_threshold
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -1127,6 +1136,7 @@ async fn qwen3_zero_word_overlap_and_cross_lingual_recall_with_default_threshold
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -1157,6 +1167,7 @@ async fn qwen3_zero_word_overlap_and_cross_lingual_recall_with_default_threshold
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -1244,6 +1255,7 @@ async fn query_embeddings_retry_transient_errors_and_fail_fast_on_client_error()
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -1275,6 +1287,7 @@ async fn query_embeddings_retry_transient_errors_and_fail_fast_on_client_error()
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await
@@ -1496,6 +1509,7 @@ async fn ask<S: StorageLike + 'static>(svc: &MemoryService<S>, prompt: &str) -> 
             as_of: None,
             principal: None,
             agent: None,
+            agent_id: None,
         },
     )
     .await

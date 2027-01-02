@@ -248,6 +248,7 @@ fn recall_request_covers_all_openapi_properties() {
         .strict_workspace(true)
         .principal("entity:person:alice")
         .agent("claude-code")
+        .agent_id("reviewer")
         .channels(["playbooks"])
         .context_tag("surface", "ui")
         .task_context("use");

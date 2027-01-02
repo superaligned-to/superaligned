@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use aclp::events::{
-    ContentBlock, ContextCompactionRequestedParams, InputSubmittedParams, ModelCompletion,
-    ModelFinishedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
+    AgentStartedParams, ContentBlock, ContextCompactionRequestedParams, InputSubmittedParams,
+    ModelCompletion, ModelFinishedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
     ToolFinishedParams, ToolRequestedParams, WorkspaceChange, WorkspaceChangedParams,
 };
 use aclp::{CallContext, CallbackError, Callbacks, Discovery, ResultSchema, Server, ServerOptions};
@@ -34,8 +34,8 @@ mod rules;
 mod session;
 pub mod usage;
 
-pub(crate) use session::admits_role;
 use session::{SessionScope, Sessions, Workspace};
+pub(crate) use session::{admits_role_for, admits_task_scope};
 
 pub use http_hooks::MAX_HOOK_BODY_BYTES;
 pub use superaligned::aclp::{ContextItem, ContextReply};
@@ -216,6 +216,7 @@ pub struct ServeMeta {
     pub token: Bearer,
     pub aclp_token: Option<String>,
     pub allow_dm_in_groups: bool,
+    pub capture_subagents: bool,
     pub capture_tools: Vec<String>,
     pub inject_max_items: usize,
     pub inject_max_tokens: usize,
@@ -3132,21 +3133,30 @@ fn model_outcome_structured(outcome: &ModelCompletion) -> Option<&Value> {
 }
 
 fn scope_with_agent(scope: Option<SessionScope>, agent_id: Option<&str>) -> Option<SessionScope> {
+    scope_with_agent_and_parent(scope, agent_id, None)
+}
+
+fn scope_with_agent_and_parent(
+    scope: Option<SessionScope>,
+    agent_id: Option<&str>,
+    parent_session_id: Option<&str>,
+) -> Option<SessionScope> {
     let trimmed = agent_id.map(str::trim).filter(|s| !s.is_empty());
-    match (scope, trimmed) {
-        (Some(mut sc), Some(id)) => {
-            if sc.agent_id.is_none() {
-                sc.agent_id = Some(id.to_owned());
-            }
-            Some(sc)
-        }
-        (Some(sc), None) => Some(sc),
-        (None, Some(id)) => Some(SessionScope {
-            agent_id: Some(id.to_owned()),
-            ..SessionScope::default()
-        }),
-        (None, None) => None,
+    let parent = parent_session_id.map(str::trim).filter(|s| !s.is_empty());
+    if scope.is_none() && trimmed.is_none() && parent.is_none() {
+        return None;
     }
+    let mut sc = scope.unwrap_or_default();
+    if sc.agent_id.is_none()
+        && let Some(id) = trimmed
+    {
+        sc.agent_id = Some(id.to_owned());
+    }
+    if let Some(p) = parent {
+        sc.parent_session_id = Some(p.to_owned());
+        sc.is_subagent = true;
+    }
+    Some(sc)
 }
 
 fn render_session_orientation(workspace: Option<&str>) -> String {
@@ -3243,6 +3253,9 @@ impl Hooks {
     }
 
     fn capture(&self, session: &str, role: &str, content: String) {
+        if !self.meta.capture_subagents && self.sessions.is_subagent(session) {
+            return;
+        }
         if role == "user" && is_synthetic_harness_payload(&content) {
             return;
         }
@@ -3482,6 +3495,7 @@ impl Hooks {
             isolated_group_ws: scope.isolated_group_ws,
             agent: self.sessions.harness(session),
             agent_id: self.sessions.agent_id(session),
+            agent_type: self.sessions.agent_type(session),
             query,
             recent_context: self.sessions.recent_context_snapshot(session),
             already_injected: self.effective_injected_ids(session),
@@ -3597,6 +3611,9 @@ impl Hooks {
         }
         if let Some(harness) = self.sessions.harness(session) {
             req = req.agent(harness);
+        }
+        if let Some(role) = self.sessions.agent_role(session) {
+            req = req.agent_id(role);
         }
         let space = self.sessions.space(session);
         if constraints_only {
@@ -3765,9 +3782,24 @@ impl Hooks {
             weak.into_iter().map(|m| m.id),
         );
         let agent_id = self.sessions.agent_id(session);
+        let agent_type = self.sessions.agent_type(session);
+        let (in_task, off_task): (Vec<_>, Vec<_>) = memories.into_iter().partition(|m| {
+            admits_task_scope(
+                m.scope.as_deref(),
+                m.thread_id.as_deref(),
+                &m.source_sessions,
+                session,
+            )
+        });
+        memories = in_task;
+        inj.drop_ids(
+            ItemKind::Memory,
+            DropReason::Workspace,
+            off_task.into_iter().map(|m| m.id),
+        );
         let (admitted, off_role): (Vec<_>, Vec<_>) = memories
             .into_iter()
-            .partition(|m| admits_role(&m.tags, agent_id.as_deref()));
+            .partition(|m| admits_role_for(&m.tags, agent_id.as_deref(), agent_type.as_deref()));
         memories = admitted;
         inj.drop_ids(
             ItemKind::Memory,
@@ -3907,6 +3939,101 @@ impl Hooks {
         Ok((playbook_items, memory_items, scores))
     }
 
+    pub(super) fn on_agent_started(
+        &self,
+        params: &AgentStartedParams,
+        workspace: Option<Workspace>,
+    ) {
+        self.record_session_metadata(&params.session_id, workspace, None);
+        self.record_child_agent(
+            &params.session_id,
+            params.agent.id.as_deref(),
+            params.agent.name.as_deref(),
+        );
+    }
+
+    fn is_child_event(
+        &self,
+        session: &str,
+        agent_id: Option<&str>,
+        scope: Option<&SessionScope>,
+        structured: Option<&Value>,
+    ) -> bool {
+        if structured
+            .and_then(|v| v.get("subagentEvent"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            return true;
+        }
+        let is_separate_subagent = scope
+            .is_some_and(|sc| sc.is_subagent || sc.parent_session_id.is_some())
+            || structured.is_some_and(|v| {
+                v.get("isSubagent").and_then(Value::as_bool) == Some(true)
+                    || v.get("parentSessionId")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.trim().is_empty())
+            });
+        if is_separate_subagent {
+            return false;
+        }
+        if self.sessions.is_child_agent(session, agent_id) {
+            return true;
+        }
+        let scope_child = scope.is_some_and(|sc| {
+            !sc.is_subagent
+                && sc.parent_session_id.is_none()
+                && sc.agent_type.is_some()
+                && sc
+                    .agent_id
+                    .as_deref()
+                    .is_some_and(|a| !a.trim().is_empty() && a.trim() != session.trim())
+        });
+        let has_agent_type = structured
+            .and_then(|v| v.get("agentType"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        let typed_agent_id = has_agent_type
+            && agent_id.is_some_and(|a| !a.trim().is_empty() && a.trim() != session.trim());
+        (scope_child || typed_agent_id) && !self.sessions.is_subagent(session)
+    }
+
+    pub(super) fn record_event_metadata_checking_child(
+        &self,
+        session: &str,
+        workspace: Option<Workspace>,
+        scope: Option<SessionScope>,
+        agent_id: Option<&str>,
+        structured: Option<&Value>,
+    ) -> bool {
+        let resolved_ws =
+            merge_workspaces(workspace, structured.and_then(Workspace::from_structured));
+        let child_event = self.is_child_event(session, agent_id, scope.as_ref(), structured);
+        if child_event {
+            self.record_session_metadata(session, resolved_ws, None);
+        } else {
+            let structured_scope =
+                structured.and_then(|v| SessionScope::from_value(v, Some(session)));
+            let merged_scope = merge_scopes(scope, structured_scope);
+            self.record_session_metadata(
+                session,
+                resolved_ws,
+                scope_with_agent(merged_scope, agent_id),
+            );
+        }
+        child_event
+    }
+
+    fn record_child_agent(
+        &self,
+        parent_session_id: &str,
+        child_agent_id: Option<&str>,
+        child_agent_type: Option<&str>,
+    ) {
+        self.sessions
+            .record_child_agent(parent_session_id, child_agent_id, child_agent_type);
+    }
+
     fn record_session_metadata(
         &self,
         session: &str,
@@ -3996,6 +4123,9 @@ impl Hooks {
         &self,
         graph: &str,
         req: &Recall,
+        session: &str,
+        agent_id: Option<&str>,
+        agent_type: Option<&str>,
     ) -> (Vec<superaligned::RecalledMemory>, bool) {
         let graphs = self.client.graphs();
         match tokio::time::timeout(SESSION_INDEX_TIMEOUT, graphs.recall(graph, req)).await {
@@ -4005,7 +4135,16 @@ impl Hooks {
                     .memories
                     .unwrap_or_default()
                     .into_iter()
-                    .filter(|m| m.category.as_deref() == Some("decision"))
+                    .filter(|m| {
+                        m.category.as_deref() == Some("decision")
+                            && admits_task_scope(
+                                m.scope.as_deref(),
+                                m.thread_id.as_deref(),
+                                &m.source_sessions,
+                                session,
+                            )
+                            && admits_role_for(&m.tags, agent_id, agent_type)
+                    })
                     .collect();
                 (decisions, degraded)
             }
@@ -4025,11 +4164,15 @@ impl Hooks {
             .filter(|w| !w.is_empty());
         let default_graph = self.routes.default_graph.as_str();
         let extra = (!scope.is_group && scope.graph != default_graph).then_some(default_graph);
+        let agent_id = self.sessions.agent_id(session);
+        let agent_type = self.sessions.agent_type(session);
+        let agent_role = self.sessions.agent_role(session);
         let dec_req = ws.filter(|_| !scope.is_group).map(|w| {
-            apply_recall_workspace_scope(
+            let mut req = apply_recall_workspace_scope(
                 Recall::new(format!("workspace {w} decisions"))
                     .limit(8)
                     .budget_tokens(400)
+                    .session_key(session)
                     .include_source(false)
                     .include_context(false)
                     .include_playbooks(false)
@@ -4038,7 +4181,14 @@ impl Hooks {
                 None,
                 false,
                 self.meta.strict_workspace,
-            )
+            );
+            if let Some(harness) = self.sessions.harness(session) {
+                req = req.agent(harness);
+            }
+            if let Some(role) = agent_role.as_deref() {
+                req = req.agent_id(role);
+            }
+            req
         });
         let (
             (scoped, global),
@@ -4055,13 +4205,31 @@ impl Hooks {
             },
             async {
                 match &dec_req {
-                    Some(r) => self.recall_decisions(&scope.graph, r).await,
+                    Some(r) => {
+                        self.recall_decisions(
+                            &scope.graph,
+                            r,
+                            session,
+                            agent_id.as_deref(),
+                            agent_type.as_deref(),
+                        )
+                        .await
+                    }
                     None => (Vec::new(), false),
                 }
             },
             async {
                 match (&dec_req, extra) {
-                    (Some(r), Some(g)) => self.recall_decisions(g, r).await,
+                    (Some(r), Some(g)) => {
+                        self.recall_decisions(
+                            g,
+                            r,
+                            session,
+                            agent_id.as_deref(),
+                            agent_type.as_deref(),
+                        )
+                        .await
+                    }
                     _ => (Vec::new(), false),
                 }
             }
@@ -4072,12 +4240,10 @@ impl Hooks {
         }
         let scoped = [scoped, extra_scoped].concat();
         let global = [global, extra_global].concat();
-        let agent_id = self.sessions.agent_id(session);
         let space = self.sessions.space(session);
         let decisions: Vec<(&str, &str)> = routed_dec
             .iter()
             .chain(&extra_dec)
-            .filter(|m| admits_role(&m.tags, agent_id.as_deref()))
             .filter(|m| admits(m.tags.iter().map(String::as_str), space.as_deref()))
             .map(|m| (m.id.as_str(), m.content.as_str()))
             .collect();
@@ -4167,10 +4333,12 @@ impl Hooks {
         let mut inj = Injection::default();
         inj.set_recall_ms(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
         let agent_id = self.sessions.agent_id(session);
+        let agent_type = self.sessions.agent_type(session);
         let space = self.sessions.space(session);
         let reader = rules::Reader {
             workspace,
             agent_id: agent_id.as_deref(),
+            agent_type: agent_type.as_deref(),
             space: space.as_deref(),
         };
         let already = self.effective_injected_ids(session);
@@ -4204,7 +4372,11 @@ impl Hooks {
         self.record_session_metadata(
             id,
             workspace,
-            scope_with_agent(scope, params.agent_id.as_deref()),
+            scope_with_agent_and_parent(
+                scope,
+                params.agent_id.as_deref(),
+                params.parent_session_id.as_deref(),
+            ),
         );
         let mut context = Vec::new();
         let mut warnings = Vec::new();
@@ -4326,22 +4498,12 @@ impl Hooks {
     ) -> Result<ContextReply, superaligned::Error> {
         let id = params.session_id.as_str();
         self.note_space(id, params.structured_content.as_ref());
-        let resolved_ws = merge_workspaces(
-            workspace,
-            params
-                .structured_content
-                .as_ref()
-                .and_then(Workspace::from_structured),
-        );
-        let structured_scope = params
-            .structured_content
-            .as_ref()
-            .and_then(|v| SessionScope::from_value(v, Some(id)));
-        let merged_scope = merge_scopes(scope, structured_scope);
-        self.record_session_metadata(
+        let child_event = self.record_event_metadata_checking_child(
             id,
-            resolved_ws,
-            scope_with_agent(merged_scope, params.agent_id.as_deref()),
+            workspace,
+            scope,
+            params.agent_id.as_deref(),
+            params.structured_content.as_ref(),
         );
         let skip_recall = capture_only
             || params
@@ -4391,7 +4553,9 @@ impl Hooks {
             });
         }
         let scrubbed_prompt = crate::scrub::scrub_text(&prompt);
-        self.capture(id, "user", scrubbed_prompt.clone());
+        if !child_event || self.meta.capture_subagents {
+            self.capture(id, "user", scrubbed_prompt.clone());
+        }
         self.sessions.push_context(id, "user", &scrubbed_prompt);
         self.sessions.next_turn(id);
         if skip_recall {
@@ -4462,9 +4626,11 @@ impl Hooks {
                         .mark_delivered_playbooks(id, pb_ids.iter().cloned());
                     self.sessions
                         .mark_delivered_playbook_summaries(id, pb_summaries.iter().cloned());
-                    if let Err(e) =
-                        self.buf
-                            .record_playbooks_with_summaries(id, &pb_ids, &pb_summaries)
+                    if (!child_event || self.meta.capture_subagents)
+                        && (self.meta.capture_subagents || !self.sessions.is_subagent(id))
+                        && let Err(e) =
+                            self.buf
+                                .record_playbooks_with_summaries(id, &pb_ids, &pb_summaries)
                     {
                         crate::log_line!("superaligned-worker: aclp: {e}");
                     }
@@ -4592,10 +4758,12 @@ impl Hooks {
         allow_drain: bool,
     ) -> ToolGuardReply {
         let id = params.session_id.as_str();
-        self.record_session_metadata(
+        let _ = self.record_event_metadata_checking_child(
             id,
             workspace,
-            scope_with_agent(scope, params.agent_id.as_deref()),
+            scope,
+            params.agent_id.as_deref(),
+            None,
         );
         if self.meta.usefulness_signal && self.holdout(id) != Some(true) {
             self.usefulness
@@ -4688,14 +4856,12 @@ impl Hooks {
         let id = params.session_id.as_str();
         let structured = tool_outcome_structured(&params.outcome);
         self.note_space(id, structured);
-        let resolved_ws =
-            merge_workspaces(workspace, structured.and_then(Workspace::from_structured));
-        let structured_scope = structured.and_then(|v| SessionScope::from_value(v, Some(id)));
-        let merged_scope = merge_scopes(scope, structured_scope);
-        self.record_session_metadata(
+        let child_event = self.record_event_metadata_checking_child(
             id,
-            resolved_ws,
-            scope_with_agent(merged_scope, params.agent_id.as_deref()),
+            workspace,
+            scope,
+            params.agent_id.as_deref(),
+            structured,
         );
         let is_failure = matches!(params.outcome, ToolCompletion::Failed { .. });
         let preserve_build_test = is_failure
@@ -4716,7 +4882,9 @@ impl Hooks {
         }
         let captured_text =
             tool_text_in_context(params, &self.meta.capture_tools, preserve_build_test);
-        if let Some(t) = &captured_text {
+        if let Some(t) = &captured_text
+            && (!child_event || self.meta.capture_subagents)
+        {
             self.capture(id, "assistant", t.clone());
         }
         let failed_error = match &params.outcome {
@@ -4780,19 +4948,19 @@ impl Hooks {
         let id = params.session_id.as_str();
         let structured = model_outcome_structured(&params.outcome);
         self.note_space(id, structured);
-        let resolved_ws =
-            merge_workspaces(workspace, structured.and_then(Workspace::from_structured));
-        let structured_scope = structured.and_then(|v| SessionScope::from_value(v, Some(id)));
-        let merged_scope = merge_scopes(scope, structured_scope);
-        self.record_session_metadata(
+        let child_event = self.record_event_metadata_checking_child(
             id,
-            resolved_ws,
-            scope_with_agent(merged_scope, params.agent_id.as_deref()),
+            workspace,
+            scope,
+            params.agent_id.as_deref(),
+            structured,
         );
         let answer = reply_text(params);
         let main_answer = answer.is_some() && self.is_main_reply(id, params);
         self.usage.model(id, params, main_answer);
-        if let Some(t) = answer {
+        if let Some(t) = answer
+            && (!child_event || self.meta.capture_subagents)
+        {
             if self.meta.usefulness_signal && self.holdout(id) != Some(true) {
                 self.usefulness.record_assistant(id, &t);
             }
@@ -4832,10 +5000,12 @@ impl Hooks {
         workspace: Option<Workspace>,
         scope: Option<SessionScope>,
     ) {
-        self.record_session_metadata(
+        let _ = self.record_event_metadata_checking_child(
             &params.session_id,
             workspace,
-            scope_with_agent(scope, params.agent_id.as_deref()),
+            scope,
+            params.agent_id.as_deref(),
+            None,
         );
         self.sessions.clear_injected(&params.session_id);
         self.curator.clear_session(&params.session_id);
@@ -4879,7 +5049,8 @@ fn callbacks(
     schema: &ResultSchema<ContextReply>,
     tool_schema: &ResultSchema<ToolGuardReply>,
 ) -> Callbacks {
-    let (start, input, tool_req, tool_done, reply, moved, compact, end) = (
+    let (start, input, tool_req, tool_done, reply, moved, compact, end, agent_start) = (
+        Arc::clone(hooks),
         Arc::clone(hooks),
         Arc::clone(hooks),
         Arc::clone(hooks),
@@ -4956,6 +5127,11 @@ fn callbacks(
                 async move { Ok::<_, Infallible>(reply) }
             },
         )
+        .notification_with(move |params: AgentStartedParams, ctx: CallContext| {
+            agent_start.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
+            agent_start.on_agent_started(&params, None);
+            async { Ok::<_, Infallible>(()) }
+        })
         .notification_with(move |params: ModelFinishedParams, ctx: CallContext| {
             reply.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
             reply.on_model_finished(&params, None, client_scope(&ctx));
@@ -5782,6 +5958,7 @@ mod tests {
                 token: Bearer::None,
                 aclp_token: None,
                 allow_dm_in_groups: false,
+                capture_subagents: false,
                 capture_tools: Vec::new(),
                 inject_max_items: crate::config::DEFAULT_INJECT_MAX_ITEMS,
                 inject_max_tokens: crate::config::DEFAULT_INJECT_MAX_TOKENS,
@@ -6720,5 +6897,149 @@ mod tests {
         let kept_ids: Vec<&str> = kept.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(kept_ids, vec!["mem-selected", "mem-unselected", "mem-weak"]);
         assert!(dropped.is_empty());
+    }
+
+    #[test]
+    fn subagent_turns_skip_spool_by_default_and_capture_when_enabled() {
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-subagent-spool-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let (hooks, buf) = make_test_hooks(&dir);
+        hooks.record_child_agent("parent-s", Some("child-s"), Some("reviewer"));
+        hooks.capture(
+            "parent-s",
+            "user",
+            "Parent prompt stays captured".to_owned(),
+        );
+        hooks.capture(
+            "child-s",
+            "user",
+            "Subagent prompt skipped by default".to_owned(),
+        );
+        hooks.capture(
+            "child-s",
+            "assistant",
+            "Subagent reply skipped by default".to_owned(),
+        );
+
+        let due = buf.due(std::time::Duration::ZERO);
+        assert_eq!(due.len(), 1, "{due:?}");
+        assert_eq!(due[0].0, "parent-s");
+        assert_eq!(due[0].1.len(), 1);
+        assert_eq!(due[0].1[0].content, "Parent prompt stays captured");
+
+        let dir_opt = std::env::temp_dir().join(format!(
+            "superaligned-worker-subagent-spool-on-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let (mut hooks_on, buf_on) = make_test_hooks(&dir_opt);
+        hooks_on.meta.capture_subagents = true;
+        hooks_on.record_child_agent("parent-s", Some("child-s"), Some("reviewer"));
+        hooks_on.capture(
+            "child-s",
+            "user",
+            "Subagent prompt captured on opt-in".to_owned(),
+        );
+        let due_on = buf_on.due(std::time::Duration::ZERO);
+        assert_eq!(due_on.len(), 1, "{due_on:?}");
+        assert_eq!(due_on[0].0, "child-s");
+        assert_eq!(due_on[0].1[0].content, "Subagent prompt captured on opt-in");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir_opt);
+    }
+
+    #[tokio::test]
+    async fn subagent_stop_and_in_process_child_tools_do_not_capture_or_poison_parent() {
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-child-events-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let (hooks, buf) = make_test_hooks(&dir);
+        let claude = aclp_hooks::adapter_for(aclp_hooks::HarnessId::ClaudeCode);
+
+        for (event, payload) in [
+            (
+                "SubagentStart",
+                json!({
+                    "session_id": "cc-p",
+                    "agent_id": "child-1",
+                    "agent_type": "reviewer"
+                }),
+            ),
+            (
+                "PreToolUse",
+                json!({
+                    "session_id": "cc-p",
+                    "agent_id": "child-1",
+                    "agent_type": "reviewer",
+                    "tool_name": "Write",
+                    "tool_input": {"file_path": "subagent.rs"}
+                }),
+            ),
+            (
+                "PostToolUse",
+                json!({
+                    "session_id": "cc-p",
+                    "agent_id": "child-1",
+                    "agent_type": "reviewer",
+                    "tool_name": "Write",
+                    "tool_input": {"file_path": "subagent.rs"}
+                }),
+            ),
+            (
+                "SubagentStop",
+                json!({
+                    "session_id": "cc-p",
+                    "agent_id": "child-1",
+                    "agent_type": "reviewer",
+                    "last_assistant_message": "Child subagent reply should not spool."
+                }),
+            ),
+            (
+                "PostToolUse",
+                json!({
+                    "session_id": "cc-p",
+                    "tool_name": "Edit",
+                    "tool_input": {"file_path": "parent.rs"}
+                }),
+            ),
+        ] {
+            let scope = if matches!(event, "SubagentStart" | "SubagentStop") {
+                None
+            } else {
+                SessionScope::from_value(&payload, Some("cc-p"))
+            };
+            for msg in claude.map_event(event, &payload, None) {
+                match &msg.event {
+                    aclp_hooks::AclpEvent::AgentStarted(p) => hooks.on_agent_started(p, None),
+                    aclp_hooks::AclpEvent::ToolRequested(p) => {
+                        let _ = hooks.on_tool_requested(p, None, scope.clone(), false).await;
+                    }
+                    aclp_hooks::AclpEvent::ToolFinished(p) => {
+                        let _ = hooks.on_tool_finished(p, None, scope.clone(), true, true);
+                    }
+                    aclp_hooks::AclpEvent::ModelFinished(p) => {
+                        hooks.on_model_finished(p, None, scope.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        assert!(!hooks.sessions.is_subagent("cc-p"));
+        assert_eq!(hooks.sessions.agent_id("cc-p"), None);
+        assert_eq!(hooks.sessions.agent_type("cc-p"), None);
+        assert!(hooks.sessions.is_subagent("child-1"));
+
+        let due = buf.due(std::time::Duration::ZERO);
+        assert_eq!(due.len(), 1, "{due:?}");
+        assert_eq!(due[0].0, "cc-p");
+        assert_eq!(due[0].1.len(), 1, "{due:?}");
+        assert!(due[0].1[0].content.contains("parent.rs"), "{due:?}");
+        assert!(!due[0].1[0].content.contains("subagent.rs"), "{due:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

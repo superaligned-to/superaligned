@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, HookSpec, MapOptions, command_handler, extract_assistant_text,
-    extract_workspace_structured, format_context, hook_line, non_empty_str, spec_timeout_ms,
+    extract_hook_structured, format_context, hook_line, non_empty_str, spec_timeout_ms,
     to_messages,
 };
 use crate::paths::HookEnv;
@@ -40,7 +40,7 @@ fn normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
         return HookInput::default();
     };
     let tc = obj.get("toolCall").and_then(Value::as_object);
-    let mut structured_content = extract_workspace_structured(payload, env);
+    let mut structured_content = extract_hook_structured(payload, env);
     if let Some(invocation_num) = obj.get("invocationNum").and_then(Value::as_u64) {
         match structured_content.as_mut().and_then(Value::as_object_mut) {
             Some(map) => {
@@ -77,8 +77,9 @@ fn normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
             .cloned(),
         error: non_empty_str(obj.get("error")),
         reason: non_empty_str(obj.get("terminationReason")),
-        agent_id: None,
-        agent_type: None,
+        agent_id: non_empty_str(obj.get("agent_id")).or_else(|| non_empty_str(obj.get("agentId"))),
+        agent_type: non_empty_str(obj.get("agent_type"))
+            .or_else(|| non_empty_str(obj.get("agentType"))),
         transcript: non_empty_str(obj.get("transcriptPath"))
             .or_else(|| non_empty_str(obj.get("transcript_path"))),
         agent_transcript: None,
