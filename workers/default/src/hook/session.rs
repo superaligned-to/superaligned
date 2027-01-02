@@ -632,6 +632,21 @@ fn truncate_context_chars(raw: &str, max_chars: usize) -> String {
     format!("{}...", &raw[..end])
 }
 
+#[must_use]
+pub(super) fn prompt_hash(prompt: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut words = prompt.split_whitespace();
+    if let Some(first) = words.next() {
+        first.hash(&mut h);
+        for word in words {
+            ' '.hash(&mut h);
+            word.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
 #[derive(Default)]
 struct Session {
     workspace: Option<Workspace>,
@@ -639,6 +654,7 @@ struct Session {
     harness: Option<String>,
     space: Option<String>,
     last_turn: Option<(String, String)>,
+    last_prompt_hash: Option<u64>,
     turn: u64,
     injected: HashMap<String, Injected>,
     injected_order: VecDeque<String>,
@@ -839,6 +855,16 @@ impl Sessions {
                 return false;
             }
             s.last_turn = Some((role.to_owned(), content.to_owned()));
+            true
+        })
+    }
+
+    pub(super) fn record_prompt_hash(&self, id: &str, hash: u64) -> bool {
+        self.with(id, |s| {
+            if s.last_prompt_hash == Some(hash) {
+                return false;
+            }
+            s.last_prompt_hash = Some(hash);
             true
         })
     }
@@ -1237,6 +1263,24 @@ mod tests {
         assert!(sessions.record_turn("s1", "assistant", "Done."));
         sessions.end("s1");
         assert!(sessions.record_turn("s1", "assistant", "Done."));
+    }
+
+    #[test]
+    fn prompt_hash_normalizes_whitespace_and_record_prompt_hash_deduplicates_per_session() {
+        let h1 = prompt_hash("Fix the flaky test");
+        let h2 = prompt_hash("  Fix\t the\n\nflaky   test  ");
+        let h3 = prompt_hash("Run the build");
+        assert_eq!(h1, h2);
+        assert_ne!(h1, h3);
+
+        let sessions = Sessions::default();
+        assert!(sessions.record_prompt_hash("ag-1", h1));
+        assert!(!sessions.record_prompt_hash("ag-1", h2));
+        assert!(sessions.record_prompt_hash("ag-2", h1));
+        assert!(sessions.record_prompt_hash("ag-1", h3));
+        assert!(sessions.record_prompt_hash("ag-1", h1));
+        sessions.end("ag-1");
+        assert!(sessions.record_prompt_hash("ag-1", h1));
     }
 
     #[test]

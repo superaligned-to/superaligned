@@ -141,6 +141,17 @@ fn hooks_ready(edit: &HooksEdit, harness: &str) -> Result<bool, HookError> {
             return Ok(false);
         }
     }
+    for (event, value) in &hooks {
+        if edit.entries.contains_key(event) {
+            continue;
+        }
+        if value
+            .as_array()
+            .is_some_and(|entries| entries.iter().any(|e| entry_is_owned(e, harness)))
+        {
+            return Ok(false);
+        }
+    }
     Ok(true)
 }
 

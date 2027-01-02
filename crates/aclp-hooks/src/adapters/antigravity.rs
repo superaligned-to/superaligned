@@ -18,9 +18,36 @@ use crate::types::{
 const ANTIGRAVITY_HOOKS: &[HookSpec] = &[
     HookSpec::plain("SessionStart", 5),
     HookSpec::plain("PreInvocation", 15),
-    HookSpec::matched("PreToolUse", "*", 5),
-    HookSpec::matched("PostToolUse", "*", 5),
     HookSpec::plain("Stop", 5),
+];
+
+const ANTIGRAVITY_TOOL_HOOK_TIMEOUT_SECS: u64 = 5;
+
+const ANTIGRAVITY_MUTATING_TOOLS: &[&str] = &[
+    "run_command",
+    "send_command_input",
+    "write_file",
+    "edit_file",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+    "call_mcp_tool",
+    "remember",
+    "correct",
+    "playbook_report",
+];
+
+const ANTIGRAVITY_READ_ONLY_TOOLS: &[&str] = &[
+    "read_file",
+    "view_file",
+    "grep_search",
+    "find_by_name",
+    "list_dir",
+    "view_file_outline",
+    "view_code_item",
+    "list_resources",
+    "read_resource",
+    "search_web",
 ];
 
 const ANTIGRAVITY_EVENTS: &[&str] = &[
@@ -30,6 +57,14 @@ const ANTIGRAVITY_EVENTS: &[&str] = &[
     "PostToolUse",
     "Stop",
 ];
+
+fn is_read_only_tool(tool: Option<&str>) -> bool {
+    tool.map(str::trim).is_some_and(|name| {
+        ANTIGRAVITY_READ_ONLY_TOOLS
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(name))
+    })
+}
 
 pub struct AntigravityAdapter;
 
@@ -132,6 +167,18 @@ impl Adapter for AntigravityAdapter {
             };
             entries.insert(spec.event.to_owned(), value);
         }
+        let post_cmd = hook_line(
+            &opts.runtime,
+            HarnessId::Antigravity,
+            "PostToolUse",
+            env.platform,
+        );
+        let post_handler = command_handler(&post_cmd, ANTIGRAVITY_TOOL_HOOK_TIMEOUT_SECS);
+        let post_entries = ANTIGRAVITY_MUTATING_TOOLS
+            .iter()
+            .map(|tool| json!({ "matcher": tool, "hooks": [post_handler.clone()] }))
+            .collect();
+        entries.insert("PostToolUse".to_owned(), post_entries);
         Plan {
             harness: HarnessId::Antigravity,
             scope: opts.scope,
@@ -192,8 +239,16 @@ impl Adapter for AntigravityAdapter {
                     Vec::new()
                 }
             }
-            "PreToolUse" => to_messages(Canonical::PreToolUse, input, opts),
+            "PreToolUse" => {
+                if is_read_only_tool(input.tool.as_deref()) {
+                    return Vec::new();
+                }
+                to_messages(Canonical::PreToolUse, input, opts)
+            }
             "PostToolUse" => {
+                if input.error.is_none() && is_read_only_tool(input.tool.as_deref()) {
+                    return Vec::new();
+                }
                 let kind = if input.error.is_some() {
                     Canonical::PostToolUseFailure
                 } else {
@@ -296,6 +351,9 @@ impl Adapter for AntigravityAdapter {
     }
 
     fn timeout_ms(&self, event: &str) -> Option<u64> {
+        if matches!(event, "PreToolUse" | "PostToolUse") {
+            return Some(ANTIGRAVITY_TOOL_HOOK_TIMEOUT_SECS * 1_000);
+        }
         spec_timeout_ms(ANTIGRAVITY_HOOKS, event, 1_000)
     }
 }
