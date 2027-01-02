@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 
 use aclp_hooks::{
     ALL_HARNESSES, Edit, HarnessId, HookEnv, MANAGED, REGISTRY_VERSION, Support, VERSION,
@@ -8,7 +9,8 @@ use chrono::{DateTime, Duration, Utc};
 use serde_json::Value;
 use superaligned_engine::core::compat::Env;
 
-use crate::harness::aclp::plan_options;
+use super::DoctorCheck;
+use crate::harness::aclp::{json_has_owned_command, plan_options};
 use crate::harness::install::{
     http_mcp_url, mcp_bearer_token, registered_in_raw, registered_keys_in_raw, strip_jsonc,
 };
@@ -16,11 +18,34 @@ use crate::harness::plan::{HARNESS_IDS, MCP_NAME, mcp_config_path_in};
 
 const HOOK_LOG_WINDOW_HOURS: i64 = 24;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct RemoteMcpEndpoint {
     pub url: String,
     pub bearer_token: Option<String>,
     pub harnesses: Vec<&'static str>,
+}
+
+impl fmt::Debug for RemoteMcpEndpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RemoteMcpEndpoint")
+            .field("url", &self.url)
+            .field(
+                "bearer_token",
+                &self.bearer_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field("harnesses", &self.harnesses)
+            .finish()
+    }
+}
+
+pub(crate) fn is_hook_harness(harness: &str) -> bool {
+    HarnessId::parse(harness).is_some_and(|hid| {
+        hid != HarnessId::Openclaw
+            && matches!(
+                adapter_for(hid).support(),
+                Support::Lifecycle | Support::Observe
+            )
+    })
 }
 
 fn hook_env_for(home: &str, env: &Env) -> HookEnv {
@@ -29,15 +54,6 @@ fn hook_env_for(home: &str, env: &Env) -> HookEnv {
         hook_env.vars.insert(k.clone(), v.clone());
     }
     hook_env
-}
-
-fn json_has_owned_command(val: &Value, harness: &str) -> bool {
-    match val {
-        Value::String(s) => owns_command(s, harness),
-        Value::Array(items) => items.iter().any(|v| json_has_owned_command(v, harness)),
-        Value::Object(map) => map.values().any(|v| json_has_owned_command(v, harness)),
-        _ => false,
-    }
 }
 
 fn edit_present(edit: &Edit, harness: &str, raw: &str) -> bool {
@@ -256,37 +272,64 @@ fn check_aclp_registry(
     read: &dyn Fn(&str) -> Option<String>,
     out: &mut Vec<String>,
     err: &mut Vec<String>,
+    checks: &mut Vec<DoctorCheck>,
 ) -> bool {
+    let push_ok = |out: &mut Vec<String>, checks: &mut Vec<DoctorCheck>, msg: String| {
+        checks.push(DoctorCheck::new("aclp_registry", "ok", None, msg.clone()));
+        out.push(msg);
+    };
+    let push_err = |err: &mut Vec<String>, checks: &mut Vec<DoctorCheck>, msg: String| {
+        checks.push(DoctorCheck::new("aclp_registry", "fail", None, msg.clone()));
+        err.push(msg);
+    };
     let has_aclp_hooks = !aclp_harnesses.is_empty();
     let reg_path = hook_env.registry_path().to_string_lossy().into_owned();
     let Some(raw) = read(&reg_path) else {
         if has_aclp_hooks {
-            err.push(format!(
-                "aclp registry: missing {reg_path} (run: superaligned connect <agent>)"
-            ));
+            push_err(
+                err,
+                checks,
+                format!("aclp registry: missing {reg_path} (run: superaligned connect <agent>)"),
+            );
             return true;
         }
         return false;
     };
     let Ok(doc) = serde_json::from_str::<Value>(&raw) else {
-        err.push(format!("aclp registry: invalid JSON in {reg_path}"));
+        push_err(
+            err,
+            checks,
+            format!("aclp registry: invalid JSON in {reg_path}"),
+        );
         return true;
     };
     let version_ok =
         doc.get("version").and_then(Value::as_u64) == Some(u64::from(REGISTRY_VERSION));
     let Some(servers) = doc.get("servers").and_then(Value::as_array) else {
-        err.push(format!("aclp registry: invalid schema in {reg_path}"));
+        push_err(
+            err,
+            checks,
+            format!("aclp registry: invalid schema in {reg_path}"),
+        );
         return true;
     };
     if !version_ok {
-        err.push(format!("aclp registry: unsupported version in {reg_path}"));
+        push_err(
+            err,
+            checks,
+            format!("aclp registry: unsupported version in {reg_path}"),
+        );
         return true;
     }
     if servers.is_empty() {
         if has_aclp_hooks {
-            err.push(format!(
-                "aclp registry: no servers registered in {reg_path} (run: superaligned connect <agent>)"
-            ));
+            push_err(
+                err,
+                checks,
+                format!(
+                    "aclp registry: no servers registered in {reg_path} (run: superaligned connect <agent>)"
+                ),
+            );
             return true;
         }
         return false;
@@ -307,30 +350,50 @@ fn check_aclp_registry(
         };
         valid_servers.push(obj);
         let scope = format_scope(obj.get("harnesses"));
-        out.push(format!(
-            "aclp registry ({name}): {endpoint} ({scope}) in {reg_path}"
-        ));
+        push_ok(
+            out,
+            checks,
+            format!("aclp registry ({name}): {endpoint} ({scope}) in {reg_path}"),
+        );
         if srv.pointer("/auth/type").and_then(Value::as_str) == Some("token")
             && !has_file_credential(&cred_path, name, read)
         {
-            err.push(format!(
-                "aclp registry ({name}): token auth configured but credential missing in {cred_path}"
-            ));
+            push_err(
+                err,
+                checks,
+                format!(
+                    "aclp registry ({name}): token auth configured but credential missing in {cred_path}"
+                ),
+            );
             failed = true;
         }
     }
-    out.push(format!(
+    let hook_log_line = format!(
         "aclp hook log: {}",
         hook_env.hook_log_path().to_string_lossy()
+    );
+    checks.push(DoctorCheck::new(
+        "hook_log",
+        "ok",
+        None,
+        hook_log_line.clone(),
     ));
+    out.push(hook_log_line);
     for &h in aclp_harnesses {
         let covered = valid_servers
             .iter()
             .any(|obj| server_covers_harness(obj, h));
         if !covered {
-            out.push(format!(
+            let msg = format!(
                 "warning: aclp hook ({h}) is not covered by any server in {reg_path} (run: superaligned connect {h})"
+            );
+            checks.push(DoctorCheck::new(
+                "aclp_registry",
+                "warn",
+                Some(h),
+                msg.clone(),
             ));
+            out.push(msg);
         }
     }
     failed
@@ -409,7 +472,7 @@ pub(crate) fn remote_mcp_endpoints(
         .collect()
 }
 
-fn missing_mcp_harnesses_from(
+pub(crate) fn missing_mcp_harnesses_from(
     found: &[(&'static str, String, Vec<String>)],
     aclp_found: &[(&'static str, Vec<String>, bool)],
     home: &str,
@@ -418,7 +481,7 @@ fn missing_mcp_harnesses_from(
     aclp_found
         .iter()
         .filter_map(|(h, _, _)| {
-            if *h == HarnessId::Openclaw.as_str() || !HARNESS_IDS.contains(h) {
+            if !is_hook_harness(h) || !HARNESS_IDS.contains(h) {
                 return None;
             }
             if found.iter().any(|(fh, _, _)| fh == h) {
@@ -429,27 +492,22 @@ fn missing_mcp_harnesses_from(
         .collect()
 }
 
-pub(crate) fn missing_mcp_harnesses(
+pub(crate) fn stale_instructions_checks(
     home: &str,
     env: &Env,
     read: &dyn Fn(&str) -> Option<String>,
-) -> Vec<(&'static str, String)> {
-    let found = installed(home, env, read);
-    let aclp_found = installed_aclp(home, env, read);
-    missing_mcp_harnesses_from(&found, &aclp_found, home, env)
-}
-
-pub(crate) fn stale_instructions_warnings(
-    home: &str,
-    env: &Env,
-    read: &dyn Fn(&str) -> Option<String>,
-) -> Vec<String> {
+) -> Vec<DoctorCheck> {
     crate::harness::instructions::stale_installed(home, env, read)
         .into_iter()
         .map(|s| {
-            format!(
-                "warning: stale managed {} ({}) at {} (run: superaligned doctor --fix)",
-                s.kind, s.harness, s.path
+            DoctorCheck::new(
+                "stale_rules",
+                "warn",
+                Some(s.harness),
+                format!(
+                    "warning: stale managed {} ({}) at {} (run: superaligned doctor --fix)",
+                    s.kind, s.harness, s.path
+                ),
             )
         })
         .collect()
@@ -469,12 +527,12 @@ fn codex_hooks_enabled_in_raw(raw: &str) -> bool {
     }
 }
 
-pub(crate) fn codex_hooks_feature_warning(
+pub(crate) fn codex_hooks_feature_check(
     home: &str,
     env: &Env,
     aclp_found: &[(&'static str, Vec<String>, bool)],
     read: &dyn Fn(&str) -> Option<String>,
-) -> Option<String> {
+) -> Option<DoctorCheck> {
     if !aclp_found
         .iter()
         .any(|(h, _, _)| *h == HarnessId::Codex.as_str())
@@ -484,22 +542,27 @@ pub(crate) fn codex_hooks_feature_warning(
     let codex_cfg = mcp_config_path_in("codex", home, env);
     let enabled = read(&codex_cfg).is_some_and(|raw| codex_hooks_enabled_in_raw(&raw));
     (!enabled).then(|| {
-        format!(
-            "warning: codex hook feature is disabled or missing ([features] hooks = true) in {codex_cfg} (run: superaligned doctor --fix or codex features enable hooks)"
+        DoctorCheck::new(
+            "codex_hooks_feature",
+            "warn",
+            Some("codex"),
+            format!(
+                "warning: codex hook feature is disabled or missing ([features] hooks = true) in {codex_cfg} (run: superaligned doctor --fix or codex features enable hooks)"
+            ),
         )
     })
 }
 
-fn hook_log_warnings(
+fn hook_log_checks(
     hook_env: &HookEnv,
     aclp_found: &[(&'static str, Vec<String>, bool)],
     read: &dyn Fn(&str) -> Option<String>,
     now: DateTime<Utc>,
-) -> Vec<String> {
+) -> Vec<DoctorCheck> {
     let log_path = hook_env.hook_log_path().to_string_lossy().into_owned();
-    let Some(raw) = read(&log_path) else {
-        return Vec::new();
-    };
+    let log_content = read(&log_path);
+    let log_exists = log_content.is_some();
+    let raw = log_content.as_deref().unwrap_or("");
     let cutoff = now - Duration::hours(HOOK_LOG_WINDOW_HOURS);
     let mut stats: BTreeMap<String, (usize, usize, Option<String>)> = BTreeMap::new();
     for line in raw.lines() {
@@ -544,23 +607,30 @@ fn hook_log_warnings(
 
     let mut out = Vec::new();
     for (h, _, _) in aclp_found {
-        if *h == HarnessId::Openclaw.as_str() {
+        if !is_hook_harness(h) {
             continue;
         }
         match stats.get(*h) {
             None | Some((0, _, _)) => {
-                out.push(format!(
-                    "warning: aclp hook ({h}) has 0 events in {log_path} (check hook config or restart {h})"
-                ));
+                let msg = if log_exists {
+                    format!(
+                        "warning: aclp hook ({h}) has 0 events in {log_path} (check hook config or restart {h})"
+                    )
+                } else {
+                    format!(
+                        "warning: aclp hook ({h}) has 0 events ({log_path} does not exist yet; check hook config or restart {h})"
+                    )
+                };
+                out.push(DoctorCheck::new("hook_log", "warn", Some(*h), msg));
             }
             Some((_, recent_errors, last_err)) if *recent_errors > 0 => {
-                let mut line = format!(
+                let mut msg = format!(
                     "warning: aclp hook ({h}) had {recent_errors} failure(s) in the last 24h in {log_path}"
                 );
                 if let Some(err) = last_err {
-                    line.push_str(&format!("; last: {err}"));
+                    msg.push_str(&format!("; last: {err}"));
                 }
-                out.push(line);
+                out.push(DoctorCheck::new("hook_log", "warn", Some(*h), msg));
             }
             Some(_) => {}
         }
@@ -576,38 +646,48 @@ pub fn check_mcp(
     out: &mut Vec<String>,
     err: &mut Vec<String>,
 ) -> bool {
-    check_mcp_at(home, env, read, dir_exists, Utc::now(), out, err)
+    let mut sink = super::DoctorOutput::new();
+    let failed = check_mcp_at_structured(home, env, read, dir_exists, Utc::now(), &mut sink);
+    out.extend(sink.out);
+    err.extend(sink.err);
+    failed
 }
 
-pub(crate) fn check_mcp_at(
+pub(super) fn check_mcp_at_structured(
     home: &str,
     env: &Env,
     read: &dyn Fn(&str) -> Option<String>,
     dir_exists: &dyn Fn(&str) -> bool,
     now: DateTime<Utc>,
-    out: &mut Vec<String>,
-    err: &mut Vec<String>,
+    sink: &mut super::DoctorOutput,
 ) -> bool {
+    let out = &mut sink.out;
+    let err = &mut sink.err;
+    let checks = &mut sink.checks;
     let found = installed(home, env, read);
     let aclp_found = installed_aclp(home, env, read);
     let aclp_harnesses: Vec<&str> = aclp_found.iter().map(|(h, _, _)| *h).collect();
     let hook_env = hook_env_for(home, env);
-    let reg_failed = check_aclp_registry(&hook_env, &aclp_harnesses, read, out, err);
+    let reg_failed = check_aclp_registry(&hook_env, &aclp_harnesses, read, out, err, checks);
     if found.is_empty() && aclp_found.is_empty() {
-        err.push(format!(
+        let msg = format!(
             "mcp server: {MCP_NAME} is not registered with any agent. Run: superaligned connect claude-code"
-        ));
+        );
+        checks.push(DoctorCheck::new("mcp_server", "fail", None, msg.clone()));
+        err.push(msg);
         return true;
     }
     let missing_mcp = missing_mcp_harnesses_from(&found, &aclp_found, home, env);
     let missing_hooks = missing_aclp_hooks_from(&found, &aclp_found);
     let legacy_hook_configs = legacy_hook_configs(&aclp_found, read);
     let instr_found = crate::harness::instructions::installed(home, env, read);
-    let stale_warnings = stale_instructions_warnings(home, env, read);
-    let codex_hook_warning = codex_hooks_feature_warning(home, env, &aclp_found, read);
-    let log_warnings = hook_log_warnings(&hook_env, &aclp_found, read, now);
+    let stale_checks = stale_instructions_checks(home, env, read);
+    let codex_hook_check = codex_hooks_feature_check(home, env, &aclp_found, read);
+    let log_checks = hook_log_checks(&hook_env, &aclp_found, read, now);
     for (h, path, keys) in found {
-        out.push(format!("mcp server ({h}): {} in {path}", keys.join(", ")));
+        let msg = format!("mcp server ({h}): {} in {path}", keys.join(", "));
+        checks.push(DoctorCheck::new("mcp_server", "ok", Some(h), msg.clone()));
+        out.push(msg);
     }
     for (h, paths, partial) in aclp_found {
         let label = if partial {
@@ -615,34 +695,67 @@ pub(crate) fn check_mcp_at(
         } else {
             format!("aclp hook ({h})")
         };
-        out.push(format!("{label}: {}", paths.join(", ")));
+        let msg = format!("{label}: {}", paths.join(", "));
+        checks.push(DoctorCheck::new("aclp_hook", "ok", Some(h), msg.clone()));
+        out.push(msg);
     }
     for (h, path) in instr_found {
-        out.push(format!("instructions ({h}): {path}"));
+        let msg = format!("instructions ({h}): {path}");
+        checks.push(DoctorCheck::new("instructions", "ok", Some(h), msg.clone()));
+        out.push(msg);
     }
     let missing_mcp_failed = !missing_mcp.is_empty();
     for (h, path) in missing_mcp {
-        err.push(format!(
+        let msg = format!(
             "mcp server ({h}): missing matching MCP entry in {path} (run: superaligned doctor --fix or superaligned connect {h})"
+        );
+        checks.push(DoctorCheck::new(
+            "mcp_missing",
+            "fail",
+            Some(h),
+            msg.clone(),
         ));
+        err.push(msg);
     }
     for h in missing_hooks {
-        out.push(format!(
+        let msg = format!(
             "warning: mcp server ({h}) has no aclp hook installed (run: superaligned connect {h})"
+        );
+        checks.push(DoctorCheck::new(
+            "mcp_server",
+            "warn",
+            Some(h.as_str()),
+            msg.clone(),
         ));
+        out.push(msg);
     }
     for (h, paths) in legacy_hook_configs {
-        out.push(format!(
+        let msg = format!(
             "warning: aclp hook ({h}) still uses a legacy command in {} (run: superaligned connect {h})",
             paths.join(", ")
-        ));
+        );
+        checks.push(DoctorCheck::new("aclp_hook", "warn", Some(h), msg.clone()));
+        out.push(msg);
     }
-    out.extend(stale_warnings);
-    if let Some(warning) = codex_hook_warning {
-        out.push(warning);
+    for c in stale_checks {
+        out.push(c.message.clone());
+        checks.push(c);
     }
-    out.extend(log_warnings);
+    if let Some(c) = codex_hook_check {
+        out.push(c.message.clone());
+        checks.push(c);
+    }
+    for c in log_checks {
+        out.push(c.message.clone());
+        checks.push(c);
+    }
     if let Some(conflict) = openclaw_aclp_conflict_warning(home, env, read, dir_exists) {
+        checks.push(DoctorCheck::new(
+            "aclp_hook",
+            "warn",
+            Some("openclaw"),
+            conflict.clone(),
+        ));
         out.push(conflict);
     }
     reg_failed || missing_mcp_failed
@@ -686,23 +799,46 @@ pub fn check_hook_binary(
     dir_exists: &dyn Fn(&str) -> bool,
     out: &mut Vec<String>,
 ) {
+    let mut sink = super::DoctorOutput::new();
+    check_hook_binary_structured(home, env, read, hook_version, dir_exists, &mut sink);
+    out.extend(sink.out);
+}
+
+pub(super) fn check_hook_binary_structured(
+    home: &str,
+    env: &Env,
+    read: &dyn Fn(&str) -> Option<String>,
+    hook_version: &dyn Fn(&str) -> Option<String>,
+    dir_exists: &dyn Fn(&str) -> bool,
+    sink: &mut super::DoctorOutput,
+) {
+    let out = &mut sink.out;
+    let checks = &mut sink.checks;
     let hook_env = hook_env_for(home, env);
     let stable = hook_env.hook_binary_path().to_string_lossy().into_owned();
     match hook_version(&stable) {
         Some(line) => {
             let installed = line.trim().trim_start_matches("aclp-hook ").to_owned();
             if installed == VERSION {
-                out.push(format!("aclp hook binary: {installed} in {stable}"));
+                let msg = format!("aclp hook binary: {installed} in {stable}");
+                checks.push(DoctorCheck::new("hook_binary", "ok", None, msg.clone()));
+                out.push(msg);
             } else {
-                out.push(format!(
+                let msg = format!(
                     "warning: aclp hook binary is {installed} but this superaligned is {VERSION} (run: superaligned update)"
-                ));
+                );
+                checks.push(DoctorCheck::new("hook_binary", "warn", None, msg.clone()));
+                out.push(msg);
             }
         }
         None if only_native_openclaw(home, env, read) => {}
-        None => out.push(format!(
-            "warning: aclp hook binary not found or not runnable at {stable} (run: superaligned connect <agent>)"
-        )),
+        None => {
+            let msg = format!(
+                "warning: aclp hook binary not found or not runnable at {stable} (run: superaligned connect <agent>)"
+            );
+            checks.push(DoctorCheck::new("hook_binary", "warn", None, msg.clone()));
+            out.push(msg);
+        }
     }
     let runtime = hook_env
         .config_dir()
@@ -710,8 +846,10 @@ pub fn check_hook_binary(
         .to_string_lossy()
         .into_owned();
     if dir_exists(&runtime) {
-        out.push(format!(
+        let msg = format!(
             "warning: legacy aclp runtime directory {runtime} is no longer used and can be deleted"
-        ));
+        );
+        checks.push(DoctorCheck::new("hook_binary", "warn", None, msg.clone()));
+        out.push(msg);
     }
 }

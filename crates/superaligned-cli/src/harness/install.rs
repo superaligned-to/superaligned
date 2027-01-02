@@ -267,7 +267,10 @@ pub(crate) fn mcp_bearer_token(entry: &Value) -> Option<String> {
             let Some(raw) = hv.as_str().map(str::trim) else {
                 continue;
             };
-            if raw.len() >= 7 && raw[..7].eq_ignore_ascii_case("bearer ") {
+            if raw
+                .get(..7)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bearer "))
+            {
                 let tok = raw[7..].trim();
                 if !tok.is_empty() {
                     return Some(tok.to_owned());
@@ -803,6 +806,29 @@ mod tests {
             .into_iter()
             .collect(),
         )
+    }
+
+    #[test]
+    fn mcp_bearer_token_is_utf8_safe() {
+        assert_eq!(mcp_bearer_token(&serde_json::json!({})), None);
+        assert_eq!(
+            mcp_bearer_token(&serde_json::json!({
+                "headers": { "Authorization": "éééé1234" }
+            })),
+            None
+        );
+        assert_eq!(
+            mcp_bearer_token(&serde_json::json!({
+                "headers": { "authorization": "bearer tok-abc" }
+            })),
+            Some("tok-abc".to_owned())
+        );
+        assert_eq!(
+            mcp_bearer_token(&serde_json::json!({
+                "http_headers": { "Authorization": "Bearer tok-xyz" }
+            })),
+            Some("tok-xyz".to_owned())
+        );
     }
 
     #[test]

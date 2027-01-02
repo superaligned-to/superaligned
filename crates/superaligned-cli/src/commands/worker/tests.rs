@@ -1796,6 +1796,15 @@ fn spool_health_flags_backlog_over_50_and_stall_over_one_hour() {
     assert!(stalled_after_learn.stalled);
     assert_eq!(stalled_after_learn.stalled_secs, Some(7200));
 
+    let cloud_only = inspect_spool_health_for(&state, now, true, None);
+    assert_eq!(cloud_only.waiting_sessions, 0);
+    assert!(!cloud_only.backlog);
+    assert!(!cloud_only.stalled);
+
+    let cloud_recent = inspect_spool_health_for(&state, now, false, Some("2027-01-02T11:50:00Z"));
+    assert!(cloud_recent.backlog);
+    assert!(!cloud_recent.stalled);
+
     let _ = std::fs::remove_dir_all(&sys.home);
 }
 

@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use superaligned_engine::core::access::GraphName;
 
@@ -190,12 +190,12 @@ struct LogScan {
     last_embeddings_warning: Option<String>,
 }
 
-fn scan_log_file(path: &Path) -> Option<LogScan> {
+pub(crate) fn read_tail_bounded(path: &Path, max_bytes: u64) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
-    let truncated = len > MAX_LOG_SCAN_BYTES;
+    let truncated = len > max_bytes;
     if truncated {
-        file.seek(SeekFrom::Start(len - MAX_LOG_SCAN_BYTES)).ok()?;
+        file.seek(SeekFrom::Start(len - max_bytes)).ok()?;
     }
     let mut buf = Vec::new();
     file.read_to_end(&mut buf).ok()?;
@@ -205,6 +205,11 @@ fn scan_log_file(path: &Path) -> Option<LogScan> {
     } else {
         raw.as_ref()
     };
+    Some(text.to_owned())
+}
+
+fn scan_log_file(path: &Path) -> Option<LogScan> {
+    let text = read_tail_bounded(path, MAX_LOG_SCAN_BYTES)?;
 
     let mut error_count = 0usize;
     let mut last_error: Option<String> = None;
@@ -466,15 +471,38 @@ pub fn worker_embeddings_warning(
     Some(line)
 }
 
+#[derive(Deserialize)]
+struct SpoolTurnMeta {
+    #[serde(default)]
+    session: Option<String>,
+    #[serde(default)]
+    at: Option<String>,
+    #[serde(default)]
+    cloud: bool,
+}
+
+fn parse_rfc3339_utc(raw: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(raw).ok().map(|dt| dt.to_utc())
+}
+
 fn read_last_learned_at(state_dir: &Path) -> Option<DateTime<Utc>> {
     let raw = std::fs::read_to_string(state_dir.join("learning.json")).ok()?;
     let doc: Value = serde_json::from_str(&raw).ok()?;
-    let ts = doc.get("last_learned_at").and_then(Value::as_str)?;
-    DateTime::parse_from_rfc3339(ts).ok().map(|dt| dt.to_utc())
+    parse_rfc3339_utc(doc.get("last_learned_at").and_then(Value::as_str)?)
 }
 
 #[must_use]
 pub fn inspect_spool_health(state_dir: &Path, now: DateTime<Utc>) -> SpoolHealth {
+    inspect_spool_health_for(state_dir, now, false, None)
+}
+
+#[must_use]
+pub fn inspect_spool_health_for(
+    state_dir: &Path,
+    now: DateTime<Utc>,
+    cloud_only: bool,
+    last_learned_fallback: Option<&str>,
+) -> SpoolHealth {
     let mut sessions = BTreeSet::new();
     let mut oldest: Option<DateTime<Utc>> = None;
     if let Ok(file) = File::open(state_dir.join("spool.jsonl")) {
@@ -487,18 +515,20 @@ pub fn inspect_spool_health(state_dir: &Path, now: DateTime<Utc>) -> SpoolHealth
             if trimmed.is_empty() {
                 continue;
             }
-            let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+            let Ok(meta) = serde_json::from_str::<SpoolTurnMeta>(trimmed) else {
                 continue;
             };
-            if let Some(session) = val.get("session").and_then(Value::as_str)
+            if cloud_only && !meta.cloud {
+                continue;
+            }
+            if let Some(session) = meta.session
                 && !session.trim().is_empty()
             {
-                sessions.insert(session.to_owned());
+                sessions.insert(session);
             }
-            if let Some(at) = val.get("at").and_then(Value::as_str)
-                && let Ok(parsed) = DateTime::parse_from_rfc3339(at)
+            if let Some(at) = meta.at
+                && let Some(utc) = parse_rfc3339_utc(&at)
             {
-                let utc = parsed.to_utc();
                 oldest = Some(match oldest {
                     Some(prev) if prev <= utc => prev,
                     _ => utc,
@@ -507,7 +537,9 @@ pub fn inspect_spool_health(state_dir: &Path, now: DateTime<Utc>) -> SpoolHealth
         }
     }
     let waiting_sessions = sessions.len();
-    let last_learned = read_last_learned_at(state_dir);
+    let last_learned = last_learned_fallback
+        .and_then(parse_rfc3339_utc)
+        .or_else(|| read_last_learned_at(state_dir));
     let stalled_secs = if waiting_sessions > 0 {
         oldest.map(|old| {
             let since = match last_learned {

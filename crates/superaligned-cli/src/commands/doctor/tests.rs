@@ -300,6 +300,13 @@ fn doctor_flags_mcp_without_aclp_hook_and_uncovered_registry_harness() {
         r#"{"version":1,"servers":[{"name":"superaligned","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code","antigravity"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
             .to_owned(),
     );
+    let now_ts = Utc::now().to_rfc3339();
+    files.insert(
+        "/home/op/.config/aclp/hook.log".to_owned(),
+        format!(
+            r#"{{"timestamp":"{now_ts}","harness":"antigravity","event":"PreInvocation","server":"superaligned","durationMs":5,"outcome":"ok","error":null}}"#
+        ),
+    );
     let covered = run_harness_doctor_with(&probe(files.clone(), env.clone()));
     assert_eq!(covered.exit_code, 0, "{:?}", covered.err);
     let covered_text = covered.out.join("\n");
@@ -541,6 +548,13 @@ async fn server_report_checks_local_health_endpoint() {
     );
 }
 
+fn structured_json(deps: &HarnessProbe) -> serde_json::Value {
+    let mut output = DoctorOutput::new();
+    check_harness(deps, &mut output);
+    let res = output.into_command_result(Vec::new(), true);
+    serde_json::from_str(&res.out.join("\n")).unwrap_or_else(|e| panic!("{e}"))
+}
+
 #[test]
 fn doctor_flags_hooked_harness_missing_mcp_and_skips_native_openclaw() {
     let env = Env::new();
@@ -560,7 +574,8 @@ fn doctor_flags_hooked_harness_missing_mcp_and_skips_native_openclaw() {
         r#"{"version":1,"servers":[{"name":"superaligned","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code","openclaw"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
             .to_owned(),
     );
-    let r = run_harness_doctor_with(&probe(files, env));
+    let deps = probe(files, env);
+    let r = run_harness_doctor_with(&deps);
     assert_eq!(r.exit_code, 1, "{:?}", r.err);
     let err_text = r.err.join("\n");
     assert!(
@@ -569,13 +584,23 @@ fn doctor_flags_hooked_harness_missing_mcp_and_skips_native_openclaw() {
     );
     assert!(!err_text.contains("openclaw"), "{err_text}");
 
-    let report = build_report(&r, &[]);
-    assert!(!report.ok);
+    let report = structured_json(&deps);
+    assert_eq!(report["ok"], false);
+    let checks = report["checks"]
+        .as_array()
+        .unwrap_or_else(|| panic!("checks"));
     assert!(
-        report.checks.iter().any(|c| c.name == "mcp_missing"
-            && c.status == "fail"
-            && c.harness.as_deref() == Some("claude-code")),
-        "{report:?}"
+        checks.iter().any(|c| {
+            c["name"] == "mcp_missing" && c["status"] == "fail" && c["harness"] == "claude-code"
+        }),
+        "{report}"
+    );
+    assert!(
+        checks
+            .iter()
+            .filter(|c| c["name"] == "aclp_registry")
+            .all(|c| c.get("harness").is_none()),
+        "aclp_registry server name must never populate harness: {report}"
     );
 }
 
@@ -599,7 +624,8 @@ fn doctor_detects_stale_managed_rules_across_formats() {
         "/home/op/.gemini/config/plugins/superaligned/rules/AGENTS.md".to_owned(),
         crate::harness::instructions::standalone_markdown(),
     );
-    let r = run_harness_doctor_with(&probe(files, env));
+    let deps = probe(files, env);
+    let r = run_harness_doctor_with(&deps);
     assert_eq!(r.exit_code, 0, "{:?}", r.err);
     let text = norm(&r.out.join("\n"));
     assert!(
@@ -619,15 +645,16 @@ fn doctor_detects_stale_managed_rules_across_formats() {
         "{text}"
     );
 
-    let report = build_report(&r, &[]);
+    let report = structured_json(&deps);
     assert_eq!(
-        report
-            .checks
+        report["checks"]
+            .as_array()
+            .unwrap_or_else(|| panic!("checks"))
             .iter()
-            .filter(|c| c.name == "stale_rules" && c.status == "warn")
+            .filter(|c| c["name"] == "stale_rules" && c["status"] == "warn")
             .count(),
         3,
-        "{report:?}"
+        "{report}"
     );
 }
 
@@ -827,11 +854,25 @@ async fn doctor_probes_remote_mcp_endpoints_for_auth_and_reachability_without_le
         4,
         "claude-code and cursor share one endpoint: {eps:?}"
     );
+    let debug_dump = format!("{eps:?}");
+    assert!(
+        !debug_dump.contains(secret) && debug_dump.contains("<redacted>"),
+        "RemoteMcpEndpoint Debug must redact bearer_token: {debug_dump}"
+    );
 
-    let (out, err) =
-        check_remote_mcp_endpoints(HOME, &env, &|p| files.get(&norm(p)).cloned()).await;
-    let out_text = out.join("\n");
-    let err_text = err.join("\n");
+    let checks = check_remote_mcp_endpoints(HOME, &env, &|p| files.get(&norm(p)).cloned()).await;
+    let out_text = checks
+        .iter()
+        .filter(|c| c.status == "ok")
+        .map(|c| c.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let err_text = checks
+        .iter()
+        .filter(|c| c.status == "fail")
+        .map(|c| c.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
     assert!(
         out_text.contains(&ok_srv.url)
             && out_text.contains("claude-code, cursor")
@@ -861,6 +902,12 @@ async fn doctor_probes_remote_mcp_endpoints_for_auth_and_reachability_without_le
     assert!(
         !err_text.contains(secret),
         "secret leaked in err: {err_text}"
+    );
+    assert!(
+        checks
+            .iter()
+            .any(|c| c.name == "mcp_endpoint" && c.harness.as_deref() == Some("opencode")),
+        "{checks:?}"
     );
 }
 
@@ -985,6 +1032,166 @@ async fn doctor_json_and_fix_are_idempotent_on_real_home() {
         "second --fix must be idempotent: {second_doc}"
     );
     assert_eq!(second_doc["ok"], true, "{second_doc}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn doctor_warns_when_hook_log_is_missing_and_skips_mcp_only_harnesses() {
+    let env = Env::new();
+    let mut files = BTreeMap::new();
+    files.insert(
+        "/home/op/.claude/settings.json".to_owned(),
+        r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"superaligned hook claude-code UserPromptSubmit"}]}]}}"#
+            .to_owned(),
+    );
+    files.extend(installed("claude-code", &env));
+    files.insert(
+        "/home/op/.config/aclp/servers.json".to_owned(),
+        r#"{"version":1,"servers":[{"name":"superaligned","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#
+            .to_owned(),
+    );
+    let r = run_harness_doctor_with(&probe(files, env));
+    let text = norm(&r.out.join("\n"));
+    assert!(
+        text.contains("warning: aclp hook (claude-code) has 0 events")
+            && text.contains("does not exist yet"),
+        "{text}"
+    );
+    assert!(!harness::is_hook_harness("openclaw"));
+    assert!(!harness::is_hook_harness("zed"));
+    assert!(!harness::is_hook_harness("claude-desktop"));
+    assert!(!harness::is_hook_harness("chatgpt-desktop"));
+    assert!(harness::is_hook_harness("claude-code"));
+    assert!(harness::is_hook_harness("codex"));
+
+    let mut legacy_checks = DoctorOutput::new();
+    legacy_checks.push_legacy_out([
+        "aclp registry (superaligned): http://127.0.0.1:8788/aclp (all)".to_owned(),
+        "server: healthy (darwin-arm64)".to_owned(),
+        "worker: warning: worker log (worker.log) has 1 error".to_owned(),
+    ]);
+    assert!(
+        legacy_checks.checks.iter().all(|c| c.harness.is_none()),
+        "legacy classifier must reject non-harness parentheticals: {:?}",
+        legacy_checks.checks
+    );
+}
+
+#[tokio::test]
+async fn doctor_redacts_url_credentials_and_query_secrets_in_plain_and_json() {
+    let secret_pw = "super-secret-pw-99";
+    let secret_qs = "super-secret-qs-77";
+    let mut files = BTreeMap::new();
+    files.insert(
+        "/home/op/.claude.json".to_owned(),
+        format!(
+            r#"{{"mcpServers":{{"superaligned":{{"type":"http","url":"https://user:{secret_pw}@example.invalid/mcp?token={secret_qs}"}}}}}}"#
+        ),
+    );
+    let checks =
+        check_remote_mcp_endpoints(HOME, &Env::new(), &|p| files.get(&norm(p)).cloned()).await;
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0].status, "fail");
+    assert!(!checks[0].message.contains(secret_pw), "{:?}", checks[0]);
+    assert!(!checks[0].message.contains(secret_qs), "{:?}", checks[0]);
+    assert!(
+        checks[0].message.contains("https://example.invalid/mcp"),
+        "{:?}",
+        checks[0]
+    );
+    let json = serde_json::to_string(&checks).unwrap_or_default();
+    assert!(
+        !json.contains(secret_pw) && !json.contains(secret_qs),
+        "{json}"
+    );
+}
+
+#[tokio::test]
+async fn doctor_fix_preserves_self_hosted_key_and_respects_env_url_precedence() {
+    let dir = std::env::temp_dir().join(format!(
+        "sa-doctor-fix-key-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let home = dir.to_string_lossy().into_owned();
+    let stub = crate::commands::test_http::serve(|req| {
+        let body = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+        let rpc: serde_json::Value = serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
+        let id = rpc.get("id").cloned().unwrap_or(serde_json::json!(1));
+        (
+            200,
+            serde_json::json!({"jsonrpc":"2.0","id":id,"result":{"tools":[]}}).to_string(),
+        )
+    })
+    .await;
+    let sa_dir = dir.join(".superaligned");
+    std::fs::create_dir_all(dir.join(".claude")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(dir.join(".config/aclp")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        dir.join(".claude/settings.json"),
+        r#"{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"superaligned hook claude-code UserPromptSubmit"}]}]}}"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(
+        dir.join(".config/aclp/servers.json"),
+        r#"{"version":1,"servers":[{"name":"superaligned","endpoint":"http://127.0.0.1:8788/aclp","harnesses":["claude-code"],"events":["input.submitted"],"requests":["input.submitted"],"auth":{"type":"none"}}]}"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    crate::cloud::save(
+        &home,
+        &crate::cloud::CloudProfile {
+            url: stub.url.clone(),
+            token: "self-hosted-key-42".to_owned(),
+            active: true,
+            ..crate::cloud::CloudProfile::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+
+    let mut env = Env::new();
+    env.insert("SUPERALIGNED_URL".to_owned(), stub.url.clone());
+    let sys = Sys {
+        home: home.clone(),
+        cwd: home.clone(),
+        env,
+    };
+    let (fixed, warnings) = run_doctor_fix(None, &sys);
+    assert!(
+        fixed.iter().any(|f| f.contains("mcp server (claude-code)")),
+        "fixed={fixed:?} warnings={warnings:?}"
+    );
+    let claude_cfg = std::fs::read_to_string(dir.join(".claude.json")).unwrap_or_default();
+    assert!(
+        claude_cfg.contains("Bearer self-hosted-key-42"),
+        "expected self-hosted key to be preserved: {claude_cfg}"
+    );
+
+    std::fs::remove_file(dir.join(".claude.json")).unwrap_or_else(|e| panic!("{e}"));
+    crate::cloud::save(
+        &home,
+        &crate::cloud::CloudProfile {
+            url: "https://platform.superaligned.to".to_owned(),
+            token: "cloud-tok".to_owned(),
+            active: true,
+            ..crate::cloud::CloudProfile::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let (fixed_env, _) = run_doctor_fix(None, &sys);
+    assert!(
+        fixed_env
+            .iter()
+            .any(|f| f.contains("mcp server (claude-code)")),
+        "{fixed_env:?}"
+    );
+    let claude_env_cfg = std::fs::read_to_string(dir.join(".claude.json")).unwrap_or_default();
+    assert!(
+        claude_env_cfg.contains(&stub.url) && !claude_env_cfg.contains("platform.superaligned.to"),
+        "expected SUPERALIGNED_URL to override active cloud profile: {claude_env_cfg}"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
