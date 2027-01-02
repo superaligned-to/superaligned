@@ -181,6 +181,148 @@ const CALL_TERM_KEYS: &[&str] = &[
     "url",
     "channel",
 ];
+fn workspace_admits_name(item_ws: Option<&str>, active_ws: Option<&str>) -> bool {
+    let pb_ws = item_ws.map(str::trim).filter(|s| !s.is_empty());
+    match (pb_ws, active_ws.map(str::trim).filter(|s| !s.is_empty())) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(item), Some(active)) => item.eq_ignore_ascii_case(active),
+    }
+}
+
+fn playbook_admits_workspace(pb: &Value, workspace: Option<&str>) -> bool {
+    workspace_admits_name(pb.get("workspace").and_then(Value::as_str), workspace)
+}
+
+fn rendered_playbook_workspace(context: &str) -> Option<&str> {
+    let header = context.lines().next()?.trim();
+    let inner = header.strip_prefix('[')?.strip_suffix(']')?;
+    inner.split(" | ").find_map(|part| {
+        part.trim()
+            .strip_prefix("workspace:")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    })
+}
+
+fn is_superaligned_server(server: &str) -> bool {
+    server.contains("superaligned") || server.contains("memory")
+}
+
+fn canonical_mcp_tool(tool: &str) -> Option<&'static str> {
+    match tool {
+        "list" => Some("list"),
+        "get" => Some("get"),
+        "playbook_report" => Some("playbook_report"),
+        _ => None,
+    }
+}
+
+fn unwrap_superaligned_mcp_call<'a>(
+    name: &'a str,
+    args: Option<&'a Value>,
+) -> Option<(&'static str, &'a Value)> {
+    let lower = name.trim().to_ascii_lowercase();
+    if let Some(canonical) = canonical_mcp_tool(lower.as_str()) {
+        return Some((canonical, args?));
+    }
+    if lower == "call_mcp_tool" {
+        let obj = args?.as_object()?;
+        let server = obj
+            .get("ServerName")
+            .or_else(|| obj.get("server_name"))
+            .or_else(|| obj.get("serverName"))
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase());
+        if let Some(s) = server.as_deref()
+            && !s.is_empty()
+            && !is_superaligned_server(s)
+        {
+            return None;
+        }
+        let tool = obj
+            .get("ToolName")
+            .or_else(|| obj.get("tool_name"))
+            .or_else(|| obj.get("toolName"))
+            .and_then(Value::as_str)?
+            .trim()
+            .to_ascii_lowercase();
+        let inner = obj.get("Arguments").or_else(|| obj.get("arguments"))?;
+        return Some((canonical_mcp_tool(&tool)?, inner));
+    }
+    if let Some(rest) = lower.strip_prefix("mcp__")
+        && let Some((server, tool)) = rest.rsplit_once("__")
+        && is_superaligned_server(server)
+    {
+        return Some((canonical_mcp_tool(tool)?, args?));
+    }
+    None
+}
+
+fn mcp_output_json_values(output: Option<&aclp::events::Payload>) -> Vec<Value> {
+    let Some(output) = output else {
+        return Vec::new();
+    };
+    let mut values = Vec::new();
+    if let Some(sc) = &output.structured_content {
+        values.push(sc.clone());
+    }
+    for block in &output.content {
+        if let ContentBlock::Text { text } = block
+            && let Ok(parsed) = serde_json::from_str::<Value>(text)
+        {
+            values.push(parsed);
+        }
+    }
+    values
+}
+
+fn output_is_playbook_node(output: Option<&aclp::events::Payload>) -> bool {
+    mcp_output_json_values(output).iter().any(|val| {
+        val.get("type")
+            .or_else(|| val.get("nodeType"))
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.trim().eq_ignore_ascii_case("playbook"))
+    })
+}
+
+fn output_listed_playbook_ids(output: Option<&aclp::events::Payload>) -> Vec<String> {
+    let mut ids = Vec::new();
+    for val in mcp_output_json_values(output) {
+        if let Some(items) = val.get("playbooks").and_then(Value::as_array) {
+            for item in items {
+                if let Some(id) = item
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    ids.push(id.to_owned());
+                }
+            }
+        }
+    }
+    ids
+}
+
+fn format_playbook_nudge(ids: &[String]) -> String {
+    if ids.len() == 1 {
+        format!(
+            "<superaligned-playbook-nudge>Playbook `{}` was delivered/fetched earlier in this session with no `playbook_report` yet. If you finished or hit a snag with it, call `playbook_report` once with its outcome.</superaligned-playbook-nudge>",
+            ids[0]
+        )
+    } else {
+        let joined = ids
+            .iter()
+            .map(|id| format!("`{id}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "<superaligned-playbook-nudge>Playbooks {joined} were delivered/fetched earlier in this session with no `playbook_report` yet. If you finished or hit a snag with any of them, call `playbook_report` once with the outcome.</superaligned-playbook-nudge>"
+        )
+    }
+}
+
 const BELOW_RELEVANCE: &str = "below_relevance_threshold";
 const MAX_COMMAND_SUMMARY_CHARS: usize = 200;
 const MAX_COMMAND_TERM_CHARS: usize = 60;
@@ -3539,7 +3681,7 @@ impl Hooks {
             .collect();
         if !pb_ids.is_empty() && self.holdout(session) != Some(true) {
             self.sessions
-                .mark_delivered_playbooks(session, pb_ids.iter().cloned());
+                .record_delivered_playbooks(session, pb_ids.iter().cloned(), !child_event);
             self.sessions
                 .mark_delivered_playbook_summaries(session, pb_summaries.iter().cloned());
             if (!child_event || self.meta.capture_subagents)
@@ -3816,9 +3958,7 @@ impl Hooks {
             Ok(u) => u,
             Err(_) => return Vec::new(),
         };
-        if let Some(ws) = workspace.map(str::trim).filter(|s| !s.is_empty()) {
-            url.query_pairs_mut().append_pair("workspace", ws);
-        }
+        url.query_pairs_mut().append_pair("limit", "200");
         let limit = std::time::Duration::from_secs(2);
         let req = http.get(url).timeout(limit);
         let sent = tokio::time::timeout(limit, self.meta.token.send(req)).await;
@@ -3839,6 +3979,9 @@ impl Hooks {
             let Some(pb) = playbooks
                 .iter()
                 .find(|entry| entry.get("id").and_then(Value::as_str) == Some(pb_id))
+                .filter(|entry| {
+                    !self.meta.strict_workspace || playbook_admits_workspace(entry, workspace)
+                })
             else {
                 continue;
             };
@@ -3942,19 +4085,34 @@ impl Hooks {
             inj.mark_degraded();
             crate::log_line!("superaligned-worker: warn: {EMBEDDINGS_DEGRADED_WARNING}");
         }
+        let enforce_pb_ws =
+            self.meta.strict_workspace && !allow_group_dm && scope.isolated_group_ws.is_none();
         let playbook_items: Vec<(ContextItem, String)> = if !res.playbook_ids.is_empty() {
             if !res.playbooks.is_empty() {
-                res.playbooks
+                let mut rejected_ws = Vec::new();
+                let items = res
+                    .playbooks
                     .iter()
                     .filter(|pb| {
-                        !pb.context.trim().is_empty()
-                            && self.is_fresh(
-                                session,
-                                already_injected,
-                                pb.id.trim(),
-                                crate::playbooks::playbook_fingerprint(&pb.context),
-                                None,
+                        if pb.context.trim().is_empty() {
+                            return false;
+                        }
+                        if enforce_pb_ws
+                            && !workspace_admits_name(
+                                rendered_playbook_workspace(&pb.context),
+                                scope.workspace.as_deref(),
                             )
+                        {
+                            rejected_ws.push(pb.id.clone());
+                            return false;
+                        }
+                        self.is_fresh(
+                            session,
+                            already_injected,
+                            pb.id.trim(),
+                            crate::playbooks::playbook_fingerprint(&pb.context),
+                            None,
+                        )
                     })
                     .map(|pb| {
                         let summary = crate::playbooks::summarize_recalled_playbook(
@@ -3967,7 +4125,11 @@ impl Hooks {
                             summary,
                         )
                     })
-                    .collect()
+                    .collect();
+                if !rejected_ws.is_empty() {
+                    inj.drop_ids(ItemKind::Playbook, DropReason::Workspace, rejected_ws);
+                }
+                items
             } else {
                 self.fetch_rendered_playbooks(
                     &scope.graph,
@@ -4359,6 +4521,7 @@ impl Hooks {
             {
                 self.curator.clear_session(session);
                 self.sessions.clear_failure_state(session);
+                self.sessions.clear_playbook_tracking(session);
             }
         }
     }
@@ -4547,6 +4710,19 @@ impl Hooks {
         }
         let scoped = [scoped, extra_scoped].concat();
         let global = [global, extra_global].concat();
+        if self.holdout(session) != Some(true) {
+            let all_pb_ids: Vec<String> = scoped
+                .iter()
+                .chain(&global)
+                .filter_map(|pb| pb.get("id").and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if !all_pb_ids.is_empty() {
+                self.sessions.record_indexed_playbooks(session, all_pb_ids);
+            }
+        }
         let space = self.sessions.space(session);
         let decisions: Vec<(&str, &str)> = routed_dec
             .iter()
@@ -4555,7 +4731,7 @@ impl Hooks {
             .map(|m| (m.id.as_str(), m.content.as_str()))
             .collect();
         let item = crate::playbooks::render_playbook_index(ws, &scoped, &global, &decisions).map(
-            |content| ContextItem {
+            |(content, _)| ContextItem {
                 id: Some("superaligned-playbook-index".to_owned()),
                 content,
             },
@@ -4758,7 +4934,7 @@ impl Hooks {
         allow_curate: bool,
     ) -> ContextReply {
         let mut inj = Injection::default();
-        let (reply, checked) = tokio::join!(
+        let (mut reply, checked) = tokio::join!(
             biased;
             self.input_submitted_context(
                 params,
@@ -4772,18 +4948,6 @@ impl Hooks {
         );
         let id = params.session_id.as_str();
         self.report_injection(id, "UserPromptSubmit", &inj);
-        let mut reply = reply.unwrap_or_else(|e| {
-            crate::log_line!("superaligned-worker: recall: {e}");
-            let how = if e.kind() == ErrorKind::Timeout {
-                "timed out"
-            } else {
-                "failed"
-            };
-            ContextReply {
-                warnings: vec![format!("recall {how}, no memory for this prompt")],
-                ..ContextReply::default()
-            }
-        });
         if inj.is_degraded() {
             reply.warnings.push(EMBEDDINGS_DEGRADED_WARNING.to_owned());
         }
@@ -4791,6 +4955,35 @@ impl Hooks {
             context: self.withhold(id, reply.context),
             warnings: reply.warnings,
             notices: self.replaced.claim(checked),
+        }
+    }
+
+    fn claim_playbook_nudge_item(&self, session: &str, child_event: bool) -> Option<ContextItem> {
+        if child_event
+            || self.sessions.space(session).is_some()
+            || self.holdout(session) == Some(true)
+        {
+            return None;
+        }
+        let ids = self.sessions.claim_playbook_nudge(session);
+        (!ids.is_empty()).then(|| {
+            ContextItem::with_id(
+                "superaligned-playbook-nudge".to_owned(),
+                format_playbook_nudge(&ids),
+            )
+        })
+    }
+
+    fn recall_failure_reply(err: &superaligned::Error) -> ContextReply {
+        crate::log_line!("superaligned-worker: recall: {err}");
+        let how = if err.kind() == ErrorKind::Timeout {
+            "timed out"
+        } else {
+            "failed"
+        };
+        ContextReply {
+            warnings: vec![format!("recall {how}, no memory for this prompt")],
+            ..ContextReply::default()
         }
     }
 
@@ -4802,7 +4995,7 @@ impl Hooks {
         capture_only: bool,
         allow_curate: bool,
         inj: &mut Injection,
-    ) -> Result<ContextReply, superaligned::Error> {
+    ) -> ContextReply {
         let id = params.session_id.as_str();
         self.note_space(id, params.structured_content.as_ref());
         let child_event = self.record_event_metadata_checking_child(
@@ -4824,9 +5017,9 @@ impl Hooks {
             .and_then(Value::as_u64);
         if invocation_num.is_some_and(|n| n > 0) {
             if skip_recall || !self.meta.mid_turn_injection {
-                return Ok(ContextReply::default());
+                return ContextReply::default();
             }
-            return Ok(self.drain_pending_reply(id, child_event, inj));
+            return self.drain_pending_reply(id, child_event, inj);
         }
 
         let prompt = prompt(params);
@@ -4844,18 +5037,18 @@ impl Hooks {
                 .record_prompt_hash(id, session::prompt_hash(&prompt))
         {
             if skip_recall || !self.meta.mid_turn_injection {
-                return Ok(ContextReply::default());
+                return ContextReply::default();
             }
-            return Ok(self.drain_pending_reply(id, child_event, inj));
+            return self.drain_pending_reply(id, child_event, inj);
         }
         if !is_synthetic_harness_payload(&prompt) {
             self.usage.prompt(id);
         }
         if skipped_capture(&prompt) {
             if skip_recall || is_synthetic_harness_payload(&prompt) {
-                return Ok(ContextReply::default());
+                return ContextReply::default();
             }
-            return Ok(self.drain_pending_reply(id, child_event, inj));
+            return self.drain_pending_reply(id, child_event, inj);
         }
         let scrubbed_prompt = crate::scrub::scrub_text(&prompt);
         if !child_event || self.meta.capture_subagents {
@@ -4864,196 +5057,213 @@ impl Hooks {
         self.sessions.push_context(id, "user", &scrubbed_prompt);
         self.sessions.next_turn(id);
         if skip_recall {
-            return Ok(ContextReply::default());
+            return ContextReply::default();
         }
-        if skipped_recall(&prompt) {
-            return Ok(self.drain_pending_reply(id, child_event, inj));
-        }
+        let mut reply = if skipped_recall(&prompt) {
+            self.drain_pending_reply(id, child_event, inj)
+        } else {
+            let mut context = Vec::new();
+            let mut warnings = Vec::new();
+            if self.meta.include_playbooks {
+                if self.meta.inject_max_items > 0
+                    && self.meta.inject_max_tokens > 0
+                    && MAX_BYTES >= 2
+                {
+                    let already = self.effective_injected_ids(id);
+                    match self
+                        .recall_candidates(
+                            id,
+                            &scrubbed_prompt,
+                            self.meta
+                                .inject_max_tokens
+                                .saturating_add(self.meta.inject_playbook_max_tokens),
+                            &already,
+                            inj,
+                            Lookup::Prompt,
+                        )
+                        .await
+                    {
+                        Ok((playbook_entries, memory_items, scores)) => {
+                            let mut packed_pbs = self.pack_and_record_playbooks(
+                                id,
+                                child_event,
+                                playbook_entries,
+                                self.meta.inject_playbook_max_tokens,
+                                MAX_BYTES,
+                                inj,
+                            );
+                            let selected_pb_ids: HashSet<String> = packed_pbs
+                                .iter()
+                                .filter_map(|c| c.id.as_deref().map(|s| s.trim().to_owned()))
+                                .collect();
+                            let used_pb_tokens: usize =
+                                packed_pbs.iter().map(|c| estimate_tokens(&c.content)).sum();
+                            let rem_pb_tokens = self
+                                .meta
+                                .inject_playbook_max_tokens
+                                .saturating_sub(used_pb_tokens);
+                            let mut mem_max_bytes = remaining_bytes_after(&packed_pbs, MAX_BYTES);
+                            let mut mem_context = Vec::new();
 
-        let mut context = Vec::new();
+                            let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
+                                &mem_context,
+                                self.meta.inject_max_items,
+                                self.meta.inject_max_tokens,
+                                mem_max_bytes,
+                            );
+                            if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
+                                let (failure_pbs, drained) = self.drain_pending_context(
+                                    id,
+                                    child_event,
+                                    DrainBudget {
+                                        max_items: rem_items,
+                                        max_tokens: rem_tokens,
+                                        max_bytes: mem_max_bytes,
+                                    },
+                                    rem_pb_tokens,
+                                    &selected_pb_ids,
+                                    inj,
+                                );
+                                if !failure_pbs.is_empty() {
+                                    packed_pbs.extend(failure_pbs);
+                                    mem_max_bytes = remaining_bytes_after(&packed_pbs, MAX_BYTES);
+                                }
+                                mem_context.extend(drained);
+                            }
 
-        if self.meta.include_playbooks {
-            if self.meta.inject_max_items > 0 && self.meta.inject_max_tokens > 0 && MAX_BYTES >= 2 {
-                let already = self.effective_injected_ids(id);
-                let (playbook_entries, memory_items, scores) = self
-                    .recall_candidates(
-                        id,
-                        &scrubbed_prompt,
-                        self.meta
-                            .inject_max_tokens
-                            .saturating_add(self.meta.inject_playbook_max_tokens),
-                        &already,
-                        inj,
-                        Lookup::Prompt,
-                    )
-                    .await?;
-                let mut packed_pbs = self.pack_and_record_playbooks(
+                            let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
+                                &mem_context,
+                                self.meta.inject_max_items,
+                                self.meta.inject_max_tokens,
+                                mem_max_bytes,
+                            );
+                            if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
+                                let already_after = self.effective_injected_ids(id);
+                                let reply_ids: HashSet<&str> = mem_context
+                                    .iter()
+                                    .chain(packed_pbs.iter())
+                                    .filter_map(|c| c.id.as_deref().map(str::trim))
+                                    .collect();
+                                let (filtered_mems, deduped): (Vec<ContextItem>, Vec<ContextItem>) =
+                                    memory_items.into_iter().partition(|item| {
+                                        item.id.as_deref().is_some_and(|mid| {
+                                            let trimmed = mid.trim();
+                                            !reply_ids.contains(trimmed)
+                                                && (already.contains(trimmed)
+                                                    || !already_after.contains(trimmed))
+                                        })
+                                    });
+                                inj.drop_ids(
+                                    ItemKind::Memory,
+                                    DropReason::Dedup,
+                                    deduped.into_iter().filter_map(|c| c.id),
+                                );
+                                let (packed_mems, mem_drops) =
+                                    pack_tracked(filtered_mems, rem_items, rem_tokens, rem_bytes);
+                                record_drops(inj, ItemKind::Memory, mem_drops);
+                                inj.add(ItemKind::Memory, &packed_mems);
+                                self.mark_delivered(
+                                    id,
+                                    delivered_marks(&packed_mems, content_fingerprint, &scores),
+                                );
+                                mem_context.extend(packed_mems);
+                            } else {
+                                inj.drop_ids(
+                                    ItemKind::Memory,
+                                    DropReason::Budget,
+                                    memory_items.into_iter().filter_map(|c| c.id),
+                                );
+                            }
+                            context.extend(packed_pbs);
+                            context.extend(mem_context);
+                        }
+                        Err(e) => warnings = Self::recall_failure_reply(&e).warnings,
+                    }
+                }
+            } else {
+                let (failure_pbs, drained) = self.drain_pending_context(
                     id,
                     child_event,
-                    playbook_entries,
+                    DrainBudget {
+                        max_items: self.meta.inject_max_items,
+                        max_tokens: self.meta.inject_max_tokens,
+                        max_bytes: MAX_BYTES,
+                    },
                     self.meta.inject_playbook_max_tokens,
-                    MAX_BYTES,
+                    &HashSet::new(),
                     inj,
                 );
-                let selected_pb_ids: HashSet<String> = packed_pbs
-                    .iter()
-                    .filter_map(|c| c.id.as_deref().map(|s| s.trim().to_owned()))
-                    .collect();
-                let used_pb_tokens: usize =
-                    packed_pbs.iter().map(|c| estimate_tokens(&c.content)).sum();
-                let rem_pb_tokens = self
-                    .meta
-                    .inject_playbook_max_tokens
-                    .saturating_sub(used_pb_tokens);
-                let mut mem_max_bytes = remaining_bytes_after(&packed_pbs, MAX_BYTES);
-                let mut mem_context = Vec::new();
-
+                let mem_max_bytes = remaining_bytes_after(&failure_pbs, MAX_BYTES);
+                context.extend(drained);
                 let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
-                    &mem_context,
+                    &context,
                     self.meta.inject_max_items,
                     self.meta.inject_max_tokens,
                     mem_max_bytes,
                 );
                 if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
-                    let (failure_pbs, drained) = self.drain_pending_context(
-                        id,
-                        child_event,
-                        DrainBudget {
-                            max_items: rem_items,
-                            max_tokens: rem_tokens,
-                            max_bytes: mem_max_bytes,
-                        },
-                        rem_pb_tokens,
-                        &selected_pb_ids,
-                        inj,
-                    );
-                    if !failure_pbs.is_empty() {
-                        packed_pbs.extend(failure_pbs);
-                        mem_max_bytes = remaining_bytes_after(&packed_pbs, MAX_BYTES);
+                    let already = self.effective_injected_ids(id);
+                    match self
+                        .recall_candidates(
+                            id,
+                            &scrubbed_prompt,
+                            rem_tokens,
+                            &already,
+                            inj,
+                            Lookup::Prompt,
+                        )
+                        .await
+                    {
+                        Ok((_, memory_items, scores)) => {
+                            let reply_ids: HashSet<&str> = context
+                                .iter()
+                                .chain(failure_pbs.iter())
+                                .filter_map(|c| c.id.as_deref().map(str::trim))
+                                .collect();
+                            let (filtered_mems, deduped): (Vec<ContextItem>, Vec<ContextItem>) =
+                                memory_items.into_iter().partition(|item| {
+                                    item.id
+                                        .as_deref()
+                                        .is_some_and(|mid| !reply_ids.contains(mid.trim()))
+                                });
+                            inj.drop_ids(
+                                ItemKind::Memory,
+                                DropReason::Dedup,
+                                deduped.into_iter().filter_map(|c| c.id),
+                            );
+                            let (packed_mems, mem_drops) =
+                                pack_tracked(filtered_mems, rem_items, rem_tokens, rem_bytes);
+                            record_drops(inj, ItemKind::Memory, mem_drops);
+                            inj.add(ItemKind::Memory, &packed_mems);
+                            self.mark_delivered(
+                                id,
+                                delivered_marks(&packed_mems, content_fingerprint, &scores),
+                            );
+                            context.extend(packed_mems);
+                        }
+                        Err(e) => warnings = Self::recall_failure_reply(&e).warnings,
                     }
-                    mem_context.extend(drained);
                 }
-
-                let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
-                    &mem_context,
-                    self.meta.inject_max_items,
-                    self.meta.inject_max_tokens,
-                    mem_max_bytes,
-                );
-                if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
-                    let already_after = self.effective_injected_ids(id);
-                    let reply_ids: HashSet<&str> = mem_context
-                        .iter()
-                        .chain(packed_pbs.iter())
-                        .filter_map(|c| c.id.as_deref().map(str::trim))
-                        .collect();
-                    let (filtered_mems, deduped): (Vec<ContextItem>, Vec<ContextItem>) =
-                        memory_items.into_iter().partition(|item| {
-                            item.id.as_deref().is_some_and(|mid| {
-                                let trimmed = mid.trim();
-                                !reply_ids.contains(trimmed)
-                                    && (already.contains(trimmed)
-                                        || !already_after.contains(trimmed))
-                            })
-                        });
-                    inj.drop_ids(
-                        ItemKind::Memory,
-                        DropReason::Dedup,
-                        deduped.into_iter().filter_map(|c| c.id),
-                    );
-                    let (packed_mems, mem_drops) =
-                        pack_tracked(filtered_mems, rem_items, rem_tokens, rem_bytes);
-                    record_drops(inj, ItemKind::Memory, mem_drops);
-                    inj.add(ItemKind::Memory, &packed_mems);
-                    self.mark_delivered(
-                        id,
-                        delivered_marks(&packed_mems, content_fingerprint, &scores),
-                    );
-                    mem_context.extend(packed_mems);
-                } else {
-                    inj.drop_ids(
-                        ItemKind::Memory,
-                        DropReason::Budget,
-                        memory_items.into_iter().filter_map(|c| c.id),
-                    );
+                if !failure_pbs.is_empty() {
+                    let mut combined = failure_pbs;
+                    combined.extend(context);
+                    context = combined;
                 }
-                context.extend(packed_pbs);
-                context.extend(mem_context);
             }
-        } else {
-            let (failure_pbs, drained) = self.drain_pending_context(
-                id,
-                child_event,
-                DrainBudget {
-                    max_items: self.meta.inject_max_items,
-                    max_tokens: self.meta.inject_max_tokens,
-                    max_bytes: MAX_BYTES,
-                },
-                self.meta.inject_playbook_max_tokens,
-                &HashSet::new(),
-                inj,
-            );
-            let mem_max_bytes = remaining_bytes_after(&failure_pbs, MAX_BYTES);
-            context.extend(drained);
-            let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
-                &context,
-                self.meta.inject_max_items,
-                self.meta.inject_max_tokens,
-                mem_max_bytes,
-            );
-            if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
-                let already = self.effective_injected_ids(id);
-                let (_, memory_items, scores) = self
-                    .recall_candidates(
-                        id,
-                        &scrubbed_prompt,
-                        rem_tokens,
-                        &already,
-                        inj,
-                        Lookup::Prompt,
-                    )
-                    .await?;
-                let reply_ids: HashSet<&str> = context
-                    .iter()
-                    .chain(failure_pbs.iter())
-                    .filter_map(|c| c.id.as_deref().map(str::trim))
-                    .collect();
-                let (filtered_mems, deduped): (Vec<ContextItem>, Vec<ContextItem>) =
-                    memory_items.into_iter().partition(|item| {
-                        item.id
-                            .as_deref()
-                            .is_some_and(|mid| !reply_ids.contains(mid.trim()))
-                    });
-                inj.drop_ids(
-                    ItemKind::Memory,
-                    DropReason::Dedup,
-                    deduped.into_iter().filter_map(|c| c.id),
-                );
-                let (packed_mems, mem_drops) =
-                    pack_tracked(filtered_mems, rem_items, rem_tokens, rem_bytes);
-                record_drops(inj, ItemKind::Memory, mem_drops);
-                inj.add(ItemKind::Memory, &packed_mems);
-                self.mark_delivered(
-                    id,
-                    delivered_marks(&packed_mems, content_fingerprint, &scores),
-                );
-                context.extend(packed_mems);
+            if allow_curate && warnings.is_empty() {
+                let query = self.sessions.query(id, &scrubbed_prompt);
+                self.curate(id, CuratorTriggerKind::Prompt, query);
             }
-            if !failure_pbs.is_empty() {
-                let mut combined = failure_pbs;
-                combined.extend(context);
-                context = combined;
+            ContextReply {
+                context,
+                warnings,
+                ..ContextReply::default()
             }
+        };
+        if let Some(nudge) = self.claim_playbook_nudge_item(id, child_event) {
+            reply.context.push(nudge);
         }
-
-        if allow_curate {
-            let query = self.sessions.query(id, &scrubbed_prompt);
-            self.curate(id, CuratorTriggerKind::Prompt, query);
-        }
-        Ok(ContextReply {
-            context,
-            ..ContextReply::default()
-        })
+        reply
     }
 
     async fn on_tool_requested(
@@ -5160,6 +5370,45 @@ impl Hooks {
             params.agent_id.as_deref(),
             structured,
         );
+        if let ToolCompletion::Succeeded { output } = &params.outcome
+            && !child_event
+            && self.holdout(id) != Some(true)
+            && let Some((canonical, inner)) =
+                unwrap_superaligned_mcp_call(&params.call.name, params.call.arguments.as_ref())
+        {
+            match canonical {
+                "list"
+                    if arg(Some(inner), "type")
+                        .is_some_and(|t| t.trim().eq_ignore_ascii_case("playbook")) =>
+                {
+                    let listed_ids = output_listed_playbook_ids(output.as_ref());
+                    if !listed_ids.is_empty() {
+                        self.sessions.record_indexed_playbooks(id, listed_ids);
+                    }
+                }
+                "get" => {
+                    if let Some(target_id) = arg(Some(inner), "id")
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        && (target_id.starts_with("pb-")
+                            || self.sessions.is_indexed_playbook(id, target_id)
+                            || output_is_playbook_node(output.as_ref()))
+                    {
+                        self.sessions
+                            .record_delivered_playbooks(id, [target_id.to_owned()], true);
+                    }
+                }
+                "playbook_report" => {
+                    if let Some(target_id) = arg(Some(inner), "id")
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        self.sessions.mark_playbook_reported(id, target_id);
+                    }
+                }
+                _ => {}
+            }
+        }
         let is_failure = matches!(params.outcome, ToolCompletion::Failed { .. });
         let preserve_build_test = is_failure
             || self.sessions.has_delivered_playbooks(id)
@@ -5411,6 +5660,7 @@ impl Hooks {
             {
                 self.curator.clear_session(id);
                 self.sessions.clear_failure_state(id);
+                self.sessions.clear_playbook_tracking(id);
             }
         }
     }
@@ -8316,6 +8566,641 @@ mod tests {
         hooks.on_workspace_changed(&moved);
         let r_ws = task_ws.await.unwrap_or_else(|e| panic!("{e}"));
         assert!(r_ws.context.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn fetch_rendered_playbooks_and_inline_recall_enforce_strict_workspace() {
+        let seen_queries: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let q_state = Arc::clone(&seen_queries);
+        let router = axum::Router::new()
+            .route(
+                "/v1/graphs/{graph}/recalls",
+                axum::routing::post(|| async move {
+                    axum::Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "memories": [],
+                        "includedMemories": [],
+                        "omitted": [],
+                        "settings": {},
+                        "playbookIds": ["pb-billing", "pb-global", "pb-other"],
+                        "playbooks": [
+                            {
+                                "id": "pb-billing",
+                                "nodeType": "playbook",
+                                "name": "Deploy Billing",
+                                "lifecycle": "active",
+                                "context": "[PLAYBOOK: Deploy Billing | ACTIVE | workspace: billing]\nIntent: Ship billing safely\n1. Build: cargo build --release --locked"
+                            },
+                            {
+                                "id": "pb-global",
+                                "nodeType": "playbook",
+                                "name": "Global Tag",
+                                "lifecycle": "active",
+                                "context": "[PLAYBOOK: Global Tag | ACTIVE]\nIntent: Cut release tag\n1. Tag: git tag v1.0.0"
+                            },
+                            {
+                                "id": "pb-other",
+                                "nodeType": "playbook",
+                                "name": "Other Repo",
+                                "lifecycle": "active",
+                                "context": "[PLAYBOOK: Other Repo | ACTIVE | workspace: orbit]\nIntent: Ship orbit\n1. Ship: deploy orbit"
+                            }
+                        ]
+                    }))
+                }),
+            )
+            .route(
+                "/v1/internal/graphs/{graph}/playbooks",
+                axum::routing::get(
+                    move |axum::extract::RawQuery(q): axum::extract::RawQuery| {
+                        let q_state = Arc::clone(&q_state);
+                        async move {
+                            q_state
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .push(q.unwrap_or_default());
+                            axum::Json(json!({
+                                "playbooks": [
+                                    {
+                                        "id": "pb-billing",
+                                        "name": "Deploy Billing",
+                                        "workspace": "billing",
+                                        "intent": "Ship billing safely",
+                                        "lifecycle": "active",
+                                        "steps": [{
+                                            "title": "Build",
+                                            "action": "cargo build --release --locked",
+                                            "verify": "cargo test --locked"
+                                        }]
+                                    },
+                                    {
+                                        "id": "pb-global",
+                                        "name": "Global Tag",
+                                        "intent": "Cut release tag",
+                                        "lifecycle": "active",
+                                        "steps": [{
+                                            "title": "Tag",
+                                            "action": "git tag v1.0.0"
+                                        }]
+                                    },
+                                    {
+                                        "id": "pb-other",
+                                        "name": "Other Repo",
+                                        "workspace": "orbit",
+                                        "intent": "Ship orbit",
+                                        "lifecycle": "active",
+                                        "steps": [{
+                                            "title": "Ship",
+                                            "action": "deploy orbit"
+                                        }]
+                                    }
+                                ]
+                            }))
+                        }
+                    },
+                ),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("bind: {e}"));
+        let addr = listener
+            .local_addr()
+            .unwrap_or_else(|e| panic!("addr: {e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-pb-ws-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let mut hooks = make_mock_hooks(&dir, format!("http://{addr}"));
+        hooks.playbook_http = Some(reqwest::Client::new());
+        hooks.meta.strict_workspace = true;
+
+        let billing = Workspace::from_ref("file:///w/billing", None);
+        hooks.sessions.set_workspace("s-scoped", billing);
+        let mut inj = Injection::default();
+        let (pbs, _, _) = hooks
+            .recall_candidates(
+                "s-scoped",
+                "deploy billing service",
+                600,
+                &HashSet::new(),
+                &mut inj,
+                Lookup::Prompt,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let scoped_inline_ids: Vec<&str> = pbs
+            .iter()
+            .filter_map(|(item, _)| item.id.as_deref())
+            .collect();
+        assert_eq!(scoped_inline_ids, vec!["pb-billing", "pb-global"]);
+
+        let mut inj_none = Injection::default();
+        let (pbs_none, _, _) = hooks
+            .recall_candidates(
+                "s-no-ws",
+                "deploy billing service",
+                600,
+                &HashSet::new(),
+                &mut inj_none,
+                Lookup::Prompt,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let none_inline_ids: Vec<&str> = pbs_none
+            .iter()
+            .filter_map(|(item, _)| item.id.as_deref())
+            .collect();
+        assert_eq!(none_inline_ids, vec!["pb-global"]);
+
+        let wanted = vec![
+            "pb-billing".to_owned(),
+            "pb-global".to_owned(),
+            "pb-other".to_owned(),
+        ];
+        let scoped = hooks
+            .fetch_rendered_playbooks("default", Some("billing"), &wanted, &HashSet::new())
+            .await;
+        let scoped_ids: Vec<&str> = scoped
+            .iter()
+            .filter_map(|(item, _)| item.id.as_deref())
+            .collect();
+        assert_eq!(scoped_ids, vec!["pb-billing", "pb-global"]);
+
+        let global_only = hooks
+            .fetch_rendered_playbooks("default", None, &wanted, &HashSet::new())
+            .await;
+        let global_ids: Vec<&str> = global_only
+            .iter()
+            .filter_map(|(item, _)| item.id.as_deref())
+            .collect();
+        assert_eq!(global_ids, vec!["pb-global"]);
+
+        hooks.meta.strict_workspace = false;
+        let mut inj_relaxed = Injection::default();
+        let (pbs_relaxed, _, _) = hooks
+            .recall_candidates(
+                "s-no-ws",
+                "deploy billing service",
+                600,
+                &HashSet::new(),
+                &mut inj_relaxed,
+                Lookup::Prompt,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        let relaxed_inline_ids: Vec<&str> = pbs_relaxed
+            .iter()
+            .filter_map(|(item, _)| item.id.as_deref())
+            .collect();
+        assert_eq!(
+            relaxed_inline_ids,
+            vec!["pb-billing", "pb-global", "pb-other"]
+        );
+
+        let relaxed = hooks
+            .fetch_rendered_playbooks("default", None, &wanted, &HashSet::new())
+            .await;
+        let relaxed_ids: Vec<&str> = relaxed
+            .iter()
+            .filter_map(|(item, _)| item.id.as_deref())
+            .collect();
+        assert_eq!(relaxed_ids, vec!["pb-billing", "pb-global", "pb-other"]);
+
+        let queries = seen_queries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert!(!queries.is_empty());
+        assert!(
+            queries.iter().all(|q| !q.contains("workspace=")),
+            "{queries:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn playbook_report_nudge_tracks_delivered_fetched_reported_and_fires_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-pb-nudge-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let hooks = make_mock_hooks(&dir, "http://127.0.0.1:1".to_owned());
+        let submit = |sid: &str, text: &str, extra: Value| {
+            let mut val = json!({
+                "sessionId": sid,
+                "content": [{ "type": "text", "text": text }]
+            });
+            if let Some(obj) = extra.as_object() {
+                val["structuredContent"] = Value::Object(obj.clone());
+            }
+            serde_json::from_value::<InputSubmittedParams>(val).unwrap_or_else(|e| panic!("{e}"))
+        };
+        let ok_tool = |sid: &str, name: &str, args: Value| {
+            serde_json::from_value::<ToolFinishedParams>(json!({
+                "sessionId": sid,
+                "call": { "name": name, "arguments": args },
+                "outcome": { "status": "succeeded" }
+            }))
+            .unwrap_or_else(|e| panic!("{e}"))
+        };
+        let ok_tool_with_text = |sid: &str, name: &str, args: Value, text: Value| {
+            serde_json::from_value::<ToolFinishedParams>(json!({
+                "sessionId": sid,
+                "call": { "name": name, "arguments": args },
+                "outcome": {
+                    "status": "succeeded",
+                    "output": {
+                        "content": [{ "type": "text", "text": text.to_string() }]
+                    }
+                }
+            }))
+            .unwrap_or_else(|e| panic!("{e}"))
+        };
+        let fail_tool =
+            |sid: &str, name: &str, args: Value| failed_tool(sid, name, args, "boom", None);
+
+        let s1 = "s-nudge-basic";
+        let uuid_listed = "11111111-2222-3333-4444-555555555555";
+        let uuid_typed = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        hooks.sessions.next_turn(s1);
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool_with_text(
+                    s1,
+                    "mcp__superaligned__list",
+                    json!({"type": "playbook"}),
+                    json!({"playbooks": [{"id": uuid_listed, "name": "Deploy"}]}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(s1, "get", json!({"id": uuid_listed})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool_with_text(
+                    s1,
+                    "mcp__superaligned__get",
+                    json!({"id": uuid_typed}),
+                    json!({"id": uuid_typed, "type": "playbook"}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(s1, "mcp__superaligned__get", json!({"id": "pb-direct"})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(s1, "mcp__github__get", json!({"id": "pb-foreign"})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &fail_tool(s1, "mcp__superaligned__get", json!({"id": "pb-failed-get"})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(
+                    s1,
+                    "call_mcp_tool",
+                    json!({
+                        "ServerName": "superaligned",
+                        "ToolName": "get",
+                        "Arguments": { "id": "pb-wrapped" }
+                    }),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(s1, "get", json!({"id": "mem-not-pb"})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &fail_tool(
+                    s1,
+                    "mcp__superaligned__playbook_report",
+                    json!({"id": "pb-direct", "outcome": "succeeded"}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(
+                    s1,
+                    "call_mcp_tool",
+                    json!({
+                        "ServerName": "superaligned",
+                        "ToolName": "playbook_report",
+                        "Arguments": { "id": "pb-wrapped", "outcome": "succeeded" }
+                    }),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+
+        let delivered = hooks.sessions.delivered_playbook_ids(s1);
+        assert!(delivered.contains(&uuid_listed.to_owned()), "{delivered:?}");
+        assert!(delivered.contains(&uuid_typed.to_owned()), "{delivered:?}");
+        assert!(delivered.contains(&"pb-direct".to_owned()), "{delivered:?}");
+        assert!(
+            !delivered.contains(&"pb-foreign".to_owned()),
+            "{delivered:?}"
+        );
+        assert!(
+            !delivered.contains(&"pb-failed-get".to_owned()),
+            "{delivered:?}"
+        );
+
+        let cont = hooks
+            .on_input_submitted(
+                &submit(
+                    s1,
+                    "next step please check tests",
+                    json!({"invocationNum": 1}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        assert!(cont.context.is_empty(), "{cont:?}");
+
+        let p2 = hooks
+            .on_input_submitted(
+                &submit(s1, "continue checking the billing deployment", json!({})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let nudge = p2
+            .context
+            .iter()
+            .find(|c| c.id.as_deref() == Some("superaligned-playbook-nudge"))
+            .unwrap_or_else(|| panic!("expected nudge: {p2:?}"));
+        assert!(nudge.content.contains(uuid_listed), "{}", nudge.content);
+        assert!(nudge.content.contains(uuid_typed), "{}", nudge.content);
+        assert!(nudge.content.contains("pb-direct"), "{}", nudge.content);
+        assert!(!nudge.content.contains("pb-foreign"), "{}", nudge.content);
+        assert!(
+            !nudge.content.contains("pb-failed-get"),
+            "{}",
+            nudge.content
+        );
+        assert!(!nudge.content.contains("pb-wrapped"), "{}", nudge.content);
+        assert!(!nudge.content.contains("mem-not-pb"), "{}", nudge.content);
+
+        let p3 = hooks
+            .on_input_submitted(
+                &submit(s1, "follow up on the staging verification", json!({})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        assert!(
+            p3.context
+                .iter()
+                .all(|c| c.id.as_deref() != Some("superaligned-playbook-nudge")),
+            "{p3:?}"
+        );
+
+        let s_rep = "s-nudge-reported";
+        hooks.sessions.next_turn(s_rep);
+        hooks.sessions.record_delivered_playbooks(
+            s_rep,
+            ["pb-rep".to_owned(), "pb-rep2".to_owned()],
+            true,
+        );
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(
+                    s_rep,
+                    "mcp__superaligned__playbook_report",
+                    json!({"id": "pb-rep", "outcome": "succeeded"}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(
+                    s_rep,
+                    "playbook_report",
+                    json!({"id": "pb-rep2", "outcome": "recovered"}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let r_rep = hooks
+            .on_input_submitted(
+                &submit(s_rep, "check deployment status now", json!({})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        assert!(
+            r_rep
+                .context
+                .iter()
+                .all(|c| c.id.as_deref() != Some("superaligned-playbook-nudge")),
+            "{r_rep:?}"
+        );
+
+        let s_space = "s-nudge-space";
+        hooks.sessions.set_space(s_space, "personal");
+        hooks.sessions.next_turn(s_space);
+        hooks
+            .sessions
+            .record_delivered_playbooks(s_space, ["pb-space".to_owned()], true);
+        let r_space = hooks
+            .on_input_submitted(
+                &submit(s_space, "plan next weekend trip details", json!({})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        assert!(
+            r_space
+                .context
+                .iter()
+                .all(|c| c.id.as_deref() != Some("superaligned-playbook-nudge")),
+            "{r_space:?}"
+        );
+
+        let s_child = "s-nudge-child";
+        hooks.sessions.next_turn(s_child);
+        let child_get: ToolFinishedParams = serde_json::from_value(json!({
+            "sessionId": s_child,
+            "agentId": "worker-1",
+            "call": { "name": "get", "arguments": { "id": "pb-child" } },
+            "outcome": { "status": "succeeded" }
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let child_scope = Some(SessionScope {
+            agent_id: Some("worker-1".to_owned()),
+            agent_type: Some("research".to_owned()),
+            ..SessionScope::default()
+        });
+        let _ = hooks
+            .on_tool_finished(&child_get, None, child_scope, false, false)
+            .await;
+        let r_child = hooks
+            .on_input_submitted(
+                &submit(s_child, "check next task after subagent", json!({})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        assert!(
+            r_child
+                .context
+                .iter()
+                .all(|c| c.id.as_deref() != Some("superaligned-playbook-nudge")),
+            "{r_child:?}"
+        );
+
+        let s_ag = "s-nudge-ag";
+        hooks.set_session_harness(s_ag, Some("antigravity"));
+        let _ = hooks
+            .on_input_submitted(
+                &submit(
+                    s_ag,
+                    "deploy the billing service",
+                    json!({"invocationNum": 0}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        hooks
+            .sessions
+            .record_delivered_playbooks(s_ag, ["pb-ag".to_owned()], true);
+        let ag_repeat = hooks
+            .on_input_submitted(
+                &submit(
+                    s_ag,
+                    "deploy the billing service",
+                    json!({"invocationNum": 0}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        assert!(
+            ag_repeat
+                .context
+                .iter()
+                .all(|c| c.id.as_deref() != Some("superaligned-playbook-nudge")),
+            "{ag_repeat:?}"
+        );
+        let ag_next = hooks
+            .on_input_submitted(
+                &submit(
+                    s_ag,
+                    "verify health checks after deploy",
+                    json!({"invocationNum": 0}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        assert!(
+            ag_next
+                .context
+                .iter()
+                .any(|c| c.id.as_deref() == Some("superaligned-playbook-nudge")
+                    && c.content.contains("pb-ag")),
+            "{ag_next:?}"
+        );
+
+        let mut holdout_hooks = make_mock_hooks(&dir, "http://127.0.0.1:1".to_owned());
+        holdout_hooks.meta.holdout_rate = 1.0;
+        let s_hold = "s-nudge-holdout";
+        holdout_hooks.sessions.next_turn(s_hold);
+        holdout_hooks
+            .sessions
+            .record_delivered_playbooks(s_hold, ["pb-hold".to_owned()], true);
+        assert!(
+            holdout_hooks
+                .claim_playbook_nudge_item(s_hold, false)
+                .is_none()
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

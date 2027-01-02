@@ -19,6 +19,7 @@ const SECRETS_REMOVED: &str =
     "Passwords, keys or card numbers in this text were removed before it was saved.";
 const DEFAULT_CORRECTION_REASON: &str = "corrected by newer memory";
 const CORE_LIST_LIMIT: u64 = 20;
+const CORE_PLAYBOOK_LIST_MAX_LIMIT: u64 = 200;
 const LINKED_LIMIT: usize = 20;
 const LINKED_TEXT_CHARS: usize = 300;
 
@@ -854,9 +855,81 @@ async fn linked_to<B: McpBackend>(
     Ok((linked, more))
 }
 
+fn project_core_playbook(item: &Value) -> Value {
+    let success = item
+        .get("successCount")
+        .or_else(|| item.get("success_count"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let failure = item
+        .get("failureCount")
+        .or_else(|| item.get("failure_count"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let project = item
+        .get("workspace")
+        .filter(|v| !v.is_null())
+        .cloned()
+        .unwrap_or(Value::Null);
+    json!({
+        "id": item.get("id").cloned().unwrap_or(Value::Null),
+        "name": item.get("name").cloned().unwrap_or(Value::Null),
+        "project": project,
+        "intent": item.get("intent").cloned().unwrap_or(Value::Null),
+        "runs": success.saturating_add(failure),
+    })
+}
+
+async fn run_core_playbook_list<B: McpBackend>(
+    backend: &B,
+    principal: &Ctx<'_>,
+    graph: Option<&str>,
+    a: &Args<'_>,
+) -> McpResult {
+    let limit = match a.raw("limit") {
+        None | Some(Value::Null) => CORE_LIST_LIMIT,
+        Some(v) => v
+            .as_u64()
+            .filter(|&n| n >= 1)
+            .ok_or_else(|| McpError::bad_request("limit must be a positive integer"))?
+            .min(CORE_PLAYBOOK_LIST_MAX_LIMIT),
+    };
+    let mut query = vec![
+        ("lifecycle", "active".to_owned()),
+        ("limit", limit.to_string()),
+    ];
+    if let Some(ws) = opt_non_empty_str(a, "workspace")? {
+        query.push(("workspace", ws));
+    }
+    let resp = read_route(
+        backend,
+        principal,
+        "GET /v1/internal/graphs/{graph}/playbooks",
+        graph,
+        None,
+        query,
+    )
+    .await?;
+    let playbooks = resp
+        .get("playbooks")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().map(project_core_playbook).collect())
+        .unwrap_or_else(Vec::new);
+    Ok(json!({ "playbooks": playbooks }))
+}
+
 async fn run_list<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>) -> McpResult {
     let graph = opt_graph(a)?;
     let kind = opt_non_empty_str(a, "kind")?;
+    if principal.core
+        && kind.is_none()
+        && opt_non_empty_str(a, "type")?.is_some_and(|t| t.trim().eq_ignore_ascii_case("playbook"))
+        && a.0.iter().all(|(k, v)| {
+            v.is_null() || matches!(k.as_str(), "graph" | "type" | "workspace" | "limit")
+        })
+    {
+        return run_core_playbook_list(backend, principal, graph.as_deref(), a).await;
+    }
     match kind.as_deref() {
         Some("edges") => {
             for disallowed in [
@@ -3156,6 +3229,161 @@ mod tests {
                 .await
                 .unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(backend.take()[0].body, want, "{core} {args}");
+        }
+    }
+
+    type PlaybookListCalls = Vec<(String, Vec<(&'static str, String)>)>;
+
+    struct PlaybookListBackend {
+        calls: Mutex<PlaybookListCalls>,
+        response: Value,
+    }
+
+    impl McpBackend for PlaybookListBackend {
+        async fn route(&self, _principal: &Ctx<'_>, call: &RouteCall<'_>) -> McpResult {
+            self.calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((call.key.to_owned(), call.query.clone()));
+            if call.key == "GET /v1/internal/graphs/{graph}/playbooks" {
+                return Ok(self.response.clone());
+            }
+            Ok(json!({ "nodes": [] }))
+        }
+    }
+
+    #[tokio::test]
+    async fn core_list_type_playbook_routes_and_projects_or_falls_through() {
+        let default = GraphName::default();
+        let access = Access::full("ada");
+        let core_ctx = Ctx {
+            access: &access,
+            graph: &default,
+            core: true,
+        };
+        let full_ctx = Ctx {
+            access: &access,
+            graph: &default,
+            core: false,
+        };
+        let backend = PlaybookListBackend {
+            calls: Mutex::new(Vec::new()),
+            response: json!({
+                "graph": "default",
+                "playbooks": [{
+                    "id": "pb-1",
+                    "name": "Deploy Billing",
+                    "workspace": "billing",
+                    "intent": "Ship billing cleanly",
+                    "lifecycle": "active",
+                    "successCount": 2,
+                    "failureCount": 1,
+                    "steps": [{"title": "Build"}]
+                }, {
+                    "id": "pb-2",
+                    "name": "Release Tag",
+                    "intent": "Cut release",
+                    "lifecycle": "active",
+                    "successCount": 0,
+                    "failureCount": 0
+                }]
+            }),
+        };
+
+        let out = call_tool(
+            &backend,
+            &core_ctx,
+            "list",
+            &json!({"type": "Playbook", "workspace": "billing", "limit": 500}),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            out,
+            json!({
+                "playbooks": [
+                    {
+                        "id": "pb-1",
+                        "name": "Deploy Billing",
+                        "project": "billing",
+                        "intent": "Ship billing cleanly",
+                        "runs": 3
+                    },
+                    {
+                        "id": "pb-2",
+                        "name": "Release Tag",
+                        "project": null,
+                        "intent": "Cut release",
+                        "runs": 0
+                    }
+                ]
+            })
+        );
+        let calls = backend
+            .calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "GET /v1/internal/graphs/{graph}/playbooks");
+        assert_eq!(
+            calls[0].1,
+            vec![
+                ("lifecycle", "active".to_owned()),
+                ("limit", "200".to_owned()),
+                ("workspace", "billing".to_owned()),
+            ]
+        );
+
+        let default_limit = call_tool(&backend, &core_ctx, "list", &json!({"type": " playbook "}))
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(default_limit["playbooks"].as_array().map(Vec::len), Some(2));
+        let calls = backend
+            .calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert_eq!(
+            calls[1].1,
+            vec![
+                ("lifecycle", "active".to_owned()),
+                ("limit", "20".to_owned()),
+            ]
+        );
+
+        for (ctx, args) in [
+            (&core_ctx, json!({"type": "playbook", "kind": "nodes"})),
+            (
+                &core_ctx,
+                json!({"type": "playbook", "about": "person:ada"}),
+            ),
+            (
+                &core_ctx,
+                json!({"type": "playbook", "updated_after": "2026-01-01T00:00:00Z"}),
+            ),
+            (
+                &core_ctx,
+                json!({"type": "playbook", "where": {"lifecycle": "stale"}}),
+            ),
+            (&core_ctx, json!({"type": "playbook", "offset": 1})),
+            (&full_ctx, json!({"type": "playbook"})),
+        ] {
+            let before = backend
+                .calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len();
+            call_tool(&backend, ctx, "list", &args)
+                .await
+                .unwrap_or_else(|e| panic!("{args}: {e}"));
+            let after = backend
+                .calls
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            assert_eq!(after.len(), before + 1);
+            assert_eq!(after[before].0, "POST /v1/graphs/{graph}/query", "{args}");
         }
     }
 }

@@ -1544,9 +1544,10 @@ async fn session_start_injects_capped_playbook_index_for_workspace_and_global() 
         .as_str()
         .unwrap_or_default();
     assert!(ctx.contains("Playbooks for `billing` and global:"), "{ctx}");
-    assert!(ctx.contains("- Deploy Billing\n"), "{ctx}");
-    assert!(ctx.contains("- Cut A Release [global]\n"), "{ctx}");
+    assert!(ctx.contains("- pb_ws: Deploy Billing\n"), "{ctx}");
+    assert!(ctx.contains("- pb_g: Cut A Release [global]\n"), "{ctx}");
     assert!(!ctx.contains("Other Repo Flow"), "{ctx}");
+    assert!(ctx.contains("`get` with a playbook id"), "{ctx}");
     assert!(ctx.contains("`playbook_report`"), "{ctx}");
     let queries = seen.lock().map(|g| g.clone()).unwrap_or_default();
     assert_eq!(queries.len(), 2, "{queries:?}");

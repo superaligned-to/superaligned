@@ -11,6 +11,7 @@ const MAX_INJECTED_IDS: usize = 512;
 const DEDUP_FILE: &str = "session-dedup.json";
 const DEDUP_TTL_SECS: i64 = 48 * 60 * 60;
 const MAX_DELIVERED_PLAYBOOKS: usize = 64;
+const MAX_INDEXED_PLAYBOOKS: usize = 256;
 const MAX_DELIVERED_SUMMARY_CHARS: usize = 240;
 const MAX_RECENT_CONTEXT: usize = 6;
 const MAX_RECENT_CONTEXT_CHARS: usize = 400;
@@ -862,6 +863,8 @@ struct Session {
     failure_generation: u64,
     delivered_playbook_ids: Vec<String>,
     delivered_playbook_summaries: Vec<String>,
+    indexed_playbook_ids: HashSet<String>,
+    playbook_nudges: HashMap<String, Option<u64>>,
     has_tool_failure: bool,
     recent_context: VecDeque<(String, String)>,
     oriented: bool,
@@ -873,6 +876,11 @@ impl Session {
         self.error_signature_order.clear();
         self.pending_failure_recalls.clear();
         self.failure_generation = self.failure_generation.wrapping_add(1);
+    }
+
+    fn clear_playbook_tracking(&mut self) {
+        self.indexed_playbook_ids.clear();
+        self.playbook_nudges.clear();
     }
 
     fn has_persisted_state(&self) -> bool {
@@ -1173,6 +1181,7 @@ impl Sessions {
             s.space = Some(space.to_owned());
             if is_new {
                 s.clear_failure_state();
+                s.clear_playbook_tracking();
             }
             is_new
         })
@@ -1452,25 +1461,42 @@ impl Sessions {
         }
     }
 
-    pub(super) fn mark_delivered_playbooks(
+    pub(super) fn record_delivered_playbooks(
         &self,
         session: &str,
         ids: impl IntoIterator<Item = String>,
+        track_nudge: bool,
     ) {
         self.with(session, |s| {
+            let turn = s.turn;
             for raw in ids {
                 let id = raw.trim();
-                if id.is_empty()
-                    || s.delivered_playbook_ids
-                        .iter()
-                        .any(|existing| existing == id)
-                {
+                if id.is_empty() {
                     continue;
                 }
-                if s.delivered_playbook_ids.len() >= MAX_DELIVERED_PLAYBOOKS {
-                    s.delivered_playbook_ids.remove(0);
+                if !s
+                    .delivered_playbook_ids
+                    .iter()
+                    .any(|existing| existing == id)
+                {
+                    if s.delivered_playbook_ids.len() >= MAX_DELIVERED_PLAYBOOKS {
+                        s.delivered_playbook_ids.remove(0);
+                    }
+                    s.delivered_playbook_ids.push(id.to_owned());
                 }
-                s.delivered_playbook_ids.push(id.to_owned());
+                if track_nudge && !s.playbook_nudges.contains_key(id) {
+                    if s.playbook_nudges.len() >= MAX_DELIVERED_PLAYBOOKS
+                        && let Some(evict) = s
+                            .playbook_nudges
+                            .iter()
+                            .find(|(_, v)| v.is_none())
+                            .or_else(|| s.playbook_nudges.iter().next())
+                            .map(|(k, _)| k.clone())
+                    {
+                        s.playbook_nudges.remove(&evict);
+                    }
+                    s.playbook_nudges.insert(id.to_owned(), Some(turn));
+                }
             }
         });
     }
@@ -1521,6 +1547,71 @@ impl Sessions {
             .map
             .get(session)
             .map_or_else(Vec::new, |s| s.delivered_playbook_summaries.clone())
+    }
+
+    pub(super) fn record_indexed_playbooks(
+        &self,
+        session: &str,
+        ids: impl IntoIterator<Item = String>,
+    ) {
+        self.with(session, |s| {
+            for raw in ids {
+                let id = raw.trim();
+                if !id.is_empty() && s.indexed_playbook_ids.len() < MAX_INDEXED_PLAYBOOKS {
+                    s.indexed_playbook_ids.insert(id.to_owned());
+                }
+            }
+        });
+    }
+
+    pub(super) fn is_indexed_playbook(&self, session: &str, id: &str) -> bool {
+        let trimmed = id.trim();
+        !trimmed.is_empty()
+            && self
+                .lock_map()
+                .map
+                .get(session)
+                .is_some_and(|s| s.indexed_playbook_ids.contains(trimmed))
+    }
+
+    pub(super) fn mark_playbook_reported(&self, session: &str, raw_id: &str) {
+        let id = raw_id.trim();
+        if id.is_empty() {
+            return;
+        }
+        self.with(session, |s| {
+            if !s.playbook_nudges.contains_key(id)
+                && s.playbook_nudges.len() >= MAX_DELIVERED_PLAYBOOKS
+            {
+                return;
+            }
+            s.playbook_nudges.insert(id.to_owned(), None);
+        });
+    }
+
+    pub(super) fn claim_playbook_nudge(&self, session: &str) -> Vec<String> {
+        self.with(session, |s| {
+            let mut due: Vec<String> = s
+                .playbook_nudges
+                .iter()
+                .filter_map(|(id, state)| state.filter(|&turn| s.turn > turn).map(|_| id.clone()))
+                .collect();
+            if due.is_empty() {
+                return Vec::new();
+            }
+            due.sort();
+            for id in &due {
+                s.playbook_nudges.insert(id.clone(), None);
+            }
+            due
+        })
+    }
+
+    pub(super) fn clear_playbook_tracking(&self, session: &str) {
+        let mut inner = self.lock_map();
+        if let Some(s) = inner.map.get_mut(session) {
+            s.clear_playbook_tracking();
+        }
     }
 
     pub(super) fn record_tool_failure(&self, session: &str) {
@@ -1638,6 +1729,7 @@ impl Sessions {
                 s.injected.clear();
                 s.injected_order.clear();
                 s.clear_failure_state();
+                s.clear_playbook_tracking();
                 s.oriented = false;
                 if had_injected && s.has_persisted_state() {
                     s.updated_at = now_unix();
