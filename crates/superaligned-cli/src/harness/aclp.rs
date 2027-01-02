@@ -457,6 +457,15 @@ pub fn register_worker_server_with_token(
     Ok(())
 }
 
+pub(crate) fn json_has_owned_command(val: &Value, harness: &str) -> bool {
+    match val {
+        Value::String(s) => aclp_hooks::owns_command(s, harness),
+        Value::Array(items) => items.iter().any(|v| json_has_owned_command(v, harness)),
+        Value::Object(map) => map.values().any(|v| json_has_owned_command(v, harness)),
+        _ => false,
+    }
+}
+
 fn has_installed_hook(plan: &Plan) -> bool {
     if let Ok(st) = status(plan)
         && (st.installed || st.partial)
@@ -468,7 +477,11 @@ fn has_installed_hook(plan: &Plan) -> bool {
         std::fs::read_to_string(edit.path())
             .ok()
             .is_some_and(|raw| {
-                raw.contains(aclp_hooks::MANAGED) || aclp_hooks::owns_command(&raw, harness)
+                raw.contains(aclp_hooks::MANAGED)
+                    || aclp_hooks::owns_command(&raw, harness)
+                    || serde_json::from_str::<Value>(&super::install::strip_jsonc(&raw))
+                        .ok()
+                        .is_some_and(|v| json_has_owned_command(&v, harness))
             })
     })
 }
@@ -668,6 +681,17 @@ pub fn refresh_installed_hooks(sys: &Sys) -> RefreshReport {
         if !has_installed_hook(&p) {
             continue;
         }
+        if harness == HarnessId::Codex {
+            let codex_cfg = mcp_config_path_in("codex", &sys.home, &sys.env);
+            match ensure_codex_hooks_feature_in_file(&codex_cfg, false) {
+                Ok((true, _)) => report
+                    .refreshed
+                    .push(format!("codex [features] hooks = true ({codex_cfg})")),
+                Ok((false, note)) if note.starts_with("warning:") => report.warnings.push(note),
+                Ok((false, _)) => {}
+                Err(e) => report.warnings.push(format!("warning: {}", e.0)),
+            }
+        }
         if !hook_binary_present {
             if !warned_missing_hook_binary {
                 report.warnings.push(format!(
@@ -697,17 +721,6 @@ pub fn refresh_installed_hooks(sys: &Sys) -> RefreshReport {
                 "warning: could not refresh {} hooks: {e}",
                 harness.as_str()
             )),
-        }
-        if harness == HarnessId::Codex {
-            let codex_cfg = mcp_config_path_in("codex", &sys.home, &sys.env);
-            match ensure_codex_hooks_feature_in_file(&codex_cfg, false) {
-                Ok((true, _)) => report
-                    .refreshed
-                    .push(format!("codex [features] hooks = true ({codex_cfg})")),
-                Ok((false, note)) if note.starts_with("warning:") => report.warnings.push(note),
-                Ok((false, _)) => {}
-                Err(e) => report.warnings.push(format!("warning: {}", e.0)),
-            }
         }
     }
     report

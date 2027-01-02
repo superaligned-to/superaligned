@@ -135,20 +135,15 @@ impl ConnectArgs {
     }
 }
 
-fn resolve_connect_args(
+pub(crate) fn resolve_server_target(
     cfg: Option<&Config>,
-    rest: &[String],
+    explicit_url: Option<&str>,
     sys: &Sys,
-) -> Result<ConnectArgs, String> {
-    let parsed = parse_long(
-        rest,
-        &["--url", "--aclp-url", "--server-name"],
-        &["--dry-run", "--tools-only", "--no-rules", "--remote-oauth"],
-    )?;
+) -> Result<(Option<String>, Option<String>, bool), String> {
     let env_settings = read_settings(&sys.env);
     let stored = crate::cloud::load(&sys.home);
     let cloud_profile = stored.as_ref().filter(|p| p.active);
-    let url = last_of(&parsed, "--url")
+    let url = explicit_url
         .map(str::to_owned)
         .or(env_settings.url)
         .or_else(|| cloud_profile.map(|p| p.url.clone()))
@@ -173,6 +168,20 @@ fn resolve_connect_args(
             .token
             .or_else(|| stored_key(&sys.home, server.as_deref()?))
     };
+    Ok((server, token, cloud))
+}
+
+fn resolve_connect_args(
+    cfg: Option<&Config>,
+    rest: &[String],
+    sys: &Sys,
+) -> Result<ConnectArgs, String> {
+    let parsed = parse_long(
+        rest,
+        &["--url", "--aclp-url", "--server-name"],
+        &["--dry-run", "--tools-only", "--no-rules", "--remote-oauth"],
+    )?;
+    let (server, token, cloud) = resolve_server_target(cfg, last_of(&parsed, "--url"), sys)?;
     let has_session = |s: &str| cloud && Bearer::for_url(&sys.home, s).is_some();
     let has_credentials = token.is_some() || server.as_deref().is_some_and(has_session);
     let aclp_url = resolve_aclp_url_with_env(last_of(&parsed, "--aclp-url"), &sys.home, &sys.env)?;

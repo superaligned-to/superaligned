@@ -99,9 +99,25 @@ async fn mode_server(mode: &'static str) -> String {
                 continue;
             };
             tokio::spawn(async move {
-                let mut buf = [0u8; 2048];
-                let _ = sock.read(&mut buf).await;
-                let body = format!(r#"{{"mode":"{mode}","exposed":false}}"#);
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or_default();
+                let body = if first_line.starts_with("POST /mcp") {
+                    let body_in = req.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+                    let id = serde_json::from_str::<serde_json::Value>(body_in)
+                        .ok()
+                        .and_then(|v| v.get("id").cloned())
+                        .unwrap_or(serde_json::json!(1));
+                    serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": { "tools": [] }
+                    })
+                    .to_string()
+                } else {
+                    format!(r#"{{"mode":"{mode}","exposed":false}}"#)
+                };
                 let res = format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()

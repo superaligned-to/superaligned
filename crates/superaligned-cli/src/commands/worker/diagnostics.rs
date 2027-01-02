@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::{Read as _, Seek as _, SeekFrom};
+use std::io::{BufRead as _, BufReader, Read as _, Seek as _, SeekFrom};
 use std::path::Path;
 use std::time::Duration;
 
-use serde::Serialize;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use superaligned_engine::core::access::GraphName;
 
@@ -35,6 +36,14 @@ const SOFT_ERROR_MARKERS: &[&str] = &["connection"];
 const INFO_MARKERS: &[&str] = &["listening on", "started", "ready", "flushed"];
 
 const WORKER_START_MARKER: &str = "superaligned-worker: started ";
+const EMBEDDINGS_WARNING_MARKERS: &[&str] = &[
+    "embeddings backend unreachable",
+    "embeddings backend slow or unreachable",
+    "falling back to bm25",
+    "keyword-only (bm25)",
+];
+pub const SPOOL_BACKLOG_THRESHOLD: usize = 50;
+pub const SPOOL_STALL_SECS: i64 = 3600;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -63,6 +72,18 @@ pub struct WorkerLogSummary {
     pub path: Option<String>,
     pub error_count: usize,
     pub last_error: Option<String>,
+    pub embeddings_warning_count: usize,
+    pub last_embeddings_warning: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct SpoolHealth {
+    pub waiting_sessions: usize,
+    pub oldest_waiting_at: Option<String>,
+    pub last_learned_at: Option<String>,
+    pub stalled_secs: Option<i64>,
+    pub backlog: bool,
+    pub stalled: bool,
 }
 
 pub async fn inspect_routed_graphs(
@@ -157,12 +178,24 @@ fn is_worker_error_line(line: &str) -> bool {
     SOFT_ERROR_MARKERS.iter().any(|m| lower.contains(m))
 }
 
-fn scan_log_file(path: &Path) -> Option<(usize, Option<String>)> {
+fn is_embeddings_warning_line(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    !lower.is_empty() && EMBEDDINGS_WARNING_MARKERS.iter().any(|m| lower.contains(m))
+}
+
+struct LogScan {
+    error_count: usize,
+    last_error: Option<String>,
+    embeddings_warning_count: usize,
+    last_embeddings_warning: Option<String>,
+}
+
+pub(crate) fn read_tail_bounded(path: &Path, max_bytes: u64) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
-    let truncated = len > MAX_LOG_SCAN_BYTES;
+    let truncated = len > max_bytes;
     if truncated {
-        file.seek(SeekFrom::Start(len - MAX_LOG_SCAN_BYTES)).ok()?;
+        file.seek(SeekFrom::Start(len - max_bytes)).ok()?;
     }
     let mut buf = Vec::new();
     file.read_to_end(&mut buf).ok()?;
@@ -172,21 +205,43 @@ fn scan_log_file(path: &Path) -> Option<(usize, Option<String>)> {
     } else {
         raw.as_ref()
     };
+    Some(text.to_owned())
+}
+
+fn scan_log_file(path: &Path) -> Option<LogScan> {
+    let text = read_tail_bounded(path, MAX_LOG_SCAN_BYTES)?;
 
     let mut error_count = 0usize;
     let mut last_error: Option<String> = None;
+    let mut embeddings_warning_count = 0usize;
+    let mut last_embeddings_warning: Option<String> = None;
     for line in text.lines() {
         if line.contains(WORKER_START_MARKER) {
             error_count = 0;
             last_error = None;
+            embeddings_warning_count = 0;
+            last_embeddings_warning = None;
             continue;
+        }
+        if is_embeddings_warning_line(line) {
+            embeddings_warning_count += 1;
+            last_embeddings_warning = Some(line.trim().to_owned());
         }
         if is_worker_error_line(line) {
             error_count += 1;
             last_error = Some(line.trim().to_owned());
         }
     }
-    Some((error_count, last_error))
+    Some(LogScan {
+        error_count,
+        last_error,
+        embeddings_warning_count,
+        last_embeddings_warning,
+    })
+}
+
+fn has_log_findings(scan: &LogScan) -> bool {
+    scan.error_count > 0 || scan.embeddings_warning_count > 0
 }
 
 #[must_use]
@@ -194,13 +249,15 @@ pub fn inspect_worker_log(home: &str, state_dir: &str) -> WorkerLogSummary {
     let primary = worker_log_path(home);
     let primary_scan = scan_log_file(Path::new(&primary));
     let primary_exists = primary_scan.is_some();
-    if let Some((error_count, last_error)) = primary_scan
-        && error_count > 0
+    if let Some(scan) = primary_scan
+        && has_log_findings(&scan)
     {
         return WorkerLogSummary {
             path: Some(primary),
-            error_count,
-            last_error,
+            error_count: scan.error_count,
+            last_error: scan.last_error,
+            embeddings_warning_count: scan.embeddings_warning_count,
+            last_embeddings_warning: scan.last_embeddings_warning,
         };
     }
 
@@ -209,13 +266,15 @@ pub fn inspect_worker_log(home: &str, state_dir: &str) -> WorkerLogSummary {
         .to_string_lossy()
         .into_owned();
     if secondary != primary
-        && let Some((error_count, last_error)) = scan_log_file(Path::new(&secondary))
-        && (error_count > 0 || !primary_exists)
+        && let Some(scan) = scan_log_file(Path::new(&secondary))
+        && (has_log_findings(&scan) || !primary_exists)
     {
         return WorkerLogSummary {
             path: Some(secondary),
-            error_count,
-            last_error,
+            error_count: scan.error_count,
+            last_error: scan.last_error,
+            embeddings_warning_count: scan.embeddings_warning_count,
+            last_embeddings_warning: scan.last_embeddings_warning,
         };
     }
 
@@ -224,6 +283,8 @@ pub fn inspect_worker_log(home: &str, state_dir: &str) -> WorkerLogSummary {
             path: Some(primary),
             error_count: 0,
             last_error: None,
+            embeddings_warning_count: 0,
+            last_embeddings_warning: None,
         };
     }
 
@@ -384,4 +445,146 @@ pub fn worker_log_warning(summary: &WorkerLogSummary, doctor_prefix: bool) -> Op
         line.push_str(&format!("; last: {last}"));
     }
     Some(line)
+}
+
+#[must_use]
+pub fn worker_embeddings_warning(
+    summary: &WorkerLogSummary,
+    doctor_prefix: bool,
+) -> Option<String> {
+    if summary.embeddings_warning_count == 0 {
+        return None;
+    }
+    let prefix = if doctor_prefix {
+        "worker: warning"
+    } else {
+        "warning"
+    };
+    let src = summary.path.as_deref().unwrap_or("worker.log");
+    let mut line = format!(
+        "{prefix}: worker log ({src}) has {} embeddings fallback warning(s) (recall degraded to keyword-only BM25)",
+        summary.embeddings_warning_count
+    );
+    if let Some(ref last) = summary.last_embeddings_warning {
+        line.push_str(&format!("; last: {last}"));
+    }
+    Some(line)
+}
+
+#[derive(Deserialize)]
+struct SpoolTurnMeta {
+    #[serde(default)]
+    session: Option<String>,
+    #[serde(default)]
+    at: Option<String>,
+    #[serde(default)]
+    cloud: bool,
+}
+
+fn parse_rfc3339_utc(raw: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(raw).ok().map(|dt| dt.to_utc())
+}
+
+fn read_last_learned_at(state_dir: &Path) -> Option<DateTime<Utc>> {
+    let raw = std::fs::read_to_string(state_dir.join("learning.json")).ok()?;
+    let doc: Value = serde_json::from_str(&raw).ok()?;
+    parse_rfc3339_utc(doc.get("last_learned_at").and_then(Value::as_str)?)
+}
+
+#[must_use]
+pub fn inspect_spool_health(state_dir: &Path, now: DateTime<Utc>) -> SpoolHealth {
+    inspect_spool_health_for(state_dir, now, false, None)
+}
+
+#[must_use]
+pub fn inspect_spool_health_for(
+    state_dir: &Path,
+    now: DateTime<Utc>,
+    cloud_only: bool,
+    last_learned_fallback: Option<&str>,
+) -> SpoolHealth {
+    let mut sessions = BTreeSet::new();
+    let mut oldest: Option<DateTime<Utc>> = None;
+    if let Ok(file) = File::open(state_dir.join("spool.jsonl")) {
+        let reader = BufReader::new(file);
+        for line in reader.lines() {
+            let Ok(line) = line else {
+                continue;
+            };
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(meta) = serde_json::from_str::<SpoolTurnMeta>(trimmed) else {
+                continue;
+            };
+            if cloud_only && !meta.cloud {
+                continue;
+            }
+            if let Some(session) = meta.session
+                && !session.trim().is_empty()
+            {
+                sessions.insert(session);
+            }
+            if let Some(at) = meta.at
+                && let Some(utc) = parse_rfc3339_utc(&at)
+            {
+                oldest = Some(match oldest {
+                    Some(prev) if prev <= utc => prev,
+                    _ => utc,
+                });
+            }
+        }
+    }
+    let waiting_sessions = sessions.len();
+    let last_learned = last_learned_fallback
+        .and_then(parse_rfc3339_utc)
+        .or_else(|| read_last_learned_at(state_dir));
+    let stalled_secs = if waiting_sessions > 0 {
+        oldest.map(|old| {
+            let since = match last_learned {
+                Some(last) if last > old => last,
+                _ => old,
+            };
+            now.signed_duration_since(since).num_seconds().max(0)
+        })
+    } else {
+        None
+    };
+    let backlog = waiting_sessions > SPOOL_BACKLOG_THRESHOLD;
+    let stalled = stalled_secs.is_some_and(|s| s > SPOOL_STALL_SECS);
+    SpoolHealth {
+        waiting_sessions,
+        oldest_waiting_at: oldest.map(|dt| dt.to_rfc3339()),
+        last_learned_at: last_learned.map(|dt| dt.to_rfc3339()),
+        stalled_secs,
+        backlog,
+        stalled,
+    }
+}
+
+#[must_use]
+pub fn spool_warnings(health: &SpoolHealth, doctor_prefix: bool) -> Vec<String> {
+    let prefix = if doctor_prefix {
+        "worker: warning"
+    } else {
+        "warning"
+    };
+    let mut out = Vec::new();
+    if health.backlog {
+        out.push(format!(
+            "{prefix}: learning queue backlog has {} waiting session(s) (threshold: {SPOOL_BACKLOG_THRESHOLD})",
+            health.waiting_sessions
+        ));
+    }
+    if health.stalled {
+        let secs = health.stalled_secs.unwrap_or(0);
+        let mins = secs / 60;
+        let oldest = health.oldest_waiting_at.as_deref().unwrap_or("unknown");
+        out.push(format!(
+            "{prefix}: learning queue stalled for {mins}m ({} waiting session(s), oldest turn: {oldest})",
+            health.waiting_sessions
+        ));
+    }
+    out
 }
