@@ -204,6 +204,7 @@ fn cfg(url: &str, provider: InferenceProvider, dir: PathBuf) -> WorkerConfig {
         session_rules: true,
         session_dedup: true,
         session_dedup_turns: 0,
+        pretool_max_injections: superaligned_worker::config::DEFAULT_PRETOOL_MAX_INJECTIONS,
         strict_workspace: true,
         include_playbooks: true,
         playbook_index: false,

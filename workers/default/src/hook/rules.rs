@@ -74,12 +74,42 @@ fn is_same_name(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
+fn project_ref(raw: &str) -> Option<&str> {
+    let (kind, name) = raw.trim().split_once(':')?;
+    let name = name.trim();
+    (is_same_name(kind, "project") && !name.is_empty()).then_some(name)
+}
+
+pub(super) fn matches_workspace(memory: &RecalledMemory, workspace: Option<&str>) -> bool {
+    let active = workspace.map(str::trim).filter(|s| !s.is_empty());
+    let is_here = |name: &str| active.is_some_and(|ws| is_same_name(name, ws));
+    if let Some(home) = memory
+        .workspace
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && !is_here(home)
+    {
+        return false;
+    }
+    if let Some(name) = memory.entity_ref.as_deref().and_then(project_ref)
+        && !is_here(name)
+    {
+        return false;
+    }
+    memory
+        .tags
+        .iter()
+        .filter_map(|tag| project_ref(tag))
+        .all(is_here)
+}
+
 fn is_local(memory: &RecalledMemory, workspace: Option<&str>) -> Option<bool> {
-    let is_here = |name: &str| workspace.is_some_and(|ws| is_same_name(name, ws));
-    let home = memory.workspace.as_deref();
-    if home.is_some_and(|name| !is_here(name)) {
+    if !matches_workspace(memory, workspace) {
         return None;
     }
+    let is_here = |name: &str| workspace.is_some_and(|ws| is_same_name(name, ws));
+    let home = memory.workspace.as_deref();
     let about = memory.entity_ref.as_deref().unwrap_or("user");
     match about.split_once(':') {
         Some((kind, name)) if is_same_name(kind, "project") => is_here(name).then_some(true),
@@ -190,4 +220,55 @@ pub(super) fn render(
         format!("{OPEN}\n{header}\n{}\n{CLOSE}", lines.join("\n")),
         shown,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mem(workspace: Option<&str>, entity_ref: Option<&str>, tags: &[&str]) -> RecalledMemory {
+        serde_json::from_value(json!({
+            "id": "m1",
+            "content": "rule",
+            "category": "principle",
+            "workspace": workspace,
+            "entityRef": entity_ref,
+            "tags": tags,
+        }))
+        .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn matches_workspace_blocks_foreign_workspace_and_project_refs_and_keeps_global() {
+        let global = mem(None, Some("user"), &["global"]);
+        assert!(matches_workspace(&global, Some("designkit")));
+        assert!(matches_workspace(&global, None));
+
+        let bare_global = mem(Some("  "), Some("  "), &[]);
+        assert!(matches_workspace(&bare_global, Some("designkit")));
+        assert!(matches_workspace(&bare_global, None));
+
+        let person_ref = mem(None, Some("person:alice"), &[]);
+        assert!(matches_workspace(&person_ref, Some("designkit")));
+        assert!(matches_workspace(&person_ref, None));
+
+        let ws_endurance = mem(Some("Endurance"), None, &[]);
+        assert!(matches_workspace(&ws_endurance, Some("endurance")));
+        assert!(!matches_workspace(&ws_endurance, Some("designkit")));
+        assert!(!matches_workspace(&ws_endurance, None));
+
+        let ref_endurance = mem(None, Some("project:Endurance"), &[]);
+        assert!(matches_workspace(&ref_endurance, Some("endurance")));
+        assert!(!matches_workspace(&ref_endurance, Some("designkit")));
+        assert!(!matches_workspace(&ref_endurance, None));
+
+        let tag_endurance = mem(Some("designkit"), None, &["project:endurance"]);
+        assert!(!matches_workspace(&tag_endurance, Some("designkit")));
+        assert!(!matches_workspace(&tag_endurance, None));
+
+        let tag_matching = mem(None, None, &["PROJECT:DesignKit"]);
+        assert!(matches_workspace(&tag_matching, Some("designkit")));
+        assert!(!matches_workspace(&tag_matching, Some("endurance")));
+        assert!(!matches_workspace(&tag_matching, None));
+    }
 }

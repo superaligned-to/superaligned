@@ -198,6 +198,7 @@ mod tests {
             mid_turn_injection: true,
             session_dedup: true,
             session_dedup_turns: 0,
+            pretool_max_injections: crate::config::DEFAULT_PRETOOL_MAX_INJECTIONS,
             session_instructions: true,
             session_rules: true,
             strict_workspace: true,

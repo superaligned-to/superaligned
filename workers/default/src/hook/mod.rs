@@ -226,6 +226,7 @@ pub struct ServeMeta {
     pub mid_turn_injection: bool,
     pub session_dedup: bool,
     pub session_dedup_turns: u64,
+    pub pretool_max_injections: usize,
     pub session_instructions: bool,
     pub session_rules: bool,
     pub strict_workspace: bool,
@@ -4110,6 +4111,20 @@ impl Hooks {
                 .filter(|mid| !kept_ids.contains(mid.as_str()))
                 .cloned(),
         );
+        if self.meta.strict_workspace && !allow_group_dm && scope.isolated_group_ws.is_none() {
+            let (ws_ok, ws_off): (Vec<_>, Vec<_>) = memories.into_iter().partition(|m| {
+                !m.category
+                    .as_deref()
+                    .is_some_and(|c| CONSTRAINT_CATEGORIES.contains(&c))
+                    || rules::matches_workspace(m, scope.workspace.as_deref())
+            });
+            memories = ws_ok;
+            inj.drop_ids(
+                ItemKind::Memory,
+                DropReason::Workspace,
+                ws_off.into_iter().map(|m| m.id),
+            );
+        }
         let cwd = self
             .sessions
             .workspace_path(session)
@@ -5065,6 +5080,10 @@ impl Hooks {
         if !allow_drain || !self.meta.mid_turn_injection {
             return ToolGuardReply::default();
         }
+        let pretool_cap = self.meta.pretool_max_injections;
+        if pretool_cap > 0 && self.sessions.pretool_injections(id) >= pretool_cap {
+            return ToolGuardReply::default();
+        }
         let (mut context, _) = self.drain_outbox_for(
             id,
             self.meta.inject_max_items,
@@ -5094,21 +5113,13 @@ impl Hooks {
             } else {
                 (Lookup::Rules, rem_items)
             };
-            let (query, already) = match &action {
-                Some((a, q)) => {
-                    let prefix = format!("{a}:");
-                    let keyed = seen
-                        .iter()
-                        .filter_map(|k| k.strip_prefix(&prefix))
-                        .map(str::to_owned)
-                        .collect();
-                    (q.clone(), keyed)
-                }
-                None if is_shell => (command_terms(cmd.unwrap_or_default()), seen),
-                None => (call_terms(args), seen),
+            let query = match &action {
+                Some((_, q)) => q.clone(),
+                None if is_shell => command_terms(cmd.unwrap_or_default()),
+                None => call_terms(args),
             };
             match self
-                .recall_candidates(id, &query, rem_tokens, &already, &mut inj, lookup)
+                .recall_candidates(id, &query, rem_tokens, &seen, &mut inj, lookup)
                 .await
             {
                 Ok((_, mems, scores)) => {
@@ -5116,19 +5127,14 @@ impl Hooks {
                     record_drops(&mut inj, ItemKind::Memory, drops);
                     inj.add(ItemKind::Memory, &packed);
                     let marks = delivered_marks(&packed, content_fingerprint, &scores);
-                    if let Some((a, _)) = &action {
-                        self.mark_delivered(
-                            id,
-                            marks
-                                .iter()
-                                .map(|(mid, fp, score)| (format!("{a}:{mid}"), *fp, *score)),
-                        );
-                    }
                     self.mark_delivered(id, marks);
                     context.extend(packed);
                 }
                 Err(e) => crate::log_line!("superaligned-worker: aclp: recall: {e}"),
             }
+        }
+        if !context.is_empty() {
+            self.sessions.record_pretool_injection(id);
         }
         self.report_injection(id, "PreToolUse", &inj);
         ToolGuardReply {
@@ -5618,8 +5624,8 @@ pub async fn serve(
         routes,
         replaced: replaced::Seen::open(buf.dir()),
         recall_failures: Mutex::default(),
+        sessions: Sessions::open(buf.dir()),
         buf,
-        sessions: Sessions::default(),
         usage: usage::UsageTracker::default(),
         usefulness: crate::usefulness::UsefulnessTracker::default(),
         curator,
@@ -6396,6 +6402,7 @@ mod tests {
                 mid_turn_injection: true,
                 session_dedup: true,
                 session_dedup_turns: 0,
+                pretool_max_injections: crate::config::DEFAULT_PRETOOL_MAX_INJECTIONS,
                 session_instructions: true,
                 session_rules: true,
                 strict_workspace: true,

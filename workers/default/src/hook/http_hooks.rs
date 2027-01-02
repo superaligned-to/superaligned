@@ -823,6 +823,7 @@ fn handle_healthz(hooks: &Hooks) -> Response<Full<Bytes>> {
                 "inject_min_score": hooks.meta.inject_min_score,
                 "inject_playbook_max_tokens": hooks.meta.inject_playbook_max_tokens,
                 "session_dedup_turns": hooks.meta.session_dedup_turns,
+                "pretool_max_injections": hooks.meta.pretool_max_injections,
                 "learning": hooks.meta.learning.enabled,
             },
             "learning": {

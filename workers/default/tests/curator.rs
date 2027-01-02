@@ -232,6 +232,7 @@ fn base_cfg(engine_url: &str, dir: &std::path::Path) -> WorkerConfig {
         session_rules: true,
         session_dedup: true,
         session_dedup_turns: 0,
+        pretool_max_injections: superaligned_worker::config::DEFAULT_PRETOOL_MAX_INJECTIONS,
         strict_workspace: true,
         include_playbooks: true,
         playbook_index: false,
@@ -2421,7 +2422,7 @@ async fn pre_tool_use_recalls_rules_for_the_action_once_per_action() {
     let commit = pre("git commit -m \"Refactor the zebra loader\"").await;
     assert!(commit.contains(attribution), "{commit}");
     let pr = pre("gh pr create --title \"Zebra loader\" --body \"Moves the zebra loader into its own module and drops the legacy path.\"").await;
-    assert!(pr.contains(attribution), "{pr}");
+    assert!(!pr.contains(attribution), "{pr}");
     let commit_again = pre("git commit -m \"Fix zebra typo\"").await;
     assert!(!commit_again.contains(attribution), "{commit_again}");
     let pr_again = pre("gh pr edit 12 --body \"Updated zebra notes\"").await;
@@ -3030,4 +3031,320 @@ async fn a_session_in_a_space_gets_no_memory_of_another_space_and_no_curator_run
 
     halt(live).await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn pre_tool_use_dedup_persists_across_worker_restart() {
+    let attribution = "Never add AI attribution to commits or pull requests.";
+    let engine = mock_engine(vec![json!({
+        "id": "mem-persist",
+        "category": "preference",
+        "content": attribution,
+        "matches": ["attribution"]
+    })])
+    .await;
+    let dir = tmp();
+    let http = test_http();
+    let run_pre = |base_url: String| {
+        let req = http
+            .post(format!("{base_url}/aclp/hooks/claude-code"))
+            .json(&json!({
+                "hook_event_name": "PreToolUse",
+                "session_id": "s-restart",
+                "cwd": "/Users/alice/repos/superaligned",
+                "tool_name": "Bash",
+                "tool_input": {"command": "git commit -m \"Ship feature\""}
+            }))
+            .send();
+        async move {
+            let body: Value = req
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .json()
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            body["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        }
+    };
+
+    let mut cfg1 = base_cfg(&engine.url, &dir);
+    cfg1.session_instructions = false;
+    cfg1.session_rules = false;
+    let live1 = start(cfg1).await;
+    let first = run_pre(live1.base_url.clone()).await;
+    assert!(first.contains(attribution), "{first}");
+    halt(live1).await;
+
+    let mut cfg2 = base_cfg(&engine.url, &dir);
+    cfg2.session_instructions = false;
+    cfg2.session_rules = false;
+    let live2 = start(cfg2).await;
+    let second = run_pre(live2.base_url.clone()).await;
+    assert!(!second.contains(attribution), "{second}");
+    halt(live2).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn pre_tool_use_respects_unified_dedup_and_session_cap() {
+    let mut mems = vec![json!({
+        "id": "mem-prompt-shared",
+        "category": "preference",
+        "content": "Never add AI attribution trailer to commits.",
+        "matches": ["attribution"]
+    })];
+    for i in 0..10 {
+        mems.push(json!({
+            "id": format!("mem-cap-{i}"),
+            "category": "principle",
+            "content": format!("Rule captoken{i} applies when editing filecap{i}.rs."),
+            "matches": [format!("filecap{i}.rs")]
+        }));
+    }
+    let engine = mock_engine(mems).await;
+    let http = test_http();
+    let call_hook = |base_url: String, body: Value| {
+        let req = http
+            .post(format!("{base_url}/aclp/hooks/claude-code"))
+            .json(&body)
+            .send();
+        async move {
+            let reply: Value = req
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .json()
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            reply["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        }
+    };
+
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.session_instructions = false;
+    cfg.session_rules = false;
+    cfg.pretool_max_injections = 2;
+    let live = start(cfg).await;
+
+    let prompt_ctx = call_hook(
+        live.base_url.clone(),
+        json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "s-cap",
+            "cwd": "/Users/alice/repos/superaligned",
+            "prompt": "Check attribution rules before committing."
+        }),
+    )
+    .await;
+    assert!(
+        prompt_ctx.contains("Never add AI attribution"),
+        "{prompt_ctx}"
+    );
+
+    let empty_pre = call_hook(
+        live.base_url.clone(),
+        json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "s-cap",
+            "cwd": "/Users/alice/repos/superaligned",
+            "tool_name": "Bash",
+            "tool_input": {"command": "git commit -m \"Ship attribution fix\""}
+        }),
+    )
+    .await;
+    assert!(
+        !empty_pre.contains("Never add AI attribution"),
+        "{empty_pre}"
+    );
+
+    let first = call_hook(
+        live.base_url.clone(),
+        json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "s-cap",
+            "cwd": "/Users/alice/repos/superaligned",
+            "tool_name": "Edit",
+            "tool_input": {"file_path": "/Users/alice/repos/superaligned/src/filecap0.rs"}
+        }),
+    )
+    .await;
+    assert!(first.contains("captoken0"), "{first}");
+
+    let second = call_hook(
+        live.base_url.clone(),
+        json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "s-cap",
+            "cwd": "/Users/alice/repos/superaligned",
+            "tool_name": "Edit",
+            "tool_input": {"file_path": "/Users/alice/repos/superaligned/src/filecap1.rs"}
+        }),
+    )
+    .await;
+    assert!(second.contains("captoken1"), "{second}");
+
+    let recalls_before_cap = recall_count(&engine.calls);
+    let capped = call_hook(
+        live.base_url.clone(),
+        json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "s-cap",
+            "cwd": "/Users/alice/repos/superaligned",
+            "tool_name": "Edit",
+            "tool_input": {"file_path": "/Users/alice/repos/superaligned/src/filecap2.rs"}
+        }),
+    )
+    .await;
+    assert!(capped.is_empty(), "{capped}");
+    assert_eq!(recall_count(&engine.calls), recalls_before_cap);
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let dir_unlim = tmp();
+    let mut cfg_unlim = base_cfg(&engine.url, &dir_unlim);
+    cfg_unlim.session_instructions = false;
+    cfg_unlim.session_rules = false;
+    cfg_unlim.pretool_max_injections = 0;
+    let live_unlim = start(cfg_unlim).await;
+    for i in 0..10 {
+        let ctx = call_hook(
+            live_unlim.base_url.clone(),
+            json!({
+                "hook_event_name": "PreToolUse",
+                "session_id": "s-unlim",
+                "cwd": "/Users/alice/repos/superaligned",
+                "tool_name": "Edit",
+                "tool_input": {"file_path": format!("/Users/alice/repos/superaligned/src/filecap{i}.rs")}
+            }),
+        )
+        .await;
+        assert!(ctx.contains(&format!("captoken{i}")), "i={i}: {ctx}");
+    }
+    halt(live_unlim).await;
+    let _ = std::fs::remove_dir_all(&dir_unlim);
+}
+
+#[tokio::test]
+async fn strict_workspace_blocks_cross_project_constraints() {
+    let engine = mock_engine(vec![
+        json!({
+            "id": "mem-global",
+            "category": "preference",
+            "content": "GLOBALRULE keep diffs minimal.",
+            "entityRef": "user",
+            "matches": ["edit"]
+        }),
+        json!({
+            "id": "mem-designkit",
+            "category": "correction",
+            "content": "DESIGNKITRULE use tokens from theme.",
+            "workspace": "designkit",
+            "matches": ["edit"]
+        }),
+        json!({
+            "id": "mem-endurance-ws",
+            "category": "principle",
+            "content": "ENDURANCEWS Endurance project rules via workspace.",
+            "workspace": "endurance",
+            "matches": ["edit"]
+        }),
+        json!({
+            "id": "mem-endurance-ref",
+            "category": "preference",
+            "content": "ENDURANCEREF Endurance project rules via entityRef.",
+            "entityRef": "project:endurance",
+            "matches": ["edit"]
+        }),
+        json!({
+            "id": "mem-endurance-tag",
+            "category": "correction",
+            "content": "ENDURANCETAG Endurance project rules via tag.",
+            "tags": ["project:endurance"],
+            "matches": ["edit"]
+        }),
+    ])
+    .await;
+    let http = test_http();
+    let call_pre = |base_url: String, session: &str, cwd: &str| {
+        let req = http
+            .post(format!("{base_url}/aclp/hooks/claude-code"))
+            .json(&json!({
+                "hook_event_name": "PreToolUse",
+                "session_id": session,
+                "cwd": cwd,
+                "tool_name": "Edit",
+                "tool_input": {"file_path": format!("{cwd}/edit.rs")}
+            }))
+            .send();
+        async move {
+            let reply: Value = req
+                .await
+                .unwrap_or_else(|e| panic!("{e}"))
+                .json()
+                .await
+                .unwrap_or_else(|e| panic!("{e}"));
+            reply["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        }
+    };
+
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.session_instructions = false;
+    cfg.session_rules = false;
+    cfg.strict_workspace = true;
+    cfg.inject_max_items = 10;
+    cfg.inject_max_tokens = 1000;
+    let live = start(cfg).await;
+
+    let dk = call_pre(
+        live.base_url.clone(),
+        "s-dk",
+        "/Users/alice/repos/designkit",
+    )
+    .await;
+    assert!(dk.contains("GLOBALRULE"), "{dk}");
+    assert!(dk.contains("DESIGNKITRULE"), "{dk}");
+    assert!(!dk.contains("ENDURANCEWS"), "{dk}");
+    assert!(!dk.contains("ENDURANCEREF"), "{dk}");
+    assert!(!dk.contains("ENDURANCETAG"), "{dk}");
+
+    let generic = call_pre(live.base_url.clone(), "s-generic", "/tmp").await;
+    assert!(generic.contains("GLOBALRULE"), "{generic}");
+    assert!(!generic.contains("DESIGNKITRULE"), "{generic}");
+    assert!(!generic.contains("ENDURANCEWS"), "{generic}");
+    assert!(!generic.contains("ENDURANCEREF"), "{generic}");
+    assert!(!generic.contains("ENDURANCETAG"), "{generic}");
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let dir_loose = tmp();
+    let mut cfg_loose = base_cfg(&engine.url, &dir_loose);
+    cfg_loose.session_instructions = false;
+    cfg_loose.session_rules = false;
+    cfg_loose.strict_workspace = false;
+    cfg_loose.inject_max_items = 10;
+    cfg_loose.inject_max_tokens = 1000;
+    let live_loose = start(cfg_loose).await;
+    let loose = call_pre(
+        live_loose.base_url.clone(),
+        "s-loose",
+        "/Users/alice/repos/designkit",
+    )
+    .await;
+    assert!(loose.contains("GLOBALRULE"), "{loose}");
+    assert!(loose.contains("DESIGNKITRULE"), "{loose}");
+    assert!(loose.contains("ENDURANCEWS"), "{loose}");
+    assert!(loose.contains("ENDURANCEREF"), "{loose}");
+    assert!(loose.contains("ENDURANCETAG"), "{loose}");
+    halt(live_loose).await;
+    let _ = std::fs::remove_dir_all(&dir_loose);
 }

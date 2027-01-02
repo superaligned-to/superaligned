@@ -1138,6 +1138,7 @@ async fn all_24_non_mcp_harnesses_work_end_to_end_over_live_http_hooks() {
         session_rules: true,
         session_dedup: true,
         session_dedup_turns: 0,
+        pretool_max_injections: superaligned_worker::config::DEFAULT_PRETOOL_MAX_INJECTIONS,
         strict_workspace: true,
         include_playbooks: true,
         playbook_index: false,
