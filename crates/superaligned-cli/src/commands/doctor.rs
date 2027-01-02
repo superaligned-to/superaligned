@@ -300,15 +300,92 @@ pub(crate) fn sanitize_url_for_display(raw: &str) -> String {
     }
 }
 
+fn scrub_url_suffixes(text: &str, base: &str) -> String {
+    if base.is_empty() {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(idx) = rest.find(base) {
+        out.push_str(&rest[..idx + base.len()]);
+        let after = &rest[idx + base.len()..];
+        if after.starts_with(['?', '#']) {
+            let end = after
+                .find(|ch: char| ch.is_whitespace() || matches!(ch, ')' | '"' | '\'' | ',' | ';'))
+                .unwrap_or(after.len());
+            rest = &after[end..];
+        } else {
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn scrub_embedded_http_urls(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(idx) = rest
+        .find("http://")
+        .into_iter()
+        .chain(rest.find("https://"))
+        .min()
+    {
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx..];
+        let end = after
+            .find(|ch: char| ch.is_whitespace() || matches!(ch, ')' | '"' | '\'' | ',' | ';'))
+            .unwrap_or(after.len());
+        let token = &after[..end];
+        if token.contains(['@', '?', '#']) {
+            out.push_str(&sanitize_url_for_display(token));
+        } else {
+            out.push_str(token);
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn sanitize_detail_for_display(detail: &str, raw_url: &str, display_url: &str) -> String {
-    let scrubbed = detail.replace(raw_url, display_url);
-    let mut out = scrubbed;
+    let mut out = detail.replace(raw_url, display_url);
+    out = scrub_url_suffixes(&out, display_url);
+    out = scrub_embedded_http_urls(&out);
     if let Ok(parsed) = url::Url::parse(raw_url.trim()) {
         if let Some(q) = parsed.query().filter(|s| !s.is_empty()) {
-            out = out.replace(&format!("?{q}"), "").replace(q, "[redacted]");
+            out = out.replace(&format!("?{q}"), "");
         }
-        if let Some(pw) = parsed.password().filter(|s| !s.is_empty()) {
-            out = out.replace(pw, "[redacted]");
+        if let Some(f) = parsed.fragment().filter(|s| !s.is_empty()) {
+            out = out.replace(&format!("#{f}"), "");
+        }
+        let mut secrets: Vec<String> = Vec::new();
+        let mut push_secret = |s: &str| {
+            if !s.is_empty() && !secrets.iter().any(|existing| existing == s) {
+                secrets.push(s.to_owned());
+            }
+        };
+        push_secret(parsed.username());
+        if let Some(pw) = parsed.password() {
+            push_secret(pw);
+        }
+        if let Some(q) = parsed.query() {
+            push_secret(q);
+            for pair in q.split('&') {
+                if let Some((_, raw_val)) = pair.split_once('=') {
+                    push_secret(raw_val);
+                }
+            }
+        }
+        if let Some(f) = parsed.fragment() {
+            push_secret(f);
+        }
+        for (_, v) in parsed.query_pairs() {
+            push_secret(&v);
+        }
+        secrets.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        for secret in secrets {
+            out = out.replace(&secret, "[redacted]");
         }
     }
     out

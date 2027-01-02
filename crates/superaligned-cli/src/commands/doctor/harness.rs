@@ -28,7 +28,7 @@ pub(crate) struct RemoteMcpEndpoint {
 impl fmt::Debug for RemoteMcpEndpoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RemoteMcpEndpoint")
-            .field("url", &self.url)
+            .field("url", &super::sanitize_url_for_display(&self.url))
             .field(
                 "bearer_token",
                 &self.bearer_token.as_ref().map(|_| "<redacted>"),

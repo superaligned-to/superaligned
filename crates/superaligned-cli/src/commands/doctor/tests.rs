@@ -1105,6 +1105,74 @@ async fn doctor_redacts_url_credentials_and_query_secrets_in_plain_and_json() {
         !json.contains(secret_pw) && !json.contains(secret_qs),
         "{json}"
     );
+
+    let ep_debug = format!(
+        "{:?}",
+        harness::RemoteMcpEndpoint {
+            url: format!(
+                "https://user:{secret_pw}@example.invalid/mcp?token={secret_qs}#frag-{secret_qs}"
+            ),
+            bearer_token: Some("tok-debug-secret".to_owned()),
+            harnesses: vec!["claude-code"],
+        }
+    );
+    assert!(
+        !ep_debug.contains(secret_pw)
+            && !ep_debug.contains(secret_qs)
+            && !ep_debug.contains("tok-debug-secret")
+            && !ep_debug.contains("frag-")
+            && ep_debug.contains("<redacted>"),
+        "{ep_debug}"
+    );
+
+    let long_path = "a".repeat(165);
+    let truncated_secret = "supersecretvalue123456";
+    let long_raw = format!(
+        "https://alice:{secret_pw}@example.invalid/{long_path}/mcp?token={truncated_secret}#fragval"
+    );
+    let long_display = sanitize_url_for_display(&long_raw);
+    let truncated_detail = format!(
+        "MCP server unreachable: error sending request for url ({long_display}?token=supersec...)"
+    );
+    let scrubbed = sanitize_detail_for_display(&truncated_detail, &long_raw, &long_display);
+    assert!(
+        !scrubbed.contains("supersec")
+            && !scrubbed.contains(secret_pw)
+            && !scrubbed.contains("alice"),
+        "{scrubbed}"
+    );
+
+    let echo_srv = crate::commands::test_http::serve(|_| {
+        (
+            401,
+            r#"{"error":"rejected api_key value dec/val+1 and raw dec%2Fval%2B1"}"#.to_owned(),
+        )
+    })
+    .await;
+    let mut echo_files = BTreeMap::new();
+    echo_files.insert(
+        "/home/op/.claude.json".to_owned(),
+        format!(
+            r#"{{"mcpServers":{{"superaligned":{{"type":"http","url":"{}/mcp?api_key=dec%2Fval%2B1#myfrag"}}}}}}"#,
+            echo_srv.url
+        ),
+    );
+    let echo_checks =
+        check_remote_mcp_endpoints(HOME, &Env::new(), &|p| echo_files.get(&norm(p)).cloned()).await;
+    let echo_msg = &echo_checks[0].message;
+    let echo_json = serde_json::to_string(&echo_checks).unwrap_or_default();
+    assert!(
+        !echo_msg.contains("dec/val+1")
+            && !echo_msg.contains("dec%2Fval%2B1")
+            && !echo_msg.contains("myfrag"),
+        "{echo_msg}"
+    );
+    assert!(
+        !echo_json.contains("dec/val+1")
+            && !echo_json.contains("dec%2Fval%2B1")
+            && !echo_json.contains("myfrag"),
+        "{echo_json}"
+    );
 }
 
 #[tokio::test]
