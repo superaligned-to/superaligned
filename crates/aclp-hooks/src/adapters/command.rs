@@ -962,6 +962,31 @@ pub fn output_payload(value: Option<&Value>, structured_content: Option<Value>) 
     }
 }
 
+fn path_to_file_uri(path: &str) -> Option<String> {
+    if let Ok(url) = url::Url::from_file_path(Path::new(path)) {
+        return Some(url.to_string());
+    }
+    if !path.starts_with('/') || path.starts_with("//") {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in path.trim_start_matches('/').split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    let mut url = url::Url::parse("file:///").ok()?;
+    if let Ok(mut segments) = url.path_segments_mut() {
+        segments.clear();
+        segments.extend(parts);
+    }
+    Some(url.to_string())
+}
+
 #[must_use]
 pub fn workspace_changed_message(
     session_id: &str,
@@ -972,7 +997,7 @@ pub fn workspace_changed_message(
     let cwd = trimmed_str(sc.get("cwd"))?;
     let name = trimmed_str(sc.get("repo"))?;
     let path = file_uri_to_path(&cwd)?;
-    let uri = url::Url::from_file_path(Path::new(&path)).ok()?.to_string();
+    let uri = path_to_file_uri(&path)?;
     Some(HookMessage::new(
         AclpEvent::WorkspaceChanged(WorkspaceChangedParams {
             session_id: Some(session_id.to_owned()),
@@ -1716,6 +1741,26 @@ mod tests {
 
         assert!(workspace_changed_message("s-rel", None, Some(&json!({ "cwd": "rel" }))).is_none());
         assert!(workspace_changed_message("s-empty", None, None).is_none());
+        assert_eq!(
+            path_to_file_uri("/Users/alice/my repo").as_deref(),
+            Some("file:///Users/alice/my%20repo")
+        );
+        assert_eq!(path_to_file_uri("rel"), None);
+        let ws_posix = workspace_changed_message(
+            "s-posix",
+            None,
+            Some(&json!({ "cwd": "/Users/alice/repos/orbit", "repo": "orbit" })),
+        )
+        .unwrap_or_else(|| panic!("expected posix workspace_changed message"));
+        let posix_val = ws_posix
+            .event
+            .to_value()
+            .unwrap_or_else(|e| panic!("serialize failed: {e}"));
+        assert_eq!(
+            posix_val["workspace"]["uri"],
+            "file:///Users/alice/repos/orbit"
+        );
+        assert_eq!(posix_val["workspace"]["name"], "orbit");
 
         let expected_wt_uri = url::Url::from_file_path(&wt)
             .unwrap_or_else(|()| panic!("from_file_path failed"))
