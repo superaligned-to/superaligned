@@ -43,6 +43,7 @@ pub use superaligned::aclp::{ContextItem, ContextReply};
 pub const MAX_BYTES: usize = DEFAULT_MAX_BYTES;
 const PROMPT_RECALL_TIMEOUT: Duration = Duration::from_secs(12);
 const TOOL_RECALL_TIMEOUT: Duration = Duration::from_secs(3);
+const TOOL_FAILURE_RECALL_TIMEOUT: Duration = Duration::from_secs(2);
 const RECALL_FAILURES_KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 const EMBEDDINGS_DEGRADED_WARNING: &str = "embeddings backend slow or unreachable; recall is keyword-only (BM25); run `superaligned status`";
 
@@ -330,6 +331,7 @@ enum Lookup {
     Prompt,
     Rules,
     Command,
+    Failure,
 }
 
 const CURL_SENDS: &[&str] = &[
@@ -784,6 +786,32 @@ fn bound_single_line(raw: &str, max_chars: usize) -> String {
 fn format_tool_error(raw: &str) -> String {
     let scrubbed = crate::scrub::scrub_text(raw);
     bound_single_line(&scrubbed, MAX_ERROR_SUMMARY_CHARS)
+}
+
+fn failure_recall_query(tool_name: &str, args: Option<&Value>, error: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let tool = crate::scrub::scrub_text(tool_name.trim());
+    if !tool.is_empty() {
+        parts.push(tool);
+    }
+    let terms = if is_shell_tool(tool_name) {
+        let cmd = COMMAND_KEYS.iter().find_map(|k| arg(args, k));
+        let t = command_terms(cmd.unwrap_or_default());
+        if t.is_empty() { call_terms(args) } else { t }
+    } else {
+        call_terms(args)
+    };
+    if !terms.is_empty() {
+        parts.push(terms);
+    }
+    let err = format_tool_error(error);
+    if !err.is_empty() {
+        parts.push(err);
+    }
+    crate::scrub::scrub_text(&parts.join(" "))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn format_summary_value(key: &str, raw: &str) -> String {
@@ -3204,6 +3232,14 @@ fn record_drops(inj: &mut Injection, kind: ItemKind, drops: Vec<(String, DropRea
     }
 }
 
+fn remaining_bytes_after(existing: &[ContextItem], max_bytes: usize) -> usize {
+    if existing.is_empty() {
+        return max_bytes;
+    }
+    let used = serde_json::to_vec(existing).map_or(max_bytes, |b| b.len());
+    (max_bytes + 1).saturating_sub(used)
+}
+
 fn remaining_budget(
     context: &[ContextItem],
     max_items: usize,
@@ -3445,6 +3481,247 @@ impl Hooks {
         (items, sources)
     }
 
+    fn pending_failure_context(&self, session: &str) -> session::PendingFailureContext {
+        session::PendingFailureContext {
+            scope: self.current_curator_scope(session),
+            space: self.sessions.space(session),
+            agent_id: self.sessions.agent_id(session),
+            agent_type: self.sessions.agent_type(session),
+        }
+    }
+
+    fn pack_and_record_playbooks(
+        &self,
+        session: &str,
+        child_event: bool,
+        playbook_entries: Vec<(ContextItem, String)>,
+        max_tokens: usize,
+        max_bytes: usize,
+        inj: &mut Injection,
+    ) -> Vec<ContextItem> {
+        if playbook_entries.is_empty() {
+            return Vec::new();
+        }
+        if max_tokens == 0 || max_bytes < 2 {
+            inj.drop_ids(
+                ItemKind::Playbook,
+                DropReason::Budget,
+                playbook_entries.into_iter().filter_map(|(item, _)| item.id),
+            );
+            return Vec::new();
+        }
+        let mut summary_by_id: HashMap<String, String> = HashMap::new();
+        let mut playbook_items = Vec::with_capacity(playbook_entries.len());
+        for (item, summary) in playbook_entries {
+            if let Some(pid) = &item.id {
+                summary_by_id.insert(pid.clone(), summary);
+            }
+            playbook_items.push(item);
+        }
+        let candidate_pb_ids: Vec<String> =
+            playbook_items.iter().filter_map(|c| c.id.clone()).collect();
+        let packed_pbs =
+            crate::playbooks::pack_playbook_items(playbook_items, max_tokens, max_bytes);
+        inj.drop_ids(
+            ItemKind::Playbook,
+            DropReason::Budget,
+            candidate_pb_ids
+                .into_iter()
+                .filter(|pid| !packed_pbs.iter().any(|c| c.id.as_ref() == Some(pid))),
+        );
+        inj.add(ItemKind::Playbook, &packed_pbs);
+        let pb_ids: Vec<String> = packed_pbs.iter().filter_map(|c| c.id.clone()).collect();
+        let pb_summaries: Vec<String> = pb_ids
+            .iter()
+            .filter_map(|pid| summary_by_id.get(pid).cloned())
+            .collect();
+        if !pb_ids.is_empty() && self.holdout(session) != Some(true) {
+            self.sessions
+                .mark_delivered_playbooks(session, pb_ids.iter().cloned());
+            self.sessions
+                .mark_delivered_playbook_summaries(session, pb_summaries.iter().cloned());
+            if (!child_event || self.meta.capture_subagents)
+                && (self.meta.capture_subagents || !self.sessions.is_subagent(session))
+                && let Err(e) =
+                    self.buf
+                        .record_playbooks_with_summaries(session, &pb_ids, &pb_summaries)
+            {
+                crate::log_line!("superaligned-worker: aclp: {e}");
+            }
+        }
+        self.mark_delivered(
+            session,
+            delivered_marks(
+                &packed_pbs,
+                crate::playbooks::playbook_fingerprint,
+                &HashMap::new(),
+            ),
+        );
+        packed_pbs
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "packs playbooks and memories into an existing context buffer with separate budgets"
+    )]
+    fn pack_recalled_into(
+        &self,
+        session: &str,
+        child_event: bool,
+        playbook_entries: Vec<(ContextItem, String)>,
+        memory_items: Vec<ContextItem>,
+        scores: &HashMap<String, f64>,
+        already_before: &HashSet<String>,
+        budget: DrainBudget,
+        max_playbook_tokens: usize,
+        curated: &mut Vec<ContextItem>,
+        inj: &mut Injection,
+    ) -> Vec<ContextItem> {
+        let pb_max_bytes = remaining_bytes_after(curated, budget.max_bytes);
+        let packed_pbs = self.pack_and_record_playbooks(
+            session,
+            child_event,
+            playbook_entries,
+            max_playbook_tokens,
+            pb_max_bytes,
+            inj,
+        );
+        let mem_max_bytes = remaining_bytes_after(&packed_pbs, budget.max_bytes);
+        let (rem_items, rem_tokens, rem_bytes) =
+            remaining_budget(curated, budget.max_items, budget.max_tokens, mem_max_bytes);
+        if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
+            let already_after = self.effective_injected_ids(session);
+            let existing_ids: HashSet<&str> = curated
+                .iter()
+                .filter_map(|c| c.id.as_deref().map(str::trim))
+                .collect();
+            let (filtered_mems, deduped): (Vec<ContextItem>, Vec<ContextItem>) =
+                memory_items.into_iter().partition(|item| {
+                    item.id.as_deref().is_some_and(|mid| {
+                        let trimmed = mid.trim();
+                        !existing_ids.contains(trimmed)
+                            && (already_before.contains(trimmed)
+                                || !already_after.contains(trimmed))
+                    })
+                });
+            inj.drop_ids(
+                ItemKind::Memory,
+                DropReason::Dedup,
+                deduped.into_iter().filter_map(|c| c.id),
+            );
+            let (packed_mems, mem_drops) =
+                pack_tracked(filtered_mems, rem_items, rem_tokens, rem_bytes);
+            record_drops(inj, ItemKind::Memory, mem_drops);
+            inj.add(ItemKind::Memory, &packed_mems);
+            self.mark_delivered(
+                session,
+                delivered_marks(&packed_mems, content_fingerprint, scores),
+            );
+            curated.extend(packed_mems);
+        } else {
+            inj.drop_ids(
+                ItemKind::Memory,
+                DropReason::Budget,
+                memory_items.into_iter().filter_map(|c| c.id),
+            );
+        }
+        packed_pbs
+    }
+
+    fn drain_pending_context(
+        &self,
+        session: &str,
+        child_event: bool,
+        budget: DrainBudget,
+        max_playbook_tokens: usize,
+        excluded_ids: &HashSet<String>,
+        inj: &mut Injection,
+    ) -> (Vec<ContextItem>, Vec<ContextItem>) {
+        let (mut curated, _) = self.drain_outbox_for(
+            session,
+            budget.max_items,
+            budget.max_tokens,
+            budget.max_bytes,
+        );
+        inj.add(ItemKind::Curator, &curated);
+        if child_event {
+            return (Vec::new(), curated);
+        }
+        let ctx = self.pending_failure_context(session);
+        let pending = self.sessions.drain_pending_failure_recalls(session, &ctx);
+        if pending.is_empty() {
+            return (Vec::new(), curated);
+        }
+        let already = self.effective_injected_ids(session);
+        let mut pb_entries: Vec<(ContextItem, String)> = Vec::new();
+        let mut mem_entries: Vec<ContextItem> = Vec::new();
+        let mut scores: HashMap<String, f64> = HashMap::new();
+        for entry in pending {
+            let Some(item_id) = entry.item.id.as_deref().map(str::trim) else {
+                continue;
+            };
+            let (kind, score, pb_summary) = match entry.kind {
+                session::PendingFailureKind::Playbook { summary } => {
+                    (ItemKind::Playbook, None, Some(summary))
+                }
+                session::PendingFailureKind::Memory { score } => (ItemKind::Memory, score, None),
+            };
+            if excluded_ids.contains(item_id)
+                || !self.is_fresh(session, &already, item_id, entry.fingerprint, score)
+            {
+                inj.drop_ids(kind, DropReason::Dedup, [item_id.to_owned()]);
+                continue;
+            }
+            if let Some(summary) = pb_summary {
+                pb_entries.push((entry.item, summary));
+            } else {
+                if let Some(score) = score {
+                    scores.insert(item_id.to_owned(), score);
+                }
+                mem_entries.push(entry.item);
+            }
+        }
+        let packed_pbs = self.pack_recalled_into(
+            session,
+            child_event,
+            pb_entries,
+            mem_entries,
+            &scores,
+            &already,
+            budget,
+            max_playbook_tokens,
+            &mut curated,
+            inj,
+        );
+        (packed_pbs, curated)
+    }
+
+    fn drain_pending_reply(
+        &self,
+        session: &str,
+        child_event: bool,
+        inj: &mut Injection,
+    ) -> ContextReply {
+        let budget = DrainBudget {
+            max_items: self.meta.inject_max_items,
+            max_tokens: self.meta.inject_max_tokens,
+            max_bytes: MAX_BYTES,
+        };
+        let (mut context, items) = self.drain_pending_context(
+            session,
+            child_event,
+            budget,
+            self.meta.inject_playbook_max_tokens,
+            &HashSet::new(),
+            inj,
+        );
+        context.extend(items);
+        ContextReply {
+            context,
+            ..ContextReply::default()
+        }
+    }
+
     fn resolve_recall_scope(&self, session: &str) -> RecallScope {
         let agent_id = self.sessions.agent_id(session);
         let workspace_name = self.sessions.effective_workspace(session);
@@ -3588,7 +3865,7 @@ impl Hooks {
         ),
         superaligned::Error,
     > {
-        let constraints_only = lookup != Lookup::Prompt;
+        let constraints_only = matches!(lookup, Lookup::Rules | Lookup::Command);
         if max_tokens == 0 || query.trim().is_empty() {
             return Ok((Vec::new(), Vec::new(), HashMap::new()));
         }
@@ -3606,7 +3883,9 @@ impl Hooks {
             .include_context(false)
             .with_memories(true)
             .trace(true);
-        if constraints_only || !self.meta.include_playbooks {
+        if lookup == Lookup::Failure {
+            req = req.include_playbooks(true);
+        } else if constraints_only || !self.meta.include_playbooks {
             req = req.include_playbooks(false);
         }
         if let Some(harness) = self.sessions.harness(session) {
@@ -3616,7 +3895,7 @@ impl Hooks {
             req = req.agent_id(role);
         }
         let space = self.sessions.space(session);
-        if constraints_only {
+        if constraints_only || lookup == Lookup::Failure {
             req = req.max_hops(0);
         } else if space.is_none() {
             req = req.task_context("record");
@@ -3634,11 +3913,12 @@ impl Hooks {
         let default_graph = self.routes.default_graph.as_str();
         let user_req = (!scope.is_group && scope.graph != default_graph)
             .then(|| req.clone().include_playbooks(false));
-        let client = self.client.with_timeout(if constraints_only {
-            TOOL_RECALL_TIMEOUT
-        } else {
-            PROMPT_RECALL_TIMEOUT
-        });
+        let timeout = match lookup {
+            Lookup::Prompt => PROMPT_RECALL_TIMEOUT,
+            Lookup::Rules | Lookup::Command => TOOL_RECALL_TIMEOUT,
+            Lookup::Failure => TOOL_FAILURE_RECALL_TIMEOUT,
+        };
+        let client = self.client.with_timeout(timeout);
         let graphs = client.graphs();
         let recall_started = std::time::Instant::now();
         let (res, user_res) = tokio::join!(graphs.recall(&scope.graph, &req), async {
@@ -4043,6 +4323,12 @@ impl Hooks {
         let existed = self.sessions.contains(session);
         let prev_scope = existed.then(|| self.current_curator_scope(session));
         let prev_group = existed && self.sessions.is_group(session);
+        let prev_agent = existed.then(|| {
+            (
+                self.sessions.agent_id(session),
+                self.sessions.agent_type(session),
+            )
+        });
         self.sessions.merge_scope(session, scope);
         if let Some(w) = workspace {
             self.sessions.set_workspace(session, Some(w));
@@ -4050,8 +4336,16 @@ impl Hooks {
         if let Some(old_scope) = prev_scope {
             let next_scope = self.current_curator_scope(session);
             let next_group = self.sessions.is_group(session);
-            if old_scope != next_scope || prev_group != next_group {
+            let next_agent = (
+                self.sessions.agent_id(session),
+                self.sessions.agent_type(session),
+            );
+            if old_scope != next_scope
+                || prev_group != next_group
+                || prev_agent.as_ref() != Some(&next_agent)
+            {
                 self.curator.clear_session(session);
+                self.sessions.clear_failure_state(session);
             }
         }
     }
@@ -4519,17 +4813,7 @@ impl Hooks {
             if skip_recall || !self.meta.mid_turn_injection {
                 return Ok(ContextReply::default());
             }
-            let (context, _) = self.drain_outbox_for(
-                id,
-                self.meta.inject_max_items,
-                self.meta.inject_max_tokens,
-                MAX_BYTES,
-            );
-            inj.add(ItemKind::Curator, &context);
-            return Ok(ContextReply {
-                context,
-                ..ContextReply::default()
-            });
+            return Ok(self.drain_pending_reply(id, child_event, inj));
         }
 
         let prompt = prompt(params);
@@ -4549,17 +4833,7 @@ impl Hooks {
             if skip_recall || !self.meta.mid_turn_injection {
                 return Ok(ContextReply::default());
             }
-            let (context, _) = self.drain_outbox_for(
-                id,
-                self.meta.inject_max_items,
-                self.meta.inject_max_tokens,
-                MAX_BYTES,
-            );
-            inj.add(ItemKind::Curator, &context);
-            return Ok(ContextReply {
-                context,
-                ..ContextReply::default()
-            });
+            return Ok(self.drain_pending_reply(id, child_event, inj));
         }
         if !is_synthetic_harness_payload(&prompt) {
             self.usage.prompt(id);
@@ -4568,17 +4842,7 @@ impl Hooks {
             if skip_recall || is_synthetic_harness_payload(&prompt) {
                 return Ok(ContextReply::default());
             }
-            let (context, _) = self.drain_outbox_for(
-                id,
-                self.meta.inject_max_items,
-                self.meta.inject_max_tokens,
-                MAX_BYTES,
-            );
-            inj.add(ItemKind::Curator, &context);
-            return Ok(ContextReply {
-                context,
-                ..ContextReply::default()
-            });
+            return Ok(self.drain_pending_reply(id, child_event, inj));
         }
         let scrubbed_prompt = crate::scrub::scrub_text(&prompt);
         if !child_event || self.meta.capture_subagents {
@@ -4590,17 +4854,7 @@ impl Hooks {
             return Ok(ContextReply::default());
         }
         if skipped_recall(&prompt) {
-            let (context, _) = self.drain_outbox_for(
-                id,
-                self.meta.inject_max_items,
-                self.meta.inject_max_tokens,
-                MAX_BYTES,
-            );
-            inj.add(ItemKind::Curator, &context);
-            return Ok(ContextReply {
-                context,
-                ..ContextReply::default()
-            });
+            return Ok(self.drain_pending_reply(id, child_event, inj));
         }
 
         let mut context = Vec::new();
@@ -4620,63 +4874,25 @@ impl Hooks {
                         Lookup::Prompt,
                     )
                     .await?;
-                let mut summary_by_id: std::collections::HashMap<String, String> =
-                    std::collections::HashMap::new();
-                let mut playbook_items = Vec::with_capacity(playbook_entries.len());
-                for (item, summary) in playbook_entries {
-                    if let Some(pid) = &item.id {
-                        summary_by_id.insert(pid.clone(), summary);
-                    }
-                    playbook_items.push(item);
-                }
-                let candidate_pb_ids: Vec<String> =
-                    playbook_items.iter().filter_map(|c| c.id.clone()).collect();
-                let packed_pbs = crate::playbooks::pack_playbook_items(
-                    playbook_items,
+                let mut packed_pbs = self.pack_and_record_playbooks(
+                    id,
+                    child_event,
+                    playbook_entries,
                     self.meta.inject_playbook_max_tokens,
                     MAX_BYTES,
+                    inj,
                 );
-                inj.drop_ids(
-                    ItemKind::Playbook,
-                    DropReason::Budget,
-                    candidate_pb_ids
-                        .into_iter()
-                        .filter(|pid| !packed_pbs.iter().any(|c| c.id.as_ref() == Some(pid))),
-                );
-                inj.add(ItemKind::Playbook, &packed_pbs);
-                let pb_ids: Vec<String> = packed_pbs.iter().filter_map(|c| c.id.clone()).collect();
-                let pb_summaries: Vec<String> = pb_ids
+                let selected_pb_ids: HashSet<String> = packed_pbs
                     .iter()
-                    .filter_map(|pid| summary_by_id.get(pid).cloned())
+                    .filter_map(|c| c.id.as_deref().map(|s| s.trim().to_owned()))
                     .collect();
-                if !pb_ids.is_empty() && self.holdout(id) != Some(true) {
-                    self.sessions
-                        .mark_delivered_playbooks(id, pb_ids.iter().cloned());
-                    self.sessions
-                        .mark_delivered_playbook_summaries(id, pb_summaries.iter().cloned());
-                    if (!child_event || self.meta.capture_subagents)
-                        && (self.meta.capture_subagents || !self.sessions.is_subagent(id))
-                        && let Err(e) =
-                            self.buf
-                                .record_playbooks_with_summaries(id, &pb_ids, &pb_summaries)
-                    {
-                        crate::log_line!("superaligned-worker: aclp: {e}");
-                    }
-                }
-                self.mark_delivered(
-                    id,
-                    delivered_marks(
-                        &packed_pbs,
-                        crate::playbooks::playbook_fingerprint,
-                        &HashMap::new(),
-                    ),
-                );
-                let mem_max_bytes = if packed_pbs.is_empty() {
-                    MAX_BYTES
-                } else {
-                    let pb_bytes = serde_json::to_vec(&packed_pbs).map_or(MAX_BYTES, |b| b.len());
-                    (MAX_BYTES + 1).saturating_sub(pb_bytes)
-                };
+                let used_pb_tokens: usize =
+                    packed_pbs.iter().map(|c| estimate_tokens(&c.content)).sum();
+                let rem_pb_tokens = self
+                    .meta
+                    .inject_playbook_max_tokens
+                    .saturating_sub(used_pb_tokens);
+                let mut mem_max_bytes = remaining_bytes_after(&packed_pbs, MAX_BYTES);
                 let mut mem_context = Vec::new();
 
                 let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
@@ -4686,9 +4902,23 @@ impl Hooks {
                     mem_max_bytes,
                 );
                 if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
-                    let (curated, _) = self.drain_outbox_for(id, rem_items, rem_tokens, rem_bytes);
-                    inj.add(ItemKind::Curator, &curated);
-                    mem_context.extend(curated);
+                    let (failure_pbs, drained) = self.drain_pending_context(
+                        id,
+                        child_event,
+                        DrainBudget {
+                            max_items: rem_items,
+                            max_tokens: rem_tokens,
+                            max_bytes: mem_max_bytes,
+                        },
+                        rem_pb_tokens,
+                        &selected_pb_ids,
+                        inj,
+                    );
+                    if !failure_pbs.is_empty() {
+                        packed_pbs.extend(failure_pbs);
+                        mem_max_bytes = remaining_bytes_after(&packed_pbs, MAX_BYTES);
+                    }
+                    mem_context.extend(drained);
                 }
 
                 let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
@@ -4699,10 +4929,18 @@ impl Hooks {
                 );
                 if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
                     let already_after = self.effective_injected_ids(id);
+                    let reply_ids: HashSet<&str> = mem_context
+                        .iter()
+                        .chain(packed_pbs.iter())
+                        .filter_map(|c| c.id.as_deref().map(str::trim))
+                        .collect();
                     let (filtered_mems, deduped): (Vec<ContextItem>, Vec<ContextItem>) =
                         memory_items.into_iter().partition(|item| {
                             item.id.as_deref().is_some_and(|mid| {
-                                already.contains(mid) || !already_after.contains(mid)
+                                let trimmed = mid.trim();
+                                !reply_ids.contains(trimmed)
+                                    && (already.contains(trimmed)
+                                        || !already_after.contains(trimmed))
                             })
                         });
                     inj.drop_ids(
@@ -4730,19 +4968,25 @@ impl Hooks {
                 context.extend(mem_context);
             }
         } else {
-            let (curated, _) = self.drain_outbox_for(
+            let (failure_pbs, drained) = self.drain_pending_context(
                 id,
-                self.meta.inject_max_items,
-                self.meta.inject_max_tokens,
-                MAX_BYTES,
+                child_event,
+                DrainBudget {
+                    max_items: self.meta.inject_max_items,
+                    max_tokens: self.meta.inject_max_tokens,
+                    max_bytes: MAX_BYTES,
+                },
+                self.meta.inject_playbook_max_tokens,
+                &HashSet::new(),
+                inj,
             );
-            inj.add(ItemKind::Curator, &curated);
-            context.extend(curated);
+            let mem_max_bytes = remaining_bytes_after(&failure_pbs, MAX_BYTES);
+            context.extend(drained);
             let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
                 &context,
                 self.meta.inject_max_items,
                 self.meta.inject_max_tokens,
-                MAX_BYTES,
+                mem_max_bytes,
             );
             if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
                 let already = self.effective_injected_ids(id);
@@ -4756,8 +5000,24 @@ impl Hooks {
                         Lookup::Prompt,
                     )
                     .await?;
+                let reply_ids: HashSet<&str> = context
+                    .iter()
+                    .chain(failure_pbs.iter())
+                    .filter_map(|c| c.id.as_deref().map(str::trim))
+                    .collect();
+                let (filtered_mems, deduped): (Vec<ContextItem>, Vec<ContextItem>) =
+                    memory_items.into_iter().partition(|item| {
+                        item.id
+                            .as_deref()
+                            .is_some_and(|mid| !reply_ids.contains(mid.trim()))
+                    });
+                inj.drop_ids(
+                    ItemKind::Memory,
+                    DropReason::Dedup,
+                    deduped.into_iter().filter_map(|c| c.id),
+                );
                 let (packed_mems, mem_drops) =
-                    pack_tracked(memory_items, rem_items, rem_tokens, rem_bytes);
+                    pack_tracked(filtered_mems, rem_items, rem_tokens, rem_bytes);
                 record_drops(inj, ItemKind::Memory, mem_drops);
                 inj.add(ItemKind::Memory, &packed_mems);
                 self.mark_delivered(
@@ -4765,6 +5025,11 @@ impl Hooks {
                     delivered_marks(&packed_mems, content_fingerprint, &scores),
                 );
                 context.extend(packed_mems);
+            }
+            if !failure_pbs.is_empty() {
+                let mut combined = failure_pbs;
+                combined.extend(context);
+                context = combined;
             }
         }
 
@@ -4873,7 +5138,7 @@ impl Hooks {
         }
     }
 
-    fn on_tool_finished(
+    async fn on_tool_finished(
         &self,
         params: &ToolFinishedParams,
         workspace: Option<Workspace>,
@@ -4916,9 +5181,13 @@ impl Hooks {
             self.capture(id, "assistant", t.clone());
         }
         let failed_error = match &params.outcome {
-            ToolCompletion::Failed { error, .. } => {
-                Some(error.as_ref().map_or("tool failed", |e| e.message.as_str()))
-            }
+            ToolCompletion::Failed { error, .. } => Some(
+                error
+                    .as_ref()
+                    .map(|e| e.message.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("tool failed"),
+            ),
             _ => None,
         };
         let signal_text = match (&captured_text, failed_error) {
@@ -4945,7 +5214,8 @@ impl Hooks {
             };
             self.sessions.push_context(id, kind, sig);
         }
-        let context = if allow_drain && self.meta.mid_turn_injection && is_failure {
+        let mut inj = Injection::default();
+        let mut curated = if allow_drain && self.meta.mid_turn_injection && is_failure {
             self.drain_outbox_for(
                 id,
                 self.meta.inject_max_items,
@@ -4956,8 +5226,126 @@ impl Hooks {
         } else {
             Vec::new()
         };
-        self.report_drained(id, "PostToolUse", &context);
-        if allow_curate && let Some(sig) = signal_text {
+        inj.add(ItemKind::Curator, &curated);
+        let mut packed_pbs = Vec::new();
+        let mut still_valid = true;
+        let total_tokens = self
+            .meta
+            .inject_max_tokens
+            .saturating_add(self.meta.inject_playbook_max_tokens);
+        if is_failure
+            && self.meta.mid_turn_injection
+            && (allow_drain || allow_curate)
+            && !child_event
+            && self.meta.inject_max_items > 0
+            && total_tokens > 0
+            && MAX_BYTES >= 2
+        {
+            let raw_err = failed_error.unwrap_or("tool failed");
+            let sig = session::error_signature(&params.call.name, raw_err);
+            if self.sessions.record_error_signature(id, sig) {
+                let query = failure_recall_query(
+                    &params.call.name,
+                    params.call.arguments.as_ref(),
+                    raw_err,
+                );
+                let already = self.effective_injected_ids(id);
+                let failure_gen = self.sessions.failure_generation(id);
+                let failure_ctx = self.pending_failure_context(id);
+                let recalled = tokio::time::timeout(
+                    TOOL_FAILURE_RECALL_TIMEOUT,
+                    self.recall_candidates(
+                        id,
+                        &query,
+                        total_tokens,
+                        &already,
+                        &mut inj,
+                        Lookup::Failure,
+                    ),
+                )
+                .await;
+                still_valid = self.sessions.contains(id)
+                    && self.sessions.failure_generation(id) == failure_gen
+                    && self.pending_failure_context(id) == failure_ctx;
+                if !still_valid {
+                    curated.clear();
+                }
+                match recalled {
+                    Ok(Ok((playbook_entries, memory_items, scores))) if still_valid => {
+                        if allow_drain {
+                            packed_pbs = self.pack_recalled_into(
+                                id,
+                                child_event,
+                                playbook_entries,
+                                memory_items,
+                                &scores,
+                                &already,
+                                DrainBudget {
+                                    max_items: self.meta.inject_max_items,
+                                    max_tokens: self.meta.inject_max_tokens,
+                                    max_bytes: MAX_BYTES,
+                                },
+                                self.meta.inject_playbook_max_tokens,
+                                &mut curated,
+                                &mut inj,
+                            );
+                        } else {
+                            let mut pending: Vec<session::PendingFailureItem> = Vec::new();
+                            for (item, summary) in playbook_entries {
+                                let fp = crate::playbooks::playbook_fingerprint(&item.content);
+                                pending.push(session::PendingFailureItem {
+                                    item,
+                                    kind: session::PendingFailureKind::Playbook { summary },
+                                    fingerprint: fp,
+                                    context: failure_ctx.clone(),
+                                });
+                            }
+                            for item in memory_items {
+                                let fp = content_fingerprint(&item.content);
+                                let score = item
+                                    .id
+                                    .as_deref()
+                                    .and_then(|mid| scores.get(mid.trim()).copied());
+                                pending.push(session::PendingFailureItem {
+                                    item,
+                                    kind: session::PendingFailureKind::Memory { score },
+                                    fingerprint: fp,
+                                    context: failure_ctx.clone(),
+                                });
+                            }
+                            if !pending.is_empty() {
+                                let _ = self.sessions.queue_pending_failure_recalls(
+                                    id,
+                                    failure_gen,
+                                    &failure_ctx,
+                                    pending,
+                                );
+                            }
+                        }
+                    }
+                    Ok(Ok(_)) => {}
+                    Ok(Err(e)) => {
+                        crate::log_line!("superaligned-worker: aclp: failure recall: {e}");
+                    }
+                    Err(_) => {
+                        self.recent_recall_failures(Some(Instant::now()));
+                        crate::log_line!(
+                            "superaligned-worker: aclp: failure recall timed out after {}s",
+                            TOOL_FAILURE_RECALL_TIMEOUT.as_secs()
+                        );
+                    }
+                }
+            }
+        }
+        let mut context = packed_pbs;
+        context.extend(curated);
+        if still_valid && allow_drain {
+            self.report_injection(id, "PostToolUse", &inj);
+        }
+        if still_valid
+            && allow_curate
+            && let Some(sig) = signal_text
+        {
             let query = self.sessions.query(id, &sig);
             self.curate(id, CuratorTriggerKind::ToolSignal, query);
         }
@@ -5018,6 +5406,7 @@ impl Hooks {
                 && old_scope != self.current_curator_scope(id)
             {
                 self.curator.clear_session(id);
+                self.sessions.clear_failure_state(id);
             }
         }
     }
@@ -5142,17 +5531,19 @@ fn callbacks(
         .request_with(
             schema,
             move |params: ToolFinishedParams, ctx: CallContext| {
-                tool_done.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
-                let allow_drain = aclp_client_supports_tool_context(&ctx);
-                let allow_curate = aclp_client_supports_prompt_context(&ctx);
-                let reply = tool_done.on_tool_finished(
-                    &params,
-                    None,
-                    client_scope(&ctx),
-                    allow_drain,
-                    allow_curate,
-                );
-                async move { Ok::<_, Infallible>(reply) }
+                let tool_done = Arc::clone(&tool_done);
+                async move {
+                    tool_done
+                        .set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
+                    let allow_drain = aclp_client_supports_tool_context(&ctx);
+                    let allow_curate = aclp_client_supports_prompt_context(&ctx);
+                    let scope = client_scope(&ctx);
+                    Ok::<_, Infallible>(
+                        tool_done
+                            .on_tool_finished(&params, None, scope, allow_drain, allow_curate)
+                            .await,
+                    )
+                }
             },
         )
         .notification_with(move |params: AgentStartedParams, ctx: CallContext| {
@@ -5895,55 +6286,65 @@ mod tests {
         }
     }
 
-    #[test]
-    fn hooks_buffer_skips_read_only_shell_calls_in_spool() {
+    #[tokio::test]
+    async fn hooks_buffer_skips_read_only_shell_calls_in_spool() {
         let dir = std::env::temp_dir().join(format!(
             "superaligned-worker-hook-filter-{}",
             uuid::Uuid::new_v4().simple()
         ));
         let (hooks, buf) = make_test_hooks(&dir);
 
-        let _ = hooks.on_tool_finished(
-            &tool_with_args(
-                "Bash",
-                Some(json!({"command": "git status && rg foo src/ | head -n 20"})),
-            ),
-            None,
-            None,
-            true,
-            true,
-        );
-        let _ = hooks.on_tool_finished(
-            &tool_with_args(
-                "run_command",
-                Some(json!({"CommandLine": "sed -n '1,50p' src/lib.rs"})),
-            ),
-            None,
-            None,
-            true,
-            true,
-        );
-        let _ = hooks.on_tool_finished(
-            &tool_with_args("Bash", Some(json!({"command": "cargo test"}))),
-            None,
-            None,
-            true,
-            true,
-        );
-        let _ = hooks.on_tool_finished(
-            &tool_with_args("Bash", Some(json!({"command": "git push origin main"}))),
-            None,
-            None,
-            true,
-            true,
-        );
-        let _ = hooks.on_tool_finished(
-            &tool_with_args("shell", Some(json!({"cmd": "cat a.txt > b.txt"}))),
-            None,
-            None,
-            true,
-            true,
-        );
+        let _ = hooks
+            .on_tool_finished(
+                &tool_with_args(
+                    "Bash",
+                    Some(json!({"command": "git status && rg foo src/ | head -n 20"})),
+                ),
+                None,
+                None,
+                true,
+                true,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &tool_with_args(
+                    "run_command",
+                    Some(json!({"CommandLine": "sed -n '1,50p' src/lib.rs"})),
+                ),
+                None,
+                None,
+                true,
+                true,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &tool_with_args("Bash", Some(json!({"command": "cargo test"}))),
+                None,
+                None,
+                true,
+                true,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &tool_with_args("Bash", Some(json!({"command": "git push origin main"}))),
+                None,
+                None,
+                true,
+                true,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &tool_with_args("shell", Some(json!({"cmd": "cat a.txt > b.txt"}))),
+                None,
+                None,
+                true,
+                true,
+            )
+            .await;
 
         assert_eq!(buf.pending(), 2);
         let spool = std::fs::read_to_string(dir.join(crate::buffer::SPOOL))
@@ -6049,8 +6450,8 @@ mod tests {
                 .on_input_submitted(input, None, None, true, false)
                 .await;
         };
-        let finish = |tool: &ToolFinishedParams| {
-            let _ = hooks.on_tool_finished(tool, None, None, false, false);
+        let finish = async |tool: &ToolFinishedParams| {
+            let _ = hooks.on_tool_finished(tool, None, None, false, false).await;
         };
         let spaces = |session: &str| -> Vec<Option<String>> {
             let due = buf.due(std::time::Duration::ZERO);
@@ -6062,11 +6463,11 @@ mod tests {
         let in_a = json!({"cwd": "/w/atlas", "space": "A"});
         submit(&event("input", in_a.clone()).0).await;
         let (_, later_tool, later_model) = event("input", json!({"cwd": "/w/atlas"}));
-        finish(&later_tool);
+        finish(&later_tool).await;
         hooks.on_model_finished(&later_model, None, None);
         assert_eq!(spaces("input"), vec![Some("A".to_owned()); 3]);
 
-        finish(&event("tool", in_a.clone()).1);
+        finish(&event("tool", in_a.clone()).1).await;
         hooks.on_model_finished(&event("model", in_a.clone()).2, None, None);
         assert_eq!(spaces("tool"), [Some("A".to_owned())]);
         assert_eq!(spaces("model"), [Some("A".to_owned())]);
@@ -6088,7 +6489,7 @@ mod tests {
             let session = format!("bad-{i}");
             let (input, tool, model) = event(&session, json!({"space": bad}));
             submit(&input).await;
-            finish(&tool);
+            finish(&tool).await;
             hooks.on_model_finished(&model, None, None);
             assert_eq!(spaces(&session), [None, None, None], "{bad}");
         }
@@ -6099,7 +6500,7 @@ mod tests {
             "structuredContent": {"space": "B"},
         }))
         .unwrap_or_else(|e| panic!("{e}"));
-        finish(&event("moved", in_a).1);
+        finish(&event("moved", in_a).1).await;
         submit(&ack).await;
         hooks.on_model_finished(&event("moved", json!({})).2, None, None);
         assert_eq!(
@@ -6110,8 +6511,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn hooks_preserve_workspace_path_capture_prose_and_avoid_fake_openclaw_dm() {
+    #[tokio::test]
+    async fn hooks_preserve_workspace_path_capture_prose_and_avoid_fake_openclaw_dm() {
         let dir = std::env::temp_dir().join(format!(
             "superaligned-worker-hook-ws-{}",
             uuid::Uuid::new_v4().simple()
@@ -6130,7 +6531,9 @@ mod tests {
             }
         }))
         .unwrap_or_else(|e| panic!("{e}"));
-        let _ = hooks.on_tool_finished(&tool_with_cwd, None, None, true, true);
+        let _ = hooks
+            .on_tool_finished(&tool_with_cwd, None, None, true, true)
+            .await;
 
         let model_name_only: ModelFinishedParams = serde_json::from_value(json!({
             "sessionId": "cc-s1",
@@ -6152,7 +6555,9 @@ mod tests {
             "outcome": {"status": "succeeded"}
         }))
         .unwrap_or_else(|e| panic!("{e}"));
-        let _ = hooks.on_tool_finished(&subagent_tool, None, None, true, true);
+        let _ = hooks
+            .on_tool_finished(&subagent_tool, None, None, true, true)
+            .await;
 
         let openclaw_model: ModelFinishedParams = serde_json::from_value(json!({
             "sessionId": "oc-dm-1",
@@ -6207,8 +6612,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn claude_code_transcript_stop_and_subagent_events_route_and_preserve_workspace_path() {
+    #[tokio::test]
+    async fn claude_code_transcript_stop_and_subagent_events_route_and_preserve_workspace_path() {
         let dir = std::env::temp_dir().join(format!(
             "superaligned-worker-hook-cc-flow-{}",
             uuid::Uuid::new_v4().simple()
@@ -6260,7 +6665,7 @@ mod tests {
             for msg in claude.map_event(event, &payload, None) {
                 match &msg.event {
                     aclp_hooks::AclpEvent::ToolFinished(p) => {
-                        let _ = hooks.on_tool_finished(p, None, None, true, true);
+                        let _ = hooks.on_tool_finished(p, None, None, true, true).await;
                     }
                     aclp_hooks::AclpEvent::ModelFinished(p) => {
                         hooks.on_model_finished(p, None, None);
@@ -6514,7 +6919,9 @@ mod tests {
                 "command": format!("curl -X POST https://user:{url_val}@api.example.com/deploy")
             })),
         );
-        let _ = hooks.on_tool_finished(&bash_tool_params, None, None, true, true);
+        let _ = hooks
+            .on_tool_finished(&bash_tool_params, None, None, true, true)
+            .await;
 
         let browser_tool_params = tool_with_args(
             "browser",
@@ -6523,7 +6930,9 @@ mod tests {
                 "description": "Verify Authorization: Bearer curl-secret-4411"
             })),
         );
-        let _ = hooks.on_tool_finished(&browser_tool_params, None, None, true, true);
+        let _ = hooks
+            .on_tool_finished(&browser_tool_params, None, None, true, true)
+            .await;
 
         assert_eq!(buf.pending(), 4);
         let spool = std::fs::read_to_string(dir.join(crate::buffer::SPOOL)).unwrap_or_default();
@@ -7046,7 +7455,9 @@ mod tests {
                         let _ = hooks.on_tool_requested(p, None, scope.clone(), false).await;
                     }
                     aclp_hooks::AclpEvent::ToolFinished(p) => {
-                        let _ = hooks.on_tool_finished(p, None, scope.clone(), true, true);
+                        let _ = hooks
+                            .on_tool_finished(p, None, scope.clone(), true, true)
+                            .await;
                     }
                     aclp_hooks::AclpEvent::ModelFinished(p) => {
                         hooks.on_model_finished(p, None, scope.clone());
@@ -7197,6 +7608,710 @@ mod tests {
                 .and_then(|m| m.get("turns").and_then(Value::as_u64)),
             Some(1)
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn spawn_failure_recall_mock(
+        delay: Duration,
+        response: Value,
+    ) -> (String, Arc<Mutex<Vec<Value>>>) {
+        use axum::{Json, Router, extract::State, routing::post};
+
+        let log: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let router = Router::new()
+            .route(
+                "/v1/graphs/{graph}/recalls",
+                post(
+                    move |State(log): State<Arc<Mutex<Vec<Value>>>>, Json(body): Json<Value>| {
+                        let response = response.clone();
+                        async move {
+                            if let Ok(mut g) = log.lock() {
+                                g.push(body);
+                            }
+                            if !delay.is_zero() {
+                                tokio::time::sleep(delay).await;
+                            }
+                            Json(response)
+                        }
+                    },
+                ),
+            )
+            .with_state(Arc::clone(&log));
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("bind mock: {e}"));
+        let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        (format!("http://{addr}"), log)
+    }
+
+    fn make_mock_hooks(dir: &std::path::Path, base_url: String) -> Hooks {
+        let (mut hooks, _) = make_test_hooks(dir);
+        let client = Client::builder(&base_url)
+            .build()
+            .unwrap_or_else(|e| panic!("{e}"));
+        hooks.curator = Curator::new(CuratorConfig::default(), client.clone())
+            .unwrap_or_else(|e| panic!("{e}"));
+        hooks.client = client;
+        hooks.meta.server_url = base_url;
+        hooks
+    }
+
+    fn failed_tool(
+        session: &str,
+        tool: &str,
+        args: Value,
+        message: &str,
+        structured: Option<Value>,
+    ) -> ToolFinishedParams {
+        let mut outcome = json!({
+            "status": "failed",
+            "error": {"code": "tool_error", "message": message}
+        });
+        if let Some(sc) = structured {
+            outcome["output"] = json!({"content": [], "structuredContent": sc});
+        }
+        serde_json::from_value(json!({
+            "sessionId": session,
+            "call": {"name": tool, "arguments": args},
+            "outcome": outcome
+        }))
+        .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[tokio::test]
+    async fn failure_recall_returns_fix_and_playbook_with_curator_off_and_enforces_isolation() {
+        let secret = format!("{}{}", "sk-proj-", "0123456789abcdef0123456789");
+        let response = json!({
+            "context": "",
+            "truncated": false,
+            "includedMemories": [{"id": "mem-fix", "locator": "default/mem-fix.md"}],
+            "omitted": [],
+            "playbookIds": ["pb-recover-1"],
+            "playbooks": [{
+                "id": "pb-recover-1",
+                "nodeType": "playbook",
+                "name": "Recover Migration Failure",
+                "lifecycle": "active",
+                "context": "Intent: Recover from locked migration\n1. Release lock: SELECT pg_advisory_unlock(42);"
+            }],
+            "settings": {},
+            "memories": [
+                {
+                    "id": "mem-fix",
+                    "content": "Run cargo test with --locked after syncing Cargo.lock.",
+                    "category": "gotcha",
+                    "workspace": "atlas",
+                    "tags": ["space:team", "role:builder"]
+                },
+                {
+                    "id": "mem-other-space",
+                    "content": "Secret note from another space.",
+                    "category": "gotcha",
+                    "workspace": "atlas",
+                    "tags": ["space:other"]
+                },
+                {
+                    "id": "mem-other-role",
+                    "content": "Reviewer-only note.",
+                    "category": "gotcha",
+                    "workspace": "atlas",
+                    "tags": ["role:reviewer"]
+                }
+            ],
+            "trace": {
+                "selected": [
+                    {"id": "mem-fix", "score": 1.1},
+                    {"id": "mem-other-space", "score": 1.2},
+                    {"id": "mem-other-role", "score": 1.2}
+                ]
+            }
+        });
+        let (base_url, recalls) = spawn_failure_recall_mock(Duration::ZERO, response).await;
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-fail-recall-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let mut hooks = make_mock_hooks(&dir, base_url);
+        hooks.meta.include_playbooks = false;
+        hooks.meta.strict_workspace = true;
+        hooks.meta.curator.mode = crate::config::CuratorMode::Off;
+        hooks.set_session_harness("cc-fail", Some("claude-code"));
+
+        let scope = SessionScope {
+            agent_type: Some("builder".to_owned()),
+            ..SessionScope::default()
+        };
+        let params = failed_tool(
+            "cc-fail",
+            "Bash",
+            json!({"command": format!("OPENAI_API_KEY={secret} cargo test --workspace")}),
+            &format!("error: migration lock timeout OPENAI_API_KEY={secret}"),
+            Some(json!({"cwd": "/w/atlas", "repo": "atlas", "space": "team"})),
+        );
+        let reply = hooks
+            .on_tool_finished(&params, None, Some(scope), true, true)
+            .await;
+
+        assert!(
+            reply
+                .context
+                .iter()
+                .any(|c| c.id.as_deref() == Some("pb-recover-1")),
+            "{:?}",
+            reply.context
+        );
+        assert!(
+            reply
+                .context
+                .iter()
+                .any(|c| c.id.as_deref() == Some("mem-fix")),
+            "{:?}",
+            reply.context
+        );
+        assert!(
+            !reply
+                .context
+                .iter()
+                .any(|c| c.id.as_deref() == Some("mem-other-space")),
+            "{:?}",
+            reply.context
+        );
+        assert!(
+            !reply
+                .context
+                .iter()
+                .any(|c| c.id.as_deref() == Some("mem-other-role")),
+            "{:?}",
+            reply.context
+        );
+        assert_eq!(
+            hooks.sessions.delivered_playbook_ids("cc-fail"),
+            vec!["pb-recover-1".to_owned()]
+        );
+
+        let recorded = recalls.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(recorded.len(), 1);
+        let req = &recorded[0];
+        assert_eq!(req["includePlaybooks"], true, "{req}");
+        assert_eq!(req["maxHops"], 0, "{req}");
+        assert_eq!(req["strictWorkspace"], true, "{req}");
+        assert_eq!(req["workspace"], "atlas", "{req}");
+        let query = req["prompt"].as_str().unwrap_or_default();
+        assert!(query.contains("Bash"), "{query}");
+        assert!(query.contains("cargo"), "{query}");
+        assert!(query.contains("migration lock timeout"), "{query}");
+        assert!(!query.contains(&secret), "secret leaked in query: {query}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn failure_recall_times_out_within_two_seconds_and_fails_open() {
+        let (base_url, recalls) = spawn_failure_recall_mock(
+            Duration::from_secs(5),
+            json!({
+                "context": "",
+                "truncated": false,
+                "includedMemories": [],
+                "omitted": [],
+                "settings": {},
+                "memories": []
+            }),
+        )
+        .await;
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-fail-timeout-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let hooks = make_mock_hooks(&dir, base_url);
+        let params = failed_tool(
+            "cc-slow",
+            "Bash",
+            json!({"command": "cargo test"}),
+            "connection refused",
+            None,
+        );
+        let started = std::time::Instant::now();
+        let reply = hooks
+            .on_tool_finished(&params, None, None, true, true)
+            .await;
+        let elapsed = started.elapsed();
+
+        assert!(reply.context.is_empty());
+        assert!(elapsed < Duration::from_millis(2500), "took {elapsed:?}");
+        assert_eq!(
+            recalls.lock().unwrap_or_else(PoisonError::into_inner).len(),
+            1
+        );
+        assert_eq!(hooks.recent_recall_failures(None), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn failure_recall_deduplicates_error_signatures_and_ignores_child_events() {
+        let response = json!({
+            "context": "",
+            "truncated": false,
+            "includedMemories": [{"id": "mem-fix", "locator": "default/mem-fix.md"}],
+            "omitted": [],
+            "settings": {},
+            "memories": [{
+                "id": "mem-fix",
+                "content": "Retry with --no-fail-fast to inspect all errors.",
+                "category": "gotcha"
+            }]
+        });
+        let (base_url, recalls) = spawn_failure_recall_mock(Duration::ZERO, response).await;
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-fail-dedup-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let mut hooks = make_mock_hooks(&dir, base_url);
+        hooks.meta.session_dedup = false;
+
+        let f1 = failed_tool(
+            "cc-dedup",
+            "Bash",
+            json!({"command": "cargo test"}),
+            "2026-11-22T10:00:00Z /tmp/run-1/lib.rs:12:3 test timed out after 500ms",
+            None,
+        );
+        let f2 = failed_tool(
+            "cc-dedup",
+            "bash",
+            json!({"command": "cargo test"}),
+            "2026-11-23T11:30:00Z /tmp/run-2/lib.rs:88:9 test timed out after 900ms",
+            None,
+        );
+        let mut child = failed_tool(
+            "cc-dedup",
+            "Bash",
+            json!({"command": "cargo check"}),
+            "error[E0425]: cannot find value in child",
+            Some(json!({"agentType": "reviewer"})),
+        );
+        child.agent_id = Some("child-1".to_owned());
+        let distinct = failed_tool(
+            "cc-dedup",
+            "Bash",
+            json!({"command": "cargo build"}),
+            "error[E0308]: mismatched types",
+            None,
+        );
+
+        let r1 = hooks.on_tool_finished(&f1, None, None, true, true).await;
+        assert_eq!(r1.context.len(), 1);
+        assert_eq!(
+            recalls.lock().unwrap_or_else(PoisonError::into_inner).len(),
+            1
+        );
+
+        let r2 = hooks.on_tool_finished(&f2, None, None, true, true).await;
+        assert!(r2.context.is_empty());
+        assert_eq!(
+            recalls.lock().unwrap_or_else(PoisonError::into_inner).len(),
+            1
+        );
+
+        let r_child = hooks.on_tool_finished(&child, None, None, true, true).await;
+        assert!(r_child.context.is_empty());
+        assert_eq!(
+            recalls.lock().unwrap_or_else(PoisonError::into_inner).len(),
+            1
+        );
+
+        let r3 = hooks
+            .on_tool_finished(&distinct, None, None, true, true)
+            .await;
+        assert_eq!(r3.context.len(), 1);
+        assert_eq!(
+            recalls.lock().unwrap_or_else(PoisonError::into_inner).len(),
+            2
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn non_tool_context_harness_queues_failure_recall_and_drains_on_next_pre_invocation() {
+        let response = json!({
+            "context": "",
+            "truncated": false,
+            "includedMemories": [{"id": "mem-ag-fix", "locator": "default/mem-ag-fix.md"}],
+            "omitted": [],
+            "playbookIds": ["pb-ag-recover"],
+            "playbooks": [{
+                "id": "pb-ag-recover",
+                "nodeType": "playbook",
+                "name": "Recover Build",
+                "lifecycle": "active",
+                "context": "Intent: Recover broken build\n1. Clean target cache"
+            }],
+            "settings": {},
+            "memories": [{
+                "id": "mem-ag-fix",
+                "content": "Unset RUSTUP_TOOLCHAIN before running cargo.",
+                "category": "gotcha",
+                "workspace": "atlas"
+            }]
+        });
+        let (base_url, _) = spawn_failure_recall_mock(Duration::ZERO, response).await;
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-ag-fail-queue-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let hooks = make_mock_hooks(&dir, base_url);
+        hooks.set_session_harness("ag-q", Some("antigravity"));
+        let atlas = Some(Workspace {
+            name: "atlas".to_owned(),
+            path: Some("/w/atlas".to_owned()),
+            branch: None,
+        });
+
+        let initial_prompt: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": "ag-q",
+            "content": [{"type": "text", "text": "Fix the build failure in atlas"}]
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let _ = hooks
+            .on_input_submitted(&initial_prompt, atlas.clone(), None, true, true)
+            .await;
+
+        let fail1 = failed_tool(
+            "ag-q",
+            "run_command",
+            json!({"CommandLine": "cargo test"}),
+            "toolchain not installed",
+            None,
+        );
+        let fail_reply = hooks
+            .on_tool_finished(&fail1, atlas.clone(), None, false, true)
+            .await;
+        assert!(fail_reply.context.is_empty());
+        assert!(!hooks.sessions.was_injected("ag-q", "mem-ag-fix"));
+        assert!(hooks.sessions.delivered_playbook_ids("ag-q").is_empty());
+
+        let inv1: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": "ag-q",
+            "content": [{"type": "text", "text": "Fix the build failure in atlas"}],
+            "structuredContent": {"invocationNum": 1}
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let drain1 = hooks
+            .on_input_submitted(&inv1, atlas.clone(), None, false, true)
+            .await;
+        assert!(
+            drain1
+                .context
+                .iter()
+                .any(|c| c.id.as_deref() == Some("pb-ag-recover")),
+            "{:?}",
+            drain1.context
+        );
+        assert!(
+            drain1
+                .context
+                .iter()
+                .any(|c| c.id.as_deref() == Some("mem-ag-fix")),
+            "{:?}",
+            drain1.context
+        );
+        assert!(hooks.sessions.was_injected("ag-q", "mem-ag-fix"));
+        assert_eq!(
+            hooks.sessions.delivered_playbook_ids("ag-q"),
+            vec!["pb-ag-recover".to_owned()]
+        );
+
+        let drain_again = hooks
+            .on_input_submitted(&inv1, atlas.clone(), None, false, true)
+            .await;
+        assert!(drain_again.context.is_empty());
+
+        hooks.sessions.clear_injected("ag-q");
+        let fail2 = failed_tool(
+            "ag-q",
+            "run_command",
+            json!({"CommandLine": "cargo build"}),
+            "linker error undefined reference",
+            None,
+        );
+        assert!(
+            hooks
+                .on_tool_finished(&fail2, atlas.clone(), None, false, true)
+                .await
+                .context
+                .is_empty()
+        );
+        let repeated = hooks
+            .on_input_submitted(&initial_prompt, atlas.clone(), None, false, true)
+            .await;
+        assert!(
+            repeated
+                .context
+                .iter()
+                .any(|c| c.id.as_deref() == Some("mem-ag-fix")),
+            "{:?}",
+            repeated.context
+        );
+
+        hooks.sessions.clear_injected("ag-q");
+        let fail3 = failed_tool(
+            "ag-q",
+            "run_command",
+            json!({"CommandLine": "cargo clippy"}),
+            "clippy lint failed on atlas",
+            None,
+        );
+        let _ = hooks
+            .on_tool_finished(&fail3, atlas, None, false, true)
+            .await;
+        let moved: WorkspaceChangedParams = serde_json::from_value(json!({
+            "sessionId": "ag-q",
+            "change": "updated",
+            "workspace": {"uri": "file:///w/other", "name": "other"}
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        hooks.on_workspace_changed(&moved);
+        let after_move = hooks
+            .on_input_submitted(&inv1, None, None, false, true)
+            .await;
+        assert!(after_move.context.is_empty(), "{:?}", after_move.context);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn input_submitted_never_double_delivers_overlapping_failure_and_prompt_items() {
+        let response = json!({
+            "context": "",
+            "truncated": false,
+            "includedMemories": [{"id": "mem-shared", "locator": "default/mem-shared.md"}],
+            "omitted": [],
+            "playbookIds": ["pb-shared"],
+            "playbooks": [{
+                "id": "pb-shared",
+                "nodeType": "playbook",
+                "name": "Shared Recovery Playbook",
+                "lifecycle": "active",
+                "context": "Intent: Recover shared failure\n1. Inspect logs"
+            }],
+            "settings": {},
+            "memories": [{
+                "id": "mem-shared",
+                "content": "Shared recovery fix.",
+                "category": "gotcha",
+                "workspace": "atlas"
+            }],
+            "trace": {
+                "selected": [{"id": "mem-shared", "score": 1.5}]
+            }
+        });
+        let (base_url, _) = spawn_failure_recall_mock(Duration::ZERO, response).await;
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-overlap-dedup-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let atlas = Workspace {
+            name: "atlas".to_owned(),
+            path: Some("/w/atlas".to_owned()),
+            branch: None,
+        };
+        let prompt: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": "ag-overlap",
+            "content": [{"type": "text", "text": "Fix the shared recovery failure"}]
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        for (dedup, include_pb, prev_score) in [
+            (false, true, None),
+            (false, false, None),
+            (true, true, Some(1.0)),
+        ] {
+            let mut hooks = make_mock_hooks(&dir, base_url.clone());
+            hooks.meta.session_dedup = dedup;
+            hooks.meta.include_playbooks = include_pb;
+            hooks.set_session_harness("ag-overlap", Some("antigravity"));
+            hooks
+                .sessions
+                .set_workspace("ag-overlap", Some(atlas.clone()));
+            if let Some(score) = prev_score {
+                hooks.sessions.mark_injected(
+                    "ag-overlap",
+                    [(
+                        "mem-shared".to_owned(),
+                        content_fingerprint("Shared recovery fix."),
+                        Some(score),
+                    )],
+                );
+            }
+            let ctx = hooks.pending_failure_context("ag-overlap");
+            let failure_gen = hooks.sessions.failure_generation("ag-overlap");
+            assert!(hooks.sessions.queue_pending_failure_recalls(
+                "ag-overlap",
+                failure_gen,
+                &ctx,
+                [
+                    session::PendingFailureItem {
+                        item: ContextItem::with_id(
+                            "pb-shared".to_owned(),
+                            "Intent: Recover shared failure\n1. Inspect logs".to_owned(),
+                        ),
+                        kind: session::PendingFailureKind::Playbook {
+                            summary: "Shared Recovery Playbook".to_owned(),
+                        },
+                        fingerprint: crate::playbooks::playbook_fingerprint(
+                            "Intent: Recover shared failure\n1. Inspect logs",
+                        ),
+                        context: ctx.clone(),
+                    },
+                    session::PendingFailureItem {
+                        item: ContextItem::with_id(
+                            "mem-shared".to_owned(),
+                            "Shared recovery fix.".to_owned(),
+                        ),
+                        kind: session::PendingFailureKind::Memory {
+                            score: prev_score.or(Some(1.5))
+                        },
+                        fingerprint: content_fingerprint("Shared recovery fix."),
+                        context: ctx.clone(),
+                    },
+                ],
+            ));
+            let reply = hooks
+                .on_input_submitted(&prompt, Some(atlas.clone()), None, false, true)
+                .await;
+            let ids: Vec<&str> = reply
+                .context
+                .iter()
+                .filter_map(|c| c.id.as_deref())
+                .collect();
+            let unique: HashSet<&str> = ids.iter().copied().collect();
+            assert_eq!(
+                ids.len(),
+                unique.len(),
+                "dedup={dedup} include_pb={include_pb} ids={ids:?}"
+            );
+            assert!(unique.contains("mem-shared"), "{ids:?}");
+            assert!(unique.contains("pb-shared"), "{ids:?}");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn in_flight_failure_recall_does_not_resurrect_or_enqueue_after_end_or_scope_change() {
+        let response = json!({
+            "context": "",
+            "truncated": false,
+            "includedMemories": [{"id": "mem-late", "locator": "default/mem-late.md"}],
+            "omitted": [],
+            "settings": {},
+            "memories": [{
+                "id": "mem-late",
+                "content": "Late failure recall result.",
+                "category": "gotcha",
+                "workspace": "atlas"
+            }]
+        });
+        let (base_url, _) = spawn_failure_recall_mock(Duration::from_millis(200), response).await;
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-inflight-gen-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let hooks = Arc::new(make_mock_hooks(&dir, base_url));
+        let atlas = Some(Workspace {
+            name: "atlas".to_owned(),
+            path: Some("/w/atlas".to_owned()),
+            branch: None,
+        });
+
+        let sid_end = "ag-end-mid";
+        hooks.set_session_harness(sid_end, Some("antigravity"));
+        hooks.sessions.set_workspace(sid_end, atlas.clone());
+        let h1 = Arc::clone(&hooks);
+        let a1 = atlas.clone();
+        let task_end = tokio::spawn(async move {
+            let fail = failed_tool(
+                sid_end,
+                "Bash",
+                json!({"command": "cargo test"}),
+                "boom 1",
+                None,
+            );
+            h1.on_tool_finished(&fail, a1, None, false, true).await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let end_params: SessionEndedParams =
+            serde_json::from_value(json!({"sessionId": sid_end})).unwrap_or_else(|e| panic!("{e}"));
+        hooks.on_session_ended(&end_params);
+        let r_end = task_end.await.unwrap_or_else(|e| panic!("{e}"));
+        assert!(r_end.context.is_empty());
+        assert!(!hooks.sessions.contains(sid_end));
+
+        let sid_cmp = "ag-compact-mid";
+        hooks.set_session_harness(sid_cmp, Some("antigravity"));
+        hooks.sessions.set_workspace(sid_cmp, atlas.clone());
+        let h2 = Arc::clone(&hooks);
+        let a2 = atlas.clone();
+        let task_cmp = tokio::spawn(async move {
+            let fail = failed_tool(
+                sid_cmp,
+                "Bash",
+                json!({"command": "cargo test"}),
+                "boom 2",
+                None,
+            );
+            h2.on_tool_finished(&fail, a2, None, false, true).await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let cmp_params: ContextCompactionRequestedParams =
+            serde_json::from_value(json!({"sessionId": sid_cmp})).unwrap_or_else(|e| panic!("{e}"));
+        hooks.on_compaction_requested(&cmp_params, None, None);
+        let _ = task_cmp.await.unwrap_or_else(|e| panic!("{e}"));
+        let inv1: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": sid_cmp,
+            "content": [{"type": "text", "text": "continue"}],
+            "structuredContent": {"invocationNum": 1}
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            hooks
+                .on_input_submitted(&inv1, atlas.clone(), None, false, true)
+                .await
+                .context
+                .is_empty()
+        );
+
+        let sid_ws = "cc-ws-mid";
+        hooks.set_session_harness(sid_ws, Some("claude-code"));
+        hooks.sessions.set_workspace(sid_ws, atlas.clone());
+        let h3 = Arc::clone(&hooks);
+        let a3 = atlas.clone();
+        let task_ws = tokio::spawn(async move {
+            let fail = failed_tool(
+                sid_ws,
+                "Bash",
+                json!({"command": "cargo test"}),
+                "boom 3",
+                None,
+            );
+            h3.on_tool_finished(&fail, a3, None, true, true).await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let moved: WorkspaceChangedParams = serde_json::from_value(json!({
+            "sessionId": sid_ws,
+            "change": "updated",
+            "workspace": {"uri": "file:///w/other", "name": "other"}
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        hooks.on_workspace_changed(&moved);
+        let r_ws = task_ws.await.unwrap_or_else(|e| panic!("{e}"));
+        assert!(r_ws.context.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
