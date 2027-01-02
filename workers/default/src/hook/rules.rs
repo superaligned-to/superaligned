@@ -29,7 +29,6 @@ pub(super) struct Reader<'a> {
 #[derive(Clone, Debug)]
 pub(super) struct Rule {
     pub memory: RecalledMemory,
-    pub pinned: bool,
     is_local: bool,
     importance: f64,
     seen_ms: i64,
@@ -195,7 +194,6 @@ fn rule_of(node: GraphNodeRecord, reader: Reader<'_>) -> Option<Rule> {
     }
     let is_local = is_local(&memory, reader.workspace)?;
     Some(Rule {
-        pinned: memory.pinned,
         is_local,
         importance: props
             .get("importance")
@@ -241,7 +239,9 @@ pub(super) fn suppress_cooling_down(
     let mut kept = Vec::new();
     let mut suppressed = Vec::new();
     for rule in rules {
-        if !rule.pinned && usefulness.penalty_factor(&rule.memory.id, rule.pinned, now_secs) < 1.0 {
+        if !rule.memory.pinned
+            && usefulness.penalty_factor(&rule.memory.id, rule.memory.pinned, now_secs) < 1.0
+        {
             suppressed.push(rule.memory.id);
         } else {
             kept.push(rule);

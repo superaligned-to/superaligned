@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
@@ -757,9 +756,37 @@ struct TrackerInner {
     rolling: RollingState,
 }
 
+impl TrackerInner {
+    fn session_mut(&mut self, session: &str) -> &mut SessionLedger {
+        Self::session_entry(&mut self.seq, &mut self.sessions, session)
+    }
+
+    fn session_entry<'a>(
+        seq: &mut u64,
+        sessions: &'a mut HashMap<String, SessionLedger>,
+        session: &str,
+    ) -> &'a mut SessionLedger {
+        *seq += 1;
+        let current = *seq;
+        if !sessions.contains_key(session) && sessions.len() >= MAX_SESSIONS {
+            let oldest = sessions
+                .iter()
+                .min_by_key(|(_, s)| s.seq)
+                .map(|(k, _)| k.clone());
+            if let Some(k) = oldest {
+                sessions.remove(&k);
+            }
+        }
+        let entry = sessions.entry(session.to_owned()).or_default();
+        entry.seq = current;
+        entry
+    }
+}
+
 #[derive(Default)]
 pub struct UsefulnessTracker {
     path: Option<PathBuf>,
+    persist_lock: Mutex<()>,
     inner: Mutex<TrackerInner>,
 }
 
@@ -778,6 +805,7 @@ impl UsefulnessTracker {
             .unwrap_or_default();
         Self {
             path: Some(path),
+            persist_lock: Mutex::new(()),
             inner: Mutex::new(TrackerInner {
                 seq: 0,
                 sessions: HashMap::new(),
@@ -786,37 +814,28 @@ impl UsefulnessTracker {
         }
     }
 
-    fn save_rolling(&self, rolling: &RollingState) {
-        let Some(path) = &self.path else {
+    fn persist_rolling(&self) {
+        let Some(path) = self.path.as_ref() else {
             return;
         };
-        let tmp = path.with_extension("json.tmp");
-        let saved = serde_json::to_vec(rolling)
-            .map_err(std::io::Error::from)
-            .and_then(|body| crate::buffer::create_private(&tmp)?.write_all(&body))
-            .and_then(|()| std::fs::rename(&tmp, path));
-        if let Err(e) = saved {
+        let _guard = self
+            .persist_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let body = {
+            let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            serde_json::to_vec(&inner.rolling)
+        };
+        if let Err(e) = body.map_err(|e| e.to_string()).and_then(|bytes| {
+            aclp_hooks::files::write_atomic_bytes(path, &bytes, 0o600).map_err(|e| e.to_string())
+        }) {
             crate::log_line!("superaligned-worker: write {}: {e}", path.display());
         }
     }
 
     fn with_session<R>(&self, session: &str, f: impl FnOnce(&mut SessionLedger) -> R) -> R {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.seq += 1;
-        let seq = guard.seq;
-        if !guard.sessions.contains_key(session) && guard.sessions.len() >= MAX_SESSIONS {
-            let oldest = guard
-                .sessions
-                .iter()
-                .min_by_key(|(_, s)| s.seq)
-                .map(|(k, _)| k.clone());
-            if let Some(k) = oldest {
-                guard.sessions.remove(&k);
-            }
-        }
-        let entry = guard.sessions.entry(session.to_owned()).or_default();
-        entry.seq = seq;
-        f(entry)
+        f(guard.session_mut(session))
     }
 
     pub fn record_injected(&self, session: &str, items: &[InjectedItem]) {
@@ -834,46 +853,30 @@ impl UsefulnessTracker {
         if items.is_empty() {
             return;
         }
-        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.seq += 1;
-        let seq = guard.seq;
-        if !guard.sessions.contains_key(session) && guard.sessions.len() >= MAX_SESSIONS {
-            let oldest = guard
-                .sessions
-                .iter()
-                .min_by_key(|(_, s)| s.seq)
-                .map(|(k, _)| k.clone());
-            if let Some(k) = oldest {
-                guard.sessions.remove(&k);
-            }
-        }
         let mut changed = false;
-        let mut pending_rolling: Vec<(String, String, bool)> = Vec::new();
         {
-            let entry = guard.sessions.entry(session.to_owned()).or_default();
-            entry.seq = seq;
+            let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            let inner = &mut *guard;
+            let entry = TrackerInner::session_entry(&mut inner.seq, &mut inner.sessions, session);
             for item in items {
                 let label = sanitize_label(&item.content);
                 for expanded in expand_item_ids(&item.id) {
                     entry.record_item(expanded, item.kind, &item.content);
-                    pending_rolling.push((
-                        expanded.to_owned(),
-                        label.clone(),
+                    evict_rolling_if_full(&mut inner.rolling, expanded);
+                    let stat = inner.rolling.items.entry(expanded.to_owned()).or_default();
+                    apply_injection_to_stat(
+                        stat,
+                        &label,
+                        workspace,
                         pinned_ids.contains(expanded),
-                    ));
+                        now,
+                    );
+                    changed = true;
                 }
             }
         }
-        for (id, label, pinned) in pending_rolling {
-            evict_rolling_if_full(&mut guard.rolling, &id);
-            let stat = guard.rolling.items.entry(id).or_default();
-            apply_injection_to_stat(stat, &label, workspace, pinned, now);
-            changed = true;
-        }
-        let snapshot = (changed && self.path.is_some()).then(|| guard.rolling.clone());
-        drop(guard);
-        if let Some(rolling) = snapshot {
-            self.save_rolling(&rolling);
+        if changed {
+            self.persist_rolling();
         }
     }
 
@@ -882,37 +885,43 @@ impl UsefulnessTracker {
         if trimmed.is_empty() {
             return;
         }
-        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        evict_rolling_if_full(&mut guard.rolling, trimmed);
-        let stat = guard.rolling.items.entry(trimmed.to_owned()).or_default();
-        apply_reuse_to_stat(stat, now);
-        let snapshot = self.path.is_some().then(|| guard.rolling.clone());
-        drop(guard);
-        if let Some(rolling) = snapshot {
-            self.save_rolling(&rolling);
+        {
+            let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            evict_rolling_if_full(&mut guard.rolling, trimmed);
+            let stat = guard.rolling.items.entry(trimmed.to_owned()).or_default();
+            apply_reuse_to_stat(stat, now);
         }
+        self.persist_rolling();
     }
 
     pub fn sync_pinned(&self, id: &str, pinned: bool) {
-        let trimmed = id.trim();
-        if trimmed.is_empty() {
-            return;
+        self.sync_pinned_batch([(id, pinned)]);
+    }
+
+    pub fn sync_pinned_batch<'a>(&self, items: impl IntoIterator<Item = (&'a str, bool)>) {
+        let mut changed = false;
+        {
+            let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            for (id, pinned) in items {
+                let trimmed = id.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let Some(stat) = guard.rolling.items.get_mut(trimmed) else {
+                    continue;
+                };
+                if stat.pinned == pinned && (!pinned || stat.cooldown_started_at.is_none()) {
+                    continue;
+                }
+                stat.pinned = pinned;
+                if pinned {
+                    stat.cooldown_started_at = None;
+                }
+                changed = true;
+            }
         }
-        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(stat) = guard.rolling.items.get_mut(trimmed) else {
-            return;
-        };
-        if stat.pinned == pinned && (!pinned || stat.cooldown_started_at.is_none()) {
-            return;
-        }
-        stat.pinned = pinned;
-        if pinned {
-            stat.cooldown_started_at = None;
-        }
-        let snapshot = self.path.is_some().then(|| guard.rolling.clone());
-        drop(guard);
-        if let Some(rolling) = snapshot {
-            self.save_rolling(&rolling);
+        if changed {
+            self.persist_rolling();
         }
     }
 
@@ -1063,22 +1072,23 @@ impl UsefulnessTracker {
     }
 
     pub fn finish_at(&self, session: &str, now: i64) -> Option<SessionUsefulness> {
-        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let ledger = guard.sessions.remove(session)?;
-        let report = ledger.judge()?;
-        let mut changed = false;
-        for item in &report.items {
-            if item.verdict == Verdict::Used {
-                evict_rolling_if_full(&mut guard.rolling, &item.id);
-                let stat = guard.rolling.items.entry(item.id.clone()).or_default();
-                apply_reuse_to_stat(stat, now);
-                changed = true;
+        let (report, changed) = {
+            let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            let ledger = guard.sessions.remove(session)?;
+            let report = ledger.judge()?;
+            let mut changed = false;
+            for item in &report.items {
+                if item.verdict == Verdict::Used {
+                    evict_rolling_if_full(&mut guard.rolling, &item.id);
+                    let stat = guard.rolling.items.entry(item.id.clone()).or_default();
+                    apply_reuse_to_stat(stat, now);
+                    changed = true;
+                }
             }
-        }
-        let snapshot = (changed && self.path.is_some()).then(|| guard.rolling.clone());
-        drop(guard);
-        if let Some(rolling) = snapshot {
-            self.save_rolling(&rolling);
+            (report, changed)
+        };
+        if changed {
+            self.persist_rolling();
         }
         Some(report)
     }

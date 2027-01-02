@@ -3112,6 +3112,31 @@ fn user_level_memories(
     (kept, dropped)
 }
 
+fn sort_candidates_by_score_and_penalty(
+    memories: Vec<superaligned::RecalledMemory>,
+    scores: &HashMap<String, f64>,
+    penalties: &HashMap<String, f64>,
+) -> Vec<superaligned::RecalledMemory> {
+    let mut indexed: Vec<(usize, superaligned::RecalledMemory)> =
+        memories.into_iter().enumerate().collect();
+    indexed.sort_by(|(ia, a), (ib, b)| {
+        let key = |idx: usize, id: &str| {
+            let factor = penalties.get(id).copied().unwrap_or(1.0);
+            match scores.get(id).copied() {
+                Some(score) => (0u8, -score, idx),
+                None if factor >= 1.0 => (1u8, 0.0, idx),
+                None => (2u8, -factor, idx),
+            }
+        };
+        let (ta, va, ia2) = key(*ia, &a.id);
+        let (tb, vb, ib2) = key(*ib, &b.id);
+        ta.cmp(&tb)
+            .then_with(|| va.total_cmp(&vb))
+            .then_with(|| ia2.cmp(&ib2))
+    });
+    indexed.into_iter().map(|(_, m)| m).collect()
+}
+
 #[must_use]
 pub fn format_recalled_memory(mem: &superaligned::RecalledMemory) -> String {
     let category = mem
@@ -3520,16 +3545,6 @@ impl Hooks {
     }
 
     fn report_injection(&self, session: &str, hook: &str, inj: &Injection) {
-        self.report_injection_with_pinned(session, hook, inj, &HashSet::new());
-    }
-
-    fn report_injection_with_pinned(
-        &self,
-        session: &str,
-        hook: &str,
-        inj: &Injection,
-        pinned_ids: &HashSet<String>,
-    ) {
         if inj.is_empty() {
             return;
         }
@@ -3540,7 +3555,7 @@ impl Hooks {
                 session,
                 inj.delivered(),
                 workspace.as_deref(),
-                pinned_ids,
+                inj.pinned_ids(),
                 crate::usefulness::now_secs(),
             );
         }
@@ -4376,10 +4391,12 @@ impl Hooks {
             tokio::spawn(async move { mark_stale(&client, &graph, code_stale).await });
         }
         let now_secs = crate::usefulness::now_secs();
+        self.usefulness
+            .sync_pinned_batch(memories.iter().map(|m| (m.id.as_str(), m.pinned)));
+        inj.mark_pinned(memories.iter().filter(|m| m.pinned).map(|m| m.id.clone()));
         let mut penalties: HashMap<String, f64> = HashMap::new();
         let mut penalized_dropped: Vec<String> = Vec::new();
         memories.retain(|m| {
-            self.usefulness.sync_pinned(&m.id, m.pinned);
             let factor = self.usefulness.penalty_factor(&m.id, m.pinned, now_secs);
             if factor < 1.0 {
                 penalties.insert(m.id.clone(), factor);
@@ -4397,19 +4414,7 @@ impl Hooks {
         });
         inj.drop_ids(ItemKind::Memory, DropReason::Relevance, penalized_dropped);
         if !penalties.is_empty() {
-            let mut indexed: Vec<(usize, superaligned::RecalledMemory)> =
-                memories.into_iter().enumerate().collect();
-            indexed.sort_by(|(ia, a), (ib, b)| {
-                let fa = penalties.get(&a.id).copied().unwrap_or(1.0);
-                let fb = penalties.get(&b.id).copied().unwrap_or(1.0);
-                match (scores.get(&a.id), scores.get(&b.id)) {
-                    (Some(sa), Some(sb)) => sb.total_cmp(sa).then_with(|| ia.cmp(ib)),
-                    (Some(_), None) if fb < 1.0 => std::cmp::Ordering::Less,
-                    (None, Some(_)) if fa < 1.0 => std::cmp::Ordering::Greater,
-                    _ => fb.total_cmp(&fa).then_with(|| ia.cmp(ib)),
-                }
-            });
-            memories = indexed.into_iter().map(|(_, m)| m).collect();
+            memories = sort_candidates_by_score_and_penalty(memories, &scores, &penalties);
         }
         let mut playbook_items = playbook_items;
         if playbook_items.len() > 1 {
@@ -4898,24 +4903,30 @@ impl Hooks {
         chosen
             .retain(|rule| !stale.contains(&rule.memory.id) && !already.contains(&rule.memory.id));
         let now_secs = crate::usefulness::now_secs();
-        for rule in &chosen {
-            self.usefulness.sync_pinned(&rule.memory.id, rule.pinned);
-        }
+        self.usefulness.sync_pinned_batch(
+            chosen
+                .iter()
+                .map(|rule| (rule.memory.id.as_str(), rule.memory.pinned)),
+        );
         let (chosen, suppressed) = rules::suppress_cooling_down(chosen, &self.usefulness, now_secs);
         inj.drop_ids(ItemKind::Memory, DropReason::Relevance, suppressed);
-        let pinned_ids: HashSet<String> = chosen
-            .iter()
-            .filter(|rule| rule.pinned)
-            .map(|rule| rule.memory.id.clone())
-            .collect();
-        let (content, shown) = rules::render(workspace, &chosen)?;
+        inj.mark_pinned(
+            chosen
+                .iter()
+                .filter(|rule| rule.memory.pinned)
+                .map(|rule| rule.memory.id.clone()),
+        );
+        let Some((content, shown)) = rules::render(workspace, &chosen) else {
+            self.report_injection(session, "SessionStart", &inj);
+            return None;
+        };
         let items: Vec<ContextItem> = shown
             .into_iter()
             .map(|(id, entry)| ContextItem::with_id(id, entry))
             .collect();
         inj.add(ItemKind::Memory, &items);
         self.mark_delivered_ids(session, items.into_iter().filter_map(|item| item.id));
-        self.report_injection_with_pinned(session, "SessionStart", &inj, &pinned_ids);
+        self.report_injection(session, "SessionStart", &inj);
         Some(ContextItem::with_id(
             "superaligned-rules".to_owned(),
             content,
@@ -5483,8 +5494,10 @@ impl Hooks {
                         .filter(|s| !s.is_empty())
                     {
                         self.sessions.mark_playbook_reported(id, target_id);
-                        if !arg(Some(inner), "outcome")
-                            .is_some_and(|o| o.trim().eq_ignore_ascii_case("failed"))
+                        if self.meta.usefulness_signal
+                            && self.holdout(id) != Some(true)
+                            && !arg(Some(inner), "outcome")
+                                .is_some_and(|o| o.trim().eq_ignore_ascii_case("failed"))
                         {
                             self.usefulness
                                 .record_used(target_id, crate::usefulness::now_secs());
@@ -9378,6 +9391,106 @@ mod tests {
         assert_eq!(ids, vec!["m-fresh", "m-pinned", "m-noisy"]);
         assert!(scores["m-noisy"] < 0.3);
         assert!((scores["m-pinned"] - 0.45).abs() < 1e-12);
+        assert!(inj.pinned_ids().contains("m-pinned"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sort_candidates_is_total_order_for_mixed_scores_and_penalties() {
+        let make_mem = |id: &str| -> superaligned::RecalledMemory {
+            serde_json::from_value(json!({ "id": id, "content": id }))
+                .unwrap_or_else(|e| panic!("{e}"))
+        };
+        let memories = vec![
+            make_mem("m-low"),
+            make_mem("m-unscored-ok"),
+            make_mem("m-high"),
+            make_mem("m-unscored-pen-hard"),
+            make_mem("m-unscored-pen-mild"),
+        ];
+        let scores = HashMap::from([("m-low".to_owned(), 0.2), ("m-high".to_owned(), 0.9)]);
+        let penalties = HashMap::from([
+            ("m-unscored-pen-hard".to_owned(), 0.25),
+            ("m-unscored-pen-mild".to_owned(), 0.6),
+        ]);
+        let sorted = sort_candidates_by_score_and_penalty(memories, &scores, &penalties);
+        let ids: Vec<&str> = sorted.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "m-high",
+                "m-low",
+                "m-unscored-ok",
+                "m-unscored-pen-mild",
+                "m-unscored-pen-hard",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn playbook_report_skips_record_used_for_holdout_and_disabled_usefulness() {
+        let dir = std::env::temp_dir().join(format!(
+            "sa-pb-report-guard-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let now = crate::usefulness::now_secs();
+        let seed_pb = |hooks: &Hooks, id: &str| {
+            let item = crate::injection::InjectedItem {
+                id: id.to_owned(),
+                kind: ItemKind::Playbook,
+                tokens: 5,
+                content: "deploy steps".to_owned(),
+            };
+            for i in 0..crate::usefulness::IGNORED_MIN_INJECTIONS {
+                hooks.usefulness.record_injected_with_meta(
+                    &format!("seed-{id}-{i}"),
+                    std::slice::from_ref(&item),
+                    None,
+                    &HashSet::new(),
+                    now,
+                );
+            }
+        };
+        let report_call = |session: &str, pb_id: &str| ToolFinishedParams {
+            session_id: session.to_owned(),
+            run_id: None,
+            agent_id: None,
+            call: ObservedToolCall {
+                id: None,
+                name: "mcp__superaligned__playbook_report".to_owned(),
+                arguments: Some(json!({ "id": pb_id, "outcome": "succeeded" })),
+            },
+            outcome: ToolCompletion::Succeeded { output: None },
+        };
+
+        let (mut holdout_hooks, _) = make_test_hooks(&dir.join("holdout"));
+        holdout_hooks.meta.holdout_rate = 1.0;
+        seed_pb(&holdout_hooks, "pb-hold");
+        let _ = holdout_hooks
+            .on_tool_finished(&report_call("s-hold", "pb-hold"), None, None, false, false)
+            .await;
+        assert!(
+            holdout_hooks
+                .usefulness
+                .penalty_factor("pb-hold", false, now)
+                < 1.0
+        );
+
+        let (mut off_hooks, _) = make_test_hooks(&dir.join("off"));
+        off_hooks.meta.usefulness_signal = false;
+        seed_pb(&off_hooks, "pb-off");
+        let _ = off_hooks
+            .on_tool_finished(&report_call("s-off", "pb-off"), None, None, false, false)
+            .await;
+        assert!(off_hooks.usefulness.penalty_factor("pb-off", false, now) < 1.0);
+
+        let (normal_hooks, _) = make_test_hooks(&dir.join("on"));
+        seed_pb(&normal_hooks, "pb-on");
+        let _ = normal_hooks
+            .on_tool_finished(&report_call("s-on", "pb-on"), None, None, false, false)
+            .await;
+        assert!((normal_hooks.usefulness.penalty_factor("pb-on", false, now) - 1.0).abs() < 1e-12);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
