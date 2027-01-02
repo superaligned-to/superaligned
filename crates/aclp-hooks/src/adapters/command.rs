@@ -36,6 +36,11 @@ pub enum Canonical {
 
 impl Canonical {
     #[must_use]
+    pub const fn is_subagent_lifecycle(self) -> bool {
+        matches!(self, Self::SubagentStart | Self::SubagentStop)
+    }
+
+    #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "SessionStart" => Some(Self::SessionStart),
@@ -658,20 +663,15 @@ pub struct SubagentInfo {
 
 #[must_use]
 pub fn extract_parent_session_id(payload: &Value) -> Option<String> {
-    let obj = payload.as_object()?;
-    for key in [
-        "parent_session_id",
-        "parentSessionId",
-        "parentConversationId",
-        "parent_conversation_id",
-    ] {
-        if let Some(val) = trimmed_str(obj.get(key))
-            .or_else(|| obj.get("ctx").and_then(|c| trimmed_str(c.get(key))))
-        {
-            return Some(val);
-        }
-    }
-    None
+    payload_str(
+        payload.as_object()?,
+        &[
+            "parent_session_id",
+            "parentSessionId",
+            "parentConversationId",
+            "parent_conversation_id",
+        ],
+    )
 }
 
 fn truthy_env_flag(raw: &str) -> bool {
@@ -824,6 +824,19 @@ pub fn extract_hook_structured(payload: &Value, env: Option<&HookEnv>) -> Option
         extract_workspace_structured(payload, env),
         extract_subagent_structured(payload, env),
     )
+}
+
+#[must_use]
+pub fn extract_hook_structured_for(
+    canonical: Canonical,
+    payload: &Value,
+    env: Option<&HookEnv>,
+) -> Option<Value> {
+    if canonical.is_subagent_lifecycle() {
+        extract_workspace_structured(payload, env)
+    } else {
+        extract_hook_structured(payload, env)
+    }
 }
 
 #[must_use]

@@ -619,12 +619,27 @@ async fn handle_native_hook(
         || adapter.support() != Support::Lifecycle;
     strip_transcript_paths(&mut effective_payload);
     let messages = adapter.map_event(&event, &effective_payload, None);
-    let is_subagent_lifecycle = messages.iter().any(|m| {
+    let is_subagent_lifecycle = matches!(
+        event.as_str(),
+        "SubagentStart"
+            | "SubagentStop"
+            | "subagentStart"
+            | "subagentStop"
+            | "subagent_start"
+            | "subagent_stop"
+    ) || messages.iter().any(|m| {
         matches!(
             m.event,
             AclpEvent::AgentStarted(_) | AclpEvent::AgentFinished(_)
         )
     });
+    let sub_info = aclp_hooks::adapters::command::detect_subagent_info(&payload, None);
+    let is_child_event = sub_info.is_child_event
+        || fallback_sid.as_deref().is_some_and(|sid| {
+            hooks
+                .sessions
+                .is_child_agent(sid, sub_info.agent_id.as_deref())
+        });
     let scope = if is_subagent_lifecycle {
         None
     } else {
@@ -717,7 +732,13 @@ async fn handle_native_hook(
             }
             AclpEvent::RunFinished(params) => {
                 hooks.set_session_harness(&params.session_id, harness);
-                hooks.record_session_metadata(&params.session_id, workspace.clone(), scope.clone());
+                let _ = hooks.record_event_metadata_checking_child(
+                    &params.session_id,
+                    workspace.clone(),
+                    scope.clone(),
+                    params.agent_id.as_deref(),
+                    None,
+                );
                 run_finished_session = Some(params.session_id.clone());
             }
             AclpEvent::ToolRequested(params) => {
@@ -744,7 +765,7 @@ async fn handle_native_hook(
     }
 
     if !captured_model_output
-        && !(is_subagent_lifecycle && !hooks.meta.capture_subagents)
+        && !((is_subagent_lifecycle || is_child_event) && !hooks.meta.capture_subagents)
         && let Some(text) = assistant_text_from_payload(&payload)
     {
         let fallback_session = run_finished_session.or_else(|| {
@@ -755,7 +776,8 @@ async fn handle_native_hook(
         });
         if let Some(sid) = fallback_session {
             hooks.set_session_harness(&sid, harness);
-            hooks.capture_assistant(&sid, text, workspace, scope);
+            let child_scope = if is_child_event { None } else { scope };
+            hooks.capture_assistant(&sid, text, workspace, child_scope);
         }
     }
 

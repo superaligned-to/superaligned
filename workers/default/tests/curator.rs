@@ -2682,6 +2682,71 @@ async fn aclp_agent_started_marks_child_read_only_and_injects_role_via_agent_typ
 }
 
 #[tokio::test]
+async fn http_hook_child_pre_tool_use_and_subagent_stop_do_not_poison_or_capture_parent() {
+    let engine = mock_engine(vec![]).await;
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.session_dedup = false;
+    cfg.session_instructions = false;
+    cfg.session_rules = false;
+    let live = start(cfg).await;
+    let http = test_http();
+    let url = format!("{}/aclp/hooks/claude-code", live.base_url);
+
+    for body in [
+        json!({
+            "hook_event_name": "SubagentStart",
+            "session_id": "cc-http-parent",
+            "agent_id": "child-http-1",
+            "agent_type": "reviewer"
+        }),
+        json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "cc-http-parent",
+            "agent_id": "child-http-1",
+            "agent_type": "reviewer",
+            "tool_name": "Write",
+            "tool_input": {"file_path": "child_only.rs"}
+        }),
+        json!({
+            "hook_event_name": "PostToolUse",
+            "session_id": "cc-http-parent",
+            "agent_id": "child-http-1",
+            "agent_type": "reviewer",
+            "tool_name": "Write",
+            "tool_input": {"file_path": "child_only.rs"}
+        }),
+        json!({
+            "hook_event_name": "SubagentStop",
+            "session_id": "cc-http-parent",
+            "last_assistant_message": "Untyped SubagentStop reply must not spool."
+        }),
+        json!({
+            "hook_event_name": "PostToolUse",
+            "session_id": "cc-http-parent",
+            "tool_name": "Edit",
+            "tool_input": {"file_path": "parent_ok.rs"}
+        }),
+    ] {
+        let res = http
+            .post(&url)
+            .json(&body)
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("post {body}: {e}"));
+        assert!(res.status().is_success(), "{body}: {}", res.status());
+    }
+
+    let spool = std::fs::read_to_string(dir.join("spool.jsonl")).unwrap_or_default();
+    assert!(spool.contains("parent_ok.rs"), "{spool}");
+    assert!(!spool.contains("child_only.rs"), "{spool}");
+    assert!(!spool.contains("Untyped SubagentStop reply"), "{spool}");
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn holdout_sessions_record_would_be_injections_but_receive_no_context() {
     let push = "Never force-push to shared branches.";
     let migrate = "Run billing migrations inside a maintenance window.";

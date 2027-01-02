@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, HookSpec, MapOptions, claude_input, extract_assistant_text,
-    extract_hook_structured, extract_subagent_structured, extract_workspace_structured, fail_open,
+    extract_hook_structured, extract_hook_structured_for, extract_workspace_structured, fail_open,
     flat, format_context, hook_line, merge_structured_content, non_empty_str, spec_timeout_ms,
     to_messages,
 };
@@ -177,12 +177,10 @@ impl Adapter for CopilotCliAdapter {
             canonical
         };
         let mut input = copilot_normalize(obj, payload, env);
-        if !matches!(resolved, Canonical::SubagentStart | Canonical::SubagentStop) {
-            input.structured_content = merge_structured_content(
-                input.structured_content,
-                extract_subagent_structured(payload, env),
-            );
-        }
+        input.structured_content = merge_structured_content(
+            input.structured_content,
+            extract_hook_structured_for(resolved, payload, env),
+        );
         to_messages(
             resolved,
             input,

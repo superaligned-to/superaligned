@@ -5,8 +5,9 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, HookSpec, MapOptions, extract_assistant_text, extract_hook_structured,
-    extract_subagent_structured, extract_workspace_structured, flat, merge_structured_content,
-    model_finished_text_with, non_empty_str, spec_timeout_ms, to_messages,
+    extract_hook_structured_for, extract_subagent_structured, extract_workspace_structured, flat,
+    merge_structured_content, model_finished_text_with, non_empty_str, spec_timeout_ms,
+    to_messages,
 };
 use crate::adapters::hook_spec::{HookAdapter, default_root, no_extra};
 use crate::paths::HookEnv;
@@ -188,13 +189,17 @@ impl Adapter for CursorAdapter {
 
     fn map_event(&self, event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessage> {
         if event == "afterAgentResponse" {
-            let input = cursor_normalize(payload, env);
+            let mut input = cursor_normalize(payload, env);
             let Some(session_id) = input.session_id else {
                 return Vec::new();
             };
             let Some(text) = input.assistant_message else {
                 return Vec::new();
             };
+            input.structured_content = merge_structured_content(
+                input.structured_content,
+                extract_subagent_structured(payload, env),
+            );
             return vec![model_finished_text_with(
                 session_id,
                 input.agent_id,
@@ -206,15 +211,10 @@ impl Adapter for CursorAdapter {
             return Vec::new();
         };
         let mut input = cursor_normalize(payload, env);
-        if !matches!(
-            canonical,
-            Canonical::SubagentStart | Canonical::SubagentStop
-        ) {
-            input.structured_content = merge_structured_content(
-                input.structured_content,
-                extract_subagent_structured(payload, env),
-            );
-        }
+        input.structured_content = merge_structured_content(
+            input.structured_content,
+            extract_hook_structured_for(canonical, payload, env),
+        );
         to_messages(
             canonical,
             input,

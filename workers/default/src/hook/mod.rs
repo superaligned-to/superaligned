@@ -3956,6 +3956,7 @@ impl Hooks {
         &self,
         session: &str,
         agent_id: Option<&str>,
+        scope: Option<&SessionScope>,
         structured: Option<&Value>,
     ) -> bool {
         if structured
@@ -3968,13 +3969,48 @@ impl Hooks {
         if self.sessions.is_child_agent(session, agent_id) {
             return true;
         }
+        let scope_child = scope.is_some_and(|sc| {
+            !sc.is_subagent
+                && sc.parent_session_id.is_none()
+                && sc.agent_type.is_some()
+                && sc
+                    .agent_id
+                    .as_deref()
+                    .is_some_and(|a| !a.trim().is_empty() && a.trim() != session.trim())
+        });
         let has_agent_type = structured
             .and_then(|v| v.get("agentType"))
             .and_then(Value::as_str)
             .is_some_and(|s| !s.trim().is_empty());
-        has_agent_type
-            && agent_id.is_some_and(|a| !a.trim().is_empty() && a.trim() != session.trim())
-            && !self.sessions.is_subagent(session)
+        let typed_agent_id = has_agent_type
+            && agent_id.is_some_and(|a| !a.trim().is_empty() && a.trim() != session.trim());
+        (scope_child || typed_agent_id) && !self.sessions.is_subagent(session)
+    }
+
+    pub(super) fn record_event_metadata_checking_child(
+        &self,
+        session: &str,
+        workspace: Option<Workspace>,
+        scope: Option<SessionScope>,
+        agent_id: Option<&str>,
+        structured: Option<&Value>,
+    ) -> bool {
+        let resolved_ws =
+            merge_workspaces(workspace, structured.and_then(Workspace::from_structured));
+        let child_event = self.is_child_event(session, agent_id, scope.as_ref(), structured);
+        if child_event {
+            self.record_session_metadata(session, resolved_ws, None);
+        } else {
+            let structured_scope =
+                structured.and_then(|v| SessionScope::from_value(v, Some(session)));
+            let merged_scope = merge_scopes(scope, structured_scope);
+            self.record_session_metadata(
+                session,
+                resolved_ws,
+                scope_with_agent(merged_scope, agent_id),
+            );
+        }
+        child_event
     }
 
     fn record_child_agent(
@@ -4718,10 +4754,12 @@ impl Hooks {
         allow_drain: bool,
     ) -> ToolGuardReply {
         let id = params.session_id.as_str();
-        self.record_session_metadata(
+        let _ = self.record_event_metadata_checking_child(
             id,
             workspace,
-            scope_with_agent(scope, params.agent_id.as_deref()),
+            scope,
+            params.agent_id.as_deref(),
+            None,
         );
         if self.meta.usefulness_signal && self.holdout(id) != Some(true) {
             self.usefulness
@@ -4814,20 +4852,13 @@ impl Hooks {
         let id = params.session_id.as_str();
         let structured = tool_outcome_structured(&params.outcome);
         self.note_space(id, structured);
-        let resolved_ws =
-            merge_workspaces(workspace, structured.and_then(Workspace::from_structured));
-        let child_event = self.is_child_event(id, params.agent_id.as_deref(), structured);
-        if child_event {
-            self.record_session_metadata(id, resolved_ws, None);
-        } else {
-            let structured_scope = structured.and_then(|v| SessionScope::from_value(v, Some(id)));
-            let merged_scope = merge_scopes(scope, structured_scope);
-            self.record_session_metadata(
-                id,
-                resolved_ws,
-                scope_with_agent(merged_scope, params.agent_id.as_deref()),
-            );
-        }
+        let child_event = self.record_event_metadata_checking_child(
+            id,
+            workspace,
+            scope,
+            params.agent_id.as_deref(),
+            structured,
+        );
         let is_failure = matches!(params.outcome, ToolCompletion::Failed { .. });
         let preserve_build_test = is_failure
             || self.sessions.has_delivered_playbooks(id)
@@ -4913,20 +4944,13 @@ impl Hooks {
         let id = params.session_id.as_str();
         let structured = model_outcome_structured(&params.outcome);
         self.note_space(id, structured);
-        let resolved_ws =
-            merge_workspaces(workspace, structured.and_then(Workspace::from_structured));
-        let child_event = self.is_child_event(id, params.agent_id.as_deref(), structured);
-        if child_event {
-            self.record_session_metadata(id, resolved_ws, None);
-        } else {
-            let structured_scope = structured.and_then(|v| SessionScope::from_value(v, Some(id)));
-            let merged_scope = merge_scopes(scope, structured_scope);
-            self.record_session_metadata(
-                id,
-                resolved_ws,
-                scope_with_agent(merged_scope, params.agent_id.as_deref()),
-            );
-        }
+        let child_event = self.record_event_metadata_checking_child(
+            id,
+            workspace,
+            scope,
+            params.agent_id.as_deref(),
+            structured,
+        );
         let answer = reply_text(params);
         let main_answer = answer.is_some() && self.is_main_reply(id, params);
         self.usage.model(id, params, main_answer);
@@ -4972,10 +4996,12 @@ impl Hooks {
         workspace: Option<Workspace>,
         scope: Option<SessionScope>,
     ) {
-        self.record_session_metadata(
+        let _ = self.record_event_metadata_checking_child(
             &params.session_id,
             workspace,
-            scope_with_agent(scope, params.agent_id.as_deref()),
+            scope,
+            params.agent_id.as_deref(),
+            None,
         );
         self.sessions.clear_injected(&params.session_id);
         self.curator.clear_session(&params.session_id);
@@ -6920,8 +6946,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir_opt);
     }
 
-    #[test]
-    fn subagent_stop_and_in_process_child_tools_do_not_capture_or_poison_parent() {
+    #[tokio::test]
+    async fn subagent_stop_and_in_process_child_tools_do_not_capture_or_poison_parent() {
         let dir = std::env::temp_dir().join(format!(
             "superaligned-worker-child-events-{}",
             uuid::Uuid::new_v4().simple()
@@ -6936,6 +6962,16 @@ mod tests {
                     "session_id": "cc-p",
                     "agent_id": "child-1",
                     "agent_type": "reviewer"
+                }),
+            ),
+            (
+                "PreToolUse",
+                json!({
+                    "session_id": "cc-p",
+                    "agent_id": "child-1",
+                    "agent_type": "reviewer",
+                    "tool_name": "Write",
+                    "tool_input": {"file_path": "subagent.rs"}
                 }),
             ),
             (
@@ -6966,14 +7002,22 @@ mod tests {
                 }),
             ),
         ] {
+            let scope = if matches!(event, "SubagentStart" | "SubagentStop") {
+                None
+            } else {
+                SessionScope::from_value(&payload, Some("cc-p"))
+            };
             for msg in claude.map_event(event, &payload, None) {
                 match &msg.event {
                     aclp_hooks::AclpEvent::AgentStarted(p) => hooks.on_agent_started(p, None),
+                    aclp_hooks::AclpEvent::ToolRequested(p) => {
+                        let _ = hooks.on_tool_requested(p, None, scope.clone(), false).await;
+                    }
                     aclp_hooks::AclpEvent::ToolFinished(p) => {
-                        let _ = hooks.on_tool_finished(p, None, None, true, true);
+                        let _ = hooks.on_tool_finished(p, None, scope.clone(), true, true);
                     }
                     aclp_hooks::AclpEvent::ModelFinished(p) => {
-                        hooks.on_model_finished(p, None, None);
+                        hooks.on_model_finished(p, None, scope.clone());
                     }
                     _ => {}
                 }
