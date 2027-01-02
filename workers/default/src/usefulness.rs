@@ -1,14 +1,24 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::injection::{InjectedItem, ItemKind, expand_item_ids};
+use crate::scrub::scrub_text;
 
 pub const EVENT_KIND: &str = "memory.usefulness";
+pub const USEFULNESS_FILE: &str = "usefulness.json";
+pub const IGNORED_MIN_INJECTIONS: u64 = 20;
+pub const MIN_PENALTY_FACTOR: f64 = 0.25;
+pub const COOLDOWN_DECAY_SECS: i64 = 7 * 86_400;
 
 const MAX_SESSIONS: usize = 512;
 const MAX_ITEMS_PER_SESSION: usize = 256;
+const MAX_ROLLING_ENTRIES: usize = 2000;
+const MAX_LABEL_CHARS: usize = 80;
 const MAX_EVIDENCE_ITEMS: usize = 4096;
 const MAX_ASSISTANT_TEXT_BYTES: usize = 128 * 1024;
 const MAX_JSON_DEPTH: usize = 6;
@@ -610,41 +620,353 @@ impl SessionLedger {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IgnoredMemory {
+    pub id: String,
+    pub label: String,
+    pub injected_count: u64,
+    pub used_count: u64,
+    pub workspace: Option<String>,
+    pub cooling_down: bool,
+    pub penalty_factor: f64,
+    pub pinned: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct RollingStat {
+    #[serde(default)]
+    injected_count: u64,
+    #[serde(default)]
+    used_count: u64,
+    #[serde(default)]
+    last_injected_at: Option<i64>,
+    #[serde(default)]
+    last_used_at: Option<i64>,
+    #[serde(default)]
+    cooldown_started_at: Option<i64>,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    workspace: Option<String>,
+    #[serde(default)]
+    pinned: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct RollingState {
+    #[serde(default)]
+    items: BTreeMap<String, RollingStat>,
+}
+
+#[must_use]
+pub fn now_secs() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+fn sanitize_label(raw: &str) -> String {
+    let scrubbed = scrub_text(strip_metadata_prefix(raw));
+    let single_line = scrubbed.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = single_line.chars();
+    let head: String = chars.by_ref().take(MAX_LABEL_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{head}...")
+    } else {
+        head
+    }
+}
+
+fn compute_penalty_factor(stat: &RollingStat, pinned_override: bool, now: i64) -> f64 {
+    if pinned_override || stat.pinned {
+        return 1.0;
+    }
+    if stat.used_count > 0 || stat.injected_count < IGNORED_MIN_INJECTIONS {
+        return 1.0;
+    }
+    let Some(started_at) = stat.cooldown_started_at else {
+        return 1.0;
+    };
+    let elapsed = now.saturating_sub(started_at);
+    if elapsed >= COOLDOWN_DECAY_SECS {
+        return 1.0;
+    }
+    let ratio = (elapsed.max(0) as f64) / (COOLDOWN_DECAY_SECS as f64);
+    (MIN_PENALTY_FACTOR + (1.0 - MIN_PENALTY_FACTOR) * ratio).clamp(MIN_PENALTY_FACTOR, 1.0)
+}
+
+fn evict_rolling_if_full(state: &mut RollingState, incoming_id: &str) {
+    if state.items.contains_key(incoming_id) || state.items.len() < MAX_ROLLING_ENTRIES {
+        return;
+    }
+    let victim = state
+        .items
+        .iter()
+        .filter(|(_, s)| !s.pinned)
+        .min_by_key(|(id, s)| (s.last_injected_at.unwrap_or(0), id.as_str()))
+        .or_else(|| {
+            state
+                .items
+                .iter()
+                .min_by_key(|(id, s)| (s.last_injected_at.unwrap_or(0), id.as_str()))
+        })
+        .map(|(id, _)| id.clone());
+    if let Some(id) = victim {
+        state.items.remove(&id);
+    }
+}
+
+fn apply_injection_to_stat(
+    stat: &mut RollingStat,
+    label: &str,
+    workspace: Option<&str>,
+    pinned: bool,
+    now: i64,
+) {
+    stat.injected_count = stat.injected_count.saturating_add(1);
+    stat.last_injected_at = Some(now);
+    if !label.is_empty() {
+        stat.label = label.to_owned();
+    }
+    if let Some(ws) = workspace.map(str::trim).filter(|s| !s.is_empty()) {
+        stat.workspace = Some(ws.to_owned());
+    }
+    if pinned {
+        stat.pinned = true;
+        stat.cooldown_started_at = None;
+        return;
+    }
+    if !stat.pinned && stat.used_count == 0 && stat.injected_count >= IGNORED_MIN_INJECTIONS {
+        let should_start = stat
+            .cooldown_started_at
+            .is_none_or(|started| now.saturating_sub(started) >= COOLDOWN_DECAY_SECS);
+        if should_start {
+            stat.cooldown_started_at = Some(now);
+        }
+    }
+}
+
+fn apply_reuse_to_stat(stat: &mut RollingStat, now: i64) {
+    stat.used_count = stat.used_count.saturating_add(1);
+    stat.last_used_at = Some(now);
+    stat.cooldown_started_at = None;
+}
+
+#[derive(Default)]
+struct TrackerInner {
+    seq: u64,
+    sessions: HashMap<String, SessionLedger>,
+    rolling: RollingState,
+}
+
 #[derive(Default)]
 pub struct UsefulnessTracker {
-    inner: Mutex<(u64, HashMap<String, SessionLedger>)>,
+    path: Option<PathBuf>,
+    inner: Mutex<TrackerInner>,
 }
 
 impl UsefulnessTracker {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn open(state_dir: &Path) -> Self {
+        let path = state_dir.join(USEFULNESS_FILE);
+        let rolling = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<RollingState>(&raw).ok())
+            .unwrap_or_default();
+        Self {
+            path: Some(path),
+            inner: Mutex::new(TrackerInner {
+                seq: 0,
+                sessions: HashMap::new(),
+                rolling,
+            }),
+        }
+    }
+
+    fn save_rolling(&self, rolling: &RollingState) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        let tmp = path.with_extension("json.tmp");
+        let saved = serde_json::to_vec(rolling)
+            .map_err(std::io::Error::from)
+            .and_then(|body| crate::buffer::create_private(&tmp)?.write_all(&body))
+            .and_then(|()| std::fs::rename(&tmp, path));
+        if let Err(e) = saved {
+            crate::log_line!("superaligned-worker: write {}: {e}", path.display());
+        }
+    }
+
     fn with_session<R>(&self, session: &str, f: impl FnOnce(&mut SessionLedger) -> R) -> R {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let (seq, map) = &mut *guard;
-        *seq += 1;
-        if !map.contains_key(session) && map.len() >= MAX_SESSIONS {
-            let oldest = map
+        guard.seq += 1;
+        let seq = guard.seq;
+        if !guard.sessions.contains_key(session) && guard.sessions.len() >= MAX_SESSIONS {
+            let oldest = guard
+                .sessions
                 .iter()
                 .min_by_key(|(_, s)| s.seq)
                 .map(|(k, _)| k.clone());
             if let Some(k) = oldest {
-                map.remove(&k);
+                guard.sessions.remove(&k);
             }
         }
-        let entry = map.entry(session.to_owned()).or_default();
-        entry.seq = *seq;
+        let entry = guard.sessions.entry(session.to_owned()).or_default();
+        entry.seq = seq;
         f(entry)
     }
 
     pub fn record_injected(&self, session: &str, items: &[InjectedItem]) {
+        self.record_injected_with_meta(session, items, None, &HashSet::new(), now_secs());
+    }
+
+    pub fn record_injected_with_meta(
+        &self,
+        session: &str,
+        items: &[InjectedItem],
+        workspace: Option<&str>,
+        pinned_ids: &HashSet<String>,
+        now: i64,
+    ) {
         if items.is_empty() {
             return;
         }
-        self.with_session(session, |s| {
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.seq += 1;
+        let seq = guard.seq;
+        if !guard.sessions.contains_key(session) && guard.sessions.len() >= MAX_SESSIONS {
+            let oldest = guard
+                .sessions
+                .iter()
+                .min_by_key(|(_, s)| s.seq)
+                .map(|(k, _)| k.clone());
+            if let Some(k) = oldest {
+                guard.sessions.remove(&k);
+            }
+        }
+        let mut changed = false;
+        let mut pending_rolling: Vec<(String, String, bool)> = Vec::new();
+        {
+            let entry = guard.sessions.entry(session.to_owned()).or_default();
+            entry.seq = seq;
             for item in items {
+                let label = sanitize_label(&item.content);
                 for expanded in expand_item_ids(&item.id) {
-                    s.record_item(expanded, item.kind, &item.content);
+                    entry.record_item(expanded, item.kind, &item.content);
+                    pending_rolling.push((
+                        expanded.to_owned(),
+                        label.clone(),
+                        pinned_ids.contains(expanded),
+                    ));
                 }
             }
+        }
+        for (id, label, pinned) in pending_rolling {
+            evict_rolling_if_full(&mut guard.rolling, &id);
+            let stat = guard.rolling.items.entry(id).or_default();
+            apply_injection_to_stat(stat, &label, workspace, pinned, now);
+            changed = true;
+        }
+        let snapshot = (changed && self.path.is_some()).then(|| guard.rolling.clone());
+        drop(guard);
+        if let Some(rolling) = snapshot {
+            self.save_rolling(&rolling);
+        }
+    }
+
+    pub fn record_used(&self, id: &str, now: i64) {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        evict_rolling_if_full(&mut guard.rolling, trimmed);
+        let stat = guard.rolling.items.entry(trimmed.to_owned()).or_default();
+        apply_reuse_to_stat(stat, now);
+        let snapshot = self.path.is_some().then(|| guard.rolling.clone());
+        drop(guard);
+        if let Some(rolling) = snapshot {
+            self.save_rolling(&rolling);
+        }
+    }
+
+    pub fn sync_pinned(&self, id: &str, pinned: bool) {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(stat) = guard.rolling.items.get_mut(trimmed) else {
+            return;
+        };
+        if stat.pinned == pinned && (!pinned || stat.cooldown_started_at.is_none()) {
+            return;
+        }
+        stat.pinned = pinned;
+        if pinned {
+            stat.cooldown_started_at = None;
+        }
+        let snapshot = self.path.is_some().then(|| guard.rolling.clone());
+        drop(guard);
+        if let Some(rolling) = snapshot {
+            self.save_rolling(&rolling);
+        }
+    }
+
+    #[must_use]
+    pub fn penalty_factor(&self, id: &str, pinned: bool, now: i64) -> f64 {
+        if pinned {
+            return 1.0;
+        }
+        let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        guard
+            .rolling
+            .items
+            .get(id.trim())
+            .map_or(1.0, |stat| compute_penalty_factor(stat, pinned, now))
+    }
+
+    #[must_use]
+    pub fn top_ignored(&self, limit: usize, now: i64) -> Vec<IgnoredMemory> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut out: Vec<IgnoredMemory> = guard
+            .rolling
+            .items
+            .iter()
+            .filter_map(|(id, stat)| {
+                if stat.pinned
+                    || stat.used_count > 0
+                    || stat.injected_count < IGNORED_MIN_INJECTIONS
+                {
+                    return None;
+                }
+                let penalty_factor = compute_penalty_factor(stat, stat.pinned, now);
+                Some(IgnoredMemory {
+                    id: id.clone(),
+                    label: stat.label.clone(),
+                    injected_count: stat.injected_count,
+                    used_count: stat.used_count,
+                    workspace: stat.workspace.clone(),
+                    cooling_down: penalty_factor < 1.0,
+                    penalty_factor,
+                    pinned: stat.pinned,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            b.cooling_down
+                .cmp(&a.cooling_down)
+                .then_with(|| b.injected_count.cmp(&a.injected_count))
+                .then_with(|| a.id.cmp(&b.id))
         });
+        out.truncate(limit);
+        out
     }
 
     pub fn record_tool(&self, session: &str, tool_name: &str, args: Option<&Value>) {
@@ -737,14 +1059,33 @@ impl UsefulnessTracker {
     }
 
     pub fn finish(&self, session: &str) -> Option<SessionUsefulness> {
+        self.finish_at(session, now_secs())
+    }
+
+    pub fn finish_at(&self, session: &str, now: i64) -> Option<SessionUsefulness> {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let ledger = guard.1.remove(session)?;
-        ledger.judge()
+        let ledger = guard.sessions.remove(session)?;
+        let report = ledger.judge()?;
+        let mut changed = false;
+        for item in &report.items {
+            if item.verdict == Verdict::Used {
+                evict_rolling_if_full(&mut guard.rolling, &item.id);
+                let stat = guard.rolling.items.entry(item.id.clone()).or_default();
+                apply_reuse_to_stat(stat, now);
+                changed = true;
+            }
+        }
+        let snapshot = (changed && self.path.is_some()).then(|| guard.rolling.clone());
+        drop(guard);
+        if let Some(rolling) = snapshot {
+            self.save_rolling(&rolling);
+        }
+        Some(report)
     }
 
     pub fn clear(&self, session: &str) {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.1.remove(session);
+        guard.sessions.remove(session);
     }
 }
 
@@ -1391,5 +1732,172 @@ mod tests {
         tracker.record_tool("empty", "Read", Some(&json!({"file_path": "src/foo.rs"})));
         tracker.record_assistant("empty", "All done.");
         assert!(tracker.finish("empty").is_none());
+    }
+
+    #[test]
+    fn rolling_penalty_threshold_decay_reuse_and_pinned_exemption() {
+        let tracker = UsefulnessTracker::new();
+        let base = 1_700_000_000_i64;
+        let item = injected(
+            "m-noisy",
+            ItemKind::Memory,
+            "[principle] Bearer sk-ant-secretvalue123456789012345678901234567890",
+        );
+        for i in 0..(IGNORED_MIN_INJECTIONS - 1) {
+            tracker.record_injected_with_meta(
+                &format!("s-{i}"),
+                std::slice::from_ref(&item),
+                Some("billing"),
+                &HashSet::new(),
+                base,
+            );
+        }
+        assert!((tracker.penalty_factor("m-noisy", false, base) - 1.0).abs() < 1e-12);
+        assert!(tracker.top_ignored(10, base).is_empty());
+
+        tracker.record_injected_with_meta(
+            "s-last",
+            std::slice::from_ref(&item),
+            Some("billing"),
+            &HashSet::new(),
+            base,
+        );
+        assert!(
+            (tracker.penalty_factor("m-noisy", false, base) - MIN_PENALTY_FACTOR).abs() < 1e-12
+        );
+        assert!((tracker.penalty_factor("m-noisy", true, base) - 1.0).abs() < 1e-12);
+
+        let mid = base + COOLDOWN_DECAY_SECS / 2;
+        assert!((tracker.penalty_factor("m-noisy", false, mid) - 0.625).abs() < 1e-6);
+
+        let expired = base + COOLDOWN_DECAY_SECS;
+        assert!((tracker.penalty_factor("m-noisy", false, expired) - 1.0).abs() < 1e-12);
+
+        let top = tracker.top_ignored(10, base);
+        assert_eq!(top.len(), 1);
+        assert_eq!(top[0].id, "m-noisy");
+        assert_eq!(top[0].injected_count, IGNORED_MIN_INJECTIONS);
+        assert_eq!(top[0].used_count, 0);
+        assert_eq!(top[0].workspace.as_deref(), Some("billing"));
+        assert!(top[0].cooling_down);
+        assert!((top[0].penalty_factor - MIN_PENALTY_FACTOR).abs() < 1e-12);
+        assert!(!top[0].pinned);
+        assert!(!top[0].label.contains("sk-ant-secretvalue"));
+
+        let top_expired = tracker.top_ignored(10, expired);
+        assert_eq!(top_expired.len(), 1);
+        assert!(!top_expired[0].cooling_down);
+        assert!((top_expired[0].penalty_factor - 1.0).abs() < 1e-12);
+
+        tracker.record_used("m-noisy", mid);
+        assert!((tracker.penalty_factor("m-noisy", false, mid) - 1.0).abs() < 1e-12);
+        assert!(tracker.top_ignored(10, mid).is_empty());
+
+        let pinned_item = injected("m-pin", ItemKind::Memory, "Pinned global rule");
+        let pinned_set = HashSet::from(["m-pin".to_owned()]);
+        for i in 0..(IGNORED_MIN_INJECTIONS + 5) {
+            tracker.record_injected_with_meta(
+                &format!("sp-{i}"),
+                std::slice::from_ref(&pinned_item),
+                None,
+                &pinned_set,
+                base,
+            );
+        }
+        assert!((tracker.penalty_factor("m-pin", false, base) - 1.0).abs() < 1e-12);
+        assert!(tracker.top_ignored(10, base).is_empty());
+    }
+
+    #[test]
+    fn finish_at_marks_used_and_clears_cooldown_and_sync_pinned_exempts() {
+        let tracker = UsefulnessTracker::new();
+        let base = 1_700_000_000_i64;
+        let item = injected(
+            "m-recover",
+            ItemKind::Memory,
+            "Always run cargo_clippy_check in workers/default/src/usefulness.rs",
+        );
+        for i in 0..IGNORED_MIN_INJECTIONS {
+            tracker.record_injected_with_meta(
+                &format!("sr-{i}"),
+                std::slice::from_ref(&item),
+                Some("superaligned"),
+                &HashSet::new(),
+                base,
+            );
+        }
+        assert!(tracker.penalty_factor("m-recover", false, base) < 1.0);
+        tracker.record_tool(
+            "sr-19",
+            "Grep",
+            Some(&json!({"pattern": "cargo_clippy_check"})),
+        );
+        let report = tracker
+            .finish_at("sr-19", base + 60)
+            .unwrap_or_else(|| panic!("expected report"));
+        assert_eq!(report.used, 1);
+        assert!((tracker.penalty_factor("m-recover", false, base + 60) - 1.0).abs() < 1e-12);
+
+        let pin_later = injected("m-pin-later", ItemKind::Memory, "Eventually pinned rule");
+        for i in 0..IGNORED_MIN_INJECTIONS {
+            tracker.record_injected_with_meta(
+                &format!("spl-{i}"),
+                std::slice::from_ref(&pin_later),
+                None,
+                &HashSet::new(),
+                base,
+            );
+        }
+        assert!(tracker.penalty_factor("m-pin-later", false, base) < 1.0);
+        tracker.sync_pinned("m-pin-later", true);
+        assert!((tracker.penalty_factor("m-pin-later", false, base) - 1.0).abs() < 1e-12);
+        assert!(tracker.top_ignored(10, base).is_empty());
+    }
+
+    #[test]
+    fn rolling_stats_persist_atomically_and_recover_from_corrupt_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "sa-usefulness-persist-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let base = 1_700_000_000_i64;
+        {
+            let tracker = UsefulnessTracker::open(&dir);
+            let item = injected("m-persist", ItemKind::Memory, "Persistent noisy note");
+            for i in 0..(IGNORED_MIN_INJECTIONS + 2) {
+                tracker.record_injected_with_meta(
+                    &format!("p-{i}"),
+                    std::slice::from_ref(&item),
+                    Some("alpha"),
+                    &HashSet::new(),
+                    base,
+                );
+            }
+        }
+        let path = dir.join(USEFULNESS_FILE);
+        assert!(path.exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let reopened = UsefulnessTracker::open(&dir);
+        let top = reopened.top_ignored(5, base);
+        assert_eq!(top.len(), 1);
+        assert_eq!(top[0].id, "m-persist");
+        assert_eq!(top[0].injected_count, IGNORED_MIN_INJECTIONS + 2);
+        assert!(top[0].cooling_down);
+
+        std::fs::write(&path, "{not valid json").unwrap_or_else(|e| panic!("{e}"));
+        let recovered = UsefulnessTracker::open(&dir);
+        assert!(recovered.top_ignored(5, base).is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1607,7 +1607,10 @@ fn usage_count(usage: &serde_json::Map<String, Value>, key: &str) -> u64 {
         .map_or(0, |x| x as u64)
 }
 
-fn usage_factor(fm: &MemoryFrontmatter) -> f64 {
+fn usage_factor(fm: &MemoryFrontmatter, pinned: bool) -> f64 {
+    if pinned {
+        return 1.0;
+    }
     let Some(usage) = fm.get("usage").and_then(Value::as_object) else {
         return 1.0;
     };
@@ -1647,8 +1650,9 @@ pub fn boost(file: &MemoryFile, base: f64, now_ms: f64, weights: &Weights) -> f6
     } else {
         weights.undated
     };
+    let pinned = file.frontmatter.get("pinned") == Some(&Value::Bool(true));
     base * (1.0 + weights.importance * importance + weights.recency * recency)
-        * usage_factor(&file.frontmatter)
+        * usage_factor(&file.frontmatter, pinned)
 }
 
 fn matched(file: &MemoryFile, boosts: &[FieldBoost], aliases: Option<&AliasTable>) -> f64 {
@@ -2894,6 +2898,22 @@ mod tests {
         assert!(
             (boost(&demoted, 1.0, APR_MS, &w) - base_score * UNUSED_DEMOTION_FACTOR).abs() < 1e-12
         );
+
+        let pinned_unused = mem(
+            "x",
+            "x",
+            "team",
+            &[
+                ("pinned", serde_json::json!(true)),
+                (
+                    "usage",
+                    serde_json::json!({"delivered": 25, "judged": 25, "used": 0, "misleading": 0}),
+                ),
+            ],
+        );
+        assert!((boost(&pinned_unused, 1.0, APR_MS, &w) - base_score).abs() < 1e-12);
+        assert!((usage_factor(&demoted.frontmatter, true) - 1.0).abs() < 1e-12);
+        assert!((usage_factor(&demoted.frontmatter, false) - UNUSED_DEMOTION_FACTOR).abs() < 1e-12);
     }
 
     #[test]

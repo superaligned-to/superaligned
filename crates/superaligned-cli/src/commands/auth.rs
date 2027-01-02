@@ -871,7 +871,7 @@ pub async fn run_status(
     if has(argv, "--help") || has(argv, "-h") {
         return CommandResult::ok(status_usage());
     }
-    let parsed = match parse_long(argv, &["--url"], &["--json"]) {
+    let parsed = match parse_long(argv, &["--url"], &["--json", "--verbose"]) {
         Ok(v) => v,
         Err(e) => {
             let mut err = vec![e];
@@ -880,6 +880,7 @@ pub async fn run_status(
         }
     };
     let as_json = parsed.iter().any(|(k, _)| k == "--json");
+    let verbose = parsed.iter().any(|(k, _)| k == "--verbose");
     let url_flag = last_of(&parsed, "--url");
     let env_url = read_settings(&sys.env).url;
     let override_source: Option<&str> = if url_flag.is_some() {
@@ -976,6 +977,15 @@ pub async fn run_status(
         Some(cfg) => Some(learning_report(cfg, worker_health.as_ref(), sys).await),
         None => None,
     };
+    let ignored_memories = worker_cfg
+        .as_ref()
+        .map(|cfg| worker::resolve_ignored_memories(worker_health.as_ref(), &cfg.state_dir))
+        .unwrap_or_else(|| {
+            worker_health
+                .as_ref()
+                .and_then(|h| h.ignored_memories.clone())
+                .unwrap_or_default()
+        });
 
     if as_json {
         let payload = json!({
@@ -1000,6 +1010,7 @@ pub async fn run_status(
                 "model": effective_model,
                 "recall_failures": worker_health.as_ref().and_then(|h| h.recall_failures),
             },
+            "ignored_memories": ignored_memories,
             "learning": learning,
             "local_config": has_local_config,
         });
@@ -1083,9 +1094,11 @@ pub async fn run_status(
     let service = service::status_lines(explicit_config, sys).await;
     let details = match &learning {
         Some(_) => {
-            worker::run_worker(&["status".to_owned()], None, sys)
-                .await
-                .out
+            let mut wargs = vec!["status".to_owned()];
+            if verbose {
+                wargs.push("--verbose".to_owned());
+            }
+            worker::run_worker(&wargs, None, sys).await.out
         }
         None => Vec::new(),
     };
@@ -1097,6 +1110,10 @@ pub async fn run_status(
             out.push(title.to_owned());
             out.extend(lines.iter().map(|l| format!("  {l}")));
         }
+    }
+    if verbose && learning.is_none() && !ignored_memories.is_empty() {
+        out.push("ignored memories:".to_owned());
+        out.extend(worker::format_ignored_memories(&ignored_memories, "  "));
     }
     if mode == "local" && !has_local_config && !healthy {
         out.push(
@@ -1911,5 +1928,88 @@ mod tests {
         assert!(!text5.contains(&server_log_path(&sys.home)), "{text5}");
 
         let _ = std::fs::remove_dir_all(&sys.home);
+    }
+
+    #[tokio::test]
+    async fn status_verbose_and_json_surface_ignored_memories_from_healthz() {
+        let srv = serve(|req| {
+            if req.starts_with("GET /v1/health ") {
+                (200, r#"{"ok":true}"#.to_owned())
+            } else {
+                (404, "{}".to_owned())
+            }
+        })
+        .await;
+        let wk = serve(move |req| {
+            if req.starts_with("GET /healthz ") {
+                (
+                    200,
+                    serde_json::json!({
+                        "ok": true,
+                        "version": "0.7.0",
+                        "provider": "passthrough",
+                        "ignored_memories": [{
+                            "id": "m-stale",
+                            "label": "unrelated rule",
+                            "injected_count": 30,
+                            "used_count": 0,
+                            "workspace": "web",
+                            "cooling_down": true,
+                            "penalty_factor": 0.25,
+                            "pinned": false
+                        }]
+                    })
+                    .to_string(),
+                )
+            } else {
+                (404, "{}".to_owned())
+            }
+        })
+        .await;
+        let home = std::env::temp_dir().join(format!(
+            "sa-status-ignored-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let sa_dir = home.join(".superaligned");
+        std::fs::create_dir_all(&sa_dir).unwrap_or_else(|e| panic!("{e}"));
+        let wk_port = wk.url.rsplit(':').next().unwrap_or("8788");
+        std::fs::write(
+            sa_dir.join("worker.toml"),
+            format!(
+                "server_url = \"{}\"\naclp_port = {wk_port}\nprovider = \"passthrough\"\n",
+                srv.url
+            ),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        let sys = Sys {
+            home: home.display().to_string(),
+            cwd: home.display().to_string(),
+            env: Env::new(),
+        };
+        let verbose = run_status(
+            &["--verbose".to_owned(), "--url".to_owned(), srv.url.clone()],
+            None,
+            &sys,
+        )
+        .await;
+        assert_eq!(verbose.exit_code, 0, "{:?}", verbose.err);
+        let text = verbose.out.join("\n");
+        assert!(text.contains("ignored memories:"), "{text}");
+        assert!(text.contains("m-stale"), "{text}");
+        assert!(text.contains("30x injected"), "{text}");
+
+        let as_json = run_status(
+            &["--json".to_owned(), "--url".to_owned(), srv.url.clone()],
+            None,
+            &sys,
+        )
+        .await;
+        assert_eq!(as_json.exit_code, 0, "{:?}", as_json.err);
+        let doc: serde_json::Value =
+            serde_json::from_str(&as_json.out.join("\n")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc["ignored_memories"][0]["id"], "m-stale");
+        assert_eq!(doc["ignored_memories"][0]["cooling_down"], true);
+
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -36,6 +36,10 @@ const SOFT_ERROR_MARKERS: &[&str] = &["connection"];
 const INFO_MARKERS: &[&str] = &["listening on", "started", "ready", "flushed"];
 
 const WORKER_START_MARKER: &str = "superaligned-worker: started ";
+const MAX_USEFULNESS_BYTES: u64 = 2 * 1024 * 1024;
+const IGNORED_MIN_INJECTIONS: u64 = 20;
+const MIN_PENALTY_FACTOR: f64 = 0.25;
+const COOLDOWN_DECAY_SECS: i64 = 7 * 86_400;
 const EMBEDDINGS_WARNING_MARKERS: &[&str] = &[
     "embeddings backend unreachable",
     "embeddings backend slow or unreachable",
@@ -561,6 +565,163 @@ pub fn inspect_spool_health_for(
         backlog,
         stalled,
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IgnoredMemory {
+    pub id: String,
+    pub label: String,
+    pub injected_count: u64,
+    pub used_count: u64,
+    #[serde(default)]
+    pub workspace: Option<String>,
+    pub cooling_down: bool,
+    pub penalty_factor: f64,
+    pub pinned: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PersistedRollingState {
+    #[serde(default)]
+    items: BTreeMap<String, PersistedRollingStat>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PersistedRollingStat {
+    #[serde(default)]
+    injected_count: u64,
+    #[serde(default)]
+    used_count: u64,
+    #[serde(default)]
+    cooldown_started_at: Option<i64>,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    workspace: Option<String>,
+    #[serde(default)]
+    pinned: bool,
+}
+
+fn penalty_factor_for(stat: &PersistedRollingStat, now_secs: i64) -> f64 {
+    if stat.pinned || stat.used_count > 0 || stat.injected_count < IGNORED_MIN_INJECTIONS {
+        return 1.0;
+    }
+    let Some(started_at) = stat.cooldown_started_at else {
+        return 1.0;
+    };
+    let elapsed = now_secs.saturating_sub(started_at);
+    if elapsed >= COOLDOWN_DECAY_SECS {
+        return 1.0;
+    }
+    let ratio = (elapsed.max(0) as f64) / (COOLDOWN_DECAY_SECS as f64);
+    (MIN_PENALTY_FACTOR + (1.0 - MIN_PENALTY_FACTOR) * ratio).clamp(MIN_PENALTY_FACTOR, 1.0)
+}
+
+#[must_use]
+pub fn load_ignored_memories_offline(
+    state_dir: &Path,
+    limit: usize,
+    now_secs: i64,
+) -> Vec<IgnoredMemory> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let path = state_dir.join("usefulness.json");
+    let Ok(file) = File::open(path) else {
+        return Vec::new();
+    };
+    let mut buf = Vec::new();
+    if file
+        .take(MAX_USEFULNESS_BYTES + 1)
+        .read_to_end(&mut buf)
+        .is_err()
+        || (buf.len() as u64) > MAX_USEFULNESS_BYTES
+    {
+        return Vec::new();
+    }
+    let Ok(parsed) = serde_json::from_slice::<PersistedRollingState>(&buf) else {
+        return Vec::new();
+    };
+    let mut out: Vec<IgnoredMemory> = parsed
+        .items
+        .into_iter()
+        .filter_map(|(id, stat)| {
+            if stat.pinned || stat.used_count > 0 || stat.injected_count < IGNORED_MIN_INJECTIONS {
+                return None;
+            }
+            let penalty_factor = penalty_factor_for(&stat, now_secs);
+            Some(IgnoredMemory {
+                id,
+                label: stat.label,
+                injected_count: stat.injected_count,
+                used_count: stat.used_count,
+                workspace: stat.workspace,
+                cooling_down: penalty_factor < 1.0,
+                penalty_factor,
+                pinned: stat.pinned,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.cooling_down
+            .cmp(&a.cooling_down)
+            .then_with(|| b.injected_count.cmp(&a.injected_count))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    out.truncate(limit);
+    out
+}
+
+#[must_use]
+pub fn format_ignored_memories(items: &[IgnoredMemory], indent: &str) -> Vec<String> {
+    items
+        .iter()
+        .map(|item| {
+            let state = if item.cooling_down {
+                format!("cooling down {:.2}x", item.penalty_factor)
+            } else {
+                "recovered".to_owned()
+            };
+            let ws = item
+                .workspace
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(|s| format!(" [{s}]"))
+                .unwrap_or_default();
+            let label = if item.label.trim().is_empty() {
+                ""
+            } else {
+                item.label.trim()
+            };
+            if label.is_empty() {
+                format!(
+                    "{indent}{} ({}x injected, {} used, {state}){ws}",
+                    item.id, item.injected_count, item.used_count
+                )
+            } else {
+                format!(
+                    "{indent}{} ({}x injected, {} used, {state}){ws} \"{label}\"",
+                    item.id, item.injected_count, item.used_count
+                )
+            }
+        })
+        .collect()
+}
+
+#[must_use]
+pub fn ignored_memories_warning(items: &[IgnoredMemory], doctor_prefix: bool) -> Option<String> {
+    if items.is_empty() {
+        return None;
+    }
+    let prefix = if doctor_prefix {
+        "worker: warning"
+    } else {
+        "warning"
+    };
+    Some(format!(
+        "{prefix}: {} chronically ignored memory(ies) with 0 reuse (run `superaligned status --verbose` to inspect)",
+        items.len()
+    ))
 }
 
 #[must_use]

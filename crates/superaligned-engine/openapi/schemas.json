@@ -487,6 +487,10 @@
               "items": {
                 "type": "string"
               }
+            },
+            "pinned": {
+              "type": "boolean",
+              "description": "True when the memory is pinned and exempt from automatic demotion."
             }
           },
           "additionalProperties": true
