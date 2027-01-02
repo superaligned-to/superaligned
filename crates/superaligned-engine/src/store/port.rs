@@ -722,10 +722,13 @@ pub trait StorageLike: Send + Sync {
                 };
                 let retracted =
                     text("supersessionCause").is_some() && text("supersededBy").is_none();
-                if let Some(status) = text("status").filter(|_| !retracted) {
+                if let Some(status) = text("status")
+                    .filter(|_| !retracted)
+                    .and_then(crate::core::types::MemoryStatus::parse)
+                {
                     *stats
                         .node_statuses
-                        .entry(status.to_lowercase())
+                        .entry(status.as_str().to_owned())
                         .or_insert(0) += 1;
                 }
                 *stats.node_types.entry(node.kind).or_insert(0) += 1;

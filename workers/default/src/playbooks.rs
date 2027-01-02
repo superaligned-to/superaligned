@@ -48,6 +48,7 @@ pub struct CompositeOntology {
     pub channels: Vec<ChannelSummary>,
     pub signals: Vec<SignalSummary>,
     pub has_composite_role: bool,
+    pub guard_category: String,
 }
 
 fn trimmed_str<'a>(obj: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
@@ -180,6 +181,7 @@ pub fn parse_composite_ontology(doc: &Value) -> Option<CompositeOntology> {
     let node_types = doc.get("node_types").and_then(Value::as_array)?;
     let mut all_defs: HashMap<String, CompositeTypeDef> = HashMap::new();
     let mut disabled_types: HashSet<String> = HashSet::new();
+    let mut category_types: HashSet<String> = HashSet::new();
     let mut root_types = Vec::new();
     let mut item_types = Vec::new();
     let mut declared_composite_roots = 0usize;
@@ -193,6 +195,9 @@ pub fn parse_composite_ontology(doc: &Value) -> Option<CompositeOntology> {
             continue;
         };
         let extractable = obj.get("extract").and_then(Value::as_bool) != Some(false);
+        if trimmed_str(obj, "kind") == Some("category") {
+            category_types.insert(def.name.clone());
+        }
         let role = trimmed_str(obj, "role");
         if role == Some("composite") {
             declared_composite_roots += 1;
@@ -356,6 +361,12 @@ pub fn parse_composite_ontology(doc: &Value) -> Option<CompositeOntology> {
         }
     }
 
+    let guard_category = ["gotcha", "warning", "correction", "principle"]
+        .into_iter()
+        .find(|name| category_types.contains(*name))
+        .unwrap_or("correction")
+        .to_owned();
+
     Some(CompositeOntology {
         root_types,
         item_types,
@@ -367,6 +378,7 @@ pub fn parse_composite_ontology(doc: &Value) -> Option<CompositeOntology> {
         channels,
         signals,
         has_composite_role: extractable_composite_roots > 0,
+        guard_category,
     })
 }
 
@@ -418,6 +430,7 @@ impl CompositeOntology {
             channels: Vec::new(),
             signals: Vec::new(),
             has_composite_role: true,
+            guard_category: "gotcha".to_owned(),
         }
     }
 }
@@ -538,7 +551,7 @@ fn render_batch_example(spec: &CompositeOntology) -> Option<String> {
             "op": "write",
             "ref_id": "g1",
             "content": "<failure_guard_warning>",
-            "category": "correction",
+            "category": spec.guard_category,
             "workspace": "<workspace>",
         }));
         ops.push(json!({

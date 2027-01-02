@@ -364,6 +364,7 @@ const METADATA_CATEGORIES: &[&str] = &[
     "curated",
     "decision",
     "fact",
+    "gotcha",
     "moment",
     "preference",
     "principle",

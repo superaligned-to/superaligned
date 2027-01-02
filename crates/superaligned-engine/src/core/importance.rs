@@ -214,10 +214,10 @@ mod tests {
 
     #[test]
     fn boosts_never_push_a_score_past_one() {
-        let vocab = vocab_with("gotcha", 1.0);
+        let vocab = vocab_with("caveat", 1.0);
         let score = score_importance_in(
             "never expose the credential during the production migration, it is required",
-            "gotcha",
+            "caveat",
             &vocab,
             &["a".to_owned(), "b".to_owned(), "c".to_owned()],
         );
@@ -227,8 +227,8 @@ mod tests {
 
     #[test]
     fn a_damp_cannot_push_a_score_below_zero() {
-        let vocab = vocab_with("gotcha", 0.0);
-        let score = score_importance_in("maybe", "gotcha", &vocab, &[]);
+        let vocab = vocab_with("caveat", 0.0);
+        let score = score_importance_in("maybe", "caveat", &vocab, &[]);
         assert_eq!(score.score, 0.0);
         assert_eq!(score.level, ImportanceLevel::Low);
     }
@@ -250,6 +250,7 @@ mod tests {
         assert!(decision.reasons.contains(&"very short".to_owned()));
         for (category, expected, level) in [
             ("correction", 0.75, ImportanceLevel::High),
+            ("gotcha", 0.7, ImportanceLevel::High),
             ("principle", 0.65, ImportanceLevel::High),
             ("decision", 0.55, ImportanceLevel::Medium),
             ("commitment", 0.5, ImportanceLevel::Medium),

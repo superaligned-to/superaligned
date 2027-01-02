@@ -326,7 +326,7 @@ fn stamp_node_provenance(
 }
 
 fn pick_guard_category(vocab: &crate::core::vocab::Vocabulary) -> String {
-    for preferred in ["warning", "principle", "correction"] {
+    for preferred in ["gotcha", "warning", "principle", "correction"] {
         if vocab.accepts_category(preferred) {
             return preferred.to_owned();
         }

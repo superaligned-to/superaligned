@@ -8,7 +8,7 @@ pub const DEFAULT_BASE_IMPORTANCE: f64 = 0.35;
 #[must_use]
 pub fn default_decay_days(category: &str) -> Option<f64> {
     match category.trim().to_ascii_lowercase().as_str() {
-        "principle" | "preference" | "correction" | "decision" | "skill" => None,
+        "principle" | "preference" | "correction" | "decision" | "gotcha" | "skill" => None,
         "moment" => Some(7.0),
         "commitment" => Some(30.0),
         "fact" => Some(60.0),
@@ -22,7 +22,7 @@ pub fn default_decay_days(category: &str) -> Option<f64> {
 pub fn default_dormancy_days(category: &str) -> Option<f64> {
     match category.trim().to_ascii_lowercase().as_str() {
         "moment" => Some(14.0),
-        "commitment" => Some(90.0),
+        "commitment" => Some(45.0),
         _ => None,
     }
 }
@@ -324,6 +324,7 @@ pub(crate) fn defaults() -> Vocabulary {
             cat("moment", 0.3),
             cat("skill", 0.38),
             cat("procedure", 0.45),
+            cat("gotcha", 0.7),
             cat("correction", 0.75),
         ],
         "fact",

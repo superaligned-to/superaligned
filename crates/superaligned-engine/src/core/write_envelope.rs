@@ -545,9 +545,9 @@ mod tests {
     fn the_refusal_lists_the_extra_categories_after_the_builtin_ones() {
         let mut bad = input("a durable fact");
         bad.category = "vibe".to_owned();
-        let refused = compose_memory_envelope_in(&bad, &context(), &vocab_with("gotcha", 0.6));
+        let refused = compose_memory_envelope_in(&bad, &context(), &vocab_with("caveat", 0.6));
         let message = refused.map_or_else(|error| error.message, |_| String::new());
-        assert!(message.ends_with("correction, gotcha"), "{message}");
+        assert!(message.ends_with("correction, caveat"), "{message}");
     }
 
     fn input(content: &str) -> MemoryWriteInput {

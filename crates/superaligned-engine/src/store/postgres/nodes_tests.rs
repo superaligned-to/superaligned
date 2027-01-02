@@ -408,6 +408,17 @@ async fn graph_stats_groups_live_nodes_by_status() {
     ok(storage.add_node(with_status("d", "dormant")).await);
     ok(storage.add_node(with_status("e", " ")).await);
     ok(storage.add_node(entity("fact", "f")).await);
+    let mut project_free_status = entity("project", "feat-gate-fixes");
+    project_free_status.properties.insert(
+        "status".to_owned(),
+        Value::from("handoff written; 6 commits on feat/gate-fixes"),
+    );
+    ok(storage.add_node(project_free_status).await);
+    let mut project_in_progress = entity("project", "wip");
+    project_in_progress
+        .properties
+        .insert("status".to_owned(), Value::from("in_progress"));
+    ok(storage.add_node(project_in_progress).await);
     let mut retracted = with_status("g", "active");
     retracted
         .properties
@@ -415,7 +426,7 @@ async fn graph_stats_groups_live_nodes_by_status() {
     ok(storage.add_node(retracted).await);
 
     let stats = ok(storage.graph_stats().await);
-    assert_eq!(stats.nodes, 7);
+    assert_eq!(stats.nodes, 9);
     assert_eq!(stats.node_statuses.len(), 3);
     assert_eq!(stats.node_statuses.get("active"), Some(&2));
     assert_eq!(stats.node_statuses.get("candidate"), Some(&1));

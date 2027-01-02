@@ -5,58 +5,72 @@ node_types:
     kind: category
     base_importance: 0.35
     extract: true
+    extract_guidance: Store only durable, non-obvious, verified facts (architecture, endpoints, limits, ownership). Never dump decisions, rules, gotchas, procedures, git-visible edits, transient run status, or session chatter here.
     fallback: true
   - name: decision
     description: A choice that has been made
     kind: category
     base_importance: 0.55
     extract: true
+    extract_guidance: Store architectural, product, or design choices together with the reason or tradeoff behind them.
   - name: preference
     description: A stable like, dislike or preferred way of working
     kind: category
     base_importance: 0.5
     extract: true
+    extract_guidance: Store explicit stable user likes, dislikes, communication style, or preferred tooling and workflows.
   - name: commitment
     description: A promise or agreed future action
     kind: category
     base_importance: 0.5
     extract: true
+    extract_guidance: Store only active, time-bound future actions or follow-ups agreed with the user; close once completed, and never store standing rules or completed work here.
   - name: relationship
     description: A relationship between people, projects or organizations
     kind: category
     base_importance: 0.4
-    extract: true
+    extract: false
   - name: principle
     description: A rule that guides future decisions
     kind: category
     base_importance: 0.65
     extract: true
+    extract_guidance: Store standing engineering or operational rules and invariants that guide future work. Never store one-off task briefs or delegated subagent instructions here.
   - name: moment
     description: A noteworthy event or experience
     kind: category
     base_importance: 0.3
-    extract: true
+    extract: false
   - name: skill
     description: An ability or area of expertise
     kind: category
     base_importance: 0.38
-    extract: true
+    extract: false
   - name: procedure
-    description: Steps for getting a result
+    description: Single-step instructions for getting a result
     kind: category
     base_importance: 0.45
     extract: true
+    extract_guidance: Store ONLY single-step one-line commands or short flat instructions. Any repeatable 2+ step workflow with verification or failure recovery MUST be stored as a playbook and step subgraph instead.
+  - name: gotcha
+    description: A hard-won bug trap, non-obvious tool or environment quirk, or failure-to-fix lesson
+    kind: category
+    base_importance: 0.7
+    extract: true
+    extract_guidance: Store non-obvious failure traps, footguns, platform or toolchain quirks, and root-cause fixes that prevent future agents from repeating the same mistake. Include what fails, why, and the working workaround.
   - name: correction
     description: A stored correction record
     kind: category
     base_importance: 0.75
-    extract: false
+    extract: true
+    extract_guidance: Store direct user pushback, explicit reversals, and standing never/always/stop corrections immediately on first occurrence; supersede the old memory and connect with a corrects edge.
   - name: person
     description: An individual
     kind: entity
     actor: true
     dashed: true
     extract: true
+    extract_guidance: Canonical human name only; connect roles to companies and projects via typed relation edges.
   - name: agent
     description: An agent
     kind: entity
@@ -69,24 +83,28 @@ node_types:
     actor: false
     dashed: true
     extract: true
+    extract_guidance: Canonical repository or product name only (for example superaligned). Never create project nodes for ephemeral worktree paths, branch names, squad names, or ticket IDs, and never store free-text run notes in status.
   - name: company
     description: A company
     kind: entity
     actor: false
     dashed: true
     extract: true
+    extract_guidance: Canonical organization, customer, or vendor name.
   - name: tool
     description: A software tool, CLI, library, service, or API
     kind: entity
     actor: false
     dashed: true
     extract: true
+    extract_guidance: Software CLI, library, framework, service, or API.
   - name: topic
     description: A concept, technical domain, or subject area
     kind: entity
     actor: false
     dashed: true
     extract: true
+    extract_guidance: Technical concept, domain, or subsystem.
     fallback: true
   - name: resource
     description: A repository, document, file, URL, or artifact
@@ -94,6 +112,7 @@ node_types:
     actor: false
     dashed: true
     extract: true
+    extract_guidance: Durable repository, document, config file, URL, or artifact.
   - name: turn
     description: One message of a conversation a memory was drawn from
     extract: false
@@ -104,6 +123,7 @@ node_types:
     description: A structured multi-step operational playbook
     role: composite
     extract: true
+    extract_guidance: Repeatable 2+ step operational workflow with verification or failure recovery. Use a 2+ word plain-language title (never slugs), set workspace when repo-specific, and attach ordered step nodes via starts_at and next.
     upsert_by:
       - name
       - workspace
@@ -148,6 +168,7 @@ node_types:
     description: A single ordered step within a playbook
     role: composite_item
     extract: true
+    extract_guidance: One concrete ordered step within a playbook with an executable action and optional verify and on_failure recovery instructions.
     properties:
       - name: title
         value_type: string
@@ -247,3 +268,176 @@ edge_types:
     weight: 0.85
     timeless: false
     role: guard
+channels:
+  - name: playbooks
+    mode: subgraph_chain
+    root_types:
+      - playbook
+    item_types:
+      - step
+    match_fields:
+      - name
+      - intent
+    scope_fields:
+      - workspace
+    entry_edges:
+      - starts_at
+    sequence_edges:
+      - next
+    edge_groups:
+      - edges:
+          - guarded_by
+        label: guard
+        dedup_root: true
+      - edges:
+          - on_failure
+        label: on_failure
+    boost_prop: success_count
+    penalty_when:
+      prop: lifecycle
+      equals: stale
+    exclude_when:
+      prop: lifecycle
+      equals: dormant
+    alert_prop: stale_reason
+    max_items: 2
+    max_share: 0.5
+    small_budget_floor_tokens: 500
+    priority: 0
+    header_status_prop: lifecycle
+    header_badge_prop: success_count
+    item_title_prop: title
+    item_body_prop: action
+    item_subfields:
+      - verify
+      - on_failure
+rules:
+  - name: composite_staleness
+    on:
+      - node_closed
+      - node_retracted
+      - node_superseded
+    walk_incoming:
+      - depends_on
+      - guarded_by
+    max_depth: 1
+    through:
+      - next
+      - starts_at
+    target_types:
+      - playbook
+    skip_when:
+      prop: lifecycle
+      equals: dormant
+    set:
+      lifecycle: stale
+      stale_reason: "Dependency changed: {{trigger.label}}"
+lifecycle_rules:
+  - name: composite_dormancy
+    target_types:
+      - playbook
+    when_prop_equals:
+      prop: lifecycle
+      equals: active
+    max_counter_prop:
+      - success_count
+      - 1
+    idle_days_gt: 30
+    set:
+      lifecycle: dormant
+signals:
+  - kind: playbook.succeeded
+    target_types:
+      - playbook
+    ops:
+      - op: inc
+        prop: success_count
+        delta: 1
+        per_session: true
+      - op: set
+        prop: last_verified_at
+        value: $now
+      - op: set
+        prop: last_agent
+        value: $agent
+      - op: clear
+        prop: stale_reason
+      - op: set
+        prop: lifecycle
+        value: active
+  - kind: playbook.failed
+    target_types:
+      - playbook
+    ops:
+      - op: inc
+        prop: failure_count
+        delta: 1
+        per_session: true
+      - op: set
+        prop: last_agent
+        value: $agent
+      - op: set
+        prop: lifecycle
+        value: stale
+        when_present: $stale_note
+      - op: set
+        prop: stale_reason
+        value: $stale_note
+      - op: patch_item
+        prop: on_failure
+        payload_field: recovery
+        append: true
+      - op: attach_edge
+        edge: guarded_by
+        node_type: gotcha
+        content_field: guard_content
+        target: item
+  - kind: playbook.recovered
+    target_types:
+      - playbook
+    ops:
+      - op: inc
+        prop: failure_count
+        delta: 1
+        per_session: true
+      - op: inc
+        prop: success_count
+        delta: 1
+        per_session: true
+      - op: set
+        prop: last_verified_at
+        value: $now
+      - op: set
+        prop: last_agent
+        value: $agent
+      - op: clear
+        prop: stale_reason
+      - op: set
+        prop: lifecycle
+        value: active
+      - op: patch_item
+        prop: on_failure
+        payload_field: recovery
+        append: true
+      - op: attach_edge
+        edge: guarded_by
+        node_type: gotcha
+        content_field: guard_content
+        target: item
+  - kind: playbook.stale
+    target_types:
+      - playbook
+    ops:
+      - op: set
+        prop: lifecycle
+        value: stale
+      - op: set
+        prop: stale_reason
+        value: $note
+  - kind: playbook.dormant
+    target_types:
+      - playbook
+    ops:
+      - op: set
+        prop: lifecycle
+        value: dormant

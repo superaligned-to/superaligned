@@ -468,11 +468,13 @@ mod tests {
 
     #[test]
     fn the_default_ontology_compiles_its_vocabulary() {
-        let v = &default_ontology().vocab;
-        assert_eq!(v.names().len(), 10);
+        let compiled = default_ontology();
+        let v = &compiled.vocab;
+        assert_eq!(v.names().len(), 11);
         assert_eq!(v.fallback(), "fact");
         assert_eq!(v.fallback_entity(), Some("topic"));
         assert_eq!(v.base_importance("correction"), 0.75);
+        assert_eq!(v.base_importance("gotcha"), 0.7);
         assert_eq!(v.base_importance("principle"), 0.65);
         assert_eq!(v.base_importance("decision"), 0.55);
         assert_eq!(v.base_importance("commitment"), 0.5);
@@ -496,6 +498,49 @@ mod tests {
         assert!(!v.is_link("about"));
         assert_eq!(v.weight("corrects"), 0.9);
         assert!(!v.timeless("relation"));
+
+        let types = compiled.schema.node_types();
+        assert_eq!(types["gotcha"].extract, Some(true));
+        assert_eq!(types["correction"].extract, Some(true));
+        for dormant_type in ["moment", "relationship", "skill"] {
+            assert_eq!(
+                types[dormant_type].extract,
+                Some(false),
+                "{dormant_type} should not be extracted"
+            );
+        }
+        for (name, def) in types {
+            if def.extract == Some(true) {
+                assert!(
+                    def.extract_guidance
+                        .as_deref()
+                        .is_some_and(|g| !g.trim().is_empty()),
+                    "{name} is extractable and must declare extract_guidance"
+                );
+            }
+        }
+        assert!(
+            compiled
+                .schema
+                .channels()
+                .iter()
+                .any(|c| c.name == "playbooks")
+        );
+        assert!(
+            compiled
+                .schema
+                .rules()
+                .iter()
+                .any(|r| r.name == "composite_staleness")
+        );
+        assert!(
+            compiled
+                .schema
+                .lifecycle_rules()
+                .iter()
+                .any(|r| r.name.as_deref() == Some("composite_dormancy"))
+        );
+        assert_eq!(compiled.schema.signals().len(), 5);
     }
 
     #[test]

@@ -165,7 +165,7 @@ const SHELL_TOOLS: &[&str] = &[
 ];
 
 const COMMAND_KEYS: &[&str] = &["command", "cmd", "command_line", "CommandLine"];
-const CONSTRAINT_CATEGORIES: &[&str] = &["principle", "preference", "correction"];
+const CONSTRAINT_CATEGORIES: &[&str] = &["principle", "preference", "correction", "gotcha"];
 const SESSION_INDEX_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
 const USER_LEVEL_CATEGORIES: &[&str] = &["principle", "preference", "correction", "decision"];
 const CALL_TERM_KEYS: &[&str] = &[
