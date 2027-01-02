@@ -146,13 +146,112 @@ fn superaligned_binary_exposes_version_and_help() {
     }
 }
 
-fn assert_single_superaligned_entry(harness: &str, raw: &str) {
+struct StubMcpServer {
+    base_url: String,
+    addr: std::net::SocketAddr,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl StubMcpServer {
+    fn start() -> Self {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap_or_else(|e| panic!("{e}"));
+        let addr = listener.local_addr().unwrap_or_else(|e| panic!("{e}"));
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::clone(&stop);
+        let handle = std::thread::spawn(move || {
+            for incoming in listener.incoming() {
+                if stop_flag.load(Ordering::Relaxed) {
+                    break;
+                }
+                let Ok(mut stream) = incoming else {
+                    break;
+                };
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                let mut raw = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let mut header_end = None;
+                let mut content_len = 0usize;
+                while let Ok(n) = stream.read(&mut chunk) {
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&chunk[..n]);
+                    if header_end.is_none()
+                        && let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n")
+                    {
+                        header_end = Some(pos + 4);
+                        let headers = String::from_utf8_lossy(&raw[..pos]);
+                        for line in headers.lines().skip(1) {
+                            if let Some((k, v)) = line.split_once(':')
+                                && k.trim().eq_ignore_ascii_case("content-length")
+                            {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    if let Some(end) = header_end
+                        && raw.len() >= end + content_len
+                    {
+                        break;
+                    }
+                }
+                let body_bytes = header_end.map_or(&[][..], |end| &raw[end..]);
+                let rpc: Value = serde_json::from_slice(body_bytes).unwrap_or(Value::Null);
+                let id = rpc.get("id").cloned().unwrap_or_else(|| Value::from(1));
+                let body = serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": { "tools": [] }
+                })
+                .to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        Self {
+            base_url: format!("http://{addr}"),
+            addr,
+            stop,
+            handle: Some(handle),
+        }
+    }
+
+    fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    fn mcp_url(&self) -> String {
+        format!("{}/mcp?tools=core", self.base_url)
+    }
+}
+
+impl Drop for StubMcpServer {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = std::net::TcpStream::connect(self.addr);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn assert_single_superaligned_entry(harness: &str, raw: &str, expected_mcp_url: &str) {
     if harness == "goose" {
         assert!(raw.contains("extensions:\n"), "{raw}");
         assert!(raw.contains("  superaligned:\n"), "{raw}");
         assert!(raw.contains("type: streamable_http"), "{raw}");
         assert!(
-            raw.contains("uri: \"http://127.0.0.1:8787/mcp?tools=core\""),
+            raw.contains(&format!("uri: \"{expected_mcp_url}\"")),
             "{raw}"
         );
         assert_eq!(raw.matches("  superaligned:").count(), 1, "{raw}");
@@ -163,7 +262,7 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
         assert!(raw.contains("mcp_servers:\n"), "{raw}");
         assert!(raw.contains("  superaligned:\n"), "{raw}");
         assert!(
-            raw.contains("url: \"http://127.0.0.1:8787/mcp?tools=core\""),
+            raw.contains(&format!("url: \"{expected_mcp_url}\"")),
             "{raw}"
         );
         assert_eq!(raw.matches("  superaligned:").count(), 1, "{raw}");
@@ -181,7 +280,7 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
         .unwrap_or_else(|| panic!("{harness} missing MCP table in {raw}"));
         assert_eq!(servers.len(), 1, "{harness} servers: {servers:?}");
         let entry = &servers["superaligned"];
-        assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
+        assert_eq!(entry["url"], expected_mcp_url);
         assert!(entry.get("command").is_none(), "{entry}");
         return;
     }
@@ -218,42 +317,42 @@ fn assert_single_superaligned_entry(harness: &str, raw: &str) {
     match harness {
         "claude-code" | "droid" | "omp" => {
             assert_eq!(entry["type"], "http");
-            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
+            assert_eq!(entry["url"], expected_mcp_url);
         }
         "copilot-cli" => {
             assert_eq!(entry["type"], "http");
-            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
+            assert_eq!(entry["url"], expected_mcp_url);
             assert_eq!(entry["tools"], serde_json::json!(["*"]));
         }
         "opencode" => {
             assert_eq!(entry["type"], "remote");
-            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
+            assert_eq!(entry["url"], expected_mcp_url);
             assert_eq!(entry["oauth"], false);
         }
         "openclaw" | "openhands" => {
             assert_eq!(entry["transport"], "streamable-http");
-            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
+            assert_eq!(entry["url"], expected_mcp_url);
         }
         "cline-cli" => {
             assert_eq!(entry["type"], "streamableHttp");
-            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
+            assert_eq!(entry["url"], expected_mcp_url);
         }
         "roo-code" | "continue" => {
             assert_eq!(entry["type"], "streamable-http");
-            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
+            assert_eq!(entry["url"], expected_mcp_url);
         }
         "qwen-code" => {
-            assert_eq!(entry["httpUrl"], "http://127.0.0.1:8787/mcp?tools=core");
+            assert_eq!(entry["httpUrl"], expected_mcp_url);
         }
         "antigravity" => {
             assert_eq!(entry["disabled"], false);
-            assert_eq!(entry["serverUrl"], "http://127.0.0.1:8787/mcp?tools=core");
+            assert_eq!(entry["serverUrl"], expected_mcp_url);
         }
         "windsurf" => {
-            assert_eq!(entry["serverUrl"], "http://127.0.0.1:8787/mcp?tools=core");
+            assert_eq!(entry["serverUrl"], expected_mcp_url);
         }
         _ => {
-            assert_eq!(entry["url"], "http://127.0.0.1:8787/mcp?tools=core");
+            assert_eq!(entry["url"], expected_mcp_url);
         }
     }
 }
@@ -263,6 +362,9 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
     let t = TempHome::new("all20");
     let sa = env!("CARGO_BIN_EXE_superaligned");
     let token = "tok_m6_isolated_secret";
+    let server = StubMcpServer::start();
+    let base_url = server.base_url();
+    let mcp_url = server.mcp_url();
 
     let openclaw = t.config_path("openclaw");
     fs::create_dir_all(openclaw.parent().unwrap_or(&openclaw)).unwrap_or_else(|e| panic!("{e}"));
@@ -279,11 +381,7 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
         } else {
             Vec::new()
         };
-        let out = t.run_with_env(
-            sa,
-            &["install", h, "--url", "http://127.0.0.1:8787"],
-            &extra,
-        );
+        let out = t.run_with_env(sa, &["install", h, "--url", base_url], &extra);
         assert!(out.status.success(), "{h}: {}", stderr_str(&out));
         assert!(!stdout_str(&out).contains(token));
         assert!(!stderr_str(&out).contains(token));
@@ -296,10 +394,10 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
             assert!(doc.get("mcp").is_none(), "{raw}");
             assert_eq!(
                 doc["plugins"]["entries"]["superaligned"]["config"]["url"],
-                "http://127.0.0.1:8787"
+                base_url
             );
         } else {
-            assert_single_superaligned_entry(h, &raw);
+            assert_single_superaligned_entry(h, &raw, &mcp_url);
             if idx == 0 {
                 assert!(raw.contains(&format!("Bearer {token}")), "{raw}");
             }
@@ -319,9 +417,9 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
     assert!(reg_raw.contains("http://127.0.0.1:8788/aclp"), "{reg_raw}");
 
     for &h in &HARNESS_IDS {
-        let r1 = t.run(sa, &["install", h, "--url", "http://127.0.0.1:8787"]);
+        let r1 = t.run(sa, &["install", h, "--url", base_url]);
         assert!(r1.status.success(), "{h}: {}", stderr_str(&r1));
-        let r2 = t.run(sa, &["install", h, "--url", "http://127.0.0.1:8787"]);
+        let r2 = t.run(sa, &["install", h, "--url", base_url]);
         assert!(r2.status.success(), "{h}: {}", stderr_str(&r2));
 
         let path = t.config_path(h);
@@ -332,13 +430,17 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
             assert!(doc.get("mcp").is_none(), "{raw}");
             assert_eq!(doc["plugins"]["entries"]["superaligned"]["enabled"], true);
         } else {
-            assert_single_superaligned_entry(h, &raw);
+            assert_single_superaligned_entry(h, &raw, &mcp_url);
         }
     }
 
     let doc = t.run(sa, &["doctor"]);
     assert!(doc.status.success(), "{sa}: {}", stderr_str(&doc));
     let text = stdout_str(&doc);
+    assert!(
+        text.contains(&format!("mcp endpoint ({base_url}/mcp) [")) && text.contains("]: ok"),
+        "{sa} missing ok mcp endpoint check: {text}"
+    );
     for &h in &HARNESS_IDS {
         if h == "openclaw" {
             assert!(
@@ -381,17 +483,11 @@ fn fresh_install_idempotent_reinstall_doctor_and_uninstall_across_all_harnesses(
 
     let oc_mcp = t.run(
         sa,
-        &[
-            "install",
-            "openclaw",
-            "--url",
-            "http://127.0.0.1:8787",
-            "--mcp-only",
-        ],
+        &["install", "openclaw", "--url", base_url, "--mcp-only"],
     );
     assert!(oc_mcp.status.success(), "{}", stderr_str(&oc_mcp));
     let oc_mcp_raw = fs::read_to_string(t.config_path("openclaw")).unwrap_or_default();
-    assert_single_superaligned_entry("openclaw", &oc_mcp_raw);
+    assert_single_superaligned_entry("openclaw", &oc_mcp_raw, &mcp_url);
     let oc_off = t.run(sa, &["disconnect", "openclaw"]);
     assert!(oc_off.status.success(), "{}", stderr_str(&oc_off));
 

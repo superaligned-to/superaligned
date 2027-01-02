@@ -480,11 +480,14 @@ fn has_multiple_git_children(dir: &Path) -> bool {
 }
 
 fn is_static_generic_normalized(target: &Path, home: Option<&Path>) -> bool {
-    if target.as_os_str().is_empty() || (!target.is_absolute() && !is_windows_drive_root(target)) {
+    if target.as_os_str().is_empty() {
         return false;
     }
     if is_windows_drive_root(target) || GENERIC_DIRS.iter().any(|g| target == Path::new(g)) {
         return true;
+    }
+    if !target.is_absolute() {
+        return false;
     }
     let tmp = normalize_fs_path(&std::env::temp_dir());
     if !tmp.as_os_str().is_empty() && tmp.is_absolute() && target == tmp {
