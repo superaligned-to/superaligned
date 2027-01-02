@@ -3232,6 +3232,14 @@ fn record_drops(inj: &mut Injection, kind: ItemKind, drops: Vec<(String, DropRea
     }
 }
 
+fn remaining_bytes_after(existing: &[ContextItem], max_bytes: usize) -> usize {
+    if existing.is_empty() {
+        return max_bytes;
+    }
+    let used = serde_json::to_vec(existing).map_or(max_bytes, |b| b.len());
+    (max_bytes + 1).saturating_sub(used)
+}
+
 fn remaining_budget(
     context: &[ContextItem],
     max_items: usize,
@@ -3277,7 +3285,6 @@ impl Hooks {
             .and_then(crate::space::valid);
         if space.is_some_and(|id| self.sessions.set_space(session, id)) {
             self.curator.clear_session(session);
-            self.sessions.clear_failure_state(session);
         }
     }
 
@@ -3474,6 +3481,15 @@ impl Hooks {
         (items, sources)
     }
 
+    fn pending_failure_context(&self, session: &str) -> session::PendingFailureContext {
+        session::PendingFailureContext {
+            scope: self.current_curator_scope(session),
+            space: self.sessions.space(session),
+            agent_id: self.sessions.agent_id(session),
+            agent_type: self.sessions.agent_type(session),
+        }
+    }
+
     fn pack_and_record_playbooks(
         &self,
         session: &str,
@@ -3483,7 +3499,15 @@ impl Hooks {
         max_bytes: usize,
         inj: &mut Injection,
     ) -> Vec<ContextItem> {
-        if playbook_entries.is_empty() || max_tokens == 0 || max_bytes < 2 {
+        if playbook_entries.is_empty() {
+            return Vec::new();
+        }
+        if max_tokens == 0 || max_bytes < 2 {
+            inj.drop_ids(
+                ItemKind::Playbook,
+                DropReason::Budget,
+                playbook_entries.into_iter().filter_map(|(item, _)| item.id),
+            );
             return Vec::new();
         }
         let mut summary_by_id: HashMap<String, String> = HashMap::new();
@@ -3538,28 +3562,93 @@ impl Hooks {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "tracks session, scope flag, and separate playbook/memory/byte budgets"
+        reason = "packs playbooks and memories into an existing context buffer with separate budgets"
     )]
+    fn pack_recalled_into(
+        &self,
+        session: &str,
+        child_event: bool,
+        playbook_entries: Vec<(ContextItem, String)>,
+        memory_items: Vec<ContextItem>,
+        scores: &HashMap<String, f64>,
+        already_before: &HashSet<String>,
+        budget: DrainBudget,
+        max_playbook_tokens: usize,
+        curated: &mut Vec<ContextItem>,
+        inj: &mut Injection,
+    ) -> Vec<ContextItem> {
+        let pb_max_bytes = remaining_bytes_after(curated, budget.max_bytes);
+        let packed_pbs = self.pack_and_record_playbooks(
+            session,
+            child_event,
+            playbook_entries,
+            max_playbook_tokens,
+            pb_max_bytes,
+            inj,
+        );
+        let mem_max_bytes = remaining_bytes_after(&packed_pbs, budget.max_bytes);
+        let (rem_items, rem_tokens, rem_bytes) =
+            remaining_budget(curated, budget.max_items, budget.max_tokens, mem_max_bytes);
+        if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
+            let already_after = self.effective_injected_ids(session);
+            let existing_ids: HashSet<&str> = curated
+                .iter()
+                .filter_map(|c| c.id.as_deref().map(str::trim))
+                .collect();
+            let (filtered_mems, deduped): (Vec<ContextItem>, Vec<ContextItem>) =
+                memory_items.into_iter().partition(|item| {
+                    item.id.as_deref().is_some_and(|mid| {
+                        let trimmed = mid.trim();
+                        !existing_ids.contains(trimmed)
+                            && (already_before.contains(trimmed)
+                                || !already_after.contains(trimmed))
+                    })
+                });
+            inj.drop_ids(
+                ItemKind::Memory,
+                DropReason::Dedup,
+                deduped.into_iter().filter_map(|c| c.id),
+            );
+            let (packed_mems, mem_drops) =
+                pack_tracked(filtered_mems, rem_items, rem_tokens, rem_bytes);
+            record_drops(inj, ItemKind::Memory, mem_drops);
+            inj.add(ItemKind::Memory, &packed_mems);
+            self.mark_delivered(
+                session,
+                delivered_marks(&packed_mems, content_fingerprint, scores),
+            );
+            curated.extend(packed_mems);
+        } else {
+            inj.drop_ids(
+                ItemKind::Memory,
+                DropReason::Budget,
+                memory_items.into_iter().filter_map(|c| c.id),
+            );
+        }
+        packed_pbs
+    }
+
     fn drain_pending_context(
         &self,
         session: &str,
         child_event: bool,
-        max_items: usize,
-        max_tokens: usize,
+        budget: DrainBudget,
         max_playbook_tokens: usize,
-        max_bytes: usize,
+        excluded_ids: &HashSet<String>,
         inj: &mut Injection,
     ) -> (Vec<ContextItem>, Vec<ContextItem>) {
-        let (mut curated, _) = self.drain_outbox_for(session, max_items, max_tokens, max_bytes);
+        let (mut curated, _) = self.drain_outbox_for(
+            session,
+            budget.max_items,
+            budget.max_tokens,
+            budget.max_bytes,
+        );
         inj.add(ItemKind::Curator, &curated);
         if child_event {
             return (Vec::new(), curated);
         }
-        let scope = self.current_curator_scope(session);
-        let space = self.sessions.space(session);
-        let pending =
-            self.sessions
-                .drain_pending_failure_recalls(session, &scope, space.as_deref());
+        let ctx = self.pending_failure_context(session);
+        let pending = self.sessions.drain_pending_failure_recalls(session, &ctx);
         if pending.is_empty() {
             return (Vec::new(), curated);
         }
@@ -3571,92 +3660,66 @@ impl Hooks {
             let Some(item_id) = entry.item.id.as_deref().map(str::trim) else {
                 continue;
             };
-            if !self.is_fresh(session, &already, item_id, entry.fingerprint, entry.score) {
-                let kind = if entry.is_playbook {
-                    ItemKind::Playbook
-                } else {
-                    ItemKind::Memory
-                };
+            let (kind, score, pb_summary) = match entry.kind {
+                session::PendingFailureKind::Playbook { summary } => {
+                    (ItemKind::Playbook, None, Some(summary))
+                }
+                session::PendingFailureKind::Memory { score } => (ItemKind::Memory, score, None),
+            };
+            if excluded_ids.contains(item_id)
+                || !self.is_fresh(session, &already, item_id, entry.fingerprint, score)
+            {
                 inj.drop_ids(kind, DropReason::Dedup, [item_id.to_owned()]);
                 continue;
             }
-            if entry.is_playbook {
-                let summary = entry.summary.unwrap_or_else(|| item_id.to_owned());
+            if let Some(summary) = pb_summary {
                 pb_entries.push((entry.item, summary));
             } else {
-                if let Some(score) = entry.score {
+                if let Some(score) = score {
                     scores.insert(item_id.to_owned(), score);
                 }
                 mem_entries.push(entry.item);
             }
         }
-        let pb_max_bytes = if curated.is_empty() {
-            max_bytes
-        } else {
-            let used = serde_json::to_vec(&curated).map_or(max_bytes, |b| b.len());
-            (max_bytes + 1).saturating_sub(used)
-        };
-        let packed_pbs = self.pack_and_record_playbooks(
+        let packed_pbs = self.pack_recalled_into(
             session,
             child_event,
             pb_entries,
+            mem_entries,
+            &scores,
+            &already,
+            budget,
             max_playbook_tokens,
-            pb_max_bytes,
+            &mut curated,
             inj,
         );
-        let mem_max_bytes = if packed_pbs.is_empty() {
-            max_bytes
-        } else {
-            let pb_bytes = serde_json::to_vec(&packed_pbs).map_or(max_bytes, |b| b.len());
-            (max_bytes + 1).saturating_sub(pb_bytes)
-        };
-        let (rem_items, rem_tokens, rem_bytes) =
-            remaining_budget(&curated, max_items, max_tokens, mem_max_bytes);
-        if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
-            let (packed_mems, mem_drops) =
-                pack_tracked(mem_entries, rem_items, rem_tokens, rem_bytes);
-            record_drops(inj, ItemKind::Memory, mem_drops);
-            inj.add(ItemKind::Memory, &packed_mems);
-            self.mark_delivered(
-                session,
-                delivered_marks(&packed_mems, content_fingerprint, &scores),
-            );
-            curated.extend(packed_mems);
-        } else {
-            inj.drop_ids(
-                ItemKind::Memory,
-                DropReason::Budget,
-                mem_entries.into_iter().filter_map(|c| c.id),
-            );
-        }
         (packed_pbs, curated)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "forwards drain budgets directly to drain_pending_context"
-    )]
-    fn drain_pending_context_all(
+    fn drain_pending_reply(
         &self,
         session: &str,
         child_event: bool,
-        max_items: usize,
-        max_tokens: usize,
-        max_playbook_tokens: usize,
-        max_bytes: usize,
         inj: &mut Injection,
-    ) -> Vec<ContextItem> {
-        let (mut pbs, items) = self.drain_pending_context(
+    ) -> ContextReply {
+        let budget = DrainBudget {
+            max_items: self.meta.inject_max_items,
+            max_tokens: self.meta.inject_max_tokens,
+            max_bytes: MAX_BYTES,
+        };
+        let (mut context, items) = self.drain_pending_context(
             session,
             child_event,
-            max_items,
-            max_tokens,
-            max_playbook_tokens,
-            max_bytes,
+            budget,
+            self.meta.inject_playbook_max_tokens,
+            &HashSet::new(),
             inj,
         );
-        pbs.extend(items);
-        pbs
+        context.extend(items);
+        ContextReply {
+            context,
+            ..ContextReply::default()
+        }
     }
 
     fn resolve_recall_scope(&self, session: &str) -> RecallScope {
@@ -4260,6 +4323,12 @@ impl Hooks {
         let existed = self.sessions.contains(session);
         let prev_scope = existed.then(|| self.current_curator_scope(session));
         let prev_group = existed && self.sessions.is_group(session);
+        let prev_agent = existed.then(|| {
+            (
+                self.sessions.agent_id(session),
+                self.sessions.agent_type(session),
+            )
+        });
         self.sessions.merge_scope(session, scope);
         if let Some(w) = workspace {
             self.sessions.set_workspace(session, Some(w));
@@ -4267,7 +4336,14 @@ impl Hooks {
         if let Some(old_scope) = prev_scope {
             let next_scope = self.current_curator_scope(session);
             let next_group = self.sessions.is_group(session);
-            if old_scope != next_scope || prev_group != next_group {
+            let next_agent = (
+                self.sessions.agent_id(session),
+                self.sessions.agent_type(session),
+            );
+            if old_scope != next_scope
+                || prev_group != next_group
+                || prev_agent.as_ref() != Some(&next_agent)
+            {
                 self.curator.clear_session(session);
                 self.sessions.clear_failure_state(session);
             }
@@ -4737,19 +4813,7 @@ impl Hooks {
             if skip_recall || !self.meta.mid_turn_injection {
                 return Ok(ContextReply::default());
             }
-            let context = self.drain_pending_context_all(
-                id,
-                child_event,
-                self.meta.inject_max_items,
-                self.meta.inject_max_tokens,
-                self.meta.inject_playbook_max_tokens,
-                MAX_BYTES,
-                inj,
-            );
-            return Ok(ContextReply {
-                context,
-                ..ContextReply::default()
-            });
+            return Ok(self.drain_pending_reply(id, child_event, inj));
         }
 
         let prompt = prompt(params);
@@ -4769,19 +4833,7 @@ impl Hooks {
             if skip_recall || !self.meta.mid_turn_injection {
                 return Ok(ContextReply::default());
             }
-            let context = self.drain_pending_context_all(
-                id,
-                child_event,
-                self.meta.inject_max_items,
-                self.meta.inject_max_tokens,
-                self.meta.inject_playbook_max_tokens,
-                MAX_BYTES,
-                inj,
-            );
-            return Ok(ContextReply {
-                context,
-                ..ContextReply::default()
-            });
+            return Ok(self.drain_pending_reply(id, child_event, inj));
         }
         if !is_synthetic_harness_payload(&prompt) {
             self.usage.prompt(id);
@@ -4790,19 +4842,7 @@ impl Hooks {
             if skip_recall || is_synthetic_harness_payload(&prompt) {
                 return Ok(ContextReply::default());
             }
-            let context = self.drain_pending_context_all(
-                id,
-                child_event,
-                self.meta.inject_max_items,
-                self.meta.inject_max_tokens,
-                self.meta.inject_playbook_max_tokens,
-                MAX_BYTES,
-                inj,
-            );
-            return Ok(ContextReply {
-                context,
-                ..ContextReply::default()
-            });
+            return Ok(self.drain_pending_reply(id, child_event, inj));
         }
         let scrubbed_prompt = crate::scrub::scrub_text(&prompt);
         if !child_event || self.meta.capture_subagents {
@@ -4814,19 +4854,7 @@ impl Hooks {
             return Ok(ContextReply::default());
         }
         if skipped_recall(&prompt) {
-            let context = self.drain_pending_context_all(
-                id,
-                child_event,
-                self.meta.inject_max_items,
-                self.meta.inject_max_tokens,
-                self.meta.inject_playbook_max_tokens,
-                MAX_BYTES,
-                inj,
-            );
-            return Ok(ContextReply {
-                context,
-                ..ContextReply::default()
-            });
+            return Ok(self.drain_pending_reply(id, child_event, inj));
         }
 
         let mut context = Vec::new();
@@ -4854,18 +4882,17 @@ impl Hooks {
                     MAX_BYTES,
                     inj,
                 );
+                let selected_pb_ids: HashSet<String> = packed_pbs
+                    .iter()
+                    .filter_map(|c| c.id.as_deref().map(|s| s.trim().to_owned()))
+                    .collect();
                 let used_pb_tokens: usize =
                     packed_pbs.iter().map(|c| estimate_tokens(&c.content)).sum();
                 let rem_pb_tokens = self
                     .meta
                     .inject_playbook_max_tokens
                     .saturating_sub(used_pb_tokens);
-                let mut mem_max_bytes = if packed_pbs.is_empty() {
-                    MAX_BYTES
-                } else {
-                    let pb_bytes = serde_json::to_vec(&packed_pbs).map_or(MAX_BYTES, |b| b.len());
-                    (MAX_BYTES + 1).saturating_sub(pb_bytes)
-                };
+                let mut mem_max_bytes = remaining_bytes_after(&packed_pbs, MAX_BYTES);
                 let mut mem_context = Vec::new();
 
                 let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
@@ -4878,17 +4905,18 @@ impl Hooks {
                     let (failure_pbs, drained) = self.drain_pending_context(
                         id,
                         child_event,
-                        rem_items,
-                        rem_tokens,
+                        DrainBudget {
+                            max_items: rem_items,
+                            max_tokens: rem_tokens,
+                            max_bytes: mem_max_bytes,
+                        },
                         rem_pb_tokens,
-                        mem_max_bytes,
+                        &selected_pb_ids,
                         inj,
                     );
                     if !failure_pbs.is_empty() {
                         packed_pbs.extend(failure_pbs);
-                        let pb_bytes =
-                            serde_json::to_vec(&packed_pbs).map_or(MAX_BYTES, |b| b.len());
-                        mem_max_bytes = (MAX_BYTES + 1).saturating_sub(pb_bytes);
+                        mem_max_bytes = remaining_bytes_after(&packed_pbs, MAX_BYTES);
                     }
                     mem_context.extend(drained);
                 }
@@ -4901,10 +4929,18 @@ impl Hooks {
                 );
                 if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
                     let already_after = self.effective_injected_ids(id);
+                    let reply_ids: HashSet<&str> = mem_context
+                        .iter()
+                        .chain(packed_pbs.iter())
+                        .filter_map(|c| c.id.as_deref().map(str::trim))
+                        .collect();
                     let (filtered_mems, deduped): (Vec<ContextItem>, Vec<ContextItem>) =
                         memory_items.into_iter().partition(|item| {
                             item.id.as_deref().is_some_and(|mid| {
-                                already.contains(mid) || !already_after.contains(mid)
+                                let trimmed = mid.trim();
+                                !reply_ids.contains(trimmed)
+                                    && (already.contains(trimmed)
+                                        || !already_after.contains(trimmed))
                             })
                         });
                     inj.drop_ids(
@@ -4935,18 +4971,16 @@ impl Hooks {
             let (failure_pbs, drained) = self.drain_pending_context(
                 id,
                 child_event,
-                self.meta.inject_max_items,
-                self.meta.inject_max_tokens,
+                DrainBudget {
+                    max_items: self.meta.inject_max_items,
+                    max_tokens: self.meta.inject_max_tokens,
+                    max_bytes: MAX_BYTES,
+                },
                 self.meta.inject_playbook_max_tokens,
-                MAX_BYTES,
+                &HashSet::new(),
                 inj,
             );
-            let mem_max_bytes = if failure_pbs.is_empty() {
-                MAX_BYTES
-            } else {
-                let pb_bytes = serde_json::to_vec(&failure_pbs).map_or(MAX_BYTES, |b| b.len());
-                (MAX_BYTES + 1).saturating_sub(pb_bytes)
-            };
+            let mem_max_bytes = remaining_bytes_after(&failure_pbs, MAX_BYTES);
             context.extend(drained);
             let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
                 &context,
@@ -4966,8 +5000,24 @@ impl Hooks {
                         Lookup::Prompt,
                     )
                     .await?;
+                let reply_ids: HashSet<&str> = context
+                    .iter()
+                    .chain(failure_pbs.iter())
+                    .filter_map(|c| c.id.as_deref().map(str::trim))
+                    .collect();
+                let (filtered_mems, deduped): (Vec<ContextItem>, Vec<ContextItem>) =
+                    memory_items.into_iter().partition(|item| {
+                        item.id
+                            .as_deref()
+                            .is_some_and(|mid| !reply_ids.contains(mid.trim()))
+                    });
+                inj.drop_ids(
+                    ItemKind::Memory,
+                    DropReason::Dedup,
+                    deduped.into_iter().filter_map(|c| c.id),
+                );
                 let (packed_mems, mem_drops) =
-                    pack_tracked(memory_items, rem_items, rem_tokens, rem_bytes);
+                    pack_tracked(filtered_mems, rem_items, rem_tokens, rem_bytes);
                 record_drops(inj, ItemKind::Memory, mem_drops);
                 inj.add(ItemKind::Memory, &packed_mems);
                 self.mark_delivered(
@@ -5178,6 +5228,7 @@ impl Hooks {
         };
         inj.add(ItemKind::Curator, &curated);
         let mut packed_pbs = Vec::new();
+        let mut still_valid = true;
         let total_tokens = self
             .meta
             .inject_max_tokens
@@ -5199,8 +5250,8 @@ impl Hooks {
                     raw_err,
                 );
                 let already = self.effective_injected_ids(id);
-                let scope = self.current_curator_scope(id);
-                let space = self.sessions.space(id);
+                let failure_gen = self.sessions.failure_generation(id);
+                let failure_ctx = self.pending_failure_context(id);
                 let recalled = tokio::time::timeout(
                     TOOL_FAILURE_RECALL_TIMEOUT,
                     self.recall_candidates(
@@ -5213,78 +5264,40 @@ impl Hooks {
                     ),
                 )
                 .await;
+                still_valid = self.sessions.contains(id)
+                    && self.sessions.failure_generation(id) == failure_gen
+                    && self.pending_failure_context(id) == failure_ctx;
+                if !still_valid {
+                    curated.clear();
+                }
                 match recalled {
-                    Ok(Ok((playbook_entries, memory_items, scores))) => {
+                    Ok(Ok((playbook_entries, memory_items, scores))) if still_valid => {
                         if allow_drain {
-                            let pb_max_bytes = if curated.is_empty() {
-                                MAX_BYTES
-                            } else {
-                                let used =
-                                    serde_json::to_vec(&curated).map_or(MAX_BYTES, |b| b.len());
-                                (MAX_BYTES + 1).saturating_sub(used)
-                            };
-                            packed_pbs = self.pack_and_record_playbooks(
+                            packed_pbs = self.pack_recalled_into(
                                 id,
                                 child_event,
                                 playbook_entries,
+                                memory_items,
+                                &scores,
+                                &already,
+                                DrainBudget {
+                                    max_items: self.meta.inject_max_items,
+                                    max_tokens: self.meta.inject_max_tokens,
+                                    max_bytes: MAX_BYTES,
+                                },
                                 self.meta.inject_playbook_max_tokens,
-                                pb_max_bytes,
+                                &mut curated,
                                 &mut inj,
                             );
-                            let mem_max_bytes = if packed_pbs.is_empty() {
-                                MAX_BYTES
-                            } else {
-                                let pb_bytes =
-                                    serde_json::to_vec(&packed_pbs).map_or(MAX_BYTES, |b| b.len());
-                                (MAX_BYTES + 1).saturating_sub(pb_bytes)
-                            };
-                            let (rem_items, rem_tokens, rem_bytes) = remaining_budget(
-                                &curated,
-                                self.meta.inject_max_items,
-                                self.meta.inject_max_tokens,
-                                mem_max_bytes,
-                            );
-                            if rem_items > 0 && rem_tokens > 0 && rem_bytes >= 2 {
-                                let already_after = self.effective_injected_ids(id);
-                                let (filtered_mems, deduped): (Vec<ContextItem>, Vec<ContextItem>) =
-                                    memory_items.into_iter().partition(|item| {
-                                        item.id.as_deref().is_some_and(|mid| {
-                                            already.contains(mid) || !already_after.contains(mid)
-                                        })
-                                    });
-                                inj.drop_ids(
-                                    ItemKind::Memory,
-                                    DropReason::Dedup,
-                                    deduped.into_iter().filter_map(|c| c.id),
-                                );
-                                let (packed_mems, mem_drops) =
-                                    pack_tracked(filtered_mems, rem_items, rem_tokens, rem_bytes);
-                                record_drops(&mut inj, ItemKind::Memory, mem_drops);
-                                inj.add(ItemKind::Memory, &packed_mems);
-                                self.mark_delivered(
-                                    id,
-                                    delivered_marks(&packed_mems, content_fingerprint, &scores),
-                                );
-                                curated.extend(packed_mems);
-                            } else {
-                                inj.drop_ids(
-                                    ItemKind::Memory,
-                                    DropReason::Budget,
-                                    memory_items.into_iter().filter_map(|c| c.id),
-                                );
-                            }
                         } else {
                             let mut pending: Vec<session::PendingFailureItem> = Vec::new();
                             for (item, summary) in playbook_entries {
                                 let fp = crate::playbooks::playbook_fingerprint(&item.content);
                                 pending.push(session::PendingFailureItem {
                                     item,
-                                    is_playbook: true,
+                                    kind: session::PendingFailureKind::Playbook { summary },
                                     fingerprint: fp,
-                                    score: None,
-                                    summary: Some(summary),
-                                    scope: scope.clone(),
-                                    space: space.clone(),
+                                    context: failure_ctx.clone(),
                                 });
                             }
                             for item in memory_items {
@@ -5295,19 +5308,22 @@ impl Hooks {
                                     .and_then(|mid| scores.get(mid.trim()).copied());
                                 pending.push(session::PendingFailureItem {
                                     item,
-                                    is_playbook: false,
+                                    kind: session::PendingFailureKind::Memory { score },
                                     fingerprint: fp,
-                                    score,
-                                    summary: None,
-                                    scope: scope.clone(),
-                                    space: space.clone(),
+                                    context: failure_ctx.clone(),
                                 });
                             }
                             if !pending.is_empty() {
-                                self.sessions.queue_pending_failure_recalls(id, pending);
+                                let _ = self.sessions.queue_pending_failure_recalls(
+                                    id,
+                                    failure_gen,
+                                    &failure_ctx,
+                                    pending,
+                                );
                             }
                         }
                     }
+                    Ok(Ok(_)) => {}
                     Ok(Err(e)) => {
                         crate::log_line!("superaligned-worker: aclp: failure recall: {e}");
                     }
@@ -5323,15 +5339,13 @@ impl Hooks {
         }
         let mut context = packed_pbs;
         context.extend(curated);
-        let hook_name = if is_failure {
-            "PostToolUseFailure"
-        } else {
-            "PostToolUse"
-        };
-        if allow_drain {
-            self.report_injection(id, hook_name, &inj);
+        if still_valid && allow_drain {
+            self.report_injection(id, "PostToolUse", &inj);
         }
-        if allow_curate && let Some(sig) = signal_text {
+        if still_valid
+            && allow_curate
+            && let Some(sig) = signal_text
+        {
             let query = self.sessions.query(id, &sig);
             self.curate(id, CuratorTriggerKind::ToolSignal, query);
         }
@@ -8067,6 +8081,237 @@ mod tests {
             .on_input_submitted(&inv1, None, None, false, true)
             .await;
         assert!(after_move.context.is_empty(), "{:?}", after_move.context);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn input_submitted_never_double_delivers_overlapping_failure_and_prompt_items() {
+        let response = json!({
+            "context": "",
+            "truncated": false,
+            "includedMemories": [{"id": "mem-shared", "locator": "default/mem-shared.md"}],
+            "omitted": [],
+            "playbookIds": ["pb-shared"],
+            "playbooks": [{
+                "id": "pb-shared",
+                "nodeType": "playbook",
+                "name": "Shared Recovery Playbook",
+                "lifecycle": "active",
+                "context": "Intent: Recover shared failure\n1. Inspect logs"
+            }],
+            "settings": {},
+            "memories": [{
+                "id": "mem-shared",
+                "content": "Shared recovery fix.",
+                "category": "gotcha",
+                "workspace": "atlas"
+            }],
+            "trace": {
+                "selected": [{"id": "mem-shared", "score": 1.5}]
+            }
+        });
+        let (base_url, _) = spawn_failure_recall_mock(Duration::ZERO, response).await;
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-overlap-dedup-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let atlas = Workspace {
+            name: "atlas".to_owned(),
+            path: Some("/w/atlas".to_owned()),
+            branch: None,
+        };
+        let prompt: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": "ag-overlap",
+            "content": [{"type": "text", "text": "Fix the shared recovery failure"}]
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        for (dedup, include_pb, prev_score) in [
+            (false, true, None),
+            (false, false, None),
+            (true, true, Some(1.0)),
+        ] {
+            let mut hooks = make_mock_hooks(&dir, base_url.clone());
+            hooks.meta.session_dedup = dedup;
+            hooks.meta.include_playbooks = include_pb;
+            hooks.set_session_harness("ag-overlap", Some("antigravity"));
+            hooks
+                .sessions
+                .set_workspace("ag-overlap", Some(atlas.clone()));
+            if let Some(score) = prev_score {
+                hooks.sessions.mark_injected(
+                    "ag-overlap",
+                    [(
+                        "mem-shared".to_owned(),
+                        content_fingerprint("Shared recovery fix."),
+                        Some(score),
+                    )],
+                );
+            }
+            let ctx = hooks.pending_failure_context("ag-overlap");
+            let failure_gen = hooks.sessions.failure_generation("ag-overlap");
+            assert!(hooks.sessions.queue_pending_failure_recalls(
+                "ag-overlap",
+                failure_gen,
+                &ctx,
+                [
+                    session::PendingFailureItem {
+                        item: ContextItem::with_id(
+                            "pb-shared".to_owned(),
+                            "Intent: Recover shared failure\n1. Inspect logs".to_owned(),
+                        ),
+                        kind: session::PendingFailureKind::Playbook {
+                            summary: "Shared Recovery Playbook".to_owned(),
+                        },
+                        fingerprint: crate::playbooks::playbook_fingerprint(
+                            "Intent: Recover shared failure\n1. Inspect logs",
+                        ),
+                        context: ctx.clone(),
+                    },
+                    session::PendingFailureItem {
+                        item: ContextItem::with_id(
+                            "mem-shared".to_owned(),
+                            "Shared recovery fix.".to_owned(),
+                        ),
+                        kind: session::PendingFailureKind::Memory {
+                            score: prev_score.or(Some(1.5))
+                        },
+                        fingerprint: content_fingerprint("Shared recovery fix."),
+                        context: ctx.clone(),
+                    },
+                ],
+            ));
+            let reply = hooks
+                .on_input_submitted(&prompt, Some(atlas.clone()), None, false, true)
+                .await;
+            let ids: Vec<&str> = reply
+                .context
+                .iter()
+                .filter_map(|c| c.id.as_deref())
+                .collect();
+            let unique: HashSet<&str> = ids.iter().copied().collect();
+            assert_eq!(
+                ids.len(),
+                unique.len(),
+                "dedup={dedup} include_pb={include_pb} ids={ids:?}"
+            );
+            assert!(unique.contains("mem-shared"), "{ids:?}");
+            assert!(unique.contains("pb-shared"), "{ids:?}");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn in_flight_failure_recall_does_not_resurrect_or_enqueue_after_end_or_scope_change() {
+        let response = json!({
+            "context": "",
+            "truncated": false,
+            "includedMemories": [{"id": "mem-late", "locator": "default/mem-late.md"}],
+            "omitted": [],
+            "settings": {},
+            "memories": [{
+                "id": "mem-late",
+                "content": "Late failure recall result.",
+                "category": "gotcha",
+                "workspace": "atlas"
+            }]
+        });
+        let (base_url, _) = spawn_failure_recall_mock(Duration::from_millis(200), response).await;
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-inflight-gen-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let hooks = Arc::new(make_mock_hooks(&dir, base_url));
+        let atlas = Some(Workspace {
+            name: "atlas".to_owned(),
+            path: Some("/w/atlas".to_owned()),
+            branch: None,
+        });
+
+        let sid_end = "ag-end-mid";
+        hooks.set_session_harness(sid_end, Some("antigravity"));
+        hooks.sessions.set_workspace(sid_end, atlas.clone());
+        let h1 = Arc::clone(&hooks);
+        let a1 = atlas.clone();
+        let task_end = tokio::spawn(async move {
+            let fail = failed_tool(
+                sid_end,
+                "Bash",
+                json!({"command": "cargo test"}),
+                "boom 1",
+                None,
+            );
+            h1.on_tool_finished(&fail, a1, None, false, true).await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let end_params: SessionEndedParams =
+            serde_json::from_value(json!({"sessionId": sid_end})).unwrap_or_else(|e| panic!("{e}"));
+        hooks.on_session_ended(&end_params);
+        let r_end = task_end.await.unwrap_or_else(|e| panic!("{e}"));
+        assert!(r_end.context.is_empty());
+        assert!(!hooks.sessions.contains(sid_end));
+
+        let sid_cmp = "ag-compact-mid";
+        hooks.set_session_harness(sid_cmp, Some("antigravity"));
+        hooks.sessions.set_workspace(sid_cmp, atlas.clone());
+        let h2 = Arc::clone(&hooks);
+        let a2 = atlas.clone();
+        let task_cmp = tokio::spawn(async move {
+            let fail = failed_tool(
+                sid_cmp,
+                "Bash",
+                json!({"command": "cargo test"}),
+                "boom 2",
+                None,
+            );
+            h2.on_tool_finished(&fail, a2, None, false, true).await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let cmp_params: ContextCompactionRequestedParams =
+            serde_json::from_value(json!({"sessionId": sid_cmp})).unwrap_or_else(|e| panic!("{e}"));
+        hooks.on_compaction_requested(&cmp_params, None, None);
+        let _ = task_cmp.await.unwrap_or_else(|e| panic!("{e}"));
+        let inv1: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": sid_cmp,
+            "content": [{"type": "text", "text": "continue"}],
+            "structuredContent": {"invocationNum": 1}
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            hooks
+                .on_input_submitted(&inv1, atlas.clone(), None, false, true)
+                .await
+                .context
+                .is_empty()
+        );
+
+        let sid_ws = "cc-ws-mid";
+        hooks.set_session_harness(sid_ws, Some("claude-code"));
+        hooks.sessions.set_workspace(sid_ws, atlas.clone());
+        let h3 = Arc::clone(&hooks);
+        let a3 = atlas.clone();
+        let task_ws = tokio::spawn(async move {
+            let fail = failed_tool(
+                sid_ws,
+                "Bash",
+                json!({"command": "cargo test"}),
+                "boom 3",
+                None,
+            );
+            h3.on_tool_finished(&fail, a3, None, true, true).await
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let moved: WorkspaceChangedParams = serde_json::from_value(json!({
+            "sessionId": sid_ws,
+            "change": "updated",
+            "workspace": {"uri": "file:///w/other", "name": "other"}
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        hooks.on_workspace_changed(&moved);
+        let r_ws = task_ws.await.unwrap_or_else(|e| panic!("{e}"));
+        assert!(r_ws.context.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

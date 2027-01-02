@@ -722,7 +722,7 @@ fn is_duration_token(tok: &str) -> bool {
 }
 
 fn strip_line_col(tok: &str) -> &str {
-    let mut cur = tok;
+    let mut cur = tok.trim_end_matches(':');
     for _ in 0..2 {
         if let Some((head, tail)) = cur.rsplit_once(':')
             && !head.is_empty()
@@ -809,15 +809,32 @@ pub(super) fn error_signature(tool: &str, error: &str) -> u64 {
     h.finish()
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PendingFailureContext {
+    pub scope: crate::curator::CuratorScope,
+    pub space: Option<String>,
+    pub agent_id: Option<String>,
+    pub agent_type: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum PendingFailureKind {
+    Playbook { summary: String },
+    Memory { score: Option<f64> },
+}
+
+impl PendingFailureKind {
+    fn is_playbook(&self) -> bool {
+        matches!(self, Self::Playbook { .. })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct PendingFailureItem {
     pub item: superaligned::aclp::ContextItem,
-    pub is_playbook: bool,
+    pub kind: PendingFailureKind,
     pub fingerprint: u64,
-    pub score: Option<f64>,
-    pub summary: Option<String>,
-    pub scope: crate::curator::CuratorScope,
-    pub space: Option<String>,
+    pub context: PendingFailureContext,
 }
 
 #[derive(Default)]
@@ -834,11 +851,21 @@ struct Session {
     error_signatures: HashSet<u64>,
     error_signature_order: VecDeque<u64>,
     pending_failure_recalls: VecDeque<PendingFailureItem>,
+    failure_generation: u64,
     delivered_playbook_ids: Vec<String>,
     delivered_playbook_summaries: Vec<String>,
     has_tool_failure: bool,
     recent_context: VecDeque<(String, String)>,
     oriented: bool,
+}
+
+impl Session {
+    fn clear_failure_state(&mut self) {
+        self.error_signatures.clear();
+        self.error_signature_order.clear();
+        self.pending_failure_recalls.clear();
+        self.failure_generation = self.failure_generation.wrapping_add(1);
+    }
 }
 
 #[derive(Default)]
@@ -904,6 +931,9 @@ impl Sessions {
         self.with(id, |s| {
             let is_new = s.space.as_deref() != Some(space);
             s.space = Some(space.to_owned());
+            if is_new {
+                s.clear_failure_state();
+            }
             is_new
         })
     }
@@ -1253,32 +1283,67 @@ impl Sessions {
         })
     }
 
+    pub(super) fn failure_generation(&self, session: &str) -> u64 {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session)
+            .map_or(0, |s| s.failure_generation)
+    }
+
     pub(super) fn queue_pending_failure_recalls(
         &self,
         session: &str,
+        expected_generation: u64,
+        expected_context: &PendingFailureContext,
         items: impl IntoIterator<Item = PendingFailureItem>,
-    ) {
-        self.with(session, |s| {
-            for entry in items {
-                if let Some(id) = entry.item.id.as_deref() {
-                    s.pending_failure_recalls.retain(|existing| {
-                        !(existing.is_playbook == entry.is_playbook
-                            && existing.item.id.as_deref() == Some(id))
-                    });
-                }
-                while s.pending_failure_recalls.len() >= MAX_PENDING_FAILURE_RECALLS {
-                    s.pending_failure_recalls.pop_front();
-                }
-                s.pending_failure_recalls.push_back(entry);
+    ) -> bool {
+        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(s) = map.get_mut(session) else {
+            return false;
+        };
+        if s.failure_generation != expected_generation
+            || s.space.as_deref() != expected_context.space.as_deref()
+            || s.scope.as_ref().and_then(|sc| sc.agent_id.as_deref())
+                != expected_context.agent_id.as_deref()
+            || s.scope.as_ref().and_then(|sc| sc.agent_type.as_deref())
+                != expected_context.agent_type.as_deref()
+        {
+            return false;
+        }
+        let mut batch: Vec<PendingFailureItem> = Vec::new();
+        for entry in items {
+            if entry.context != *expected_context {
+                continue;
             }
-        });
+            if let Some(id) = entry.item.id.as_deref() {
+                batch.retain(|existing| {
+                    !(existing.kind.is_playbook() == entry.kind.is_playbook()
+                        && existing.item.id.as_deref() == Some(id))
+                });
+            }
+            batch.push(entry);
+        }
+        batch.truncate(MAX_PENDING_FAILURE_RECALLS);
+        for entry in batch {
+            if let Some(id) = entry.item.id.as_deref() {
+                s.pending_failure_recalls.retain(|existing| {
+                    !(existing.kind.is_playbook() == entry.kind.is_playbook()
+                        && existing.item.id.as_deref() == Some(id))
+                });
+            }
+            while s.pending_failure_recalls.len() >= MAX_PENDING_FAILURE_RECALLS {
+                s.pending_failure_recalls.pop_front();
+            }
+            s.pending_failure_recalls.push_back(entry);
+        }
+        true
     }
 
     pub(super) fn drain_pending_failure_recalls(
         &self,
         session: &str,
-        current_scope: &crate::curator::CuratorScope,
-        current_space: Option<&str>,
+        current_context: &PendingFailureContext,
     ) -> Vec<PendingFailureItem> {
         let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(s) = map.get_mut(session) else {
@@ -1286,18 +1351,14 @@ impl Sessions {
         };
         std::mem::take(&mut s.pending_failure_recalls)
             .into_iter()
-            .filter(|entry| {
-                entry.scope == *current_scope && entry.space.as_deref() == current_space
-            })
+            .filter(|entry| entry.context == *current_context)
             .collect()
     }
 
     pub(super) fn clear_failure_state(&self, session: &str) {
         let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(s) = map.get_mut(session) {
-            s.error_signatures.clear();
-            s.error_signature_order.clear();
-            s.pending_failure_recalls.clear();
+            s.clear_failure_state();
         }
     }
 
@@ -1306,9 +1367,7 @@ impl Sessions {
         if let Some(s) = map.get_mut(session) {
             s.injected.clear();
             s.injected_order.clear();
-            s.error_signatures.clear();
-            s.error_signature_order.clear();
-            s.pending_failure_recalls.clear();
+            s.clear_failure_state();
             s.oriented = false;
         }
     }
@@ -2266,11 +2325,16 @@ mod tests {
             "bash",
             "2026-11-23T08:01:02Z failed at /tmp/run-2222/build.rs:99:18 after 45ms id=11111111-2222-3333-4444-555555555555 sha=0x99887766",
         );
-        let s3 = error_signature("bash", "error[E0308]: mismatched types in src/lib.rs");
-        let s4 = error_signature("bash", "error[E0425]: cannot find value in src/lib.rs");
+        let s3 = error_signature("bash", "error[E0308]: mismatched types in src/lib.rs:12:4:");
+        let s4 = error_signature(
+            "bash",
+            "error[E0308]: mismatched types in src/lib.rs:99:18:",
+        );
+        let s5 = error_signature("bash", "error[E0425]: cannot find value in src/lib.rs");
         assert_eq!(s1, s2);
+        assert_eq!(s3, s4);
         assert_ne!(s1, s3);
-        assert_ne!(s3, s4);
+        assert_ne!(s3, s5);
 
         let sessions = Sessions::default();
         assert!(sessions.record_error_signature("s1", s1));
@@ -2285,7 +2349,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_failure_queue_checks_scope_space_bounds_and_clears() {
+    fn pending_failure_queue_checks_context_generation_caps_single_batch_and_clears() {
         let sessions = Sessions::default();
         let scope_a = crate::curator::CuratorScope {
             graph: "g1".to_owned(),
@@ -2297,64 +2361,168 @@ mod tests {
             workspace: Some("beta".to_owned()),
             isolated_group_ws: None,
         };
-        let make = |id: &str, scope: &crate::curator::CuratorScope, space: Option<&str>| {
-            PendingFailureItem {
-                item: superaligned::aclp::ContextItem::with_id(id.to_owned(), format!("hint {id}")),
-                is_playbook: false,
-                fingerprint: 1,
-                score: Some(1.0),
-                summary: None,
-                scope: scope.clone(),
-                space: space.map(str::to_owned),
-            }
+        let ctx = |scope: &crate::curator::CuratorScope,
+                   space: Option<&str>,
+                   agent_id: Option<&str>,
+                   agent_type: Option<&str>| PendingFailureContext {
+            scope: scope.clone(),
+            space: space.map(str::to_owned),
+            agent_id: agent_id.map(str::to_owned),
+            agent_type: agent_type.map(str::to_owned),
+        };
+        let make_mem = |id: &str, c: &PendingFailureContext| PendingFailureItem {
+            item: superaligned::aclp::ContextItem::with_id(id.to_owned(), format!("hint {id}")),
+            kind: PendingFailureKind::Memory { score: Some(1.0) },
+            fingerprint: 1,
+            context: c.clone(),
+        };
+        let make_pb = |id: &str, c: &PendingFailureContext| PendingFailureItem {
+            item: superaligned::aclp::ContextItem::with_id(id.to_owned(), format!("pb {id}")),
+            kind: PendingFailureKind::Playbook {
+                summary: format!("summary {id}"),
+            },
+            fingerprint: 1,
+            context: c.clone(),
         };
 
-        sessions.queue_pending_failure_recalls(
-            "s1",
-            (0..(MAX_PENDING_FAILURE_RECALLS + 4)).map(|i| make(&format!("m{i}"), &scope_a, None)),
-        );
-        let drained = sessions.drain_pending_failure_recalls("s1", &scope_a, None);
+        let ctx_a = ctx(&scope_a, None, None, None);
+        let ctx_b = ctx(&scope_b, None, None, None);
+        let ctx_team = ctx(&scope_a, Some("team"), None, None);
+        let ctx_other_space = ctx(&scope_a, Some("other"), None, None);
+        let ctx_reviewer = ctx(&scope_a, Some("team"), Some("a1"), Some("reviewer"));
+        let ctx_builder = ctx(&scope_a, Some("team"), Some("a1"), Some("builder"));
+
+        sessions.set_workspace("s1", Workspace::from_ref("file:///w/alpha", Some("alpha")));
+        let gen0 = sessions.failure_generation("s1");
+        let mut oversized = vec![make_pb("pb-0", &ctx_a), make_pb("pb-1", &ctx_a)];
+        oversized.extend((0..20).map(|i| make_mem(&format!("m{i}"), &ctx_a)));
+        assert!(sessions.queue_pending_failure_recalls("s1", gen0, &ctx_a, oversized));
+        let drained = sessions.drain_pending_failure_recalls("s1", &ctx_a);
         assert_eq!(drained.len(), MAX_PENDING_FAILURE_RECALLS);
-        assert_eq!(drained[0].item.id.as_deref(), Some("m4"));
+        assert_eq!(drained[0].item.id.as_deref(), Some("pb-0"));
+        assert_eq!(drained[1].item.id.as_deref(), Some("pb-1"));
+        assert_eq!(drained[2].item.id.as_deref(), Some("m0"));
+        assert_eq!(drained[15].item.id.as_deref(), Some("m13"));
         assert!(
             sessions
-                .drain_pending_failure_recalls("s1", &scope_a, None)
+                .drain_pending_failure_recalls("s1", &ctx_a)
                 .is_empty()
         );
 
-        sessions.queue_pending_failure_recalls("s1", [make("m-a", &scope_a, Some("team"))]);
+        sessions.set_space("s1", "team");
+        assert!(!sessions.queue_pending_failure_recalls(
+            "s1",
+            gen0,
+            &ctx_team,
+            [make_mem("stale", &ctx_team)]
+        ));
+        let gen_team = sessions.failure_generation("s1");
+        assert!(sessions.queue_pending_failure_recalls(
+            "s1",
+            gen_team,
+            &ctx_team,
+            [make_mem("m-a", &ctx_team)]
+        ));
         assert!(
             sessions
-                .drain_pending_failure_recalls("s1", &scope_b, Some("team"))
+                .drain_pending_failure_recalls("s1", &ctx_b)
                 .is_empty()
         );
 
-        sessions.queue_pending_failure_recalls("s1", [make("m-sp", &scope_a, Some("team"))]);
+        assert!(sessions.queue_pending_failure_recalls(
+            "s1",
+            gen_team,
+            &ctx_team,
+            [make_mem("m-sp", &ctx_team)]
+        ));
         assert!(
             sessions
-                .drain_pending_failure_recalls("s1", &scope_a, Some("other"))
+                .drain_pending_failure_recalls("s1", &ctx_other_space)
                 .is_empty()
         );
 
-        sessions.queue_pending_failure_recalls("s1", [make("m-clr", &scope_a, None)]);
+        sessions.merge_scope(
+            "s1",
+            Some(SessionScope {
+                agent_id: Some("a1".to_owned()),
+                agent_type: Some("reviewer".to_owned()),
+                ..SessionScope::default()
+            }),
+        );
+        assert!(sessions.queue_pending_failure_recalls(
+            "s1",
+            gen_team,
+            &ctx_reviewer,
+            [make_mem("m-role", &ctx_reviewer)]
+        ));
+        assert!(
+            sessions
+                .drain_pending_failure_recalls("s1", &ctx_builder)
+                .is_empty()
+        );
+        assert!(!sessions.queue_pending_failure_recalls(
+            "s1",
+            gen_team,
+            &ctx_builder,
+            [make_mem("m-wrong", &ctx_builder)]
+        ));
+
+        assert!(sessions.queue_pending_failure_recalls(
+            "s1",
+            gen_team,
+            &ctx_reviewer,
+            [make_mem("m-clr", &ctx_reviewer)]
+        ));
         sessions.clear_injected("s1");
+        assert_ne!(sessions.failure_generation("s1"), gen_team);
+        assert!(!sessions.queue_pending_failure_recalls(
+            "s1",
+            gen_team,
+            &ctx_reviewer,
+            [make_mem("m-after-clr", &ctx_reviewer)]
+        ));
         assert!(
             sessions
-                .drain_pending_failure_recalls("s1", &scope_a, None)
+                .drain_pending_failure_recalls("s1", &ctx_reviewer)
                 .is_empty()
         );
 
-        sessions.queue_pending_failure_recalls("s1", [make("m-end", &scope_a, None)]);
+        let gen_after_clr = sessions.failure_generation("s1");
+        assert!(sessions.queue_pending_failure_recalls(
+            "s1",
+            gen_after_clr,
+            &ctx_reviewer,
+            [make_mem("m-end", &ctx_reviewer)]
+        ));
         sessions.end("s1");
+        assert!(!sessions.queue_pending_failure_recalls(
+            "s1",
+            gen_after_clr,
+            &ctx_reviewer,
+            [make_mem("m-resurrect", &ctx_reviewer)]
+        ));
+        assert!(!sessions.contains("s1"));
         assert!(
             sessions
-                .drain_pending_failure_recalls("s1", &scope_a, None)
+                .drain_pending_failure_recalls("s1", &ctx_reviewer)
                 .is_empty()
         );
 
-        sessions.queue_pending_failure_recalls("s1", [make("m-dup", &scope_a, None)]);
-        sessions.queue_pending_failure_recalls("s1", [make("m-dup", &scope_a, None)]);
-        let deduped = sessions.drain_pending_failure_recalls("s1", &scope_a, None);
+        sessions.set_workspace("s2", Workspace::from_ref("file:///w/alpha", Some("alpha")));
+        let gen2 = sessions.failure_generation("s2");
+        assert!(sessions.queue_pending_failure_recalls(
+            "s2",
+            gen2,
+            &ctx_a,
+            [make_mem("m-dup", &ctx_a)]
+        ));
+        assert!(sessions.queue_pending_failure_recalls(
+            "s2",
+            gen2,
+            &ctx_a,
+            [make_mem("m-dup", &ctx_a)]
+        ));
+        let deduped = sessions.drain_pending_failure_recalls("s2", &ctx_a);
         assert_eq!(deduped.len(), 1);
     }
 }
