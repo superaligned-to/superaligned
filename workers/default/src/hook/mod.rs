@@ -3966,6 +3966,17 @@ impl Hooks {
         {
             return true;
         }
+        let is_separate_subagent = scope
+            .is_some_and(|sc| sc.is_subagent || sc.parent_session_id.is_some())
+            || structured.is_some_and(|v| {
+                v.get("isSubagent").and_then(Value::as_bool) == Some(true)
+                    || v.get("parentSessionId")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.trim().is_empty())
+            });
+        if is_separate_subagent {
+            return false;
+        }
         if self.sessions.is_child_agent(session, agent_id) {
             return true;
         }
@@ -4487,22 +4498,12 @@ impl Hooks {
     ) -> Result<ContextReply, superaligned::Error> {
         let id = params.session_id.as_str();
         self.note_space(id, params.structured_content.as_ref());
-        let resolved_ws = merge_workspaces(
-            workspace,
-            params
-                .structured_content
-                .as_ref()
-                .and_then(Workspace::from_structured),
-        );
-        let structured_scope = params
-            .structured_content
-            .as_ref()
-            .and_then(|v| SessionScope::from_value(v, Some(id)));
-        let merged_scope = merge_scopes(scope, structured_scope);
-        self.record_session_metadata(
+        let child_event = self.record_event_metadata_checking_child(
             id,
-            resolved_ws,
-            scope_with_agent(merged_scope, params.agent_id.as_deref()),
+            workspace,
+            scope,
+            params.agent_id.as_deref(),
+            params.structured_content.as_ref(),
         );
         let skip_recall = capture_only
             || params
@@ -4552,7 +4553,9 @@ impl Hooks {
             });
         }
         let scrubbed_prompt = crate::scrub::scrub_text(&prompt);
-        self.capture(id, "user", scrubbed_prompt.clone());
+        if !child_event || self.meta.capture_subagents {
+            self.capture(id, "user", scrubbed_prompt.clone());
+        }
         self.sessions.push_context(id, "user", &scrubbed_prompt);
         self.sessions.next_turn(id);
         if skip_recall {
@@ -4623,7 +4626,8 @@ impl Hooks {
                         .mark_delivered_playbooks(id, pb_ids.iter().cloned());
                     self.sessions
                         .mark_delivered_playbook_summaries(id, pb_summaries.iter().cloned());
-                    if (self.meta.capture_subagents || !self.sessions.is_subagent(id))
+                    if (!child_event || self.meta.capture_subagents)
+                        && (self.meta.capture_subagents || !self.sessions.is_subagent(id))
                         && let Err(e) =
                             self.buf
                                 .record_playbooks_with_summaries(id, &pb_ids, &pb_summaries)

@@ -635,11 +635,12 @@ async fn handle_native_hook(
     });
     let sub_info = aclp_hooks::adapters::command::detect_subagent_info(&payload, None);
     let is_child_event = sub_info.is_child_event
-        || fallback_sid.as_deref().is_some_and(|sid| {
-            hooks
-                .sessions
-                .is_child_agent(sid, sub_info.agent_id.as_deref())
-        });
+        || (!sub_info.is_subagent
+            && fallback_sid.as_deref().is_some_and(|sid| {
+                hooks
+                    .sessions
+                    .is_child_agent(sid, sub_info.agent_id.as_deref())
+            }));
     let scope = if is_subagent_lifecycle {
         None
     } else {

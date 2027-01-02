@@ -701,8 +701,14 @@ fn payload_bool(obj: &Map<String, Value>, keys: &[&str]) -> Option<bool> {
 pub fn detect_subagent_info(payload: &Value, env: Option<&HookEnv>) -> SubagentInfo {
     let parent_session_id = extract_parent_session_id(payload);
     let obj = payload.as_object();
-    let agent_id = obj.and_then(|o| payload_str(o, &["agent_id", "agentId"]));
-    let agent_type = obj.and_then(|o| payload_str(o, &["agent_type", "agentType"]));
+    let agent_id =
+        obj.and_then(|o| payload_str(o, &["agent_id", "agentId", "subagent_id", "subagentId"]));
+    let agent_type = obj.and_then(|o| {
+        payload_str(
+            o,
+            &["agent_type", "agentType", "subagent_type", "subagentType"],
+        )
+    });
     let is_child_event = parent_session_id.is_none() && agent_id.is_some() && agent_type.is_some();
 
     if parent_session_id.is_some() {

@@ -2747,6 +2747,81 @@ async fn http_hook_child_pre_tool_use_and_subagent_stop_do_not_poison_or_capture
 }
 
 #[tokio::test]
+async fn separate_session_subagent_without_session_start_keeps_scope_and_role_without_spooling() {
+    let engine = mock_engine(vec![json!({
+        "id": "mem-role-rev",
+        "content": "Reviewer checklist: validate edge cases.",
+        "category": "principle",
+        "tags": ["role:reviewer"]
+    })])
+    .await;
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.session_dedup = false;
+    cfg.session_instructions = false;
+    cfg.session_rules = false;
+    let live = start(cfg).await;
+    let http = test_http();
+    let url = format!("{}/aclp/hooks/claude-code", live.base_url);
+
+    let start_res = http
+        .post(&url)
+        .json(&json!({
+            "hook_event_name": "SubagentStart",
+            "session_id": "cc-parent-r3",
+            "agent_id": "agent-rev-r3",
+            "agent_type": "reviewer"
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("post SubagentStart: {e}"));
+    assert!(start_res.status().is_success());
+
+    let prompt_res = http
+        .post(&url)
+        .json(&json!({
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "cc-sub-session-r3",
+            "parent_session_id": "cc-parent-r3",
+            "agent_id": "agent-rev-r3",
+            "agent_type": "Reviewer",
+            "cwd": "/Users/alice/repos/superaligned",
+            "prompt": "Validate edge cases in this patch."
+        }))
+        .send()
+        .await
+        .unwrap_or_else(|e| panic!("post UserPromptSubmit: {e}"));
+    let body: Value = prompt_res.json().await.unwrap_or_else(|e| panic!("{e}"));
+    let ctx = body["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(ctx.contains("Reviewer checklist"), "{body}");
+
+    let recalls: Vec<Value> = engine
+        .calls
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(path, _)| path.ends_with("/recalls"))
+        .map(|(_, b)| b.clone())
+        .collect();
+    assert!(
+        recalls
+            .iter()
+            .any(|b| b["agent"] == "claude-code" && b["agentId"] == "Reviewer"),
+        "expected role preserved on recall: {recalls:?}"
+    );
+    let spool = std::fs::read_to_string(dir.join("spool.jsonl")).unwrap_or_default();
+    assert!(
+        spool.trim().is_empty(),
+        "separate-session subagent must not spool: {spool}"
+    );
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn holdout_sessions_record_would_be_injections_but_receive_no_context() {
     let push = "Never force-push to shared branches.";
     let migrate = "Run billing migrations inside a maintenance window.";
