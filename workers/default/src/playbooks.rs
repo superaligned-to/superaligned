@@ -1013,16 +1013,6 @@ pub fn render_playbook_index(
     scoped: &[Value],
     global: &[Value],
     decisions: &[(&str, &str)],
-) -> Option<String> {
-    render_playbook_index_with_ids(workspace, scoped, global, decisions).map(|(text, _)| text)
-}
-
-#[must_use]
-pub fn render_playbook_index_with_ids(
-    workspace: Option<&str>,
-    scoped: &[Value],
-    global: &[Value],
-    decisions: &[(&str, &str)],
 ) -> Option<(String, Vec<String>)> {
     let ws = workspace.map(str::trim).filter(|w| !w.is_empty());
     let tagged = scoped.iter().map(|pb| (pb, "")).chain(

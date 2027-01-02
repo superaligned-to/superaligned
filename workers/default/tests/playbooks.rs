@@ -30,7 +30,7 @@ use superaligned_worker::mcp::{REQUIRED_TOOLS, TOOLS};
 use superaligned_worker::playbooks::{
     CompositeOntology, PLAYBOOK_INDEX_MAX_DECISIONS, PLAYBOOK_INDEX_MAX_TOKENS,
     pack_playbook_items, parse_composite_ontology, render_composite_prompt_section,
-    render_playbook_block_from_view, render_playbook_index, render_playbook_index_with_ids,
+    render_playbook_block_from_view, render_playbook_index,
 };
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -2372,7 +2372,7 @@ fn playbook_index_dedupes_names_tags_globals_and_stays_under_token_cap() {
         json!({"id": "pb_b", "name": "deploy billing"}),
     ];
     let global = vec![json!({"id": "pb_g", "name": "Cut A Release", "intent": "Tag and publish"})];
-    let (out, ids) = render_playbook_index_with_ids(Some("billing"), &scoped, &global, &[])
+    let (out, ids) = render_playbook_index(Some("billing"), &scoped, &global, &[])
         .unwrap_or_else(|| panic!("no index"));
     assert_eq!(ids, vec!["pb_a".to_owned(), "pb_g".to_owned()]);
     assert_eq!(out.matches("Deploy Billing").count(), 1, "{out}");
@@ -2397,7 +2397,8 @@ fn playbook_index_dedupes_names_tags_globals_and_stays_under_token_cap() {
     let many: Vec<Value> = (0..60)
         .map(|i| json!({"id": format!("pb{i}"), "name": format!("Playbook number {i} with a moderately long name"), "intent": "Trigger intent description for testing cap"}))
         .collect();
-    let capped = render_playbook_index(None, &[], &many, &[]).unwrap_or_else(|| panic!("no index"));
+    let (capped, _) =
+        render_playbook_index(None, &[], &many, &[]).unwrap_or_else(|| panic!("no index"));
     assert!(
         superaligned_worker::curator::estimate_tokens(&capped) <= PLAYBOOK_INDEX_MAX_TOKENS,
         "{capped}"
@@ -2438,7 +2439,7 @@ fn playbook_index_lists_decisions_shares_the_token_cap_and_skips_empty() {
         ("dec_3", "Route worktrees by git common dir"),
         ("dec_4", "A fourth decision that must not appear"),
     ];
-    let only = render_playbook_index(Some("billing"), &[], &[], &decisions)
+    let (only, _) = render_playbook_index(Some("billing"), &[], &[], &decisions)
         .unwrap_or_else(|| panic!("no index"));
     assert!(only.contains("Decisions for `billing`:"), "{only}");
     assert!(!only.contains("Playbooks for"), "{only}");
@@ -2470,7 +2471,7 @@ fn playbook_index_lists_decisions_shares_the_token_cap_and_skips_empty() {
     let many: Vec<Value> = (0..40)
         .map(|i| json!({"id": format!("pb{i}"), "name": format!("Playbook number {i} with a moderately long name")}))
         .collect();
-    let both = render_playbook_index(Some("billing"), &many[..1], &many[1..], &decisions)
+    let (both, _) = render_playbook_index(Some("billing"), &many[..1], &many[1..], &decisions)
         .unwrap_or_else(|| panic!("no index"));
     assert!(
         superaligned_worker::curator::estimate_tokens(&both) <= PLAYBOOK_INDEX_MAX_TOKENS,

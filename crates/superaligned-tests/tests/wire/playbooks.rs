@@ -2041,6 +2041,34 @@ async fn default_hook_budget_600_fits_four_step_playbook_small_budgets_compact_t
         "{compact}"
     );
 
+    let small_no_context = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/recalls",
+        Some(json!({
+            "prompt": "how do I reinstall local superaligned binaries on macos",
+            "workspace": "superaligned",
+            "budgetTokens": 250,
+            "withMemories": true,
+            "includeContext": false
+        })),
+    )
+    .await;
+    assert_eq!(
+        small_no_context["playbookIds"],
+        json!([pb_id]),
+        "{small_no_context}"
+    );
+    let full_no_ctx = small_no_context["playbooks"][0]["context"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        full_no_ctx.contains("cargo build") && full_no_ctx.contains("verify:"),
+        "{full_no_ctx}"
+    );
+    assert!(!full_no_ctx.contains("Steps abbreviated:"), "{full_no_ctx}");
+
     for tiny_budget in [60, 100] {
         let tiny = json_ok(
             port,

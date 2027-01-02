@@ -20,21 +20,6 @@ const SECRETS_REMOVED: &str =
 const DEFAULT_CORRECTION_REASON: &str = "corrected by newer memory";
 const CORE_LIST_LIMIT: u64 = 20;
 const CORE_PLAYBOOK_LIST_MAX_LIMIT: u64 = 200;
-const PLAYBOOK_NODE_ONLY_FILTERS: [&str; 13] = [
-    "about",
-    "session_key",
-    "updated_after",
-    "where",
-    "order_by",
-    "order",
-    "replaced",
-    "offset",
-    "revision",
-    "as_of",
-    "timeout_ms",
-    "from",
-    "to",
-];
 const LINKED_LIMIT: usize = 20;
 const LINKED_TEXT_CHARS: usize = 300;
 
@@ -938,10 +923,10 @@ async fn run_list<B: McpBackend>(backend: &B, principal: &Ctx<'_>, a: &Args<'_>)
     let kind = opt_non_empty_str(a, "kind")?;
     if principal.core
         && kind.is_none()
-        && opt_non_empty_str(a, "type")?.is_some_and(|t| t.eq_ignore_ascii_case("playbook"))
-        && PLAYBOOK_NODE_ONLY_FILTERS
-            .iter()
-            .all(|k| a.raw(k).is_none_or(Value::is_null))
+        && opt_non_empty_str(a, "type")?.is_some_and(|t| t.trim().eq_ignore_ascii_case("playbook"))
+        && a.0.iter().all(|(k, v)| {
+            v.is_null() || matches!(k.as_str(), "graph" | "type" | "workspace" | "limit")
+        })
     {
         return run_core_playbook_list(backend, principal, graph.as_deref(), a).await;
     }
@@ -3350,7 +3335,7 @@ mod tests {
             ]
         );
 
-        let default_limit = call_tool(&backend, &core_ctx, "list", &json!({"type": "playbook"}))
+        let default_limit = call_tool(&backend, &core_ctx, "list", &json!({"type": " playbook "}))
             .await
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(default_limit["playbooks"].as_array().map(Vec::len), Some(2));
@@ -3381,6 +3366,7 @@ mod tests {
                 &core_ctx,
                 json!({"type": "playbook", "where": {"lifecycle": "stale"}}),
             ),
+            (&core_ctx, json!({"type": "playbook", "offset": 1})),
             (&full_ctx, json!({"type": "playbook"})),
         ] {
             let before = backend

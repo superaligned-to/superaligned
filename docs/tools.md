@@ -29,7 +29,7 @@ Every tool can be called by name at both addresses. Any other value of `tools` l
 - `query`, `text` and `project` are the same arguments as `prompt`, `content` and `workspace`. Every tool that has one of them takes both names, at both addresses. A call that gives both names with different values is refused.
 - Arguments that only the full list shows also work here.
 - With `project`, `recall` leaves out facts and decisions that belong to other projects. Preferences, principles and corrections of all projects, and memories without a project, still come, see [memory-scope.md](memory-scope.md).
-- At this address, `list` returns only memories, newest first and 20 at a time, unless you pass `kind` or `order_by`. `get` adds `linked`: up to 20 links in each direction, each with its type and the id, type and first 300 characters of the other side.
+- At this address, `list` returns only memories, newest first and 20 at a time, unless you pass `kind` or `order_by`; pass `type: "playbook"` (optionally with `project` and `limit`) to list active playbooks (`id`, `name`, `project`, `intent`, `runs`). `get` adds `linked`: up to 20 links in each direction, each with its type and the id, type and first 300 characters of the other side.
 
 An agent that was connected before the short list existed keeps the address it has. It gets the short list when you run `superaligned connect <agent>`, `superaligned init` or `superaligned use` again. Agents that start `superaligned mcp` get it as soon as the program is updated.
 
