@@ -181,6 +181,94 @@ const CALL_TERM_KEYS: &[&str] = &[
     "url",
     "channel",
 ];
+const PLAYBOOK_STEPS_ABBREVIATED: &str = "Steps abbreviated:";
+
+fn playbook_admits_workspace(pb: &Value, workspace: Option<&str>) -> bool {
+    let pb_ws = pb
+        .get("workspace")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    match (pb_ws, workspace.map(str::trim).filter(|s| !s.is_empty())) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(item), Some(active)) => item.eq_ignore_ascii_case(active),
+    }
+}
+
+fn unwrap_superaligned_mcp_call<'a>(
+    name: &'a str,
+    args: Option<&'a Value>,
+) -> Option<(&'static str, &'a Value)> {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower == "get" {
+        return Some(("get", args?));
+    }
+    if lower == "playbook_report" {
+        return Some(("playbook_report", args?));
+    }
+    if lower == "call_mcp_tool" {
+        let obj = args?.as_object()?;
+        let server = obj
+            .get("ServerName")
+            .or_else(|| obj.get("server_name"))
+            .or_else(|| obj.get("serverName"))
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase());
+        if let Some(s) = server.as_deref()
+            && !s.is_empty()
+            && !s.contains("superaligned")
+            && !s.contains("memory")
+        {
+            return None;
+        }
+        let tool = obj
+            .get("ToolName")
+            .or_else(|| obj.get("tool_name"))
+            .or_else(|| obj.get("toolName"))
+            .and_then(Value::as_str)?
+            .trim()
+            .to_ascii_lowercase();
+        let inner = obj.get("Arguments").or_else(|| obj.get("arguments"))?;
+        let canonical = match tool.as_str() {
+            "get" => "get",
+            "playbook_report" => "playbook_report",
+            _ => return None,
+        };
+        return Some((canonical, inner));
+    }
+    if let Some(rest) = lower.strip_prefix("mcp__")
+        && let Some((server, tool)) = rest.rsplit_once("__")
+        && !server.is_empty()
+    {
+        let canonical = match tool {
+            "get" => "get",
+            "playbook_report" => "playbook_report",
+            _ => return None,
+        };
+        return Some((canonical, args?));
+    }
+    None
+}
+
+fn format_playbook_nudge(ids: &[String]) -> String {
+    if ids.len() == 1 {
+        format!(
+            "<superaligned-playbook-nudge>Playbook `{}` was delivered/fetched earlier in this session with no `playbook_report` yet. If you finished or hit a snag with it, call `playbook_report` once with its outcome.</superaligned-playbook-nudge>",
+            ids[0]
+        )
+    } else {
+        let joined = ids
+            .iter()
+            .map(|id| format!("`{id}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "<superaligned-playbook-nudge>Playbooks {joined} were delivered/fetched earlier in this session with no `playbook_report` yet. If you finished or hit a snag with any of them, call `playbook_report` once with the outcome.</superaligned-playbook-nudge>"
+        )
+    }
+}
+
 const BELOW_RELEVANCE: &str = "below_relevance_threshold";
 const MAX_COMMAND_SUMMARY_CHARS: usize = 200;
 const MAX_COMMAND_TERM_CHARS: usize = 60;
@@ -3542,6 +3630,10 @@ impl Hooks {
                 .mark_delivered_playbooks(session, pb_ids.iter().cloned());
             self.sessions
                 .mark_delivered_playbook_summaries(session, pb_summaries.iter().cloned());
+            if !child_event {
+                self.sessions
+                    .mark_playbook_delivered_turn(session, pb_ids.iter().cloned());
+            }
             if (!child_event || self.meta.capture_subagents)
                 && (self.meta.capture_subagents || !self.sessions.is_subagent(session))
                 && let Err(e) =
@@ -3816,9 +3908,7 @@ impl Hooks {
             Ok(u) => u,
             Err(_) => return Vec::new(),
         };
-        if let Some(ws) = workspace.map(str::trim).filter(|s| !s.is_empty()) {
-            url.query_pairs_mut().append_pair("workspace", ws);
-        }
+        url.query_pairs_mut().append_pair("limit", "200");
         let limit = std::time::Duration::from_secs(2);
         let req = http.get(url).timeout(limit);
         let sent = tokio::time::timeout(limit, self.meta.token.send(req)).await;
@@ -3839,6 +3929,7 @@ impl Hooks {
             let Some(pb) = playbooks
                 .iter()
                 .find(|entry| entry.get("id").and_then(Value::as_str) == Some(pb_id))
+                .filter(|entry| playbook_admits_workspace(entry, workspace))
             else {
                 continue;
             };
@@ -3944,7 +4035,8 @@ impl Hooks {
         }
         let playbook_items: Vec<(ContextItem, String)> = if !res.playbook_ids.is_empty() {
             if !res.playbooks.is_empty() {
-                res.playbooks
+                let mut inline: Vec<(ContextItem, String)> = res
+                    .playbooks
                     .iter()
                     .filter(|pb| {
                         !pb.context.trim().is_empty()
@@ -3967,7 +4059,37 @@ impl Hooks {
                             summary,
                         )
                     })
-                    .collect()
+                    .collect();
+                let abbreviated_ids: Vec<String> = inline
+                    .iter()
+                    .filter(|(item, _)| item.content.contains(PLAYBOOK_STEPS_ABBREVIATED))
+                    .filter_map(|(item, _)| item.id.clone())
+                    .collect();
+                if !abbreviated_ids.is_empty() {
+                    let full_items: HashMap<String, (ContextItem, String)> = self
+                        .fetch_rendered_playbooks(
+                            &scope.graph,
+                            scope.workspace.as_deref(),
+                            &abbreviated_ids,
+                            already_injected,
+                        )
+                        .await
+                        .into_iter()
+                        .filter_map(|(item, summary)| {
+                            let pid = item.id.clone()?;
+                            Some((pid, (item, summary)))
+                        })
+                        .collect();
+                    for entry in &mut inline {
+                        if entry.0.content.contains(PLAYBOOK_STEPS_ABBREVIATED)
+                            && let Some(pid) = entry.0.id.as_deref()
+                            && let Some(full) = full_items.get(pid)
+                        {
+                            *entry = full.clone();
+                        }
+                    }
+                }
+                inline
             } else {
                 self.fetch_rendered_playbooks(
                     &scope.graph,
@@ -4359,6 +4481,7 @@ impl Hooks {
             {
                 self.curator.clear_session(session);
                 self.sessions.clear_failure_state(session);
+                self.sessions.clear_playbook_tracking(session);
             }
         }
     }
@@ -4554,12 +4677,18 @@ impl Hooks {
             .filter(|m| admits(m.tags.iter().map(String::as_str), space.as_deref()))
             .map(|m| (m.id.as_str(), m.content.as_str()))
             .collect();
-        let item = crate::playbooks::render_playbook_index(ws, &scoped, &global, &decisions).map(
-            |content| ContextItem {
+        let item = crate::playbooks::render_playbook_index_with_ids(
+            ws, &scoped, &global, &decisions,
+        )
+        .map(|(content, ids)| {
+            if !ids.is_empty() && self.holdout(session) != Some(true) {
+                self.sessions.record_indexed_playbooks(session, ids);
+            }
+            ContextItem {
                 id: Some("superaligned-playbook-index".to_owned()),
                 content,
-            },
-        );
+            }
+        });
         (item, degraded)
     }
 
@@ -4758,6 +4887,7 @@ impl Hooks {
         allow_curate: bool,
     ) -> ContextReply {
         let mut inj = Injection::default();
+        let mut pending_nudge = None;
         let (reply, checked) = tokio::join!(
             biased;
             self.input_submitted_context(
@@ -4767,6 +4897,7 @@ impl Hooks {
                 capture_only,
                 allow_curate,
                 &mut inj,
+                &mut pending_nudge,
             ),
             self.check_replaced(params, capture_only),
         );
@@ -4780,6 +4911,7 @@ impl Hooks {
                 "failed"
             };
             ContextReply {
+                context: pending_nudge.take().into_iter().collect(),
                 warnings: vec![format!("recall {how}, no memory for this prompt")],
                 ..ContextReply::default()
             }
@@ -4794,6 +4926,26 @@ impl Hooks {
         }
     }
 
+    fn claim_playbook_nudge_item(&self, session: &str, child_event: bool) -> Option<ContextItem> {
+        if child_event
+            || self.sessions.space(session).is_some()
+            || self.holdout(session) == Some(true)
+        {
+            return None;
+        }
+        let ids = self.sessions.claim_playbook_nudge(session);
+        (!ids.is_empty()).then(|| {
+            ContextItem::with_id(
+                "superaligned-playbook-nudge".to_owned(),
+                format_playbook_nudge(&ids),
+            )
+        })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "carries hook metadata, injection stats, and any claimed playbook nudge out across recall errors"
+    )]
     async fn input_submitted_context(
         &self,
         params: &InputSubmittedParams,
@@ -4802,6 +4954,7 @@ impl Hooks {
         capture_only: bool,
         allow_curate: bool,
         inj: &mut Injection,
+        pending_nudge: &mut Option<ContextItem>,
     ) -> Result<ContextReply, superaligned::Error> {
         let id = params.session_id.as_str();
         self.note_space(id, params.structured_content.as_ref());
@@ -4866,8 +5019,13 @@ impl Hooks {
         if skip_recall {
             return Ok(ContextReply::default());
         }
+        *pending_nudge = self.claim_playbook_nudge_item(id, child_event);
         if skipped_recall(&prompt) {
-            return Ok(self.drain_pending_reply(id, child_event, inj));
+            let mut reply = self.drain_pending_reply(id, child_event, inj);
+            if let Some(nudge) = pending_nudge.take() {
+                reply.context.push(nudge);
+            }
+            return Ok(reply);
         }
 
         let mut context = Vec::new();
@@ -5046,6 +5204,9 @@ impl Hooks {
             }
         }
 
+        if let Some(nudge) = pending_nudge.take() {
+            context.push(nudge);
+        }
         if allow_curate {
             let query = self.sessions.query(id, &scrubbed_prompt);
             self.curate(id, CuratorTriggerKind::Prompt, query);
@@ -5160,6 +5321,29 @@ impl Hooks {
             params.agent_id.as_deref(),
             structured,
         );
+        if matches!(params.outcome, ToolCompletion::Succeeded { .. })
+            && !child_event
+            && self.holdout(id) != Some(true)
+            && let Some((canonical, inner)) =
+                unwrap_superaligned_mcp_call(&params.call.name, params.call.arguments.as_ref())
+            && let Some(target_id) = arg(Some(inner), "id")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            match canonical {
+                "get"
+                    if target_id.starts_with("pb-")
+                        || self.sessions.is_indexed_playbook(id, target_id) =>
+                {
+                    self.sessions
+                        .mark_playbook_delivered_turn(id, [target_id.to_owned()]);
+                }
+                "playbook_report" => {
+                    self.sessions.mark_playbook_reported(id, target_id);
+                }
+                _ => {}
+            }
+        }
         let is_failure = matches!(params.outcome, ToolCompletion::Failed { .. });
         let preserve_build_test = is_failure
             || self.sessions.has_delivered_playbooks(id)
@@ -5411,6 +5595,7 @@ impl Hooks {
             {
                 self.curator.clear_session(id);
                 self.sessions.clear_failure_state(id);
+                self.sessions.clear_playbook_tracking(id);
             }
         }
     }
@@ -8316,6 +8501,485 @@ mod tests {
         hooks.on_workspace_changed(&moved);
         let r_ws = task_ws.await.unwrap_or_else(|e| panic!("{e}"));
         assert!(r_ws.context.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn fetch_rendered_playbooks_and_recall_refetch_abbreviated_with_strict_workspace() {
+        let seen_queries: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let q_state = Arc::clone(&seen_queries);
+        let router = axum::Router::new()
+            .route(
+                "/v1/graphs/{graph}/recalls",
+                axum::routing::post(|| async move {
+                    axum::Json(json!({
+                        "context": "",
+                        "truncated": false,
+                        "memories": [],
+                        "includedMemories": [],
+                        "omitted": [],
+                        "settings": {},
+                        "playbookIds": ["pb-abbrev"],
+                        "playbooks": [{
+                            "id": "pb-abbrev",
+                            "nodeType": "playbook",
+                            "name": "Deploy Billing",
+                            "lifecycle": "active",
+                            "context": "[PLAYBOOK: Deploy Billing | ACTIVE | workspace: billing]\nIntent: Ship billing safely\n1. Build\nSteps abbreviated: before running, read actions, verify checks and guards with `get` id `pb-abbrev`."
+                        }]
+                    }))
+                }),
+            )
+            .route(
+                "/v1/internal/graphs/{graph}/playbooks",
+                axum::routing::get(
+                    move |axum::extract::RawQuery(q): axum::extract::RawQuery| {
+                        let q_state = Arc::clone(&q_state);
+                        async move {
+                            q_state
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .push(q.unwrap_or_default());
+                            axum::Json(json!({
+                                "playbooks": [
+                                    {
+                                        "id": "pb-abbrev",
+                                        "name": "Deploy Billing",
+                                        "workspace": "billing",
+                                        "intent": "Ship billing safely",
+                                        "lifecycle": "active",
+                                        "steps": [{
+                                            "title": "Build",
+                                            "action": "cargo build --release --locked",
+                                            "verify": "cargo test --locked"
+                                        }]
+                                    },
+                                    {
+                                        "id": "pb-global",
+                                        "name": "Global Tag",
+                                        "intent": "Cut release tag",
+                                        "lifecycle": "active",
+                                        "steps": [{
+                                            "title": "Tag",
+                                            "action": "git tag v1.0.0"
+                                        }]
+                                    },
+                                    {
+                                        "id": "pb-other",
+                                        "name": "Other Repo",
+                                        "workspace": "orbit",
+                                        "intent": "Ship orbit",
+                                        "lifecycle": "active",
+                                        "steps": [{
+                                            "title": "Ship",
+                                            "action": "deploy orbit"
+                                        }]
+                                    }
+                                ]
+                            }))
+                        }
+                    },
+                ),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .unwrap_or_else(|e| panic!("bind: {e}"));
+        let addr = listener
+            .local_addr()
+            .unwrap_or_else(|e| panic!("addr: {e}"));
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-pb-refetch-ws-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let mut hooks = make_mock_hooks(&dir, format!("http://{addr}"));
+        hooks.playbook_http = Some(reqwest::Client::new());
+        let billing = Workspace::from_ref("file:///w/billing", None);
+        hooks.sessions.set_workspace("s-refetch", billing);
+        let mut inj = Injection::default();
+        let (pbs, _, _) = hooks
+            .recall_candidates(
+                "s-refetch",
+                "deploy billing service",
+                600,
+                &HashSet::new(),
+                &mut inj,
+                Lookup::Prompt,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(pbs.len(), 1);
+        assert!(
+            pbs[0].0.content.contains("cargo build --release --locked"),
+            "{}",
+            pbs[0].0.content
+        );
+        assert!(
+            !pbs[0].0.content.contains("Steps abbreviated:"),
+            "{}",
+            pbs[0].0.content
+        );
+
+        let wanted = vec![
+            "pb-abbrev".to_owned(),
+            "pb-global".to_owned(),
+            "pb-other".to_owned(),
+        ];
+        let scoped = hooks
+            .fetch_rendered_playbooks("default", Some("billing"), &wanted, &HashSet::new())
+            .await;
+        let scoped_ids: Vec<&str> = scoped
+            .iter()
+            .filter_map(|(item, _)| item.id.as_deref())
+            .collect();
+        assert_eq!(scoped_ids, vec!["pb-abbrev", "pb-global"]);
+
+        let global_only = hooks
+            .fetch_rendered_playbooks("default", None, &wanted, &HashSet::new())
+            .await;
+        let global_ids: Vec<&str> = global_only
+            .iter()
+            .filter_map(|(item, _)| item.id.as_deref())
+            .collect();
+        assert_eq!(global_ids, vec!["pb-global"]);
+
+        let queries = seen_queries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        assert!(!queries.is_empty());
+        assert!(
+            queries.iter().all(|q| !q.contains("workspace=")),
+            "{queries:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn playbook_report_nudge_tracks_delivered_fetched_reported_and_fires_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-pb-nudge-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let hooks = make_mock_hooks(&dir, "http://127.0.0.1:1".to_owned());
+        let submit = |sid: &str, text: &str, extra: Value| {
+            let mut val = json!({
+                "sessionId": sid,
+                "content": [{ "type": "text", "text": text }]
+            });
+            if let Some(obj) = extra.as_object() {
+                val["structuredContent"] = Value::Object(obj.clone());
+            }
+            serde_json::from_value::<InputSubmittedParams>(val).unwrap_or_else(|e| panic!("{e}"))
+        };
+        let ok_tool = |sid: &str, name: &str, args: Value| {
+            serde_json::from_value::<ToolFinishedParams>(json!({
+                "sessionId": sid,
+                "call": { "name": name, "arguments": args },
+                "outcome": { "status": "succeeded" }
+            }))
+            .unwrap_or_else(|e| panic!("{e}"))
+        };
+
+        let s1 = "s-nudge-basic";
+        hooks
+            .sessions
+            .record_indexed_playbooks(s1, ["idx_1".to_owned()]);
+        hooks.sessions.next_turn(s1);
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(s1, "get", json!({"id": "idx_1"})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(s1, "mcp__superaligned__get", json!({"id": "pb-direct"})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(
+                    s1,
+                    "call_mcp_tool",
+                    json!({
+                        "ServerName": "superaligned",
+                        "ToolName": "get",
+                        "Arguments": { "id": "pb-wrapped" }
+                    }),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(s1, "get", json!({"id": "mem-not-pb"})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(
+                    s1,
+                    "call_mcp_tool",
+                    json!({
+                        "ServerName": "superaligned",
+                        "ToolName": "playbook_report",
+                        "Arguments": { "id": "pb-wrapped", "outcome": "succeeded" }
+                    }),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+
+        let cont = hooks
+            .on_input_submitted(
+                &submit(
+                    s1,
+                    "next step please check tests",
+                    json!({"invocationNum": 1}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        assert!(cont.context.is_empty(), "{cont:?}");
+
+        let p2 = hooks
+            .on_input_submitted(
+                &submit(s1, "continue checking the billing deployment", json!({})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let nudge = p2
+            .context
+            .iter()
+            .find(|c| c.id.as_deref() == Some("superaligned-playbook-nudge"))
+            .unwrap_or_else(|| panic!("expected nudge: {p2:?}"));
+        assert!(nudge.content.contains("idx_1"), "{}", nudge.content);
+        assert!(nudge.content.contains("pb-direct"), "{}", nudge.content);
+        assert!(!nudge.content.contains("pb-wrapped"), "{}", nudge.content);
+        assert!(!nudge.content.contains("mem-not-pb"), "{}", nudge.content);
+
+        let p3 = hooks
+            .on_input_submitted(
+                &submit(s1, "follow up on the staging verification", json!({})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        assert!(
+            p3.context
+                .iter()
+                .all(|c| c.id.as_deref() != Some("superaligned-playbook-nudge")),
+            "{p3:?}"
+        );
+
+        let s_rep = "s-nudge-reported";
+        hooks.sessions.next_turn(s_rep);
+        hooks
+            .sessions
+            .mark_playbook_delivered_turn(s_rep, ["pb-rep".to_owned(), "pb-rep2".to_owned()]);
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(
+                    s_rep,
+                    "mcp__superaligned__playbook_report",
+                    json!({"id": "pb-rep", "outcome": "succeeded"}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let _ = hooks
+            .on_tool_finished(
+                &ok_tool(
+                    s_rep,
+                    "playbook_report",
+                    json!({"id": "pb-rep2", "outcome": "recovered"}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        let r_rep = hooks
+            .on_input_submitted(
+                &submit(s_rep, "check deployment status now", json!({})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        assert!(
+            r_rep
+                .context
+                .iter()
+                .all(|c| c.id.as_deref() != Some("superaligned-playbook-nudge")),
+            "{r_rep:?}"
+        );
+
+        let s_space = "s-nudge-space";
+        hooks.sessions.set_space(s_space, "personal");
+        hooks.sessions.next_turn(s_space);
+        hooks
+            .sessions
+            .mark_playbook_delivered_turn(s_space, ["pb-space".to_owned()]);
+        let r_space = hooks
+            .on_input_submitted(
+                &submit(s_space, "plan next weekend trip details", json!({})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        assert!(
+            r_space
+                .context
+                .iter()
+                .all(|c| c.id.as_deref() != Some("superaligned-playbook-nudge")),
+            "{r_space:?}"
+        );
+
+        let s_child = "s-nudge-child";
+        hooks.sessions.next_turn(s_child);
+        let child_get: ToolFinishedParams = serde_json::from_value(json!({
+            "sessionId": s_child,
+            "agentId": "worker-1",
+            "call": { "name": "get", "arguments": { "id": "pb-child" } },
+            "outcome": { "status": "succeeded" }
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let child_scope = Some(SessionScope {
+            agent_id: Some("worker-1".to_owned()),
+            agent_type: Some("research".to_owned()),
+            ..SessionScope::default()
+        });
+        let _ = hooks
+            .on_tool_finished(&child_get, None, child_scope, false, false)
+            .await;
+        let r_child = hooks
+            .on_input_submitted(
+                &submit(s_child, "check next task after subagent", json!({})),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        assert!(
+            r_child
+                .context
+                .iter()
+                .all(|c| c.id.as_deref() != Some("superaligned-playbook-nudge")),
+            "{r_child:?}"
+        );
+
+        let s_ag = "s-nudge-ag";
+        hooks.set_session_harness(s_ag, Some("antigravity"));
+        let _ = hooks
+            .on_input_submitted(
+                &submit(
+                    s_ag,
+                    "deploy the billing service",
+                    json!({"invocationNum": 0}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        hooks
+            .sessions
+            .mark_playbook_delivered_turn(s_ag, ["pb-ag".to_owned()]);
+        let ag_repeat = hooks
+            .on_input_submitted(
+                &submit(
+                    s_ag,
+                    "deploy the billing service",
+                    json!({"invocationNum": 0}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        assert!(
+            ag_repeat
+                .context
+                .iter()
+                .all(|c| c.id.as_deref() != Some("superaligned-playbook-nudge")),
+            "{ag_repeat:?}"
+        );
+        let ag_next = hooks
+            .on_input_submitted(
+                &submit(
+                    s_ag,
+                    "verify health checks after deploy",
+                    json!({"invocationNum": 0}),
+                ),
+                None,
+                None,
+                false,
+                false,
+            )
+            .await;
+        assert!(
+            ag_next
+                .context
+                .iter()
+                .any(|c| c.id.as_deref() == Some("superaligned-playbook-nudge")
+                    && c.content.contains("pb-ag")),
+            "{ag_next:?}"
+        );
+
+        let mut holdout_hooks = make_mock_hooks(&dir, "http://127.0.0.1:1".to_owned());
+        holdout_hooks.meta.holdout_rate = 1.0;
+        let s_hold = "s-nudge-holdout";
+        holdout_hooks.sessions.next_turn(s_hold);
+        holdout_hooks
+            .sessions
+            .mark_playbook_delivered_turn(s_hold, ["pb-hold".to_owned()]);
+        assert!(
+            holdout_hooks
+                .claim_playbook_nudge_item(s_hold, false)
+                .is_none()
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

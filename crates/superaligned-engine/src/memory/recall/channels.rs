@@ -61,10 +61,6 @@ fn compact_block(id: &str, rendered: &str) -> String {
     lines.join("\n")
 }
 
-fn is_private_workspace(ws: &str) -> bool {
-    ws.to_ascii_lowercase().starts_with("openclaw:")
-}
-
 fn item_in_scope(
     channel: &CompiledChannel,
     item: &IndexedChannelItem,
@@ -82,10 +78,7 @@ fn item_in_scope(
         && let Some(item_ws) = item.workspace.as_deref()
     {
         let norm = canonical_workspace(item_ws, aliases);
-        let shared_playbook = channel.is_composite_channel
-            && !is_private_workspace(target)
-            && !is_private_workspace(item_ws);
-        if !norm.is_empty() && norm != target && !shared_playbook {
+        if !norm.is_empty() && norm != target {
             return false;
         }
     }

@@ -2123,7 +2123,7 @@ fn migration_playbook_ops(prefix: &str, workspace: &str, name: &str) -> Vec<Valu
 }
 
 #[tokio::test]
-async fn playbook_match_falls_back_across_workspaces_but_never_into_private_scopes() {
+async fn playbook_match_enforces_strict_workspace_and_admits_globals() {
     let (live, _dir) = start(json!({})).await;
     let port = live.port();
     let mut ops = migration_playbook_ops(
@@ -2136,6 +2136,27 @@ async fn playbook_match_falls_back_across_workspaces_but_never_into_private_scop
         "openclaw:group:chat:team",
         "Group Postgres Schema Migration",
     ));
+    ops.push(json!({
+        "op": "add_node",
+        "ref_id": "glb_pb",
+        "type": "playbook",
+        "properties": {
+            "name": "Global Release Checklist",
+            "intent": "Verify changelog and release tag before publishing",
+            "lifecycle": "active"
+        }
+    }));
+    ops.push(json!({
+        "op": "add_node",
+        "ref_id": "glb_s1",
+        "type": "step",
+        "properties": {
+            "title": "Check Changelog",
+            "action": "git log -n 10 --oneline",
+            "order": 1
+        }
+    }));
+    ops.push(json!({ "op": "add_edge", "type": "starts_at", "from": "glb_pb", "to": "glb_s1" }));
     let applied = json_ok(
         port,
         None,
@@ -2148,8 +2169,14 @@ async fn playbook_match_falls_back_across_workspaces_but_never_into_private_scop
         .as_str()
         .unwrap_or_else(|| panic!("pb id: {applied}"))
         .to_owned();
+    let glb_id = applied["results"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|r| r["ref_id"] == "glb_pb"))
+        .and_then(|r| r["id"].as_str())
+        .unwrap_or_else(|| panic!("glb_pb id: {applied}"))
+        .to_owned();
 
-    let recall = |workspace: &'static str, prompt: &'static str| async move {
+    let recall = |workspace: &'static str, prompt: &'static str, strict: bool| async move {
         json_ok(
             port,
             None,
@@ -2158,7 +2185,7 @@ async fn playbook_match_falls_back_across_workspaces_but_never_into_private_scop
             Some(json!({
                 "prompt": prompt,
                 "workspace": workspace,
-                "strictWorkspace": true,
+                "strictWorkspace": strict,
                 "budgetTokens": 1200,
                 "withMemories": true
             })),
@@ -2166,9 +2193,14 @@ async fn playbook_match_falls_back_across_workspaces_but_never_into_private_scop
         .await
     };
 
-    let fallback = recall("rhighs", "roll the production postgres schema migration").await;
-    assert_eq!(fallback["playbookIds"], json!([pb_id]), "{fallback}");
-    let ctx = fallback["playbooks"][0]["context"]
+    let same_ws = recall(
+        "superaligned-platform",
+        "roll the production postgres schema migration",
+        true,
+    )
+    .await;
+    assert_eq!(same_ws["playbookIds"], json!([pb_id]), "{same_ws}");
+    let ctx = same_ws["playbooks"][0]["context"]
         .as_str()
         .unwrap_or_default();
     assert!(ctx.contains("5. Announce Migration Completion"), "{ctx}");
@@ -2177,12 +2209,42 @@ async fn playbook_match_falls_back_across_workspaces_but_never_into_private_scop
         "{ctx}"
     );
 
-    let unrelated = recall("rhighs", "rename the button label on the settings page").await;
+    let other_ws = recall(
+        "rhighs",
+        "roll the production postgres schema migration",
+        true,
+    )
+    .await;
+    assert!(other_ws.get("playbookIds").is_none(), "{other_ws}");
+
+    let global_ws = recall("rhighs", "global release checklist changelog tag", true).await;
+    assert_eq!(global_ws["playbookIds"], json!([glb_id]), "{global_ws}");
+
+    let relaxed = recall(
+        "rhighs",
+        "roll the production postgres schema migration",
+        false,
+    )
+    .await;
+    assert!(
+        relaxed["playbookIds"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|id| id == &json!(pb_id))),
+        "{relaxed}"
+    );
+
+    let unrelated = recall(
+        "rhighs",
+        "rename the button label on the settings page",
+        true,
+    )
+    .await;
     assert!(unrelated.get("playbookIds").is_none(), "{unrelated}");
 
     let group = recall(
         "openclaw:group:chat:other",
         "roll the production postgres schema migration",
+        true,
     )
     .await;
     assert!(group.get("playbookIds").is_none(), "{group}");
@@ -4434,7 +4496,7 @@ async fn labelled_prompts_rank_intended_playbook_above_similarly_named_siblings(
             Some(json!({
                 "prompt": prompt,
                 "workspace": workspace,
-                "strictWorkspace": true,
+                "strictWorkspace": false,
                 "budgetTokens": 1200,
                 "withMemories": true
             })),
@@ -5917,5 +5979,135 @@ async fn a_report_sent_while_the_playbook_is_joined_is_not_lost() {
         let total = report(port, None, "default", &keep[0], "succeeded", Some(&session)).await;
         assert_eq!(total, (100 + i, 0));
     }
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn core_mcp_list_playbooks_projects_active_records_and_filters_by_project() {
+    let (live, _dir) = start(json!({})).await;
+    let port = live.port();
+    let applied = json_ok(
+        port,
+        None,
+        "POST",
+        "/v1/graphs/default/apply",
+        Some(json!({
+            "agent": "claude-code",
+            "operations": [
+                {
+                    "op": "add_node",
+                    "ref_id": "pb_a",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Deploy Billing",
+                        "intent": "Ship billing service safely",
+                        "workspace": "billing",
+                        "lifecycle": "active",
+                        "success_count": 2,
+                        "failure_count": 1
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "s_a",
+                    "type": "step",
+                    "properties": { "title": "Deploy", "action": "deploy", "order": 1 }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb_a", "to": "s_a" },
+                {
+                    "op": "add_node",
+                    "ref_id": "pb_stale",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Old Billing Flow",
+                        "intent": "Outdated",
+                        "workspace": "billing",
+                        "lifecycle": "stale"
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "s_stale",
+                    "type": "step",
+                    "properties": { "title": "Old", "action": "old", "order": 1 }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb_stale", "to": "s_stale" },
+                {
+                    "op": "add_node",
+                    "ref_id": "pb_other",
+                    "type": "playbook",
+                    "properties": {
+                        "name": "Deploy Orbit",
+                        "intent": "Ship orbit",
+                        "workspace": "orbit",
+                        "lifecycle": "active"
+                    }
+                },
+                {
+                    "op": "add_node",
+                    "ref_id": "s_other",
+                    "type": "step",
+                    "properties": { "title": "Ship", "action": "ship", "order": 1 }
+                },
+                { "op": "add_edge", "type": "starts_at", "from": "pb_other", "to": "s_other" }
+            ]
+        })),
+    )
+    .await;
+    let pb_a_id = applied["results"]
+        .as_array()
+        .and_then(|arr| arr.iter().find(|r| r["ref_id"] == "pb_a"))
+        .and_then(|r| r["id"].as_str())
+        .unwrap_or_else(|| panic!("pb_a id: {applied}"))
+        .to_owned();
+
+    let call = |args: Value| async move {
+        let res = req(
+            port,
+            None,
+            "POST",
+            "/mcp?tools=core",
+            Some(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "list",
+                    "arguments": args
+                }
+            })),
+        )
+        .await;
+        assert_eq!(res.status, 200, "{}", res.body);
+        let outer: Value =
+            serde_json::from_str(&res.body).unwrap_or_else(|e| panic!("{e}: {}", res.body));
+        let text = outer["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("missing text: {outer}"));
+        serde_json::from_str::<Value>(text).unwrap_or_else(|e| panic!("{e}: {text}"))
+    };
+
+    let filtered = call(json!({ "type": "playbook", "project": "billing" })).await;
+    assert_eq!(
+        filtered,
+        json!({
+            "playbooks": [{
+                "id": pb_a_id,
+                "name": "Deploy Billing",
+                "project": "billing",
+                "intent": "Ship billing service safely",
+                "runs": 3
+            }]
+        })
+    );
+
+    let all_active = call(json!({ "type": "playbook", "limit": 1 })).await;
+    assert_eq!(
+        all_active["playbooks"].as_array().map(Vec::len),
+        Some(1),
+        "{all_active}"
+    );
+    assert_eq!(all_active["playbooks"][0]["id"], json!(pb_a_id));
+
     live.stop().await;
 }

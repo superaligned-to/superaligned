@@ -993,7 +993,8 @@ pub fn summarize_recalled_playbook(id: &str, name: &str, context: &str) -> Strin
 
 pub const PLAYBOOK_INDEX_MAX_TOKENS: usize = 150;
 pub const PLAYBOOK_INDEX_MAX_DECISIONS: usize = 3;
-const PLAYBOOK_INDEX_NAME_CHARS: usize = 80;
+const PLAYBOOK_INDEX_NAME_CHARS: usize = 64;
+const PLAYBOOK_INDEX_INTENT_CHARS: usize = 56;
 const PLAYBOOK_INDEX_DECISION_CHARS: usize = 80;
 
 fn clip(text: &str, max: usize) -> String {
@@ -1013,6 +1014,16 @@ pub fn render_playbook_index(
     global: &[Value],
     decisions: &[(&str, &str)],
 ) -> Option<String> {
+    render_playbook_index_with_ids(workspace, scoped, global, decisions).map(|(text, _)| text)
+}
+
+#[must_use]
+pub fn render_playbook_index_with_ids(
+    workspace: Option<&str>,
+    scoped: &[Value],
+    global: &[Value],
+    decisions: &[(&str, &str)],
+) -> Option<(String, Vec<String>)> {
     let ws = workspace.map(str::trim).filter(|w| !w.is_empty());
     let tagged = scoped.iter().map(|pb| (pb, "")).chain(
         global
@@ -1020,7 +1031,7 @@ pub fn render_playbook_index(
             .map(|pb| (pb, if ws.is_some() { " [global]" } else { "" })),
     );
     let mut seen = HashSet::new();
-    let mut playbooks = Vec::new();
+    let mut playbooks: Vec<(Option<String>, String)> = Vec::new();
     for (pb, tag) in tagged {
         let Some(name) = view_str(pb, "name") else {
             continue;
@@ -1028,8 +1039,16 @@ pub fn render_playbook_index(
         if !seen.insert(name.to_lowercase()) {
             continue;
         }
-        let short: String = name.chars().take(PLAYBOOK_INDEX_NAME_CHARS).collect();
-        playbooks.push(format!("- {short}{tag}"));
+        let id = view_str(pb, "id").map(str::to_owned);
+        let short = clip(name, PLAYBOOK_INDEX_NAME_CHARS);
+        let intent_suffix = view_str(pb, "intent")
+            .map(|intent| format!(" — {}", clip(intent, PLAYBOOK_INDEX_INTENT_CHARS)))
+            .unwrap_or_default();
+        let line = match id.as_deref() {
+            Some(pid) => format!("- {pid}: {short}{tag}{intent_suffix}"),
+            None => format!("- {short}{tag}{intent_suffix}"),
+        };
+        playbooks.push((id, line));
     }
     let mut seen_ids = HashSet::new();
     let decs: Vec<String> = decisions
@@ -1050,7 +1069,7 @@ pub fn render_playbook_index(
         Some(w) => format!("Decisions for `{w}`:"),
         None => "Decisions:".to_owned(),
     };
-    let pb_footer = "Before one of these tasks, call `recall` with its name to load the steps, then call `playbook_report`.";
+    let pb_footer = "Call `get` with a playbook id or `recall` with its name to load steps, then call `playbook_report`.";
     let dec_footer = "Call `get` with a decision id for its full text.";
     let cost = |line: &str| crate::curator::estimate_tokens(line) + 1;
     let total = playbooks.len() + decs.len();
@@ -1068,13 +1087,16 @@ pub fn render_playbook_index(
     let mut keep_pb = vec![false; playbooks.len()];
     let mut keep_dec = vec![false; decs.len()];
     for (is_pb, i) in order {
-        let (list, keep) = if is_pb {
-            (&playbooks, &mut keep_pb)
+        let (entry, keep) = if is_pb {
+            match playbooks.get(i) {
+                Some((_, line)) => (line, &mut keep_pb),
+                None => continue,
+            }
         } else {
-            (&decs, &mut keep_dec)
-        };
-        let Some(entry) = list.get(i) else {
-            continue;
+            match decs.get(i) {
+                Some(line) => (line, &mut keep_dec),
+                None => continue,
+            }
         };
         let c = cost(entry);
         if used + c > PLAYBOOK_INDEX_MAX_TOKENS {
@@ -1083,12 +1105,16 @@ pub fn render_playbook_index(
         used += c;
         keep[i] = true;
     }
-    let shown_pb: Vec<&String> = playbooks
-        .iter()
-        .zip(&keep_pb)
-        .filter(|(_, k)| **k)
-        .map(|(e, _)| e)
-        .collect();
+    let mut shown_pb_ids = Vec::new();
+    let mut shown_pb = Vec::new();
+    for ((id, line), kept) in playbooks.iter().zip(&keep_pb) {
+        if *kept {
+            if let Some(pid) = id {
+                shown_pb_ids.push(pid.clone());
+            }
+            shown_pb.push(line);
+        }
+    }
     let shown_dec: Vec<&String> = decs
         .iter()
         .zip(&keep_dec)
@@ -1118,7 +1144,7 @@ pub fn render_playbook_index(
         lines.push(dec_footer.to_owned());
     }
     lines.push("</superaligned-memory>".to_owned());
-    Some(lines.join("\n"))
+    Some((lines.join("\n"), shown_pb_ids))
 }
 
 fn step_line(line: &str) -> Option<(&str, &str)> {

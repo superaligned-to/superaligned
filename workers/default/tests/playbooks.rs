@@ -29,8 +29,8 @@ use superaligned_worker::hook::{context_schema, is_noisy_shell_command_with_cont
 use superaligned_worker::mcp::{REQUIRED_TOOLS, TOOLS};
 use superaligned_worker::playbooks::{
     CompositeOntology, PLAYBOOK_INDEX_MAX_DECISIONS, PLAYBOOK_INDEX_MAX_TOKENS,
-    parse_composite_ontology, render_composite_prompt_section, render_playbook_block_from_view,
-    render_playbook_index,
+    pack_playbook_items, parse_composite_ontology, render_composite_prompt_section,
+    render_playbook_block_from_view, render_playbook_index, render_playbook_index_with_ids,
 };
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -2364,20 +2364,38 @@ async fn antigravity_probe_uses_stream_json_stdin_without_bare_p_flag_and_surfac
 #[test]
 fn playbook_index_dedupes_names_tags_globals_and_stays_under_token_cap() {
     let scoped = vec![
-        json!({"id": "a", "name": "Deploy Billing"}),
-        json!({"id": "b", "name": "deploy billing"}),
+        json!({
+            "id": "pb_a",
+            "name": "Deploy Billing",
+            "intent": "Ship the billing service to production with smoke checks and rollback ready"
+        }),
+        json!({"id": "pb_b", "name": "deploy billing"}),
     ];
-    let global = vec![json!({"id": "g", "name": "Cut A Release"})];
-    let out = render_playbook_index(Some("billing"), &scoped, &global, &[])
+    let global = vec![json!({"id": "pb_g", "name": "Cut A Release", "intent": "Tag and publish"})];
+    let (out, ids) = render_playbook_index_with_ids(Some("billing"), &scoped, &global, &[])
         .unwrap_or_else(|| panic!("no index"));
+    assert_eq!(ids, vec!["pb_a".to_owned(), "pb_g".to_owned()]);
     assert_eq!(out.matches("Deploy Billing").count(), 1, "{out}");
     assert!(!out.contains("deploy billing"), "{out}");
-    assert!(out.contains("- Cut A Release [global]"), "{out}");
+    assert!(
+        out.contains("- pb_a: Deploy Billing — Ship the billing service"),
+        "{out}"
+    );
+    assert!(out.contains("…"), "{out}");
+    assert!(
+        out.contains("- pb_g: Cut A Release [global] — Tag and publish"),
+        "{out}"
+    );
+    assert!(
+        out.contains("`get` with a playbook id or `recall` with its name"),
+        "{out}"
+    );
+    assert!(out.contains("`playbook_report`"), "{out}");
     assert!(out.starts_with("<superaligned-memory>\n"), "{out}");
     assert!(out.ends_with("</superaligned-memory>"), "{out}");
 
     let many: Vec<Value> = (0..60)
-        .map(|i| json!({"id": format!("pb{i}"), "name": format!("Playbook number {i} with a moderately long name")}))
+        .map(|i| json!({"id": format!("pb{i}"), "name": format!("Playbook number {i} with a moderately long name"), "intent": "Trigger intent description for testing cap"}))
         .collect();
     let capped = render_playbook_index(None, &[], &many, &[]).unwrap_or_else(|| panic!("no index"));
     assert!(
@@ -2388,6 +2406,26 @@ fn playbook_index_dedupes_names_tags_globals_and_stays_under_token_cap() {
     assert!(!capped.contains("[global]"), "{capped}");
 
     assert!(render_playbook_index(Some("billing"), &[], &[], &[]).is_none());
+}
+
+#[test]
+fn pack_playbook_items_prefers_full_steps_and_compacts_only_on_overflow() {
+    let full = "[PLAYBOOK: Deploy Billing | ACTIVE | workspace: billing]\nIntent: Ship billing safely\n1. Build: cargo build --release --locked --bin billing\n   verify: cargo test --locked\n2. Migrate: sqlx migrate run --database-url $DATABASE_URL\n   verify: sqlx migrate info\n3. Restart: systemctl restart billing\n   verify: curl -sf http://127.0.0.1:8080/healthz";
+    let item = superaligned::aclp::ContextItem::with_id("pb-deploy".to_owned(), full.to_owned());
+
+    let fit_budget = superaligned_worker::curator::estimate_tokens(full) + 10;
+    let kept_full = pack_playbook_items(vec![item.clone()], fit_budget, 4096);
+    assert_eq!(kept_full.len(), 1);
+    assert_eq!(kept_full[0].content, full);
+    assert!(!kept_full[0].content.contains("Steps abbreviated:"));
+
+    let compact = superaligned_worker::playbooks::compact_playbook("pb-deploy", full);
+    let compact_budget = superaligned_worker::curator::estimate_tokens(&compact) + 2;
+    assert!(compact_budget < superaligned_worker::curator::estimate_tokens(full));
+    let kept_compact = pack_playbook_items(vec![item], compact_budget, 4096);
+    assert_eq!(kept_compact.len(), 1);
+    assert!(kept_compact[0].content.contains("Steps abbreviated:"));
+    assert!(!kept_compact[0].content.contains("cargo build --release"));
 }
 
 #[test]
@@ -2438,7 +2476,7 @@ fn playbook_index_lists_decisions_shares_the_token_cap_and_skips_empty() {
         superaligned_worker::curator::estimate_tokens(&both) <= PLAYBOOK_INDEX_MAX_TOKENS,
         "{both}"
     );
-    assert!(both.contains("- Playbook number 0 with"), "{both}");
+    assert!(both.contains("- pb0: Playbook number 0 with"), "{both}");
     assert!(both.contains("- dec_1: "), "{both}");
     assert!(both.contains("more\n"), "{both}");
     assert!(
@@ -2588,7 +2626,7 @@ async fn claude_code_session_start_indexes_default_graph_playbooks_and_decisions
     let (ctx, _, graphs) = session_start_index(Duration::ZERO, true).await;
     assert_eq!(ctx.matches("<superaligned-memory>").count(), 1, "{ctx}");
     assert!(ctx.contains("Playbooks for `billing` and global:"), "{ctx}");
-    assert!(ctx.contains("- Ship A Release [global]\n"), "{ctx}");
+    assert!(ctx.contains("- pb_d: Ship A Release [global]\n"), "{ctx}");
     assert!(ctx.contains("Decisions for `billing`:"), "{ctx}");
     assert!(
         ctx.contains("- dec_route: Route worktrees to the repo graph by git common dir\n"),
@@ -2614,7 +2652,7 @@ async fn claude_code_session_start_indexes_default_graph_playbooks_and_decisions
 async fn slow_recall_keeps_session_start_index_playbooks_within_timeout() {
     let (ctx, elapsed, _) = session_start_index(Duration::from_secs(30), true).await;
     assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
-    assert!(ctx.contains("- Ship A Release [global]\n"), "{ctx}");
+    assert!(ctx.contains("- pb_d: Ship A Release [global]\n"), "{ctx}");
     assert!(!ctx.contains("Decisions for"), "{ctx}");
 }
 
@@ -2799,9 +2837,9 @@ async fn aclp_session_start_delivers_workspace_rules_and_playbooks_across_harnes
             ctx.contains("Playbooks for `billing` and global:"),
             "{harness}: {ctx}"
         );
-        assert!(ctx.contains("- Deploy Billing"), "{harness}: {ctx}");
+        assert!(ctx.contains("- pb_b: Deploy Billing"), "{harness}: {ctx}");
         assert!(
-            ctx.contains("- Ship A Release [global]"),
+            ctx.contains("- pb_g: Ship A Release [global]"),
             "{harness}: {ctx}"
         );
     }
@@ -2832,9 +2870,12 @@ async fn aclp_session_start_delivers_workspace_rules_and_playbooks_across_harnes
         oc_ctx.contains("Playbooks for `billing` and global:"),
         "opencode: {oc_ctx}"
     );
-    assert!(oc_ctx.contains("- Deploy Billing"), "opencode: {oc_ctx}");
     assert!(
-        oc_ctx.contains("- Ship A Release [global]"),
+        oc_ctx.contains("- pb_b: Deploy Billing"),
+        "opencode: {oc_ctx}"
+    );
+    assert!(
+        oc_ctx.contains("- pb_g: Ship A Release [global]"),
         "opencode: {oc_ctx}"
     );
 

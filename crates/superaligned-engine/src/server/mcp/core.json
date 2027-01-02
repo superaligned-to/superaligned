@@ -157,7 +157,7 @@
     "name": "list",
     "title": "List memories",
     "scope": "read",
-    "description": "List memories, newest first, without a question: what is saved about a person, what a project decided, or what changed since a date. To answer a question use recall. Example: {\"about\": \"person:alice\", \"type\": \"preference\"}",
+    "description": "List memories, newest first, without a question: what is saved about a person, what a project decided, or what changed since a date. Pass {\"type\": \"playbook\"} (optionally with \"project\") to list active playbooks with id, name, project, intent and runs. To answer a question use recall. Example: {\"about\": \"person:alice\", \"type\": \"preference\"}",
     "annotations": {
       "readOnlyHint": true,
       "destructiveHint": false,
@@ -173,7 +173,7 @@
         },
         "type": {
           "type": "string",
-          "description": "Only this type, such as decision."
+          "description": "Only this type, such as decision or playbook."
         },
         "project": {
           "type": "string",
