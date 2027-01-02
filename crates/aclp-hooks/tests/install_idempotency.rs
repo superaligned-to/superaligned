@@ -816,10 +816,17 @@ fn antigravity_named_root_preserves_sibling_hook_groups() {
         after_install["aclp"]["PreInvocation"][0]["timeout"],
         json!(15)
     );
-    assert_eq!(
-        after_install["aclp"]["PreToolUse"][0]["matcher"],
-        json!("*")
-    );
+    assert!(after_install["aclp"].get("PreToolUse").is_none());
+    let post_matchers: Vec<&str> = after_install["aclp"]["PostToolUse"]
+        .as_array()
+        .unwrap_or_else(|| panic!("PostToolUse must be an array"))
+        .iter()
+        .filter_map(|entry| entry["matcher"].as_str())
+        .collect();
+    assert!(!post_matchers.contains(&"*"));
+    assert!(post_matchers.contains(&"run_command"));
+    assert!(post_matchers.contains(&"edit_file"));
+    assert!(post_matchers.contains(&"call_mcp_tool"));
 
     if let Err(err) = uninstall(&p) {
         panic!("antigravity uninstall failed: {err}");
@@ -829,6 +836,84 @@ fn antigravity_named_root_preserves_sibling_hook_groups() {
         Err(err) => panic!("parse after remove failed: {err}"),
     };
     assert_eq!(after_remove, json!({ "lint-checker": lint_checker }));
+}
+
+#[test]
+fn antigravity_reinstall_removes_legacy_pre_tool_use_and_wildcard_post_tool_use() {
+    let tmp = TempDir::new("ag-upgrade");
+    let env = tmp.env();
+    let hooks_path = env.home.join(".gemini").join("config").join("hooks.json");
+    let p = plan(HarnessId::Antigravity, &env, &PlanOptions::default());
+    let user_pre = json!({
+        "matcher": "run_command",
+        "hooks": [{ "type": "command", "command": "./scripts/guard.sh", "timeout": 5 }]
+    });
+    let user_post = json!({
+        "matcher": "run_command",
+        "hooks": [{ "type": "command", "command": "./scripts/lint.sh", "timeout": 10 }]
+    });
+    let legacy_cmd = "/home/op/.config/aclp/bin/aclp-hook antigravity";
+    write_file(
+        &hooks_path,
+        &format!(
+            "{}\n",
+            serde_json::to_string_pretty(&json!({
+                "lint-checker": { "PostToolUse": [user_post] },
+                "aclp": {
+                    "SessionStart": [{ "type": "command", "command": format!("{legacy_cmd} SessionStart"), "timeout": 5 }],
+                    "PreInvocation": [{ "type": "command", "command": format!("{legacy_cmd} PreInvocation"), "timeout": 15 }],
+                    "PreToolUse": [
+                        { "matcher": "*", "hooks": [{ "type": "command", "command": format!("{legacy_cmd} PreToolUse"), "timeout": 5 }] },
+                        user_pre
+                    ],
+                    "PostToolUse": [
+                        { "matcher": "*", "hooks": [{ "type": "command", "command": format!("{legacy_cmd} PostToolUse"), "timeout": 5 }] }
+                    ],
+                    "Stop": [{ "type": "command", "command": format!("{legacy_cmd} Stop"), "timeout": 5 }]
+                }
+            }))
+            .unwrap_or_default()
+        ),
+    );
+
+    if let Err(err) = install(&p) {
+        panic!("antigravity upgrade install failed: {err}");
+    }
+    let after: Value = match serde_json::from_str(&read_file(&hooks_path)) {
+        Ok(v) => v,
+        Err(err) => panic!("parse failed: {err}"),
+    };
+    assert_eq!(after["lint-checker"]["PostToolUse"][0], user_post);
+    assert_eq!(after["aclp"]["PreToolUse"], json!([user_pre]));
+    let post_matchers: Vec<&str> = after["aclp"]["PostToolUse"]
+        .as_array()
+        .unwrap_or_else(|| panic!("PostToolUse must be an array"))
+        .iter()
+        .filter_map(|entry| entry["matcher"].as_str())
+        .collect();
+    assert!(!post_matchers.contains(&"*"));
+    assert!(post_matchers.contains(&"run_command"));
+
+    let mut only_stale_pre = after.clone();
+    only_stale_pre["aclp"]["PreToolUse"] = json!([
+        { "matcher": "*", "hooks": [{ "type": "command", "command": format!("{legacy_cmd} PreToolUse"), "timeout": 5 }] }
+    ]);
+    write_file(
+        &hooks_path,
+        &format!(
+            "{}\n",
+            serde_json::to_string_pretty(&only_stale_pre).unwrap_or_default()
+        ),
+    );
+    let st = status(&p).unwrap_or_else(|err| panic!("status failed: {err}"));
+    assert!(!st.installed);
+    let second = install(&p).unwrap_or_else(|err| panic!("reinstall failed: {err}"));
+    assert!(second.iter().any(|c| c.action == ChangeAction::Merge));
+    let cleaned: Value = match serde_json::from_str(&read_file(&hooks_path)) {
+        Ok(v) => v,
+        Err(err) => panic!("parse failed: {err}"),
+    };
+    assert!(cleaned["aclp"].get("PreToolUse").is_none());
 }
 
 #[cfg(unix)]

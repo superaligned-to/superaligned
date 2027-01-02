@@ -550,7 +550,7 @@
         "hookEventName": "PostToolUse",
         "toolName": "read_file"
       },
-      "methods": ["tool.finished"]
+      "methods": []
     },
     {
       "event": "Stop",

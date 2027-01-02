@@ -768,8 +768,15 @@ async fn live_antigravity_install_preserves_siblings_and_delivers_session_turns(
     let parsed_hooks: Value = serde_json::from_str(&after_first).unwrap_or(Value::Null);
     assert_eq!(parsed_hooks["lint-checker"], sibling);
     assert!(parsed_hooks["aclp"]["PreInvocation"].is_array());
-    assert!(parsed_hooks["aclp"]["PreToolUse"].is_array());
-    assert!(parsed_hooks["aclp"]["PostToolUse"].is_array());
+    assert!(parsed_hooks["aclp"].get("PreToolUse").is_none());
+    let post_matchers: Vec<&str> = parsed_hooks["aclp"]["PostToolUse"]
+        .as_array()
+        .unwrap_or_else(|| panic!("PostToolUse must be an array"))
+        .iter()
+        .filter_map(|entry| entry["matcher"].as_str())
+        .collect();
+    assert!(!post_matchers.contains(&"*"));
+    assert!(post_matchers.contains(&"run_command"));
     assert!(parsed_hooks["aclp"]["Stop"].is_array());
 
     let ctx_schema = match context_result_schema() {

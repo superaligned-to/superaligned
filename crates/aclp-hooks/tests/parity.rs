@@ -815,6 +815,57 @@ fn antigravity_session_start_and_invocation_num_render_strict_schema() {
     assert_eq!(post_msgs.len(), 1);
     assert!(!post_msgs[0].guarded);
 
+    assert_eq!(ag.timeout_ms("PreToolUse"), Some(5_000));
+    assert_eq!(ag.timeout_ms("PostToolUse"), Some(5_000));
+    for ro in [
+        "read_file",
+        "view_file",
+        "grep_search",
+        "find_by_name",
+        "list_dir",
+        "view_file_outline",
+        "view_code_item",
+    ] {
+        assert!(
+            ag.map_event(
+                "PreToolUse",
+                &json!({ "conversationId": "ag-ro", "toolName": ro }),
+                None
+            )
+            .is_empty(),
+            "PreToolUse should skip read-only {ro}"
+        );
+        assert!(
+            ag.map_event(
+                "PostToolUse",
+                &json!({ "conversationId": "ag-ro", "toolName": ro, "toolOutput": "ok" }),
+                None
+            )
+            .is_empty(),
+            "non-error PostToolUse should skip read-only {ro}"
+        );
+        let ro_err = ag.map_event(
+            "PostToolUse",
+            &json!({ "conversationId": "ag-ro", "toolName": ro, "error": "permission denied" }),
+            None,
+        );
+        assert_eq!(
+            ro_err.len(),
+            1,
+            "error PostToolUse must pass through for {ro}"
+        );
+        assert_eq!(ro_err[0].method(), "tool.finished");
+    }
+    assert_eq!(
+        ag.map_event(
+            "PreToolUse",
+            &json!({ "conversationId": "ag-rw", "toolName": "run_command" }),
+            None
+        )
+        .len(),
+        1
+    );
+
     let ss_msgs = ag.map_event(
         "SessionStart",
         &json!({

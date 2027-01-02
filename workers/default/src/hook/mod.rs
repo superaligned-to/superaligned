@@ -4533,6 +4533,34 @@ impl Hooks {
         }
 
         let prompt = prompt(params);
+        let is_antigravity_continuation = invocation_num.is_some()
+            || self
+                .sessions
+                .harness(id)
+                .is_some_and(|h| h.eq_ignore_ascii_case("antigravity"));
+        if is_antigravity_continuation
+            && !child_event
+            && !prompt.trim().is_empty()
+            && !is_synthetic_harness_payload(&prompt)
+            && !self
+                .sessions
+                .record_prompt_hash(id, session::prompt_hash(&prompt))
+        {
+            if skip_recall || !self.meta.mid_turn_injection {
+                return Ok(ContextReply::default());
+            }
+            let (context, _) = self.drain_outbox_for(
+                id,
+                self.meta.inject_max_items,
+                self.meta.inject_max_tokens,
+                MAX_BYTES,
+            );
+            inj.add(ItemKind::Curator, &context);
+            return Ok(ContextReply {
+                context,
+                ..ContextReply::default()
+            });
+        }
         if !is_synthetic_harness_payload(&prompt) {
             self.usage.prompt(id);
         }
@@ -7039,6 +7067,136 @@ mod tests {
         assert_eq!(due[0].1.len(), 1, "{due:?}");
         assert!(due[0].1[0].content.contains("parent.rs"), "{due:?}");
         assert!(!due[0].1[0].content.contains("subagent.rs"), "{due:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn antigravity_pre_invocation_deduplicates_repeated_last_user_input() {
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-ag-dedup-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let (hooks, buf) = make_test_hooks(&dir);
+        hooks.set_session_harness("ag-1", Some("antigravity"));
+
+        let first: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": "ag-1",
+            "content": [{"type": "text", "text": "Fix the flaky hook test"}]
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let repeat_ws: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": "ag-1",
+            "content": [{"type": "text", "text": "  Fix\tthe\nflaky  hook test  "}]
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let repeat_zero: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": "ag-1",
+            "content": [{"type": "text", "text": "Fix the flaky hook test"}],
+            "structuredContent": {"invocationNum": 0}
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let child_repeat: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": "ag-1",
+            "agentId": "child-ag",
+            "content": [{"type": "text", "text": "Child inline prompt should not replace parent hash"}],
+            "structuredContent": {"agentType": "reviewer"}
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let next_prompt: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": "ag-1",
+            "content": [{"type": "text", "text": "Now verify clippy and tests"}]
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+
+        let r1 = hooks
+            .on_input_submitted(&first, None, None, false, false)
+            .await;
+        assert_eq!(hooks.recent_recall_failures(None), 1);
+        assert_eq!(r1.warnings.len(), 1);
+
+        let r2 = hooks
+            .on_input_submitted(&repeat_ws, None, None, false, false)
+            .await;
+        let r3 = hooks
+            .on_input_submitted(&repeat_zero, None, None, false, false)
+            .await;
+        assert!(r2.context.is_empty());
+        assert!(r2.warnings.is_empty());
+        assert!(r3.context.is_empty());
+        assert!(r3.warnings.is_empty());
+        assert_eq!(hooks.recent_recall_failures(None), 1);
+
+        let _ = hooks
+            .on_input_submitted(&child_repeat, None, None, false, false)
+            .await;
+        let r4 = hooks
+            .on_input_submitted(&first, None, None, false, false)
+            .await;
+        assert!(r4.warnings.is_empty());
+
+        let r5 = hooks
+            .on_input_submitted(&next_prompt, None, None, false, false)
+            .await;
+        assert_eq!(r5.warnings.len(), 1);
+        assert_eq!(
+            hooks
+                .usage
+                .snapshot("ag-1", None, true)
+                .and_then(|m| m.get("turns").and_then(Value::as_u64)),
+            Some(3)
+        );
+
+        let due = buf.due(std::time::Duration::ZERO);
+        let ag_turns: Vec<&str> = due
+            .iter()
+            .filter(|(s, _)| s == "ag-1")
+            .flat_map(|(_, turns)| turns.iter().map(|t| t.content.as_str()))
+            .collect();
+        assert_eq!(
+            ag_turns,
+            vec!["Fix the flaky hook test", "Now verify clippy and tests"]
+        );
+
+        hooks.set_session_harness("cc-1", Some("claude-code"));
+        let cc_prompt: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": "cc-1",
+            "content": [{"type": "text", "text": "Run the same prompt twice"}]
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let _ = hooks
+            .on_input_submitted(&cc_prompt, None, None, true, false)
+            .await;
+        let _ = hooks
+            .on_input_submitted(&cc_prompt, None, None, true, false)
+            .await;
+        assert_eq!(
+            hooks
+                .usage
+                .snapshot("cc-1", None, true)
+                .and_then(|m| m.get("turns").and_then(Value::as_u64)),
+            Some(2)
+        );
+
+        let cc_inv: InputSubmittedParams = serde_json::from_value(json!({
+            "sessionId": "cc-2",
+            "content": [{"type": "text", "text": "Explicit invocationNum triggers dedup"}],
+            "structuredContent": {"invocationNum": 0}
+        }))
+        .unwrap_or_else(|e| panic!("{e}"));
+        let _ = hooks
+            .on_input_submitted(&cc_inv, None, None, true, false)
+            .await;
+        let _ = hooks
+            .on_input_submitted(&cc_inv, None, None, true, false)
+            .await;
+        assert_eq!(
+            hooks
+                .usage
+                .snapshot("cc-2", None, true)
+                .and_then(|m| m.get("turns").and_then(Value::as_u64)),
+            Some(1)
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
