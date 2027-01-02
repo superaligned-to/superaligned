@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use aclp::events::{
-    ContentBlock, ContextCompactionRequestedParams, InputSubmittedParams, ModelCompletion,
-    ModelFinishedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
+    AgentStartedParams, ContentBlock, ContextCompactionRequestedParams, InputSubmittedParams,
+    ModelCompletion, ModelFinishedParams, SessionEndedParams, SessionStartedParams, ToolCompletion,
     ToolFinishedParams, ToolRequestedParams, WorkspaceChange, WorkspaceChangedParams,
 };
 use aclp::{CallContext, CallbackError, Callbacks, Discovery, ResultSchema, Server, ServerOptions};
@@ -3939,7 +3939,45 @@ impl Hooks {
         Ok((playbook_items, memory_items, scores))
     }
 
-    pub(super) fn record_child_agent(
+    pub(super) fn on_agent_started(
+        &self,
+        params: &AgentStartedParams,
+        workspace: Option<Workspace>,
+    ) {
+        self.record_session_metadata(&params.session_id, workspace, None);
+        self.record_child_agent(
+            &params.session_id,
+            params.agent.id.as_deref(),
+            params.agent.name.as_deref(),
+        );
+    }
+
+    fn is_child_event(
+        &self,
+        session: &str,
+        agent_id: Option<&str>,
+        structured: Option<&Value>,
+    ) -> bool {
+        if structured
+            .and_then(|v| v.get("subagentEvent"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            return true;
+        }
+        if self.sessions.is_child_agent(session, agent_id) {
+            return true;
+        }
+        let has_agent_type = structured
+            .and_then(|v| v.get("agentType"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        has_agent_type
+            && agent_id.is_some_and(|a| !a.trim().is_empty() && a.trim() != session.trim())
+            && !self.sessions.is_subagent(session)
+    }
+
+    fn record_child_agent(
         &self,
         parent_session_id: &str,
         child_agent_id: Option<&str>,
@@ -4778,13 +4816,18 @@ impl Hooks {
         self.note_space(id, structured);
         let resolved_ws =
             merge_workspaces(workspace, structured.and_then(Workspace::from_structured));
-        let structured_scope = structured.and_then(|v| SessionScope::from_value(v, Some(id)));
-        let merged_scope = merge_scopes(scope, structured_scope);
-        self.record_session_metadata(
-            id,
-            resolved_ws,
-            scope_with_agent(merged_scope, params.agent_id.as_deref()),
-        );
+        let child_event = self.is_child_event(id, params.agent_id.as_deref(), structured);
+        if child_event {
+            self.record_session_metadata(id, resolved_ws, None);
+        } else {
+            let structured_scope = structured.and_then(|v| SessionScope::from_value(v, Some(id)));
+            let merged_scope = merge_scopes(scope, structured_scope);
+            self.record_session_metadata(
+                id,
+                resolved_ws,
+                scope_with_agent(merged_scope, params.agent_id.as_deref()),
+            );
+        }
         let is_failure = matches!(params.outcome, ToolCompletion::Failed { .. });
         let preserve_build_test = is_failure
             || self.sessions.has_delivered_playbooks(id)
@@ -4804,7 +4847,9 @@ impl Hooks {
         }
         let captured_text =
             tool_text_in_context(params, &self.meta.capture_tools, preserve_build_test);
-        if let Some(t) = &captured_text {
+        if let Some(t) = &captured_text
+            && (!child_event || self.meta.capture_subagents)
+        {
             self.capture(id, "assistant", t.clone());
         }
         let failed_error = match &params.outcome {
@@ -4870,17 +4915,24 @@ impl Hooks {
         self.note_space(id, structured);
         let resolved_ws =
             merge_workspaces(workspace, structured.and_then(Workspace::from_structured));
-        let structured_scope = structured.and_then(|v| SessionScope::from_value(v, Some(id)));
-        let merged_scope = merge_scopes(scope, structured_scope);
-        self.record_session_metadata(
-            id,
-            resolved_ws,
-            scope_with_agent(merged_scope, params.agent_id.as_deref()),
-        );
+        let child_event = self.is_child_event(id, params.agent_id.as_deref(), structured);
+        if child_event {
+            self.record_session_metadata(id, resolved_ws, None);
+        } else {
+            let structured_scope = structured.and_then(|v| SessionScope::from_value(v, Some(id)));
+            let merged_scope = merge_scopes(scope, structured_scope);
+            self.record_session_metadata(
+                id,
+                resolved_ws,
+                scope_with_agent(merged_scope, params.agent_id.as_deref()),
+            );
+        }
         let answer = reply_text(params);
         let main_answer = answer.is_some() && self.is_main_reply(id, params);
         self.usage.model(id, params, main_answer);
-        if let Some(t) = answer {
+        if let Some(t) = answer
+            && (!child_event || self.meta.capture_subagents)
+        {
             if self.meta.usefulness_signal && self.holdout(id) != Some(true) {
                 self.usefulness.record_assistant(id, &t);
             }
@@ -4967,7 +5019,8 @@ fn callbacks(
     schema: &ResultSchema<ContextReply>,
     tool_schema: &ResultSchema<ToolGuardReply>,
 ) -> Callbacks {
-    let (start, input, tool_req, tool_done, reply, moved, compact, end) = (
+    let (start, input, tool_req, tool_done, reply, moved, compact, end, agent_start) = (
+        Arc::clone(hooks),
         Arc::clone(hooks),
         Arc::clone(hooks),
         Arc::clone(hooks),
@@ -5044,6 +5097,11 @@ fn callbacks(
                 async move { Ok::<_, Infallible>(reply) }
             },
         )
+        .notification_with(move |params: AgentStartedParams, ctx: CallContext| {
+            agent_start.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
+            agent_start.on_agent_started(&params, None);
+            async { Ok::<_, Infallible>(()) }
+        })
         .notification_with(move |params: ModelFinishedParams, ctx: CallContext| {
             reply.set_session_harness(&params.session_id, aclp_client_harness_str(&ctx));
             reply.on_model_finished(&params, None, client_scope(&ctx));
@@ -6860,5 +6918,80 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&dir_opt);
+    }
+
+    #[test]
+    fn subagent_stop_and_in_process_child_tools_do_not_capture_or_poison_parent() {
+        let dir = std::env::temp_dir().join(format!(
+            "superaligned-worker-child-events-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let (hooks, buf) = make_test_hooks(&dir);
+        let claude = aclp_hooks::adapter_for(aclp_hooks::HarnessId::ClaudeCode);
+
+        for (event, payload) in [
+            (
+                "SubagentStart",
+                json!({
+                    "session_id": "cc-p",
+                    "agent_id": "child-1",
+                    "agent_type": "reviewer"
+                }),
+            ),
+            (
+                "PostToolUse",
+                json!({
+                    "session_id": "cc-p",
+                    "agent_id": "child-1",
+                    "agent_type": "reviewer",
+                    "tool_name": "Write",
+                    "tool_input": {"file_path": "subagent.rs"}
+                }),
+            ),
+            (
+                "SubagentStop",
+                json!({
+                    "session_id": "cc-p",
+                    "agent_id": "child-1",
+                    "agent_type": "reviewer",
+                    "last_assistant_message": "Child subagent reply should not spool."
+                }),
+            ),
+            (
+                "PostToolUse",
+                json!({
+                    "session_id": "cc-p",
+                    "tool_name": "Edit",
+                    "tool_input": {"file_path": "parent.rs"}
+                }),
+            ),
+        ] {
+            for msg in claude.map_event(event, &payload, None) {
+                match &msg.event {
+                    aclp_hooks::AclpEvent::AgentStarted(p) => hooks.on_agent_started(p, None),
+                    aclp_hooks::AclpEvent::ToolFinished(p) => {
+                        let _ = hooks.on_tool_finished(p, None, None, true, true);
+                    }
+                    aclp_hooks::AclpEvent::ModelFinished(p) => {
+                        hooks.on_model_finished(p, None, None);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        assert!(!hooks.sessions.is_subagent("cc-p"));
+        assert_eq!(hooks.sessions.agent_id("cc-p"), None);
+        assert_eq!(hooks.sessions.agent_type("cc-p"), None);
+        assert!(hooks.sessions.is_subagent("child-1"));
+
+        let due = buf.due(std::time::Duration::ZERO);
+        assert_eq!(due.len(), 1, "{due:?}");
+        assert_eq!(due[0].0, "cc-p");
+        assert_eq!(due[0].1.len(), 1, "{due:?}");
+        assert!(due[0].1[0].content.contains("parent.rs"), "{due:?}");
+        assert!(!due[0].1[0].content.contains("subagent.rs"), "{due:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

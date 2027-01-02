@@ -271,9 +271,18 @@ pub fn admits_task_scope(file: &MemoryFile, session_key: Option<&str>) -> bool {
     written_in_session(file, session)
 }
 
+fn normalize_role_token(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .split_once(':')
+        .filter(|(k, _)| k.eq_ignore_ascii_case("role"))
+        .map_or(trimmed, |(_, v)| v.trim());
+    (!stripped.is_empty()).then_some(stripped)
+}
+
 #[must_use]
 pub fn admits_role(file: &MemoryFile, agent_id: Option<&str>) -> bool {
-    let caller = agent_id.map(str::trim).filter(|s| !s.is_empty());
+    let caller = agent_id.and_then(normalize_role_token);
     let Some(tags) = file.frontmatter.get("tags").and_then(Value::as_array) else {
         return true;
     };
@@ -281,9 +290,11 @@ pub fn admits_role(file: &MemoryFile, agent_id: Option<&str>) -> bool {
         .iter()
         .filter_map(Value::as_str)
         .filter_map(|t| {
-            let trimmed = t.trim();
-            (trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("role:"))
-                .then(|| trimmed[5..].trim())
+            t.trim()
+                .split_once(':')
+                .filter(|(k, _)| k.eq_ignore_ascii_case("role"))
+                .map(|(_, v)| v.trim())
+                .filter(|r| !r.is_empty())
         })
         .peekable();
     roles.peek().is_none() || roles.any(|r| caller.is_some_and(|c| c.eq_ignore_ascii_case(r)))

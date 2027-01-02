@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use aclp::events::{
-    ContextCompactionRequestedParams, InputSubmittedParams, SessionEndedParams,
-    SessionStartedParams, ToolFinishedParams, ToolRequestedParams,
+    AgentRef, AgentStartedParams, ContextCompactionRequestedParams, InputSubmittedParams,
+    SessionEndedParams, SessionStartedParams, ToolFinishedParams, ToolRequestedParams,
 };
 use aclp::{Client, ClientOptions};
 use axum::extract::{Path, State};
@@ -2593,6 +2593,88 @@ async fn subagents_receive_recall_without_spooling_and_filter_task_and_role_memo
     assert!(
         spool.trim().is_empty(),
         "subagent prompt must not enter spool.jsonl by default: {spool}"
+    );
+
+    halt(live).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn aclp_agent_started_marks_child_read_only_and_injects_role_via_agent_type() {
+    let engine = mock_engine(vec![
+        json!({
+            "id": "mem-role-rev",
+            "content": "Reviewer checklist: check edge cases first.",
+            "category": "principle",
+            "tags": ["role:reviewer"]
+        }),
+        json!({
+            "id": "mem-role-builder",
+            "content": "Builder checklist: run targeted tests.",
+            "category": "principle",
+            "tags": ["role:builder"]
+        }),
+    ])
+    .await;
+    let dir = tmp();
+    let mut cfg = base_cfg(&engine.url, &dir);
+    cfg.session_dedup = false;
+    cfg.session_instructions = false;
+    cfg.session_rules = false;
+    let live = start(cfg).await;
+
+    let started = AgentStartedParams {
+        session_id: "cc-parent".to_owned(),
+        run_id: None,
+        agent_id: None,
+        agent: AgentRef {
+            id: Some("cc-child".to_owned()),
+            name: Some("reviewer".to_owned()),
+        },
+        child_run_id: None,
+        input: None,
+    };
+    live.client
+        .notify(&started)
+        .unwrap_or_else(|e| panic!("notify agent.started: {e}"));
+    let _ = live.client.flush().await;
+
+    let prompt: InputSubmittedParams = serde_json::from_value(json!({
+        "sessionId": "cc-child",
+        "content": [{"type": "text", "text": "Review edge cases in this diff."}]
+    }))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let schema = context_schema().unwrap_or_else(|e| panic!("{e}"));
+    let mut reply = None;
+    for _ in 0..50 {
+        let out = live
+            .client
+            .request(&prompt, &schema)
+            .await
+            .unwrap_or_else(|e| panic!("request prompt: {e}"));
+        if out
+            .context
+            .iter()
+            .any(|c| c.content.contains("Reviewer checklist"))
+        {
+            reply = Some(out);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let reply = reply.unwrap_or_else(|| panic!("expected role:reviewer context for cc-child"));
+    assert!(
+        reply
+            .context
+            .iter()
+            .all(|c| !c.content.contains("Builder checklist")),
+        "{reply:?}"
+    );
+
+    let spool = std::fs::read_to_string(dir.join("spool.jsonl")).unwrap_or_default();
+    assert!(
+        spool.trim().is_empty(),
+        "agent.started child prompt must not enter spool.jsonl: {spool}"
     );
 
     halt(live).await;

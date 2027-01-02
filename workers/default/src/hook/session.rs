@@ -18,20 +18,31 @@ const FILLER: [&str; 36] = [
     "yeah", "yes", "you", "your",
 ];
 
+fn normalize_role_token(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .split_once(':')
+        .filter(|(k, _)| k.eq_ignore_ascii_case("role"))
+        .map_or(trimmed, |(_, v)| v.trim());
+    (!stripped.is_empty()).then_some(stripped)
+}
+
 #[must_use]
 pub(crate) fn admits_role_for(
     tags: &[String],
     agent_id: Option<&str>,
     agent_type: Option<&str>,
 ) -> bool {
-    let agent_id = agent_id.map(str::trim).filter(|a| !a.is_empty());
-    let agent_type = agent_type.map(str::trim).filter(|a| !a.is_empty());
+    let agent_id = agent_id.and_then(normalize_role_token);
+    let agent_type = agent_type.and_then(normalize_role_token);
     let mut roles = tags
         .iter()
         .filter_map(|t| {
-            let trimmed = t.trim();
-            (trimmed.len() >= 5 && trimmed[..5].eq_ignore_ascii_case("role:"))
-                .then(|| trimmed[5..].trim())
+            t.trim()
+                .split_once(':')
+                .filter(|(k, _)| k.eq_ignore_ascii_case("role"))
+                .map(|(_, v)| v.trim())
+                .filter(|r| !r.is_empty())
         })
         .peekable();
     roles.peek().is_none()
@@ -165,22 +176,7 @@ impl SessionScope {
             .or(fallback_session_id);
         let parsed = key_source.and_then(Self::from_session_key);
 
-        let explicit_agent = field_or_ctx(v, "agentId").or_else(|| field_or_ctx(v, "agent_id"));
-        let explicit_agent_type = field_or_ctx(v, "agentType")
-            .or_else(|| field_or_ctx(v, "agent_type"))
-            .or_else(|| field_or_ctx(v, "role"));
-        let explicit_parent = field_or_ctx(v, "parentSessionId")
-            .or_else(|| field_or_ctx(v, "parent_session_id"))
-            .or_else(|| field_or_ctx(v, "parentConversationId"))
-            .or_else(|| field_or_ctx(v, "parent_conversation_id"));
-        let explicit_subagent = bool_or_ctx(v, "isSubagent")
-            .or_else(|| bool_or_ctx(v, "is_subagent"))
-            .or_else(|| bool_or_ctx(v, "subagent"));
-        let explicit_top_level = bool_or_ctx(v, "isTopLevel")
-            .or_else(|| bool_or_ctx(v, "is_top_level"))
-            .or_else(|| bool_or_ctx(v, "topLevel"))
-            .or_else(|| bool_or_ctx(v, "top_level"));
-        let named_subagent = field_or_ctx(v, "subagent").is_some();
+        let sub = aclp_hooks::adapters::command::detect_subagent_info(v, None);
         let explicit_channel = field_or_ctx(v, "channel")
             .or_else(|| field_or_ctx(v, "channelId"))
             .or_else(|| field_or_ctx(v, "channel_id"))
@@ -195,19 +191,12 @@ impl SessionScope {
             .or(explicit_group_id);
         let explicit_is_group = bool_or_ctx(v, "isGroup").or_else(|| bool_or_ctx(v, "is_group"));
 
-        let agent_id = explicit_agent
-            .map(str::to_owned)
+        let agent_id = sub
+            .agent_id
             .or_else(|| parsed.as_ref().and_then(|p| p.agent_id.clone()));
-        let agent_type = explicit_agent_type.map(str::to_owned);
-        let parent_session_id = explicit_parent.map(str::to_owned);
-        let is_subagent = parent_session_id.is_some()
-            || match (explicit_subagent, explicit_top_level) {
-                (Some(flag), _) => flag,
-                (None, Some(top)) => !top,
-                (None, None) => {
-                    named_subagent || (explicit_agent.is_some() && explicit_agent_type.is_some())
-                }
-            };
+        let agent_type = sub.agent_type;
+        let parent_session_id = sub.parent_session_id;
+        let is_subagent = sub.is_subagent;
         let channel = explicit_channel
             .map(str::to_owned)
             .or_else(|| parsed.as_ref().and_then(|p| p.channel.clone()));
@@ -795,6 +784,13 @@ impl Sessions {
             .get(id)
             .and_then(|s| s.scope.as_ref())
             .is_some_and(|sc| sc.is_subagent || sc.parent_session_id.is_some())
+    }
+
+    pub(super) fn is_child_agent(&self, session_id: &str, agent_id: Option<&str>) -> bool {
+        let Some(child) = agent_id.map(str::trim).filter(|s| !s.is_empty()) else {
+            return false;
+        };
+        child != session_id.trim() && self.is_subagent(child)
     }
 
     pub(super) fn record_child_agent(
@@ -1950,7 +1946,26 @@ mod tests {
 
         let tags = vec!["ROLE:reviewer".to_owned()];
         assert!(admits_role_for(&tags, Some("af8a"), Some("Reviewer")));
+        assert!(admits_role_for(&tags, Some("role:reviewer"), None));
+        assert!(admits_role_for(&tags, None, Some("ROLE:Reviewer")));
         assert!(!admits_role_for(&tags, Some("af8a"), Some("builder")));
         assert!(!admits_role_for(&tags, None, None));
+
+        let utf8_tags = vec!["日本語".to_owned(), "ab🚀c".to_owned()];
+        assert!(admits_role_for(&utf8_tags, None, None));
+        assert!(admits_role_for(&["role:".to_owned()], None, None));
+        assert!(!admits_role_for(&tags, Some("role:"), None));
+
+        assert_eq!(
+            SessionScope::from_value(&json!({"role": "user"}), Some("plain-1")),
+            None
+        );
+        let child_evt = SessionScope::from_value(
+            &json!({"session_id": "parent", "agent_id": "a1", "agent_type": "reviewer"}),
+            Some("parent"),
+        )
+        .unwrap_or_else(|| panic!("expected scope"));
+        assert!(!child_evt.is_subagent);
+        assert_eq!(child_evt.agent_type.as_deref(), Some("reviewer"));
     }
 }

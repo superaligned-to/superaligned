@@ -4,9 +4,8 @@ use serde_json::{Map, Value};
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    Canonical, HookInput, HookSpec, MapOptions, command_handler, extract_parent_session_id,
-    extract_subagent_structured, extract_workspace_structured, grouped, merge_structured_content,
-    spec_timeout_ms, to_messages,
+    Canonical, HookInput, HookSpec, MapOptions, command_handler, extract_subagent_structured,
+    extract_workspace_structured, grouped, merge_structured_content, spec_timeout_ms, to_messages,
 };
 use crate::paths::HookEnv;
 use crate::transcript::UsageRecord;
@@ -96,9 +95,6 @@ impl Adapter for HookAdapter {
             canonical,
             Canonical::SubagentStart | Canonical::SubagentStop
         ) {
-            if input.parent_session_id.is_none() {
-                input.parent_session_id = extract_parent_session_id(payload);
-            }
             input.structured_content = merge_structured_content(
                 input.structured_content,
                 extract_subagent_structured(payload, env),

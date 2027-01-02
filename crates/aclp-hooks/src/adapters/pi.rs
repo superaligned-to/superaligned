@@ -10,7 +10,7 @@ use serde_json::{Map, Number, Value};
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    extract_assistant_text, extract_content_text, extract_workspace_structured,
+    extract_assistant_text, extract_content_text, extract_hook_structured,
     model_finished_text_with, non_empty_str, output_payload, plugin_render, session_start_messages,
     trimmed_str,
 };
@@ -91,7 +91,7 @@ fn map_pi(event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessag
     let call_id = non_empty_str(obj.get("toolCallId"));
     match event {
         "session_start" => {
-            let structured = extract_workspace_structured(payload, env);
+            let structured = extract_hook_structured(payload, env);
             session_start_messages(session_id, None, None, structured.as_ref(), false)
         }
         "session_shutdown" => vec![HookMessage::new(
@@ -116,7 +116,7 @@ fn map_pi(event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessag
                     run_id: None,
                     agent_id: None,
                     content: vec![ContentBlock::Text { text }],
-                    structured_content: extract_workspace_structured(payload, env),
+                    structured_content: extract_hook_structured(payload, env),
                 }),
                 true,
             )]
@@ -158,10 +158,7 @@ fn map_pi(event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessag
                     .join("\n");
                 Value::String(joined_text)
             });
-            let output = output_payload(
-                output_val.as_ref(),
-                extract_workspace_structured(payload, env),
-            );
+            let output = output_payload(output_val.as_ref(), extract_hook_structured(payload, env));
             let outcome = if obj.get("isError").and_then(Value::as_bool) == Some(true) {
                 ToolCompletion::Failed {
                     error: Some(Failure {
@@ -200,7 +197,7 @@ fn map_pi(event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessag
         "message_end" => pi_message_end(
             &session_id,
             obj.get("message"),
-            extract_workspace_structured(payload, env),
+            extract_hook_structured(payload, env),
         ),
         "agent_end" => {
             let mut out = vec![HookMessage::new(
@@ -217,7 +214,7 @@ fn map_pi(event: &str, payload: &Value, env: Option<&HookEnv>) -> Vec<HookMessag
                     session_id,
                     None,
                     text,
-                    extract_workspace_structured(payload, env),
+                    extract_hook_structured(payload, env),
                 ));
             }
             out

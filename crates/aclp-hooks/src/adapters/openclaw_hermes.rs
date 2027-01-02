@@ -6,8 +6,9 @@ use serde_json::{Map, Value, json};
 use crate::adapters::Adapter;
 use crate::adapters::command::{
     Canonical, HookInput, MapOptions, claude_input, extract_assistant_text, extract_content_text,
-    extract_workspace_structured, file_uri_to_path, format_context, merge_structured_content,
-    non_empty_str, plugin_render, resolve_repo_override, to_messages, trimmed_str,
+    extract_hook_structured, extract_workspace_structured, file_uri_to_path, format_context,
+    merge_structured_content, non_empty_str, plugin_render, resolve_repo_override, to_messages,
+    trimmed_str,
 };
 use crate::adapters::plugins::{hermes_python_module, hermes_yaml};
 use crate::error::HookError;
@@ -220,13 +221,12 @@ fn openclaw_normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
             .or_else(|| non_empty_str(openclaw_field(obj, "trigger"))),
         agent_id: openclaw_agent_id(obj),
         agent_type: None,
-        parent_session_id: None,
         transcript: None,
         agent_transcript: None,
         assistant_message: None,
         structured_content: merge_openclaw_structured(
             openclaw_structured_content(obj, env),
-            extract_workspace_structured(payload, env),
+            extract_hook_structured(payload, env),
         ),
     }
 }
@@ -578,7 +578,14 @@ impl Adapter for HermesAdapter {
         }
         input.structured_content = merge_structured_content(
             input.structured_content,
-            extract_workspace_structured(payload, env),
+            if matches!(
+                canonical,
+                Canonical::SubagentStart | Canonical::SubagentStop
+            ) {
+                extract_workspace_structured(payload, env)
+            } else {
+                extract_hook_structured(payload, env)
+            },
         );
         to_messages(
             canonical,

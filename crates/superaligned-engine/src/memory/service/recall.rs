@@ -256,35 +256,23 @@ fn filter_ranking_scope_and_role(
     depth: i64,
 ) {
     let mut dropped_ids: HashSet<String> = HashSet::new();
-    ranking.ranked.retain(|r| {
-        let Some(reason) = scope_role_rejection(&r.file, session_key, agent_id) else {
-            return true;
-        };
-        if let Some(id) = r.file.frontmatter.id()
-            && dropped_ids.insert(id.to_owned())
-        {
-            ranking.dropped.push(DroppedCandidate {
-                id: id.to_owned(),
-                reason: reason.to_owned(),
-            });
-        }
-        false
-    });
     let before_picked = ranking.picked.len();
-    ranking.picked.retain(|r| {
-        let Some(reason) = scope_role_rejection(&r.file, session_key, agent_id) else {
-            return true;
-        };
-        if let Some(id) = r.file.frontmatter.id()
-            && dropped_ids.insert(id.to_owned())
-        {
-            ranking.dropped.push(DroppedCandidate {
-                id: id.to_owned(),
-                reason: reason.to_owned(),
-            });
-        }
-        false
-    });
+    for list in [&mut ranking.ranked, &mut ranking.picked] {
+        list.retain(|r| {
+            let Some(reason) = scope_role_rejection(&r.file, session_key, agent_id) else {
+                return true;
+            };
+            if let Some(id) = r.file.frontmatter.id()
+                && dropped_ids.insert(id.to_owned())
+            {
+                ranking.dropped.push(DroppedCandidate {
+                    id: id.to_owned(),
+                    reason: reason.to_owned(),
+                });
+            }
+            false
+        });
+    }
     if ranking.picked.len() < before_picked && ranking.ranked.len() > ranking.picked.len() {
         ranking.picked = diversify(&ranking.ranked, mmr_lambda, depth);
     }
@@ -1517,5 +1505,33 @@ mod tests {
             "saved-turn fallback must not leak task memory: {:?}",
             leaked.result.included_memories
         );
+    }
+
+    #[test]
+    fn admits_role_handles_utf8_tags_empty_role_and_caller_prefix() {
+        let utf8 = make_mem(
+            "m-utf8",
+            "multibyte tags",
+            &[("tags", serde_json::json!(["日本語", "ab🚀c"]))],
+        );
+        assert!(admits_role(&utf8, None));
+        assert!(admits_role(&utf8, Some("reviewer")));
+
+        let empty_role = make_mem(
+            "m-empty",
+            "malformed empty role",
+            &[("tags", serde_json::json!(["role:"]))],
+        );
+        assert!(admits_role(&empty_role, None));
+
+        let reviewer = make_mem(
+            "m-rev",
+            "reviewer only",
+            &[("tags", serde_json::json!(["ROLE:reviewer"]))],
+        );
+        assert!(admits_role(&reviewer, Some("role:reviewer")));
+        assert!(admits_role(&reviewer, Some("ROLE:Reviewer")));
+        assert!(!admits_role(&reviewer, Some("role:builder")));
+        assert!(!admits_role(&reviewer, Some("role:")));
     }
 }

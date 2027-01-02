@@ -164,6 +164,10 @@
         "type": "string",
         "description": "Optional calling harness or agent identifier recorded in durable recall reuse metrics."
       },
+      "agentId": {
+        "type": "string",
+        "description": "Optional caller agent/role identifier used to admit role:<role> tagged memories case-insensitively without overloading harness telemetry."
+      },
       "channels": {
         "type": "array",
         "items": {
@@ -442,6 +446,18 @@
             },
             "workspace": {
               "type": "string"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "sourceSessions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             },
             "agent": {
               "type": "string"

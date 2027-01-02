@@ -96,7 +96,7 @@ fn rule_of(node: GraphNodeRecord, reader: Reader<'_>) -> Option<Rule> {
     let is_rule = CONSTRAINT_CATEGORIES.contains(&node.kind.as_str())
         && text(props, "status") == Some("active")
         && text(props, "origin") != Some("inferred")
-        && text(props, "scope") != Some("task")
+        && !text(props, "scope").is_some_and(|s| s.eq_ignore_ascii_case("task"))
         && props.get("archived").and_then(Value::as_bool) != Some(true);
     let content = node.content.as_deref().map(str::trim).unwrap_or_default();
     if !is_rule || content.is_empty() {

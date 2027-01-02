@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    Canonical, HookInput, MapOptions, extract_assistant_text, extract_workspace_structured,
+    Canonical, HookInput, MapOptions, extract_assistant_text, extract_hook_structured,
     non_empty_str, plugin_render, to_messages,
 };
 use crate::adapters::plugins::{amp_plugin_file, cline_plugin_file};
@@ -40,11 +40,10 @@ fn amp_normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
         reason: None,
         agent_id: None,
         agent_type: None,
-        parent_session_id: None,
         transcript: None,
         agent_transcript: None,
         assistant_message: extract_assistant_text(payload),
-        structured_content: extract_workspace_structured(payload, env),
+        structured_content: extract_hook_structured(payload, env),
     }
 }
 
@@ -156,11 +155,10 @@ fn cline_normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
         reason: non_empty_str(obj.get("reason")).or_else(|| non_empty_str(obj.get("trigger"))),
         agent_id: None,
         agent_type: None,
-        parent_session_id: None,
         transcript: None,
         agent_transcript: None,
         assistant_message: extract_assistant_text(payload),
-        structured_content: extract_workspace_structured(payload, env),
+        structured_content: extract_hook_structured(payload, env),
     }
 }
 

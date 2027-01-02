@@ -4,9 +4,9 @@ use serde_json::{Map, Value, json};
 
 use crate::adapters::Adapter;
 use crate::adapters::command::{
-    Canonical, HookInput, HookSpec, MapOptions, extract_assistant_text,
-    extract_workspace_structured, flat, model_finished_text_with, non_empty_str, spec_timeout_ms,
-    to_messages,
+    Canonical, HookInput, HookSpec, MapOptions, extract_assistant_text, extract_hook_structured,
+    extract_subagent_structured, extract_workspace_structured, flat, merge_structured_content,
+    model_finished_text_with, non_empty_str, spec_timeout_ms, to_messages,
 };
 use crate::adapters::hook_spec::{HookAdapter, default_root, no_extra};
 use crate::paths::HookEnv;
@@ -127,7 +127,6 @@ fn cursor_normalize(payload: &Value, env: Option<&HookEnv>) -> HookInput {
             .or_else(|| non_empty_str(obj.get("status"))),
         agent_id: non_empty_str(obj.get("subagent_id")),
         agent_type: non_empty_str(obj.get("subagent_type")),
-        parent_session_id: None,
         transcript: non_empty_str(obj.get("transcript_path")),
         agent_transcript: None,
         assistant_message: extract_assistant_text(payload),
@@ -206,9 +205,19 @@ impl Adapter for CursorAdapter {
         let Some(canonical) = cursor_alias(event) else {
             return Vec::new();
         };
+        let mut input = cursor_normalize(payload, env);
+        if !matches!(
+            canonical,
+            Canonical::SubagentStart | Canonical::SubagentStop
+        ) {
+            input.structured_content = merge_structured_content(
+                input.structured_content,
+                extract_subagent_structured(payload, env),
+            );
+        }
         to_messages(
             canonical,
-            cursor_normalize(payload, env),
+            input,
             MapOptions {
                 guarded: false,
                 usage: None,
@@ -257,7 +266,6 @@ fn auggie_normalize(payload: &Value) -> HookInput {
         reason: None,
         agent_id: None,
         agent_type: None,
-        parent_session_id: None,
         transcript: non_empty_str(obj.get("transcript_path")),
         agent_transcript: None,
         assistant_message: extract_assistant_text(payload),
@@ -344,11 +352,10 @@ fn windsurf_normalize(event: &str, payload: &Value, env: Option<&HookEnv>) -> Ho
         reason: None,
         agent_id: None,
         agent_type: None,
-        parent_session_id: None,
         transcript: None,
         agent_transcript: None,
         assistant_message: extract_assistant_text(payload),
-        structured_content: extract_workspace_structured(payload, env),
+        structured_content: extract_hook_structured(payload, env),
     }
 }
 
